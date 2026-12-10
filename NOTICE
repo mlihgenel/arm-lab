@@ -1,0 +1,8 @@
+arm-lab
+Copyright 2026 The arm-lab authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes Alpine.js 3.14.8 (armlab/web/static/alpine.min.js),
+Copyright © 2019-2021 Caleb Porzio and contributors, under the MIT License:
+see armlab/web/static/alpine.min.js.LICENSE.md.

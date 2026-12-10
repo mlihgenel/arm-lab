@@ -46,3 +46,5 @@ First release as arm-lab.
   `Cross-Origin-Resource-Policy: same-origin`, so other sites cannot show the camera stream.
 - Docs: notes per operating system (Linux, macOS, Windows, Jetson and Raspberry Pi), which
   Python to use, and a first-run checklist for real arms.
+- Licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`); the bundled Alpine.js keeps its
+  MIT license next to it.

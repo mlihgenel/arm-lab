@@ -32,3 +32,8 @@ uv run pytest
 
 Keep pull requests small and focused, and describe what you tested, and whether you tried it on
 real arms.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[Apache License, Version 2.0](LICENSE), like the rest of the project.

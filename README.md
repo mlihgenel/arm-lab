@@ -90,4 +90,5 @@ armlab serve --device mock
 
 ## License
 
-License: to be decided.
+arm-lab is licensed under the [Apache License, Version 2.0](LICENSE). The bundled Alpine.js is
+under the MIT License; see [NOTICE](NOTICE).

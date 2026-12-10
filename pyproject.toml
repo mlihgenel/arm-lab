@@ -3,6 +3,8 @@ name = "arm-lab"
 version = "0.1.0.dev0"
 description = "Web panel and agent for LeRobot SO-101 arms: teleoperation, recording, live camera"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "armlab/web/static/alpine.min.js.LICENSE.md"]
 requires-python = ">=3.10"
 keywords = ["robotics", "lerobot", "so-101", "teleoperation", "dataset"]
 classifiers = [
@@ -53,7 +55,7 @@ dev = [
 armlab = "armlab.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"] # SPDX license expression (PEP 639)
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
