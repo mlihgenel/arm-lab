@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- Fixed: with a `loop.record_hz` that does not divide `loop.teleop_hz` (such as 25 with 60) the
+  dataset was labelled with a frame rate it was not recorded at. Such a device file is now
+  rejected with the usable values.
 - Fixed (LeRobot 0.4 line): the frames of a discarded or re-recorded take stayed on disk and
   could be appended to the next take's video. Check datasets recorded on that line after using
   re-record: a video with more frames than the episode is affected.

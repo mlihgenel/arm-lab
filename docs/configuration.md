@@ -100,7 +100,8 @@ keep `usb_serial` set there.
 | `idle_hz` | 10 | Rate while connected and idle |
 | `health_every_n` | 30 | Read voltage and temperature every N ticks |
 
-`teleop_hz` must be at least `record_hz`.
+`record_hz` must be a whole number that divides `teleop_hz` (with 60: 60, 30, 20, 15, ...), because a
+frame is taken every `teleop_hz / record_hz`th tick.
 
 ### `preview`
 

@@ -108,8 +108,21 @@ class DeviceConfig(_Strict):
 
     @model_validator(mode="after")
     def _hz(self) -> DeviceConfig:
-        if self.loop.teleop_hz < self.loop.record_hz:
+        teleop, record = self.loop.teleop_hz, self.loop.record_hz
+        if teleop < record:
             raise ValueError("loop.teleop_hz must be >= loop.record_hz")
+        # A frame is taken every (teleop_hz / record_hz)th tick and the dataset is labelled with
+        # record_hz: both must be whole, or the label would not match the data.
+        if (
+            record < 1
+            or record != int(record)
+            or abs(teleop / record - round(teleop / record)) > 1e-6
+        ):
+            choices = [r for r in range(1, int(teleop) + 1) if (teleop / r) == int(teleop / r)]
+            raise ValueError(
+                f"loop.record_hz ({record:g}) must be a whole number that divides loop.teleop_hz "
+                f"({teleop:g}), for example: {', '.join(map(str, choices[-6:]))}"
+            )
         return self
 
     @property

@@ -1066,7 +1066,7 @@ class Worker:
             episode_s=clean["episode_s"],
             countdown_s=clean["countdown_s"],
             fps=fps,
-            every=max(1, round(self.device.loop.teleop_hz / fps)),
+            every=round(self.device.loop.teleop_hz / fps),  # exact: DeviceConfig checks it
             sidecar=sidecar,
         )
         self._metrics["camera_wait_max_ms"] = None

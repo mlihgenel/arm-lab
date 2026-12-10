@@ -123,6 +123,19 @@ def test_teleop_hz_must_cover_record_hz():
         DeviceConfig.model_validate(d)
 
 
+@pytest.mark.parametrize(("teleop", "record", "ok"), [
+    (60, 30, True), (60, 20, True), (30, 30, True), (60, 25, False), (60, 29.5, False),
+])  # fmt: skip
+def test_record_hz_must_divide_teleop_hz(teleop, record, ok):
+    d = _mock_dict()
+    d["loop"].update(teleop_hz=teleop, record_hz=record)
+    if ok:
+        assert DeviceConfig.model_validate(d).loop.record_hz == record
+    else:
+        with pytest.raises(ValidationError, match="divides"):
+            DeviceConfig.model_validate(d)
+
+
 def test_unknown_keys_rejected():
     d = _mock_dict()
     d["robot"]["prot"] = "typo"
