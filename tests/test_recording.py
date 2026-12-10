@@ -548,6 +548,34 @@ def test_camera_reconnect_clears_a_camera_error(setup, monkeypatch):
     assert rig.wait_for(lambda s: not s.camera.preview_stale)
 
 
+def test_recorded_action_is_what_was_sent_after_the_observation(setup):
+    rig, factory, _ = setup
+    rig.follower.camera = ("front", rig.camera)
+    sent: list[dict] = []
+    write_goal = rig.follower.write_goal
+
+    def limited(action):  # e.g. max_relative_target: the arm gets less than was asked
+        out = {j: v / 2 for j, v in write_goal(action).items()}
+        sent.append(out)
+        return out
+
+    rig.follower.write_goal = limited
+    start(rig, episodes=1, episode_s=0.4)
+    assert wait_phase(rig, "ready")
+    rig.calls.clear()
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)
+
+    actions = [f["action"] for f in factory.made[0].saved_frames]
+    assert actions and all(a in sent for a in actions)
+    names = [n for _, n in rig.calls if n in ("observe", "write_goal")]
+    first = names.index("observe")
+    # every frame tick: the observation is read before that tick's command
+    for i, name in enumerate(names[first:], start=first):
+        if name == "observe":
+            assert names[i + 1] == "write_goal"
+
+
 def test_blocked_preview_encoder_does_not_stall_capture(setup, monkeypatch):
     from armlab import preview
 

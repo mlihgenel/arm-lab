@@ -184,6 +184,7 @@ class MockDataset:
         self.delay = 1.0 if slow else self.save_delay_s
         self.buffer: list[dict[str, Any]] = []
         self.episode_lengths: list[int] = []
+        self.saved_frames: list[dict[str, Any]] = []
         self.closed = False
         self.writer_threads: set[str] = set()
         path.mkdir(parents=True)
@@ -205,6 +206,7 @@ class MockDataset:
         if not self.buffer:
             raise RuntimeError("no frames to save")
         self.episode_lengths.append(len(self.buffer))
+        self.saved_frames += self.buffer
         self.buffer = []
         self._write_info()
 

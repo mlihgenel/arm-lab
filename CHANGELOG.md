@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- Fixed: the recorded action is now the goal actually sent to the follower (after
+  `max_relative_target`), and each observation is read before that command, as in LeRobot's
+  own recorder.
 - Fixed: with a `loop.record_hz` that does not divide `loop.teleop_hz` (such as 25 with 60) the
   dataset was labelled with a frame rate it was not recorded at. Such a device file is now
   rejected with the usable values.

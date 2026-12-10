@@ -952,8 +952,7 @@ class Worker:
             if hit:
                 log.info("joint limit reached: %s", ", ".join(hit))
             self._limit_hits = set(hit)
-        self.follower.write_goal(clipped)
-        return clipped
+        return self.follower.write_goal(clipped)  # what was sent (max_relative_target)
 
     def _rest_save(self, cmd: Command) -> Result:
         if self._rest_path is None:
@@ -1104,10 +1103,13 @@ class Worker:
                 self._send(lerp(mv.start, lead, mv.alpha(now)))
             return None
         if self._state == State.RECORDING:
-            sent = self._send(lead)  # control every tick (60 Hz) ...
-            rec.ticks += 1
+            rec.ticks += 1  # control every tick (60 Hz), a frame every `every`-th tick (30 Hz)
             positions = None
-            if (rec.ticks - 1) % rec.every == 0:  # ... a frame every `every`-th tick (30 Hz)
+            if (rec.ticks - 1) % rec.every != 0:
+                self._send(lead)
+            else:
+                # Observe first, then command (LeRobot's order): the action recorded with an
+                # observation is the one decided while it was current.
                 t0 = time.perf_counter()
                 try:
                     obs = self.follower.observe()
@@ -1121,7 +1123,7 @@ class Worker:
                 self._metrics["camera_wait_max_ms"] = round(max(worst, wait_ms), 1)
                 if wait_ms > CAMERA_WAIT_LOG_MS:
                     log.warning("recording: observation took %.0f ms", wait_ms)
-                rec.ds.add_frame(obs, sent)
+                rec.ds.add_frame(obs, self._send(lead))
                 rec.frames += 1
                 positions = {
                     k.removesuffix(".pos"): float(v) for k, v in obs.items() if k.endswith(".pos")
