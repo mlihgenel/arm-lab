@@ -61,8 +61,8 @@ def test_leader_in_range_and_time_varying() -> None:
 
 def test_follower_rest_pose() -> None:
     pos = follower().read_positions()
-    assert pos["shoulder_lift"] == pytest.approx(-99.7, abs=0.5)
-    assert pos["elbow_flex"] == pytest.approx(99.8, abs=0.5)
+    assert pos["shoulder_lift"] == pytest.approx(-89.8, abs=0.5)
+    assert pos["elbow_flex"] == pytest.approx(89.9, abs=0.5)
 
 
 def test_follower_tracks_leader() -> None:
@@ -83,8 +83,9 @@ def test_write_goal_clipping_and_unknown_keys() -> None:
     f = follower()
     f.cfg = f.cfg.model_copy(update={"max_relative_target": None})
     sent = f.write_goal({"shoulder_pan": 500, "gripper": -20, "bogus": 1})
-    assert sent == {"shoulder_pan": 100.0, "gripper": 0.0}
-    assert f.goal["shoulder_pan"] == 100.0
+    # the mock servos stop at the calibrated range: +-90 deg (half a turn)
+    assert sent == {"shoulder_pan": pytest.approx(90.02, abs=0.01), "gripper": 0.0}
+    assert f.goal["shoulder_pan"] == sent["shoulder_pan"]
 
 
 def test_write_goal_max_relative_target() -> None:

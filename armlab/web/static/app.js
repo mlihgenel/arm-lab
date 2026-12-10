@@ -175,7 +175,7 @@ const T = {
   },
   // --- pose / health panels ---
   pose: "Arm pose",
-  poseNote: "Schematic side view; angles are approximate (≈0.9° / unit).",
+  poseNote: "Schematic side view; the drawing is approximate.",
   poseEmpty: "The arm pose is drawn here once connected",
   delta: "diff",
   pan: "Base",
@@ -195,10 +195,10 @@ const T = {
 };
 
 // --- schematic arm (side view) ---------------------------------------------------------------
-// LeRobot joints are normalised to -100..100 over the calibrated range. At 0 the SO-101 stands
-// in its calibration pose: upper arm vertical, forearm horizontal, wrist straight. The scale
-// below is an approximation for drawing only; it is never used for control.
-const POSE_DEG_PER_UNIT = 0.9;
+// LeRobot body joints are degrees from the middle of the calibrated range (gripper 0..100). At 0
+// the SO-101 stands roughly in its calibration pose: upper arm vertical, forearm horizontal,
+// wrist straight. For drawing only; never used for control.
+const POSE_DEG_PER_UNIT = 1; // body joints arrive in degrees
 const POSE_LINKS = [104, 122, 70]; // upper arm, forearm, wrist->gripper (px, ~SO-101 proportions)
 const POSE_BASE = { x: 236, y: 226 }; // shoulder axis in the 440x280 viewBox
 const SAFETY_DEFAULTS = {

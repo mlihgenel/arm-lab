@@ -4,6 +4,11 @@
 
 First release as arm-lab.
 
+- Fixed: the software joint limits were built on a ±100 scale while joint values are degrees.
+  Joints with a wide range (such as wrist roll) were cut off near ±97°, and `joint_margin_deg`
+  had no effect on narrower joints (the servos' own limits still applied). Wide joints can now
+  turn further, and the margin applies to every joint.
+
 - Web panel and agent for LeRobot SO-101 arms: teleoperation, user-paced LeRobot v3 dataset
   recording, live camera preview with selectable rate and size, health and calibration checks,
   emergency stop, rest pose and park.

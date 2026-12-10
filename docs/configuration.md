@@ -68,7 +68,7 @@ is expanded.
 | `id` | string | required | Calibration id: the file name (without `.json`) in LeRobot's calibration folder |
 | `port` | string | required | Serial port: `/dev/serial/by-id/...` on Linux, `/dev/tty.usbmodem...` on macOS, `COM4` on Windows. `armlab setup` lists them |
 | `expected_voltage` | [low, high] | required | Plausible supply voltage in volts, `low < high`. A reading outside it is reported as swapped ports. Follower about 12 V, leader about 5 V |
-| `max_relative_target` | number or null | null | Largest change of a joint per control tick (normalised units); limits sudden jumps |
+| `max_relative_target` | number or null | null | Largest change of a joint per control tick (degrees; gripper 0 to 100); limits sudden jumps |
 | `disable_torque_on_disconnect` | bool | true | Release the motors when disconnecting |
 | `usb_serial` | string or null | null | Serial number of the arm's USB adapter (`armlab setup` records it). When set, connecting refuses a port that now leads to another adapter, such as the other arm after the cables were swapped |
 

@@ -51,9 +51,18 @@ def test_limits_from_real_calibration_ranges():
     # values from the Orin follower (my_follower.json), 3 degree margin
     lim = limits_from_ranges({"shoulder_lift": (958, 3310), "gripper": (1842, 3298)}, 3)
     lo, hi = lim["shoulder_lift"]
-    assert -97.2 < lo < -97.0 and 97.0 < hi < 97.2
+    # degrees: half range 1176 ticks = 103.4 deg, minus the 3 deg margin
+    assert -100.5 < lo < -100.3 and 100.3 < hi < 100.5
     glo, ghi = lim["gripper"]
     assert 2.0 < glo < 2.7 and 97.3 < ghi < 98.0
+
+
+def test_limits_are_in_degrees_for_wide_and_narrow_joints():
+    lim = limits_from_ranges({"wrist_roll": (0, 4095), "shoulder_pan": (1997, 2097)}, 3)
+    assert -177.1 < lim["wrist_roll"][0] < -176.9  # a full turn is not cut off near 97
+    # narrow joint (+-4.4 deg): the margin applies, capped at a quarter of the range per side
+    lo, hi = lim["shoulder_pan"]
+    assert 2.1 < hi < 2.3 and lo == -hi
 
 
 def test_rest_file_roundtrip(tmp_path):

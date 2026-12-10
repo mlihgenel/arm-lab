@@ -50,8 +50,9 @@ width (320 or 640 px), and a button that opens a single frame in a new tab.
 
 ### Arm pose and joints
 
-A schematic side view of the arm and one strip per joint for the follower and the leader (values
-are LeRobot's normalised -100 to 100 range). The drawing is approximate and not used for control.
+A schematic side view of the arm and one strip per joint for the follower and the leader (body
+joints in degrees from the middle of the calibrated range, gripper 0 to 100). The drawing is
+approximate and not used for control.
 
 ### Jobs
 

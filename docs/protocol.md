@@ -94,8 +94,8 @@ or eviction the GET returns 404.
 }
 ```
 
-- Joint values use LeRobot's normalisation (body −100…100, gripper 0…100; degrees with
-  `use_degrees`). Voltage in volts, temperature in °C.
+- Joint values are LeRobot's: body joints in degrees from the middle of the calibrated range
+  (LeRobot's SO-101 default), gripper 0…100. Voltage in volts, temperature in °C.
 - `health_samples` gives, per arm, the age of the last health reading, suspicious servos and
   whether the reading is live.
 - `worker_stale` is true when the worker is late, independent of background saving.

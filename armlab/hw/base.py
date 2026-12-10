@@ -23,28 +23,34 @@ JOINTS: tuple[str, ...] = (
     "gripper",
 )
 
-Positions = dict[str, float]  # joint name -> LeRobot-normalised value (-100..100, gripper 0..100)
+# joint name -> LeRobot value: body joints in degrees from the middle of the calibrated range
+# (LeRobot's SO-101 default, use_degrees=True), gripper 0..100.
+Positions = dict[str, float]
 
 TICKS_PER_TURN = 4096  # STS3215 encoder resolution
+_DEG_PER_TICK = 360.0 / (TICKS_PER_TURN - 1)  # LeRobot divides by resolution - 1
 
 
 def limits_from_ranges(
     ranges: dict[str, tuple[int, int]], margin_deg: float
 ) -> dict[str, tuple[float, float]]:
-    """Convert raw calibration ranges to normalised limits shrunk by ``margin_deg`` on each side.
+    """Convert raw calibration ranges to joint limits shrunk by ``margin_deg`` on each side.
 
-    Body joints use LeRobot's RANGE_M100_100 (range_min..range_max -> -100..100), the gripper
-    RANGE_0_100 (-> 0..100).
+    Same units as ``Positions``: body joints in degrees around the middle of the range (LeRobot's
+    DEGREES mode), the gripper 0..100 (RANGE_0_100). A joint is never shrunk by more than a
+    quarter of its range on either side.
     """
     margin_ticks = margin_deg / 360.0 * TICKS_PER_TURN
     out: dict[str, tuple[float, float]] = {}
     for joint, (rmin, rmax) in ranges.items():
         span = max(1, rmax - rmin)
-        frac = min(0.25, margin_ticks / span)  # never shrink a joint by more than a quarter
+        frac = min(0.25, margin_ticks / span)
         if joint == "gripper":
             out[joint] = (100.0 * frac, 100.0 * (1 - frac))
         else:
-            out[joint] = (-100.0 + 200.0 * frac, 100.0 - 200.0 * frac)
+            half = span / 2 * _DEG_PER_TICK
+            edge = half - 2 * half * frac
+            out[joint] = (-edge, edge)
     return out
 
 

@@ -27,8 +27,8 @@ FAULTS: frozenset[str] = frozenset(
 
 REST_POSE: Positions = {
     "shoulder_pan": 0.0,
-    "shoulder_lift": -99.7,
-    "elbow_flex": 99.8,
+    "shoulder_lift": -89.8,
+    "elbow_flex": 89.9,
     "wrist_flex": 0.0,
     "wrist_roll": 0.0,
     "gripper": 7.0,
@@ -51,8 +51,8 @@ def parse_faults(spec: str | None) -> frozenset[str]:
     return frozenset(names)
 
 
-def _limits(joint: str) -> tuple[float, float]:
-    return (0.0, 100.0) if joint == "gripper" else (-100.0, 100.0)
+_RANGE = (1024, 3072)  # mock calibration: every joint spans half a turn (raw ticks)
+_SERVO_LIMITS = limits_from_ranges({j: _RANGE for j in JOINTS}, 0.0)  # what the servos enforce
 
 
 class MockArm:
@@ -149,7 +149,7 @@ class MockArm:
         for joint, value in action.items():
             if joint not in JOINTS:
                 continue
-            lo, hi = _limits(joint)
+            lo, hi = _SERVO_LIMITS[joint]
             v = min(max(float(value), lo), hi)
             mrt = self.cfg.max_relative_target
             if mrt is not None:
@@ -184,8 +184,7 @@ class MockArm:
 
     def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
         self._log("joint_limits")
-        # mock: every joint spans half a turn (2048 ticks)
-        return limits_from_ranges({j: (1024, 3072) for j in JOINTS}, margin_deg)
+        return limits_from_ranges({j: _RANGE for j in JOINTS}, margin_deg)
 
     def hold(self) -> None:
         self._log("hold")
