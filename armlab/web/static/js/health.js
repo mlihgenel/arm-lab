@@ -5,6 +5,11 @@ const healthMixin = {
     stateLabel() { return this.status.state || T.none; },
     badgeClass() { return BADGE[this.status.state] || ""; },
     hzText() { return this.status.hz == null ? `${T.none} Hz` : `${this.status.hz.toFixed(1)} Hz`; },
+    // A marker on a joint strip where the saved rest pose is.
+    restMarkStyle(name) {
+      const value = this.status.rest?.positions?.[name];
+      return this.restValid() && Number.isFinite(value) ? `left:${jointPercent(value, name)}%` : "display:none";
+    },
     jointNames() {
       const status = this.status;
       return memoized(status, "jointNames", () => jointNames(status.joints));

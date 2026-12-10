@@ -130,6 +130,7 @@
         <p class="nocam" x-show="!camLive || camError" x-text="cameraPlaceholder() || T.camNoFrame"></p>
         <span class="rec-overlay" x-show="recDotShown()" x-text="T.recDot"></span>
       </div>
+      <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
       <div class="camfoot">
         <span class="camstats">
           <span class="mono" x-text="previewText()"></span>
@@ -256,6 +257,7 @@
             <span class="jname" role="cell" :title="name" x-text="T.jointLabels[name] || name"></span>
             <span class="track" role="cell">
               <span class="fill" :id="`strip-fill-${name}`"></span>
+              <span class="rest-mark" :style="restMarkStyle(name)" :title="T.restMark"></span>
               <span class="tick" :id="`strip-tick-${name}`"></span>
             </span>
             <span class="num" role="cell" :id="`strip-f-${name}`"></span>

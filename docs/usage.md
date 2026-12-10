@@ -73,7 +73,7 @@ status messages, so it costs the robot computer nothing. Without WebGL a 2D side
 instead.
 
 One strip per joint shows the follower and the leader (body joints in degrees from the middle of
-the calibrated range, gripper 0 to 100). The model and the drawing are for viewing only and are
+the calibrated range, gripper 0 to 100); a green mark shows the saved rest pose. The model and the drawing are for viewing only and are
 never used for control.
 
 ### Robot controls

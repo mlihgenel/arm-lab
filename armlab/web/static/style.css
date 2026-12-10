@@ -440,6 +440,7 @@
     will-change: transform; pointer-events: none;
   }
   .track .tick::before { content: ""; position: absolute; left: -2px; top: 0; bottom: 0; width: 4px; background: var(--accent); }
+  .track .rest-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ok); }
   .strip.far, .strip.far:hover { background: var(--warn-bg); }
   .strip.far .delta { color: var(--warn); font-weight: 700; }
 

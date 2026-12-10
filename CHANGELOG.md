@@ -4,6 +4,7 @@
 
 First release as arm-lab.
 
+- The panel page has a Content-Security-Policy (own files only, no framing).
 - A 3D view of the arm (follower, with the leader as a ghost) drawn in the browser; the 2D drawing
   remains when WebGL is not available.
 - The panel is organised in pages (Control, Record, Datasets, Jobs, Health, Settings) with a

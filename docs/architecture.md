@@ -80,6 +80,12 @@ The worker publishes an immutable `StatusSnapshot` (sequence number, locked swap
 task pushes it over `/ws` at about 10 Hz. A slow client never slows the worker: each client only
 ever holds the newest snapshot. The schema is in [protocol.md](protocol.md).
 
+## What the page may load
+
+The page is served with a Content-Security-Policy that allows only the agent's own files (the one
+inline script, the 3D view's import map, by its hash) and forbids other pages from framing it, so
+the controls and the emergency stop cannot be overlaid by another site.
+
 ## Browser disconnects
 
 The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts as gone.

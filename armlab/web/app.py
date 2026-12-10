@@ -6,11 +6,14 @@ The app talks to the hardware worker only through the duck-typed ``WorkerLike`` 
 from __future__ import annotations
 
 import asyncio
+import base64
 import concurrent.futures
 import contextlib
+import hashlib
 import json
 import logging
 import mimetypes
+import re
 import secrets
 import time
 import uuid
@@ -196,6 +199,32 @@ async def _lifespan(app: FastAPI):
         task.cancel()
 
 
+def content_security_policy(html: str) -> str:
+    """What the panel page may load: only the agent's own files. The one inline script is the
+    import map for the 3D view, allowed by its hash. Alpine evaluates its attributes, hence
+    'unsafe-eval'; it also sets inline styles."""
+    hashes = [
+        "'sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() + "'"
+        for body in re.findall(
+            r'<script type="importmap">(.*?)</script>', html.replace("\r\n", "\n"), re.S
+        )
+    ]
+    return "; ".join(
+        [
+            "default-src 'self'",
+            " ".join(["script-src 'self' 'unsafe-eval'", *hashes]),
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: blob:",
+            "font-src 'self'",
+            "connect-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",  # no other page may frame the emergency stop and controls
+        ]
+    )
+
+
 def create_app(
     worker: WorkerLike, *, ping_timeout_s: float = 2.0, stop_token: str | None = None
 ) -> FastAPI:
@@ -206,9 +235,12 @@ def create_app(
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
+    policy = content_security_policy((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+
     @app.get("/")
     async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers=_NO_STORE)
+        headers = {**_NO_STORE, "Content-Security-Policy": policy}
+        return FileResponse(STATIC_DIR / "index.html", headers=headers)
 
     @app.get("/api/status")
     async def status() -> JSONResponse:
