@@ -23,7 +23,7 @@ def client():
     follower, leader, camera = build_backends(device)
     worker = Worker(device, SafetyConfig(), follower, leader, camera)
     worker.start()
-    with TestClient(create_app(worker)) as c:
+    with TestClient(create_app(worker), base_url="http://localhost") as c:
         yield c
     worker.shutdown()
 
@@ -67,7 +67,7 @@ def test_full_session_over_http(client):
 
 def test_status_over_websocket_reflects_state_changes(client):
     post(client, "connect")
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("/ws", headers={"host": "localhost"}) as ws:
         ws.send_text("ping")
         first = ws.receive_json()
         assert first["type"] == "status" and first["v"] == 1

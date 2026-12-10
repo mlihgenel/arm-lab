@@ -118,6 +118,19 @@ datasets that predate this field.
 `camera_lost`, `link_lost`, `joint_limit`, `overcurrent`, `overtemp`, `undervolt`,
 `calib_mismatch`, `port_swap`, `save_failed`.
 
+## Requests from browsers
+
+The agent listens on loopback only, but any web page open in your browser could still send it
+requests. The agent therefore refuses (HTTP 403, logged) every request that:
+
+- names a host other than `localhost`, `127.0.0.1` or `[::1]` in its `Host` header (a site
+  whose name was made to resolve to 127.0.0.1, known as DNS rebinding), or
+- changes something (`POST`, the `/ws` WebSocket) and carries an `Origin` other than the
+  panel's own address. Browsers always send `Origin` on such requests from another site.
+
+Clients that send no `Origin`, such as `curl`, scripts and `armlab stop`, are not affected. Through
+`armlab connect` the panel opens at `http://localhost:<port>`, which passes both checks.
+
 ## Versioning
 
 When the schema changes, `v` is incremented; a client that sees an unknown `v` shows a warning.

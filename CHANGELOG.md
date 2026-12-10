@@ -38,3 +38,9 @@ First release as arm-lab.
   (Linux and macOS are unchanged). Rest poses and dataset metadata are written atomically, with
   a short retry when Windows briefly locks the file. Fixed the uninstall command in the docs
   (`pip uninstall arm-lab`).
+- Security: the agent refuses requests from other web pages. Before, a site open in the same
+  browser could send commands to a running agent (a cross-site "simple" POST, or DNS
+  rebinding), for example to connect the arms or start teleoperation. Requests must now name a
+  loopback host, and state-changing requests and the status WebSocket must come from the
+  panel's own origin when the client sends one (docs/protocol.md). Responses also carry
+  `Cross-Origin-Resource-Policy: same-origin`, so other sites cannot show the camera stream.

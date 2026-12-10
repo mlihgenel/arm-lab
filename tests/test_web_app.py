@@ -81,7 +81,7 @@ def worker() -> FakeWorker:
 
 @pytest.fixture
 def client(worker: FakeWorker):
-    with TestClient(webapp.create_app(worker)) as c:
+    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
         yield c
 
 
@@ -234,7 +234,7 @@ def test_camera_mjpg_streams_new_frames_only(worker, monkeypatch):
     frames = iter([(1, b"\xff\xd8A\xff\xd9"), (1, b"\xff\xd8A\xff\xd9"), (2, b"\xff\xd8B\xff\xd9")])
     worker.preview_active = lambda: True
     worker.preview_latest = lambda: next(frames, (2, b"\xff\xd8B\xff\xd9"))
-    with TestClient(webapp.create_app(worker)) as c:
+    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
         r = c.get("/api/camera.mjpg")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("multipart/x-mixed-replace; boundary=frame")
@@ -263,7 +263,7 @@ def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
 
     worker.preview_active = lambda: seq < 3
     worker.preview_latest = latest
-    with TestClient(webapp.create_app(worker)) as c:
+    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
         t = threading.Thread(target=announce)
         t0 = time.monotonic()
         t.start()
@@ -275,8 +275,8 @@ def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
 
 def test_ws_status_and_client_tracking(worker, monkeypatch):
     monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.02)
-    with TestClient(webapp.create_app(worker)) as c:
-        with c.websocket_connect("/ws") as ws:
+    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
+        with c.websocket_connect("/ws", headers={"host": "localhost"}) as ws:
             msg = ws.receive_json()
             assert msg["type"] == "status" and msg["state"] == "IDLE"
             ws.send_text("ping")
@@ -291,8 +291,10 @@ def test_ws_status_and_client_tracking(worker, monkeypatch):
 
 def test_ws_ping_timeout(worker, monkeypatch):
     monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.05)
-    with TestClient(webapp.create_app(worker, ping_timeout_s=0.3)) as c:
-        with c.websocket_connect("/ws") as ws:
+    with TestClient(
+        webapp.create_app(worker, ping_timeout_s=0.3), base_url="http://localhost"
+    ) as c:
+        with c.websocket_connect("/ws", headers={"host": "localhost"}) as ws:
             deadline = time.monotonic() + 2
             while worker.gone == 0 and time.monotonic() < deadline:
                 time.sleep(0.02)
@@ -305,7 +307,7 @@ def test_shutdown_needs_the_stop_token(worker):
     exits = []
     app = webapp.create_app(worker, stop_token="s3cret")
     app.state.request_exit = lambda: exits.append(True)
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://localhost") as c:
         assert c.post("/api/shutdown").status_code == 403
         assert (
             c.post("/api/shutdown", headers={webapp.STOP_TOKEN_HEADER: "nope"}).status_code == 403
@@ -318,3 +320,69 @@ def test_shutdown_needs_the_stop_token(worker):
 def test_shutdown_is_closed_without_a_token(client):
     # `armlab serve` by hand: no token, so nothing can stop the agent over HTTP
     assert client.post("/api/shutdown", headers={webapp.STOP_TOKEN_HEADER: ""}).status_code == 403
+
+
+# ---------------------------------------------------------------- other web pages
+
+
+@pytest.mark.parametrize("path", ["/api/cmd", "/api/estop", "/api/stop"])
+def test_a_foreign_web_page_cannot_send_commands(client, worker, path):
+    # what fetch(..., {mode: "no-cors", body}) from another site sends: no preflight
+    r = client.post(
+        path,
+        content='{"type": "connect"}',
+        headers={"Origin": "https://evil.example", "Content-Type": "text/plain"},
+    )
+    assert r.status_code == 403
+    assert worker.submitted == [] and worker.calls == []
+
+
+def test_a_rebound_dns_name_is_refused(worker):
+    # DNS rebinding: evil.example now resolves to 127.0.0.1, so the page is "same-origin"
+    with TestClient(webapp.create_app(worker), base_url="http://evil.example:8000") as c:
+        assert c.get("/api/status").status_code == 403
+        assert c.post("/api/cmd", json={"type": "connect"}).status_code == 403
+    assert worker.submitted == []
+
+
+def test_the_panel_and_command_line_tools_are_allowed(client, worker):
+    same_origin = {"Origin": "http://localhost"}  # base_url of the client fixture
+    assert (
+        client.post("/api/cmd", json={"type": "connect"}, headers=same_origin).json()["type"]
+        == "ack"
+    )
+    assert client.post("/api/stop").json()["type"] == "ack"  # curl: no Origin
+    for host in ("127.0.0.1:8000", "[::1]:8000", "localhost:8123"):  # tunnels use other ports
+        assert client.get("/api/status", headers={"host": host}).status_code == 200
+    r = client.get("/api/camera/snapshot.jpg")
+    assert r.headers["cross-origin-resource-policy"] == "same-origin"  # no <img> elsewhere
+    assert r.headers["x-content-type-options"] == "nosniff"
+    js = client.get("/static/app.js")  # with nosniff a wrong type would stop the panel
+    assert js.headers["content-type"].startswith("text/javascript")
+
+
+def test_a_foreign_page_cannot_open_the_status_websocket(client, worker):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            "/ws", headers={"host": "localhost:8000", "origin": "https://evil.example"}
+        ) as ws:
+            ws.receive_text()
+    assert worker.clients_log == []  # never counted as a panel
+    with client.websocket_connect(
+        "/ws", headers={"host": "localhost:8000", "origin": "http://localhost:8000"}
+    ) as ws:
+        assert '"type":"status"' in ws.receive_text()
+
+
+def test_origin_problem():
+    ok = webapp.origin_problem
+    assert ok("localhost:8000", "http://localhost:8000", True) is None
+    assert ok("LOCALHOST:8000", "http://localhost:8000", True) is None
+    assert ok("localhost:8000", None, True) is None
+    assert ok("localhost:8000", "http://localhost:9000", True)  # another local page
+    assert ok("localhost:8000", "null", True)  # sandboxed frame, file://
+    assert ok("localhost:8000", "https://evil.example", False) is None  # GET: only Host counts
+    assert ok("evil.example:8000", None, False)
+    assert ok(None, None, False)

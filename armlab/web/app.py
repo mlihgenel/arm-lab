@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import json
 import logging
+import mimetypes
 import secrets
 import time
 import uuid
@@ -36,6 +37,10 @@ from armlab.protocol import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+# Windows reads MIME types from the registry, where .js is sometimes text/plain; with nosniff
+# (below) the browser would then refuse to run the panel's scripts.
+for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg")):
+    mimetypes.add_type(_type, _ext)
 PUSH_INTERVAL_S = 0.1  # WS status push period (~10 Hz)
 CMD_TIMEOUT_S = 2.0  # max wait for the worker to answer a command
 COMMAND_HISTORY_SIZE = 256
@@ -66,6 +71,33 @@ class WorkerLike(Protocol):
 
     def preview_active(self) -> bool: ...  # camera connected and preview mode != off
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]: ...
+
+
+# ---------------------------------------------------------------- request origin
+# The agent listens on loopback, but a web page open in the user's browser can still reach it:
+# - cross-site requests: a "simple" POST (text/plain body, no preflight) runs a command even
+#   though the page cannot read the answer, and any page may open a WebSocket;
+# - DNS rebinding: a site whose name resolves to 127.0.0.1 is then same-origin with the agent.
+# So every request must name a loopback host, and a request that changes something (POST, the
+# WebSocket) must come from the panel's own origin when the client sends one. Browsers always
+# send Origin on such requests; command line tools (curl, `armlab stop`) send none.
+LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
+
+
+def _host_name(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):  # [::1]:8000
+        return host[: host.find("]") + 1]
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def origin_problem(host: str | None, origin: str | None, changes_state: bool) -> str | None:
+    """Why a request must be refused, or None. ``host`` and ``origin`` are the raw headers."""
+    if not host or _host_name(host) not in LOOPBACK_NAMES:
+        return f"host {host!r} is not this computer"
+    if changes_state and origin is not None and origin.lower() != f"http://{host.lower()}":
+        return f"origin {origin!r} is not the panel"
+    return None
 
 
 def _json(model_or_dict: Any, status: int = 200) -> JSONResponse:
@@ -305,6 +337,11 @@ def create_app(
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         nonlocal clients
+        problem = origin_problem(ws.headers.get("host"), ws.headers.get("origin"), True)
+        if problem:
+            log.warning("refused WebSocket: %s", problem)
+            await ws.close(code=1008)  # before accept: the handshake gets HTTP 403
+            return
         await ws.accept()
         clients += 1
         worker.set_clients(clients)
@@ -340,8 +377,22 @@ def create_app(
                 pass
 
     @app.middleware("http")
+    async def same_origin_only(request: Request, call_next) -> Response:
+        changes_state = request.method not in ("GET", "HEAD", "OPTIONS")
+        problem = origin_problem(
+            request.headers.get("host"), request.headers.get("origin"), changes_state
+        )
+        if problem:
+            log.warning("refused %s %s: %s", request.method, request.url.path, problem)
+            return JSONResponse({"ok": False, "error": f"forbidden: {problem}"}, status_code=403)
+        return await call_next(request)
+
+    @app.middleware("http")
     async def no_store(request: Request, call_next) -> Response:
         response = await call_next(request)
+        # Other sites cannot even show the camera stream in an <img>; no MIME type guessing.
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Content-Type-Options"] = "nosniff"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path.startswith("/static/"):
