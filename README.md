@@ -39,7 +39,7 @@ arm before the first move, and never leave a connected arm unattended.
 ## Quick start
 
 arm-lab is not on PyPI yet. Until it is, run the `pip install` lines below from a clone of
-this repository with `.` in place of `armlab` (for example `pip install ".[lerobot]"`).
+this repository with `.` in place of `arm-lab` (for example `pip install ".[lerobot]"`).
 
 ### A. One computer with the arms plugged in
 
