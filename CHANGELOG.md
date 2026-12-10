@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- The panel is organised in pages (Control, Record, Datasets, Jobs, Health, Settings) with a
+  sidebar and a top bar that keeps the emergency stop on every page. It has light and dark themes.
 - When the browser is gone for more than 10 seconds, the episode being recorded is discarded
   instead of running to its end (up to 10 minutes) with nobody watching.
 - A camera that stops during a recording now costs only the running episode: the session stays

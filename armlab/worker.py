@@ -315,7 +315,10 @@ class Worker:
             "mock": d.is_mock,
             "robot": {"id": d.robot.id, "port": d.robot.port},
             "teleop": {"id": d.teleop.id, "port": d.teleop.port},
-            "cameras": {k: {"path": c.path, "fps": c.fps} for k, c in d.cameras.items()},
+            "cameras": {
+                k: {"path": c.path, "fps": c.fps, "width": c.width, "height": c.height}
+                for k, c in d.cameras.items()
+            },
             "loop": d.loop.model_dump(),
             "estop_mode": self.safety.estop_mode,
             "temperature_c": self.safety.temperature_c.model_dump(),

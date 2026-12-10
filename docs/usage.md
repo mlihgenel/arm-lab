@@ -18,8 +18,24 @@ state; a command that is not allowed is refused with a message and changes nothi
 Button labels below use the English interface. If a label differs slightly in your version, the
 position and function are the same.
 
+A sidebar chooses the page; the bar at the top, with the emergency stop, is on every page.
+
+| Page | What is there |
+|---|---|
+| Control | Workflow steps, camera, arm view, robot controls, joints, a health summary |
+| Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
+| Datasets | The dataset list; click a name for its details |
+| Jobs | Reserved for uploads and training runs (not available yet) |
+| Health | Loop timing, voltage and temperature, calibration, the log |
+| Settings | Colour theme, sound, the device configuration and versions |
+
+The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
+never sends a command to the robot, and a running recording continues. The camera preview streams
+only on the Control and Record pages.
+
 ### Command bar
 
+- **REC**: while a recording session runs, the episode and phase; click it to go to Record.
 - **State lamp**: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`,
   `SAVING`, `REPLAY`, `PARKING`, `ERROR`, `ESTOP`.
 - **Hz**: the real rate of the control loop.
@@ -54,7 +70,7 @@ A schematic side view of the arm and one strip per joint for the follower and th
 joints in degrees from the middle of the calibrated range, gripper 0 to 100). The drawing is
 approximate and not used for control.
 
-### Jobs
+### Robot controls
 
 | Button | What it does |
 |---|---|
@@ -81,7 +97,7 @@ Fill in the form while connected and idle:
 | Episode length | 1 to 600 seconds |
 | Countdown | 0 to 10 seconds before each episode; 0 turns it off |
 
-Press **Start recording**. The follower moves to the leader's pose, then you pace the episodes:
+Press **Start recording** on the Record page. The follower moves to the leader's pose, then you pace the episodes:
 
 1. **Ready**: wait. Press the primary button (**Start episode N**) when you want to begin.
 2. **Countdown**: optional. The same button skips it.
@@ -118,7 +134,7 @@ record the episode again. A new episode does not start while the camera sends no
   mismatch, low voltage, overtemperature, lost link.
 - **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
   (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
-- The footer shows software versions.
+- The bottom of the sidebar shows software versions.
 
 ### Datasets
 

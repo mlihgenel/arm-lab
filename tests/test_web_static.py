@@ -230,3 +230,75 @@ def test_every_static_file_is_packaged_and_has_a_mime_type():
 def test_package_data_includes_subfolders():
     pyproject = (STATIC.parents[2] / "pyproject.toml").read_text(encoding="utf-8")
     assert '"web/static/**/*"' in pyproject
+
+
+PAGES = ("control", "record", "datasets", "jobs", "health", "settings")
+
+
+def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for page in PAGES:
+        assert f'href="#/{page}"' in html, page
+        assert f"page === '{page}'" in html, page
+    # one emergency stop button, in the top bar, outside every page
+    assert html.count('@click="estop()"') == 1
+    assert html.index('@click="estop()"') < html.index("<main")
+
+
+def test_routing_chooses_pages_and_sends_no_command():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+
+    script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const sent = [];
+const location = { hash: "" };
+const context = vm.createContext({
+  location, setTimeout, clearTimeout,
+  fetch: async (url, options) => {
+    sent.push([url, options?.method || "GET"]);
+    return { ok: false };
+  },
+});
+for (const file of process.argv.slice(1)) {
+  vm.runInContext(fs.readFileSync(file, "utf8"), context);
+}
+const results = vm.runInContext(`
+  const view = panel();
+  view.$refs = {};
+  const seen = [];
+  for (const hash of ["#/record", "#/datasets/user%2Fold", "#/health", "#/nope", ""]) {
+    location.hash = hash;
+    view.route();
+    seen.push([view.page, view.selected, view.camWanted()]);
+  }
+  // a session found on opening the panel leads to the record page, only once
+  view.followRecording("RESETTING");
+  const first = location.hash;
+  location.hash = "#/health";
+  view.followRecording("RECORDING");
+  ({ seen, first, second: location.hash });
+`, context);
+assert.deepEqual(JSON.parse(JSON.stringify(results.seen)), [
+  ["record", null, false], ["datasets", "user/old", false], ["health", null, false],
+  ["control", null, false], ["control", null, false],
+]);
+assert.equal(results.first, "#/record");
+assert.equal(results.second, "#/health");
+assert(sent.every(([url, method]) => method === "GET"), JSON.stringify(sent));
+"""
+    out = subprocess.run(
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=5
+    )
+    assert out.returncode == 0, out.stderr
+
+
+def test_the_camera_streams_only_on_pages_that_show_it():
+    js = panel_js()
+    assert re.search(r"camWanted\(\)\s*\{\s*return CAMERA_PAGES\.includes\(this\.page\)", js)
+    assert (STATIC / "index.html").read_text(encoding="utf-8").count('x-ref="cam"') == 1

@@ -33,13 +33,18 @@ function panel() {
     PREVIEW_CHOICES,
     PREVIEW_WIDTHS,
     theme: typeof storedTheme === "function" ? storedTheme() : "auto",
+    THEMES: typeof THEMES === "undefined" ? [] : THEMES,
+    page: "control",
+    selected: null, // dataset open in the drawer
+    routed: false,
 
-    cycleTheme() {
-      this.theme = THEMES[(THEMES.indexOf(this.theme) + 1) % THEMES.length];
-      applyTheme(this.theme);
+    setTheme(theme) {
+      this.theme = theme;
+      applyTheme(theme);
     },
 
     init() {
+      this.route();
       this.open();
       this.loadDatasets();
       this.loadConfig();
@@ -65,9 +70,13 @@ function panel() {
         if (ev.key === "Escape") this.closeConfirms(); // Esc cancels an open confirm box
         return;
       }
+      if (ev.key === "Escape" && this.selected) {
+        this.closeDataset();
+        return;
+      }
       if (!this.recordingActive()) return;
-      // Enter on a focused button must click that button (e.g. EMERGENCY STOP), not advance recording.
-      if (ev.key === "Enter" && tag === "button") return;
+      // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.
+      if (ev.key === "Enter" && (tag === "button" || tag === "a")) return;
       if (ev.key === "Enter" || ev.key === "ArrowRight") {
         ev.preventDefault(); // also keeps Enter from clicking a focused button
         this.recordNext();
@@ -79,5 +88,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, cameraMixin, healthMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, cameraMixin, healthMixin, routerMixin);
 }

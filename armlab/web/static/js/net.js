@@ -57,6 +57,7 @@ const netMixin = {
           refreshSnapshot(status, next);
         }
         this.statusReady = true;
+        this.followRecording(next.state);
         if (next.worker_stale) {
           if (!wasStale) freezeClock();
         } else {

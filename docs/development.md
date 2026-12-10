@@ -79,7 +79,9 @@ an edge device.
 The scripts in `js/` are classic scripts that share one global scope, loaded in the order
 `index.html` lists them: `strings.js` (all text), `state.js` (constants and the allowed-command
 mirror of `armlab/state.py`), `telemetry.js` (animation loop, clock, audio), then one script per
-topic that adds methods to the Alpine component, and `panel.js` that assembles it.
+topic that adds methods to the Alpine component (`router.js` chooses the page), and `panel.js`
+that assembles it. `theme.js` runs first, in the head, so the theme applies before the first
+paint.
 
 User-visible text lives in the `T` object in `js/strings.js`. Add new strings there rather than in
 `index.html` or in the middle of the code, and keep them in English.

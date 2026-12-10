@@ -1,0 +1,84 @@
+"use strict";
+// Pages are chosen by the URL hash (#/record, #/datasets/<name>), so the server needs no routes
+// and the one WebSocket stays open while the user moves around. Changing pages sends no command.
+
+const PAGES = ["control", "record", "datasets", "jobs", "health", "settings"];
+const CAMERA_PAGES = ["control", "record"];
+
+function parseHash(hash) {
+  const match = /^#\/([a-z]+)(?:\/(.*))?$/.exec(hash || "");
+  if (!match || !PAGES.includes(match[1])) return { page: "control", item: null };
+  let item = null;
+  try { item = match[2] ? decodeURIComponent(match[2]) : null; } catch (e) { /* bad escape */ }
+  return { page: match[1], item };
+}
+
+const routerMixin = {
+    route() {
+      const { page, item } = parseHash(location.hash);
+      const changed = page !== this.page;
+      this.page = page;
+      this.selected = page === "datasets" ? item : null;
+      if (!changed) return;
+      this.closeConfirms();
+      if (page === "datasets") this.loadDatasets();
+      if (page === "settings") this.loadConfig();
+      this.syncCamera(); // no stream on pages without the camera
+    },
+    // Opening the panel while a recording session runs goes to it.
+    followRecording(state) {
+      if (this.routed) return;
+      this.routed = true;
+      if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
+    },
+    openDataset(name) { location.hash = `#/datasets/${encodeURIComponent(name)}`; },
+    closeDataset() { location.hash = "#/datasets"; },
+    selectedDataset() {
+      return this.selected ? this.datasetRows().find((d) => d.name === this.selected) || null : null;
+    },
+    // 01 connect .. 05 train: where the user is in the workflow.
+    flowSteps() {
+      const state = this.status.state;
+      const connected = !["DISCONNECTED", "CONNECTING", "ERROR"].includes(state);
+      const recording = RECORD_STATES.includes(state);
+      const current = !connected ? 0 : recording ? 2 : 1;
+      return T.flow.map((label, i) => ({
+        number: String(i + 1).padStart(2, "0"),
+        label,
+        state: i >= 3 ? "soon" : i < current ? "done" : i === current ? "current" : "todo",
+        href: i === 2 ? "#/record" : "#/control",
+      }));
+    },
+    preflight() {
+      const calib = Object.values(this.status.calibration || {});
+      const camera = this.status.camera || {};
+      return [
+        { label: T.checkArms, ok: !["DISCONNECTED", "CONNECTING", "ERROR"].includes(this.status.state) },
+        { label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
+        { label: T.checkCamera, ok: this.cameraReachable() && !camera.problem },
+        { label: T.checkRest, ok: this.restValid(), optional: true },
+      ];
+    },
+    metricTiles() {
+      const metrics = this.status.metrics || {};
+      return T.metrics.map(([key, label, unit]) => ({
+        key, label, unit,
+        value: typeof metrics[key] === "number" ? String(Math.round(metrics[key] * 10) / 10) : T.none,
+      }));
+    },
+    configRows() {
+      const c = this.cfg || {};
+      const rows = [[T.cfgDevice, c.name]];
+      if (c.mock) rows.push([T.cfgKind, T.cfgMock]);
+      for (const arm of ARMS) {
+        const side = arm === "follower" ? c.robot : c.teleop;
+        if (side) rows.push([arm, [side.id, side.port].filter(Boolean).join(" · ")]);
+      }
+      for (const [name, cam] of Object.entries(c.cameras || {})) {
+        rows.push([`${T.camera} ${name}`, `${cam.path} · ${cam.width}×${cam.height} · ${cam.fps} fps`]);
+      }
+      if (c.loop) rows.push([T.cfgLoop, `teleop ${c.loop.teleop_hz} Hz · record ${c.loop.record_hz} Hz`]);
+      if (c.estop_mode) rows.push([T.cfgEstop, c.estop_mode]);
+      return rows.map(([label, value]) => ({ label, value: value || T.none }));
+    },
+};
