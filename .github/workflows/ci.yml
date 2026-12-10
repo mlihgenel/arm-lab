@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 4 * * 1" # weekly: also runs the macOS job
   workflow_dispatch:
 
 permissions:
@@ -34,9 +36,7 @@ jobs:
         os: [ubuntu-latest]
         python: ["3.10", "3.11", "3.12", "3.13"]
         include:
-          # One macOS and two Windows jobs: their runner minutes cost more in a private repo.
-          - os: macos-latest
-            python: "3.12"
+          # Two Windows jobs: their runner minutes count double in a private repo.
           - os: windows-latest
             python: "3.10"
           - os: windows-latest
@@ -48,9 +48,24 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --extra dev
-      # macOS runners coalesce timers: loop-rate assertions run on Linux (the main target) and
-      # Windows (where the agent asks for 1 ms timer resolution, see armlab/oscompat.py).
-      - run: uv run pytest -q ${{ runner.os == 'macOS' && '-m "not timing"' || '' }}
+      # Loop-rate (timing) tests run here: Linux is the main target, and on Windows the agent
+      # asks for 1 ms timer resolution (armlab/oscompat.py).
+      - run: uv run pytest -q
+
+  # macOS minutes count ten times in a private repo, so this job runs weekly and on demand
+  # (Actions -> CI -> Run workflow); the suite also runs on a Mac before each change is pushed.
+  # Move it back into the matrix when the repository is public (free minutes).
+  test-macos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra dev
+      # macOS runners coalesce timers: no loop-rate assertions here
+      - run: uv run pytest -q -m "not timing"
 
   # The wheel must work outside the source tree: static files and the mock device come from
   # the package, the command starts a working agent, and `armlab stop` shuts it down through

@@ -1,7 +1,7 @@
 """Wire protocol: commands, replies and the status snapshot (schema v1).
 
-Single source of truth for message shapes (docs/protocol.md).
-Field names deliberately mirror the letidy v1 protocol so a ZMQ bridge can reuse them later.
+Single source of truth for message shapes (docs/protocol.md). Field names are kept
+transport-neutral, so a bridge to another transport (for example ZMQ) can reuse them.
 """
 
 from __future__ import annotations
