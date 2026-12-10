@@ -8,7 +8,7 @@ const ALLOWED = {
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
     "record_start", "preview_set", "camera_reconnect"],
-  TELEOP: ["preview_set"],
+  TELEOP: ["preview_set", "camera_reconnect"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
   RESETTING: ["record_next", "record_stop", "preview_set", "camera_reconnect"],
   SAVING: ["record_next", "record_stop", "preview_set"],

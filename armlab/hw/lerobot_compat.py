@@ -208,3 +208,18 @@ def discard_episode_buffer(dataset: Any) -> None:
         return
     for key in dataset.meta.camera_keys:
         shutil.rmtree(dataset._get_image_file_dir(int(index), key), ignore_errors=True)
+
+
+# ---------------------------------------------------------------- follower
+
+
+def send_action(robot: Any, action: dict[str, float]) -> dict[str, float]:
+    """``robot.send_action`` without LeRobot's "every camera is open" requirement.
+
+    LeRobot counts the robot as connected only while all its cameras are, and refuses to send
+    otherwise, so a dropped or reconnecting camera would stop the arm. The goal itself only needs
+    the motor bus, which raises on its own when it is closed. Both lines wrap the method with
+    ``functools.wraps``, which keeps the undecorated function.
+    """
+    raw = getattr(type(robot).send_action, "__wrapped__", None)
+    return raw(robot, action) if raw is not None else robot.send_action(action)

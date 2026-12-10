@@ -44,6 +44,7 @@ const T = {
     ["max_tick_late_ms", "worst late tick", "ms"],
     ["camera_wait_max_ms", "worst camera wait", "ms"],
     ["suspicious_readings", "suspicious servo reads", ""],
+    ["camera_drops", "camera drops", ""],
   ],
   appearance: "Appearance",
   device: "Device",

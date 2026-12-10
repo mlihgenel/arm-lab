@@ -696,27 +696,50 @@ def test_camera_reconnect_refuses_other_errors():
         r.close()
 
 
-def test_silent_camera_is_reported_while_idle(monkeypatch):
+def test_silent_camera_is_reopened_while_teleop_keeps_running(monkeypatch):
     import armlab.worker as worker_mod
 
     monkeypatch.setattr(worker_mod, "CAMERA_SILENT_S", 0.3)
-    monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.3)
+    monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.2)
     r = make()
     try:
-        r.cmd(C.CONNECT)
-        assert r.worker.snapshot().camera.problem is None
-        r.camera.faults = frozenset({"camera_stall"})
-        r.camera.connect()  # restart the stalled clock: its timestamp now stays put
-        assert r.wait_for(lambda s: s.camera.problem == worker_mod.CAMERA_SILENT_MSG, timeout=3)
-        assert r.wait_for(lambda s: worker_mod.CAMERA_SILENT_MSG in (s.message or ""), timeout=3)
-        assert r.state == State.IDLE  # a warning, not a trip
+        connect = r.camera.connect
 
-        r.camera.faults = frozenset()
-        assert isinstance(r.cmd(C.CAMERA_RECONNECT), Ack)
-        assert r.wait_for(lambda s: s.camera.problem is None and not s.message)
-        assert r.state == State.IDLE
+        def slow_connect():  # opening a camera takes a while; the device itself is fine again
+            time.sleep(0.6)
+            r.camera.faults = frozenset()
+            connect()
+
+        r.cmd(C.CONNECT)
+        r.cmd(C.TELEOP_START)
+        assert r.wait_for(lambda s: s.job.phase == "follow", timeout=5)
+        r.camera.connect = slow_connect
+        r.camera.faults = frozenset({"camera_stall"})
+        connect()  # freeze the capture timestamp now
+        r.calls.clear()
+        assert r.wait_for(lambda s: s.camera.problem == worker_mod.CAMERA_RECONNECTING_MSG)
+        sent = sum(1 for _, name in r.calls if name == "write_goal")
+        assert r.wait_for(lambda s: s.camera.problem is None, timeout=5)
+        # the control loop never stopped while the camera was being opened (about 0.6 s)
+        assert sum(1 for _, name in r.calls if name == "write_goal") - sent > 20
+        assert r.state == State.TELEOP
     finally:
         r.close()
+
+
+def test_the_button_reopens_the_camera_and_disconnect_waits_for_it(rig):
+    rig.cmd(C.CONNECT)
+    connect = rig.camera.connect
+
+    def slow_connect():
+        time.sleep(0.4)
+        connect()
+
+    rig.camera.connect = slow_connect
+    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), Ack)
+    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), Ack)  # already running
+    assert isinstance(rig.cmd(C.DISCONNECT), Ack)
+    assert not rig.camera.connected  # closed after the reconnect had finished, not before
 
 
 def test_camera_reconnect_needs_connected_arms(rig):

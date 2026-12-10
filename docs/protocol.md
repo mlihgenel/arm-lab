@@ -46,7 +46,7 @@ when the configuration is loaded). Default port: 8000.
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |
-| `camera_reconnect` | — | close and reopen only the camera (IDLE, or between episodes of a recording session); fails unless new frames arrive within 2 s |
+| `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
 
 Replies:
 

@@ -126,8 +126,13 @@ dataset. The **Stop** button during recording discards the running episode inste
 toggle turns the countdown and recording beeps on or off.
 
 If the camera stops during an episode, that episode is discarded and the session stays open in
-**Ready**; episodes already saved are kept. Check the cable, press **Reconnect camera**, then
-record the episode again. A new episode does not start while the camera sends no frames.
+**Ready**; episodes already saved are kept. Record the episode again once the picture is back. A
+new episode does not start while the camera sends no frames.
+
+The agent reopens a camera that went silent by itself, without touching the arms: teleoperation
+goes on meanwhile. If it cannot, it tries again after 2, 5, 10 and then every 30 seconds, and the
+**Reconnect camera** button tries at once. The Health page counts the drops; a camera that drops
+repeatedly usually has a bad cable.
 
 ### Health, calibration, log
 

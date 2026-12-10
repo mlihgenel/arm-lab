@@ -4,6 +4,10 @@
 
 First release as arm-lab.
 
+- A camera that stops delivering frames is reopened automatically in the background, while
+  teleoperation goes on.
+- Fixed: LeRobot refuses to send a goal while a camera is closed, so a camera that failed to open
+  (or to reopen) would have stopped the arm with an error. Goals now need only the motor bus.
 - The panel page has a Content-Security-Policy (own files only, no framing).
 - A 3D view of the arm (follower, with the leader as a ghost) drawn in the browser; the 2D drawing
   remains when WebGL is not available.

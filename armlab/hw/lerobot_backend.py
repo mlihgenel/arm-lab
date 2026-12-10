@@ -216,7 +216,7 @@ class LeRobotArm:
             raise RuntimeError("only the follower accepts goals")
         if not self.configured:
             raise RuntimeError("follower is not configured (calibration mismatch?)")
-        sent = self.dev.send_action({f"{k}.pos": v for k, v in action.items()})
+        sent = lerobot_compat.send_action(self.dev, {f"{k}.pos": v for k, v in action.items()})
         return _strip(sent)
 
     def read_health(self) -> Health:
@@ -288,7 +288,9 @@ class LeRobotCamera:
     def disconnect(self) -> None:
         if self.arm._dev is None:
             return
-        if self.cam.is_connected:
+        # Also after the device vanished: its reader thread may have died while the capture
+        # object still looks open (or the other way round).
+        if self.cam.is_connected or getattr(self.cam, "thread", None) is not None:
             self.cam.disconnect()
 
 

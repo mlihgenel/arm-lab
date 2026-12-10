@@ -70,8 +70,11 @@ FAST_STATES = frozenset(
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
 CAMERA_WAIT_LOG_MS = 150
 CAMERA_SILENT_S = 3.0  # no new frame for this long outside a recording -> camera warning
-CAMERA_VERIFY_S = 2.0  # camera_reconnect: a second, newer frame must arrive within this
-CAMERA_SILENT_MSG = "Camera sends no frames: check its cable, then reconnect the camera."
+CAMERA_VERIFY_S = 2.0  # a reopened camera must deliver a second, newer frame within this
+CAMERA_RETRY_S = (2.0, 5.0, 10.0, 30.0)  # waits between automatic reconnects; the last repeats
+CAMERA_JOIN_TIMEOUT_S = 15.0  # longest wait for a running reconnect before the hardware closes
+CAMERA_SILENT_MSG = "Camera sends no frames: reconnecting. If it keeps failing, check its cable."
+CAMERA_RECONNECTING_MSG = "Reconnecting the camera..."
 COMM_ERRNOS = {errno.EIO, errno.ENXIO, errno.ENODEV, errno.EBADF, errno.EPIPE}
 # Windows error codes of a serial port whose USB device went away: file not found, bad command,
 # device not functioning, no such device, operation aborted, device not connected.
@@ -162,6 +165,10 @@ class Worker:
         self._hw_connected = False
         self._camera_ok = False
         self._camera_problem: str | None = None  # why the camera is not open
+        self._camera_job: threading.Thread | None = None  # reopens the camera off this thread
+        self._camera_job_error: str | None = None
+        self._camera_failures = 0  # reconnects in a row that did not work
+        self._camera_retry_at = 0.0
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
         self._warning: str | None = None
@@ -394,6 +401,7 @@ class Worker:
         self._last_tick = now
         self._poll_background(now)
         self._check_client_gone(now)
+        self._watch_camera(now)
         if self._hw_connected and self._state in MONITORED:
             lead = self.leader.read_positions()
             foll: Positions | None = None
@@ -656,6 +664,13 @@ class Worker:
         self._error_msg = None
 
     def _cleanup_hw(self) -> None:
+        if self._camera_job is not None:  # never close the camera while it is being opened
+            self._camera_job.join(CAMERA_JOIN_TIMEOUT_S)
+            if self._camera_job.is_alive():
+                log.warning("camera reconnect still running at disconnect")
+            self._camera_job = None
+        self._camera_failures = 0
+        self._camera_retry_at = 0.0
         for _, arm, cfg in self._arms():
             try:
                 torque_off = cfg.disable_torque_on_disconnect if arm is self.follower else True
@@ -775,32 +790,77 @@ class Worker:
         return stamp is not None and time.perf_counter() - stamp <= OBS_MAX_FRAME_AGE_MS / 1000
 
     def _camera_reconnect(self, cmd: Command) -> Result:
-        """Close and reopen only the camera; the arms keep holding."""
+        """The panel's button: reopen the camera now instead of waiting for the next retry."""
         if self.camera is None:
             return self._err(cmd, ErrorCode.RANGE, "no camera in the device file")
         if not self._hw_connected:
             return self._err(cmd, ErrorCode.BUSY, "hardware not connected")
-        recording = self._state == State.RESETTING
-        if recording:
-            if self._phase != "ready":
-                return self._err(cmd, ErrorCode.BUSY, "only between episodes")
-            self.follower.hold()  # the loop is blocked while the camera reopens
+        if self._state == State.RESETTING and self._phase != "ready":
+            return self._err(cmd, ErrorCode.BUSY, "only between episodes")
+        self._camera_failures = 0
+        self._start_camera_job()
+        return self._ack(cmd)
+
+    def _watch_camera(self, now: float) -> None:
+        """Collect a finished reconnect, or start one when the camera went silent.
+
+        The arms keep working meanwhile: only the camera is touched, on its own thread. Nothing
+        is reopened while frames are being recorded (that episode is discarded first)."""
+        if self._camera_job is not None:
+            if not self._camera_job.is_alive():
+                self._finish_camera_job(now)
+            return
+        if (
+            self.camera is None
+            or not self._hw_connected
+            or self._state in (State.DISCONNECTED, State.CONNECTING, State.PARKING)
+            or self._phase in ("countdown", "recording")
+            or now < self._camera_retry_at
+            or self._camera_trouble() is None
+        ):
+            return
+        self._start_camera_job()
+
+    def _start_camera_job(self) -> None:
+        if self._camera_job is not None:
+            return
+        if self._camera_ok:  # it was working until now
+            self._metrics["camera_drops"] = (self._metrics.get("camera_drops") or 0.0) + 1
+            log.warning("camera stopped delivering frames; reconnecting")
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)
+        self._camera_problem = CAMERA_RECONNECTING_MSG
+        self._camera_job_error = None
+        self._camera_job = threading.Thread(
+            target=self._reopen_camera, name="camera-reconnect", daemon=True
+        )
+        self._camera_job.start()
+
+    def _reopen_camera(self) -> None:  # runs on the reconnect thread; touches only the camera
+        assert self.camera is not None
         try:
             self.camera.disconnect()
         except Exception as exc:  # noqa: BLE001  (an unplugged camera may fail to close)
-            log.warning("camera disconnect failed: %s", exc)
+            log.debug("camera disconnect failed: %s", exc)
         try:
             self.camera.connect()
             self._wait_for_new_frame()
         except Exception as exc:  # noqa: BLE001
-            self._camera_problem = f"Could not open camera: {exc}"
+            self._camera_job_error = str(exc)
+
+    def _finish_camera_job(self, now: float) -> None:
+        self._camera_job = None
+        error = self._camera_job_error
+        if error is not None:
+            wait = CAMERA_RETRY_S[min(self._camera_failures, len(CAMERA_RETRY_S) - 1)]
+            self._camera_failures += 1
+            self._camera_retry_at = now + wait
+            self._camera_problem = f"Could not open camera: {error}. Trying again; check its cable."
             self._warning = self._camera_problem
-            log.warning("camera reconnect failed: %s", exc)
-            if recording:
-                self._start_approach()
-            return self._err(cmd, ErrorCode.INTERNAL, self._camera_problem)
+            log.warning("camera reconnect failed (next try in %.0f s): %s", wait, error)
+            return
+        self._camera_failures = 0
+        self._camera_retry_at = now + CAMERA_RETRY_S[0]
         self._camera_problem = None
         self._camera_ok = True
         self._apply_preview()
@@ -809,9 +869,6 @@ class Worker:
         if self._rec is not None:
             self._rec.camera_note = None
         log.info("camera reconnected")
-        if recording:
-            self._start_approach()
-        return self._ack(cmd)
 
     def _wait_for_new_frame(self) -> None:
         """Raise TimeoutError unless the capture timestamp moves within CAMERA_VERIFY_S
@@ -1131,6 +1188,8 @@ class Worker:
                 # observation is the one decided while it was current.
                 t0 = time.perf_counter()
                 try:
+                    if self._camera_job is not None:
+                        raise TimeoutError("the camera is reconnecting")
                     obs = self.follower.observe()
                 except TimeoutError as exc:
                     self._drop_episode_without_camera(rec, exc, now)
@@ -1185,6 +1244,9 @@ class Worker:
         rec = self._rec
         assert rec is not None
         rec.next_queued = False
+        if not self._camera_fresh():  # e.g. a queued episode while the camera reconnects
+            self._enter_ready(now)
+            return
         if rec.countdown_s <= 0:
             self._begin_episode(now)
             return

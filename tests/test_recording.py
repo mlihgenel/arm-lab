@@ -523,29 +523,32 @@ def test_camera_timeout_discards_the_episode_and_keeps_the_session(setup):
     assert isinstance(result, ErrorMsg) and result.code == ErrorCode.BUSY
 
 
-def test_camera_reconnect_between_episodes_continues_the_session(setup, monkeypatch):
+def test_camera_comes_back_by_itself_between_episodes(setup, monkeypatch):
     import armlab.worker as worker_mod
 
-    monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.3)
+    monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.2)
+    monkeypatch.setattr(worker_mod, "CAMERA_RETRY_S", (0.2,))
     rig, factory, _ = setup
     rig.follower.camera = ("front", rig.camera)
-    start(rig, episodes=1, episode_s=0.4)
+    start(rig, episodes=1, episode_s=30)
     assert wait_phase(rig, "ready")
-    rig.camera.faults = frozenset({"camera_stall"})
-    rig.camera.connect()  # freeze the capture timestamp "now"
-    assert rig.wait_for(lambda s: s.camera.age_ms is not None and s.camera.age_ms > 300)
-    assert isinstance(rig.cmd(C.RECORD_NEXT), ErrorMsg)
-
-    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), ErrorMsg)  # still unplugged
-    assert wait_phase(rig, "approach") and wait_phase(rig, "ready")  # session still there
-    rig.camera.faults = frozenset()
-    connects = sum(1 for _, name in rig.calls if name == "connect")
-    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), Ack)
-    assert wait_phase(rig, "approach") and wait_phase(rig, "ready")  # back to the leader first
-    # only the camera was reopened, not the arms
-    assert sum(1 for _, name in rig.calls if name == "connect") == connects + 1
-    assert rig.wait_for(lambda s: s.camera.problem is None)
     rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    connects = sum(1 for _, name in rig.calls if name == "connect")
+    rig.camera.faults = frozenset({"camera_stall"})  # unplugged mid-episode
+    assert wait_phase(rig, "ready")
+    assert rig.wait_for(lambda s: "Could not open camera" in (s.camera.problem or ""), timeout=5)
+    rig.camera.faults = frozenset()  # plugged back in: no button needed
+    assert rig.wait_for(lambda s: s.camera.problem is None and not s.message, timeout=5)
+    snap = rig.worker.snapshot()
+    assert snap.state == State.RESETTING and snap.metrics["camera_drops"] == 1
+    # only the camera was reopened, never the arms
+    names = [(thread, name) for thread, name in rig.calls if name == "connect"]
+    assert all(thread == "camera-reconnect" for thread, _ in names[connects:])
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    assert rig.wait_for(lambda s: (s.job.frame or 0) > 30, timeout=3)
+    rig.cmd(C.RECORD_STOP)
     assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)
     assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
 
