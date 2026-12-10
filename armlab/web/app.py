@@ -38,8 +38,19 @@ from armlab.protocol import (
 
 STATIC_DIR = Path(__file__).parent / "static"
 # Windows reads MIME types from the registry, where .js is sometimes text/plain; with nosniff
-# (below) the browser would then refuse to run the panel's scripts.
-for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg")):
+# (below) the browser would then refuse to run the panel's scripts. Python also lacks some of
+# these on its own (.mjs, .glb, .woff2 depend on the version and the OS).
+MIME_TYPES = {
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".json": "application/json",
+    ".glb": "model/gltf-binary",
+    ".woff2": "font/woff2",
+    ".wasm": "application/wasm",
+}
+for _ext, _type in MIME_TYPES.items():
     mimetypes.add_type(_type, _ext)
 PUSH_INTERVAL_S = 0.1  # WS status push period (~10 Hz)
 CMD_TIMEOUT_S = 2.0  # max wait for the worker to answer a command

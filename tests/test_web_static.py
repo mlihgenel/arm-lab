@@ -11,6 +11,27 @@ import pytest
 STATIC = Path(__file__).resolve().parent.parent / "armlab/web/static"
 
 
+def own_files(*suffixes: str) -> list[Path]:
+    """The panel's own files: everything but vendored third-party code."""
+    return sorted(
+        p
+        for p in STATIC.rglob("*")
+        if p.suffix in suffixes and "vendor" not in p.parts and not p.name.startswith("alpine")
+    )
+
+
+def panel_scripts() -> list[Path]:
+    """The panel's classic scripts, in the order index.html loads them (Alpine excluded)."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    paths = re.findall(r'<script defer src="/static/([^"]+)"', html)
+    return [STATIC / p for p in paths if not p.startswith("alpine")]
+
+
+def panel_js() -> str:
+    """The classic scripts joined: they share one global scope in the browser."""
+    return "\n".join(p.read_text(encoding="utf-8") for p in panel_scripts())
+
+
 def test_init_is_not_called_twice():
     """Alpine calls ``init()`` itself; ``x-init="init()"`` as well opened two WebSockets (M0 bug).
 
@@ -18,7 +39,7 @@ def test_init_is_not_called_twice():
     the page flapped between connected and disconnected.
     """
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     assert re.search(r"\binit\s*\(\)\s*\{", js), "panel() defines init()"
     assert not re.search(r'x-init\s*=\s*"\s*init\(\)', html)
 
@@ -29,24 +50,27 @@ def test_javascript_parses():
     node = shutil.which("node")
     if node is None:
         return  # optional locally; CI runners ship node
-    out = subprocess.run([node, "--check", str(STATIC / "app.js")], capture_output=True, text=True)
-    assert out.returncode == 0, out.stderr
+    scripts = own_files(".js", ".mjs")
+    assert scripts
+    for path in scripts:
+        out = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
 
 
 def test_no_cdn_references():
-    for name in ("index.html", "app.js", "style.css"):
-        text = (STATIC / name).read_text(encoding="utf-8")
-        assert not re.search(r"https?://(?!127\.0\.0\.1|localhost)", text), name
+    for path in own_files(".html", ".js", ".mjs", ".css", ".json"):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"https?://(?!127\.0\.0\.1|localhost|www\.w3\.org/)", text), path.name
 
 
 def test_m1_features_referenced():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     assert "calib_write" in js
     assert "/api/camera/snapshot.jpg" in js
 
 
 def test_m3_rest_and_park_referenced():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     for name in ("rest_save", "rest_go", "park"):
         assert re.search(rf"""["']{name}["']""", js), name
     assert "/api/stop" in js
@@ -54,7 +78,7 @@ def test_m3_rest_and_park_referenced():
 
 
 def test_allowed_mirror_parking_has_no_commands():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     block = re.search(r"const\s+ALLOWED\s*=\s*\{(.*?)\};", js, re.S)
     assert block, "ALLOWED table not found"
     parking = re.search(r"\bPARKING\s*:\s*\[([^\]]*)\]", block.group(1))
@@ -65,7 +89,7 @@ def test_allowed_mirror_parking_has_no_commands():
 def test_allowed_mirror_matches_state_table():
     from armlab.state import ALLOWED
 
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     block = re.search(r"const\s+ALLOWED\s*=\s*\{(.*?)\};", js, re.S).group(1)
     parsed = {
         st: set(re.findall(r"""["'](\w+)["']""", body))
@@ -76,7 +100,7 @@ def test_allowed_mirror_matches_state_table():
 
 
 def test_m2_camera_preview_referenced():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert "/api/camera.mjpg" in js
     assert re.search(r"""["']preview_set["']""", js)
@@ -87,7 +111,7 @@ def test_m2_camera_preview_referenced():
 
 
 def test_m4_recording_referenced():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     for name in ("record_start", "record_next", "record_rerecord", "record_stop"):
         assert re.search(rf"""["']{name}["']""", js), name
     assert "/api/datasets" in js
@@ -96,7 +120,7 @@ def test_m4_recording_referenced():
 
 
 def test_user_paced_recording_referenced():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     for name in (
         "countdown_s",
@@ -119,7 +143,7 @@ def test_user_paced_recording_referenced():
 
 
 def test_space_stays_estop():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     onkey = re.search(r"onKey\(ev\)\s*\{(.*?)\n    \},", js, re.S)
     assert onkey, "onKey not found"
     body = onkey.group(1)
@@ -147,7 +171,9 @@ const context = vm.createContext({
     return { ok: true, json: async () => ({ type }) };
   },
 });
-vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+for (const file of process.argv.slice(1)) {
+  vm.runInContext(fs.readFileSync(file, "utf8"), context);
+}
 vm.runInContext(`
   const view = panel();
   view.status = { state: "RESETTING", job: { phase: "ready", phase_token: "ready-1" } };
@@ -172,7 +198,10 @@ vm.runInContext(`
 context.verify(assert, sent).catch((err) => { console.error(err); process.exitCode = 1; });
 """
     out = subprocess.run(
-        [node, "-e", script, str(STATIC / "app.js")], capture_output=True, text=True, timeout=5
+        [node, "-e", script, *map(str, panel_scripts())],
+        capture_output=True,
+        text=True,
+        timeout=5,
     )
     assert out.returncode == 0, out.stderr
 
@@ -180,7 +209,24 @@ context.verify(assert, sent).catch((err) => { console.error(err); process.exitCo
 def test_heartbeat_does_not_run_on_a_timer():
     """Background tabs throttle timers (Chrome: once a minute); a setInterval ping let the agent
     drop the socket every ~13 s while the panel sat in a hidden tab (Orin run, 10.12.2026)."""
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    js = panel_js()
     assert "setInterval(" not in js
     onmessage = js[js.index("ws.onmessage") : js.index("ws.onclose")]
     assert 'ws.send("ping")' in onmessage
+
+
+def test_every_static_file_is_packaged_and_has_a_mime_type():
+    from armlab.web.app import MIME_TYPES
+
+    for path in STATIC.rglob("*"):
+        if path.is_dir() or path.name.startswith("."):
+            continue
+        # package-data: web/static/* and web/static/**/*
+        assert path.is_relative_to(STATIC)
+        if path.suffix not in {".html", ".md", ".txt", ""}:
+            assert path.suffix in MIME_TYPES, path.name
+
+
+def test_package_data_includes_subfolders():
+    pyproject = (STATIC.parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"web/static/**/*"' in pyproject
