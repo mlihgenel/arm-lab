@@ -25,3 +25,7 @@ First release as arm-lab.
   guards the request), so the arm is parked and the dataset closed on Windows too; SIGTERM is
   the fallback on Linux and macOS. Platform differences (process checks, detaching, port checks)
   live in `armlab/oscompat.py`; files and logs are written as UTF-8 on every OS.
+- Loop timing on Windows: the agent asks for 1 ms timer resolution while it runs, and the worker,
+  preview and cameras share `time.perf_counter()` (before Python 3.13, Windows' `time.monotonic()`
+  advances in 15.6 ms steps, about a whole 60 Hz period). Dataset save threads run at lower
+  priority on every OS (macOS: utility QoS class, Windows: below-normal thread priority).

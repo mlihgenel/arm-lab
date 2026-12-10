@@ -14,7 +14,7 @@ from armlab.config import PreviewConfig
 
 class FakeCamera:
     def __init__(self) -> None:
-        self.ts = time.monotonic()
+        self.ts = time.perf_counter()
         self.reads: list[float] = []
 
     def latest_timestamp(self) -> float:

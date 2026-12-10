@@ -100,13 +100,17 @@ OBS_MAX_FRAME_AGE_MS = 200
 
 
 class CameraBackend(Protocol):
+    """Timestamps are ``time.perf_counter()`` values: the clock LeRobot's cameras stamp frames
+    with, and the one the worker schedules its loop on. (``time.monotonic()`` ticks in 15.6 ms
+    steps on Windows before Python 3.13; on Linux and macOS the two are the same clock.)"""
+
     def connect(self) -> None: ...
 
     def latest_timestamp(self) -> float | None:
-        """Monotonic timestamp of the last capture, even if it has since gone stale."""
+        """Timestamp of the last capture, even if it has since gone stale."""
 
     def read_latest(self, max_age_ms: float) -> tuple[np.ndarray, float]:
-        """Non-blocking peek at the newest frame -> (RGB uint8 HxWx3, monotonic timestamp).
+        """Non-blocking peek at the newest frame -> (RGB uint8 HxWx3, timestamp).
 
         Raises TimeoutError if no frame newer than ``max_age_ms`` exists.
         """

@@ -12,3 +12,14 @@ import tempfile
 _ROOT = tempfile.mkdtemp(prefix="armlab-tests-")
 for _name in ("CONFIG", "DATA", "STATE"):
     os.environ[f"ARMLAB_{_name}_DIR"] = os.path.join(_ROOT, _name.lower())
+
+import pytest  # noqa: E402
+
+from armlab import oscompat  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _high_res_timer():
+    """Like the agent: Windows sleeps in 1 ms steps, so loop-rate tests measure the code."""
+    with oscompat.high_res_timer():
+        yield

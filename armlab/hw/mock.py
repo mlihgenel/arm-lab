@@ -81,7 +81,7 @@ class MockArm:
         self.voltage_v: float = 12.5 if role == "follower" else 5.5
         self.temp_c: dict[str, float] = {j: 27.0 for j in JOINTS}
         self._pos: Positions = dict(REST_POSE)
-        self._last_update = time.monotonic()
+        self._last_update = time.perf_counter()
         self._calib_fixed = False
 
     def _log(self, name: str) -> None:
@@ -92,7 +92,7 @@ class MockArm:
         self._log("connect")
         self.connected = True
         self.torque_on = self.role == "follower"
-        self._last_update = time.monotonic()
+        self._last_update = time.perf_counter()
 
     def disconnect(self, *, torque_off: bool) -> None:
         self._log("disconnect")
@@ -113,7 +113,7 @@ class MockArm:
         self._calib_fixed = True
 
     def _leader_positions(self) -> Positions:
-        t = time.monotonic()
+        t = time.perf_counter()
         out: Positions = {}
         for i, joint in enumerate(JOINTS):
             s = math.sin(2 * math.pi * (0.1 + 0.03 * i) * t + i * 1.0)
@@ -125,7 +125,7 @@ class MockArm:
 
     def _advance(self) -> None:
         """Move follower positions toward the goal with a first-order lag."""
-        now = time.monotonic()
+        now = time.perf_counter()
         dt = max(0.0, now - self._last_update)
         self._last_update = now
         alpha = 1.0 - math.exp(-dt / _FOLLOWER_TAU_S)
@@ -234,7 +234,7 @@ class MockCamera:
     def connect(self) -> None:
         self._log("connect")
         self.connected = True
-        self._first = self._frame(time.monotonic())
+        self._first = self._frame(time.perf_counter())
 
     def latest_timestamp(self) -> float | None:
         first = self._first
@@ -244,14 +244,14 @@ class MockCamera:
         if "camera_stall" in self.faults:
             return start
         fps = max(self.cfg.fps, 1)
-        return start + int((time.monotonic() - start) * fps) / fps
+        return start + int((time.perf_counter() - start) * fps) / fps
 
     def read_latest(self, max_age_ms: float) -> tuple[np.ndarray, float]:
         self._log("read_latest")
         if not self.connected or self._first is None:
             raise TimeoutError("camera not connected")
         ts = self.latest_timestamp()
-        if ts is None or (time.monotonic() - ts) * 1000 > max_age_ms:
+        if ts is None or (time.perf_counter() - ts) * 1000 > max_age_ms:
             raise TimeoutError(f"no frame newer than {max_age_ms} ms")
         if "camera_stall" in self.faults:
             return self._first

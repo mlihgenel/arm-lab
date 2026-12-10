@@ -154,7 +154,7 @@ class PreviewEncoder:
 
     def latest(self) -> tuple[int, bytes] | None:
         with self._lock:
-            if self._jpeg is None or self._stale(time.monotonic()):
+            if self._jpeg is None or self._stale(time.perf_counter()):
                 return None
             return self._seq, self._jpeg
 
@@ -170,7 +170,7 @@ class PreviewEncoder:
     def stats(self) -> tuple[float | None, float | None, bool]:
         """Rolling JPEG output FPS, JPEG source frame age (ms) and preview staleness."""
         with self._lock:
-            now = time.monotonic()
+            now = time.perf_counter()
             self._prune_outputs(now)
             fps = len(self._out_stamps) / FPS_WINDOW_S if self._active() else None
             ts = self._last_frame_ts
@@ -245,7 +245,7 @@ class PreviewEncoder:
                 log.exception("preview: JPEG encoding failed")
             return ts
         with self._lock:
-            now = time.monotonic()
+            now = time.perf_counter()
             if self._generation != generation or (now - ts) * 1000 > MAX_FRAME_AGE_MS:
                 return ts  # detached or switched off while encoding
             self._jpeg = jpeg

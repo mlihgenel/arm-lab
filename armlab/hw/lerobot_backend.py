@@ -36,7 +36,6 @@ from armlab.hw.base import (
 log = logging.getLogger(__name__)
 
 CALIB_FIELDS = ("homing_offset", "range_min", "range_max")
-_PERF_TO_MONOTONIC = time.monotonic() - time.perf_counter()
 
 
 def _strip(d: dict[str, Any]) -> dict[str, float]:
@@ -257,7 +256,7 @@ def _read_camera_frame(cam: Any, max_age_ms: float):
     age_ms = (time.perf_counter() - stamp) * 1000
     if age_ms > max_age_ms:
         raise TimeoutError(f"{cam}: frame is {age_ms:.1f} ms old (limit {max_age_ms} ms)")
-    return frame, stamp + _PERF_TO_MONOTONIC
+    return frame, stamp
 
 
 class LeRobotCamera:
@@ -281,7 +280,7 @@ class LeRobotCamera:
     def latest_timestamp(self) -> float | None:
         with self.cam.frame_lock:
             stamp = self.cam.latest_timestamp
-        return None if stamp is None else stamp + _PERF_TO_MONOTONIC
+        return stamp
 
     def disconnect(self) -> None:
         if self.arm._dev is None:

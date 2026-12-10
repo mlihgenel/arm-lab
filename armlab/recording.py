@@ -256,7 +256,6 @@ def mock_dataset_factory(slow: bool = False) -> DatasetFactory:
 # LeRobot 0.7 takes these as encoder settings; 0.4 needs the patched encoder below.
 X264_OPTIONS = {"preset": "veryfast", "threads": "2"}
 PNG_COMPRESS_LEVEL = 0  # temporary frames, deleted after encoding: favour CPU over size
-SAVE_THREAD_NICE = 10
 
 
 def _encode_video_frames(
@@ -340,14 +339,6 @@ def _configure_lerobot_writer(dataset: Any, patch_encoder: bool) -> None:
         original_save_image(image, fpath, PNG_COMPRESS_LEVEL)
 
     writer._save_image = save_image
-
-
-def lower_current_thread_priority() -> None:
-    """Background save/finalize threads yield the CPU to the 60 Hz control loop (Linux)."""
-    try:
-        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), SAVE_THREAD_NICE)
-    except (AttributeError, OSError):
-        pass
 
 
 class LeRobotDatasetBackend:

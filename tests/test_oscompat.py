@@ -7,7 +7,10 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
+
+import pytest
 
 from armlab import oscompat
 
@@ -52,3 +55,19 @@ def test_port_free_detects_a_listening_socket():
 def test_can_print_checks_the_stream_encoding():
     assert oscompat.can_print("✓", io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
     assert not oscompat.can_print("✓", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+
+
+def test_lower_current_thread_priority_works_on_this_os():
+    result = []
+    t = threading.Thread(target=lambda: result.append(oscompat.lower_current_thread_priority()))
+    t.start()
+    t.join()
+    assert result == [True]
+
+
+@pytest.mark.timing
+def test_short_waits_stay_short_with_the_high_res_timer():
+    with oscompat.high_res_timer():
+        start = time.perf_counter()
+        threading.Event().wait(0.005)
+        assert time.perf_counter() - start < 0.012  # not a 15.6 ms Windows tick

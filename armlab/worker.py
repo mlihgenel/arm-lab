@@ -21,7 +21,7 @@ from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass
 from pathlib import Path
 
-from armlab import __version__
+from armlab import __version__, oscompat
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.hw.base import ArmBackend, CameraBackend, Positions
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
@@ -46,7 +46,6 @@ from armlab.recording import (
     DatasetBackend,
     DatasetFactory,
     list_datasets,
-    lower_current_thread_priority,
     new_sidecar,
     validate_request,
     write_sidecar,
@@ -177,7 +176,7 @@ class Worker:
         self._next_t = 0.0
         self._next_health = 0.0
         self._last_publish = 0.0
-        self._last_tick = time.monotonic()
+        self._last_tick = time.perf_counter()
         self._seq = 0
         self._versions: dict[str, str | None] = {"agent": __version__, "lerobot": None}
         self._versions.update(versions or {})
@@ -201,7 +200,7 @@ class Worker:
     def start(self) -> None:
         if self._thread is not None:
             return
-        self._last_tick = time.monotonic()
+        self._last_tick = time.perf_counter()
         self._thread = threading.Thread(target=self._run, name="armlab-worker", daemon=True)
         self._thread.start()
         self._preview_enc.start()
@@ -229,7 +228,7 @@ class Worker:
         with self._lock:
             snap = self._snap
             health_at = self._snap_health_at
-        now = time.monotonic()
+        now = time.perf_counter()
         silent_for = now - self._last_tick
         worker_stale = (
             self._thread is not None
@@ -262,7 +261,7 @@ class Worker:
         # TELEOP keeps running (a person is at the arm). A recording finishes the episode in
         # progress and stops; the worker acts on the flag in its own thread.
         log.info("last web client gone (state=%s)", self._state.value)
-        self._client_gone_at = time.monotonic()
+        self._client_gone_at = time.perf_counter()
 
     def camera_jpeg(self) -> bytes | None:
         """JPEG of the newest frame, or None. Safe from any thread: ``read_latest`` only peeks
@@ -319,7 +318,7 @@ class Worker:
     def _fast_request(self, kind: str, cmd_id: str) -> Future[Result]:
         fut: Future[Result] = Future()
         with self._lock:
-            self._fast.append((kind, cmd_id, fut, time.monotonic()))
+            self._fast.append((kind, cmd_id, fut, time.perf_counter()))
         self._wake.set()
         return fut
 
@@ -353,12 +352,12 @@ class Worker:
                 try:
                     self._process_fast()
                     self._drain()
-                    now = time.monotonic()
+                    now = time.perf_counter()
                     if now >= self._next_t:
                         self._tick(now)
                 except Exception as exc:  # noqa: BLE001
                     self._fail(exc)
-                wait = max(0.0, self._next_t - time.monotonic())
+                wait = max(0.0, self._next_t - time.perf_counter())
                 self._wake.wait(wait)
         finally:
             self._cleanup_on_exit()
@@ -401,7 +400,7 @@ class Worker:
                 )
                 self._health_check()
         self._tick_stamps.append(now)
-        self._next_t = max(self._next_t + self._period(), time.monotonic())
+        self._next_t = max(self._next_t + self._period(), time.perf_counter())
         self._tick_ms.append((time.perf_counter() - t0) * 1000)
         self._publish()
 
@@ -416,7 +415,7 @@ class Worker:
             if not fut.set_running_or_notify_cancel():
                 log.warning("command %s was cancelled by its caller; skipped", cmd.type.value)
                 continue
-            t_cmd = time.monotonic()
+            t_cmd = time.perf_counter()
             try:
                 result = self._handle(cmd)
             except Exception as exc:  # noqa: BLE001
@@ -426,11 +425,11 @@ class Worker:
                 )
                 self._fail(exc)
             _resolve(fut, result)
-            took_ms = (time.monotonic() - t_cmd) * 1000
+            took_ms = (time.perf_counter() - t_cmd) * 1000
             if took_ms > STALL_LOG_MS:
                 # slow by design (e.g. connect: camera warm-up ~1.3 s); not a stall
                 log.info("command %s took %.0f ms", cmd.type.value, took_ms)
-                self._last_tick = time.monotonic() - self._period()
+                self._last_tick = time.perf_counter() - self._period()
             self._publish(force=True)
 
     def _ack(self, cmd: Command) -> Ack:
@@ -583,7 +582,7 @@ class Worker:
             h = arm.read_health()
             self._voltage[role] = h.voltage_v
             self._temp[role] = h.temperature_c
-            self._health_at[role] = time.monotonic()
+            self._health_at[role] = time.perf_counter()
             lo, hi = cfg.expected_voltage
             if lo <= h.voltage_v <= hi:
                 continue
@@ -686,7 +685,7 @@ class Worker:
             self._abort_recording("estop", change_state=False)
         if self._state != State.ESTOP and is_valid_transition(self._state, State.ESTOP):
             self._set_state(State.ESTOP)
-        latency_ms = (time.monotonic() - t0) * 1000
+        latency_ms = (time.perf_counter() - t0) * 1000
         self._metrics["estop_latency_ms"] = latency_ms
         log.warning("estop handled in %.1f ms (state=%s)", latency_ms, self._state.value)
 
@@ -708,7 +707,7 @@ class Worker:
         warnings: list[str] = []
         for role, arm, _ in self._arms():
             h = arm.read_health()
-            now = time.monotonic()
+            now = time.perf_counter()
             self._voltage[role] = h.voltage_v
             self._temp[role] = h.temperature_c
             self._health_at[role] = now
@@ -782,10 +781,10 @@ class Worker:
         target = self._rest.positions  # type: ignore[union-attr]
         dur = move_duration(start, target, self.safety.rest_speed, self.safety.rest_max_s)
         log.info("exit: parking to rest pose over %.1f s", dur)
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         period = 1.0 / self.device.loop.teleop_hz
         while True:
-            now = time.monotonic()
+            now = time.perf_counter()
             a = Move("parking", start, target, t0, dur, "disconnect").alpha(now)
             goal, _ = clip(lerp(start, target, a), self._limits)
             self.follower.write_goal(goal)
@@ -815,7 +814,7 @@ class Worker:
         dur = move_duration(start, lead, self.safety.approach_speed, self.safety.approach_max_s)
         self._set_state(State.TELEOP)
         # set after the state change (which clears motion state when leaving FAST_STATES)
-        self._move = Move("approach", start, None, time.monotonic(), dur, "follow")
+        self._move = Move("approach", start, None, time.perf_counter(), dur, "follow")
         self._phase = "approach"
         log.info("teleop: approach ramp %.2f s", dur)
 
@@ -901,7 +900,7 @@ class Worker:
         target = dict(self._rest.positions)  # type: ignore[union-attr]
         dur = move_duration(start, target, self.safety.rest_speed, self.safety.rest_max_s)
         self._set_state(State.PARKING)
-        self._move = Move("parking", start, target, time.monotonic(), dur, then)
+        self._move = Move("parking", start, target, time.perf_counter(), dur, then)
         self._phase = "parking"
         log.info("moving to rest pose over %.2f s (then=%s)", dur, then)
         return self._ack(cmd)
@@ -988,7 +987,7 @@ class Worker:
         lead = self.leader.read_positions()
         dur = move_duration(start, lead, self.safety.approach_speed, self.safety.approach_max_s)
         self._set_state(State.RECORDING)
-        self._move = Move("approach", start, None, time.monotonic(), dur, "ready")
+        self._move = Move("approach", start, None, time.perf_counter(), dur, "ready")
         self._phase = "approach"
         log.info(
             "recording %s: %d x %.0f s, countdown %.0f s, user-paced",
@@ -1121,13 +1120,13 @@ class Worker:
         assert rec is not None and rec.bg is None
 
         def run() -> None:
-            lower_current_thread_priority()  # encoding yields the CPU to the control loop
+            oscompat.lower_current_thread_priority()  # encoding yields the CPU to the loop
             try:
                 fn()
             except BaseException as exc:  # noqa: BLE001 - reported back to the worker
                 rec.bg_error = exc
 
-        rec.bg_kind, rec.bg_error, rec.bg_t0 = kind, None, time.monotonic()
+        rec.bg_kind, rec.bg_error, rec.bg_t0 = kind, None, time.perf_counter()
         rec.sidecar_error = None
         if kind == "finalize":
             rec.finalizing = True
@@ -1244,7 +1243,7 @@ class Worker:
         rec = self._rec
         if rec is None:
             return self._err(cmd, ErrorCode.BUSY, "no recording")
-        now = time.monotonic()
+        now = time.perf_counter()
         phase = self._phase
         if phase == "ready":
             self._start_countdown(now)
@@ -1267,7 +1266,7 @@ class Worker:
         rec.ds.discard_episode()
         rec.frames = 0
         log.info("episode %d discarded for re-recording", rec.index + 1)
-        self._enter_ready(time.monotonic())
+        self._enter_ready(time.perf_counter())
         return self._ack(cmd)
 
     def _record_stop(self, cmd: Command) -> Result:
@@ -1277,7 +1276,7 @@ class Worker:
         rec.stop_requested = True
         rec.next_queued = False
         if self._state == State.RECORDING and self._phase == "recording" and rec.frames >= rec.fps:
-            self._end_episode(time.monotonic())  # keep it (>= 1 s); finalize after the save
+            self._end_episode(time.perf_counter())  # keep it (>= 1 s); finalize after the save
         elif self._state != State.SAVING:
             self._finalize_recording()
         return self._ack(cmd)
@@ -1313,7 +1312,7 @@ class Worker:
 
     def _port_status(self) -> dict[str, bool]:
         """Is each arm's USB adapter plugged in? Filesystem only, never opens the bus."""
-        now = time.monotonic()
+        now = time.perf_counter()
         if now - self._ports_at >= PORT_CHECK_S:
             self._ports_at = now
             self._ports = {
@@ -1336,7 +1335,11 @@ class Worker:
             )
         fps, preview_age, preview_stale = self._preview_enc.stats()
         timestamp = self.camera.latest_timestamp()
-        age = None if timestamp is None else round(max(0.0, time.monotonic() - timestamp) * 1000, 1)
+        age = (
+            None
+            if timestamp is None
+            else round(max(0.0, time.perf_counter() - timestamp) * 1000, 1)
+        )
         return CameraStatus(
             fps=fps,
             age_ms=age,
@@ -1396,7 +1399,7 @@ class Worker:
         )
 
     def _publish(self, force: bool = False) -> None:
-        now = time.monotonic()
+        now = time.perf_counter()
         if not force and now - self._last_publish < PUBLISH_MIN_INTERVAL_S:
             return
         self._last_publish = now

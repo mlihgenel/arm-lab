@@ -8,11 +8,13 @@ park the arm), and ``SO_REUSEADDR`` lets a socket bind a port that another one i
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import socket
 import subprocess
 import sys
+from collections.abc import Iterator
 from typing import Any
 
 WINDOWS = sys.platform == "win32"
@@ -132,3 +134,57 @@ def can_print(text: str, stream: Any = None) -> bool:
     except (UnicodeEncodeError, LookupError):
         return False
     return True
+
+
+@contextlib.contextmanager
+def high_res_timer() -> Iterator[None]:
+    """Windows: 1 ms timer resolution while the agent runs.
+
+    By default Windows wakes sleeping threads every 15.6 ms, so ``Event.wait`` in the 60 Hz
+    worker loop (16.7 ms period) and the preview's 5 ms polls land up to a period late.
+    ``timeBeginPeriod(1)`` is what media players and games use; Windows restores the default when
+    the process exits. Linux and macOS already sleep with sub-millisecond precision.
+    """
+    if not WINDOWS:
+        yield
+        return
+    import ctypes
+
+    winmm = ctypes.WinDLL("winmm")  # type: ignore[attr-defined]
+    ok = winmm.timeBeginPeriod(1) == 0  # TIMERR_NOERROR
+    try:
+        yield
+    finally:
+        if ok:
+            winmm.timeEndPeriod(1)
+
+
+BACKGROUND_NICE = 10  # Linux niceness of save/encode threads
+_QOS_CLASS_UTILITY = 0x11  # macOS <sys/qos.h>
+_THREAD_PRIORITY_BELOW_NORMAL = -1  # Windows
+
+
+def lower_current_thread_priority() -> bool:
+    """Let the calling thread (dataset save/encoding) yield the CPU to the 60 Hz control loop.
+
+    Linux: per-thread niceness. macOS: the thread's QoS class (``setpriority`` there would take
+    the thread id for a process id). Windows: ``SetThreadPriority``. True if it took effect.
+    """
+    import ctypes
+
+    try:
+        if sys.platform.startswith("linux"):
+            import threading
+
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), BACKGROUND_NICE)
+            return True
+        if sys.platform == "darwin":
+            libc = ctypes.CDLL(None)
+            return libc.pthread_set_qos_class_self_np(_QOS_CLASS_UTILITY, 0) == 0
+        if WINDOWS:
+            kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+            thread = kernel32.GetCurrentThread()
+            return bool(kernel32.SetThreadPriority(thread, _THREAD_PRIORITY_BELOW_NORMAL))
+    except (AttributeError, OSError):
+        pass
+    return False

@@ -10,7 +10,7 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from armlab import paths
+from armlab import oscompat, paths
 from armlab.cli.daemon import STOP_TOKEN_ENV
 from armlab.config import load_device, load_safety
 
@@ -217,34 +217,36 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         log.warning("OpenCV missing: camera preview will not work")
     install_gc_monitor()
     freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on the Orin
-    worker.start()
-    if _want_browser(getattr(args, "open_browser", False)):
-        _open_when_ready(f"http://localhost:{port}")
+    # Windows: 1 ms timer resolution for the 60 Hz loop until the arm is parked (oscompat).
+    with oscompat.high_res_timer():
+        worker.start()
+        if _want_browser(getattr(args, "open_browser", False)):
+            _open_when_ready(f"http://localhost:{port}")
 
-    log.info(
-        "arm-lab agent: device=%s host=%s port=%s faults=%s",
-        device.name,
-        device.server.host,
-        port,
-        sorted(faults) or "-",
-    )
-    # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
-    # waits for them forever and the worker never gets to park the arm / close the dataset.
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app,
-            host=device.server.host,
-            port=port,
-            log_level="info",
-            timeout_graceful_shutdown=2,
+        log.info(
+            "arm-lab agent: device=%s host=%s port=%s faults=%s",
+            device.name,
+            device.server.host,
+            port,
+            sorted(faults) or "-",
         )
-    )
-    # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
-    app.state.request_exit = lambda: setattr(server, "should_exit", True)
-    try:
-        server.run()
-    finally:
-        worker.shutdown()
+        # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
+        # waits for them forever and the worker never gets to park the arm / close the dataset.
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=device.server.host,
+                port=port,
+                log_level="info",
+                timeout_graceful_shutdown=2,
+            )
+        )
+        # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
+        app.state.request_exit = lambda: setattr(server, "should_exit", True)
+        try:
+            server.run()
+        finally:
+            worker.shutdown()
     return 0
 
 
