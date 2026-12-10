@@ -44,7 +44,11 @@
     <span x-text="T.estopActive"></span>
     <button class="btn small" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
   </div>
-  <div class="banner" :class="bannerClass()" x-show="bannerShown()" x-text="errorText()"></div>
+  <div class="banner" :class="bannerClass()" x-show="bannerShown()">
+    <span x-text="errorText()"></span>
+    <button class="btn small" x-show="cameraReconnectShown()" @click="cmd('camera_reconnect')"
+      :disabled="pendingCommand" x-text="T.cameraReconnect"></button>
+  </div>
   <div class="banner info" x-show="phaseBanner()" x-text="phaseBanner()"></div>
   <div class="banner danger" role="alert" x-show="toast" x-text="toast"></div>
 </div>

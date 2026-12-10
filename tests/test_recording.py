@@ -518,6 +518,36 @@ def test_camera_timeout_while_recording(setup):
     assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3) and factory.made[0].closed
 
 
+def test_camera_reconnect_clears_a_camera_error(setup, monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.3)
+    rig, factory, _ = setup
+    rig.follower.camera = ("front", rig.camera)
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    rig.camera.faults = frozenset({"camera_stall"})  # unplugged
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=3)
+    assert rig.worker.snapshot().camera.problem  # the panel shows the reconnect button
+
+    # Still unplugged: the reconnect fails and the arm stays latched in ERROR.
+    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), ErrorMsg)
+    assert rig.state == State.ERROR
+
+    rig.camera.faults = frozenset()  # plugged back in
+    connects = sum(1 for _, name in rig.calls if name == "connect")
+    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), Ack)
+    assert rig.wait_for(lambda s: s.state == State.IDLE)
+    snap = rig.worker.snapshot()
+    assert snap.failure_hint is None and snap.camera.problem is None
+    assert rig.follower.torque_on
+    # only the camera was reopened, not the arms
+    assert sum(1 for _, name in rig.calls if name == "connect") == connects + 1
+    assert rig.wait_for(lambda s: not s.camera.preview_stale)
+
+
 def test_blocked_preview_encoder_does_not_stall_capture(setup, monkeypatch):
     from armlab import preview
 

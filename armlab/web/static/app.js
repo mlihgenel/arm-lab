@@ -12,6 +12,7 @@ const T = {
   cmdUnknown: "Command result not received. Check the device status before sending it again.",
   estopActive: "Emergency stop active. Motion commands are locked.",
   unlock: "Unlock",
+  cameraReconnect: "Reconnect camera",
   joints: "Joints",
   follower: "follower",
   leader: "leader",
@@ -165,6 +166,7 @@ const T = {
     undervolt: "Supply voltage is low: check the power adapter.",
     overtemp: "A servo overheated.",
     link_lost: "Hardware/worker not responding.",
+    camera_lost: "The camera stopped sending frames: check its cable, then reconnect the camera.",
   },
   // ErrorMsg.code -> user-facing explanation
   errors: {
@@ -246,14 +248,14 @@ const ALLOWED = {
   DISCONNECTED: ["connect"],
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
-    "record_start", "replay_start", "preview_set"],
+    "record_start", "replay_start", "preview_set", "camera_reconnect"],
   TELEOP: ["preview_set"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
   RESETTING: ["record_next", "record_stop", "preview_set"],
   SAVING: ["record_next", "record_stop", "preview_set"],
   REPLAY: ["preview_set"],
   PARKING: [],
-  ERROR: ["connect", "disconnect", "calib_write", "preview_set"],
+  ERROR: ["connect", "disconnect", "calib_write", "preview_set", "camera_reconnect"],
   ESTOP: ["estop_reset", "disconnect"],
 };
 const BADGE = {
@@ -1243,6 +1245,11 @@ function panel() {
     },
     bannerClass() {
       return this.status.state === "ERROR" || this.status.failure_hint ? "danger" : "warn";
+    },
+    cameraReconnectShown() {
+      const s = this.status;
+      if (!this.allowed("camera_reconnect")) return false;
+      return s.state === "ERROR" ? s.failure_hint === "camera_lost" : Boolean(s.camera?.problem);
     },
     errorText() {
       const s = this.status;

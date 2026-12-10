@@ -46,6 +46,7 @@ when the configuration is loaded). Default port: 8000.
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |
+| `camera_reconnect` | — | close and reopen only the camera (IDLE, or ERROR with `failure_hint: camera_lost`); fails unless new frames arrive within 2 s |
 
 Replies:
 
@@ -85,7 +86,7 @@ or eviction the GET returns 404.
           "phase": null, "save_elapsed_s": null},
   "camera": {"fps": 30.0, "age_ms": 12, "preview_age_ms": 53,
              "preview_stale": false, "preview": "normal",
-             "preview_fps": 30, "preview_width": 320},
+             "preview_fps": 30, "preview_width": 320, "problem": null},
   "host": {"cpu_agent_pct": 22.0, "cpu_total_pct": 11.5, "cpu_cores": 6},
   "ports": {"follower": true, "leader": true},
   "clients": 1,

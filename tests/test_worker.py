@@ -681,3 +681,44 @@ def test_client_back_while_idle_does_not_mention_a_recording(rig, caplog):
     rig.worker.set_clients(1)
     assert rig.wait_for(lambda s: "web client back" in caplog.text, timeout=2)
     assert "recording continues" not in caplog.text
+
+
+def test_camera_reconnect_refuses_other_errors():
+    r = make(faults={"overtemp"})
+    try:
+        r.cmd(C.CONNECT)
+        r.cmd(C.TELEOP_START)
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+        result = r.cmd(C.CAMERA_RECONNECT)
+        assert isinstance(result, ErrorMsg) and result.code == ErrorCode.BUSY
+        assert r.state == State.ERROR and not r.follower.torque_on
+    finally:
+        r.close()
+
+
+def test_silent_camera_is_reported_while_idle(monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CAMERA_SILENT_S", 0.3)
+    monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.3)
+    r = make()
+    try:
+        r.cmd(C.CONNECT)
+        assert r.worker.snapshot().camera.problem is None
+        r.camera.faults = frozenset({"camera_stall"})
+        r.camera.connect()  # restart the stalled clock: its timestamp now stays put
+        assert r.wait_for(lambda s: s.camera.problem == worker_mod.CAMERA_SILENT_MSG, timeout=3)
+        assert r.wait_for(lambda s: worker_mod.CAMERA_SILENT_MSG in (s.message or ""), timeout=3)
+        assert r.state == State.IDLE  # a warning, not a trip
+
+        r.camera.faults = frozenset()
+        assert isinstance(r.cmd(C.CAMERA_RECONNECT), Ack)
+        assert r.wait_for(lambda s: s.camera.problem is None and not s.message)
+        assert r.state == State.IDLE
+    finally:
+        r.close()
+
+
+def test_camera_reconnect_needs_connected_arms(rig):
+    result = rig.cmd(C.CAMERA_RECONNECT)
+    assert isinstance(result, ErrorMsg) and result.code == ErrorCode.BUSY  # DISCONNECTED

@@ -47,6 +47,7 @@ class CommandType(str, Enum):
     RECORD_STOP = "record_stop"
     REPLAY_START = "replay_start"
     PREVIEW_SET = "preview_set"
+    CAMERA_RECONNECT = "camera_reconnect"
 
 
 class ErrorCode(str, Enum):
@@ -165,6 +166,7 @@ class CameraStatus(BaseModel):
     preview: str = "off"
     preview_fps: float | None = None  # selected upper limit of the normal mode
     preview_width: int | None = None  # JPEG width in pixels
+    problem: str | None = None  # camera not open or silent; `camera_reconnect` may fix it
 
 
 class HostStatus(BaseModel):

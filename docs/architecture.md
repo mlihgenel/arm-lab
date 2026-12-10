@@ -61,6 +61,7 @@ States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`
 | ESTOP | `estop_reset` / `disconnect` | IDLE / DISCONNECTED | the arm is never moved automatically |
 | any | safety trigger | ERROR | with a `failure_hint` |
 | ERROR | `connect` / `disconnect` | CONNECTING / DISCONNECTED | |
+| ERROR (`camera_lost`) | `camera_reconnect` | IDLE | only the camera is reopened; the arms keep holding |
 
 ## Commands and the fast path
 

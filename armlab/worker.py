@@ -69,6 +69,9 @@ FAST_STATES = frozenset(
 )
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
 CAMERA_WAIT_LOG_MS = 150
+CAMERA_SILENT_S = 3.0  # no new frame for this long outside a recording -> camera warning
+CAMERA_VERIFY_S = 2.0  # camera_reconnect: a second, newer frame must arrive within this
+CAMERA_SILENT_MSG = "Camera sends no frames: check its cable, then reconnect the camera."
 COMM_ERRNOS = {errno.EIO, errno.ENXIO, errno.ENODEV, errno.EBADF, errno.EPIPE}
 # Windows error codes of a serial port whose USB device went away: file not found, bad command,
 # device not functioning, no such device, operation aborted, device not connected.
@@ -157,6 +160,7 @@ class Worker:
 
         self._hw_connected = False
         self._camera_ok = False
+        self._camera_problem: str | None = None  # why the camera is not open
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
         self._warning: str | None = None
@@ -498,6 +502,8 @@ class Worker:
             return self._ack(cmd)
         if t == CommandType.PREVIEW_SET:
             return self._preview_set(cmd)
+        if t == CommandType.CAMERA_RECONNECT:
+            return self._camera_reconnect(cmd)
         if t == CommandType.RECORD_START:
             return self._record_start(cmd)
         if t == CommandType.RECORD_NEXT:
@@ -565,7 +571,8 @@ class Worker:
                 self._preview_enc.attach(self.camera)
             except Exception as exc:  # noqa: BLE001
                 self._camera_ok = False
-                self._warning = f"Could not open camera: {exc}"
+                self._camera_problem = f"Could not open camera: {exc}"
+                self._warning = self._camera_problem
                 log.warning("camera connect failed: %s", exc)
 
         if not self._check_voltages():
@@ -660,6 +667,7 @@ class Worker:
                 log.warning("camera disconnect failed: %s", exc)
         self._hw_connected = False
         self._camera_ok = False
+        self._camera_problem = None
         self._joints = {}
         self._torque = None
 
@@ -732,7 +740,79 @@ class Worker:
                     self._trip(ev)
                     return
                 warnings.append(ev.message)
+        camera = self._camera_trouble()
+        if camera:
+            warnings.append(camera)
         self._warning = "; ".join(warnings) or None
+
+    def _camera_trouble(self) -> str | None:
+        """Why the camera needs attention while connected (None if it is fine or absent)."""
+        if self.camera is None or not self._hw_connected:
+            return None
+        if self._camera_problem:
+            return self._camera_problem
+        if self._failure_hint == FailureHint.CAMERA_LOST:
+            return CAMERA_SILENT_MSG
+        if not self._camera_ok:
+            return None
+        stamp = self.camera.latest_timestamp()
+        if stamp is None or time.perf_counter() - stamp > CAMERA_SILENT_S:
+            return CAMERA_SILENT_MSG
+        return None
+
+    def _camera_reconnect(self, cmd: Command) -> Result:
+        """Close and reopen only the camera; the arms keep holding. Clears ERROR(camera_lost)."""
+        if self.camera is None:
+            return self._err(cmd, ErrorCode.RANGE, "no camera in the device file")
+        if not self._hw_connected:
+            return self._err(cmd, ErrorCode.BUSY, "hardware not connected")
+        if self._state == State.ERROR and self._failure_hint != FailureHint.CAMERA_LOST:
+            # Any other error needs the full connect checks.
+            return self._err(cmd, ErrorCode.BUSY, "not a camera error: use Connect")
+        self._camera_ok = False  # snapshot requests stop before the camera goes away
+        self._preview_enc.attach(None)
+        try:
+            self.camera.disconnect()
+        except Exception as exc:  # noqa: BLE001  (an unplugged camera may fail to close)
+            log.warning("camera disconnect failed: %s", exc)
+        try:
+            self.camera.connect()
+            self._wait_for_new_frame()
+        except Exception as exc:  # noqa: BLE001
+            self._camera_problem = f"Could not open camera: {exc}"
+            self._warning = self._camera_problem
+            log.warning("camera reconnect failed: %s", exc)
+            return self._err(cmd, ErrorCode.INTERNAL, self._camera_problem)
+        self._camera_problem = None
+        self._camera_ok = True
+        self._apply_preview()
+        self._preview_enc.attach(self.camera)
+        self._warning = None  # the next health check re-adds any arm warning
+        log.info("camera reconnected")
+        if self._state == State.ERROR:
+            # Same as an emergency-stop reset: hold where the arm is, then IDLE.
+            self._failure_hint = None
+            self._error_msg = None
+            self.follower.hold()
+            self.follower.torque(True)
+            self._torque = True
+            self._set_state(State.IDLE)
+        return self._ack(cmd)
+
+    def _wait_for_new_frame(self) -> None:
+        """Raise TimeoutError unless the capture timestamp moves within CAMERA_VERIFY_S
+        (an opened but dead device keeps returning its first frame)."""
+        assert self.camera is not None
+        first = self.camera.latest_timestamp()
+        end = time.perf_counter() + CAMERA_VERIFY_S
+        while time.perf_counter() < end:
+            stamp = self.camera.latest_timestamp()
+            if first is None:
+                first = stamp
+            elif stamp is not None and stamp != first:
+                return
+            time.sleep(0.02)
+        raise TimeoutError(f"no new frame within {CAMERA_VERIFY_S:.0f} s")
 
     def _trip(self, ev: SafetyEvent) -> None:
         """Stop-level safety event: hold, (overtemp: torque off), latch ERROR."""
@@ -1344,8 +1424,10 @@ class Worker:
         return HostStatus(cpu_agent_pct=agent, cpu_total_pct=total, cpu_cores=cores)
 
     def _camera_status(self) -> CameraStatus:
+        problem = self._camera_trouble()
         if not self._camera_ok or self.camera is None:
             return CameraStatus(
+                problem=problem,
                 preview=self._effective_preview,
                 preview_stale=True,
                 preview_fps=self._preview_enc.normal_fps,
@@ -1359,6 +1441,7 @@ class Worker:
             else round(max(0.0, time.perf_counter() - timestamp) * 1000, 1)
         )
         return CameraStatus(
+            problem=problem,
             fps=fps,
             age_ms=age,
             preview_age_ms=preview_age,
