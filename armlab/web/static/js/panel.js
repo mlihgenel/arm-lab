@@ -32,6 +32,12 @@ function panel() {
     T,
     PREVIEW_CHOICES,
     PREVIEW_WIDTHS,
+    theme: typeof storedTheme === "function" ? storedTheme() : "auto",
+
+    cycleTheme() {
+      this.theme = THEMES[(THEMES.indexOf(this.theme) + 1) % THEMES.length];
+      applyTheme(this.theme);
+    },
 
     init() {
       this.open();

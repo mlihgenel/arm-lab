@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <title>arm-lab</title>
+<script src="/static/js/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <script defer src="/static/js/strings.js"></script>
 <script defer src="/static/js/state.js"></script>
@@ -39,6 +40,7 @@
     <span class="readout conn" :class="connected ? 'ok' : 'bad'"><span class="dot" aria-hidden="true"></span>
       <span x-text="connected ? T.connected : T.disconnected"></span></span>
   </div>
+  <button class="btn small quiet theme" @click="cycleTheme()" :title="T.themeTitle" x-text="T.themes[theme]"></button>
   <button class="estop" @click="estop()">
     <span x-text="T.estop"></span><kbd>Space</kbd>
   </button>

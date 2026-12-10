@@ -13,6 +13,8 @@ const T = {
   cmdUnknown: "Command result not received. Check the device status before sending it again.",
   estopActive: "Emergency stop active. Motion commands are locked.",
   unlock: "Unlock",
+  themes: { auto: "Auto", light: "Light", dark: "Dark" },
+  themeTitle: "Colour theme: follow the system, light or dark",
   cameraReconnect: "Reconnect camera",
   joints: "Joints",
   follower: "follower",
