@@ -1,0 +1,63 @@
+name: LeRobot
+
+# Real LeRobot (no hardware) on both supported lines (armlab/hw/lerobot_compat.py). Heavy
+# (PyTorch), so it runs weekly, on demand, and when code that talks to LeRobot changes.
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "armlab/hw/**"
+      - "armlab/recording.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "tests/test_lerobot_*.py"
+      - "tests/test_unplug.py"
+      - ".github/workflows/lerobot.yml"
+  pull_request:
+    paths:
+      - "armlab/hw/**"
+      - "armlab/recording.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "tests/test_lerobot_*.py"
+      - "tests/test_unplug.py"
+      - ".github/workflows/lerobot.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests: a new push replaces the older run. main: one group per commit, so every run
+  # finishes (a slow macOS or Windows runner would otherwise be cancelled before it starts).
+  group: lerobot-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lerobot:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10", line: "0.4" } # JetPack 6, Pi OS Bookworm
+          - { os: ubuntu-latest, python: "3.12", line: "0.7" }
+          - { os: windows-latest, python: "3.12", line: "0.7" }
+    name: lerobot ${{ matrix.line }} (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --extra dev --extra lerobot
+      - name: The extra installed the expected line
+        run: >
+          uv run python -c "from armlab.hw import lerobot_compat as c;
+          v = c.installed_version(); line = c.line_for(v);
+          print('LeRobot', v, 'line', line and line.name);
+          assert line and line.name == '${{ matrix.line }}', v;
+          assert c.problem(v) is None, c.problem(v)"
+      - run: uv run armlab doctor --device mock
+      - run: uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_compat.py tests/test_unplug.py

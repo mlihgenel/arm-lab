@@ -616,15 +616,17 @@ def test_estop_reset_after_losing_the_bus_goes_to_disconnected(rig):
     assert snap.state == State.DISCONNECTED and snap.failure_hint is None
 
 
-def test_status_reports_usb_adapter_presence(tmp_path):
+def test_status_reports_usb_adapter_presence(monkeypatch):
+    from armlab import serialports
+
+    listed: list[serialports.SerialPort] = []
+    monkeypatch.setattr(serialports, "list_ports", lambda: listed)
     r = make()
     try:
-        plugged = tmp_path / "ttyACM-follower"
-        # Only /dev/... ports are checked on disk; climb out of /dev to reach tmp_path.
-        r.device.robot.port = "/dev/" + "../" * 8 + str(plugged).lstrip("/")
+        r.device.robot.port = "COM4"  # not a /dev path: checked against the port list
         r.worker._ports_at = -10.0
         assert r.worker._port_status() == {"follower": False, "leader": True}  # mock:// leader
-        plugged.touch()
+        listed.append(serialports.SerialPort("COM4", "A1", ""))  # plugged in
         r.worker._ports_at = -10.0
         assert r.worker._port_status()["follower"] is True
         assert r.wait_for(lambda s: s.ports.get("follower") is True)
