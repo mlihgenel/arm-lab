@@ -6,11 +6,12 @@ name: so101
 robot: # follower arm
   type: so101_follower
   id: follower_arm # calibration id: <calibration_dir>/robots/so_follower/<id>.json
-  # Linux: use the stable /dev/serial/by-id/... path (ls -l /dev/serial/by-id/)
+  # Linux: the stable /dev/serial/by-id/... path; macOS: /dev/tty.usbmodem...; Windows: COM4
   port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_FOLLOWER-if00
   expected_voltage: [11.0, 13.5] # 12 V supply; outside this range -> port_swap
   max_relative_target: 10 # max change per control tick (normalised units)
   disable_torque_on_disconnect: true
+  # usb_serial: 0123456789 # the adapter's serial number: a swapped cable is refused
 
 teleop: # leader arm
   type: so101_leader

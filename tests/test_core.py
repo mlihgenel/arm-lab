@@ -100,9 +100,11 @@ def test_real_arm_rejects_unstable_linux_port():
     d["robot"]["port"] = "/dev/ttyACM0"
     with pytest.raises(ValidationError, match="by-id"):
         DeviceConfig.model_validate(d)
-    for stable in ("/dev/tty.usbmodem5A7C1", "COM4", "/dev/serial/by-id/usb-x-if00"):
+    for stable in ("/dev/tty.usbmodem58FA1", "COM4", "/dev/serial/by-id/usb-x-if00"):
         d["robot"]["port"] = stable  # macOS and Windows names do not follow plug order
         DeviceConfig.model_validate(d)
+    d["robot"].update(port="/dev/ttyACM0", usb_serial="0123456789")
+    DeviceConfig.model_validate(d)  # a swap is caught at connect by the serial number
 
 
 def test_dataset_root_defaults_to_data_dir(monkeypatch, tmp_path):

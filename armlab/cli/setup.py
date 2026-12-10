@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from armlab import paths
+from armlab import paths, serialports
 
 Ask = Callable[[str], str]
 
@@ -40,21 +40,19 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
 
 
 def serial_ports() -> list[str]:
-    """Candidate arm ports, stable names first (Linux by-id, macOS usbmodem)."""
-    found = sorted(glob.glob("/dev/serial/by-id/*"))
-    if not found:
-        found = sorted(glob.glob("/dev/tty.usbmodem*") + glob.glob("/dev/tty.usbserial*"))
-    if not found:
-        try:
-            from serial.tools import list_ports
-        except ImportError:
-            return []
-        found = sorted(p.device for p in list_ports.comports())
-    return found
+    """USB serial ports, named as the device file stores them (armlab/serialports.py)."""
+    return [p.device for p in serialports.list_ports()]
+
+
+def usb_serial(port: str) -> str | None:
+    found = serialports.find(port)
+    return found.serial_number if found else None
 
 
 def cameras() -> list[str]:
-    return sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
+    """Linux cameras by stable path. macOS and Windows have no such list: use an index."""
+    found = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
+    return found or sorted(glob.glob("/dev/v4l/by-path/*-video-index0"))
 
 
 def default_calibration_dir() -> Path:
@@ -133,11 +131,17 @@ def render(
     leader: tuple[str, str],
     calib_dir: str,
     camera: str | None,
+    serials: tuple[str | None, str | None] = (None, None),
 ) -> str:
     """Annotated device file. Values are dumped with YAML quoting."""
 
     def q(v: str) -> str:
         return yaml.safe_dump(v, default_style=None).strip().removesuffix("\n...")
+
+    def serial(v: str | None) -> str:
+        if v:
+            return f"  usb_serial: {q(v)} # this USB adapter; a swapped cable is refused\n"
+        return "  # usb_serial: ... # the adapter's serial number, if it has one\n"
 
     cam = (
         f"""cameras: # the first camera is shown in the panel and recorded
@@ -162,13 +166,13 @@ robot: # follower arm
   expected_voltage: [11.0, 13.5] # 12 V supply; outside this range the ports may be swapped
   max_relative_target: 10 # max change per control tick (normalised units)
   disable_torque_on_disconnect: true
-
+{serial(serials[0])}
 teleop: # leader arm
   type: so101_leader
   id: {q(leader[1])} # calibration: <calibration_dir>/teleoperators/so_leader/<id>.json
   port: {q(leader[0])}
   expected_voltage: [4.5, 6.0] # 5 V supply
-
+{serial(serials[1])}
 calibration_dir: {q(calib_dir)}
 
 {cam}
@@ -240,14 +244,25 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
         if ask is None:
             camera = cams[0] if len(cams) == 1 else "none"
         else:
-            print("Cameras:" if cams else "No camera found by path; an index such as 0 works.")
+            if cams:
+                print("Cameras:")
+            else:
+                print("No camera listed (macOS and Windows have no list): 0 is the first camera.")
             camera = _choose(
                 ask, "Camera (path, index or 'none')", cams, cams[0] if cams else "none"
             )
     camera = None if camera.lower() == "none" else camera
 
+    serials = (usb_serial(follower_port), usb_serial(leader_port))
+    if all(serials) and serials[0] == serials[1]:
+        serials = (None, None)  # two adapters with one serial number cannot tell the arms apart
     text = render(
-        name, (follower_port, follower_id), (leader_port, leader_id), str(calib_dir), camera
+        name,
+        (follower_port, follower_id),
+        (leader_port, leader_id),
+        str(calib_dir),
+        camera,
+        serials,
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".yaml.tmp")

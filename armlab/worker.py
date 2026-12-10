@@ -10,7 +10,6 @@ import contextlib
 import errno
 import logging
 import math
-import os
 import queue
 import shutil
 import threading
@@ -21,7 +20,7 @@ from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass
 from pathlib import Path
 
-from armlab import __version__, oscompat
+from armlab import __version__, oscompat, serialports
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.hw.base import ArmBackend, CameraBackend, Positions
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
@@ -71,6 +70,9 @@ FAST_STATES = frozenset(
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
 CAMERA_WAIT_LOG_MS = 150
 COMM_ERRNOS = {errno.EIO, errno.ENXIO, errno.ENODEV, errno.EBADF, errno.EPIPE}
+# Windows error codes of a serial port whose USB device went away: file not found, bad command,
+# device not functioning, no such device, operation aborted, device not connected.
+COMM_WINERRORS = {2, 22, 31, 433, 995, 1167}
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
 BG_JOIN_TIMEOUT_S = 60.0  # longest a background save/finalize may take at shutdown
 EXIT_PARK_TIMEOUT_S = 6.0
@@ -91,7 +93,9 @@ def _is_comm_error(exc: BaseException) -> bool:
     """A lost bus (cable pulled, power cut), as opposed to e.g. a full disk or a bad path."""
     if isinstance(exc, ConnectionError) or type(exc).__name__ == "SerialException":
         return True
-    return isinstance(exc, OSError) and exc.errno in COMM_ERRNOS
+    if not isinstance(exc, OSError):
+        return False
+    return exc.errno in COMM_ERRNOS or getattr(exc, "winerror", None) in COMM_WINERRORS
 
 
 @dataclass
@@ -1311,13 +1315,16 @@ class Worker:
         return round((len(self._tick_stamps) - 1) / span, 1) if span > 0 else None
 
     def _port_status(self) -> dict[str, bool]:
-        """Is each arm's USB adapter plugged in? Filesystem only, never opens the bus."""
+        """Is each arm's USB adapter plugged in? Never opens the bus (serialports.present)."""
         now = time.perf_counter()
         if now - self._ports_at >= PORT_CHECK_S:
             self._ports_at = now
+            ports = [cfg.port for _, _, cfg in self._arms()]
+            # /dev paths are checked on the filesystem; COM ports need one listing for both arms
+            on_fs = all(p.startswith("/dev/") or serialports.is_mock(p) for p in ports)
+            listed = None if on_fs else serialports.list_ports()
             self._ports = {
-                role: not cfg.port.startswith("/dev/") or os.path.exists(cfg.port)
-                for role, _, cfg in self._arms()
+                role: serialports.present(cfg.port, listed) for role, _, cfg in self._arms()
             }
         return dict(self._ports)
 

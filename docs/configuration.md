@@ -63,23 +63,27 @@ is expanded.
 |---|---|---|---|
 | `type` | string | required | `so101_follower` / `so101_leader` (or `mock`) |
 | `id` | string | required | Calibration id: the file name (without `.json`) in LeRobot's calibration folder |
-| `port` | string | required | Serial port. On Linux it must be a `/dev/serial/by-id/...` path |
+| `port` | string | required | Serial port: `/dev/serial/by-id/...` on Linux, `/dev/tty.usbmodem...` on macOS, `COM4` on Windows. `armlab setup` lists them |
 | `expected_voltage` | [low, high] | required | Plausible supply voltage in volts, `low < high`. A reading outside it is reported as swapped ports. Follower about 12 V, leader about 5 V |
 | `max_relative_target` | number or null | null | Largest change of a joint per control tick (normalised units); limits sudden jumps |
 | `disable_torque_on_disconnect` | bool | true | Release the motors when disconnecting |
+| `usb_serial` | string or null | null | Serial number of the arm's USB adapter (`armlab setup` records it). When set, connecting refuses a port that now leads to another adapter, such as the other arm after the cables were swapped |
 
 Calibration files are looked up in `<calibration_dir>/robots/so_follower/<id>.json` and
 `<calibration_dir>/teleoperators/so_leader/<id>.json`.
 
 Validation: `/dev/ttyACM<N>` and `/dev/ttyUSB<N>` are rejected for real arms because they change
-when cables are replugged; use `ls -l /dev/serial/by-id/`.
+when cables are replugged; use `ls -l /dev/serial/by-id/`. They are accepted with `usb_serial`
+(for example in a container without the by-id links), because a swap is then caught at connect.
+On macOS and Windows the port name can also change when an adapter moves to another USB socket:
+keep `usb_serial` set there.
 
 ### `cameras.<name>`
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `type` | string | `opencv` | `opencv` or `mock` |
-| `path` | string | required | Device path (`/dev/v4l/by-id/...`) or an index such as `"0"` |
+| `path` | string | required | Device path (`/dev/v4l/by-id/...` on Linux) or an index such as `"0"` (macOS and Windows have only indexes; `0` is the first camera) |
 | `width`, `height` | int | 640, 480 | Capture size |
 | `fps` | int | 30 | Capture rate |
 | `fourcc` | string | none | Pixel format such as `YUYV` or `MJPG`, only if the camera needs it |

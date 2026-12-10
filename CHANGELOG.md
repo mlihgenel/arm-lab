@@ -29,3 +29,8 @@ First release as arm-lab.
   preview and cameras share `time.perf_counter()` (before Python 3.13, Windows' `time.monotonic()`
   advances in 15.6 ms steps, about a whole 60 Hz period). Dataset save threads run at lower
   priority on every OS (macOS: utility QoS class, Windows: below-normal thread priority).
+- Serial ports are found on Windows (COM ports), and macOS CH340 adapters are no longer missed;
+  Bluetooth and other non-USB ports are left out. `armlab setup` records each USB adapter's
+  serial number (`usb_serial`), and connecting refuses an arm whose port now leads to the other
+  adapter (swapped cables). The panel and `doctor` see an unplugged COM port; `doctor` also
+  reports swapped cables. Linux cameras without a by-id link are found by path.

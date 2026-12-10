@@ -15,7 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from armlab import __version__, oscompat, paths
+from armlab import __version__, oscompat, paths, serialports
 from armlab.hw import lerobot_compat
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -120,6 +120,27 @@ def collect(device_spec: str | None) -> list[Check]:
     return out
 
 
+def _port_check(role: str, arm, listed: list[serialports.SerialPort]) -> Check:
+    name = f"{role} port"
+    if not serialports.present(arm.port, listed):
+        plugged = ", ".join(p.device for p in listed) or "none"
+        return Check(
+            FAIL,
+            name,
+            f"{arm.port} not found (USB serial ports now: {plugged})",
+            "plug in the arm's USB cable; if it moved, re-run `armlab setup --force`",
+        )
+    if arm.port.startswith("/dev/") and not os.access(arm.port, os.R_OK | os.W_OK):
+        fix = "give your user read/write access to the port"
+        if sys.platform.startswith("linux"):
+            fix = "sudo usermod -aG dialout $USER, then log out and in"
+        return Check(FAIL, name, f"{arm.port}: no read/write permission", fix)
+    if mismatch := serialports.serial_mismatch(arm.port, arm.usb_serial, listed):
+        return Check(FAIL, name, mismatch, "check which USB cable belongs to which arm")
+    detail = arm.port + (f" (USB serial {arm.usb_serial})" if arm.usb_serial else "")
+    return Check(OK, name, detail)
+
+
 def _hardware_checks(device) -> list[Check]:
     out: list[Check] = []
     version = _version("lerobot")
@@ -151,26 +172,9 @@ def _hardware_checks(device) -> list[Check]:
             )
         )
 
+    listed = serialports.list_ports()
     for role, arm in (("follower", device.robot), ("leader", device.teleop)):
-        p = Path(arm.port)
-        if not arm.port.startswith("/dev/"):
-            out.append(Check(OK, f"{role} port", arm.port))
-        elif not p.exists():
-            out.append(
-                Check(
-                    FAIL,
-                    f"{role} port",
-                    f"{arm.port} not found",
-                    "plug in the arm's USB cable; if it moved, re-run `armlab setup --force`",
-                )
-            )
-        elif not os.access(p, os.R_OK | os.W_OK):
-            fix = "sudo usermod -aG dialout $USER, then log out and in"
-            if sys.platform != "linux":
-                fix = "give your user read/write access to the port"
-            out.append(Check(FAIL, f"{role} port", f"{arm.port}: no read/write permission", fix))
-        else:
-            out.append(Check(OK, f"{role} port", arm.port))
+        out.append(_port_check(role, arm, listed))
 
     calib = Path(device.calibration_dir) if device.calibration_dir else None
     if calib is None:
@@ -191,6 +195,8 @@ def _hardware_checks(device) -> list[Check]:
     for key, cam in device.cameras.items():
         if cam.path.startswith("/dev/") and not Path(cam.path).exists():
             out.append(Check(FAIL, f"camera {key}", f"{cam.path} not found", "plug in the camera"))
+        elif cam.path.isdigit():  # macOS and Windows: an index, which only opening can check
+            out.append(Check(OK, f"camera {key}", f"index {cam.path} (not opened; see the panel)"))
         else:
             out.append(Check(OK, f"camera {key}", cam.path))
     return out

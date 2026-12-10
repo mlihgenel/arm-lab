@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from armlab import serialports
 from armlab.config import ArmConfig, CameraConfig
 from armlab.hw import lerobot_compat
 from armlab.hw.base import (
@@ -113,6 +114,8 @@ class LeRobotArm:
     def connect(self) -> None:
         self.configured = False
         self.connect_jump_raw = None
+        if mismatch := serialports.serial_mismatch(self.cfg.port, self.cfg.usb_serial):
+            raise RuntimeError(f"{self.role}: {mismatch}")  # before anything is sent to a motor
         if lerobot_compat.port_is_open(self.bus):
             # Left open by a failed disconnect (e.g. the USB cable was pulled): start clean,
             # otherwise LeRobot refuses with "already connected" / "Port is in use".

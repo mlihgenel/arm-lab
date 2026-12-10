@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import socket
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -57,12 +58,14 @@ def test_setup_finds_ports_by_unplugging(cfg, monkeypatch):
         return present[0] if len(present) == 1 else present.pop(0)
 
     monkeypatch.setattr(setup_cmd, "serial_ports", ports)
+    monkeypatch.setattr(setup_cmd, "usb_serial", {fol: "AAA", lea: "BBB"}.get)
     monkeypatch.setattr(setup_cmd, "cameras", lambda: [])
     answers = iter(["", "", "", "", "", "none"])  # name, 2x Enter, 2 ids, camera
     args = _setup_args(calibration_dir=str(cfg / "nocalib"))
     assert setup_cmd.run(args, ask=lambda _q: next(answers)) == 0
     dev = load_device(paths.devices_dir() / "so101.yaml")
     assert (dev.robot.port, dev.teleop.port) == (fol, lea)
+    assert (dev.robot.usb_serial, dev.teleop.usb_serial) == ("AAA", "BBB")
     assert dev.cameras == {}
 
 
@@ -94,6 +97,24 @@ def test_doctor_checks_the_lerobot_line(cfg, monkeypatch, installed, sdk_found, 
     assert checks["LeRobot"].status == status and text in checks["LeRobot"].detail
     if status == doctor.OK:
         assert checks["Motor driver"].detail == "rustypot: found"
+
+
+def test_doctor_reports_swapped_arms(cfg, monkeypatch, tmp_path):
+    from armlab import serialports
+
+    d = yaml.safe_load(Path("examples/devices/so101.yaml").read_text(encoding="utf-8"))
+    d["robot"].update(port="COM4", usb_serial="FOLLOW1")
+    d["teleop"].update(port="COM5", usb_serial="LEADER1")
+    path = tmp_path / "win.yaml"
+    path.write_text(yaml.safe_dump(d))
+    listed = [
+        serialports.SerialPort("COM4", "LEADER1", ""),  # cables swapped
+        serialports.SerialPort("COM5", "FOLLOW1", ""),
+    ]
+    monkeypatch.setattr(serialports, "list_ports", lambda: listed)
+    checks = {c.name: c for c in doctor.collect(str(path))}
+    assert checks["follower port"].status == doctor.FAIL
+    assert "swapped" in checks["follower port"].detail
 
 
 def test_doctor_python_check():

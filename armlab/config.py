@@ -28,13 +28,17 @@ class ArmConfig(_Strict):
     expected_voltage: tuple[float, float]
     max_relative_target: float | None = None
     disable_torque_on_disconnect: bool = True
+    # The USB adapter's serial number (`armlab setup` records it). With it, connecting refuses a
+    # port that now leads to the other arm (swapped cables), whatever the port is called.
+    usb_serial: str | None = None
 
     @model_validator(mode="after")
     def _port_by_id(self) -> ArmConfig:
-        if self.type != "mock" and UNSTABLE_PORT.match(self.port):
+        if self.type != "mock" and UNSTABLE_PORT.match(self.port) and not self.usb_serial:
             raise ValueError(
-                f"{self.port!r} can change when cables are replugged; use the stable "
-                f"{BY_ID_PREFIX}... path (ls -l {BY_ID_PREFIX})"
+                f"{self.port!r} can change when cables are replugged (the two arms can swap); "
+                f"use the stable {BY_ID_PREFIX}... path (ls -l {BY_ID_PREFIX}) or add the "
+                "adapter's usb_serial (`armlab setup` does both)"
             )
         lo, hi = self.expected_voltage
         if lo >= hi:

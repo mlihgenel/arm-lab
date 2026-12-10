@@ -117,6 +117,7 @@ def bus(request):
 def _arm(bus):
     arm = LeRobotArm.__new__(LeRobotArm)  # skip __init__: no LeRobot on CI
     arm.role = "follower"
+    arm.cfg = SimpleNamespace(port="/dev/ttyTEST", usb_serial=None)
     arm.dev = SimpleNamespace(bus=bus, calibration={}, configure=lambda: None)
     arm.configured = True
     arm.connect_jump_raw = None
