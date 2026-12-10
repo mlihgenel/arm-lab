@@ -676,10 +676,17 @@ class Worker:
             self._set_state(State.IDLE)
 
     def _do_estop(self, t0: float) -> None:
-        """Hold + latch ESTOP. Torque stays on unless safety.estop_mode == torque_off."""
+        """Hold + latch ESTOP. Torque stays on unless safety.estop_mode == torque_off.
+
+        Once latched (ESTOP, or ERROR, which held the arm on the way in) nothing writes a new
+        goal, so the follower keeps holding. Holding again would take a position that sagged a
+        little under gravity as the new goal: pressing the emergency stop repeatedly lowered
+        the arm step by step. A repeated press therefore leaves the goal alone."""
+        latched = self._state in (State.ESTOP, State.ERROR)
         if self._hw_connected:
             try:
-                self.follower.hold()
+                if not latched:
+                    self.follower.hold()
                 if self.safety.estop_mode == "torque_off":
                     self.follower.torque(False)
                     self._torque = False

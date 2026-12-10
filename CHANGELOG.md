@@ -52,3 +52,6 @@ First release as arm-lab.
   stop, `kill`) did not park the arm or release the torque, so the follower stayed locked in
   place. uvicorn re-raised the signal after shutting down, which killed the process before the
   worker's cleanup ran; the agent now handles the signal and finishes its shutdown.
+- Fixed: pressing the emergency stop repeatedly lowered the follower step by step. Each press
+  made the present position, which sags a little under gravity, the new hold goal. Once the
+  arm is latched (ESTOP, ERROR) a repeated press no longer changes the goal.

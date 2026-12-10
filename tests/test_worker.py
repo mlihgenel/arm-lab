@@ -218,6 +218,44 @@ def test_estop_torque_off_mode():
         r.close()
 
 
+def _count_holds(rig) -> list[int]:
+    held: list[int] = []
+    original = rig.follower.hold
+
+    def counting_hold():
+        held.append(1)
+        original()
+
+    rig.follower.hold = counting_hold
+    return held
+
+
+def test_repeated_estop_does_not_creep_the_arm_down(rig):
+    """Each hold makes the sagged present position the new goal: on the Orin, pressing the
+    emergency stop ~28 times lowered the follower step by step. Only the first press holds."""
+    rig.cmd(C.CONNECT)
+    held = _count_holds(rig)
+    for i in range(6):
+        rig.worker.request_estop(f"e{i}").result(timeout=2)
+    assert rig.state == State.ESTOP and len(held) == 1
+    rig.cmd(C.ESTOP_RESET)  # leaving the latch holds once more, then a new estop holds again
+    rig.worker.request_estop("again").result(timeout=2)
+    assert len(held) == 3
+
+
+def test_estop_after_a_safety_trip_leaves_the_goal_alone():
+    r = make(faults={"overtemp"})
+    try:
+        r.cmd(C.CONNECT)
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=5)  # the trip already held
+        held = _count_holds(r)
+        for i in range(4):
+            r.worker.request_estop(f"e{i}").result(timeout=2)
+        assert held == []
+    finally:
+        r.close()
+
+
 def test_estop_while_disconnected_is_harmless(rig):
     res = rig.worker.request_estop("e1").result(timeout=2)
     assert isinstance(res, Ack)
