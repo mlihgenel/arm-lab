@@ -14,6 +14,7 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 # Kept light on purpose: the agent must install into an existing LeRobot environment (for
@@ -25,11 +26,19 @@ dependencies = [
     "pyyaml>=6",
     "pydantic>=2.5",
     "numpy>=1.26",
+    # Serial port discovery (`armlab setup`, port checks): the only way to list COM ports on
+    # Windows. Pure Python, already part of every LeRobot environment.
+    "pyserial>=3.5",
 ]
 
 [project.optional-dependencies]
-# Real arms: LeRobot with the Feetech servo SDK (brings PyTorch and OpenCV).
-lerobot = ["lerobot[feetech]>=0.4.4,<0.5"]
+# Real arms: LeRobot with the Feetech servo driver (brings PyTorch and OpenCV). Two supported
+# lines (armlab/hw/lerobot_compat.py): LeRobot 0.5+ needs Python 3.12, while JetPack 6 is tied
+# to Python 3.10. From 0.6 on, dataset recording and the serial tools are separate extras.
+lerobot = [
+    "lerobot[feetech]>=0.4.4,<0.5; python_version < '3.12'",
+    "lerobot[feetech,dataset,hardware]>=0.7,<0.8; python_version >= '3.12'",
+]
 dev = [
     "pytest>=8",
     "httpx>=0.27",

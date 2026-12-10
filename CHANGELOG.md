@@ -13,3 +13,6 @@ First release as arm-lab.
   built-in mock device; LeRobot is loaded only on the first connect.
 - Datasets recorded with the earlier private version (sidecar `meta/robotlab.json`) are still
   listed with their metadata.
+- Two LeRobot lines: 0.7.x on Python 3.12–3.13 and 0.4.x (0.4.4+) on Python 3.10–3.11 (for
+  JetPack 6). `arm-lab[lerobot]` picks the line from the Python version; `armlab doctor` and the
+  first connect explain an unsupported combination. Python 3.12 is the recommended version.

@@ -4,7 +4,7 @@
 
 ```bash
 git clone <repository-url> arm-lab && cd arm-lab
-uv sync --extra dev          # Python 3.10, dependencies and dev tools into .venv
+uv sync --extra dev          # Python 3.12, dependencies and dev tools into .venv
 ```
 
 LeRobot is not needed for development. Add it only to test real hardware or the real dataset

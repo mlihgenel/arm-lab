@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from armlab.config import ArmConfig, CameraConfig
+from armlab.hw import lerobot_compat
 from armlab.hw.base import (
     OBS_MAX_FRAME_AGE_MS,
     CalibrationInfo,
@@ -74,13 +75,10 @@ class LeRobotArm:
         self._dev = value
 
     def _build(self) -> Any:
-        try:
-            import lerobot  # noqa: F401
-        except ImportError as exc:
-            raise RuntimeError(
-                "LeRobot is not installed in this Python environment: "
-                "pip install 'arm-lab[lerobot]' (see docs/install.md)"
-            ) from exc
+        # One clear sentence (missing, unsupported release, Python too new) instead of an
+        # import error from deep inside LeRobot.
+        if problem := lerobot_compat.problem(lerobot_compat.installed_version()):
+            raise RuntimeError(f"{problem} (see docs/install.md)")
         cfg, calibration_root = self.cfg, self._calibration_root
         log.info("%s: loading LeRobot", self.role)
         if self.role == "follower":

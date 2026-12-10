@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from armlab import __version__, paths
+from armlab.hw import lerobot_compat
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗"}
@@ -55,17 +56,26 @@ def _port_in_use(port: int) -> bool:
     return False
 
 
+def _python_check(py: tuple[int, int]) -> Check:
+    detail = f"{platform.python_version()} ({sys.executable})"
+    if py < (3, 10):
+        return Check(FAIL, "Python", detail, "arm-lab needs Python 3.10 or newer")
+    if py > lerobot_compat.MAX_PYTHON:
+        return Check(
+            WARN,
+            "Python",
+            f"{detail}; LeRobot does not run on it yet (mock device and `armlab connect` do)",
+            f"for real arms use Python {lerobot_compat.RECOMMENDED_PYTHON}",
+        )
+    if py < (3, 12):
+        # Supported on purpose (JetPack 6 is tied to 3.10), but new installs should not start here.
+        detail += f"; LeRobot 0.4 line (Python {lerobot_compat.RECOMMENDED_PYTHON}+ gets 0.7)"
+    return Check(OK, "Python", detail)
+
+
 def collect(device_spec: str | None) -> list[Check]:
     out: list[Check] = []
-    py = sys.version_info
-    out.append(
-        Check(
-            OK if py >= (3, 10) else FAIL,
-            "Python",
-            f"{platform.python_version()} ({sys.executable})",
-            "arm-lab needs Python 3.10 or newer",
-        )
-    )
+    out.append(_python_check(sys.version_info[:2]))
     out.append(Check(OK, "armlab", __version__))
     out.append(Check(OK, "Folders", f"config {paths.config_dir()}, data {paths.data_dir()}"))
 
@@ -117,28 +127,24 @@ def collect(device_spec: str | None) -> list[Check]:
 
 def _hardware_checks(device) -> list[Check]:
     out: list[Check] = []
-    lerobot = _version("lerobot")
-    if lerobot is None:
+    version = _version("lerobot")
+    problem = lerobot_compat.problem(version)
+    if problem:
+        fix = "docs/install.md: which Python and LeRobot go together, or use an existing env"
+        out.append(Check(FAIL, "LeRobot", problem, fix))
+    else:
+        line = lerobot_compat.line_for(version)
+        assert line is not None
+        out.append(Check(OK, "LeRobot", f"{version} ({line.name} line)"))
+        sdk = _has_module(line.motor_sdk_module)
         out.append(
             Check(
-                FAIL,
-                "LeRobot",
-                "not installed in this environment",
-                "pip install 'arm-lab[lerobot]' (or install into your LeRobot environment, "
-                "see docs/install.md)",
+                OK if sdk else FAIL,
+                "Motor driver",
+                f"{line.motor_sdk_pip}: {'found' if sdk else 'missing'}",
+                "" if sdk else "pip install 'lerobot[feetech]'",
             )
         )
-    else:
-        out.append(Check(OK, "LeRobot", lerobot))
-    feetech = _has_module("scservo_sdk")
-    out.append(
-        Check(
-            OK if feetech else FAIL,
-            "Feetech SDK",
-            "found" if feetech else "missing",
-            "" if feetech else "pip install 'lerobot[feetech]'",
-        )
-    )
     if device.cameras:
         cv2 = _has_module("cv2")
         out.append(

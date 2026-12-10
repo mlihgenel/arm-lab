@@ -78,6 +78,31 @@ def test_doctor_reports_missing_ports_with_a_fix(cfg):
     assert port.status == doctor.FAIL and "setup" in port.fix
 
 
+@pytest.mark.parametrize(
+    ("installed", "sdk_found", "status", "text"),
+    [
+        (None, False, doctor.FAIL, "not installed"),
+        ("0.6.1", False, doctor.FAIL, "not supported"),
+        ("0.7.0", True, doctor.OK, "0.7 line"),
+    ],
+)
+def test_doctor_checks_the_lerobot_line(cfg, monkeypatch, installed, sdk_found, status, text):
+    monkeypatch.setattr(doctor, "_version", lambda dist: installed if dist == "lerobot" else None)
+    monkeypatch.setattr(doctor, "_has_module", lambda name: sdk_found)
+    monkeypatch.setattr(sys, "version_info", (3, 12, 0))
+    checks = {c.name: c for c in doctor.collect("examples/devices/so101.yaml")}
+    assert checks["LeRobot"].status == status and text in checks["LeRobot"].detail
+    if status == doctor.OK:
+        assert checks["Motor driver"].detail == "rustypot: found"
+
+
+def test_doctor_python_check():
+    assert doctor._python_check((3, 9)).status == doctor.FAIL
+    assert "0.4 line" in doctor._python_check((3, 10)).detail
+    assert doctor._python_check((3, 12)).status == doctor.OK
+    assert doctor._python_check((3, 14)).status == doctor.WARN
+
+
 def test_devices_lists_builtin_mock(cfg, capsys):
     assert main(["devices"]) == 0
     assert "mock" in capsys.readouterr().out

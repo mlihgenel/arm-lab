@@ -3,12 +3,27 @@
 ## Requirements
 
 - Linux or macOS (Windows is untested).
-- Python 3.10 or newer.
+- Python 3.10 or newer. Use 3.12 for a new install; see [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
-- For real arms: LeRobot with the Feetech extra, `lerobot[feetech]` 0.4.4 or newer in the 0.4
-  series. arm-lab does not need LeRobot for the mock device or on a laptop that only connects
-  to an edge device.
+- For real arms: LeRobot with the Feetech extra. `pip install "arm-lab[lerobot]"` picks the
+  right release for your Python. arm-lab does not need LeRobot for the mock device or on a
+  laptop that only connects to an edge device.
+
+## Which Python?
+
+arm-lab supports two LeRobot release lines, because LeRobot 0.5 and newer need Python 3.12
+while some edge devices are tied to an older Python:
+
+| Your Python | LeRobot installed by `arm-lab[lerobot]` | Typical use |
+|---|---|---|
+| 3.12 or 3.13 | 0.7.x | new installs on a laptop, desktop or Raspberry Pi OS Trixie |
+| 3.10 or 3.11 | 0.4.x (0.4.4 or newer) | Jetson with JetPack 6 (Python 3.10), Raspberry Pi OS Bookworm (3.11) |
+| 3.14 or newer | none: LeRobot does not run there yet | the mock device and `armlab connect` only |
+
+If LeRobot is already installed, arm-lab uses that release when it is one of the two lines
+(an existing 0.4 environment on Python 3.12 is fine). `armlab doctor` shows which line you have
+and what to change when the combination does not work.
 
 ## Install with pip or uv
 
@@ -17,11 +32,11 @@ One command, with LeRobot included:
 ```bash
 pip install "arm-lab[lerobot]"
 # or, in a fresh environment with uv
-uv venv --python 3.10 && uv pip install "arm-lab[lerobot]"
+uv venv --python 3.12 && uv pip install "arm-lab[lerobot]"
 ```
 
 Without the extra, arm-lab installs only its own small dependencies (FastAPI, uvicorn, pydantic,
-PyYAML, numpy). That is enough for the mock device and for `armlab connect`.
+PyYAML, numpy, pyserial). That is enough for the mock device and for `armlab connect`.
 
 | Extra | Adds |
 |---|---|

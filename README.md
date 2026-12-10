@@ -26,8 +26,8 @@ laptop or on an edge device (Jetson, Raspberry Pi) that you reach over SSH.
 | Arms | SO-101 follower and SO-101 leader (Feetech servos, USB serial) |
 | Camera | any OpenCV-readable camera (optional) |
 | OS | Linux and macOS. Windows is untested |
-| Python | 3.10 or newer |
-| LeRobot | `lerobot[feetech]` 0.4.4 or newer (0.4.x), needed for real arms only |
+| Python | 3.10 or newer; 3.12 recommended. Real arms need 3.13 or older (LeRobot) |
+| LeRobot | needed for real arms only: 0.7.x on Python 3.12+, 0.4.x (0.4.4+) on Python 3.10–3.11 |
 
 ## Safety
 
