@@ -303,11 +303,15 @@ function loadForm() {
   return form;
 }
 const RECONNECT_S = [1, 2, 5];
+// The heartbeat answers the agent's ~10 Hz status pushes instead of running on its own timer:
+// browsers throttle timers in background tabs (Chrome to once a minute after a while), and a
+// setInterval ping then went quiet long enough for the agent to drop the socket every ~13 s.
 const PING_MS = 500;
 const STATUS_TIMEOUT_MS = 2000;
 const COMMAND_RESULT_WAIT_MS = 20000;
 let sock = null; // the one live WebSocket (kept outside Alpine's reactive proxy)
 let sockSeq = 0;
+let lastPingAt = 0; // performance.now() of the last heartbeat sent on `sock`
 let logId = 0;
 // The one MJPEG <img> connection, driven imperatively (never via a reactive :src binding) so an
 // Alpine re-render can never leave a second stream open.
@@ -609,7 +613,6 @@ function panel() {
     camLive: false, // a stream URL is attached to the <img>
     camError: false, // the last attach failed; a retry is pending
     retry: 0,
-    pingTimer: null,
     statusTimer: null,
     toastTimer: null,
     cfg: null,
@@ -641,13 +644,16 @@ function panel() {
         if (mine !== sockSeq) return;
         this.connected = true;
         this.statusTimer = setTimeout(() => ws.close(), STATUS_TIMEOUT_MS);
-        clearInterval(this.pingTimer);
-        this.pingTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-        }, PING_MS);
+        ws.send("ping");
+        lastPingAt = performance.now();
       };
       ws.onmessage = (ev) => {
         if (mine !== sockSeq) return;
+        const now = performance.now();
+        if (now - lastPingAt >= PING_MS && ws.readyState === WebSocket.OPEN) {
+          ws.send("ping");
+          lastPingAt = now;
+        }
         let next;
         try { next = JSON.parse(ev.data); } catch (e) { return; }
         if (next?.type !== "status") return;
@@ -689,7 +695,6 @@ function panel() {
         if (mine !== sockSeq) return;
         this.connected = false;
         this.statusReady = false;
-        clearInterval(this.pingTimer);
         clearTimeout(this.statusTimer);
         freezeClock();
         this.closeConfirms();

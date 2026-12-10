@@ -175,3 +175,12 @@ context.verify(assert, sent).catch((err) => { console.error(err); process.exitCo
         [node, "-e", script, str(STATIC / "app.js")], capture_output=True, text=True, timeout=5
     )
     assert out.returncode == 0, out.stderr
+
+
+def test_heartbeat_does_not_run_on_a_timer():
+    """Background tabs throttle timers (Chrome: once a minute); a setInterval ping let the agent
+    drop the socket every ~13 s while the panel sat in a hidden tab (Orin run, 10.12.2026)."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "setInterval(" not in js
+    onmessage = js[js.index("ws.onmessage") : js.index("ws.onclose")]
+    assert 'ws.send("ping")' in onmessage

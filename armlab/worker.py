@@ -1297,7 +1297,11 @@ class Worker:
         if self._client_gone_at is None:
             return
         if self._clients > 0:
-            log.info("web client back; recording continues")
+            rec = self._rec
+            if rec is not None and not rec.stop_requested:
+                log.info("web client back; recording continues")
+            else:
+                log.info("web client back")
             self._client_gone_at = None
             return
         if now - self._client_gone_at < CLIENT_GONE_GRACE_S:

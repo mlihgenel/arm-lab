@@ -670,3 +670,14 @@ def test_status_reports_usb_adapter_presence(monkeypatch):
         assert r.wait_for(lambda s: s.ports.get("follower") is True)
     finally:
         r.close()
+
+
+def test_client_back_while_idle_does_not_mention_a_recording(rig, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="armlab.worker")
+    rig.worker.set_clients(0)
+    rig.worker.client_gone()
+    rig.worker.set_clients(1)
+    assert rig.wait_for(lambda s: "web client back" in caplog.text, timeout=2)
+    assert "recording continues" not in caplog.text
