@@ -1,0 +1,457 @@
+"""Dataset recording backends and dataset listing (docs/architecture.md, Recording).
+
+The worker owns the recording state machine; this module only knows how to write frames.
+Threading contract: ``add_frame`` / ``discard_episode`` run on the worker thread, ``save_episode``
+and ``close`` run on a background thread while the worker keeps tele-operating, and the worker
+never calls ``add_frame`` while a save is in progress, so the dataset is never used concurrently.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import re
+import tempfile
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from armlab.hw.base import Positions
+
+log = logging.getLogger(__name__)
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SIDECAR = "armlab.json"  # our own metadata next to LeRobot's meta/info.json
+OLD_SIDECARS = ("robotlab.json",)  # datasets recorded before the project was renamed
+MIN_EPISODE_S = 1.0  # the panel uses the same bounds
+DEFAULT_COUNTDOWN_S = 3.0
+
+
+class DatasetBackend(Protocol):
+    path: Path
+
+    def add_frame(self, observation: dict[str, Any], action: Positions) -> None: ...
+
+    def frames_in_buffer(self) -> int: ...
+
+    def discard_episode(self) -> None: ...
+
+    def save_episode(self) -> None:
+        """Write the buffered episode (may take seconds: video encoding)."""
+
+    def close(self) -> None:
+        """Encode anything batched and finalize; the dataset is complete afterwards."""
+
+
+class DatasetFactory(Protocol):
+    def __call__(self, path: Path, repo_id: str, task: str, fps: int) -> DatasetBackend: ...
+
+
+# ---------------------------------------------------------------- validation / sidecar
+
+
+def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """Check record_start args. Returns (clean args, None) or (None, error message)."""
+    name = str(args.get("dataset", "")).strip()
+    task = str(args.get("task", "")).strip()
+    if not NAME_RE.match(name):
+        return None, "dataset name: lowercase letters, digits, _ and - only (max 64 characters)"
+    if not 1 <= len(task) <= 200:
+        return None, "task description must be 1-200 characters"
+    try:
+        episodes = int(args.get("episodes", 0))
+        episode_s = float(args.get("episode_s", 0))
+        countdown_s = float(args.get("countdown_s", DEFAULT_COUNTDOWN_S))
+    except (TypeError, ValueError):
+        return None, "episode count and durations must be numbers"
+    if not 1 <= episodes <= 500:
+        return None, "episode count must be 1-500"
+    if not MIN_EPISODE_S <= episode_s <= 600:
+        return None, "episode duration must be 1-600 s"
+    if not 0 <= countdown_s <= 10:
+        return None, "countdown must be 0-10 s"
+    # `reset_s` (old fixed pause between episodes) is ignored: the user starts each episode.
+    return {
+        "dataset": name,
+        "task": task,
+        "episodes": episodes,
+        "episode_s": episode_s,
+        "countdown_s": countdown_s,
+    }, None
+
+
+def write_sidecar(path: Path, data: dict[str, Any]) -> None:
+    meta = path / "meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=meta, prefix=".armlab-", encoding="utf-8", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(data, stream, indent=2, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(meta / SIDECAR)
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(FileNotFoundError):
+                temporary.unlink()
+
+
+def read_sidecar(path: Path) -> dict[str, Any]:
+    for name in (SIDECAR, *OLD_SIDECARS):
+        try:
+            data = json.loads((path / "meta" / name).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+    return {}
+
+
+# ---------------------------------------------------------------- listing
+
+
+def list_datasets(
+    write_root: str | Path,
+    read_roots: list[str],
+    calib_sha: str | None = None,
+    *,
+    active_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Datasets found under the roots (``<root>/<name>`` or ``<root>/<user>/<name>``)."""
+    out: list[dict[str, Any]] = []
+    roots = [(Path(write_root), "write")] + [(Path(r), "read") for r in read_roots]
+    seen: set[Path] = set()
+    active_path = None if active_path is None else active_path.resolve()
+    for root, kind in roots:
+        if not root.is_dir():
+            continue
+        for info in list(root.glob("*/meta/info.json")) + list(root.glob("*/*/meta/info.json")):
+            ds = info.parent.parent.resolve()
+            if ds in seen:
+                continue
+            seen.add(ds)
+            try:
+                meta = json.loads(info.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            side = read_sidecar(ds)
+            cams = [
+                k.removeprefix("observation.images.")
+                for k, v in meta.get("features", {}).items()
+                if isinstance(v, dict) and v.get("dtype") in ("video", "image")
+            ]
+            side_sha = (side.get("calibration") or {}).get("follower")
+            recording_status = side.get("recording_status")
+            if recording_status == "in_progress" and ds != active_path:
+                recording_status = "incomplete"
+            if recording_status == "complete" and side.get("episodes_saved") != meta.get(
+                "total_episodes"
+            ):
+                recording_status = "incomplete"
+            out.append(
+                {
+                    "name": str(ds.relative_to(root.resolve())),
+                    "root_kind": kind,
+                    "path": str(ds),
+                    "episodes": meta.get("total_episodes"),
+                    "frames": meta.get("total_frames"),
+                    "fps": meta.get("fps"),
+                    "cameras": cams,
+                    "task": side.get("task"),
+                    "created_at": side.get("created_at"),
+                    "recording_status": recording_status,
+                    "calibration_ok": None
+                    if not side_sha or not calib_sha
+                    else side_sha == calib_sha,
+                    "_mtime": info.stat().st_mtime,
+                }
+            )
+    out.sort(key=lambda d: d["_mtime"], reverse=True)
+    for d in out:
+        del d["_mtime"]
+    return out
+
+
+# ---------------------------------------------------------------- mock backend
+
+
+class MockDataset:
+    """Counts frames and writes a LeRobot-shaped meta/info.json, so listing works on the Mac."""
+
+    save_delay_s = 0.05
+
+    def __init__(self, path: Path, repo_id: str, task: str, fps: int, *, slow: bool = False):
+        if path.exists():
+            raise FileExistsError(path)
+        self.path = path
+        self.repo_id = repo_id
+        self.task = task
+        self.fps = fps
+        self.delay = 1.0 if slow else self.save_delay_s
+        self.buffer: list[dict[str, Any]] = []
+        self.episode_lengths: list[int] = []
+        self.closed = False
+        self.writer_threads: set[str] = set()
+        path.mkdir(parents=True)
+        self._write_info()
+
+    def add_frame(self, observation: dict[str, Any], action: Positions) -> None:
+        assert not self.closed
+        self.writer_threads.add(threading.current_thread().name)
+        self.buffer.append({"obs_keys": sorted(observation), "action": dict(action)})
+
+    def frames_in_buffer(self) -> int:
+        return len(self.buffer)
+
+    def discard_episode(self) -> None:
+        self.buffer = []
+
+    def save_episode(self) -> None:
+        time.sleep(self.delay)
+        if not self.buffer:
+            raise RuntimeError("no frames to save")
+        self.episode_lengths.append(len(self.buffer))
+        self.buffer = []
+        self._write_info()
+
+    def close(self) -> None:
+        self.closed = True
+        self._write_info()
+
+    def _write_info(self) -> None:
+        meta = self.path / "meta"
+        meta.mkdir(exist_ok=True)
+        info = {
+            "fps": self.fps,
+            "robot_type": "mock",
+            "total_episodes": len(self.episode_lengths),
+            "total_frames": sum(self.episode_lengths),
+            "features": {"observation.images.front": {"dtype": "video"}},
+        }
+        (meta / "info.json").write_text(json.dumps(info), encoding="utf-8")
+
+
+def mock_dataset_factory(slow: bool = False) -> DatasetFactory:
+    def make(path: Path, repo_id: str, task: str, fps: int) -> DatasetBackend:
+        return MockDataset(path, repo_id, task, fps, slow=slow)
+
+    return make
+
+
+# ---------------------------------------------------------------- LeRobot backend
+
+
+# libx264 settings for episode encoding on the Orin. LeRobot 0.4.4's encode_video_frames only
+# passes g/crf (preset is libsvtav1-only), so x264 ran its "medium" preset on all 6 cores while
+# the arm was being tele-operated. Same output format (h264, yuv420p, g=2, crf=30), cheaper preset.
+X264_OPTIONS = {"preset": "veryfast", "threads": "2"}
+PNG_COMPRESS_LEVEL = 0  # temporary frames, deleted after encoding: favour CPU over size
+SAVE_THREAD_NICE = 10
+
+
+def _encode_video_frames(
+    imgs_dir,
+    video_path,
+    fps,
+    vcodec="libsvtav1",
+    pix_fmt="yuv420p",
+    g=2,
+    crf=30,
+    fast_decode=0,
+    log_level=None,
+    overwrite=False,
+    preset=None,
+):
+    """Drop-in for lerobot.datasets.video_utils.encode_video_frames (LeRobot 0.4.4) that adds
+    X264_OPTIONS for h264; every other codec goes to the original function unchanged."""
+    import glob
+
+    import av
+    from lerobot.datasets import video_utils
+    from PIL import Image
+
+    if vcodec != "h264":
+        return video_utils.encode_video_frames(
+            imgs_dir, video_path, fps, vcodec, pix_fmt, g, crf, fast_decode, log_level, overwrite,
+            preset,
+        )  # fmt: skip
+    video_path, imgs_dir = Path(video_path), Path(imgs_dir)
+    if video_path.exists() and not overwrite:
+        log.warning("video already exists, skipping: %s", video_path)
+        return None
+    video_path.parent.mkdir(parents=True, exist_ok=True)
+    frames = sorted(
+        glob.glob(str(imgs_dir / ("frame-" + "[0-9]" * 6 + ".png"))),
+        key=lambda x: int(x.split("-")[-1].split(".")[0]),
+    )
+    if not frames:
+        raise FileNotFoundError(f"No images found in {imgs_dir}.")
+    with Image.open(frames[0]) as first:
+        width, height = first.size
+    options = dict(X264_OPTIONS)
+    if g is not None:
+        options["g"] = str(g)
+    if crf is not None:
+        options["crf"] = str(crf)
+    if fast_decode:
+        options["tune"] = "fastdecode"
+    with av.open(str(video_path), "w") as out:
+        stream = out.add_stream(vcodec, fps, options=options)
+        stream.pix_fmt, stream.width, stream.height = pix_fmt, width, height
+        for path in frames:
+            with Image.open(path) as img:
+                for packet in stream.encode(av.VideoFrame.from_image(img.convert("RGB"))):
+                    out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    if not video_path.exists():
+        raise OSError(f"Video encoding did not work. File not found: {video_path}.")
+    return None
+
+
+def _configure_lerobot_writer(dataset: Any) -> None:
+    """Keep the LeRobot 0.4.4 encoding hooks in one place."""
+    from lerobot.datasets import lerobot_dataset
+
+    if not getattr(lerobot_dataset, "_armlab_patched", False):
+        lerobot_dataset.encode_video_frames = _encode_video_frames
+        lerobot_dataset._armlab_patched = True
+        log.info("LeRobot episode encoding: h264 with %s", X264_OPTIONS)
+
+    original_save_image = dataset._save_image
+
+    def save_image(image, fpath, compress_level=1):
+        original_save_image(image, fpath, PNG_COMPRESS_LEVEL)
+
+    dataset._save_image = save_image
+
+
+def lower_current_thread_priority() -> None:
+    """Background save/finalize threads yield the CPU to the 60 Hz control loop (Linux)."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), SAVE_THREAD_NICE)
+    except (AttributeError, OSError):
+        pass
+
+
+class LeRobotDatasetBackend:
+    """Same steps as ``lerobot_record.py`` (feature building, frames, save, finalize)."""
+
+    def __init__(
+        self,
+        robot: Any,
+        path: Path,
+        repo_id: str,
+        task: str,
+        fps: int,
+        *,
+        vcodec: str,
+        batch_encoding_size: int,
+        image_writer_threads_per_camera: int,
+    ) -> None:
+        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        from lerobot.datasets.pipeline_features import (
+            aggregate_pipeline_dataset_features,
+            create_initial_features,
+        )
+        from lerobot.datasets.utils import build_dataset_frame, combine_feature_dicts
+        from lerobot.processor import make_default_processors
+        from lerobot.utils.constants import ACTION, OBS_STR
+
+        self._build = build_dataset_frame
+        self._ACTION, self._OBS = ACTION, OBS_STR
+        self.path = path
+        self.task = task
+        teleop_proc, _robot_proc, obs_proc = make_default_processors()
+        features = combine_feature_dicts(
+            aggregate_pipeline_dataset_features(
+                pipeline=teleop_proc,
+                initial_features=create_initial_features(action=robot.action_features),
+                use_videos=True,
+            ),
+            aggregate_pipeline_dataset_features(
+                pipeline=obs_proc,
+                initial_features=create_initial_features(observation=robot.observation_features),
+                use_videos=True,
+            ),
+        )
+        n_cams = max(1, len(robot.cameras))
+        if batch_encoding_size != 1:
+            log.warning(
+                "Using per-episode encoding (requested batch size %s): LeRobot 0.4.4 batch "
+                "encoding requires finalized episode metadata",
+                batch_encoding_size,
+            )
+        self.ds = LeRobotDataset.create(
+            repo_id,
+            fps,
+            root=path,
+            robot_type=robot.name,
+            features=features,
+            use_videos=True,
+            image_writer_processes=0,
+            image_writer_threads=image_writer_threads_per_camera * n_cams,
+            batch_encoding_size=1,
+            vcodec=vcodec,
+        )
+        _configure_lerobot_writer(self.ds)
+
+    def add_frame(self, observation: dict[str, Any], action: Positions) -> None:
+        feats = self.ds.features
+        obs_frame = self._build(feats, observation, prefix=self._OBS)
+        act_frame = self._build(feats, {f"{k}.pos": v for k, v in action.items()}, self._ACTION)
+        self.ds.add_frame({**obs_frame, **act_frame, "task": self.task})
+
+    def frames_in_buffer(self) -> int:
+        buf = self.ds.episode_buffer
+        return int(buf.get("size", 0)) if buf else 0
+
+    def discard_episode(self) -> None:
+        self.ds.clear_episode_buffer()
+
+    def save_episode(self) -> None:
+        self.ds.save_episode()
+
+    def close(self) -> None:
+        ds = self.ds
+        try:
+            if self.frames_in_buffer():
+                ds.clear_episode_buffer()
+        finally:
+            ds.finalize()
+
+
+def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:
+    def make(path: Path, repo_id: str, task: str, fps: int) -> DatasetBackend:
+        return LeRobotDatasetBackend(
+            robot,
+            path,
+            repo_id,
+            task,
+            fps,
+            vcodec=cfg.vcodec,
+            batch_encoding_size=cfg.batch_encoding_size,
+            image_writer_threads_per_camera=cfg.image_writer_threads_per_camera,
+        )
+
+    return make
+
+
+def new_sidecar(task: str, device: str, calibration: dict[str, str | None], versions: dict) -> dict:
+    return {
+        "task": task,
+        "device": device,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "calibration": calibration,
+        "versions": versions,
+        "episodes_saved": 0,
+        "recording_status": "in_progress",
+    }

@@ -1,0 +1,122 @@
+# HTTP and WebSocket protocol
+
+All messages are JSON and carry `type` and `v` (schema version, currently `1`). The pydantic
+models in `armlab/protocol.py` are the single source of truth.
+
+The server listens on a loopback address only (`127.0.0.1` by default; other hosts are rejected
+when the configuration is loaded). Default port: 8000.
+
+## Endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/` | The panel |
+| GET | `/api/status` | Current `StatusSnapshot` |
+| POST | `/api/cmd` | Send a command; returns `ack`, `error`, or `pending` for a tracked command |
+| GET | `/api/cmd/{request_id}` | Current result of a tracked command |
+| POST | `/api/estop` | Emergency stop (no body, fast path) |
+| POST | `/api/stop` | Stop (fast path) |
+| GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
+| GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
+| GET | `/api/datasets` | Datasets found under the write and read roots |
+| GET | `/api/config` | Safe summary of the device configuration |
+| WS | `/ws` | Status stream (server → client) and pings (client → server) |
+
+## Commands (`POST /api/cmd`)
+
+```json
+{"type": "teleop_start", "args": {}}
+```
+
+| `type` | `args` | Note |
+|---|---|---|
+| `connect` | — | |
+| `disconnect` | `{"park": bool}` | `park: true` goes to the rest pose first (IDLE only) |
+| `teleop_start` | — | |
+| `stop` | — | hold, torque on |
+| `estop` | — | hold and latch |
+| `estop_reset` | — | |
+| `rest_save` | — | save the current follower pose as the rest pose |
+| `rest_go` | — | interpolate to the rest pose |
+| `park` | — | `rest_go`, then torque off and disconnect |
+| `calib_write` | `{"arm": "follower"\|"leader"}` | write the calibration file to the motors |
+| `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
+| `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
+| `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
+| `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
+| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |
+
+Replies:
+
+```json
+{"type": "ack",   "v": 1, "id": "…", "cmd": "teleop_start", "t": 1733760000.123}
+{"type": "error", "v": 1, "id": "…", "cmd": "teleop_start", "code": "busy", "message": "state=RECORDING"}
+```
+
+Error codes: `schema` (invalid body), `range` (value out of range), `busy` (not allowed in this
+state), `version`, `internal`, `unsupported` (known but not implemented), `stale_phase` (the
+recording phase changed since the client read it).
+
+The panel adds a client-generated `request_id` to ordinary commands. A command not taken from the
+queue within two seconds is answered `cancelled` if it could still be withdrawn; one that has
+started may be answered `pending`, and the client then polls `GET /api/cmd/{request_id}`. The
+same id with the same body returns the stored result while it is kept in memory; after a restart
+or eviction the GET returns 404.
+
+## Status (`/ws`, about 10 Hz)
+
+```json
+{
+  "type": "status", "v": 1, "t": 1733760000.2, "seq": 4211,
+  "state": "TELEOP",
+  "hz": 59.8,
+  "failure_hint": null,
+  "joints": {
+    "follower": {"shoulder_pan": 0.3, "shoulder_lift": -81.5, "elbow_flex": 88.8,
+                 "wrist_flex": 75.8, "wrist_roll": 2.1, "gripper": 7.0},
+    "leader":   {"…": 0.0}
+  },
+  "temp_c":    {"follower": {"shoulder_pan": 27}, "leader": {}},
+  "voltage_v": {"follower": 12.5, "leader": 5.5},
+  "calibration": {"follower": {"id": "follower_arm", "match": true, "sha256": "…"},
+                  "leader":   {"id": "leader_arm",   "match": true, "sha256": "…"}},
+  "job": {"dataset": null, "episode": null, "frame": null, "elapsed_s": null,
+          "phase": null, "save_elapsed_s": null},
+  "camera": {"fps": 30.0, "age_ms": 12, "preview_age_ms": 53,
+             "preview_stale": false, "preview": "normal",
+             "preview_fps": 30, "preview_width": 320},
+  "host": {"cpu_agent_pct": 22.0, "cpu_total_pct": 11.5, "cpu_cores": 6},
+  "ports": {"follower": true, "leader": true},
+  "clients": 1,
+  "versions": {"agent": "0.1.0", "lerobot": "0.4.4", "lerobot_commit": null}
+}
+```
+
+- Joint values use LeRobot's normalisation (body −100…100, gripper 0…100; degrees with
+  `use_degrees`). Voltage in volts, temperature in °C.
+- `health_samples` gives, per arm, the age of the last health reading, suspicious servos and
+  whether the reading is live.
+- `worker_stale` is true when the worker is late, independent of background saving.
+- `camera.age_ms` is the age of the newest captured frame. `preview_age_ms` is the age of the
+  frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured
+  on the agent (what reaches the browser depends on the network). With `preview_stale` the panel
+  drops the image.
+- `host` is the CPU load of the agent's computer, refreshed once per second.
+  `cpu_agent_pct` is the agent process (100 = one core, like `top`); `cpu_total_pct` is the share
+  of all cores (Linux only, `null` elsewhere).
+- `ports` says whether each arm's USB device path exists. It is a filesystem check; motor power
+  is only verified by `connect`.
+- Fields not measured yet are `null`.
+
+In `/api/datasets`, `recording_status` is `in_progress` for an open session, `complete` for a
+dataset closed successfully, `incomplete` for one that failed or was cut short, and `null` for
+datasets that predate this field.
+
+## `failure_hint`
+
+`camera_lost`, `link_lost`, `joint_limit`, `overcurrent`, `overtemp`, `undervolt`,
+`calib_mismatch`, `port_swap`, `save_failed`.
+
+## Versioning
+
+When the schema changes, `v` is incremented; a client that sees an unknown `v` shows a warning.

@@ -1,0 +1,133 @@
+"""Where arm-lab keeps its files (docs/configuration.md, "Files and folders").
+
+Nothing depends on the current directory. Each location is taken from an environment variable,
+then the XDG base directory, then the usual default under the home folder:
+
+- config: ``ARMLAB_CONFIG_DIR`` → ``$XDG_CONFIG_HOME/armlab`` → ``~/.config/armlab``
+  (``config.yaml``, ``safety.yaml``, ``remotes.yaml``, ``devices/<name>.yaml`` and rest poses)
+- data: ``ARMLAB_DATA_DIR`` → ``$XDG_DATA_HOME/armlab`` → ``~/.local/share/armlab``
+  (``datasets/``)
+- state: ``ARMLAB_STATE_DIR`` → ``$XDG_STATE_HOME/armlab`` → ``~/.local/state/armlab``
+  (``logs/``, the pid file of a background agent)
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+APP = "armlab"
+BUILTIN_DEVICES = Path(__file__).resolve().parent / "devices"
+
+
+def _dir(env: str, xdg: str, fallback: str) -> Path:
+    if os.environ.get(env):
+        return Path(os.environ[env]).expanduser()
+    base = os.environ.get(xdg)
+    return (Path(base).expanduser() if base else Path.home() / fallback) / APP
+
+
+def config_dir() -> Path:
+    return _dir("ARMLAB_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")
+
+
+def data_dir() -> Path:
+    return _dir("ARMLAB_DATA_DIR", "XDG_DATA_HOME", ".local/share")
+
+
+def state_dir() -> Path:
+    return _dir("ARMLAB_STATE_DIR", "XDG_STATE_HOME", ".local/state")
+
+
+def devices_dir() -> Path:
+    return config_dir() / "devices"
+
+
+def default_datasets_dir() -> Path:
+    return data_dir() / "datasets"
+
+
+def default_log_dir() -> Path:
+    return state_dir() / "logs"
+
+
+def user_safety_file() -> Path | None:
+    """``<config>/safety.yaml`` if it exists (it overrides the built-in defaults)."""
+    path = config_dir() / "safety.yaml"
+    return path if path.is_file() else None
+
+
+@dataclass(frozen=True)
+class DeviceEntry:
+    name: str
+    path: Path
+    builtin: bool
+
+
+class DeviceNotFound(LookupError):
+    pass
+
+
+def list_devices() -> list[DeviceEntry]:
+    """User devices first; a built-in device of the same name is hidden by the user's."""
+    entries: dict[str, DeviceEntry] = {}
+    for folder, builtin in ((devices_dir(), False), (BUILTIN_DEVICES, True)):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.yaml")):
+            if path.name.endswith(".rest.yaml"):
+                continue
+            entries.setdefault(path.stem, DeviceEntry(path.stem, path, builtin))
+    return list(entries.values())
+
+
+def _default_device_name() -> str | None:
+    path = config_dir() / "config.yaml"
+    if not path.is_file():
+        return None
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    name = data.get("default_device")
+    return str(name) if name else None
+
+
+def resolve_device(spec: str | Path | None) -> DeviceEntry:
+    """A device file from a path, a name, or (``None``) the configured default.
+
+    Without ``spec``: ``default_device`` in ``<config>/config.yaml``, else the only user device.
+    """
+    if spec is not None:
+        text = str(spec)
+        path = Path(text).expanduser()
+        if text.endswith((".yaml", ".yml")) or os.sep in text or "/" in text:
+            if not path.is_file():
+                raise DeviceNotFound(f"device file not found: {path}")
+            return DeviceEntry(path.stem, path.resolve(), False)
+        for entry in list_devices():
+            if entry.name == text:
+                return entry
+        raise DeviceNotFound(_not_found(f"no device named {text!r}"))
+    name = _default_device_name()
+    if name:
+        return resolve_device(name)
+    user = [e for e in list_devices() if not e.builtin]
+    if len(user) == 1:
+        return user[0]
+    why = "no device configured" if not user else "several devices and no default_device"
+    raise DeviceNotFound(_not_found(why))
+
+
+def _not_found(why: str) -> str:
+    names = ", ".join(e.name for e in list_devices()) or "none"
+    return (
+        f"{why}. Available: {names}. Create one with `armlab setup`, pass --device "
+        f"<name|path>, or set default_device in {config_dir() / 'config.yaml'}."
+    )
+
+
+def rest_pose_file(device: DeviceEntry) -> Path:
+    """Saved rest pose: next to the user's device file; built-in devices keep it in config."""
+    folder = devices_dir() if device.builtin else device.path.parent
+    return folder / f"{device.name}.rest.yaml"

@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1" # weekly: also runs the LeRobot job
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.10"
+      - run: uv sync --extra dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12"]
+        include:
+          - os: macos-latest # one macOS job: its runner minutes are expensive
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --extra dev
+      # macOS runners coalesce timers: loop-rate assertions only run on Linux (the target)
+      - run: uv run pytest -q ${{ runner.os == 'macOS' && '-m "not timing"' || '' }}
+
+  # The wheel must work outside the source tree: static files and the mock device come from
+  # the package, and the command starts a working agent.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.10"
+      - run: uv build
+      - name: Install the wheel into a clean environment
+        run: |
+          uv venv /tmp/wheel-env
+          uv pip install --python /tmp/wheel-env/bin/python dist/*.whl
+      - name: Smoke test outside the repository
+        working-directory: /tmp
+        run: |
+          export PATH=/tmp/wheel-env/bin:$PATH
+          armlab --version
+          armlab doctor --device mock
+          armlab start --device mock --port 8123
+          curl -fsS http://127.0.0.1:8123/api/status | grep -q '"state"'
+          curl -fsS -o /dev/null http://127.0.0.1:8123/static/app.js
+          curl -fsS -o /dev/null http://127.0.0.1:8123/
+          armlab status
+          armlab stop
+
+  # Real LeRobot (no hardware): heavy (PyTorch), so weekly and on demand only.
+  lerobot:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.10"
+      - run: uv sync --extra dev --extra lerobot
+      - run: uv run armlab doctor --device mock
+      - run: uv run pytest -q tests/test_lerobot_recording.py tests/test_unplug.py

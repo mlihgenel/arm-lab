@@ -1,0 +1,135 @@
+"""The ``armlab`` command (docs/usage.md, docs/remote.md).
+
+Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*`` tools:
+
+    armlab setup             create a device file (find ports, cameras, calibration ids)
+    armlab doctor            check this computer and a device file, with a fix for each problem
+    armlab devices           list device files
+    armlab serve             run the agent in the foreground (opens the panel)
+    armlab start|stop|restart|status|logs   run the agent in the background
+    armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
+    armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
+
+Heavy modules are imported inside each command, so ``armlab --help`` stays instant.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from armlab import __version__
+
+
+def _parser() -> argparse.ArgumentParser:
+    from armlab.agent.__main__ import add_serve_arguments
+
+    p = argparse.ArgumentParser(
+        prog="armlab",
+        description="Web panel and agent for LeRobot SO-101 arms.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Run `armlab <command> --help` for the options of a command.",
+    )
+    p.add_argument("--version", action="version", version=f"armlab {__version__}")
+    sub = p.add_subparsers(dest="command", metavar="<command>", required=True)
+
+    s = sub.add_parser("serve", help="run the agent in the foreground")
+    add_serve_arguments(s)
+    s.add_argument(
+        "--open",
+        dest="open_browser",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="open the panel in a browser (default: when a local display is available)",
+    )
+
+    s = sub.add_parser("setup", help="create a device file for your arms and camera")
+    from armlab.cli import setup as setup_cmd
+
+    setup_cmd.add_arguments(s)
+
+    s = sub.add_parser("doctor", help="check the installation and a device file")
+    s.add_argument("--device", default=None, help="device name or YAML path")
+
+    sub.add_parser("devices", help="list device files")
+
+    from armlab.cli import daemon
+
+    for name, text in (
+        ("start", "start the agent in the background"),
+        ("restart", "restart the background agent"),
+    ):
+        s = sub.add_parser(name, help=text)
+        daemon.add_start_arguments(s)
+    s = sub.add_parser("stop", help="stop the background agent (it parks the arm first)")
+    s.add_argument("--timeout", type=float, default=90, help="seconds to wait before SIGKILL")
+    sub.add_parser("status", help="show whether the background agent runs")
+    s = sub.add_parser("logs", help="show the agent log")
+    s.add_argument("-n", "--lines", type=int, default=50)
+    s.add_argument("-f", "--follow", action="store_true")
+
+    s = sub.add_parser("connect", help="start the agent on another computer and open a tunnel")
+    from armlab.cli import remote
+
+    remote.add_arguments(s)
+
+    s = sub.add_parser("service", help="optional: start the agent at boot (systemd, Linux)")
+    from armlab.cli import service
+
+    service.add_arguments(s)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = _parser()
+    args = p.parse_args(argv)
+    cmd = args.command
+    if cmd == "serve":
+        from armlab.agent.__main__ import serve
+
+        return serve(p, args)
+    if cmd == "setup":
+        from armlab.cli.setup import run
+
+        return run(args)
+    if cmd == "doctor":
+        from armlab.cli.doctor import run
+
+        return run(args)
+    if cmd == "devices":
+        return _devices()
+    if cmd in ("start", "stop", "restart", "status", "logs"):
+        from armlab.cli import daemon
+
+        return getattr(daemon, cmd)(args)
+    if cmd == "connect":
+        from armlab.cli.remote import run
+
+        return run(args)
+    if cmd == "service":
+        from armlab.cli.service import run
+
+        return run(args)
+    p.error(f"unknown command {cmd!r}")
+    return 2
+
+
+def _devices() -> int:
+    from armlab import paths
+
+    entries = paths.list_devices()
+    try:
+        default = paths.resolve_device(None).name
+    except paths.DeviceNotFound:
+        default = None
+    for e in entries:
+        mark = "*" if e.name == default else " "
+        kind = "built-in" if e.builtin else str(e.path)
+        print(f"{mark} {e.name:20} {kind}")
+    if default is None:
+        print("\nNo default device. Create one with `armlab setup`.", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

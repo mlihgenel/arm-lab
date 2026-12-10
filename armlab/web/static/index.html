@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>arm-lab</title>
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/app.js"></script>
+<script defer src="/static/alpine.min.js"></script>
+</head>
+<body x-data="panel()" @keydown.window="onKey($event)" :data-state="status.state">
+
+<header class="topbar">
+  <div class="ident">
+    <span class="title" x-text="T.title"></span>
+    <span class="device mono" x-show="deviceName()" x-text="deviceName()"></span>
+  </div>
+  <div class="lamp" :class="badgeClass()">
+    <span class="lamp-dot" aria-hidden="true"></span>
+    <span class="lamp-code mono" x-text="stateLabel()"></span>
+    <span class="lamp-text" x-text="stateText()"></span>
+  </div>
+  <span class="recdot" x-show="recDotShown()" x-text="T.recDot"></span>
+  <span class="follow" x-show="following()" x-text="T.phaseFollow"></span>
+  <div class="readouts">
+    <span class="readout mono" x-text="hzText()"></span>
+    <span class="readout torque" x-show="torqueShown()" :class="status.torque ? 'on' : 'off'"
+      x-text="torqueText()"></span>
+    <span class="readout conn" :class="connected ? 'ok' : 'bad'"><span class="dot" aria-hidden="true"></span>
+      <span x-text="connected ? T.connected : T.disconnected"></span></span>
+  </div>
+  <button class="estop" @click="estop()">
+    <span x-text="T.estop"></span><kbd>Space</kbd>
+  </button>
+</header>
+
+<div class="banners">
+  <div class="banner warn" x-show="!connected" x-text="T.connLost"></div>
+  <div class="banner warn" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
+  <div class="banner warn" x-show="status.seq && (!statusReady || status.worker_stale)" x-text="T.lastStatus"></div>
+  <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
+  <div class="banner danger" x-show="status.state === 'ESTOP'">
+    <span x-text="T.estopActive"></span>
+    <button class="btn small" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
+  </div>
+  <div class="banner" :class="bannerClass()" x-show="bannerShown()" x-text="errorText()"></div>
+  <div class="banner info" x-show="phaseBanner()" x-text="phaseBanner()"></div>
+  <div class="banner danger" role="alert" x-show="toast" x-text="toast"></div>
+</div>
+
+<main class="deck">
+
+  <!-- Observe: camera and the live arm -->
+  <div class="col observe">
+
+    <section class="panel camera">
+      <div class="panel-head">
+        <h2 x-text="T.camera"></h2>
+        <div class="camctl">
+          <div class="seg" role="group" :aria-label="T.previewRate" :title="T.previewRateTitle">
+            <template x-for="c in PREVIEW_CHOICES" :key="c.key">
+              <button :class="previewChoice() === c.key ? 'active' : ''" @click="setPreview(c)"
+                :aria-pressed="previewChoice() === c.key" :disabled="!allowed('preview_set')"
+                x-text="c.key === 'off' ? T.previewOff : c.key"></button>
+            </template>
+            <span class="seg-unit" aria-hidden="true">fps</span>
+          </div>
+          <div class="seg" role="group" :aria-label="T.previewWidth" :title="T.previewWidthTitle">
+            <template x-for="w in PREVIEW_WIDTHS" :key="w">
+              <button :class="previewWidth() === w ? 'active' : ''" @click="setPreviewWidth(w)"
+                :aria-pressed="previewWidth() === w" :disabled="!allowed('preview_set')"
+                x-text="w"></button>
+            </template>
+            <span class="seg-unit" aria-hidden="true">px</span>
+          </div>
+        </div>
+      </div>
+      <div class="screen">
+        <img x-ref="cam" x-show="camLive && !camError" width="640" height="480" alt=""
+          @load="onCameraLoad()" @error="onCameraError($event)">
+        <p class="nocam" x-show="!camLive || camError" x-text="cameraPlaceholder() || T.camNoFrame"></p>
+        <span class="rec-overlay" x-show="recDotShown()" x-text="T.recDot"></span>
+      </div>
+      <div class="camfoot">
+        <span class="camstats">
+          <span class="mono" x-text="previewText()"></span>
+          <span class="mono cpu" :title="T.cpuTitle" x-text="cpuText()"></span>
+        </span>
+        <button class="btn quiet small" @click="openSnapshot()" :disabled="!cameraReachable()"
+          :title="T.camSnapshotTitle" x-text="T.camSnapshot"></button>
+      </div>
+    </section>
+
+    <!-- Arm: schematic, dials and joint strips. Elements with an id are drawn by the
+         requestAnimationFrame loop in app.js (no Alpine bindings on their values). -->
+    <section class="panel arm">
+      <div class="panel-head">
+        <h2 x-text="T.pose"></h2>
+        <div class="legend">
+          <span class="key follower" x-text="T.follower"></span>
+          <span class="key leader" x-text="T.leader"></span>
+        </div>
+      </div>
+      <div class="pose">
+        <svg class="schematic" viewBox="-104 -100 680 380" role="img" :aria-label="T.pose">
+          <defs>
+            <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="8" class="hatch-line"></line>
+            </pattern>
+          </defs>
+          <line class="grid" x1="-104" y1="226" x2="576" y2="226"></line>
+          <line class="grid faint" x1="236" y1="-92" x2="236" y2="226"></line>
+          <rect class="ground" x="-104" y="250" width="680" height="30" fill="url(#hatch)"></rect>
+          <path class="base" d="M200 250 L206 236 L266 236 L272 250 Z"></path>
+          <rect class="base" x="222" y="222" width="28" height="16" rx="3"></rect>
+          <g x-show="poseShown()">
+            <path id="pose-link-leader" class="link leader" d=""></path>
+            <path id="pose-jaw-leader" class="jaw leader" d=""></path>
+            <path id="pose-link-follower" class="link follower" d=""></path>
+            <path id="pose-jaw-follower" class="jaw follower" d=""></path>
+            <circle id="pose-joint-0" class="joint" r="7" cx="-100" cy="-100"></circle>
+            <circle id="pose-joint-1" class="joint" r="6" cx="-100" cy="-100"></circle>
+            <circle id="pose-joint-2" class="joint" r="5" cx="-100" cy="-100"></circle>
+          </g>
+          <text class="empty" x="236" y="90" text-anchor="middle" x-show="!poseShown()" x-text="T.poseEmpty"></text>
+        </svg>
+        <div class="dials">
+          <template x-for="d in [{ j: 'shoulder_pan', t: T.pan }, { j: 'wrist_roll', t: T.roll }]" :key="d.j">
+            <figure class="dial">
+              <svg viewBox="-30 -30 60 60" aria-hidden="true">
+                <circle class="dial-face" r="26"></circle>
+                <line class="dial-tick" x1="0" y1="-26" x2="0" y2="-20"></line>
+                <line class="dial-tick minor" x1="26" y1="0" x2="21" y2="0"></line>
+                <line class="dial-tick minor" x1="-26" y1="0" x2="-21" y2="0"></line>
+                <line class="needle leader" :id="`dial-${d.j}-leader`" x1="0" y1="0" x2="0" y2="-22"
+                  x-show="dialShown('leader', d.j)"></line>
+                <line class="needle follower" :id="`dial-${d.j}-follower`" x1="0" y1="0" x2="0" y2="-22"
+                  x-show="dialShown('follower', d.j)"></line>
+                <circle class="dial-hub" r="3"></circle>
+              </svg>
+              <figcaption x-text="d.t"></figcaption>
+            </figure>
+          </template>
+        </div>
+      </div>
+      <p class="note" x-text="T.poseNote"></p>
+
+      <div class="strips" role="table">
+        <div class="strip head" role="row">
+          <span role="columnheader" x-text="T.joint"></span><span role="columnheader"></span>
+          <span role="columnheader" class="num" x-text="T.follower"></span>
+          <span role="columnheader" class="num" x-text="T.leader"></span>
+          <span role="columnheader" class="num" x-text="T.delta"></span>
+        </div>
+        <template x-for="name in jointNames()" :key="name">
+          <div class="strip" role="row" :id="`strip-${name}`">
+            <span class="jname" role="cell" :title="name" x-text="T.jointLabels[name] || name"></span>
+            <span class="track" role="cell">
+              <span class="fill" :id="`strip-fill-${name}`"></span>
+              <span class="tick" :id="`strip-tick-${name}`"></span>
+            </span>
+            <span class="num" role="cell" :id="`strip-f-${name}`"></span>
+            <span class="num dim" role="cell" :id="`strip-l-${name}`"></span>
+            <span class="num delta" role="cell" :id="`strip-d-${name}`"></span>
+          </div>
+        </template>
+      </div>
+    </section>
+  </div>
+
+  <!-- Act: jobs and recording -->
+  <div class="col act">
+    <section class="panel control">
+      <div class="panel-head"><h2 x-text="T.jobs"></h2></div>
+      <div class="keys-grid">
+        <button class="btn" @click="cmd('connect')" :disabled="!allowed('connect')" x-text="T.connect"></button>
+        <button class="btn" @click="cmd('teleop_start')" :disabled="!allowed('teleop_start')" x-text="T.teleopStart"></button>
+        <button class="btn stop wide" @click="stop()" :disabled="!stopEnabled()" :title="stopTitle()" x-text="stopLabel()"></button>
+        <button class="btn" @click="restGo()" :disabled="!allowed('rest_go') || !restValid()"
+          :title="restValid() ? '' : T.needRest" x-text="T.restGo"></button>
+        <button class="btn" @click="park()" :disabled="!allowed('park') || !restValid()"
+          :title="restValid() ? T.parkTitle : T.needRest" x-text="T.park"></button>
+        <button class="btn" @click="askRestSave()" :disabled="!allowed('rest_save')" x-text="T.restSave"></button>
+        <button class="btn quiet" @click="askDisconnect()" :disabled="!allowed('disconnect')" x-text="T.disconnect"></button>
+      </div>
+      <p class="rest" :class="restClass()" x-text="restText()"></p>
+      <p class="ports" x-show="portsShown()">
+        <template x-for="p in portRows()" :key="p.role">
+          <span class="port" :class="p.present ? 'ok' : 'missing'" x-text="p.text"></span>
+        </template>
+      </p>
+      <div class="confirm" x-show="restSaveConfirming">
+        <p x-text="T.confirmRestSave"></p>
+        <div class="buttons">
+          <button class="btn primary" @click="confirmRestSave()" :disabled="!allowed('rest_save')" x-text="T.yesSave"></button>
+          <button class="btn quiet" @click="restSaveConfirming = false" x-text="T.cancel"></button>
+        </div>
+      </div>
+      <div class="confirm" x-show="confirming">
+        <p x-text="T.confirmDisconnect"></p>
+        <div class="buttons">
+          <button class="btn primary" @click="confirmDisconnect(true)" :disabled="!parkDisconnectAllowed()"
+            :title="parkDisconnectTitle()" x-text="T.parkAndDisconnect"></button>
+          <button class="btn" @click="confirmDisconnect(false)" :disabled="!allowed('disconnect')"
+            x-text="T.disconnectNow"></button>
+          <button class="btn quiet" @click="confirming = false" x-text="T.cancel"></button>
+        </div>
+      </div>
+
+      <div class="panel-head sub">
+        <h2 x-text="T.record"></h2>
+        <button class="btn quiet small" :class="audioOn ? 'active' : ''" @click="toggleAudio()" :title="T.soundTitle"
+          :aria-pressed="audioOn" x-text="audioOn ? T.soundOn : T.soundOff"></button>
+      </div>
+      <div class="record" x-show="!recordingActive()">
+        <form class="recform" @submit.prevent="recordStart()" @input="saveForm()" @change="saveForm()">
+          <label for="rec-dataset"><span x-text="T.datasetName"></span>
+            <input id="rec-dataset" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off"
+              spellcheck="false" :class="formErrors().dataset ? 'invalid' : ''">
+            <small :class="formErrors().dataset ? 'bad' : 'hint'"
+              x-text="formErrors().dataset || T.datasetHint"></small></label>
+          <label for="rec-task"><span x-text="T.taskLabel"></span>
+            <input id="rec-task" type="text" x-model="form.task" maxlength="200" :class="formErrors().task ? 'invalid' : ''">
+            <small class="bad" x-show="formErrors().task" x-text="formErrors().task"></small></label>
+          <div class="nums">
+            <label for="rec-episodes"><span x-text="T.episodesLabel"></span>
+              <input id="rec-episodes" type="number" class="mono" min="1" max="500" step="1" x-model.number="form.episodes"
+                :class="formErrors().episodes ? 'invalid' : ''">
+              <small class="bad" x-show="formErrors().episodes" x-text="formErrors().episodes"></small></label>
+            <label for="rec-episode-s"><span x-text="T.episodeSLabel"></span>
+              <input id="rec-episode-s" type="number" class="mono" min="1" max="600" step="any" x-model.number="form.episode_s"
+                :class="formErrors().episode_s ? 'invalid' : ''">
+              <small class="bad" x-show="formErrors().episode_s" x-text="formErrors().episode_s"></small></label>
+            <label for="rec-countdown"><span x-text="T.countdownSLabel"></span>
+              <input id="rec-countdown" type="number" class="mono" min="0" max="10" step="1" x-model.number="form.countdown_s"
+                :class="formErrors().countdown_s ? 'invalid' : ''">
+              <small :class="formErrors().countdown_s ? 'bad' : 'hint'"
+                x-text="formErrors().countdown_s || T.countdownHint"></small></label>
+          </div>
+          <button type="submit" class="btn primary big wide" :disabled="!recordStartEnabled()" x-text="T.recordStart"></button>
+        </form>
+      </div>
+      <div class="record active" x-show="recordingActive()">
+        <div class="recline"><strong x-text="recEpisodeText()"></strong>
+          <span class="recphase" :class="phase()" x-text="recPhaseText()"></span></div>
+        <p class="rectask" x-text="(status.job || {}).dataset + ' · ' + ((status.job || {}).task || '')"></p>
+        <!-- Elements with an id are written by the requestAnimationFrame clock (no x-text). -->
+        <div class="recstage" :class="phase()">
+          <p class="stage" x-show="phase() === 'approach'" x-text="T.approachText"></p>
+          <p class="stage" x-show="phase() === 'ready'" x-text="T.readyText"></p>
+          <div class="countdown mono" x-show="phase() === 'countdown'" id="rec-cd"></div>
+          <div x-show="phase() === 'recording'">
+            <div class="recbar"><div class="fill recording" id="rec-fill"></div></div>
+            <p class="mono recmeta"><span id="rec-time"></span>
+              <span x-text="recFrameText()"></span></p>
+          </div>
+          <div x-show="phase() === 'saving'">
+            <p class="stage mono" id="rec-save"></p>
+            <p class="stage queued" x-show="job().next_queued" x-text="T.nextQueued"></p>
+          </div>
+          <p class="stage" x-show="phase() === 'finalizing'" x-text="T.finalizingText"></p>
+          <p class="stage bad" x-show="job().stop_requested" x-text="T.stopRequested"></p>
+        </div>
+        <div class="buttons">
+          <button class="btn primary big" @click="recordNext($event)" :disabled="!recNextEnabled()"
+            x-text="recNextLabel()"></button>
+          <button class="btn big" @click="askRerecord()" x-show="phase() === 'recording'" :disabled="!rerecordEnabled()"
+            x-text="T.recordRerecord"></button>
+          <button class="btn stop big" @click="askStop()" :disabled="!stopEnabledRec()" :title="T.recordStopTitle"
+            x-text="recordStopLabel()"></button>
+        </div>
+        <div class="confirm" x-show="rerecordConfirming">
+          <p x-text="T.confirmRerecord"></p>
+          <div class="buttons">
+            <button class="btn primary" @click="confirmRerecord()" :disabled="!allowed('record_rerecord')" x-text="T.yesRerecord"></button>
+            <button class="btn quiet" @click="rerecordConfirming = false" x-text="T.cancel"></button>
+          </div>
+        </div>
+        <div class="confirm" x-show="stopConfirming">
+          <p x-text="confirmStopText()"></p>
+          <div class="buttons">
+            <button class="btn primary" @click="confirmStop()" :disabled="!stopEnabledRec()" x-text="T.yesStop"></button>
+            <button class="btn quiet" @click="stopConfirming = false" x-text="T.cancel"></button>
+          </div>
+        </div>
+        <p class="hint keys" x-text="T.keyLegend"></p>
+      </div>
+    </section>
+  </div>
+
+  <!-- Telemetry: health, calibration, log -->
+  <div class="telemetry">
+    <section class="panel health">
+      <div class="panel-head"><h2 x-text="T.health"></h2></div>
+      <template x-for="h in healthRows()" :key="h.arm">
+        <div class="arm-health">
+          <div class="arm-health-head">
+            <strong x-text="h.arm"></strong>
+            <small class="hint" x-text="h.age"></small>
+          </div>
+          <div class="volt" :class="voltRow(h.arm).level">
+            <span class="volt-value mono"><span x-text="voltRow(h.arm).text"></span><small>V</small></span>
+            <span class="volt-track" :title="voltRow(h.arm).scale">
+              <span class="volt-fill" :style="`transform:scaleX(${voltRow(h.arm).fill / 100})`"></span>
+              <span class="volt-mark stop" :style="`left:${voltRow(h.arm).stopAt}%`"></span>
+              <span class="volt-mark warn" :style="`left:${voltRow(h.arm).warnAt}%`"></span>
+            </span>
+          </div>
+          <div class="temps">
+            <template x-for="c in tempCells(h.arm)" :key="c.joint">
+              <span class="temp" :class="c.level" :style="`--heat:${c.heat}%`" :title="`${c.label} · ${c.text} °C`">
+                <b class="mono" x-text="c.text"></b><small x-text="c.label"></small>
+              </span>
+            </template>
+          </div>
+          <small class="hint bad" x-show="h.suspect" x-text="`${T.suspectReadings} · ${h.suspect}`"></small>
+        </div>
+      </template>
+      <p class="hint" x-text="T.tempScale(tempLimits().warn, tempLimits().stop)"></p>
+    </section>
+
+    <section class="panel calib">
+      <div class="panel-head"><h2 x-text="T.calibration"></h2></div>
+      <div class="calib-rows">
+        <template x-for="c in calibRows()" :key="c.arm">
+          <div class="calib-row" :class="c.bad ? 'bad-row' : ''">
+            <span class="mark" :class="c.bad ? 'bad' : 'good'" x-text="c.mark"></span>
+            <span class="calib-id"><strong x-text="c.arm"></strong> <span class="dim" x-text="c.id"></span></span>
+            <span class="mono dim" x-text="c.sha"></span>
+          </div>
+        </template>
+      </div>
+      <p class="dim" x-show="calibRows().length === 0" x-text="T.none"></p>
+      <div x-show="calibMismatchArms().length > 0">
+        <h3 x-text="T.calibDiff"></h3>
+        <div class="scroll">
+          <table class="diff">
+            <thead><tr><th x-text="T.arm"></th><th x-text="T.joint"></th><th x-text="T.field"></th>
+              <th class="num" x-text="T.fileValue"></th><th class="num" x-text="T.motorValue"></th></tr></thead>
+            <tbody>
+              <template x-for="d in calibDiffRows()" :key="d.key">
+                <tr><td x-text="d.arm"></td><td x-text="d.joint"></td><td x-text="d.field"></td>
+                  <td class="num" x-text="d.file"></td><td class="num" x-text="d.motor"></td></tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div class="buttons">
+          <template x-for="b in calibWriteTargets()" :key="b.arm">
+            <button class="btn" @click="askCalibWrite(b.arm)" :disabled="!allowed('calib_write')" x-text="b.label"></button>
+          </template>
+        </div>
+        <div class="confirm" x-show="calibConfirmArm">
+          <p x-text="T.confirmCalibWrite"></p>
+          <div class="buttons">
+            <button class="btn primary" @click="confirmCalibWrite()" :disabled="!allowed('calib_write')" x-text="T.yesWrite"></button>
+            <button class="btn quiet" @click="calibConfirmArm = null" x-text="T.cancel"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel logbox">
+      <div class="panel-head"><h2 x-text="T.log"></h2></div>
+      <ul class="log">
+        <template x-for="e in log" :key="e.id">
+          <li :class="e.kind"><span class="mono time" x-text="e.time"></span> <span x-text="e.text"></span></li>
+        </template>
+      </ul>
+      <p class="dim" x-show="log.length === 0" x-text="T.none"></p>
+    </section>
+  </div>
+
+  <!-- Datasets -->
+  <section class="panel datasets-panel">
+    <div class="panel-head">
+      <h2 x-text="T.datasets"></h2>
+      <button class="btn quiet small" @click="loadDatasets()" x-text="T.refresh"></button>
+    </div>
+    <p class="bad" x-show="datasetsError" x-text="T.datasetsError"></p>
+    <p class="dim" x-show="datasetsLoaded && !datasetsError && datasets.length === 0" x-text="T.noDatasets"></p>
+    <div class="scroll" x-show="datasets.length > 0">
+      <table class="datasets">
+        <thead><tr><th x-text="T.colName"></th><th class="num" x-text="T.colEpisodes"></th><th class="num" x-text="T.colFrames"></th>
+          <th class="num" x-text="T.colFps"></th><th x-text="T.colCameras"></th><th x-text="T.colTask"></th>
+          <th x-text="T.colDate"></th><th x-text="T.colRoot"></th></tr></thead>
+        <tbody>
+          <template x-for="d in datasetRows()" :key="d.key">
+            <tr><td :title="d.path"><span class="mono" x-text="d.name"></span>
+                <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState"
+                  x-text="d.recordingState"></small></td>
+              <td class="num" x-text="d.episodes"></td>
+              <td class="num" x-text="d.frames"></td><td class="num" x-text="d.fps"></td>
+              <td x-text="d.cameras"></td><td class="task" :title="d.task" x-text="d.task"></td>
+              <td class="mono nowrap" x-text="d.date"></td><td x-text="d.root"></td></tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer class="versions mono" x-text="versionText()"></footer>
+
+</body>
+</html>

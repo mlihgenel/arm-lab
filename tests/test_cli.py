@@ -1,0 +1,130 @@
+"""The `armlab` command: setup, doctor, devices, remote helpers, service unit, start/stop."""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import sys
+
+import pytest
+import yaml
+
+from armlab import paths
+from armlab.cli import doctor, main, remote, service
+from armlab.cli import setup as setup_cmd
+from armlab.config import load_device
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    for name in ("CONFIG", "DATA", "STATE"):
+        monkeypatch.setenv(f"ARMLAB_{name}_DIR", str(tmp_path / name.lower()))
+    return tmp_path
+
+
+def _setup_args(**kw) -> argparse.Namespace:
+    base = dict(
+        name=None, follower_port=None, leader_port=None, follower_id=None, leader_id=None,
+        calibration_dir=None, camera=None, force=False, yes=False,
+    )  # fmt: skip
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def test_setup_non_interactive_writes_a_valid_device_and_default(cfg):
+    calib = cfg / "calib"
+    (calib / "robots/so_follower").mkdir(parents=True)
+    (calib / "robots/so_follower/arm_f.json").write_text("{}")
+    args = _setup_args(
+        name="bench", yes=True, camera="0", calibration_dir=str(calib),
+        follower_port="/dev/serial/by-id/usb-F-if00", leader_port="/dev/serial/by-id/usb-L-if00",
+    )  # fmt: skip
+    assert setup_cmd.run(args) == 0
+    dev = load_device(paths.devices_dir() / "bench.yaml")
+    assert dev.robot.id == "arm_f"  # the only calibration file found
+    assert dev.teleop.id == "leader_arm"  # none found: placeholder
+    assert dev.cameras["front"].path == "0"
+    assert paths.resolve_device(None).name == "bench"
+    assert setup_cmd.run(args) == 1  # exists, no --force
+    assert setup_cmd.run(_setup_args(yes=True)) == 1  # ports are required with --yes
+
+
+def test_setup_finds_ports_by_unplugging(cfg, monkeypatch):
+    fol, lea = "/dev/serial/by-id/usb-AAA-if00", "/dev/serial/by-id/usb-BBB-if00"
+    present = [[fol, lea], [lea], [fol, lea]]  # before, follower unplugged, plugged back
+
+    def ports():
+        return present[0] if len(present) == 1 else present.pop(0)
+
+    monkeypatch.setattr(setup_cmd, "serial_ports", ports)
+    monkeypatch.setattr(setup_cmd, "cameras", lambda: [])
+    answers = iter(["", "", "", "", "", "none"])  # name, 2x Enter, 2 ids, camera
+    args = _setup_args(calibration_dir=str(cfg / "nocalib"))
+    assert setup_cmd.run(args, ask=lambda _q: next(answers)) == 0
+    dev = load_device(paths.devices_dir() / "so101.yaml")
+    assert (dev.robot.port, dev.teleop.port) == (fol, lea)
+    assert dev.cameras == {}
+
+
+def test_doctor_mock_passes_and_missing_device_fails(cfg, capsys):
+    assert doctor.run(argparse.Namespace(device="mock")) == 0
+    assert doctor.run(argparse.Namespace(device=None)) == 1
+    assert "armlab setup" in capsys.readouterr().out
+
+
+def test_doctor_reports_missing_ports_with_a_fix(cfg):
+    checks = {c.name: c for c in doctor.collect("examples/devices/so101.yaml")}
+    port = checks["follower port"]
+    assert port.status == doctor.FAIL and "setup" in port.fix
+
+
+def test_devices_lists_builtin_mock(cfg, capsys):
+    assert main(["devices"]) == 0
+    assert "mock" in capsys.readouterr().out
+
+
+def test_remote_command_quotes_and_activates():
+    cmd = remote.remote_command(None, "start", "--device", "my arm")
+    assert cmd == "armlab start --device 'my arm'"
+    assert remote.remote_command("conda activate lerobot", "stop") == (
+        "conda activate lerobot && armlab stop"
+    )
+
+
+def test_remote_settings_come_from_remotes_yaml(cfg):
+    paths.config_dir().mkdir(parents=True)
+    (paths.config_dir() / "remotes.yaml").write_text(
+        yaml.safe_dump(
+            {"jet": {"ssh": "me@jet.local", "activate": "conda activate x", "port": 8100}}
+        )
+    )
+    args = argparse.Namespace(host="jet", remote_env=None, device=None, port=None)
+    assert remote._settings(args) == {
+        "ssh": "me@jet.local", "activate": "conda activate x", "device": None, "port": 8100,
+    }  # fmt: skip
+    args = argparse.Namespace(host="other", remote_env=None, device="d", port=None)
+    assert remote._settings(args)["ssh"] == "other"
+
+
+def test_service_unit_runs_this_python_and_stops_gently():
+    unit = service.render("so101", 8001)
+    assert f"ExecStart={sys.executable} -m armlab.agent --device so101 --port 8001" in unit
+    assert "KillSignal=SIGTERM" in unit and "TimeoutStopSec=90" in unit
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_start_status_stop_in_the_background(cfg, capsys):
+    port = str(_free_port())
+    try:
+        assert main(["start", "--device", "mock", "--port", port]) == 0
+        assert main(["start", "--device", "mock", "--port", port]) == 0  # already running
+        assert main(["status"]) == 0
+        assert "state DISCONNECTED" in capsys.readouterr().out
+    finally:
+        assert main(["stop", "--timeout", "20"]) == 0
+    assert main(["status"]) == 3

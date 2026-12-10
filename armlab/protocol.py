@@ -1,0 +1,215 @@
+"""Wire protocol: commands, replies and the status snapshot (schema v1).
+
+Single source of truth for message shapes (docs/protocol.md).
+Field names deliberately mirror the letidy v1 protocol so a ZMQ bridge can reuse them later.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from enum import Enum
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+SCHEMA_VERSION = 1
+
+
+class State(str, Enum):
+    DISCONNECTED = "DISCONNECTED"
+    CONNECTING = "CONNECTING"
+    IDLE = "IDLE"
+    TELEOP = "TELEOP"
+    RECORDING = "RECORDING"
+    RESETTING = "RESETTING"
+    SAVING = "SAVING"
+    REPLAY = "REPLAY"
+    PARKING = "PARKING"
+    ERROR = "ERROR"
+    ESTOP = "ESTOP"
+
+
+class CommandType(str, Enum):
+    CONNECT = "connect"
+    DISCONNECT = "disconnect"
+    TELEOP_START = "teleop_start"
+    STOP = "stop"
+    ESTOP = "estop"
+    ESTOP_RESET = "estop_reset"
+    REST_SAVE = "rest_save"
+    REST_GO = "rest_go"
+    PARK = "park"
+    CALIB_WRITE = "calib_write"
+    RECORD_START = "record_start"
+    RECORD_NEXT = "record_next"
+    RECORD_RERECORD = "record_rerecord"
+    RECORD_STOP = "record_stop"
+    REPLAY_START = "replay_start"
+    PREVIEW_SET = "preview_set"
+
+
+class ErrorCode(str, Enum):
+    SCHEMA = "schema"  # malformed body
+    RANGE = "range"  # value out of range
+    BUSY = "busy"  # not allowed in the current state
+    VERSION = "version"  # unknown schema version
+    INTERNAL = "internal"
+    CANCELLED = "cancelled"
+    STALE_PHASE = "stale_phase"
+    UNSUPPORTED = "unsupported"  # recognised but not implemented yet
+
+
+class FailureHint(str, Enum):
+    CAMERA_LOST = "camera_lost"
+    LINK_LOST = "link_lost"
+    JOINT_LIMIT = "joint_limit"
+    OVERCURRENT = "overcurrent"
+    OVERTEMP = "overtemp"
+    UNDERVOLT = "undervolt"
+    CALIB_MISMATCH = "calib_mismatch"
+    PORT_SWAP = "port_swap"
+    SAVE_FAILED = "save_failed"
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex
+
+
+class Command(BaseModel):
+    type: CommandType
+    v: int = SCHEMA_VERSION
+    id: str = Field(default_factory=_new_id)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class Ack(BaseModel):
+    type: Literal["ack"] = "ack"
+    v: int = SCHEMA_VERSION
+    id: str
+    cmd: str
+    t: float = Field(default_factory=time.time)
+
+
+class ErrorMsg(BaseModel):
+    type: Literal["error"] = "error"
+    v: int = SCHEMA_VERSION
+    id: str
+    cmd: str
+    code: ErrorCode
+    message: str = ""
+
+
+class PendingCommand(BaseModel):
+    type: Literal["pending"] = "pending"
+    v: int = SCHEMA_VERSION
+    id: str
+    cmd: str
+
+
+class CalibrationStatus(BaseModel):
+    id: str | None = None
+    match: bool | None = None
+    sha256: str | None = None
+    # joint -> {field: [file_value, motor_value]} for fields that differ (empty when matching)
+    diff: dict[str, dict[str, list[int]]] = Field(default_factory=dict)
+
+
+class JobStatus(BaseModel):
+    """Current job. ``phase``:
+    teleop: "approach" | "follow"; rest/park: "parking";
+    recording (user-paced, no reset timer):
+      "approach"   RECORDING  ramp to the leader, nothing recorded
+      "ready"      RESETTING  waits for the user (record_next) as long as needed, teleop runs
+      "countdown"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded
+      "recording"  RECORDING  frames are recorded; ends by itself after ``duration_s``
+      "saving"     SAVING     episode written in the background, follower keeps following
+      "finalizing" SAVING     closing the dataset, then IDLE
+
+    The clock: ``elapsed_s`` was measured at snapshot time ``t`` (wall clock of the status message);
+    ``timer_running`` tells the client it may extrapolate ``elapsed_s`` between messages.
+    """
+
+    dataset: str | None = None
+    task: str | None = None
+    episode: int | None = None  # 0-based index of the episode being recorded / saved / next
+    episodes_total: int | None = None
+    episodes_saved: int | None = None
+    frame: int | None = None  # frames in the current episode buffer
+    elapsed_s: float | None = None  # time spent in the current phase
+    duration_s: float | None = None  # planned length of the current phase (None = open-ended)
+    timer_running: bool = False  # elapsed_s is advancing (countdown / recording / saving)
+    phase: str | None = None
+    phase_token: str | None = None  # identifies this visit to a recording phase
+    min_frames_to_save: int | None = None
+    save_elapsed_s: float | None = None
+    next_queued: bool = False  # "next" pressed while saving: countdown starts after the save
+    countdown_s: float | None = None
+    stop_requested: bool | None = None
+
+
+class RestStatus(BaseModel):
+    """Saved rest pose (devices/<name>.rest.yaml)."""
+
+    available: bool = False  # a rest pose file exists
+    valid: bool = False  # ...and it was saved with the current calibration (sha matches)
+    saved_at: str | None = None
+    positions: dict[str, float] = Field(default_factory=dict)
+
+
+class CameraStatus(BaseModel):
+    fps: float | None = None  # JPEG output rate
+    age_ms: float | None = None  # age of last capture, independent of JPEG encoding
+    preview_age_ms: float | None = None
+    preview_stale: bool = False
+    preview: str = "off"
+    preview_fps: float | None = None  # selected upper limit of the normal mode
+    preview_width: int | None = None  # JPEG width in pixels
+
+
+class HostStatus(BaseModel):
+    """CPU load of the device running the agent (armlab/sysload.py)."""
+
+    cpu_agent_pct: float | None = None  # agent process, 100 = one core (like top)
+    cpu_total_pct: float | None = None  # whole device, share of all cores; None off Linux
+    cpu_cores: int | None = None
+
+
+class HealthSampleStatus(BaseModel):
+    age_ms: float | None = None
+    suspect_joints: list[str] = Field(default_factory=list)
+    live: bool = False
+
+
+class StatusSnapshot(BaseModel):
+    type: Literal["status"] = "status"
+    v: int = SCHEMA_VERSION
+    t: float = Field(default_factory=time.time)
+    seq: int = 0
+    state: State = State.DISCONNECTED
+    hz: float | None = None
+    worker_stale: bool = False
+    failure_hint: FailureHint | None = None
+    message: str | None = None
+    # {"follower": {joint: value}, "leader": {joint: value}}
+    joints: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # {"follower": {joint: degC}, "leader": {...}}
+    temp_c: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # {"follower": volts, "leader": volts}
+    voltage_v: dict[str, float | None] = Field(default_factory=dict)
+    health_samples: dict[str, HealthSampleStatus] = Field(default_factory=dict)
+    calibration: dict[str, CalibrationStatus] = Field(default_factory=dict)
+    # job.phase: "approach" (teleop ramp), "follow" (teleop), "parking" (going to rest pose)
+    job: JobStatus = Field(default_factory=JobStatus)
+    rest: RestStatus = Field(default_factory=RestStatus)
+    # follower torque currently enabled (None when disconnected)
+    torque: bool | None = None
+    camera: CameraStatus = Field(default_factory=CameraStatus)
+    host: HostStatus = Field(default_factory=HostStatus)
+    # {"follower": True, "leader": False}: the arm's USB adapter (device path) exists. Says
+    # nothing about motor power; "connect" checks that.
+    ports: dict[str, bool] = Field(default_factory=dict)
+    clients: int = 0
+    versions: dict[str, str | None] = Field(default_factory=dict)
+    # Free-form measurements, e.g. {"estop_latency_ms": 3.2, "tick_p99_ms": 1.1}
+    metrics: dict[str, float | None] = Field(default_factory=dict)

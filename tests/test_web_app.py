@@ -1,0 +1,299 @@
+"""Tests for the FastAPI layer using a FakeWorker (no hardware)."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import threading
+import time
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
+from armlab.web import app as webapp
+
+
+class FakeWorker:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.submitted: list[Command] = []
+        self.clients_log: list[int] = []
+        self.gone = 0
+        self.preview_listeners: list = []
+        self.never_resolve = False
+        self.reply: Ack | ErrorMsg | None = None
+        self.jpeg: bytes | None = b"\xff\xd8fake-jpeg\xff\xd9"
+        self.camera_error: Exception | None = None
+
+    def _answer(self, method: str, cmd_id: str, name: str) -> concurrent.futures.Future:
+        self.calls.append((method, cmd_id))
+        fut: concurrent.futures.Future = concurrent.futures.Future()
+        if not self.never_resolve:
+            fut.set_result(self.reply or Ack(id=cmd_id, cmd=name))
+        return fut
+
+    def submit(self, cmd: Command):
+        self.submitted.append(cmd)
+        return self._answer("submit", cmd.id, cmd.type.value)
+
+    def request_stop(self, cmd_id: str):
+        return self._answer("request_stop", cmd_id, "stop")
+
+    def request_estop(self, cmd_id: str):
+        return self._answer("request_estop", cmd_id, "estop")
+
+    def snapshot(self) -> StatusSnapshot:
+        return StatusSnapshot(state=State.IDLE, hz=60.0)
+
+    def set_clients(self, n: int) -> None:
+        self.clients_log.append(n)
+
+    def client_gone(self) -> None:
+        self.gone += 1
+
+    def datasets(self) -> list[dict]:
+        return [{"name": "demo"}]
+
+    def public_config(self) -> dict:
+        return {"device": "test"}
+
+    def preview_active(self):
+        return False
+
+    def preview_latest(self):
+        return None
+
+    def preview_subscribe(self, callback):
+        self.preview_listeners.append(callback)
+        return lambda: self.preview_listeners.remove(callback)
+
+    def camera_jpeg(self) -> bytes | None:
+        if self.camera_error is not None:
+            raise self.camera_error
+        return self.jpeg
+
+
+@pytest.fixture
+def worker() -> FakeWorker:
+    return FakeWorker()
+
+
+@pytest.fixture
+def client(worker: FakeWorker):
+    with TestClient(webapp.create_app(worker)) as c:
+        yield c
+
+
+def test_index_served(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "<html" in r.text.lower()
+    assert client.get("/static/style.css").status_code == 200
+
+
+def test_status_shape(client):
+    r = client.get("/api/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["type"] == "status" and body["state"] == "IDLE" and body["hz"] == 60.0
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_cmd_valid_ack(client, worker):
+    r = client.post("/api/cmd", json={"type": "connect", "args": {}, "v": 1})
+    assert r.status_code == 200
+    assert r.json()["type"] == "ack" and r.json()["cmd"] == "connect"
+    assert worker.calls[0][0] == "submit"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_invalid_body_schema(client):
+    r = client.post("/api/cmd", content=b"not json")
+    assert r.status_code == 200 and r.json()["code"] == "schema"
+    r = client.post("/api/cmd", json=[1, 2])
+    assert r.json()["code"] == "schema"
+
+
+def test_unknown_type_schema(client):
+    r = client.post("/api/cmd", json={"type": "explode"})
+    assert r.json()["type"] == "error" and r.json()["code"] == ErrorCode.SCHEMA.value
+
+
+def test_unknown_version(client):
+    r = client.post("/api/cmd", json={"type": "connect", "v": 2})
+    assert r.json()["code"] == "version"
+
+
+def test_client_id_ignored(client, worker):
+    r = client.post("/api/cmd", json={"type": "connect", "id": "mine"})
+    assert r.json()["id"] != "mine"
+    assert worker.submitted[0].id != "mine"
+
+
+def test_stop_estop_fast_path(client, worker):
+    client.post("/api/cmd", json={"type": "stop"})
+    client.post("/api/cmd", json={"type": "estop"})
+    assert [c[0] for c in worker.calls] == ["request_stop", "request_estop"]
+    assert not worker.submitted
+
+
+def test_busy_passthrough(client, worker):
+    worker.reply = ErrorMsg(id="x", cmd="connect", code=ErrorCode.BUSY, message="no")
+    r = client.post("/api/cmd", json={"type": "connect"})
+    assert r.json()["code"] == "busy"
+
+
+def test_timeout(client, worker, monkeypatch):
+    monkeypatch.setattr(webapp, "CMD_TIMEOUT_S", 0.1)
+    worker.never_resolve = True
+    r = client.post("/api/cmd", json={"type": "connect"})
+    assert r.json()["code"] == "internal" and r.json()["message"] == "timeout"
+
+
+def test_tracked_command_cancelled_before_dispatch(client, worker, monkeypatch):
+    monkeypatch.setattr(webapp, "CMD_TIMEOUT_S", 0.01)
+    fut = concurrent.futures.Future()
+    worker.submit = lambda cmd: fut
+    request_id = uuid.uuid4().hex
+
+    result = client.post("/api/cmd", json={"type": "connect", "request_id": request_id}).json()
+
+    assert result["code"] == "cancelled"
+    assert not fut.set_running_or_notify_cancel()
+    assert client.get(f"/api/cmd/{request_id}").json() == result
+
+
+def test_tracked_command_recovers_running_result_without_resubmitting(client, worker, monkeypatch):
+    monkeypatch.setattr(webapp, "CMD_TIMEOUT_S", 0.01)
+    fut = concurrent.futures.Future()
+
+    def submit(cmd):
+        worker.submitted.append(cmd)
+        assert fut.set_running_or_notify_cancel()
+        return fut
+
+    worker.submit = submit
+    request_id = uuid.uuid4().hex
+    command = {"type": "connect", "request_id": request_id}
+    pending = client.post("/api/cmd", json=command).json()
+    assert pending["type"] == "pending"
+    assert client.get(f"/api/cmd/{request_id}").json() == pending
+    assert client.post("/api/cmd", json=command).json() == pending
+    assert client.post("/api/stop").json()["type"] == "ack"
+    fut.set_result(Ack(id=pending["id"], cmd="connect"))
+    result = client.get(f"/api/cmd/{request_id}").json()
+    assert result["type"] == "ack" and result["id"] == pending["id"]
+    assert client.post("/api/cmd", json=command).json() == result
+    assert len(worker.submitted) == 1
+
+
+def test_estop_stop_shortcuts(client, worker):
+    assert client.post("/api/estop").json()["type"] == "ack"
+    assert client.post("/api/stop").json()["type"] == "ack"
+    assert [c[0] for c in worker.calls] == ["request_estop", "request_stop"]
+
+
+def test_datasets_config(client):
+    assert client.get("/api/datasets").json() == {"datasets": [{"name": "demo"}]}
+    assert client.get("/api/config").json() == {"device": "test"}
+
+
+def test_camera_snapshot_ok(client, worker):
+    r = client.get("/api/camera/snapshot.jpg")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.headers["cache-control"] == "no-store"
+    assert r.content == worker.jpeg
+
+
+def test_camera_snapshot_no_frame(client, worker):
+    worker.jpeg = None
+    r = client.get("/api/camera/snapshot.jpg")
+    assert r.status_code == 503
+    assert r.json()["detail"] == webapp.NO_FRAME_DETAIL
+
+
+def test_camera_snapshot_raises(client, worker):
+    worker.camera_error = RuntimeError("encoder broke")
+    r = client.get("/api/camera/snapshot.jpg")
+    assert r.status_code == 500
+    assert "encoder broke" in r.json()["detail"]
+
+
+def test_camera_mjpg_503_when_preview_inactive(client):
+    r = client.get("/api/camera.mjpg")
+    assert r.status_code == 503
+
+
+def test_camera_mjpg_streams_new_frames_only(worker, monkeypatch):
+    monkeypatch.setattr(webapp, "MJPEG_POLL_S", 0.001)
+    monkeypatch.setattr(webapp, "MJPEG_IDLE_TIMEOUT_S", 0.05)
+    frames = iter([(1, b"\xff\xd8A\xff\xd9"), (1, b"\xff\xd8A\xff\xd9"), (2, b"\xff\xd8B\xff\xd9")])
+    worker.preview_active = lambda: True
+    worker.preview_latest = lambda: next(frames, (2, b"\xff\xd8B\xff\xd9"))
+    with TestClient(webapp.create_app(worker)) as c:
+        r = c.get("/api/camera.mjpg")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("multipart/x-mixed-replace; boundary=frame")
+    body = r.content
+    assert body.count(b"--frame\r\n") == 2  # seq 1 sent once, seq 2 once, then idle timeout
+    assert b"Content-Type: image/jpeg" in body and b"A" in body and b"B" in body
+    assert worker.preview_listeners == []  # the stream unsubscribed when it ended
+
+
+def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
+    """No polling: with a long fallback sleep, frames still go out as soon as they are announced."""
+    monkeypatch.setattr(webapp, "MJPEG_POLL_S", 5.0)
+    monkeypatch.setattr(webapp, "MJPEG_IDLE_TIMEOUT_S", 0.0)
+    seq = 0
+
+    def latest():
+        return (seq, b"\xff\xd8" + bytes([65 + seq]) + b"\xff\xd9")
+
+    def announce():
+        nonlocal seq
+        for _ in range(3):
+            time.sleep(0.05)
+            seq += 1
+            for cb in list(worker.preview_listeners):
+                cb()
+
+    worker.preview_active = lambda: seq < 3
+    worker.preview_latest = latest
+    with TestClient(webapp.create_app(worker)) as c:
+        t = threading.Thread(target=announce)
+        t0 = time.monotonic()
+        t.start()
+        r = c.get("/api/camera.mjpg")
+        t.join()
+    assert time.monotonic() - t0 < 2.0  # never waited out the 5 s fallback
+    assert r.content.count(b"--frame\r\n") >= 3
+
+
+def test_ws_status_and_client_tracking(worker, monkeypatch):
+    monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.02)
+    with TestClient(webapp.create_app(worker)) as c:
+        with c.websocket_connect("/ws") as ws:
+            msg = ws.receive_json()
+            assert msg["type"] == "status" and msg["state"] == "IDLE"
+            ws.send_text("ping")
+            ws.send_json({"type": "ping"})
+            ws.receive_json()
+    deadline = time.monotonic() + 1
+    while worker.gone == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert worker.clients_log == [1, 0]
+    assert worker.gone == 1
+
+
+def test_ws_ping_timeout(worker, monkeypatch):
+    monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.05)
+    with TestClient(webapp.create_app(worker, ping_timeout_s=0.3)) as c:
+        with c.websocket_connect("/ws") as ws:
+            deadline = time.monotonic() + 2
+            while worker.gone == 0 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert worker.gone == 1
+            assert worker.clients_log == [1, 0]
+            del ws

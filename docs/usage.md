@@ -1,0 +1,165 @@
+# Usage
+
+Start the agent and open the panel (default <http://localhost:8000>):
+
+```bash
+armlab serve                   # your default device
+armlab serve --device mock     # no hardware
+```
+
+`serve` opens a browser when a display is available (`--no-open` to prevent it). From another
+computer, use `armlab connect` ([remote.md](remote.md)).
+
+The panel only sends commands. The agent owns the hardware and decides what is allowed in each
+state; a command that is not allowed is refused with a message and changes nothing.
+
+## Panel tour
+
+Button labels below use the English interface. If a label differs slightly in your version, the
+position and function are the same.
+
+### Command bar
+
+- **State lamp**: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`,
+  `SAVING`, `REPLAY`, `PARKING`, `ERROR`, `ESTOP`.
+- **Hz**: the real rate of the control loop.
+- **Torque**: whether the follower's motors hold position.
+- **Connection**: whether the browser still receives status from the agent. If it drops, the
+  panel says so and reconnects.
+- **EMERGENCY STOP**: stops motion at once and locks all motion commands. Press the **Space**
+  key anywhere on the page (except in a text field) for the same effect. Use the unlock button to
+  release it; the arm is never moved automatically afterwards. By default the arm holds its
+  position with torque on (`estop_mode: hold`, [configuration.md](configuration.md#safetyyaml)).
+
+### Camera
+
+Shows the first configured camera. The header has a preview rate (off, 2, 10, 15, 30 fps) and a
+width (320 or 640 px), and a button that opens a single frame in a new tab.
+
+- The rate is an upper limit. A slower camera sets the pace.
+- Lower rates and 320 px cost less CPU and bandwidth. 30 fps needs roughly three times the
+  bandwidth of 10 fps. Pick 10 or 2 fps on a slow link or when the device CPU is high.
+- The choice does not affect recorded datasets. It returns to the device file's `preview.fps` and
+  `preview.width` when the agent restarts.
+- The line under the picture shows the preview rate, the age of the newest camera frame and the
+  age of the preview frame. A CPU readout shows the load on the device: *agent* is the arm-lab
+  process (100 means one full core, like `top`); *device* is the share of all cores (Linux only).
+- During recording the preview follows `preview.during_recording` (`off`, `low`, `normal`).
+- If the preview stalls, the panel removes the stale picture. Recording can continue if the
+  camera still captures.
+
+### Arm pose and joints
+
+A schematic side view of the arm and one strip per joint for the follower and the leader (values
+are LeRobot's normalised -100 to 100 range). The drawing is approximate and not used for control.
+
+### Jobs
+
+| Button | What it does |
+|---|---|
+| Connect | Opens the buses and checks ports, voltage and calibration. Motors do not move. `DISCONNECTED` to `IDLE`. LeRobot loads on the first connect |
+| Teleop start | The follower first moves smoothly to the leader's pose, then follows it |
+| Stop | Ends teleoperation (the arm holds position). During recording it stops the recording and discards the running episode |
+| Save rest pose | Stores the follower's current pose as the rest pose (after a confirmation) |
+| Go to rest pose | Moves smoothly to the saved rest pose. Needs a saved pose |
+| Park | Goes to the rest pose, turns torque off and disconnects |
+| Disconnect | Asks whether to go to the rest pose first. Without parking the arm goes limp where it is. Parking is offered only from `IDLE`; after an emergency stop or an error, disconnect directly |
+
+The rest pose is saved per device. If the calibration changes afterwards, the panel marks the
+pose as stale; save it again.
+
+### Recording
+
+Fill in the form while connected and idle:
+
+| Field | Meaning |
+|---|---|
+| Dataset name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit. An existing name is refused |
+| Task | Free text, 1 to 200 characters, stored with the dataset |
+| Episodes | 1 to 500 |
+| Episode length | 1 to 600 seconds |
+| Countdown | 0 to 10 seconds before each episode; 0 turns it off |
+
+Press **Start recording**. The follower moves to the leader's pose, then you pace the episodes:
+
+1. **Ready**: wait. Press the primary button (**Start episode N**) when you want to begin.
+2. **Countdown**: optional. The same button skips it.
+3. **Recording**: the operator moves the leader. The button ends the episode early.
+4. **Saving**: the episode is encoded. The follower keeps following the leader. The button queues
+   the next episode so it starts as soon as saving ends.
+5. After the last episode the dataset is closed (**Finalizing**).
+
+Keyboard shortcuts while a recording is active (not while typing in a field):
+
+| Key | Action |
+|---|---|
+| Enter or Right arrow | Start the episode / skip the countdown / end the episode / queue the next one |
+| Left arrow | Re-record the current episode (asks for confirmation; the episode is deleted) |
+| Esc | Finish the recording (asks for confirmation). Esc also closes an open confirmation box |
+| Space | Emergency stop, always |
+
+**Finish recording** saves the running episode if it is at least 1 second long, and closes the
+dataset. The **Stop** button during recording discards the running episode instead. The sound
+toggle turns the countdown and recording beeps on or off.
+
+### Health, calibration, log
+
+- **Health**: voltage and temperature per arm with the warning and stop levels from
+  `safety.yaml`, the hottest servo, and a count of suspicious readings (see
+  [configuration.md](configuration.md#safetyyaml)).
+- **Calibration**: for each arm, the file and motor values that differ. If they differ the arm is
+  not configured and not moved. A button writes the file's calibration to the motors, after a
+  confirmation. A hint explains common failures: swapped ports (`port_swap`), calibration
+  mismatch, low voltage, overtemperature, lost link.
+- **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
+  (`armlab logs`).
+- The footer shows software versions.
+
+### Datasets
+
+Lists datasets under `datasets.write_root` (writable) and `datasets.read_roots` (read-only), with
+episodes, frames, fps, cameras, task, date and folder. Two labels matter:
+
+- **In progress**: a recording session is open.
+- **Recording incomplete**: the recording was interrupted while saving or closing, or the episode
+  counters do not match. Check the dataset before you train on it.
+
+## Where the data goes
+
+Each recording creates `<datasets.write_root>/<name>` (default
+`~/.local/share/armlab/datasets/<name>`). It is a normal LeRobot v3 dataset with the repo id
+`local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity and
+software versions. A recording never overwrites an existing dataset.
+
+Next steps with LeRobot:
+
+```bash
+# look at a dataset
+lerobot-dataset-viz --repo-id local/<name> --root ~/.local/share/armlab/datasets/<name> --episode-index 0
+
+# train (see the LeRobot documentation for policy options)
+lerobot-train --dataset.repo_id=local/<name> --dataset.root=~/.local/share/armlab/datasets/<name> --policy.type=act
+```
+
+Option names change between LeRobot versions; check `--help` of each tool.
+
+## If the browser disconnects
+
+The agent notices when no page has pinged it for `client_ping_timeout_s` seconds (default 5).
+A page reload or a short tunnel drop is tolerated for 10 seconds.
+
+| State | What happens |
+|---|---|
+| `IDLE` | Nothing |
+| `TELEOP` | Continues, since a person is at the leader arm |
+| Recording | The running episode is saved and the dataset is closed |
+| `SAVING` | Finishes |
+| `REPLAY` | The arm holds immediately |
+
+The agent keeps running. Open the panel again to see the current state.
+
+## Stopping the agent
+
+`Ctrl-C` in `armlab serve`, or `armlab stop` for a background agent. Stopping closes an open dataset and
+parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. Do not kill the
+process with SIGKILL while an arm is powered.

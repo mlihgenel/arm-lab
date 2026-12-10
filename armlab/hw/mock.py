@@ -1,0 +1,262 @@
+"""Mock arm and camera backends with fault injection (docs/architecture.md).
+
+Pure Python + numpy; no LeRobot, no hardware. Only the worker thread calls these methods.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+
+import numpy as np
+
+from armlab.config import ArmConfig, CameraConfig
+from armlab.hw.base import (
+    JOINTS,
+    OBS_MAX_FRAME_AGE_MS,
+    CalibrationInfo,
+    Health,
+    Positions,
+    limits_from_ranges,
+)
+
+FAULTS: frozenset[str] = frozenset(
+    {"overtemp", "undervolt", "calib_mismatch", "camera_stall", "port_swap", "slow_save"}
+)
+
+REST_POSE: Positions = {
+    "shoulder_pan": 0.0,
+    "shoulder_lift": -99.7,
+    "elbow_flex": 99.8,
+    "wrist_flex": 0.0,
+    "wrist_roll": 0.0,
+    "gripper": 7.0,
+}
+_FOLLOWER_TAU_S = 0.05  # first-order lag time constant
+_MISMATCH_DIFF: dict[str, dict[str, tuple[int, int]]] = {
+    "shoulder_pan": {"homing_offset": (100, 120)},
+    "elbow_flex": {"range_min": (900, 950)},
+}
+
+
+def parse_faults(spec: str | None) -> frozenset[str]:
+    """Parse ``"overtemp,camera_stall"`` into a set of fault names; reject unknown names."""
+    if not spec:
+        return frozenset()
+    names = {s.strip() for s in spec.split(",") if s.strip()}
+    unknown = sorted(names - FAULTS)
+    if unknown:
+        raise ValueError(f"unknown fault(s) {unknown}; valid: {sorted(FAULTS)}")
+    return frozenset(names)
+
+
+def _limits(joint: str) -> tuple[float, float]:
+    return (0.0, 100.0) if joint == "gripper" else (-100.0, 100.0)
+
+
+class MockArm:
+    """Simulated SO-101 arm. Leader moves as sinusoids; follower lags behind its goal."""
+
+    def __init__(
+        self,
+        role: str,
+        cfg: ArmConfig,
+        *,
+        faults: frozenset[str] | set[str] = frozenset(),
+        leader: MockArm | None = None,
+        call_log: list[tuple[str, str]] | None = None,
+    ) -> None:
+        if role not in ("follower", "leader"):
+            raise ValueError(f"role must be 'follower' or 'leader', got {role!r}")
+        self.role = role
+        self.cfg = cfg
+        self.faults = frozenset(faults)
+        self.leader = leader
+        self.camera: tuple[str, MockCamera] | None = None
+        self.call_log = call_log
+        self.connected = False
+        self.torque_on = False
+        self.goal: Positions = dict(REST_POSE)
+        self.voltage_v: float = 12.5 if role == "follower" else 5.5
+        self.temp_c: dict[str, float] = {j: 27.0 for j in JOINTS}
+        self._pos: Positions = dict(REST_POSE)
+        self._last_update = time.monotonic()
+        self._calib_fixed = False
+
+    def _log(self, name: str) -> None:
+        if self.call_log is not None:
+            self.call_log.append((threading.current_thread().name, name))
+
+    def connect(self) -> None:
+        self._log("connect")
+        self.connected = True
+        self.torque_on = self.role == "follower"
+        self._last_update = time.monotonic()
+
+    def disconnect(self, *, torque_off: bool) -> None:
+        self._log("disconnect")
+        self.connected = False
+        if torque_off:
+            self.torque_on = False
+
+    def calibration(self) -> CalibrationInfo:
+        self._log("calibration")
+        cid = self.cfg.id
+        if "calib_mismatch" in self.faults and not self._calib_fixed:
+            diff = {j: dict(f) for j, f in _MISMATCH_DIFF.items()}
+            return CalibrationInfo(cid, False, "mock-" + cid, diff)
+        return CalibrationInfo(cid, True, "mock-" + cid, {})
+
+    def write_calibration(self) -> None:
+        self._log("write_calibration")
+        self._calib_fixed = True
+
+    def _leader_positions(self) -> Positions:
+        t = time.monotonic()
+        out: Positions = {}
+        for i, joint in enumerate(JOINTS):
+            s = math.sin(2 * math.pi * (0.1 + 0.03 * i) * t + i * 1.0)
+            if joint == "gripper":
+                out[joint] = 50.0 + 45.0 * s
+            else:
+                out[joint] = 60.0 * s
+        return out
+
+    def _advance(self) -> None:
+        """Move follower positions toward the goal with a first-order lag."""
+        now = time.monotonic()
+        dt = max(0.0, now - self._last_update)
+        self._last_update = now
+        alpha = 1.0 - math.exp(-dt / _FOLLOWER_TAU_S)
+        for j in JOINTS:
+            self._pos[j] += (self.goal[j] - self._pos[j]) * alpha
+
+    def read_positions(self) -> Positions:
+        self._log("read_positions")
+        return self._positions()
+
+    def _positions(self) -> Positions:
+        if self.role == "leader":
+            return self._leader_positions()
+        self._advance()
+        return dict(self._pos)
+
+    def write_goal(self, action: Positions) -> Positions:
+        self._log("write_goal")
+        current = self._positions()
+        sent: Positions = {}
+        for joint, value in action.items():
+            if joint not in JOINTS:
+                continue
+            lo, hi = _limits(joint)
+            v = min(max(float(value), lo), hi)
+            mrt = self.cfg.max_relative_target
+            if mrt is not None:
+                v = min(max(v, current[joint] - mrt), current[joint] + mrt)
+            sent[joint] = v
+        self.goal.update(sent)
+        return sent
+
+    def read_health(self) -> Health:
+        self._log("read_health")
+        voltage = self.voltage_v
+        temps = dict(self.temp_c)
+        if "port_swap" in self.faults:
+            voltage = 5.5 if self.role == "follower" else 12.5
+        if "undervolt" in self.faults:
+            voltage = 10.0 if self.role == "follower" else 4.0
+        if "overtemp" in self.faults:
+            temps = {j: 72.0 for j in JOINTS}
+        return Health(voltage_v=voltage, temperature_c=temps)
+
+    def observe(self) -> dict:
+        self._log("observe")
+        if not self.connected:
+            raise ConnectionError("mock arm not connected")
+        obs: dict = {f"{j}.pos": v for j, v in self._positions().items()}
+        if self.camera is None:
+            obs["front"] = np.zeros((48, 64, 3), dtype=np.uint8)
+        else:
+            key, camera = self.camera
+            obs[key], _ = camera.read_latest(OBS_MAX_FRAME_AGE_MS)
+        return obs
+
+    def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
+        self._log("joint_limits")
+        # mock: every joint spans half a turn (2048 ticks)
+        return limits_from_ranges({j: (1024, 3072) for j in JOINTS}, margin_deg)
+
+    def hold(self) -> None:
+        self._log("hold")
+        self.goal = self._positions()
+        self._pos = dict(self.goal)
+        self.torque_on = True
+
+    def torque(self, on: bool) -> None:
+        self._log("torque")
+        self.torque_on = on
+
+
+class MockCamera:
+    """Synthetic RGB camera producing a moving bar pattern."""
+
+    def __init__(
+        self,
+        cfg: CameraConfig,
+        *,
+        faults: frozenset[str] | set[str] = frozenset(),
+        call_log: list[tuple[str, str]] | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.faults = frozenset(faults)
+        self.call_log = call_log
+        self.connected = False
+        self._first: tuple[np.ndarray, float] | None = None
+
+    def _log(self, name: str) -> None:
+        if self.call_log is not None:
+            self.call_log.append((threading.current_thread().name, name))
+
+    def _frame(self, ts: float) -> tuple[np.ndarray, float]:
+        h, w = self.cfg.height, self.cfg.width
+        x = np.arange(w, dtype=np.int64)
+        shift = int(ts * 120)
+        r = ((x + shift) % w) * 255 // max(w - 1, 1)
+        g = (x * 2 + shift) % 256
+        b = np.where(((x + shift) // 32) % 2 == 0, 255, 0)
+        row = np.stack([r, g, b], axis=-1).astype(np.uint8)  # (w, 3)
+        frame = np.broadcast_to(row, (h, w, 3)).copy()
+        y = np.arange(h, dtype=np.int64)
+        frame[:, :, 1] = ((frame[:, :, 1].astype(np.int64) + y[:, None]) % 256).astype(np.uint8)
+        return frame, ts
+
+    def connect(self) -> None:
+        self._log("connect")
+        self.connected = True
+        self._first = self._frame(time.monotonic())
+
+    def latest_timestamp(self) -> float | None:
+        first = self._first
+        if not self.connected or first is None:
+            return None
+        start = first[1]
+        if "camera_stall" in self.faults:
+            return start
+        fps = max(self.cfg.fps, 1)
+        return start + int((time.monotonic() - start) * fps) / fps
+
+    def read_latest(self, max_age_ms: float) -> tuple[np.ndarray, float]:
+        self._log("read_latest")
+        if not self.connected or self._first is None:
+            raise TimeoutError("camera not connected")
+        ts = self.latest_timestamp()
+        if ts is None or (time.monotonic() - ts) * 1000 > max_age_ms:
+            raise TimeoutError(f"no frame newer than {max_age_ms} ms")
+        if "camera_stall" in self.faults:
+            return self._first
+        return self._frame(ts)
+
+    def disconnect(self) -> None:
+        self._log("disconnect")
+        self.connected = False

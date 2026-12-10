@@ -1,0 +1,208 @@
+"""``armlab doctor``: check this computer and a device file; say how to fix each problem.
+
+Read-only: nothing opens a serial port, a camera or moves an arm, and LeRobot is not imported
+(only located), so the check is fast and safe while an agent is running.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.metadata
+import importlib.util
+import os
+import platform
+import socket
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from armlab import __version__, paths
+
+OK, WARN, FAIL = "ok", "warn", "fail"
+MARK = {OK: "✓", WARN: "!", FAIL: "✗"}
+
+
+@dataclass
+class Check:
+    status: str
+    name: str
+    detail: str
+    fix: str = ""
+
+
+def _version(dist: str) -> str | None:
+    try:
+        return importlib.metadata.version(dist)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _has_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _port_in_use(port: int) -> bool:
+    with socket.socket() as s:
+        # like a server would: closed connections in TIME_WAIT do not block the port
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
+def collect(device_spec: str | None) -> list[Check]:
+    out: list[Check] = []
+    py = sys.version_info
+    out.append(
+        Check(
+            OK if py >= (3, 10) else FAIL,
+            "Python",
+            f"{platform.python_version()} ({sys.executable})",
+            "arm-lab needs Python 3.10 or newer",
+        )
+    )
+    out.append(Check(OK, "armlab", __version__))
+    out.append(Check(OK, "Folders", f"config {paths.config_dir()}, data {paths.data_dir()}"))
+
+    try:
+        entry = paths.resolve_device(device_spec)
+    except paths.DeviceNotFound as exc:
+        out.append(Check(FAIL, "Device file", str(exc), "run `armlab setup`"))
+        return out
+    from armlab.config import load_device
+
+    try:
+        device = load_device(entry.path)
+    except Exception as exc:  # noqa: BLE001 - report any parse/validation error
+        out.append(
+            Check(FAIL, "Device file", f"{entry.path}: {exc}", "fix the file or re-run setup")
+        )
+        return out
+    out.append(Check(OK, "Device file", f"{entry.name} ({entry.path})"))
+
+    if not device.is_mock:
+        out += _hardware_checks(device)
+
+    port = device.server.port
+    if _port_in_use(port):
+        out.append(
+            Check(
+                WARN,
+                "Server port",
+                f"{port} is in use (an agent may already run)",
+                "`armlab status`, or set server.port / pass --port",
+            )
+        )
+    else:
+        out.append(Check(OK, "Server port", f"{port} is free"))
+
+    root = Path(device.datasets.write_root)
+    probe = root if root.exists() else next((p for p in root.parents if p.exists()), root)
+    writable = os.access(probe, os.W_OK)
+    out.append(
+        Check(
+            OK if writable else FAIL,
+            "Dataset folder",
+            str(root),
+            "" if writable else f"make {probe} writable or set datasets.write_root",
+        )
+    )
+    return out
+
+
+def _hardware_checks(device) -> list[Check]:
+    out: list[Check] = []
+    lerobot = _version("lerobot")
+    if lerobot is None:
+        out.append(
+            Check(
+                FAIL,
+                "LeRobot",
+                "not installed in this environment",
+                "pip install 'arm-lab[lerobot]' (or install into your LeRobot environment, "
+                "see docs/install.md)",
+            )
+        )
+    else:
+        out.append(Check(OK, "LeRobot", lerobot))
+    feetech = _has_module("scservo_sdk")
+    out.append(
+        Check(
+            OK if feetech else FAIL,
+            "Feetech SDK",
+            "found" if feetech else "missing",
+            "" if feetech else "pip install 'lerobot[feetech]'",
+        )
+    )
+    if device.cameras:
+        cv2 = _has_module("cv2")
+        out.append(
+            Check(
+                OK if cv2 else FAIL,
+                "OpenCV",
+                "found" if cv2 else "missing",
+                "" if cv2 else "pip install opencv-python-headless",
+            )
+        )
+
+    for role, arm in (("follower", device.robot), ("leader", device.teleop)):
+        p = Path(arm.port)
+        if not arm.port.startswith("/dev/"):
+            out.append(Check(OK, f"{role} port", arm.port))
+        elif not p.exists():
+            out.append(
+                Check(
+                    FAIL,
+                    f"{role} port",
+                    f"{arm.port} not found",
+                    "plug in the arm's USB cable; if it moved, re-run `armlab setup --force`",
+                )
+            )
+        elif not os.access(p, os.R_OK | os.W_OK):
+            fix = "sudo usermod -aG dialout $USER, then log out and in"
+            if sys.platform != "linux":
+                fix = "give your user read/write access to the port"
+            out.append(Check(FAIL, f"{role} port", f"{arm.port}: no read/write permission", fix))
+        else:
+            out.append(Check(OK, f"{role} port", arm.port))
+
+    calib = Path(device.calibration_dir) if device.calibration_dir else None
+    if calib is None:
+        from armlab.cli.setup import default_calibration_dir
+
+        calib = default_calibration_dir()
+    for role, arm, sub in (
+        ("follower", device.robot, "robots/so_follower"),
+        ("leader", device.teleop, "teleoperators/so_leader"),
+    ):
+        f = calib / sub / f"{arm.id}.json"
+        if f.is_file():
+            out.append(Check(OK, f"{role} calibration", str(f)))
+        else:
+            flag = "robot" if role == "follower" else "teleop"
+            fix = f"calibrate with `lerobot-calibrate --{flag}.id={arm.id} ...` (LeRobot docs)"
+            out.append(Check(FAIL, f"{role} calibration", f"{f} not found", fix))
+    for key, cam in device.cameras.items():
+        if cam.path.startswith("/dev/") and not Path(cam.path).exists():
+            out.append(Check(FAIL, f"camera {key}", f"{cam.path} not found", "plug in the camera"))
+        else:
+            out.append(Check(OK, f"camera {key}", cam.path))
+    return out
+
+
+def run(args: argparse.Namespace) -> int:
+    checks = collect(args.device)
+    width = max(len(c.name) for c in checks)
+    for c in checks:
+        print(f"{MARK[c.status]} {c.name:<{width}}  {c.detail}")
+        if c.fix and c.status != OK:
+            print(f"  {'':<{width}}  → {c.fix}")
+    failed = sum(c.status == FAIL for c in checks)
+    warned = sum(c.status == WARN for c in checks)
+    print(f"\n{failed} problem(s), {warned} warning(s).")
+    return 1 if failed else 0

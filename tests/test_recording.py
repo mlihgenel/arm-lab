@@ -1,0 +1,715 @@
+"""Recording: user-paced flow, 60 Hz control with 30 Hz frames, background save while following,
+stop/estop/fault paths, review fixes, listing."""
+
+from __future__ import annotations
+
+import errno
+import json
+import threading
+import time
+
+import pytest
+
+from armlab.config import SafetyConfig
+from armlab.protocol import Ack, Command, CommandType, ErrorCode, ErrorMsg, FailureHint, State
+from armlab.recording import (
+    MockDataset,
+    list_datasets,
+    mock_dataset_factory,
+    read_sidecar,
+    validate_request,
+    write_sidecar,
+)
+from tests.test_worker import Rig
+
+C = CommandType
+FAST = SafetyConfig(approach_speed=400, approach_max_s=0.5)
+
+
+@pytest.fixture(autouse=True)
+def short_episodes(monkeypatch):
+    """Sub-second episodes keep the suite fast; the 1 s minimum is tested separately."""
+    import armlab.recording as recording
+
+    monkeypatch.setattr(recording, "MIN_EPISODE_S", 0.1)
+
+
+class Factory:
+    """Mock dataset factory that remembers the datasets it created."""
+
+    def __init__(self, slow: bool = False):
+        self.made: list[MockDataset] = []
+        self._make = mock_dataset_factory(slow=slow)
+
+    def __call__(self, path, repo_id, task, fps):
+        ds = self._make(path, repo_id, task, fps)
+        self.made.append(ds)
+        return ds
+
+
+@pytest.fixture
+def setup(tmp_path):
+    factory = Factory()
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path / "datasets")
+    rig.cmd(C.CONNECT)
+    yield rig, factory, tmp_path / "datasets"
+    rig.close()
+
+
+def start(rig, name="demo", episodes=2, episode_s=0.5, countdown_s=0, task="pick the cube"):
+    return rig.cmd(
+        C.RECORD_START,
+        dataset=name,
+        task=task,
+        episodes=episodes,
+        episode_s=episode_s,
+        countdown_s=countdown_s,
+    )
+
+
+def phase(rig):
+    return rig.worker.snapshot().job.phase
+
+
+def wait_phase(rig, want, timeout=4.0):
+    return rig.wait_for(lambda s: s.job.phase == want, timeout=timeout)
+
+
+def record_one(rig, timeout=4.0):
+    """From "ready": press next, wait until the episode is saved (then ready again or idle)."""
+    assert wait_phase(rig, "ready", timeout)
+    assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
+    assert wait_phase(rig, "saving", timeout)
+    assert rig.wait_for(lambda s: s.job.phase != "saving", timeout=timeout)
+
+
+def info(path):
+    return json.loads((path / "meta" / "info.json").read_text())
+
+
+# ---------------------------------------------------------------- validation
+
+
+@pytest.mark.parametrize(
+    ("args", "ok"),
+    [
+        ({"dataset": "demo_1", "task": "t", "episodes": 1, "episode_s": 1}, True),
+        ({"dataset": "demo_1", "task": "t", "episodes": 1, "episode_s": 1, "countdown_s": 0}, True),
+        ({"dataset": "Demo", "task": "t", "episodes": 1, "episode_s": 1}, False),
+        ({"dataset": "../x", "task": "t", "episodes": 1, "episode_s": 1}, False),
+        ({"dataset": "a" * 65, "task": "t", "episodes": 1, "episode_s": 1}, False),
+        ({"dataset": "ok", "task": "", "episodes": 1, "episode_s": 1}, False),
+        ({"dataset": "ok", "task": "t", "episodes": 0, "episode_s": 1}, False),
+        ({"dataset": "ok", "task": "t", "episodes": 1, "episode_s": 0.05}, False),
+        ({"dataset": "ok", "task": "t", "episodes": 1, "episode_s": 1, "countdown_s": 11}, False),
+        ({"dataset": "ok", "task": "t", "episodes": "x", "episode_s": 1}, False),
+    ],
+)
+def test_validate_request(args, ok):  # MIN_EPISODE_S patched to 0.1 here
+    clean, err = validate_request(args)
+    assert (clean is not None) is ok and (err is None) is ok
+
+
+def test_old_reset_s_is_ignored_and_countdown_defaults_to_3():
+    clean, _ = validate_request(
+        {"dataset": "x", "task": "t", "episodes": 1, "episode_s": 1, "reset_s": 10}
+    )
+    assert "reset_s" not in clean and clean["countdown_s"] == 3
+
+
+def test_minimum_episode_length_is_one_second(monkeypatch):
+    import armlab.recording as recording
+
+    monkeypatch.setattr(recording, "MIN_EPISODE_S", 1.0)
+    base = {"dataset": "ok", "task": "t", "episodes": 1}
+    assert validate_request({**base, "episode_s": 0.5})[0] is None
+    assert validate_request({**base, "episode_s": 1})[0] is not None
+
+
+# ---------------------------------------------------------------- user-paced flow
+
+
+@pytest.mark.timing
+def test_full_user_paced_session(setup):
+    rig, factory, root = setup
+    assert isinstance(start(rig), Ack)
+    snap = rig.worker.snapshot()
+    assert snap.state == State.RECORDING and snap.job.phase == "approach"
+    assert snap.camera.preview == "normal"  # no longer throttled while recording
+
+    record_one(rig)
+    assert phase(rig) == "ready" and rig.worker.snapshot().job.episodes_saved == 1
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+
+    ds = factory.made[0]
+    assert ds.closed and len(ds.episode_lengths) == 2
+    for n in ds.episode_lengths:  # 0.5 s at 30 frames/s
+        assert 12 <= n <= 17, ds.episode_lengths
+    assert ds.writer_threads == {"armlab-worker"}  # frames only from the hardware thread
+    assert info(root / "demo")["total_episodes"] == 2
+    side = read_sidecar(root / "demo")
+    assert side["episodes_saved"] == 2 and side["task"] == "pick the cube"
+    assert side["calibration"]["follower"]
+    listed = rig.worker.datasets()
+    assert listed[0]["name"] == "demo" and listed[0]["episodes"] == 2
+    assert listed[0]["root_kind"] == "write" and listed[0]["calibration_ok"] is True
+    assert side["recording_status"] == listed[0]["recording_status"] == "complete"
+
+
+def test_ready_waits_for_the_user_indefinitely(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1)
+    assert wait_phase(rig, "ready")
+    time.sleep(1.5)  # far longer than any old reset timer in these tests
+    snap = rig.worker.snapshot()
+    assert snap.job.phase == "ready" and snap.state == State.RESETTING
+    assert snap.job.timer_running is False and snap.job.duration_s is None
+    assert factory.made[0].frames_in_buffer() == 0  # nothing recorded while waiting
+    assert rig.follower.goal  # teleop keeps running in ready
+    rig.cmd(C.RECORD_STOP)
+
+
+def test_countdown_records_nothing_then_records(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=0.5, countdown_s=0.6)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    snap = rig.worker.snapshot()
+    assert snap.job.phase == "countdown" and snap.job.duration_s == 0.6 and snap.job.timer_running
+    time.sleep(0.3)
+    assert factory.made[0].frames_in_buffer() == 0
+    assert wait_phase(rig, "recording", timeout=2)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    assert len(factory.made[0].episode_lengths) == 1
+
+
+def test_next_during_countdown_starts_immediately(setup):
+    rig, _, _ = setup
+    start(rig, episodes=1, episode_s=5, countdown_s=5)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert phase(rig) == "countdown"
+    rig.cmd(C.RECORD_NEXT)
+    assert phase(rig) == "recording"
+    rig.worker.request_stop("s").result(timeout=2)
+
+
+def test_duplicate_next_for_ready_cannot_skip_countdown(setup):
+    rig, _, _ = setup
+    assert isinstance(start(rig, episode_s=10, countdown_s=3), Ack)
+    assert wait_phase(rig, "ready")
+    ready = rig.worker.snapshot().job.phase_token
+    assert isinstance(rig.cmd(C.RECORD_NEXT, expected_phase_token=ready), Ack)
+    duplicate = rig.cmd(C.RECORD_NEXT, expected_phase_token=ready)
+    assert duplicate.code == ErrorCode.STALE_PHASE
+    assert phase(rig) == "countdown"
+    countdown = rig.worker.snapshot().job.phase_token
+    assert countdown != ready
+    assert isinstance(rig.cmd(C.RECORD_NEXT, expected_phase_token=countdown), Ack)
+    assert wait_phase(rig, "recording")
+
+
+def test_next_while_saving_is_queued(tmp_path):
+    factory = Factory(slow=True)  # save takes 1 s
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path)
+    try:
+        rig.cmd(C.CONNECT)
+        start(rig, episodes=2, episode_s=0.3, countdown_s=0.4)
+        assert wait_phase(rig, "ready")
+        rig.cmd(C.RECORD_NEXT)
+        assert wait_phase(rig, "saving", timeout=3)
+        assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
+        assert rig.worker.snapshot().job.next_queued is True
+        assert wait_phase(rig, "countdown", timeout=3)  # straight after the save, no "ready"
+        assert rig.worker.snapshot().job.next_queued is False
+        assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)
+        assert len(factory.made[0].episode_lengths) == 2
+    finally:
+        rig.close()
+
+
+@pytest.mark.timing
+def test_control_runs_at_60hz_and_frames_at_30hz(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=1.0)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    time.sleep(0.6)
+    assert rig.worker.snapshot().hz >= 50  # control rate is not halved by recording
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    assert 27 <= factory.made[0].episode_lengths[0] <= 33  # 1 s at 30 frames/s
+
+
+def test_episode_ends_by_itself_when_time_is_up(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=3, episode_s=0.4)
+    record_one(rig)  # no "next" needed to end it
+    assert phase(rig) == "ready" and len(factory.made[0].episode_lengths) == 1
+    rig.cmd(C.RECORD_STOP)
+
+
+def test_status_clock_fields(setup):
+    rig, _, _ = setup
+    start(rig, episodes=1, episode_s=5)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    time.sleep(0.3)
+    job = rig.worker.snapshot().job
+    assert job.timer_running and job.duration_s == 5 and 0.1 < job.elapsed_s < 1.0
+    rig.worker.request_stop("s").result(timeout=2)
+
+
+# ---------------------------------------------------------------- controls
+
+
+def test_record_next_ends_episode_early_but_not_before_one_second(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    res = rig.cmd(C.RECORD_NEXT)  # < 1 s of frames
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+    assert rig.wait_for(lambda s: (s.job.frame or 0) >= 32, timeout=4)
+    assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    assert 30 <= factory.made[0].episode_lengths[0] < 60
+
+
+def test_rerecord_discards_and_returns_to_ready(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=5)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) > 3, timeout=3)
+    assert isinstance(rig.cmd(C.RECORD_RERECORD), Ack)
+    snap = rig.worker.snapshot()
+    assert snap.job.phase == "ready" and snap.job.episode == 0 and snap.job.frame == 0
+    assert factory.made[0].frames_in_buffer() == 0
+    rig.cmd(C.RECORD_STOP)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=3)
+    assert factory.made[0].episode_lengths == []
+
+
+def test_rerecord_only_while_recording(setup):
+    rig, _, _ = setup
+    start(rig, episodes=2)
+    assert wait_phase(rig, "ready")
+    res = rig.cmd(C.RECORD_RERECORD)
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+    rig.cmd(C.RECORD_STOP)
+
+
+def test_record_stop_keeps_a_long_enough_episode(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=5, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) >= 35, timeout=4)
+    rig.cmd(C.RECORD_STOP)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
+
+
+def test_record_stop_drops_a_too_short_episode(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=5, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) > 2, timeout=3)
+    rig.cmd(C.RECORD_STOP)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    assert factory.made[0].episode_lengths == [] and factory.made[0].closed
+
+
+# ---------------------------------------------------------------- refusals
+
+
+def test_refuses_existing_name_bad_name_and_missing_camera(setup):
+    rig, _, root = setup
+    (root / "taken").mkdir(parents=True)
+    for name in ("taken", "Bad Name"):
+        res = start(rig, name=name)
+        assert isinstance(res, ErrorMsg) and res.code == ErrorCode.RANGE
+    rig.worker._camera_ok = False
+    res = start(rig, name="nocam")
+    assert isinstance(res, ErrorMsg) and "camera" in res.message
+    assert rig.worker.snapshot().state == State.IDLE
+
+
+def test_disconnect_is_not_allowed_while_recording(setup):
+    rig, _, _ = setup
+    start(rig, episode_s=30)
+    res = rig.cmd(C.DISCONNECT)
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+    rig.worker.request_stop("s").result(timeout=2)
+
+
+def test_record_start_is_busy_while_the_previous_session_still_closes(tmp_path):
+    factory = Factory(slow=True)
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path)
+    try:
+        rig.cmd(C.CONNECT)
+        start(rig, name="first", episodes=2, episode_s=0.3)
+        assert wait_phase(rig, "ready")
+        rig.cmd(C.RECORD_NEXT)
+        assert wait_phase(rig, "saving", timeout=3)
+        rig.worker.request_estop("e").result(timeout=2)
+        rig.cmd(C.ESTOP_RESET)
+        res = start(rig, name="second")
+        assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+        assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+        assert factory.made[0].closed and len(factory.made) == 1
+    finally:
+        rig.close()
+
+
+# ---------------------------------------------------------------- stop / estop / faults
+
+
+def test_stopping_during_the_approach_never_sends_the_raw_leader_pose(setup):
+    """Review finding: record_stop during the ramp used to follow the raw leader pose (a jump)."""
+    rig, _, _ = setup
+    rig.worker.safety = SafetyConfig(approach_speed=5, approach_max_s=3.0)  # slow ramp
+    start_pose = rig.follower.read_positions()
+    lead = rig.leader.read_positions()
+    assert max(abs(start_pose[j] - lead[j]) for j in lead) > 20
+    start(rig, episode_s=30)
+    time.sleep(0.2)
+    assert phase(rig) == "approach"
+    rig.cmd(C.RECORD_STOP)
+    time.sleep(0.4)
+    goal = rig.follower.goal
+    assert max(abs(goal[j] - start_pose[j]) for j in goal) < 15, "follower jumped to the leader"
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=3)
+
+
+def test_stop_discards_the_episode_and_closes_the_dataset(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=3, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) > 20, timeout=4)
+    assert isinstance(rig.worker.request_stop("s").result(timeout=2), Ack)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    ds = factory.made[0]
+    assert ds.episode_lengths == [] and ds.closed and ds.buffer == []
+    assert rig.follower.torque_on  # stop holds
+
+
+def test_estop_while_recording_latches_and_closes_the_dataset(setup):
+    rig, factory, _ = setup
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) > 10, timeout=4)
+    rig.worker.request_estop("e").result(timeout=2)
+    assert rig.worker.snapshot().state == State.ESTOP
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3)
+    assert factory.made[0].closed and factory.made[0].episode_lengths == []
+    assert rig.worker.snapshot().state == State.ESTOP
+
+
+@pytest.mark.timing
+def test_follower_keeps_following_and_estop_works_during_a_slow_save(tmp_path):
+    factory = Factory(slow=True)  # save takes 1 s (stands in for video encoding)
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path)
+    try:
+        rig.cmd(C.CONNECT)
+        start(rig, episodes=2, episode_s=0.3)
+        assert wait_phase(rig, "ready")
+        rig.cmd(C.RECORD_NEXT)
+        assert wait_phase(rig, "saving", timeout=4)
+        g0 = dict(rig.follower.goal)
+        time.sleep(0.4)
+        assert rig.follower.goal != g0, "follower must keep tracking the leader while saving"
+        assert rig.worker.snapshot().hz > 40
+        t = time.monotonic()
+        rig.worker.request_estop("e").result(timeout=2)
+        assert time.monotonic() - t < 0.2  # not blocked by the save
+        assert rig.worker.snapshot().state == State.ESTOP
+        assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+        assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
+    finally:
+        rig.close()
+
+
+def test_save_failure_reports_and_closes(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=2, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+
+    def broken():
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    ds.save_episode = broken
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+    snap = rig.worker.snapshot()
+    assert snap.failure_hint == FailureHint.SAVE_FAILED and "No space" in snap.message
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3) and ds.closed
+    assert rig.worker.datasets()[0]["recording_status"] == "incomplete"
+    assert rig.follower.connected and rig.follower.torque_on  # a full disk is not a lost bus
+
+
+def test_snapshot_detects_stalled_control_during_save(setup):
+    rig, factory, _ = setup
+    writer_gate = threading.Event()
+    worker_gate = threading.Event()
+    try:
+        start(rig, episode_s=0.3)
+        assert wait_phase(rig, "ready")
+        dataset = factory.made[0]
+        original_save = dataset.save_episode
+        original_read = rig.leader.read_positions
+
+        def wait_in_save():
+            assert writer_gate.wait(5)
+            original_save()
+
+        def wait_in_control():
+            worker_gate.wait(5)
+            return original_read()
+
+        dataset.save_episode = wait_in_save
+        rig.cmd(C.RECORD_NEXT)
+        assert wait_phase(rig, "saving")
+        assert rig.wait_for(lambda s: (s.job.save_elapsed_s or 0) > 0.5)
+        assert not rig.worker.snapshot().worker_stale
+
+        rig.leader.read_positions = wait_in_control
+        assert rig.wait_for(lambda s: s.state == State.SAVING and s.worker_stale)
+        assert rig.worker.snapshot().failure_hint == FailureHint.LINK_LOST
+        worker_gate.set()
+        assert rig.wait_for(lambda s: s.state == State.SAVING and not s.worker_stale)
+    finally:
+        worker_gate.set()
+        writer_gate.set()
+
+
+def test_filesystem_error_at_record_start_keeps_the_arm_powered(setup):
+    """Review finding: any OSError used to release the hardware (the arm went limp)."""
+    rig, _, _ = setup
+
+    def no_permission(*a, **k):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    rig.worker._dataset_factory = no_permission
+    res = start(rig, name="denied")
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.INTERNAL
+    snap = rig.worker.snapshot()
+    assert snap.state == State.IDLE and rig.follower.connected and rig.follower.torque_on
+
+
+def test_camera_timeout_while_recording(setup):
+    rig, factory, _ = setup
+    rig.follower.camera = ("front", rig.camera)
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+
+    rig.camera.faults = frozenset({"camera_stall"})
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=3)
+    assert rig.worker.snapshot().failure_hint == FailureHint.CAMERA_LOST
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3) and factory.made[0].closed
+
+
+def test_blocked_preview_encoder_does_not_stall_capture(setup, monkeypatch):
+    from armlab import preview
+
+    rig, _, _ = setup
+    rig.follower.camera = ("front", rig.camera)
+    assert rig.wait_for(lambda s: not s.camera.preview_stale)
+    release = threading.Event()
+    encode_jpeg = preview.encode_jpeg
+
+    def blocked(*args, **kwargs):
+        release.wait(6)
+        return encode_jpeg(*args, **kwargs)
+
+    monkeypatch.setattr(preview, "encode_jpeg", blocked)
+    try:
+        start(rig, episode_s=10)
+        assert wait_phase(rig, "ready")
+        rig.cmd(C.RECORD_NEXT)
+        assert rig.wait_for(lambda s: s.camera.preview_stale and s.camera.fps == 0)
+        snap = rig.worker.snapshot()
+        assert snap.camera.age_ms < 100
+        assert snap.camera.preview_age_ms > 500
+        assert snap.job.phase == "recording" and snap.job.frame > 20
+        assert rig.worker.preview_latest() is None
+    finally:
+        release.set()
+    assert rig.wait_for(lambda s: not s.camera.preview_stale and (s.camera.fps or 0) > 0)
+
+
+def test_overtemp_while_recording_closes_the_dataset(setup):
+    rig, factory, _ = setup
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    rig.follower.temp_c = {j: 75.0 for j in rig.follower.temp_c}
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=5)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3) and factory.made[0].closed
+
+
+def test_client_gone_waits_for_a_grace_period(setup, monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CLIENT_GONE_GRACE_S", 0.5)
+    rig, factory, _ = setup
+    start(rig, episodes=3, episode_s=0.4)
+    assert wait_phase(rig, "ready")
+    rig.worker.set_clients(0)
+    rig.worker.client_gone()
+    time.sleep(0.2)
+    rig.worker.set_clients(1)  # the page came back (reload / tunnel blip)
+    time.sleep(0.6)
+    assert phase(rig) == "ready" and not rig.worker.snapshot().job.stop_requested
+
+    rig.worker.set_clients(0)
+    rig.worker.client_gone()
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=3)  # gone for good
+    assert factory.made[0].closed
+
+
+def test_client_gone_during_an_episode_finishes_it(setup, monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CLIENT_GONE_GRACE_S", 0.1)
+    rig, factory, _ = setup
+    start(rig, episodes=5, episode_s=0.8)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    rig.worker.set_clients(0)
+    rig.worker.client_gone()
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)
+    assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
+
+
+def test_shutdown_while_recording_closes_the_dataset(tmp_path):
+    factory = Factory()
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path)
+    rig.cmd(C.CONNECT)
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) > 5, timeout=3)
+    rig.close()
+    assert factory.made[0].closed and factory.made[0].episode_lengths == []
+
+
+def test_shutdown_during_a_slow_save_keeps_the_episode(tmp_path):
+    factory = Factory(slow=True)
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path)
+    rig.cmd(C.CONNECT)
+    start(rig, episodes=3, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "saving", timeout=3)
+    rig.close()  # must wait for the save instead of killing it
+    assert factory.made[0].closed and len(factory.made[0].episode_lengths) == 1
+    saved = read_sidecar(tmp_path / "demo")
+    assert saved["episodes_saved"] == info(tmp_path / "demo")["total_episodes"] == 1
+    assert saved["recording_status"] == "complete"
+
+
+def test_save_past_shutdown_deadline_leaves_recording_incomplete(setup, monkeypatch):
+    import armlab.worker as worker_mod
+
+    rig, factory, root = setup
+    monkeypatch.setattr(worker_mod, "BG_JOIN_TIMEOUT_S", 0.05)
+    release = threading.Event()
+    start(rig, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+    original_save = ds.save_episode
+
+    def blocked_save():
+        assert release.wait(5)
+        original_save()
+
+    ds.save_episode = blocked_save
+    try:
+        rig.cmd(C.RECORD_NEXT)
+        assert wait_phase(rig, "saving")
+        assert rig.worker.datasets()[0]["recording_status"] == "in_progress"
+        rig.close()
+        assert not ds.closed
+        assert list_datasets(root, [])[0]["recording_status"] == "incomplete"
+    finally:
+        release.set()
+
+
+def test_sidecar_replace_failure_keeps_previous_json(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    original = {"episodes_saved": 1, "recording_status": "in_progress"}
+    write_sidecar(tmp_path, original)
+
+    def fail_replace(self, target):
+        raise OSError(errno.ENOSPC, "No space")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError):
+        write_sidecar(tmp_path, {"episodes_saved": 2})
+    assert read_sidecar(tmp_path) == original
+    assert not list((tmp_path / "meta").glob(".armlab-*"))
+
+
+def test_finalizing_phase_is_visible_while_the_dataset_closes(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+    original = ds.close
+
+    def slow_close():
+        time.sleep(0.5)
+        original()
+
+    ds.close = slow_close
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.SAVING and s.job.phase == "finalizing", 4)
+    assert rig.follower.torque_on
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=3) and ds.closed
+
+
+def test_cancelled_command_is_skipped_without_error(setup):
+    """Review finding: a command cancelled by the 2 s web timeout used to crash into ERROR."""
+    rig, _, _ = setup
+    fut = rig.worker.submit(Command(type=C.PREVIEW_SET, args={"mode": "low"}))
+    fut.cancel()  # may or may not win the race with the worker
+    time.sleep(0.2)
+    assert rig.worker.snapshot().state == State.IDLE
+
+
+# ---------------------------------------------------------------- listing
+
+
+def test_list_datasets_reads_write_and_read_roots(tmp_path):
+    w, r = tmp_path / "w", tmp_path / "r"
+    MockDataset(w / "a", "local/a", "t", 30)
+    MockDataset(r / "user" / "old", "user/old", "t", 30)
+    (r / "junk").mkdir()
+    out = list_datasets(w, [str(r)])
+    names = {(d["name"], d["root_kind"]) for d in out}
+    assert names == {("a", "write"), ("user/old", "read")}
+    assert all(d["cameras"] == ["front"] for d in out)
+
+
+def test_datasets_recorded_before_the_rename_keep_their_metadata(tmp_path):
+    from armlab.recording import read_sidecar
+
+    meta = tmp_path / "old" / "meta"
+    meta.mkdir(parents=True)
+    (meta / "robotlab.json").write_text('{"recording_status": "complete"}')
+    assert read_sidecar(tmp_path / "old")["recording_status"] == "complete"
+    (meta / "armlab.json").write_text('{"recording_status": "in_progress"}')
+    assert read_sidecar(tmp_path / "old")["recording_status"] == "in_progress"

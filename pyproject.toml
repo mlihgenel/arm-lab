@@ -1,0 +1,67 @@
+[project]
+name = "arm-lab"
+version = "0.1.0.dev0"
+description = "Web panel and agent for LeRobot SO-101 arms: teleoperation, recording, live camera"
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["robotics", "lerobot", "so-101", "teleoperation", "dataset"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+# Kept light on purpose: the agent must install into an existing LeRobot environment (for
+# example a Jetson with a hand-built PyTorch) without moving numpy, torch or OpenCV.
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "websockets>=12",
+    "pyyaml>=6",
+    "pydantic>=2.5",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# Real arms: LeRobot with the Feetech servo SDK (brings PyTorch and OpenCV).
+lerobot = ["lerobot[feetech]>=0.4.4,<0.5"]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "ruff>=0.5",
+    # JPEG preview in tests. Not a base dependency: LeRobot environments already ship an OpenCV
+    # build, and a second one would make pip fight over numpy.
+    "opencv-python-headless",
+]
+
+[project.scripts]
+armlab = "armlab.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["armlab*"]
+
+[tool.setuptools.package-data]
+armlab = ["web/static/*", "devices/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "timing: asserts real-time loop rates; skipped on slow shared runners (macOS CI)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

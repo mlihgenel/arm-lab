@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.ipynb_checkpoints/
+
+# Veri / model / çıktılar (git'e girmez)
+data/
+datasets/
+outputs/
+models/
+checkpoints/
+wandb/
+*.mp4
+*.parquet
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+
+# Sistem / editör
+.DS_Store
+.vscode/
+.idea/
+.env
+
+# Agent logs
+logs/
+
+# local arm-lab state (device files and rest poses live in ~/.config/armlab)
+*.rest.yaml
+.pytest_cache/
+.ruff_cache/

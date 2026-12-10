@@ -1,0 +1,120 @@
+# Architecture
+
+arm-lab is a single Python process (the *agent*) that runs on the computer the arms are
+plugged into. It serves a web panel on `127.0.0.1` only; another computer reaches it through an
+SSH tunnel (see [remote.md](remote.md)).
+
+```
+browser ──(SSH tunnel or local)──▶ agent: armlab serve          (one process, 127.0.0.1)
+                                     │
+  ┌──────────────────────────────────┼──────────────────────────────────────┐
+  │ main thread (asyncio)            │ HardwareWorker (one thread)          │
+  │  FastAPI: HTTP, /ws, MJPEG       │  arm buses, camera, open dataset     │
+  │  never touches hardware          │  state machine, command queue        │
+  └──────────────┬───────────────────┴─────────────────┬────────────────────┘
+                 │ Command (queue.Queue)  ───────────▶  │
+                 │ ◀── StatusSnapshot (locked swap)     │
+  PreviewEncoder thread: camera.read_latest() → small JPEG, newest frame only
+  (LeRobot's own camera capture thread is left alone)
+```
+
+## Rules
+
+1. **The `HardwareWorker` is the only owner of the hardware.** Both arm buses, the camera and the
+   open `LeRobotDataset` are used from this one thread. The Feetech bus has no lock and shares
+   one `GroupSyncRead`; two threads reading at once corrupt packets.
+2. **The web layer never touches hardware.** Requests become commands; status is read from the
+   latest snapshot.
+3. **Health readings happen inside the worker** (voltage and temperature about once per second)
+   and are published in the snapshot.
+4. **The preview stays off the control path.** It only *peeks* at the newest frame
+   (`read_latest`, non-blocking, never consumes a frame). Recording is the only consumer of
+   camera frames, so the preview can never starve it. Frames are picked by capture timestamp,
+   so a rate limit decimates evenly instead of beating against the camera clock.
+5. **Teleoperation does not read the camera**; it only reads and writes joint positions, which
+   keeps the loop at 60 Hz.
+6. **All LeRobot imports are lazy** and live in `armlab/hw/lerobot_backend.py` and
+   `armlab/recording.py`. The package imports and the mock device runs without LeRobot.
+
+## State machine
+
+States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`, `SAVING`,
+`REPLAY`, `PARKING`, `ERROR`, `ESTOP`. Allowed commands and transitions are defined in
+`armlab/state.py`; a command that is not allowed in the current state is answered with
+`error{code: "busy"}` and changes nothing. `stop` and `estop` are accepted in every state.
+
+| From | Command / event | To | Note |
+|---|---|---|---|
+| DISCONNECTED | `connect` | CONNECTING → IDLE | failure → ERROR |
+| IDLE | `teleop_start` | TELEOP | follower ramps smoothly to the leader pose |
+| IDLE | `record_start` | RECORDING (user-paced phases) | |
+| IDLE | `rest_go` / `park` | PARKING → IDLE / DISCONNECTED | needs a saved rest pose |
+| IDLE | `disconnect {park}` | PARKING → DISCONNECTED, or DISCONNECTED | park only from IDLE |
+| TELEOP | `stop` | IDLE | hold position, torque on |
+| RECORDING | episode end / `record_next` | SAVING or RESETTING | |
+| any | `estop` | ESTOP | hold (or torque off) and latch |
+| ESTOP | `estop_reset` / `disconnect` | IDLE / DISCONNECTED | the arm is never moved automatically |
+| any | safety trigger | ERROR | with a `failure_hint` |
+| ERROR | `connect` / `disconnect` | CONNECTING / DISCONNECTED | |
+
+## Commands and the fast path
+
+HTTP request → `Command{type, v, id, args}` → queue → the worker drains the queue at the start of
+each tick → `ack`/`error` returns through a future (2 s timeout). `stop` and `estop` also set a
+`threading.Event` that the worker checks at the start of each tick and inside waits; the
+request-to-hold latency is logged as `estop_latency_ms`.
+
+Known gap: while LeRobot encodes an episode (`SAVING`) the follower holds its last goal; the
+panel says so.
+
+## Status
+
+The worker publishes an immutable `StatusSnapshot` (sequence number, locked swap). An asyncio
+task pushes it over `/ws` at about 10 Hz. A slow client never slows the worker: each client only
+ever holds the newest snapshot. The schema is in [protocol.md](protocol.md).
+
+## Browser disconnects
+
+The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts as gone.
+
+| State | Behaviour |
+|---|---|
+| IDLE | unchanged |
+| TELEOP | continues (a person is at the leader arm) |
+| RECORDING / RESETTING | the current episode is saved, the dataset is finalised |
+| SAVING | finishes |
+| REPLAY | holds immediately |
+
+## Safety
+
+- `stop` holds position with torque on. `estop` holds and latches (`estop_mode: hold`; with
+  `torque_off` the arm goes limp and may fall). `disconnect` turns torque off.
+- Temperature and voltage thresholds come from `safety.yaml`. A stop-level reading must repeat
+  `confirm_readings` times in a row, because a single corrupted serial read can report a wildly
+  wrong temperature.
+- Joint goals are clipped to the calibration range minus a margin and limited per tick by
+  `max_relative_target`. Moves (teleop start, rest pose) are interpolated.
+- Calibration is never written without an explicit, confirmed `calib_write`, and LeRobot's
+  interactive calibration is never triggered (`connect(calibrate=False)`).
+- **Software stop does not replace a physical one.** Keep the follower's power supply within
+  reach when trying anything new.
+
+## Panel
+
+The panel is static HTML, CSS and one JavaScript file with a vendored Alpine.js: no build step,
+no CDN, so it works offline through a tunnel. Two update paths keep it smooth:
+
+- **Hot path** (`requestAnimationFrame`): the arm schematic, dials, joint strips and recording
+  clock are written straight to the DOM and eased toward the latest values.
+- **Cold path** (Alpine): state lamp, button permissions, banners, forms and tables, derived once
+  per status message.
+
+Colour carries meaning only (green ok, amber warning, red danger); the emergency stop is always
+visible and bound to the Space key.
+
+## Recording
+
+`record_start` creates a LeRobot v3 dataset under `datasets.write_root/<name>`. Episodes are
+user-paced (countdown, record, reset). During recording the worker reads joint positions from the
+bus and the newest camera frame (a frame reused twice is counted in `camera_dup_frames`). A
+sidecar `meta/armlab.json` stores calibration hashes and versions.

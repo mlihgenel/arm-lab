@@ -1,0 +1,56 @@
+# Example device file for one SO-101 follower + leader pair and one camera.
+# `armlab setup` writes a file like this for you; copy and edit it by hand if you prefer.
+# Lives in ~/.config/armlab/devices/<name>.yaml (see docs/configuration.md).
+name: so101
+
+robot: # follower arm
+  type: so101_follower
+  id: follower_arm # calibration id: <calibration_dir>/robots/so_follower/<id>.json
+  # Linux: use the stable /dev/serial/by-id/... path (ls -l /dev/serial/by-id/)
+  port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_FOLLOWER-if00
+  expected_voltage: [11.0, 13.5] # 12 V supply; outside this range -> port_swap
+  max_relative_target: 10 # max change per control tick (normalised units)
+  disable_torque_on_disconnect: true
+
+teleop: # leader arm
+  type: so101_leader
+  id: leader_arm # <calibration_dir>/teleoperators/so_leader/<id>.json
+  port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_LEADER-if00
+  expected_voltage: [4.5, 6.0] # 5 V supply
+
+# Where LeRobot keeps calibration files (lerobot-calibrate writes them here).
+calibration_dir: ~/.cache/huggingface/lerobot/calibration
+
+cameras: # optional; the first camera is shown in the panel and recorded
+  front:
+    type: opencv
+    path: /dev/v4l/by-id/usb-YOUR_CAMERA-video-index0 # or an index such as "0"
+    width: 640
+    height: 480
+    fps: 30
+    # fourcc: YUYV # set only if your camera needs it
+
+loop:
+  teleop_hz: 60
+  record_hz: 30
+  idle_hz: 10
+  health_every_n: 30
+
+preview:
+  width: 320 # JPEG width in the panel (320 or 640 can be switched live)
+  quality: 70
+  fps: 30 # upper limit; lower it (e.g. 10) to save CPU and bandwidth
+  during_recording: normal # off | low | normal
+
+record:
+  vcodec: h264
+  batch_encoding_size: 1
+  image_writer_threads_per_camera: 4
+
+datasets:
+  # write_root: ~/datasets/armlab # default: ~/.local/share/armlab/datasets
+  read_roots: [] # extra folders whose LeRobot datasets are listed in the panel
+
+server:
+  host: 127.0.0.1 # loopback only; use an SSH tunnel from another computer
+  port: 8000

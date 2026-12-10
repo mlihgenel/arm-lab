@@ -1,0 +1,79 @@
+# Development
+
+## Setup
+
+```bash
+git clone <repository-url> arm-lab && cd arm-lab
+uv sync --extra dev          # Python 3.10, dependencies and dev tools into .venv
+```
+
+LeRobot is not needed for development. Add it only to test real hardware or the real dataset
+writer: `uv sync --extra dev --extra lerobot`.
+
+## Run with the mock device
+
+```bash
+uv run armlab serve --device mock
+```
+
+The mock device simulates both arms and a camera. Inject faults with `--mock-fault`
+(comma-separated):
+
+```bash
+uv run armlab serve --device mock --mock-fault overtemp,slow_save
+```
+
+| Fault | Simulates |
+|---|---|
+| `overtemp` | A servo that overheats |
+| `undervolt` | A low supply voltage |
+| `calib_mismatch` | A calibration file that differs from the motors |
+| `camera_stall` | A camera that stops delivering frames |
+| `port_swap` | Follower and leader ports swapped (voltages out of range) |
+| `slow_save` | A slow episode save |
+
+Without `--device mock`, `armlab serve` uses your configured device; point `ARMLAB_CONFIG_DIR`, `ARMLAB_DATA_DIR` and
+`ARMLAB_STATE_DIR` at a temporary folder to keep experiments out of your real files.
+
+## Tests and lint
+
+```bash
+uv run pytest                      # no hardware needed
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Run all three before you open a pull request. Hardware is never needed by the tests; the mock
+backend covers the worker, the state machine and the web layer.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `armlab/cli/` | The `armlab` command: setup, doctor, daemon, remote, service |
+| `armlab/agent/` | The `serve` entry point |
+| `armlab/worker.py`, `state.py`, `motion.py`, `safety.py` | The hardware worker, state machine, smooth moves, safety rules |
+| `armlab/hw/` | Hardware backends: `mock.py`, `lerobot_backend.py` |
+| `armlab/recording.py` | Dataset writing and listing |
+| `armlab/web/` | FastAPI app and the static panel |
+| `armlab/paths.py`, `config.py` | Folders, device and safety configuration |
+| `tests/` | pytest tests |
+
+Read [architecture.md](architecture.md) before you change the worker or the web layer. Its rules
+(one thread owns the hardware, the web layer never touches hardware, LeRobot imports are lazy)
+are what keep the control loop safe. The wire formats are in [protocol.md](protocol.md).
+
+## The panel has no build step
+
+The panel is plain files in `armlab/web/static/`: `index.html`, `style.css`, `app.js` and a
+vendored `alpine.min.js` (Alpine.js). There is no npm, bundler or transpiler. Edit a file, reload
+the browser. Do not add a build step or a CDN link; the panel must work offline on an edge device.
+
+User-visible text lives in the `T` object at the top of `app.js`. Add new strings there rather
+than in `index.html` or in the middle of the code, and keep them in English.
+
+## Docs
+
+When behaviour changes, update the docs in the same pull request. `docs/` is the user-facing
+description; if a flag, file or default changes, its table in [configuration.md](configuration.md)
+or the page that mentions it must change too.

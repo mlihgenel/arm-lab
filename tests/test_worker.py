@@ -1,0 +1,632 @@
+"""Worker tests against the mock hardware: state machine, safety trips, thread discipline."""
+
+from __future__ import annotations
+
+import builtins
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from armlab.config import SafetyConfig, load_device
+from armlab.hw.mock import MockArm, MockCamera
+from armlab.paths import BUILTIN_DEVICES
+from armlab.protocol import (
+    Ack,
+    Command,
+    CommandType,
+    ErrorCode,
+    ErrorMsg,
+    FailureHint,
+    State,
+)
+from armlab.worker import Worker
+
+ROOT = Path(__file__).resolve().parent.parent
+C = CommandType
+
+
+class Rig:
+    """A worker wired to mock hardware, with helpers to drive it like the web layer does."""
+
+    def __init__(
+        self,
+        faults=(),
+        safety: SafetyConfig | None = None,
+        rest_path=None,
+        dataset_factory=None,
+        write_root=None,
+    ):
+        self.device = load_device(BUILTIN_DEVICES / "mock.yaml")
+        if write_root is not None:
+            self.device.datasets.write_root = str(write_root)
+        self.calls: list[tuple[str, str]] = []
+        fs = frozenset(faults)
+        self.leader = MockArm("leader", self.device.teleop, faults=fs, call_log=self.calls)
+        self.follower = MockArm(
+            "follower", self.device.robot, faults=fs, leader=self.leader, call_log=self.calls
+        )
+        self.camera = MockCamera(
+            next(iter(self.device.cameras.values())), faults=fs, call_log=self.calls
+        )
+        self.worker = Worker(
+            self.device,
+            safety or SafetyConfig(),
+            self.follower,
+            self.leader,
+            self.camera,
+            rest_path=rest_path,
+            dataset_factory=dataset_factory,
+        )
+        self.worker.start()
+
+    def cmd(self, type_: CommandType, **args):
+        return self.worker.submit(Command(type=type_, args=args)).result(timeout=3)
+
+    @property
+    def state(self) -> State:
+        return self.worker.snapshot().state
+
+    def wait_for(self, predicate, timeout=3.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if predicate(self.worker.snapshot()):
+                return True
+            time.sleep(0.01)
+        return False
+
+    def close(self):
+        self.worker.shutdown()
+
+
+@pytest.fixture
+def rig():
+    r = Rig()
+    yield r
+    r.close()
+
+
+def make(faults=(), **kw) -> Rig:
+    return Rig(faults=faults, **kw)
+
+
+# ---------------------------------------------------------------- connect / disconnect
+
+
+def test_connect_reaches_idle_with_status(rig):
+    assert isinstance(rig.cmd(C.CONNECT), Ack)
+    assert rig.state == State.IDLE
+    assert rig.wait_for(lambda s: "follower" in s.joints and "leader" in s.joints)
+    snap = rig.worker.snapshot()
+    assert snap.calibration["follower"].match is True
+    assert snap.calibration["follower"].sha256
+    assert 11.0 <= snap.voltage_v["follower"] <= 13.5
+    assert 4.5 <= snap.voltage_v["leader"] <= 6.0
+    assert snap.failure_hint is None
+    assert snap.versions["agent"]
+
+
+def test_disconnect_releases_hardware(rig):
+    rig.cmd(C.CONNECT)
+    assert isinstance(rig.cmd(C.DISCONNECT), Ack)
+    assert rig.state == State.DISCONNECTED
+    assert not rig.follower.connected and not rig.leader.connected
+    assert not rig.follower.torque_on  # config: disable_torque_on_disconnect
+
+
+def test_motion_command_rejected_while_disconnected(rig):
+    res = rig.cmd(C.TELEOP_START)
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+    assert rig.state == State.DISCONNECTED
+
+
+def test_unimplemented_commands_say_so(rig):
+    rig.cmd(C.CONNECT)
+    res = rig.cmd(C.REPLAY_START)
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.UNSUPPORTED
+
+
+def test_preview_mode_validation(rig):
+    rig.cmd(C.CONNECT)
+    assert isinstance(rig.cmd(C.PREVIEW_SET, mode="low"), Ack)
+    assert rig.worker.snapshot().camera.preview == "low"
+    bad = rig.cmd(C.PREVIEW_SET, mode="ultra")
+    assert isinstance(bad, ErrorMsg) and bad.code == ErrorCode.RANGE
+
+
+def test_preview_rate_and_width_change_while_running(rig):
+    rig.cmd(C.CONNECT)
+    cam = rig.worker.snapshot().camera
+    assert (cam.preview_fps, cam.preview_width) == (30, 320)
+    assert isinstance(rig.cmd(C.PREVIEW_SET, mode="normal", fps=10, width=640), Ack)
+    time.sleep(2.2)  # one full FPS window at the new rate
+    cam = rig.worker.snapshot().camera
+    assert (cam.preview, cam.preview_fps, cam.preview_width) == ("normal", 10, 640)
+    assert 8 <= cam.fps <= 11
+    _, jpg = rig.worker.preview_latest()
+    import cv2
+    import numpy as np
+
+    assert cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR).shape[1] == 640
+    assert isinstance(rig.cmd(C.PREVIEW_SET, width=320), Ack)  # mode and fps are kept
+    assert rig.worker.snapshot().camera.preview_fps == 10
+    for bad in ({"fps": 0}, {"fps": 120}, {"fps": True}, {"fps": "30"}, {"width": 1000}):
+        res = rig.cmd(C.PREVIEW_SET, **bad)
+        assert isinstance(res, ErrorMsg) and res.code == ErrorCode.RANGE, bad
+
+
+def test_status_reports_host_cpu(rig):
+    rig.cmd(C.CONNECT)
+    assert rig.wait_for(lambda s: s.host.cpu_agent_pct is not None, timeout=3)
+    host = rig.worker.snapshot().host
+    assert host.cpu_agent_pct >= 0 and host.cpu_cores >= 1
+
+
+# ---------------------------------------------------------------- teleop / stop / estop
+
+
+@pytest.mark.timing
+def test_teleop_follows_leader_and_stop_holds(rig):
+    rig.cmd(C.CONNECT)
+    assert isinstance(rig.cmd(C.TELEOP_START), Ack)
+    assert rig.state == State.TELEOP
+    assert rig.wait_for(lambda s: (s.hz or 0) > 30), "teleop should run well above idle rate"
+    time.sleep(1.0)
+    hz = rig.worker.snapshot().hz
+    assert 45 <= hz <= 65, f"teleop_hz is 60, measured {hz}"  # window must not blend idle ticks
+    res = rig.worker.request_stop("s1").result(timeout=2)
+    assert isinstance(res, Ack)
+    assert rig.state == State.IDLE
+    assert rig.follower.torque_on  # stop holds, it does not let go
+
+
+def test_estop_latches_until_reset(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    res = rig.worker.request_estop("e1").result(timeout=2)
+    assert isinstance(res, Ack)
+    assert rig.state == State.ESTOP
+    assert rig.follower.torque_on  # estop_mode=hold by default
+    blocked = rig.cmd(C.TELEOP_START)
+    assert isinstance(blocked, ErrorMsg) and blocked.code == ErrorCode.BUSY
+    assert isinstance(rig.cmd(C.ESTOP_RESET), Ack)
+    assert rig.state == State.IDLE
+    assert isinstance(rig.cmd(C.TELEOP_START), Ack)
+
+
+def test_estop_latency_is_recorded_and_fast(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    rig.worker.request_estop("e1").result(timeout=2)
+    assert rig.wait_for(lambda s: s.metrics.get("estop_latency_ms") is not None)
+    assert rig.worker.snapshot().metrics["estop_latency_ms"] < 100
+
+
+def test_estop_torque_off_mode():
+    r = make(safety=SafetyConfig(estop_mode="torque_off"))
+    try:
+        r.cmd(C.CONNECT)
+        r.worker.request_estop("e1").result(timeout=2)
+        assert r.state == State.ESTOP
+        assert not r.follower.torque_on
+        r.cmd(C.ESTOP_RESET)
+        assert r.follower.torque_on  # reset re-enables torque after holding position
+    finally:
+        r.close()
+
+
+def test_estop_while_disconnected_is_harmless(rig):
+    res = rig.worker.request_estop("e1").result(timeout=2)
+    assert isinstance(res, Ack)
+    assert rig.state == State.DISCONNECTED
+
+
+# ---------------------------------------------------------------- connect-time checks
+
+
+def test_port_swap_detected_and_hardware_released():
+    r = make(faults={"port_swap"})
+    try:
+        r.cmd(C.CONNECT)
+        snap = r.worker.snapshot()
+        assert snap.state == State.ERROR
+        assert snap.failure_hint == FailureHint.PORT_SWAP
+        assert "swapped" in snap.message
+        assert not r.follower.connected  # never leave a suspicious bus open
+    finally:
+        r.close()
+
+
+def test_undervolt_at_connect():
+    r = make(faults={"undervolt"})
+    try:
+        r.cmd(C.CONNECT)
+        snap = r.worker.snapshot()
+        assert snap.state == State.ERROR and snap.failure_hint == FailureHint.UNDERVOLT
+    finally:
+        r.close()
+
+
+def test_calibration_mismatch_reports_diff_and_can_be_fixed():
+    r = make(faults={"calib_mismatch"})
+    try:
+        r.cmd(C.CONNECT)
+        snap = r.worker.snapshot()
+        assert snap.state == State.ERROR
+        assert snap.failure_hint == FailureHint.CALIB_MISMATCH
+        assert snap.calibration["follower"].match is False
+        assert snap.calibration["follower"].diff["shoulder_pan"]["homing_offset"] == [100, 120]
+        blocked = r.cmd(C.TELEOP_START)
+        assert isinstance(blocked, ErrorMsg) and blocked.code == ErrorCode.BUSY
+
+        assert isinstance(r.cmd(C.CALIB_WRITE, arm="both"), Ack)
+        snap = r.worker.snapshot()
+        assert snap.state == State.IDLE and snap.failure_hint is None
+        assert snap.calibration["follower"].match is True
+    finally:
+        r.close()
+
+
+def test_calib_write_rejects_bad_arm_and_disconnected(rig):
+    assert rig.cmd(C.CALIB_WRITE).code == ErrorCode.BUSY  # DISCONNECTED: not even allowed
+    rig.cmd(C.CONNECT)
+    bad = rig.cmd(C.CALIB_WRITE, arm="elbow")
+    assert isinstance(bad, ErrorMsg) and bad.code == ErrorCode.RANGE
+
+
+def test_error_state_can_reconnect():
+    r = make(faults={"port_swap"})
+    try:
+        r.cmd(C.CONNECT)
+        assert r.state == State.ERROR
+        assert isinstance(r.cmd(C.DISCONNECT), Ack)
+        assert r.state == State.DISCONNECTED
+    finally:
+        r.close()
+
+
+# ---------------------------------------------------------------- safety trips while running
+
+
+def test_overtemp_trips_hold_and_torque_off():
+    r = make(faults={"overtemp"})
+    try:
+        r.cmd(C.CONNECT)
+        r.cmd(C.TELEOP_START)
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+        snap = r.worker.snapshot()
+        assert snap.failure_hint == FailureHint.OVERTEMP
+        assert not r.follower.torque_on  # overtemp is the one trip that drops torque
+    finally:
+        r.close()
+
+
+def test_warning_level_does_not_stop():
+    r = make()
+    try:
+        r.follower.temp_c = {j: 66.0 for j in r.follower.temp_c}  # warn (65) but below stop (70)
+        r.cmd(C.CONNECT)
+        r.cmd(C.TELEOP_START)
+        assert r.wait_for(lambda s: s.message and "66" in s.message, timeout=4)
+        assert r.state == State.TELEOP
+    finally:
+        r.close()
+
+
+def test_status_marks_temperature_jump_and_keeps_last_sample_after_disconnect(rig):
+    rig.follower.temp_c = dict.fromkeys(rig.follower.temp_c, 31.0)
+    rig.cmd(C.CONNECT)
+    assert rig.wait_for(lambda s: rig.calls.count(("armlab-worker", "read_health")) >= 4)
+    rig.follower.temp_c["wrist_flex"] = 83.0
+    assert rig.wait_for(lambda s: "wrist_flex" in s.health_samples["follower"].suspect_joints)
+    snap = rig.worker.snapshot()
+    assert snap.temp_c["follower"]["wrist_flex"] == 83
+    assert snap.state == State.IDLE
+    rig.follower.temp_c["wrist_flex"] = 31.0
+
+    rig.cmd(C.DISCONNECT)
+    last = rig.worker.snapshot().health_samples["follower"]
+    assert not last.live
+    time.sleep(0.03)
+    assert rig.worker.snapshot().health_samples["follower"].age_ms > last.age_ms
+
+
+# ---------------------------------------------------------------- watchdog
+
+
+def test_snapshot_flags_link_lost_when_worker_stalls():
+    r = make(safety=SafetyConfig(worker_tick_timeout_ms=200))
+    gate = threading.Event()
+    try:
+        r.cmd(C.CONNECT)
+        original = r.leader.read_positions
+
+        def stall():
+            gate.wait(3)
+            return original()
+
+        r.leader.read_positions = stall
+        assert r.wait_for(
+            lambda s: s.failure_hint == FailureHint.LINK_LOST and s.state == State.IDLE, timeout=3
+        )
+        assert "not responding" in r.worker.snapshot().message
+    finally:
+        gate.set()
+        r.close()
+
+
+# ---------------------------------------------------------------- architecture rules
+
+
+def test_all_hardware_calls_happen_on_the_worker_thread(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    rig.wait_for(lambda s: (s.hz or 0) > 20)
+    rig.worker.snapshot()  # reads from the caller's thread must not touch hardware
+    rig.worker.request_stop("s").result(timeout=2)
+    rig.worker.request_estop("e").result(timeout=2)
+    rig.cmd(C.ESTOP_RESET)
+    rig.cmd(C.DISCONNECT)
+    assert rig.calls, "mock should have recorded calls"
+    # The one documented exception: the preview thread may only *peek* at the camera.
+    other = {(n, m) for n, m in rig.calls if n != "armlab-worker"}
+    assert other <= {("armlab-preview", "read_latest")}, other
+    assert any(n == "armlab-worker" for n, _ in rig.calls)
+
+
+def test_agent_never_prompts_for_input(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("input() called: the agent must never prompt")
+
+    monkeypatch.setattr(builtins, "input", boom)
+    for faults in ((), ("calib_mismatch",)):
+        r = make(faults=faults)
+        try:
+            r.cmd(C.CONNECT)
+            assert r.state in (State.IDLE, State.ERROR)
+        finally:
+            r.close()
+
+
+def test_worker_shutdown_holds_and_releases(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    rig.close()
+    assert not rig.follower.connected and not rig.leader.connected
+
+
+def test_lerobot_is_not_imported_by_the_core_package():
+    code = (
+        "import sys\n"
+        "import armlab.worker, armlab.hw.factory, armlab.hw.mock, armlab.web.app\n"
+        "bad = [m for m in sys.modules if m == 'lerobot' or m.startswith('lerobot.')]\n"
+        "assert not bad, bad\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+
+
+# ---------------------------------------------------------------- M1 additions
+
+
+def test_camera_jpeg(rig):
+    assert rig.worker.camera_jpeg() is None  # not connected yet
+    rig.cmd(C.CONNECT)
+    jpg = rig.worker.camera_jpeg()
+    assert jpg[:2] == b"\xff\xd8" and jpg[-2:] == b"\xff\xd9"
+
+
+def test_camera_jpeg_none_when_frames_stall():
+    r = make(faults={"camera_stall"})
+    try:
+        r.cmd(C.CONNECT)
+        time.sleep(1.1)  # older than the 1000 ms limit
+        assert r.worker.camera_jpeg() is None
+    finally:
+        r.close()
+
+
+def test_versions_are_reported():
+    device = load_device(BUILTIN_DEVICES / "mock.yaml")
+    leader = MockArm("leader", device.teleop)
+    follower = MockArm("follower", device.robot, leader=leader)
+    w = Worker(device, SafetyConfig(), follower, leader, versions={"lerobot": "0.4.4"})
+    assert w.snapshot().versions["lerobot"] == "0.4.4"
+
+
+def test_missing_calibration_file_is_reported_as_missing():
+    from armlab.hw.base import CalibrationInfo
+
+    r = make()
+    try:
+        r.follower.calibration = lambda: CalibrationInfo("follower01", match=False, sha256=None)
+        r.cmd(C.CONNECT)
+        snap = r.worker.snapshot()
+        assert snap.failure_hint == FailureHint.CALIB_MISMATCH
+        assert "not found" in snap.message and "follower01" in snap.message
+        assert "does not match" not in snap.message
+    finally:
+        r.close()
+
+
+# ---------------------------------------------------------------- M2 preview
+
+
+def test_preview_runs_after_connect_and_follows_mode(rig):
+    assert rig.worker.preview_latest() is None and not rig.worker.preview_active()
+    rig.cmd(C.CONNECT)
+    assert rig.worker.preview_active()
+    assert rig.wait_for(lambda s: (s.camera.fps or 0) > 5, timeout=3), "normal mode ~10 fps"
+    seq, jpg = rig.worker.preview_latest()
+    assert jpg[:2] == b"\xff\xd8"
+    snap = rig.worker.snapshot()
+    assert snap.camera.preview == "normal" and snap.camera.age_ms is not None
+
+    rig.cmd(C.PREVIEW_SET, mode="off")
+    assert not rig.worker.preview_active() and rig.worker.preview_latest() is None
+    rig.cmd(C.PREVIEW_SET, mode="low")
+    time.sleep(1.6)
+    assert 1 <= rig.worker.snapshot().camera.fps <= 3.5
+
+    rig.cmd(C.DISCONNECT)
+    assert rig.worker.preview_latest() is None
+
+
+@pytest.mark.timing
+def test_preview_does_not_slow_teleop(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    time.sleep(1.5)
+    assert rig.worker.snapshot().hz >= 55
+    assert rig.worker.snapshot().metrics["tick_jitter_p99_ms"] < 10
+
+
+def test_preview_drops_stale_frames():
+    r = make(faults={"camera_stall"})
+    try:
+        r.cmd(C.CONNECT)
+        time.sleep(1.0)  # older than the 500 ms preview limit
+        assert r.worker.preview_latest() is None  # no frozen picture pretending to be live
+        snap = r.worker.snapshot()
+        assert snap.state == State.IDLE  # a stalled camera is not a motion fault
+        assert snap.camera.preview_stale and snap.camera.age_ms > 500
+        assert r.wait_for(lambda s: s.camera.fps == 0)
+    finally:
+        r.close()
+
+
+def test_worker_stall_is_logged_and_measured(caplog):
+    r = make()
+    try:
+        r.cmd(C.CONNECT)
+        original = r.leader.read_positions
+
+        def slow():
+            time.sleep(0.4)
+            return original()
+
+        r.leader.read_positions = slow
+        assert r.wait_for(lambda s: (s.metrics.get("max_tick_late_ms") or 0) > 150, timeout=3)
+        r.leader.read_positions = original
+        assert any("worker stall" in rec.getMessage() for rec in caplog.records)
+    finally:
+        r.close()
+
+
+def test_lerobot_clamp_warning_is_rate_limited():
+    import logging
+
+    from armlab.agent.__main__ import _RateLimitFilter
+
+    f = _RateLimitFilter(interval_s=60)
+
+    def rec():
+        msg = _RateLimitFilter.PREFIX + " to be safe."
+        return logging.LogRecord("root", logging.WARNING, "", 0, msg, (), None)
+
+    assert f.filter(rec()) is True  # first one passes (as a summary)
+    assert [f.filter(rec()) for _ in range(100)] == [False] * 100
+    other = logging.LogRecord("x", logging.WARNING, "", 0, "something else", (), None)
+    assert f.filter(other) is True
+
+
+def test_one_bad_temperature_read_does_not_stop_teleop(caplog):
+    r = make()
+    try:
+        r.cmd(C.CONNECT)
+        r.cmd(C.TELEOP_START)
+        normal = dict(r.follower.temp_c)
+        r.follower.temp_c = {**normal, "wrist_flex": 83.0}
+        time.sleep(0.6)  # about one health reading
+        r.follower.temp_c = normal
+        time.sleep(1.5)
+        assert r.state == State.TELEOP
+        assert any("suspicious health reading" in x.getMessage() for x in caplog.records)
+        assert r.worker.snapshot().metrics["suspicious_readings"] >= 1
+    finally:
+        r.close()
+
+
+def test_slow_command_is_not_reported_as_a_stall():
+    r = make()
+    try:
+        original = r.follower.connect
+
+        def slow_connect():
+            time.sleep(0.5)  # like the camera warm-up on the Orin
+            original()
+
+        r.follower.connect = slow_connect
+        r.cmd(C.CONNECT)
+        time.sleep(0.3)
+        assert r.worker.snapshot().metrics.get("max_tick_late_ms") is None
+    finally:
+        r.close()
+
+
+def test_repeat_filter_collapses_identical_error_floods():
+    import logging
+
+    from armlab.agent.__main__ import _RepeatFilter
+
+    f = _RepeatFilter(window_s=60)
+
+    def rec(msg, level=logging.ERROR):
+        return logging.LogRecord("armlab.worker", level, "", 0, msg, (), None)
+
+    assert f.filter(rec("Port is in use!")) is True
+    assert [f.filter(rec("Port is in use!")) for _ in range(500)] == [False] * 500
+    assert f.filter(rec("something else")) is True
+    assert f.filter(rec("info lines pass", logging.INFO)) is True
+
+
+def test_preview_survives_encoder_errors(rig, monkeypatch):
+    import armlab.preview as preview
+
+    calls = {"n": 0}
+    real = preview.encode_jpeg
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise RuntimeError("encoder hiccup")
+        return real(*a, **k)
+
+    monkeypatch.setattr(preview, "encode_jpeg", flaky)
+    rig.cmd(C.CONNECT)
+    assert rig.wait_for(lambda s: (s.camera.fps or 0) > 3, timeout=3)  # thread still alive
+
+
+def test_estop_reset_after_losing_the_bus_goes_to_disconnected(rig):
+    rig.cmd(C.CONNECT)
+    rig.worker.request_estop("e").result(timeout=2)
+    original = rig.leader.read_positions
+
+    def dead():
+        raise OSError(5, "Input/output error")
+
+    rig.leader.read_positions = dead
+    assert rig.wait_for(lambda s: not rig.leader.connected, timeout=2)
+    rig.leader.read_positions = original
+    rig.cmd(C.ESTOP_RESET)
+    snap = rig.worker.snapshot()
+    assert snap.state == State.DISCONNECTED and snap.failure_hint is None
+
+
+def test_status_reports_usb_adapter_presence(tmp_path):
+    r = make()
+    try:
+        plugged = tmp_path / "ttyACM-follower"
+        # Only /dev/... ports are checked on disk; climb out of /dev to reach tmp_path.
+        r.device.robot.port = "/dev/" + "../" * 8 + str(plugged).lstrip("/")
+        r.worker._ports_at = -10.0
+        assert r.worker._port_status() == {"follower": False, "leader": True}  # mock:// leader
+        plugged.touch()
+        r.worker._ports_at = -10.0
+        assert r.worker._port_status()["follower"] is True
+        assert r.wait_for(lambda s: s.ports.get("follower") is True)
+    finally:
+        r.close()

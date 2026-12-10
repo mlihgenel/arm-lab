@@ -1,0 +1,173 @@
+# Configuration
+
+## Files and folders
+
+Nothing depends on the current directory. Each folder comes from an environment variable, then
+the XDG variable, then the default under your home folder.
+
+| Folder | Environment variable | XDG fallback | Default | Contents |
+|---|---|---|---|---|
+| Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `devices/` |
+| Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `datasets/` |
+| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `logs/`, the pid file of a background agent |
+
+| File | Purpose |
+|---|---|
+| `<config>/config.yaml` | Global settings (`default_device`) |
+| `<config>/safety.yaml` | Safety limits; overrides the built-in defaults field by field |
+| `<config>/remotes.yaml` | Per-host settings for `armlab connect` |
+| `<config>/devices/<name>.yaml` | One device file per arm pair |
+| `<config>/devices/<name>.rest.yaml` | The saved rest pose of that device |
+| `<data>/datasets/<name>/` | Recorded datasets (default `datasets.write_root`) |
+| `<state>/logs/` | Agent logs |
+
+The rest pose is saved next to the device file. The built-in `mock` device keeps its rest pose in
+`<config>/devices/`.
+
+## Choosing a device
+
+`--device` accepts a name or a path. `armlab devices` lists what is available.
+
+1. A value ending in `.yaml`/`.yml` or containing `/` is a file path.
+2. Otherwise it is a name: `<config>/devices/<name>.yaml`, or the built-in `mock`. A file of the
+   same name in your folder hides the built-in one.
+3. With no `--device`: `default_device` from `config.yaml`; else the only device in
+   `<config>/devices/`. With none or several (and no default) the command fails and lists the
+   choices.
+
+```yaml
+# <config>/config.yaml
+default_device: so101
+```
+
+## Device file
+
+`armlab setup` writes a commented file. [examples/devices/so101.yaml](../examples/devices/so101.yaml)
+is a full example. Unknown keys are rejected, so typos show up as errors. A leading `~` in paths
+is expanded.
+
+### Top level
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | Device name shown in the panel |
+| `robot` | arm | required | The follower arm |
+| `teleop` | arm | required | The leader arm |
+| `calibration_dir` | path | LeRobot's default | Folder with LeRobot calibration files |
+| `cameras` | map name to camera | none | Cameras; the first is previewed and recorded |
+| `loop`, `preview`, `record`, `datasets`, `server` | sections | see below | |
+
+### `robot` and `teleop` (arm)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | string | required | `so101_follower` / `so101_leader` (or `mock`) |
+| `id` | string | required | Calibration id: the file name (without `.json`) in LeRobot's calibration folder |
+| `port` | string | required | Serial port. On Linux it must be a `/dev/serial/by-id/...` path |
+| `expected_voltage` | [low, high] | required | Plausible supply voltage in volts, `low < high`. A reading outside it is reported as swapped ports. Follower about 12 V, leader about 5 V |
+| `max_relative_target` | number or null | null | Largest change of a joint per control tick (normalised units); limits sudden jumps |
+| `disable_torque_on_disconnect` | bool | true | Release the motors when disconnecting |
+
+Calibration files are looked up in `<calibration_dir>/robots/so_follower/<id>.json` and
+`<calibration_dir>/teleoperators/so_leader/<id>.json`.
+
+Validation: `/dev/ttyACM<N>` and `/dev/ttyUSB<N>` are rejected for real arms because they change
+when cables are replugged; use `ls -l /dev/serial/by-id/`.
+
+### `cameras.<name>`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | string | `opencv` | `opencv` or `mock` |
+| `path` | string | required | Device path (`/dev/v4l/by-id/...`) or an index such as `"0"` |
+| `width`, `height` | int | 640, 480 | Capture size |
+| `fps` | int | 30 | Capture rate |
+| `fourcc` | string | none | Pixel format such as `YUYV` or `MJPG`, only if the camera needs it |
+
+### `loop`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `teleop_hz` | 60 | Control rate in teleoperation |
+| `record_hz` | 30 | Dataset frame rate (the dataset's fps) |
+| `idle_hz` | 10 | Rate while connected and idle |
+| `health_every_n` | 30 | Read voltage and temperature every N ticks |
+
+`teleop_hz` must be at least `record_hz`.
+
+### `preview`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `width` | 320 | JPEG width; the panel can switch 320/640 live |
+| `quality` | 70 | JPEG quality |
+| `fps` | 30 | Upper limit of the preview rate (greater than 0) |
+| `during_recording` | `normal` | `off`, `low` or `normal` |
+
+### `record`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `vcodec` | `h264` | Video codec |
+| `batch_encoding_size` | 1 | Episodes encoded together. Values above 1 are ignored with a warning; each episode is encoded in the background |
+| `image_writer_threads_per_camera` | 4 | Threads that write frames to disk |
+
+### `datasets`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `write_root` | `<data>/datasets` | Where new datasets are created |
+| `read_roots` | `[]` | More folders whose datasets are listed (read-only) in the panel |
+
+### `server`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `host` | `127.0.0.1` | Must be `127.0.0.1`, `localhost` or `::1`. Anything else is rejected |
+| `port` | 8000 | Overridden by `--port` |
+
+The panel has no login, so the server is loopback-only on purpose. Use an SSH tunnel to reach it
+from another computer ([remote.md](remote.md)).
+
+## `safety.yaml`
+
+Used from `<config>/safety.yaml` if present, else the built-in defaults; override with
+`--safety <file>`. Only the keys you give change. See [examples/safety.yaml](../examples/safety.yaml).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `estop_mode` | `hold` | `hold`: keep torque on and hold position. `torque_off`: release the motors (the arm may fall) |
+| `joint_margin_deg` | 3 | Margin subtracted from the calibrated joint limits |
+| `temperature_c.warn` / `.stop` | 65 / 70 | Servo temperature warning and stop |
+| `voltage_v.follower.warn` / `.stop` | 11.0 / 10.5 | Follower supply voltage |
+| `voltage_v.leader.warn` / `.stop` | 4.6 / 4.3 | Leader supply voltage |
+| `confirm_readings` | 3 | A stop-level reading must repeat this many times in a row (readings are about 0.5 s apart) |
+| `max_temp_rate_c_per_s` | 15 | Faster temperature changes are logged as suspicious readings |
+| `worker_tick_timeout_ms` | 500 | Control loop silent for this long counts as a lost link |
+| `client_ping_timeout_s` | 5 | No browser ping for this long counts as a gone client |
+| `approach_speed` | 40 | Normalised units per second when the follower moves to the leader's pose (full joint range is 200 units) |
+| `approach_max_s` | 3.0 | Longest approach move |
+| `rest_speed` | 30 | Speed of rest-pose and park moves |
+| `rest_max_s` | 4.0 | Longest rest-pose or park move |
+
+## `remotes.yaml`
+
+Optional settings per SSH host, keyed by the name you pass to `armlab connect`
+([remote.md](remote.md)). Every key is optional.
+
+```yaml
+# <config>/remotes.yaml
+my-jetson:
+  ssh: user@jetson.local             # default: the name itself (an ~/.ssh/config alias)
+  activate: conda activate lerobot   # run before armlab on the remote side
+  device: so101                      # device on the remote computer
+  port: 8000                         # agent port on the remote
+```
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `ARMLAB_CONFIG_DIR`, `ARMLAB_DATA_DIR`, `ARMLAB_STATE_DIR` | Override the three folders |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | Base folders when the variables above are not set |
+| `HF_HOME`, `HF_LEROBOT_CALIBRATION` | Where LeRobot keeps calibration files; used by `armlab setup` to propose `calibration_dir`, and copied into the systemd unit |

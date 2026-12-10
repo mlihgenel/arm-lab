@@ -1,0 +1,124 @@
+# Remote devices
+
+You can plug the arms into an edge device (a Jetson, a Raspberry Pi, a small PC) and work from
+your laptop. The agent runs on the device; your browser talks to it through an SSH tunnel.
+
+## Why loopback and a tunnel
+
+The panel has no login and can move motors, so the agent listens on `127.0.0.1` only. The device
+file refuses any other `server.host`. An SSH tunnel carries the traffic over a connection that is
+already authenticated and encrypted, and nothing is exposed on the network.
+
+## Set up the device once
+
+On the device, install arm-lab with LeRobot ([install.md](install.md); use the guarded
+installer on a Jetson), then:
+
+```bash
+armlab setup
+armlab doctor
+```
+
+Make sure you can `ssh` to the device from your laptop without a password prompt (use SSH keys),
+for example with an entry in `~/.ssh/config`:
+
+```
+Host my-jetson
+    HostName jetson.local
+    User me
+```
+
+## Connect from your laptop
+
+The laptop needs only `pip install arm-lab` (no LeRobot).
+
+```bash
+armlab connect my-jetson
+```
+
+This does three things:
+
+1. Runs `armlab start` on the device over SSH (nothing happens if the agent already runs).
+2. Opens a tunnel from `localhost:8000` on your laptop to `127.0.0.1:8000` on the device.
+3. Opens the panel in your browser.
+
+Press Ctrl-C to close the tunnel. The agent keeps running on the device.
+
+| Option | Meaning |
+|---|---|
+| `--device NAME` | Device (file) to use on the remote computer |
+| `--port N` | Agent port on the remote (default 8000) |
+| `--local-port N` | Port on your laptop (default: same as `--port`) |
+| `--remote-env CMD` | Shell command to run before `armlab` on the remote side |
+| `--no-start` | Only open the tunnel; do not start the agent |
+| `--stop-on-exit` | Stop the remote agent when you close the tunnel |
+| `--no-browser` | Do not open a browser |
+
+If `armlab` is not on the device's default `PATH` (it is in a conda environment or a venv), tell
+`connect` how to activate it:
+
+```bash
+armlab connect my-jetson --remote-env 'conda activate lerobot'
+armlab connect my-jetson --remote-env 'source ~/venvs/lerobot/bin/activate'
+```
+
+`--stop-on-exit` stops the agent, and stopping parks the arm (it moves to the rest pose and the
+motors are released). Because that is a physical movement, it is never done automatically. Use
+the flag only when you expect it.
+
+## `remotes.yaml`
+
+To avoid typing the options, put them in `<config>/remotes.yaml`
+([configuration.md](configuration.md#remotesyaml)):
+
+```yaml
+my-jetson:
+  ssh: me@jetson.local
+  activate: conda activate lerobot
+  device: so101
+  port: 8000
+```
+
+Then `armlab connect my-jetson` is enough. Command-line options override the file.
+
+## Managing the agent on the device
+
+These commands run on the device (or over `ssh my-jetson '...'`):
+
+| Command | Does |
+|---|---|
+| `armlab start` | Start the agent in the background (`--device`, `--port`, `--safety`) |
+| `armlab status` | Say whether it runs |
+| `armlab logs -f` | Show the log (`-n N` lines, `-f` to follow) |
+| `armlab stop` | Stop it. The agent parks the arm and closes any open dataset first. `--timeout` is the wait in seconds before SIGKILL |
+| `armlab restart` | Stop, then start |
+
+A second `start` while an agent runs does nothing. If the port is taken by something else,
+`start` refuses; free the port or pass `--port`.
+
+## Start at boot (optional)
+
+On Linux with systemd you can run the agent as a user service:
+
+```bash
+armlab service install --device so101     # writes ~/.config/systemd/user/armlab.service
+sudo loginctl enable-linger $USER           # start at boot without a login
+armlab service show                       # print the unit without installing
+armlab service uninstall
+```
+
+An always-running agent holds the serial ports, so no other LeRobot tool can use them while it
+runs. Use a service only on a device that is dedicated to the robot. Stopping the service still
+parks the arm. Logs: `journalctl --user -u armlab`.
+
+## Resources and network
+
+- LeRobot and PyTorch load only when you press Connect. An idle agent uses little memory.
+- The preview is the main cost. Lower the rate (10 or 2 fps) or the width (320 px) in the camera
+  header on a slow link or a busy CPU. Recording is not affected. The CPU readout under the camera
+  shows the load on the device.
+- Wi-Fi power saving can cause stutter in the preview and late status updates. On Linux you can
+  turn it off for the interface (for example `sudo iw dev wlan0 set power_save off`). A wired link
+  is better for recording sessions.
+- If the tunnel drops while a recording runs, the agent waits 10 seconds, then saves the episode
+  and closes the dataset ([usage.md](usage.md#if-the-browser-disconnects)).

@@ -1,0 +1,344 @@
+"""Real hardware backend on top of LeRobot (docs/architecture.md).
+
+All LeRobot imports are lazy (inside functions) so the package imports on machines without
+LeRobot, and LeRobot (with PyTorch) is only loaded on the first connect: an idle agent stays
+small on a computer that is also used for other work. Only the worker thread calls these
+methods; ``LeRobotCamera.read_latest`` is the one documented exception (a non-blocking,
+lock-protected peek used by the preview).
+
+Connection deliberately does NOT use ``robot.connect()``:
+- ``connect(calibrate=True)`` prompts with ``input()`` on a calibration mismatch, and
+- ``configure()`` re-enables follower torque, which would jump to a stale Goal_Position.
+Instead: open the bus, compare calibration, and only when it matches write
+``Goal_Position := Present_Position`` before ``configure()`` (so torque comes on in place).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import statistics
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from armlab.config import ArmConfig, CameraConfig
+from armlab.hw.base import (
+    OBS_MAX_FRAME_AGE_MS,
+    CalibrationInfo,
+    Health,
+    Positions,
+    limits_from_ranges,
+)
+
+log = logging.getLogger(__name__)
+
+CALIB_FIELDS = ("homing_offset", "range_min", "range_max")
+_PERF_TO_MONOTONIC = time.monotonic() - time.perf_counter()
+
+
+def _strip(d: dict[str, Any]) -> dict[str, float]:
+    return {k.removesuffix(".pos"): float(v) for k, v in d.items()}
+
+
+class LeRobotArm:
+    """SO-101 follower or leader arm."""
+
+    def __init__(
+        self,
+        role: str,
+        cfg: ArmConfig,
+        calibration_root: str | None,
+        cameras: dict[str, CameraConfig] | None = None,
+    ) -> None:
+        self.role = role
+        self.cfg = cfg
+        self.connect_jump_raw: int | None = None  # max |Present before - after| at connect
+        self.configured = False
+        self.dup_frames = 0  # recording observations that reused the previous camera frame
+        self._last_frame_stamps: dict[str, float] = {}
+        self._calibration_root = calibration_root
+        self._cameras = cameras or {}
+        self._dev: Any = None
+
+    @property
+    def dev(self) -> Any:
+        """The LeRobot robot/teleoperator object, created (and LeRobot imported) on first use."""
+        if self._dev is None:
+            self._dev = self._build()
+        return self._dev
+
+    @dev.setter
+    def dev(self, value: Any) -> None:
+        self._dev = value
+
+    def _build(self) -> Any:
+        try:
+            import lerobot  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError(
+                "LeRobot is not installed in this Python environment: "
+                "pip install 'arm-lab[lerobot]' (see docs/install.md)"
+            ) from exc
+        cfg, calibration_root = self.cfg, self._calibration_root
+        log.info("%s: loading LeRobot", self.role)
+        if self.role == "follower":
+            from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
+
+            cam_cfgs = {k: _opencv_config(c) for k, c in self._cameras.items()}
+            return SO101Follower(
+                SO101FollowerConfig(
+                    port=cfg.port,
+                    id=cfg.id,
+                    calibration_dir=_calib_dir(calibration_root, "robots", "so_follower"),
+                    cameras=cam_cfgs,
+                    max_relative_target=cfg.max_relative_target,
+                    disable_torque_on_disconnect=cfg.disable_torque_on_disconnect,
+                )
+            )
+        from lerobot.teleoperators.so_leader import SO101Leader, SO101LeaderConfig
+
+        return SO101Leader(
+            SO101LeaderConfig(
+                port=cfg.port,
+                id=cfg.id,
+                calibration_dir=_calib_dir(calibration_root, "teleoperators", "so_leader"),
+            )
+        )
+
+    @property
+    def bus(self):
+        return self.dev.bus
+
+    # ------------------------------------------------------------------ connection
+
+    def connect(self) -> None:
+        self.configured = False
+        self.connect_jump_raw = None
+        if self.bus.port_handler.is_open:
+            # Left open by a failed disconnect (e.g. the USB cable was pulled): start clean,
+            # otherwise LeRobot refuses with "already connected" / "Port is in use".
+            self._force_close()
+        try:
+            self.bus.connect()  # handshake: raises if a motor does not answer
+        except Exception:
+            self._force_close()
+            raise
+        if not self._calibration_matches():
+            log.warning("%s: calibration mismatch, torque untouched, not configured", self.role)
+            return
+        before = self.bus.sync_read("Present_Position", normalize=False)
+        if self.role == "follower":
+            # Make "torque on" mean "stay here" before configure() enables torque.
+            self.bus.sync_write("Goal_Position", before, normalize=False)
+        self.dev.configure()
+        after = self.bus.sync_read("Present_Position", normalize=False)
+        self.connect_jump_raw = max(abs(after[m] - before[m]) for m in before)
+        self.configured = True
+        log.info("%s connected (connect jump %d raw ticks)", self.role, self.connect_jump_raw)
+
+    def disconnect(self, *, torque_off: bool) -> None:
+        if self._dev is None:
+            return  # never connected: nothing to close (and no reason to load LeRobot)
+        try:
+            if self.bus.is_connected:
+                self.bus.disconnect(disable_torque=torque_off)
+        finally:
+            # A dead port (unplugged USB) makes disconnect() fail half-way; always end closed.
+            self._force_close()
+            self.configured = False
+
+    def _force_close(self) -> None:
+        ph = self.bus.port_handler
+        try:
+            if ph.ser is not None:
+                ph.ser.close()
+        except Exception as exc:  # noqa: BLE001 - the device may already be gone
+            log.debug("%s: closing a dead port: %s", self.role, exc)
+        ph.is_open = False
+        ph.is_using = False
+
+    # ------------------------------------------------------------------ calibration
+
+    def _calibration_matches(self) -> bool:
+        return bool(self.dev.calibration) and self.bus.is_calibrated
+
+    def calibration(self) -> CalibrationInfo:
+        fpath = Path(self.dev.calibration_fpath)
+        sha = hashlib.sha256(fpath.read_bytes()).hexdigest() if fpath.is_file() else None
+        file_cal = self.dev.calibration
+        if not file_cal:
+            return CalibrationInfo(self.cfg.id, match=False, sha256=None, diff={})
+        motor_cal = self.bus.read_calibration()
+        diff: dict[str, dict[str, tuple[int, int]]] = {}
+        for joint, fc in file_cal.items():
+            mc = motor_cal.get(joint)
+            if mc is None:
+                continue
+            fields = {
+                f: (int(getattr(fc, f)), int(getattr(mc, f)))
+                for f in CALIB_FIELDS
+                if getattr(fc, f) != getattr(mc, f)
+            }
+            if fields:
+                diff[joint] = fields
+        match = self.bus.is_calibrated
+        return CalibrationInfo(self.cfg.id, match=match, sha256=sha, diff={} if match else diff)
+
+    def write_calibration(self) -> None:
+        if not self.dev.calibration:
+            path = self.dev.calibration_fpath
+            raise RuntimeError(f"{self.role}: calibration file missing ({path})")
+        log.warning("%s: writing calibration file values to the motors", self.role)
+        self.bus.write_calibration(self.dev.calibration)
+
+    # ------------------------------------------------------------------ I/O
+
+    def read_positions(self) -> Positions:
+        if not self.dev.calibration:
+            return {}  # cannot normalise without a calibration file
+        return _strip(self.bus.sync_read("Present_Position"))
+
+    def observe(self) -> dict:
+        """Recording observation without blocking on the camera.
+
+        LeRobot's ``get_observation()`` uses ``async_read``, which waits for the *next* frame
+        (up to a camera period, ~33 ms) and locked the control loop to the camera. Here the
+        positions are read from the bus and each camera contributes its newest frame via
+        a nonblocking peek; reuse of the same capture timestamp is counted in ``dup_frames``.
+        Raises TimeoutError if a frame is older than ``OBS_MAX_FRAME_AGE_MS``.
+        """
+        obs: dict = {f"{k}.pos": v for k, v in self.bus.sync_read("Present_Position").items()}
+        for key, cam in self.dev.cameras.items():
+            frame, stamp = _read_camera_frame(cam, OBS_MAX_FRAME_AGE_MS)
+            if self._last_frame_stamps.get(key) == stamp:
+                self.dup_frames += 1
+            self._last_frame_stamps[key] = stamp
+            obs[key] = frame
+        return obs
+
+    def write_goal(self, action: Positions) -> Positions:
+        if self.role != "follower":
+            raise RuntimeError("only the follower accepts goals")
+        if not self.configured:
+            raise RuntimeError("follower is not configured (calibration mismatch?)")
+        sent = self.dev.send_action({f"{k}.pos": v for k, v in action.items()})
+        return _strip(sent)
+
+    def read_health(self) -> Health:
+        volts = self.bus.sync_read("Present_Voltage", normalize=False)
+        temps = self.bus.sync_read("Present_Temperature", normalize=False)
+        # Present_Voltage is in 0.1 V units (e.g. 125 -> 12.5 V); median ignores one odd servo.
+        return Health(
+            voltage_v=statistics.median(volts.values()) / 10.0,
+            temperature_c={k: float(v) for k, v in temps.items()},
+        )
+
+    def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
+        cal = self.dev.calibration
+        ranges = {j: (int(c.range_min), int(c.range_max)) for j, c in cal.items()}
+        return limits_from_ranges(ranges, margin_deg)
+
+    def hold(self) -> None:
+        """Goal := Present (raw, no clipping). Does not change the torque state."""
+        present = self.bus.sync_read("Present_Position", normalize=False)
+        self.bus.sync_write("Goal_Position", present, normalize=False)
+
+    def torque(self, on: bool) -> None:
+        if on:
+            if self.role == "follower":
+                self.hold()
+            self.bus.enable_torque()
+        else:
+            self.bus.disable_torque()
+
+
+def _read_camera_frame(cam: Any, max_age_ms: float):
+    # LeRobot OpenCVCamera publishes both fields together under this lock. Its public
+    # read_latest returns only the image, so a second timestamp read can race capture.
+    if not cam.is_connected:
+        raise TimeoutError(f"{cam}: camera is not connected")
+    with cam.frame_lock:
+        frame, stamp = cam.latest_frame, cam.latest_timestamp
+    if frame is None or stamp is None:
+        raise TimeoutError(f"{cam}: no camera frame")
+    age_ms = (time.perf_counter() - stamp) * 1000
+    if age_ms > max_age_ms:
+        raise TimeoutError(f"{cam}: frame is {age_ms:.1f} ms old (limit {max_age_ms} ms)")
+    return frame, stamp + _PERF_TO_MONOTONIC
+
+
+class LeRobotCamera:
+    """Wraps a camera owned by the follower robot (so recording can use get_observation())."""
+
+    def __init__(self, arm: LeRobotArm, key: str) -> None:
+        self.arm = arm
+        self.key = key
+
+    @property
+    def cam(self) -> Any:  # the arm builds its LeRobot object (and cameras) on first connect
+        return self.arm.dev.cameras[self.key]
+
+    def connect(self) -> None:
+        if not self.cam.is_connected:
+            self.cam.connect()
+
+    def read_latest(self, max_age_ms: float):
+        return _read_camera_frame(self.cam, max_age_ms)
+
+    def latest_timestamp(self) -> float | None:
+        with self.cam.frame_lock:
+            stamp = self.cam.latest_timestamp
+        return None if stamp is None else stamp + _PERF_TO_MONOTONIC
+
+    def disconnect(self) -> None:
+        if self.arm._dev is None:
+            return
+        if self.cam.is_connected:
+            self.cam.disconnect()
+
+
+def _calib_dir(root: str | None, kind: str, name: str) -> Path | None:
+    return None if root is None else Path(root).expanduser() / kind / name
+
+
+def _opencv_config(c: CameraConfig):
+    from lerobot.cameras.opencv import OpenCVCameraConfig
+
+    return OpenCVCameraConfig(
+        index_or_path=int(c.path) if c.path.isdigit() else Path(c.path),  # macOS: index
+        fps=c.fps,
+        width=c.width,
+        height=c.height,
+        fourcc=c.fourcc,
+    )
+
+
+def lerobot_versions() -> dict[str, str | None]:
+    """LeRobot version (and git commit for a source checkout) without importing LeRobot."""
+    import importlib.metadata
+    import importlib.util
+
+    try:
+        version: str | None = importlib.metadata.version("lerobot")
+        spec = importlib.util.find_spec("lerobot")
+    except (importlib.metadata.PackageNotFoundError, ImportError, ValueError):
+        return {"lerobot": None, "lerobot_commit": None}
+    commit = None
+    if spec is None or spec.origin is None:
+        return {"lerobot": version, "lerobot_commit": None}
+    src = Path(spec.origin).resolve().parents[2]  # .../lerobot/src/lerobot -> repo root
+    if not (src / ".git").exists():
+        return {"lerobot": version, "lerobot_commit": None}  # installed from a wheel
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(src), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        commit = out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"lerobot": version, "lerobot_commit": commit}

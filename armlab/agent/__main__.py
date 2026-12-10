@@ -1,0 +1,241 @@
+"""Start the device agent: hardware worker thread + FastAPI server on 127.0.0.1."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+import time
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from armlab import paths
+from armlab.config import load_device, load_safety
+
+
+class _RateLimitFilter(logging.Filter):
+    """Collapse LeRobot's per-tick "had to be clamped" warning (60/s during fast moves, each one a
+    multi-line dict) into one summary line every ``interval_s``."""
+
+    PREFIX = "Relative goal position magnitude had to be clamped"
+
+    def __init__(self, interval_s: float = 5.0) -> None:
+        super().__init__()
+        self.interval_s = interval_s
+        self._last = 0.0
+        self._suppressed = 0
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not str(record.msg).startswith(self.PREFIX):
+            return True
+        now = time.monotonic()
+        if now - self._last < self.interval_s:
+            self._suppressed += 1
+            return False
+        record.msg = (
+            "LeRobot clamped a goal by max_relative_target "
+            f"({self._suppressed} more in the last {self.interval_s:.0f} s)"
+        )
+        record.args = ()
+        self._last = now
+        self._suppressed = 0
+        return True
+
+
+class _RepeatFilter(logging.Filter):
+    """Collapse identical warnings/errors repeated within ``window_s`` into one summary.
+
+    A pulled USB cable once logged hundreds of identical lines per second (a 2.7 GB log file).
+    """
+
+    def __init__(self, window_s: float = 5.0) -> None:
+        super().__init__()
+        self.window_s = window_s
+        self._seen: dict[tuple[str, str], tuple[float, int]] = {}
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno < logging.WARNING:
+            return True
+        key = (record.name, str(record.msg))
+        now = time.monotonic()
+        last, suppressed = self._seen.get(key, (0.0, 0))
+        if now - last < self.window_s:
+            self._seen[key] = (last, suppressed + 1)
+            return False
+        if suppressed:
+            record.msg = f"{record.msg} [{suppressed} identical messages suppressed]"
+        self._seen[key] = (now, 0)
+        if len(self._seen) > 1000:
+            self._seen.clear()
+        return True
+
+
+LOG_MAX_BYTES = 20 * 1024 * 1024
+LOG_BACKUPS = 5
+
+
+def _setup_logging(log_dir: Path | None) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if log_dir is not None:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(
+                log_dir / "agent.log", maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS
+            )
+        )
+    limiter = _RateLimitFilter()
+    repeats = _RepeatFilter()
+    for h in handlers:
+        h.addFilter(limiter)
+        h.addFilter(repeats)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+    )
+
+
+def add_serve_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--device",
+        default=None,
+        help="device name (from ~/.config/armlab/devices or built-in 'mock') or a YAML path; "
+        "default: default_device in config.yaml, or the only configured device",
+    )
+    p.add_argument(
+        "--safety",
+        type=Path,
+        default=None,
+        help="safety YAML (default: ~/.config/armlab/safety.yaml if present, else built-in)",
+    )
+    p.add_argument("--port", type=int, default=None, help="override server.port")
+    p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
+    p.add_argument(
+        "--log-dir",
+        default=None,
+        help="log directory (default: ~/.local/state/armlab/logs); '' disables the file log",
+    )
+
+
+def _want_browser(choice: bool | None) -> bool:
+    """None = auto: only with a local display, never inside an SSH session."""
+    if choice is not None:
+        return choice
+    if os.environ.get("SSH_CONNECTION"):
+        return False
+    return sys.platform == "darwin" or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
+
+
+def _open_when_ready(url: str) -> None:
+    import threading
+    import urllib.request
+    import webbrowser
+
+    def wait_then_open() -> None:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"{url}/api/status", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        webbrowser.open(url)
+
+    threading.Thread(target=wait_then_open, name="armlab-browser", daemon=True).start()
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m armlab.agent", description=__doc__)
+    add_serve_arguments(p)
+    return serve(p, p.parse_args(argv))
+
+
+def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    try:
+        entry = paths.resolve_device(args.device)
+    except paths.DeviceNotFound as exc:
+        p.error(str(exc))
+    if args.log_dir is None:
+        log_dir: Path | None = paths.default_log_dir()
+    else:
+        log_dir = Path(args.log_dir).expanduser() if args.log_dir else None
+    _setup_logging(log_dir)
+    log = logging.getLogger("armlab.agent")
+
+    device = load_device(entry.path)
+    safety_path = args.safety or paths.user_safety_file()
+    safety = load_safety(safety_path)
+    log.info(
+        "device file %s; safety %s; logs %s",
+        entry.path,
+        safety_path or "built-in defaults",
+        log_dir or "off",
+    )
+    port = args.port or device.server.port
+
+    faults: frozenset[str] = frozenset()
+    if args.mock_fault:
+        if not device.is_mock:
+            p.error("--mock-fault only works with mock devices")
+        from armlab.hw.mock import parse_faults
+
+        faults = parse_faults(args.mock_fault)
+
+    from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
+    from armlab.web.app import create_app
+    from armlab.worker import Worker
+
+    follower, leader, camera = build_backends(device, faults)
+    rest_path = paths.rest_pose_file(entry)
+    worker = Worker(
+        device,
+        safety,
+        follower,
+        leader,
+        camera,
+        versions=backend_versions(device),
+        rest_path=rest_path,
+        dataset_factory=build_dataset_factory(device, follower, faults),
+    )
+    app = create_app(worker, ping_timeout_s=safety.client_ping_timeout_s)
+
+    import uvicorn
+
+    from armlab.gcutil import freeze_startup_objects, install_gc_monitor
+
+    try:  # import now so the encoder's modules are part of the frozen start-up set
+        import cv2  # noqa: F401
+    except ImportError:
+        log.warning("OpenCV missing: camera preview will not work")
+    install_gc_monitor()
+    freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on the Orin
+    worker.start()
+    if _want_browser(getattr(args, "open_browser", False)):
+        _open_when_ready(f"http://localhost:{port}")
+
+    log.info(
+        "arm-lab agent: device=%s host=%s port=%s faults=%s",
+        device.name,
+        device.server.host,
+        port,
+        sorted(faults) or "-",
+    )
+    try:
+        # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
+        # waits for them forever and the worker never gets to park the arm / close the dataset.
+        uvicorn.run(
+            app,
+            host=device.server.host,
+            port=port,
+            log_level="info",
+            timeout_graceful_shutdown=2,
+        )
+    finally:
+        worker.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
