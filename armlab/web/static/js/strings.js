@@ -20,6 +20,8 @@ const T = {
   flow: ["Connect", "Teleop", "Record", "Send", "Train"],
   coming: "Not available yet",
   jointsTitle: "Joints",
+  viewLabel: "Camera angle of the 3D view",
+  views: { home: "3D", side: "Side", front: "Front", top: "Top" },
   details: "Details",
   hottest: "hottest",
   openHealth: "Open Health",

@@ -100,8 +100,13 @@ function jointNames(joints) {
   return Object.keys({ ...joints?.follower, ...joints?.leader });
 }
 
-function jointPercent(value) {
-  return Math.max(0, Math.min(100, (value + 100) / 2));
+// The strips' half width: body joints are degrees (+-180), the gripper 0..100.
+function jointSpan(name) {
+  return name === "gripper" ? 100 : 180;
+}
+
+function jointPercent(value, name) {
+  return Math.max(0, Math.min(100, 50 + (value / jointSpan(name)) * 50));
 }
 
 function jointText(value) {
@@ -218,9 +223,9 @@ function renderTelemetry(now) {
     const far = diff !== null && Math.abs(diff) >= 5;
     const row = changedElement(`strip-${name}`, "far", far);
     if (row) row.classList.toggle("far", far);
-    setStyle(`strip-fill-${name}`, "transform", `scaleX(${(fv ?? 0) / 100})`);
+    setStyle(`strip-fill-${name}`, "transform", `scaleX(${(fv ?? 0) / jointSpan(name)})`);
     setStyle(`strip-tick-${name}`, "visibility", lv === undefined ? "hidden" : "");
-    if (lv !== undefined) setStyle(`strip-tick-${name}`, "transform", `translateX(${jointPercent(lv)}%)`);
+    if (lv !== undefined) setStyle(`strip-tick-${name}`, "transform", `translateX(${jointPercent(lv, name)}%)`);
     setText(`strip-f-${name}`, jointText(fv));
     setText(`strip-l-${name}`, jointText(lv));
     setText(`strip-d-${name}`, jointDiffText(diff));

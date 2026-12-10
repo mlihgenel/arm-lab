@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- A 3D view of the arm (follower, with the leader as a ghost) drawn in the browser; the 2D drawing
+  remains when WebGL is not available.
 - The panel is organised in pages (Control, Record, Datasets, Jobs, Health, Settings) with a
   sidebar and a top bar that keeps the emergency stop on every page. It has light and dark themes.
 - When the browser is gone for more than 10 seconds, the episode being recorded is discarded

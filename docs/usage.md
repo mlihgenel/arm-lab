@@ -66,9 +66,15 @@ width (320 or 640 px), and a button that opens a single frame in a new tab.
 
 ### Arm pose and joints
 
-A schematic side view of the arm and one strip per joint for the follower and the leader (body
-joints in degrees from the middle of the calibrated range, gripper 0 to 100). The drawing is
-approximate and not used for control.
+A 3D model of the SO-101 moves with the arms: the follower solid, the leader as a see-through
+ghost on top of it, so a tracking difference is visible at a glance. Drag to turn the view, scroll
+to zoom, or pick **3D**, **Side**, **Front** or **Top**. It is drawn in your browser from the
+status messages, so it costs the robot computer nothing. Without WebGL a 2D side view is shown
+instead.
+
+One strip per joint shows the follower and the leader (body joints in degrees from the middle of
+the calibrated range, gripper 0 to 100). The model and the drawing are for viewing only and are
+never used for control.
 
 ### Robot controls
 

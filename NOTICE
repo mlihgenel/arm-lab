@@ -6,3 +6,11 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 This product includes Alpine.js 3.14.8 (armlab/web/static/alpine.min.js),
 Copyright © 2019-2021 Caleb Porzio and contributors, under the MIT License:
 see armlab/web/static/alpine.min.js.LICENSE.md.
+
+The panel's 3D arm model (armlab/web/static/assets/so101/) is converted from the SO-101
+simulation files of TheRobotStudio/SO-ARM100 (https://github.com/TheRobotStudio/SO-ARM100),
+licensed under the Apache License 2.0. The meshes were simplified and repackaged by
+tools/build_arm_assets.py.
+
+The panel includes three.js (MIT, armlab/web/static/vendor/three/) and the DM Sans and Anton
+fonts (SIL Open Font License 1.1, armlab/web/static/vendor/fonts/).

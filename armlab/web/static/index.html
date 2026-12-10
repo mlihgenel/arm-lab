@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>arm-lab</title>
 <script src="/static/js/theme.js"></script>
+<script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.min.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
 <link rel="stylesheet" href="/static/style.css">
 <script defer src="/static/js/strings.js"></script>
 <script defer src="/static/js/state.js"></script>
@@ -19,6 +20,7 @@
 <script defer src="/static/js/router.js"></script>
 <script defer src="/static/js/panel.js"></script>
 <script defer src="/static/alpine.min.js"></script>
+<script type="module" src="/static/js/arm3d/viewer.mjs"></script>
 </head>
 <body x-data="panel()" @keydown.window="onKey($event)" @hashchange.window="route()" :data-state="status.state">
 
@@ -146,6 +148,15 @@
         <div class="legend">
           <span class="key follower" x-text="T.follower"></span>
           <span class="key leader" x-text="T.leader"></span>
+        </div>
+      </div>
+      <!-- Filled by js/arm3d/viewer.mjs; the 2D drawing below stays when 3D cannot run. -->
+      <div class="view3d" id="view3d">
+        <div class="seg views" role="group" :aria-label="T.viewLabel">
+          <button data-view="home" x-text="T.views.home"></button>
+          <button data-view="side" x-text="T.views.side"></button>
+          <button data-view="front" x-text="T.views.front"></button>
+          <button data-view="top" x-text="T.views.top"></button>
         </div>
       </div>
       <div class="pose">

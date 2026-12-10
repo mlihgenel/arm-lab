@@ -302,3 +302,58 @@ def test_the_camera_streams_only_on_pages_that_show_it():
     js = panel_js()
     assert re.search(r"camWanted\(\)\s*\{\s*return CAMERA_PAGES\.includes\(this\.page\)", js)
     assert (STATIC / "index.html").read_text(encoding="utf-8").count('x-ref="cam"') == 1
+
+
+def test_joint_values_map_to_urdf_angles():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+    script = r"""
+const assert = require("node:assert/strict");
+import(require("node:url").pathToFileURL(process.argv[1])).then(({ toRadians }) => {
+  const jaw = { lower: -0.2, upper: 1.8 };
+  assert.equal(toRadians("shoulder_pan", 90, {}), Math.PI / 2);
+  assert.equal(toRadians("wrist_roll", -180, {}), -Math.PI);
+  assert.equal(toRadians("gripper", 0, jaw), -0.2);
+  assert.equal(toRadians("gripper", 100, jaw), 1.8);
+  assert.equal(toRadians("gripper", 150, jaw), 1.8);
+  assert.equal(toRadians("elbow_flex", undefined, {}), null);
+});
+"""
+    out = subprocess.run(
+        [node, "-e", script, str(STATIC / "js/arm3d/mapping.mjs")],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert out.returncode == 0, out.stderr
+
+
+def test_the_3d_model_matches_the_arm():
+    import json
+    import struct
+
+    info = json.loads((STATIC / "assets/so101/so101.json").read_text(encoding="utf-8"))
+    for arm in ("follower", "leader"):
+        joints = [j["name"] for j in info["arms"][arm]["joints"] if j["type"] != "fixed"]
+        assert sorted(joints) == sorted(
+            ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+        )
+        data = (STATIC / "assets/so101" / info["arms"][arm]["model"]).read_bytes()
+        magic, version, length = struct.unpack("<4sII", data[:12])
+        assert (magic, version, length) == (b"glTF", 2, len(data))
+        assert len(data) < 700_000
+        size, kind = struct.unpack("<I4s", data[12:20])
+        assert kind == b"JSON"
+        names = {n.get("name") for n in json.loads(data[20 : 20 + size])["nodes"]}
+        links = {info["arms"][arm]["root"]} | {j["child"] for j in info["arms"][arm]["joints"]}
+        assert links <= names
+
+
+def test_vendored_files_carry_their_licences():
+    for name in ("vendor/three/LICENSE", "assets/so101/LICENSE", "vendor/fonts/Anton-OFL.txt"):
+        assert (STATIC / name).is_file(), name
+    pyproject = (STATIC.parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+    assert "armlab/web/static/assets/so101/LICENSE" in pyproject

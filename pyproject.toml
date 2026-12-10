@@ -4,7 +4,14 @@ version = "0.1.0.dev0"
 description = "Web panel and agent for LeRobot SO-101 arms: teleoperation, recording, live camera"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "armlab/web/static/alpine.min.js.LICENSE.md"]
+license-files = [
+    "LICENSE",
+    "NOTICE",
+    "armlab/web/static/alpine.min.js.LICENSE.md",
+    "armlab/web/static/vendor/three/LICENSE",
+    "armlab/web/static/vendor/fonts/*-OFL.txt",
+    "armlab/web/static/assets/so101/LICENSE",
+]
 requires-python = ">=3.10"
 keywords = ["robotics", "lerobot", "so-101", "teleoperation", "dataset"]
 classifiers = [

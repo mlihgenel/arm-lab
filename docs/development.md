@@ -83,6 +83,11 @@ topic that adds methods to the Alpine component (`router.js` chooses the page), 
 that assembles it. `theme.js` runs first, in the head, so the theme applies before the first
 paint.
 
+The 3D view (`js/arm3d/`) is the one ES module; `index.html` maps `three` to the vendored copy in
+`vendor/three/` with an import map. Its model files in `assets/so101/` are built from the
+SO-ARM100 simulation files with `tools/build_arm_assets.py` (see its docstring). Joint values map
+to URDF angles in `js/arm3d/mapping.mjs`.
+
 User-visible text lives in the `T` object in `js/strings.js`. Add new strings there rather than in
 `index.html` or in the middle of the code, and keep them in English.
 
