@@ -112,7 +112,7 @@ toggle turns the countdown and recording beeps on or off.
   confirmation. A hint explains common failures: swapped ports (`port_swap`), calibration
   mismatch, low voltage, overtemperature, lost link.
 - **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
-  (`armlab logs`).
+  (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
 - The footer shows software versions.
 
 ### Datasets
@@ -127,7 +127,7 @@ episodes, frames, fps, cameras, task, date and folder. Two labels matter:
 ## Where the data goes
 
 Each recording creates `<datasets.write_root>/<name>` (default
-`~/.local/share/armlab/datasets/<name>`). It is a normal LeRobot v3 dataset with the repo id
+`~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
 `local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity and
 software versions. A recording never overwrites an existing dataset.
 
@@ -141,7 +141,9 @@ lerobot-dataset-viz --repo-id local/<name> --root ~/.local/share/armlab/datasets
 lerobot-train --dataset.repo_id=local/<name> --dataset.root=~/.local/share/armlab/datasets/<name> --policy.type=act
 ```
 
-Option names change between LeRobot versions; check `--help` of each tool.
+Option names change between LeRobot versions (for example the video options moved under
+`--dataset.rgb_encoder.*` in LeRobot 0.6); check `--help` of each tool. Datasets recorded with
+either LeRobot line use the same v3 format.
 
 ## If the browser disconnects
 
@@ -157,6 +159,20 @@ A page reload or a short tunnel drop is tolerated for 10 seconds.
 | `REPLAY` | The arm holds immediately |
 
 The agent keeps running. Open the panel again to see the current state.
+
+## First run with real arms
+
+Go through this once on each new computer, with the follower's power supply within reach:
+
+1. `armlab doctor` shows no problem, including both ports and both calibration files.
+2. Connect. Both arms show plausible voltages (follower about 12 V, leader about 5 V) and the
+   calibration check matches. A warning about swapped ports or a USB adapter that does not match
+   `usb_serial` means the cables are crossed: fix that before anything else.
+3. Start teleoperation and move the leader slowly. The follower follows, the panel shows a loop
+   rate close to 60 Hz, and Stop and the emergency stop (Space) both halt it at once.
+4. Save a rest pose, move away, and use **Go to rest pose**.
+5. Record two short episodes, then open the dataset with LeRobot ([Where the data goes](#where-the-data-goes)).
+6. `armlab stop` (or Ctrl-C) parks the arm before the agent exits.
 
 ## Stopping the agent
 

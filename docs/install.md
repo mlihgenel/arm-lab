@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Linux or macOS (Windows is untested).
+- Linux, macOS or Windows (64-bit). See [Notes per operating system](#notes-per-operating-system).
 - Python 3.10 or newer. Use 3.12 for a new install; see [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
@@ -66,6 +66,15 @@ with a hand-built PyTorch, use the guarded installer below.
 
 ## Jetson and other edge devices
 
+Which LeRobot line a device gets depends on its Python ([Which Python?](#which-python)):
+
+| Device | System Python | LeRobot line |
+|---|---|---|
+| Jetson Orin with JetPack 6 | 3.10 | 0.4 |
+| Jetson with JetPack 7 (Ubuntu 24.04) | 3.12 | 0.7 |
+| Raspberry Pi OS Bookworm | 3.11 | 0.4 |
+| Raspberry Pi OS Trixie | 3.13 | 0.7 |
+
 On a Jetson (for example an Orin) PyTorch is usually built for the board. A normal
 `pip install` can replace it with a wheel that does not work. `scripts/safe-install.sh` (a bash
 script for Linux edge devices; a laptop does not need it) installs arm-lab and stops before
@@ -91,7 +100,14 @@ Notes for edge devices:
 - Use `armlab connect` from your laptop instead of a monitor on the device ([remote.md](remote.md)).
 - Pick a lower preview rate to save CPU ([usage.md](usage.md)).
 
-## Serial port permissions (Linux)
+## Notes per operating system
+
+`armlab setup` finds the arms on every system: it lists the USB serial ports, asks you to unplug
+one arm and sees which port disappears. It also records each USB adapter's serial number
+(`usb_serial`), so if the two arms' cables are ever swapped, connecting refuses instead of
+driving the wrong arm.
+
+### Linux
 
 Your user must be allowed to open the USB serial ports:
 
@@ -100,9 +116,50 @@ sudo usermod -aG dialout $USER     # then log out and back in
 ls -l /dev/serial/by-id/           # stable names for the two arms
 ```
 
-Use the `/dev/serial/by-id/...` paths in the device file. `/dev/ttyACM0` and `/dev/ttyUSB0`
-change when cables are replugged (the two arms can swap), so arm-lab refuses them. On macOS the
-ports look like `/dev/tty.usbmodem...`. `armlab setup` lists them for you.
+The device file uses the `/dev/serial/by-id/...` paths. `/dev/ttyACM0` and `/dev/ttyUSB0` change
+when cables are replugged (the two arms can swap), so arm-lab accepts them only together with
+`usb_serial` (for example in a container without the by-id links).
+
+Cameras are listed under `/dev/v4l/by-id/` (or `/dev/v4l/by-path/`). On Python 3.12+, LeRobot
+0.7 installs a CUDA 13 build of PyTorch on Linux; using the GPU needs NVIDIA driver 580 or newer,
+while the arms and recording run on the CPU either way.
+
+### macOS
+
+- Apple Silicon. LeRobot 0.7 (Python 3.12+) needs macOS 14 or newer.
+- The arms appear as `/dev/tty.usbmodem...` (or `/dev/tty.usbserial...` /
+  `/dev/tty.wchusbserial...`). Recent macOS versions drive the SO-101 adapters without an extra
+  driver. Bluetooth ports are ignored.
+- Cameras are opened by index: `0` is the first camera. The first time, macOS asks whether your
+  terminal app may use the camera; until you allow it (System Settings, Privacy & Security,
+  Camera), the preview stays empty.
+
+### Windows
+
+Windows 10 or 11, 64-bit. In PowerShell:
+
+```powershell
+uv venv --python 3.12              # or: py -3.12 -m venv .venv
+.venv\Scripts\activate
+uv pip install "arm-lab[lerobot]"  # or: pip install "arm-lab[lerobot]"
+armlab setup
+armlab doctor
+```
+
+- The arms appear as COM ports (`COM3`, `COM4`, ...). Windows normally installs a driver for the
+  SO-101 adapters by itself. If an adapter shows up in Device Manager with a warning sign, install
+  the driver from the chip maker (WCH, CH343/CH340).
+- Keep `usb_serial` in the device file (`armlab setup` writes it): a COM number can change when an
+  adapter moves to another USB socket, and the serial number still identifies the arm.
+- Cameras are opened by index, as on macOS.
+- `armlab start` and `armlab stop` run the agent in the background, and `stop` parks the arm
+  first, as on Linux. There is no `armlab service` (it uses systemd).
+- Settings live in `%APPDATA%\armlab`, datasets and logs in `%LOCALAPPDATA%\armlab`.
+- Recording encodes video with PyAV, which brings its own FFmpeg. LeRobot reads videos faster with
+  torchcodec, which needs FFmpeg's shared libraries on Windows; without them LeRobot falls back to
+  PyAV.
+- Windows can be the laptop in [remote.md](remote.md) (it has an SSH client), but `armlab connect`
+  cannot start an agent on a Windows computer: the device side needs Linux or macOS.
 
 ## Calibration
 

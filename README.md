@@ -2,8 +2,9 @@
 
 arm-lab is a small agent and web panel for LeRobot SO-101 arms. You plug a follower and a
 leader arm (and a camera) into a computer, start one process, and use a browser to connect,
-teleoperate, record LeRobot v3 datasets and watch the arm's health. The agent can run on your
-laptop or on an edge device (Jetson, Raspberry Pi) that you reach over SSH.
+teleoperate, record LeRobot v3 datasets and watch the arm's health. The agent runs on Linux,
+macOS and Windows, on your laptop or on an edge device (Jetson, Raspberry Pi) that you reach
+over SSH.
 
 <!-- screenshot: docs/img/panel.png -->
 
@@ -25,9 +26,13 @@ laptop or on an edge device (Jetson, Raspberry Pi) that you reach over SSH.
 |---|---|
 | Arms | SO-101 follower and SO-101 leader (Feetech servos, USB serial) |
 | Camera | any OpenCV-readable camera (optional) |
-| OS | Linux and macOS. Windows is untested |
+| OS | Linux, macOS (Apple Silicon) and Windows 10/11 (64-bit); [notes per system](docs/install.md#notes-per-operating-system) |
 | Python | 3.10 or newer; 3.12 recommended. Real arms need 3.13 or older (LeRobot) |
 | LeRobot | needed for real arms only: 0.7.x on Python 3.12+, 0.4.x (0.4.4+) on Python 3.10–3.11 |
+
+**Which Python?** Use 3.12 for a new install: `pip install "arm-lab[lerobot]"` then brings
+LeRobot 0.7. Devices tied to an older Python, such as a Jetson with JetPack 6 (Python 3.10),
+get the LeRobot 0.4 line automatically. [Details](docs/install.md#which-python).
 
 ## Safety
 
@@ -74,7 +79,8 @@ armlab serve --device mock
 
 ## Documentation
 
-- [Install](docs/install.md): requirements, LeRobot, Jetson notes, serial permissions, calibration
+- [Install](docs/install.md): requirements, which Python, notes for Linux, macOS, Windows and
+  Jetson, calibration
 - [Usage](docs/usage.md): a tour of the panel and the recording workflow
 - [Configuration](docs/configuration.md): files, device and safety settings, environment variables
 - [Remote devices](docs/remote.md): SSH, tunnel, background agent, service
