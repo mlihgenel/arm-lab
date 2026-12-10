@@ -186,3 +186,42 @@ def test_doctor_prints_ascii_where_the_console_cannot_show_marks(cfg, capsys, mo
     out = capsys.readouterr().out
     assert "✓" not in out and "✗" not in out and "→" not in out
     assert "\nX " in out and "-> " in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
+def test_sigterm_still_parks_the_arm(cfg):
+    """uvicorn re-raises SIGTERM after shutting down, which killed the agent before the worker
+    parked the arm (the follower stayed locked). A systemd stop and `kill` must park it."""
+    import json
+    import os
+    import signal
+    import time
+    import urllib.request
+
+    from armlab import oscompat
+    from armlab.cli import daemon
+
+    port = _free_port()
+    assert main(["start", "--device", "mock", "--port", str(port)]) == 0
+    pid = json.loads(daemon.pid_file().read_text(encoding="utf-8"))["pid"]
+    try:
+        for kind in ("connect", "rest_save"):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/cmd",
+                data=json.dumps({"type": kind}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                assert json.load(r)["type"] == "ack"
+            time.sleep(0.5)
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 20
+        while oscompat.pid_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not oscompat.pid_alive(pid)
+    finally:
+        if oscompat.pid_alive(pid):
+            oscompat.hard_kill(pid)
+        daemon.pid_file().unlink(missing_ok=True)
+    log = (paths.default_log_dir() / "agent.log").read_text(encoding="utf-8")
+    assert "exit: parking to rest pose" in log and "worker stopped" in log

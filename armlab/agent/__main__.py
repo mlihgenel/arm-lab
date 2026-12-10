@@ -150,6 +150,38 @@ def _open_when_ready(url: str) -> None:
     threading.Thread(target=wait_then_open, name="armlab-browser", daemon=True).start()
 
 
+def _agent_server(config):
+    """uvicorn.Server that returns after a SIGTERM/SIGINT instead of dying.
+
+    uvicorn (0.29+) catches the signal, shuts the server down, then raises the same signal again
+    with the original handler. For SIGTERM that default action kills the process at once, so
+    the ``finally`` below never parked the arm or released the torque: after `armlab stop`'s
+    signal fallback, a systemd stop or a plain `kill`, the follower stayed locked in place.
+    """
+    import contextlib
+    import signal
+    import threading
+
+    import uvicorn
+    from uvicorn.server import HANDLED_SIGNALS
+
+    class AgentServer(uvicorn.Server):
+        @contextlib.contextmanager
+        def capture_signals(self):
+            if threading.current_thread() is not threading.main_thread():
+                yield
+                return
+            original = {sig: signal.signal(sig, self.handle_exit) for sig in HANDLED_SIGNALS}
+            try:
+                yield
+            finally:
+                for sig, handler in original.items():
+                    signal.signal(sig, handler)
+            # deliberately no signal.raise_signal(): serve() goes on to park the arm
+
+    return AgentServer(config)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m armlab.agent", description=__doc__)
     add_serve_arguments(p)
@@ -232,7 +264,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         )
         # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
         # waits for them forever and the worker never gets to park the arm / close the dataset.
-        server = uvicorn.Server(
+        server = _agent_server(
             uvicorn.Config(
                 app,
                 host=device.server.host,

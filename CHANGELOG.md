@@ -48,3 +48,7 @@ First release as arm-lab.
   Python to use, and a first-run checklist for real arms.
 - Licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`); the bundled Alpine.js keeps its
   MIT license next to it.
+- Fixed: stopping the agent with a signal (SIGTERM from `armlab stop`'s fallback, a systemd
+  stop, `kill`) did not park the arm or release the torque, so the follower stayed locked in
+  place. uvicorn re-raised the signal after shutting down, which killed the process before the
+  worker's cleanup ran; the agent now handles the signal and finishes its shutdown.
