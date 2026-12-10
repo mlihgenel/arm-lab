@@ -16,3 +16,8 @@ First release as arm-lab.
 - Two LeRobot lines: 0.7.x on Python 3.12–3.13 and 0.4.x (0.4.4+) on Python 3.10–3.11 (for
   JetPack 6). `arm-lab[lerobot]` picks the line from the Python version; `armlab doctor` and the
   first connect explain an unsupported combination. Python 3.12 is the recommended version.
+- LeRobot 0.7 support: the differences from 0.4 (motor bus port, dataset helpers, video encoder
+  settings, episode writer) live in `armlab/hw/lerobot_compat.py`. On 0.7 the h264 settings are
+  passed to LeRobot directly instead of patching its encoder.
+- Fixed: recording with the LeRobot 0.4.4 release failed with an unexpected `encoder_threads`
+  argument (only a LeRobot source checkout from February 2026 worked).

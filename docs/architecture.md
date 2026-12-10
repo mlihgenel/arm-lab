@@ -33,8 +33,13 @@ browser ──(SSH tunnel or local)──▶ agent: armlab serve          (one p
    so a rate limit decimates evenly instead of beating against the camera clock.
 5. **Teleoperation does not read the camera**; it only reads and writes joint positions, which
    keeps the loop at 60 Hz.
-6. **All LeRobot imports are lazy** and live in `armlab/hw/lerobot_backend.py` and
-   `armlab/recording.py`. The package imports and the mock device runs without LeRobot.
+6. **All LeRobot imports are lazy** and live in `armlab/hw/lerobot_backend.py`,
+   `armlab/hw/lerobot_compat.py` and `armlab/recording.py`. The package imports and the mock
+   device runs without LeRobot.
+7. **Differences between the supported LeRobot lines (0.4 and 0.7) live in
+   `armlab/hw/lerobot_compat.py`**: the motor bus port, the dataset feature helpers, the video
+   encoder settings and the episode writer. The backend and the recorder have no version
+   branches of their own.
 
 ## State machine
 

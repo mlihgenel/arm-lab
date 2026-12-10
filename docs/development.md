@@ -8,7 +8,13 @@ uv sync --extra dev          # Python 3.12, dependencies and dev tools into .ven
 ```
 
 LeRobot is not needed for development. Add it only to test real hardware or the real dataset
-writer: `uv sync --extra dev --extra lerobot`.
+writer: `uv sync --extra dev --extra lerobot`. That installs the LeRobot 0.7 line on Python 3.12;
+to test the 0.4 line as well, use a second environment on Python 3.10:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-0.4 uv sync --python 3.10 --extra dev --extra lerobot
+.venv-0.4/bin/python -m pytest -q tests/test_lerobot_recording.py tests/test_unplug.py
+```
 
 ## Run with the mock device
 

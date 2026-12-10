@@ -10,15 +10,23 @@ Two lines are supported, because LeRobot 0.5+ needs Python 3.12 while some edge 
 on Python 3.14 yet (its config parser, draccus, fails there: huggingface/lerobot#4509), so real
 arms need Python 3.13 or older; the mock device and ``armlab connect`` work on any version.
 
-Nothing here imports LeRobot: ``doctor`` and the agent use it before LeRobot is loaded.
+The version table below never imports LeRobot: ``doctor`` and the agent use it before LeRobot
+is loaded. The adapters further down (motor bus, dataset writer) are called only once LeRobot
+is loaded; they hold every difference between the two lines that arm-lab touches, so the
+backend and the recorder have no version branches of their own (findings: LeRobot 0.4.4 vs
+0.7.0 on the motor bus, feature helpers, video encoder settings and the episode writer).
 """
 
 from __future__ import annotations
 
 import importlib.metadata
+import logging
 import re
 import sys
 from dataclasses import dataclass
+from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -102,3 +110,81 @@ def problem(version: str | None, python: tuple[int, int] | None = None) -> str |
     if py < line.min_python:  # pip should not allow it, but a source checkout might
         return f"LeRobot {version} needs Python {line.min_python[0]}.{line.min_python[1]}+"
     return None
+
+
+# ---------------------------------------------------------------- motor bus
+# 0.4: FeetechMotorsBus on the Feetech SDK; the serial port lives in ``bus.port_handler``
+#      (``is_open``, ``is_using``, ``ser``).
+# 0.7: SerialMotorsBus on rustypot; ``bus._bus`` is the open rustypot Bus, or None when closed.
+# Everything else armlab calls on the bus (connect, disconnect(disable_torque=), sync_read /
+# sync_write with normalize=False and the same register names, calibration) is the same.
+
+
+def port_is_open(bus: Any) -> bool:
+    """The serial port is open, even if a failed disconnect left the bus half closed."""
+    ph = getattr(bus, "port_handler", None)
+    if ph is not None:
+        return bool(ph.is_open)
+    return getattr(bus, "_bus", None) is not None
+
+
+def force_close(bus: Any) -> None:
+    """Close the port without talking to the motors (the USB device may be gone)."""
+    ph = getattr(bus, "port_handler", None)
+    if ph is not None:
+        try:
+            if ph.ser is not None:
+                ph.ser.close()
+        except Exception as exc:  # noqa: BLE001 - the device may already be gone
+            log.debug("closing a dead port: %s", exc)
+        ph.is_open = False
+        ph.is_using = False
+        return
+    raw = getattr(bus, "_bus", None)
+    if raw is not None:
+        try:
+            raw.close()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("closing a dead port: %s", exc)
+        bus._bus = None  # 0.7's own _close() keeps it set when close() raises
+
+
+# ---------------------------------------------------------------- dataset writer
+
+
+def feature_helpers() -> tuple[Any, Any]:
+    """``(build_dataset_frame, combine_feature_dicts)``: moved to lerobot.utils in 0.5+."""
+    try:
+        from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
+    except ImportError:  # 0.4
+        from lerobot.datasets.utils import build_dataset_frame, combine_feature_dicts
+    return build_dataset_frame, combine_feature_dicts
+
+
+def encoder_kwargs(vcodec: str, x264_options: dict[str, str]) -> dict[str, Any]:
+    """Video settings for ``LeRobotDataset.create``.
+
+    0.7 takes an encoder config with ``preset`` and free codec options, so the x264 settings go
+    straight in. 0.4 only takes ``vcodec`` and ignores the preset for h264; there the recorder
+    patches LeRobot's encoder instead (``needs_encoder_patch``).
+    """
+    try:
+        from lerobot.configs.video import RGBEncoderConfig
+    except ImportError:  # 0.4
+        return {"vcodec": vcodec}
+    if vcodec != "h264":
+        return {"rgb_encoder": RGBEncoderConfig(vcodec=vcodec)}
+    opts = dict(x264_options)
+    preset = opts.pop("preset", None)
+    return {"rgb_encoder": RGBEncoderConfig(vcodec="h264", preset=preset, extra_options=opts)}
+
+
+def needs_encoder_patch(create_kwargs: dict[str, Any]) -> bool:
+    return "vcodec" in create_kwargs
+
+
+def episode_writer(dataset: Any) -> Any:
+    """The object holding ``episode_buffer`` and ``_save_image``: the dataset itself in 0.4,
+    ``dataset.writer`` in 0.7 (None once the dataset is finalized). 0.4 also has a
+    ``writer`` attribute, but it is its parquet writer, so test for the buffer instead."""
+    return dataset if "episode_buffer" in vars(dataset) else dataset.writer

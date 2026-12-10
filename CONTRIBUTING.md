@@ -10,9 +10,10 @@ up and commands are in [docs/development.md](docs/development.md).
   Alpine.js. Do not add npm, bundlers or CDN links.
 - **Only the hardware worker touches hardware.** The web layer turns requests into commands and
   reads status snapshots. See [docs/architecture.md](docs/architecture.md).
-- **LeRobot imports are lazy** and live only in `armlab/hw/lerobot_backend.py` and
-  `armlab/recording.py`. Importing `armlab` and running the mock device must work without
-  LeRobot installed.
+- **LeRobot imports are lazy** and live only in `armlab/hw/lerobot_backend.py`,
+  `armlab/hw/lerobot_compat.py` and `armlab/recording.py`. Importing `armlab` and running the
+  mock device must work without LeRobot installed. A difference between the supported LeRobot
+  lines goes into `lerobot_compat.py`, and both lines are tested (`docs/development.md`).
 - **The server binds loopback only.** Do not add an option to listen on other interfaces.
 - **Never commit** datasets, logs, model weights, calibration files, tokens or other secrets,
   or personal host names, serial numbers and paths.

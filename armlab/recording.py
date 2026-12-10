@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from armlab.hw import lerobot_compat
 from armlab.hw.base import Positions
 
 log = logging.getLogger(__name__)
@@ -249,9 +250,10 @@ def mock_dataset_factory(slow: bool = False) -> DatasetFactory:
 # ---------------------------------------------------------------- LeRobot backend
 
 
-# libx264 settings for episode encoding on the Orin. LeRobot 0.4.4's encode_video_frames only
+# libx264 settings for episode encoding on the Orin. LeRobot 0.4's encode_video_frames only
 # passes g/crf (preset is libsvtav1-only), so x264 ran its "medium" preset on all 6 cores while
 # the arm was being tele-operated. Same output format (h264, yuv420p, g=2, crf=30), cheaper preset.
+# LeRobot 0.7 takes these as encoder settings; 0.4 needs the patched encoder below.
 X264_OPTIONS = {"preset": "veryfast", "threads": "2"}
 PNG_COMPRESS_LEVEL = 0  # temporary frames, deleted after encoding: favour CPU over size
 SAVE_THREAD_NICE = 10
@@ -269,9 +271,14 @@ def _encode_video_frames(
     log_level=None,
     overwrite=False,
     preset=None,
+    **newer,
 ):
-    """Drop-in for lerobot.datasets.video_utils.encode_video_frames (LeRobot 0.4.4) that adds
-    X264_OPTIONS for h264; every other codec goes to the original function unchanged."""
+    """Drop-in for lerobot.datasets.video_utils.encode_video_frames (LeRobot 0.4) that adds
+    X264_OPTIONS for h264; every other codec goes to the original function unchanged.
+
+    ``newer`` takes arguments added within the 0.4 line: the 0.4.4 release passes
+    ``encoder_threads``, a February 2026 source checkout (on the Orin) does not. For h264 the
+    thread count comes from X264_OPTIONS."""
     import glob
 
     import av
@@ -281,7 +288,7 @@ def _encode_video_frames(
     if vcodec != "h264":
         return video_utils.encode_video_frames(
             imgs_dir, video_path, fps, vcodec, pix_fmt, g, crf, fast_decode, log_level, overwrite,
-            preset,
+            preset, **newer,
         )  # fmt: skip
     video_path, imgs_dir = Path(video_path), Path(imgs_dir)
     if video_path.exists() and not overwrite:
@@ -317,21 +324,22 @@ def _encode_video_frames(
     return None
 
 
-def _configure_lerobot_writer(dataset: Any) -> None:
-    """Keep the LeRobot 0.4.4 encoding hooks in one place."""
-    from lerobot.datasets import lerobot_dataset
+def _configure_lerobot_writer(dataset: Any, patch_encoder: bool) -> None:
+    """Keep the LeRobot encoding hooks in one place (lerobot_compat has the line differences)."""
+    if patch_encoder:  # 0.4: x264 settings by replacing LeRobot's encoder function
+        from lerobot.datasets import lerobot_dataset
 
-    if not getattr(lerobot_dataset, "_armlab_patched", False):
-        lerobot_dataset.encode_video_frames = _encode_video_frames
-        lerobot_dataset._armlab_patched = True
-        log.info("LeRobot episode encoding: h264 with %s", X264_OPTIONS)
+        if not getattr(lerobot_dataset, "_armlab_patched", False):
+            lerobot_dataset.encode_video_frames = _encode_video_frames
+            lerobot_dataset._armlab_patched = True
 
-    original_save_image = dataset._save_image
+    writer = lerobot_compat.episode_writer(dataset)
+    original_save_image = writer._save_image
 
     def save_image(image, fpath, compress_level=1):
         original_save_image(image, fpath, PNG_COMPRESS_LEVEL)
 
-    dataset._save_image = save_image
+    writer._save_image = save_image
 
 
 def lower_current_thread_priority() -> None:
@@ -362,9 +370,10 @@ class LeRobotDatasetBackend:
             aggregate_pipeline_dataset_features,
             create_initial_features,
         )
-        from lerobot.datasets.utils import build_dataset_frame, combine_feature_dicts
         from lerobot.processor import make_default_processors
         from lerobot.utils.constants import ACTION, OBS_STR
+
+        build_dataset_frame, combine_feature_dicts = lerobot_compat.feature_helpers()
 
         self._build = build_dataset_frame
         self._ACTION, self._OBS = ACTION, OBS_STR
@@ -386,10 +395,11 @@ class LeRobotDatasetBackend:
         n_cams = max(1, len(robot.cameras))
         if batch_encoding_size != 1:
             log.warning(
-                "Using per-episode encoding (requested batch size %s): LeRobot 0.4.4 batch "
+                "Using per-episode encoding (requested batch size %s): LeRobot batch "
                 "encoding requires finalized episode metadata",
                 batch_encoding_size,
             )
+        video = lerobot_compat.encoder_kwargs(vcodec, X264_OPTIONS)
         self.ds = LeRobotDataset.create(
             repo_id,
             fps,
@@ -400,9 +410,14 @@ class LeRobotDatasetBackend:
             image_writer_processes=0,
             image_writer_threads=image_writer_threads_per_camera * n_cams,
             batch_encoding_size=1,
-            vcodec=vcodec,
+            **video,
         )
-        _configure_lerobot_writer(self.ds)
+        _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
+        log.info(
+            "LeRobot episode encoding: %s%s",
+            vcodec,
+            f" with {X264_OPTIONS}" if vcodec == "h264" else "",
+        )
 
     def add_frame(self, observation: dict[str, Any], action: Positions) -> None:
         feats = self.ds.features
@@ -411,7 +426,8 @@ class LeRobotDatasetBackend:
         self.ds.add_frame({**obs_frame, **act_frame, "task": self.task})
 
     def frames_in_buffer(self) -> int:
-        buf = self.ds.episode_buffer
+        writer = lerobot_compat.episode_writer(self.ds)
+        buf = writer.episode_buffer if writer is not None else None
         return int(buf.get("size", 0)) if buf else 0
 
     def discard_episode(self) -> None:

@@ -49,8 +49,8 @@ class _FakePort:
         self.ser = None
 
 
-class _FakeBus:
-    """Mimics FeetechMotorsBus/PortHandler behaviour after the USB device disappeared."""
+class _FakeBus04:
+    """LeRobot 0.4: FeetechMotorsBus/PortHandler behaviour after the USB device disappeared."""
 
     def __init__(self):
         self.port_handler = _FakePort()
@@ -74,6 +74,45 @@ class _FakeBus:
         self.port_handler.is_using = True  # stuck mid-transaction
         raise OSError(5, "Input/output error")
 
+    def port_open(self):
+        return self.port_handler.is_open or self.port_handler.is_using
+
+
+class _FakeBus07:
+    """LeRobot 0.7: SerialMotorsBus on rustypot; ``_bus`` stays set when closing fails."""
+
+    def __init__(self):
+        self._bus = None
+        self.dead = False
+
+    @property
+    def is_connected(self):
+        return self._bus is not None
+
+    def connect(self):
+        if self._bus is not None:
+            raise RuntimeError("SerialMotorsBus is already connected.")
+        self._bus = SimpleNamespace(close=self._close_raw)
+
+    def _close_raw(self):
+        if self.dead:
+            raise OSError(5, "Input/output error")
+
+    def disconnect(self, disable_torque=True):
+        try:
+            raise OSError(5, "Input/output error")  # disabling the torque fails
+        finally:
+            self._bus.close()  # raises too, so LeRobot never clears _bus
+            self._bus = None
+
+    def port_open(self):
+        return self._bus is not None
+
+
+@pytest.fixture(params=[_FakeBus04, _FakeBus07], ids=["lerobot-0.4", "lerobot-0.7"])
+def bus(request):
+    return request.param()
+
 
 def _arm(bus):
     arm = LeRobotArm.__new__(LeRobotArm)  # skip __init__: no LeRobot on CI
@@ -84,26 +123,24 @@ def _arm(bus):
     return arm
 
 
-def test_backend_disconnect_on_a_dead_port_still_closes_it():
-    bus = _FakeBus()
+def test_backend_disconnect_on_a_dead_port_still_closes_it(bus):
     bus.connect()
     bus.dead = True
     arm = _arm(bus)
     with pytest.raises(OSError):
         arm.disconnect(torque_off=True)
-    assert bus.port_handler.is_open is False and bus.port_handler.is_using is False
+    assert not bus.port_open()
     assert arm.configured is False
 
 
-def test_backend_connect_recovers_a_port_left_open():
-    bus = _FakeBus()
+def test_backend_connect_recovers_a_port_left_open(bus):
     bus.connect()  # left open by a failed disconnect
     bus.dead = True
     arm = _arm(bus)
     bus.dead = False  # cable plugged back in
     arm._calibration_matches = lambda: False  # stop after opening the bus
     arm.connect()  # must not raise "already connected"
-    assert bus.port_handler.is_open
+    assert bus.port_open()
 
 
 def test_lerobot_preview_reads_the_capture_pair_under_one_lock():

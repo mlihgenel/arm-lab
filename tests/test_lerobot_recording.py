@@ -1,11 +1,13 @@
 """Exercise the real writer when the Orin's LeRobot dependencies are installed."""
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from armlab.recording import LeRobotDatasetBackend
+from armlab.hw import lerobot_compat
+from armlab.recording import X264_OPTIONS, LeRobotDatasetBackend
 
 
 @pytest.mark.parametrize("batch_size", [1, 3], ids=["per-episode", "legacy-batch-setting"])
@@ -32,7 +34,8 @@ def test_lerobot_h264_dataset_round_trip(tmp_path, batch_size):
         batch_encoding_size=batch_size,
         image_writer_threads_per_camera=1,
     )
-    assert backend.ds.batch_encoding_size == 1
+    writer = lerobot_compat.episode_writer(backend.ds)  # the dataset in 0.4, its writer in 0.7
+    assert getattr(writer, "batch_encoding_size", getattr(writer, "_batch_encoding_size", 1)) == 1
     for episode, brightness in enumerate((40, 220)):
         for frame_index in range(4):
             image = np.full(shape, brightness, dtype=np.uint8)
@@ -57,3 +60,8 @@ def test_lerobot_h264_dataset_round_trip(tmp_path, batch_size):
             assert stream.codec_context.name == "h264" and stream.average_rate == 30
             count += sum(1 for _ in container.decode(stream))
     assert count == 8
+
+    # LeRobot 0.7 records the encoder settings; 0.4 gets them through the patched encoder.
+    info = json.loads((path / "meta/info.json").read_text())["features"]["observation.images.front"]
+    if "video.preset" in info.get("info", {}):
+        assert info["info"]["video.preset"] == X264_OPTIONS["preset"]

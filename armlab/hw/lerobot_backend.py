@@ -114,7 +114,7 @@ class LeRobotArm:
     def connect(self) -> None:
         self.configured = False
         self.connect_jump_raw = None
-        if self.bus.port_handler.is_open:
+        if lerobot_compat.port_is_open(self.bus):
             # Left open by a failed disconnect (e.g. the USB cable was pulled): start clean,
             # otherwise LeRobot refuses with "already connected" / "Port is in use".
             self._force_close()
@@ -148,14 +148,7 @@ class LeRobotArm:
             self.configured = False
 
     def _force_close(self) -> None:
-        ph = self.bus.port_handler
-        try:
-            if ph.ser is not None:
-                ph.ser.close()
-        except Exception as exc:  # noqa: BLE001 - the device may already be gone
-            log.debug("%s: closing a dead port: %s", self.role, exc)
-        ph.is_open = False
-        ph.is_using = False
+        lerobot_compat.force_close(self.bus)
 
     # ------------------------------------------------------------------ calibration
 
