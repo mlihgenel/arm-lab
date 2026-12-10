@@ -34,3 +34,7 @@ First release as arm-lab.
   serial number (`usb_serial`), and connecting refuses an arm whose port now leads to the other
   adapter (swapped cables). The panel and `doctor` see an unplugged COM port; `doctor` also
   reports swapped cables. Linux cameras without a by-id link are found by path.
+- Windows keeps settings in `%APPDATA%\armlab` and datasets and logs in `%LOCALAPPDATA%\armlab`
+  (Linux and macOS are unchanged). Rest poses and dataset metadata are written atomically, with
+  a short retry when Windows briefly locks the file. Fixed the uninstall command in the docs
+  (`pip uninstall arm-lab`).

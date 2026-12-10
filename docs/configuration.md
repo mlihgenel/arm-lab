@@ -3,13 +3,16 @@
 ## Files and folders
 
 Nothing depends on the current directory. Each folder comes from an environment variable, then
-the XDG variable, then the default under your home folder.
+the XDG variable, then the default of your operating system. macOS uses the same folders as
+Linux.
 
-| Folder | Environment variable | XDG fallback | Default | Contents |
-|---|---|---|---|---|
-| Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `devices/` |
-| Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `datasets/` |
-| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `logs/`, the pid file of a background agent |
+| Folder | Environment variable | XDG fallback | Default (Linux, macOS) | Default (Windows) | Contents |
+|---|---|---|---|---|---|
+| Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `%APPDATA%\armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `devices/` |
+| Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `%LOCALAPPDATA%\armlab` | `datasets/` |
+| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `%LOCALAPPDATA%\armlab` | `logs/`, the pid file of a background agent |
+
+`armlab doctor` prints the folders in use.
 
 | File | Purpose |
 |---|---|

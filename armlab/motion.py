@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from armlab import oscompat
 from armlab.hw.base import Positions
 
 Limits = dict[str, tuple[float, float]]
@@ -94,5 +95,4 @@ def save_rest(path: Path, pose: RestPose) -> None:
         "positions": {k: round(v, 2) for k, v in pose.positions.items()},
     }
     header = "# Rest pose written by the agent (rest_save). Valid only with this calibration.\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(header + yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    oscompat.atomic_write_text(path, header + yaml.safe_dump(data, sort_keys=False))

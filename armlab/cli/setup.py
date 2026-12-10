@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from armlab import paths, serialports
+from armlab import oscompat, paths, serialports
 
 Ask = Callable[[str], str]
 
@@ -272,7 +272,7 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
     except Exception as exc:
         tmp.unlink(missing_ok=True)
         raise SetupError(f"the generated file is not valid: {exc}") from exc
-    tmp.replace(path)
+    oscompat.replace(tmp, path)
 
     config_file = paths.config_dir() / "config.yaml"
     current = {}

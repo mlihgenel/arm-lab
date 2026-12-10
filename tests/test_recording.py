@@ -648,19 +648,19 @@ def test_save_past_shutdown_deadline_leaves_recording_incomplete(setup, monkeypa
 
 
 def test_sidecar_replace_failure_keeps_previous_json(tmp_path, monkeypatch):
-    from pathlib import Path
+    from armlab import oscompat
 
     original = {"episodes_saved": 1, "recording_status": "in_progress"}
     write_sidecar(tmp_path, original)
 
-    def fail_replace(self, target):
+    def fail_replace(src, dst):
         raise OSError(errno.ENOSPC, "No space")
 
-    monkeypatch.setattr(Path, "replace", fail_replace)
+    monkeypatch.setattr(oscompat.os, "replace", fail_replace)
     with pytest.raises(OSError):
         write_sidecar(tmp_path, {"episodes_saved": 2})
     assert read_sidecar(tmp_path) == original
-    assert not list((tmp_path / "meta").glob(".armlab-*"))
+    assert not list((tmp_path / "meta").glob(".armlab.json.*"))
 
 
 def test_finalizing_phase_is_visible_while_the_dataset_closes(setup):

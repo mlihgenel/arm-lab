@@ -8,18 +8,16 @@ never calls ``add_frame`` while a save is in progress, so the dataset is never u
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
-import os
 import re
-import tempfile
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from armlab import oscompat
 from armlab.hw import lerobot_compat
 from armlab.hw.base import Positions
 
@@ -86,22 +84,9 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
 
 
 def write_sidecar(path: Path, data: dict[str, Any]) -> None:
-    meta = path / "meta"
-    meta.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", dir=meta, prefix=".armlab-", encoding="utf-8", delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, indent=2, ensure_ascii=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(meta / SIDECAR)
-    finally:
-        if temporary is not None:
-            with contextlib.suppress(FileNotFoundError):
-                temporary.unlink()
+    oscompat.atomic_write_text(
+        path / "meta" / SIDECAR, json.dumps(data, indent=2, ensure_ascii=False)
+    )
 
 
 def read_sidecar(path: Path) -> dict[str, Any]:

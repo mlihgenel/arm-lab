@@ -14,7 +14,10 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 WINDOWS = sys.platform == "win32"
@@ -188,3 +191,38 @@ def lower_current_thread_priority() -> bool:
     except (AttributeError, OSError):
         pass
     return False
+
+
+def replace(src: Path, dst: Path, attempts: int = 20, delay_s: float = 0.05) -> None:
+    """``os.replace`` that waits for a short-lived lock on Windows.
+
+    Windows refuses to replace a file another process has open (a virus scanner, or the panel
+    reading a dataset's metadata at that moment) with PermissionError; POSIX never does.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if not WINDOWS or attempt == attempts - 1:
+                raise
+            time.sleep(delay_s)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write a whole file or nothing: a crash or power cut never leaves half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=path.parent, prefix=f".{path.name}.", encoding="utf-8", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        replace(temporary, path)
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(FileNotFoundError):
+                temporary.unlink()

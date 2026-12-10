@@ -67,8 +67,9 @@ with a hand-built PyTorch, use the guarded installer below.
 ## Jetson and other edge devices
 
 On a Jetson (for example an Orin) PyTorch is usually built for the board. A normal
-`pip install` can replace it with a wheel that does not work. `scripts/safe-install.sh` installs
-arm-lab and stops before changing anything important:
+`pip install` can replace it with a wheel that does not work. `scripts/safe-install.sh` (a bash
+script for Linux edge devices; a laptop does not need it) installs arm-lab and stops before
+changing anything important:
 
 1. It runs `pip install --dry-run` and reads what pip would install or remove.
 2. If that includes a protected package, it exits and installs nothing.
@@ -138,9 +139,10 @@ mock` to check an install without hardware.
 ```bash
 armlab stop                      # if a background agent runs
 armlab service uninstall         # if you installed the systemd service
-pip uninstall armlab
+pip uninstall arm-lab
 ```
 
 Your files stay where they are: settings in `~/.config/armlab`, datasets in
-`~/.local/share/armlab/datasets`, logs in `~/.local/state/armlab`. Delete them by hand if you
+`~/.local/share/armlab/datasets`, logs in `~/.local/state/armlab` (Windows: settings in
+`%APPDATA%\armlab`, datasets and logs in `%LOCALAPPDATA%\armlab`). Delete them by hand if you
 want them gone ([configuration.md](configuration.md#files-and-folders)).

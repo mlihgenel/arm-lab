@@ -15,15 +15,29 @@ def home(tmp_path, monkeypatch):
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # Path.home() on Windows
     return tmp_path
 
 
 def test_env_then_xdg_then_home(home, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "linux")
     assert paths.config_dir() == home / "xdg-config" / "armlab"
     assert paths.data_dir() == home / "home" / ".local/share/armlab"
     assert paths.state_dir() == home / "home" / ".local/state/armlab"
     monkeypatch.setenv("ARMLAB_DATA_DIR", str(home / "elsewhere"))
     assert paths.default_datasets_dir() == home / "elsewhere" / "datasets"
+
+
+def test_windows_uses_appdata(home, monkeypatch):
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setenv("APPDATA", str(home / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "Local"))
+    assert paths.config_dir() == home / "Roaming" / "armlab"
+    assert paths.default_datasets_dir() == home / "Local" / "armlab" / "datasets"
+    assert paths.default_log_dir() == home / "Local" / "armlab" / "logs"
+    monkeypatch.delenv("LOCALAPPDATA")  # unusual, but never a crash
+    assert paths.data_dir() == home / "home" / ".local/share/armlab"
 
 
 def _device(name: str) -> None:

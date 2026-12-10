@@ -71,3 +71,35 @@ def test_short_waits_stay_short_with_the_high_res_timer():
         start = time.perf_counter()
         threading.Event().wait(0.005)
         assert time.perf_counter() - start < 0.012  # not a 15.6 ms Windows tick
+
+
+def test_replace_waits_for_a_short_windows_lock(tmp_path, monkeypatch):
+    src, dst = tmp_path / "new", tmp_path / "old"
+    src.write_text("new")
+    dst.write_text("old")
+    real = os.replace
+    calls = []
+
+    def locked_twice(a, b):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(13, "file in use")  # a scanner holds the target open
+        real(a, b)
+
+    monkeypatch.setattr(oscompat.os, "replace", locked_twice)
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    oscompat.replace(src, dst, delay_s=0)
+    assert dst.read_text() == "new" and len(calls) == 3
+    monkeypatch.setattr(oscompat, "WINDOWS", False)  # POSIX: a refusal is a real error
+    src.write_text("again")
+    calls.clear()
+    with pytest.raises(PermissionError):
+        oscompat.replace(src, dst, delay_s=0)
+
+
+def test_atomic_write_text_leaves_no_temporary_file(tmp_path):
+    target = tmp_path / "sub" / "pose.yaml"
+    oscompat.atomic_write_text(target, "a: 1\n")
+    oscompat.atomic_write_text(target, "a: 2\n")
+    assert target.read_text(encoding="utf-8") == "a: 2\n"
+    assert [p.name for p in target.parent.iterdir()] == ["pose.yaml"]

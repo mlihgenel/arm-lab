@@ -1,19 +1,24 @@
 """Where arm-lab keeps its files (docs/configuration.md, "Files and folders").
 
 Nothing depends on the current directory. Each location is taken from an environment variable,
-then the XDG base directory, then the usual default under the home folder:
+then the XDG base directory, then the usual default of the operating system:
 
 - config: ``ARMLAB_CONFIG_DIR`` → ``$XDG_CONFIG_HOME/armlab`` → ``~/.config/armlab``
-  (``config.yaml``, ``safety.yaml``, ``remotes.yaml``, ``devices/<name>.yaml`` and rest poses)
+  (Windows: ``%APPDATA%\\armlab``) for ``config.yaml``, ``safety.yaml``, ``remotes.yaml``,
+  ``devices/<name>.yaml`` and rest poses
 - data: ``ARMLAB_DATA_DIR`` → ``$XDG_DATA_HOME/armlab`` → ``~/.local/share/armlab``
-  (``datasets/``)
+  (Windows: ``%LOCALAPPDATA%\\armlab``) for ``datasets/``
 - state: ``ARMLAB_STATE_DIR`` → ``$XDG_STATE_HOME/armlab`` → ``~/.local/state/armlab``
-  (``logs/``, the pid file of a background agent)
+  (Windows: ``%LOCALAPPDATA%\\armlab``) for ``logs/`` and the pid file of a background agent
+
+macOS uses the same folders as Linux, as most command line tools do. On Windows, datasets and
+logs go to the local (not roaming) profile: they can be large and belong to this computer.
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,23 +28,26 @@ APP = "armlab"
 BUILTIN_DEVICES = Path(__file__).resolve().parent / "devices"
 
 
-def _dir(env: str, xdg: str, fallback: str) -> Path:
+def _dir(env: str, xdg: str, fallback: str, windows: str) -> Path:
     if os.environ.get(env):
         return Path(os.environ[env]).expanduser()
-    base = os.environ.get(xdg)
-    return (Path(base).expanduser() if base else Path.home() / fallback) / APP
+    if os.environ.get(xdg):
+        return Path(os.environ[xdg]).expanduser() / APP
+    if sys.platform == "win32" and os.environ.get(windows):
+        return Path(os.environ[windows]) / APP
+    return Path.home() / fallback / APP
 
 
 def config_dir() -> Path:
-    return _dir("ARMLAB_CONFIG_DIR", "XDG_CONFIG_HOME", ".config")
+    return _dir("ARMLAB_CONFIG_DIR", "XDG_CONFIG_HOME", ".config", "APPDATA")
 
 
 def data_dir() -> Path:
-    return _dir("ARMLAB_DATA_DIR", "XDG_DATA_HOME", ".local/share")
+    return _dir("ARMLAB_DATA_DIR", "XDG_DATA_HOME", ".local/share", "LOCALAPPDATA")
 
 
 def state_dir() -> Path:
-    return _dir("ARMLAB_STATE_DIR", "XDG_STATE_HOME", ".local/state")
+    return _dir("ARMLAB_STATE_DIR", "XDG_STATE_HOME", ".local/state", "LOCALAPPDATA")
 
 
 def devices_dir() -> Path:
