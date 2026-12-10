@@ -11,16 +11,18 @@ import importlib.metadata
 import importlib.util
 import os
 import platform
-import socket
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from armlab import __version__, paths
+from armlab import __version__, oscompat, paths
 from armlab.hw import lerobot_compat
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗"}
+ARROW = "→"
+# A redirected Windows console (cp1252) cannot print the marks above.
+ASCII_MARK, ASCII_ARROW = {OK: "ok", WARN: "!", FAIL: "X"}, "->"
 
 
 @dataclass
@@ -46,14 +48,7 @@ def _has_module(name: str) -> bool:
 
 
 def _port_in_use(port: int) -> bool:
-    with socket.socket() as s:
-        # like a server would: closed connections in TIME_WAIT do not block the port
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            return True
-    return False
+    return not oscompat.port_free(port)
 
 
 def _python_check(py: tuple[int, int]) -> Check:
@@ -204,10 +199,13 @@ def _hardware_checks(device) -> list[Check]:
 def run(args: argparse.Namespace) -> int:
     checks = collect(args.device)
     width = max(len(c.name) for c in checks)
+    fancy = oscompat.can_print("".join(MARK.values()) + ARROW)
+    mark, arrow = (MARK, ARROW) if fancy else (ASCII_MARK, ASCII_ARROW)
+    pad = max(len(m) for m in mark.values())
     for c in checks:
-        print(f"{MARK[c.status]} {c.name:<{width}}  {c.detail}")
+        print(f"{mark[c.status]:<{pad}} {c.name:<{width}}  {c.detail}")
         if c.fix and c.status != OK:
-            print(f"  {'':<{width}}  → {c.fix}")
+            print(f"{'':<{pad}} {'':<{width}}  {arrow} {c.fix}")
     failed = sum(c.status == FAIL for c in checks)
     warned = sum(c.status == WARN for c in checks)
     print(f"\n{failed} problem(s), {warned} warning(s).")

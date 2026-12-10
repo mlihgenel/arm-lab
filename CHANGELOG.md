@@ -21,3 +21,7 @@ First release as arm-lab.
   passed to LeRobot directly instead of patching its encoder.
 - Fixed: recording with the LeRobot 0.4.4 release failed with an unexpected `encoder_threads`
   argument (only a LeRobot source checkout from February 2026 worked).
+- `armlab stop` asks the agent to shut down over its local API (a token from `armlab start`
+  guards the request), so the arm is parked and the dataset closed on Windows too; SIGTERM is
+  the fallback on Linux and macOS. Platform differences (process checks, detaching, port checks)
+  live in `armlab/oscompat.py`; files and logs are written as UTF-8 on every OS.

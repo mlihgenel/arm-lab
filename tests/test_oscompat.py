@@ -1,0 +1,54 @@
+"""Operating system helpers (armlab/oscompat.py) on the platform the tests run on."""
+
+from __future__ import annotations
+
+import io
+import os
+import socket
+import subprocess
+import sys
+import time
+
+from armlab import oscompat
+
+
+def test_pid_alive_sees_this_process_and_not_an_exited_child():
+    assert oscompat.pid_alive(os.getpid())
+    assert not oscompat.pid_alive(0)
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    deadline = time.monotonic() + 10
+    while oscompat.pid_alive(child.pid) and time.monotonic() < deadline:
+        time.sleep(0.05)  # an exited, not yet reaped POSIX child must count as gone
+    assert not oscompat.pid_alive(child.pid)
+    child.wait()
+
+
+def test_detached_process_runs_and_can_be_killed():
+    proc = oscompat.detached_popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert oscompat.pid_alive(proc.pid)
+        oscompat.hard_kill(proc.pid)
+        proc.wait(timeout=10)
+        assert not oscompat.pid_alive(proc.pid)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_port_free_detects_a_listening_socket():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        assert not oscompat.port_free(port)
+    assert oscompat.port_free(port)
+
+
+def test_can_print_checks_the_stream_encoding():
+    assert oscompat.can_print("✓", io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+    assert not oscompat.can_print("✓", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))

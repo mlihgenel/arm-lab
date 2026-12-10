@@ -62,7 +62,12 @@ def _parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=text)
         daemon.add_start_arguments(s)
     s = sub.add_parser("stop", help="stop the background agent (it parks the arm first)")
-    s.add_argument("--timeout", type=float, default=90, help="seconds to wait before SIGKILL")
+    s.add_argument(
+        "--timeout",
+        type=float,
+        default=90,
+        help="seconds to wait for a clean exit before killing the agent",
+    )
     sub.add_parser("status", help="show whether the background agent runs")
     s = sub.add_parser("logs", help="show the agent log")
     s.add_argument("-n", "--lines", type=int, default=50)

@@ -16,6 +16,7 @@ when the configuration is loaded). Default port: 8000.
 | GET | `/api/cmd/{request_id}` | Current result of a tracked command |
 | POST | `/api/estop` | Emergency stop (no body, fast path) |
 | POST | `/api/stop` | Stop (fast path) |
+| POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots |

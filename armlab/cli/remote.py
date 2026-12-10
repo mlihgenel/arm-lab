@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -28,7 +27,7 @@ import webbrowser
 
 import yaml
 
-from armlab import paths
+from armlab import oscompat, paths
 from armlab.cli.daemon import status_json
 
 
@@ -77,14 +76,7 @@ def _ssh(target: str, command: str) -> int:
 
 
 def _port_free(port: int) -> bool:
-    with socket.socket() as s:
-        # like a server would: closed connections in TIME_WAIT do not block the port
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            return False
-    return True
+    return oscompat.port_free(port)
 
 
 def run(args: argparse.Namespace) -> int:

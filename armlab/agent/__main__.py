@@ -11,6 +11,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from armlab import paths
+from armlab.cli.daemon import STOP_TOKEN_ENV
 from armlab.config import load_device, load_safety
 
 
@@ -81,7 +82,10 @@ def _setup_logging(log_dir: Path | None) -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         handlers.append(
             RotatingFileHandler(
-                log_dir / "agent.log", maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS
+                log_dir / "agent.log",
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUPS,
+                encoding="utf-8",
             )
         )
     limiter = _RateLimitFilter()
@@ -124,7 +128,7 @@ def _want_browser(choice: bool | None) -> bool:
         return choice
     if os.environ.get("SSH_CONNECTION"):
         return False
-    return sys.platform == "darwin" or bool(
+    return sys.platform in ("darwin", "win32") or bool(
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     )
 
@@ -199,7 +203,9 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         rest_path=rest_path,
         dataset_factory=build_dataset_factory(device, follower, faults),
     )
-    app = create_app(worker, ping_timeout_s=safety.client_ping_timeout_s)
+    # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
+    stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
+    app = create_app(worker, ping_timeout_s=safety.client_ping_timeout_s, stop_token=stop_token)
 
     import uvicorn
 
@@ -222,16 +228,21 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         port,
         sorted(faults) or "-",
     )
-    try:
-        # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
-        # waits for them forever and the worker never gets to park the arm / close the dataset.
-        uvicorn.run(
+    # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
+    # waits for them forever and the worker never gets to park the arm / close the dataset.
+    server = uvicorn.Server(
+        uvicorn.Config(
             app,
             host=device.server.host,
             port=port,
             log_level="info",
             timeout_graceful_shutdown=2,
         )
+    )
+    # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
+    app.state.request_exit = lambda: setattr(server, "should_exit", True)
+    try:
+        server.run()
     finally:
         worker.shutdown()
     return 0

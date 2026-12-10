@@ -90,7 +90,7 @@ These commands run on the device (or over `ssh my-jetson '...'`):
 | `armlab start` | Start the agent in the background (`--device`, `--port`, `--safety`) |
 | `armlab status` | Say whether it runs |
 | `armlab logs -f` | Show the log (`-n N` lines, `-f` to follow) |
-| `armlab stop` | Stop it. The agent parks the arm and closes any open dataset first. `--timeout` is the wait in seconds before SIGKILL |
+| `armlab stop` | Stop it. The agent parks the arm and closes any open dataset first. `--timeout` is the wait in seconds for a clean exit before the agent is killed |
 | `armlab restart` | Stop, then start |
 
 A second `start` while an agent runs does nothing. If the port is taken by something else,

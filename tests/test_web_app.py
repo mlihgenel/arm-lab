@@ -297,3 +297,22 @@ def test_ws_ping_timeout(worker, monkeypatch):
             assert worker.gone == 1
             assert worker.clients_log == [1, 0]
             del ws
+
+
+def test_shutdown_needs_the_stop_token(worker):
+    exits = []
+    app = webapp.create_app(worker, stop_token="s3cret")
+    app.state.request_exit = lambda: exits.append(True)
+    with TestClient(app) as c:
+        assert c.post("/api/shutdown").status_code == 403
+        assert (
+            c.post("/api/shutdown", headers={webapp.STOP_TOKEN_HEADER: "nope"}).status_code == 403
+        )
+        assert exits == []
+        r = c.post("/api/shutdown", headers={webapp.STOP_TOKEN_HEADER: "s3cret"})
+        assert r.status_code == 202 and exits == [True]
+
+
+def test_shutdown_is_closed_without_a_token(client):
+    # `armlab serve` by hand: no token, so nothing can stop the agent over HTTP
+    assert client.post("/api/shutdown", headers={webapp.STOP_TOKEN_HEADER: ""}).status_code == 403

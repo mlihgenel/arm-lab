@@ -1,0 +1,134 @@
+"""Operating system differences (Linux, macOS, Windows) in one place.
+
+The rest of arm-lab calls these helpers instead of ``os.kill``, signals or socket options, whose
+meaning differs on Windows: there ``os.kill(pid, 0)`` sends a Ctrl-C event instead of checking
+that a process exists, every other signal is a hard ``TerminateProcess`` (Python never gets to
+park the arm), and ``SO_REUSEADDR`` lets a socket bind a port that another one is listening on.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import socket
+import subprocess
+import sys
+from typing import Any
+
+WINDOWS = sys.platform == "win32"
+
+# Windows process creation flags (subprocess has the first two only on Windows).
+_DETACHED_PROCESS = 0x00000008
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_STILL_ACTIVE = 259
+
+
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this pid is running (a zombie child counts as gone)."""
+    if pid <= 0:
+        return False
+    if WINDOWS:
+        return _windows_pid_alive(pid)
+    if reap(pid):
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, but belongs to another user
+    except OSError:
+        return False
+    return True
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == _STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def reap(pid: int) -> bool:
+    """Collect an exited child of this process (POSIX zombies); True if it was reaped."""
+    if WINDOWS:
+        return False
+    try:
+        return os.waitpid(pid, os.WNOHANG)[0] == pid
+    except ChildProcessError:
+        return False  # not our child (started by an earlier command)
+
+
+def hard_kill(pid: int) -> None:
+    """Last resort: the process gets no chance to park the arm."""
+    sig = signal.SIGTERM if WINDOWS else signal.SIGKILL  # SIGTERM is TerminateProcess there
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        pass  # already gone
+
+
+def send_terminate(pid: int) -> bool:
+    """POSIX: SIGTERM, which the agent handles by parking the arm. Windows has no such signal
+    (SIGTERM is a hard kill there), so nothing is sent and False is returned."""
+    if WINDOWS:
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return False
+    return True
+
+
+def detached_popen(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
+    """Start a process that outlives this one and the terminal or SSH session it came from."""
+    if not WINDOWS:
+        return subprocess.Popen(cmd, start_new_session=True, **kwargs)
+    flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
+    try:
+        # An OpenSSH session on Windows puts its processes in a job that is closed (killing
+        # them) when the session ends; leave it when the job allows that.
+        return subprocess.Popen(cmd, creationflags=flags | _CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+    except OSError:
+        return subprocess.Popen(cmd, creationflags=flags, **kwargs)
+
+
+def port_free(port: int, host: str = "127.0.0.1") -> bool:
+    """Whether a server could listen on this port now.
+
+    POSIX: SO_REUSEADDR, as a server sets it, so closed connections in TIME_WAIT do not count.
+    Windows: SO_REUSEADDR would succeed even on a port in use; SO_EXCLUSIVEADDRUSE refuses it.
+    """
+    with socket.socket() as s:
+        if WINDOWS:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)  # type: ignore[attr-defined]
+        else:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def can_print(text: str, stream: Any = None) -> bool:
+    """Whether ``text`` can be written to the stream (a Windows pipe may be cp1252)."""
+    encoding = getattr(stream or sys.stdout, "encoding", None) or "ascii"
+    try:
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True

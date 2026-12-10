@@ -153,3 +153,14 @@ def test_start_status_stop_in_the_background(cfg, capsys):
     finally:
         assert main(["stop", "--timeout", "20"]) == 0
     assert main(["status"]) == 3
+    # stopped over the API (the path that also works on Windows), not by a signal
+    log = (paths.default_log_dir() / "agent.log").read_text(encoding="utf-8")
+    assert "shutdown requested by `armlab stop`" in log
+
+
+def test_doctor_prints_ascii_where_the_console_cannot_show_marks(cfg, capsys, monkeypatch):
+    monkeypatch.setattr(doctor.oscompat, "can_print", lambda text, stream=None: False)
+    doctor.run(argparse.Namespace(device="examples/devices/so101.yaml"))
+    out = capsys.readouterr().out
+    assert "✓" not in out and "✗" not in out and "→" not in out
+    assert "\nX " in out and "-> " in out

@@ -161,5 +161,6 @@ The agent keeps running. Open the panel again to see the current state.
 ## Stopping the agent
 
 `Ctrl-C` in `armlab serve`, or `armlab stop` for a background agent. Stopping closes an open dataset and
-parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. Do not kill the
-process with SIGKILL while an arm is powered.
+parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. `armlab stop`
+asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
+yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.

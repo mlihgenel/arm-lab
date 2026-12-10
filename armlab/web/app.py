@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import json
 import logging
+import secrets
 import time
 import uuid
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.protocol import (
     SCHEMA_VERSION,
     Ack,
@@ -151,8 +153,13 @@ async def _lifespan(app: FastAPI):
         task.cancel()
 
 
-def create_app(worker: WorkerLike, *, ping_timeout_s: float = 2.0) -> FastAPI:
+def create_app(
+    worker: WorkerLike, *, ping_timeout_s: float = 2.0, stop_token: str | None = None
+) -> FastAPI:
+    """``stop_token`` enables ``POST /api/shutdown`` (``armlab stop`` on every OS); the agent
+    sets ``app.state.request_exit`` to the function that ends the server."""
     app = FastAPI(title="arm-lab", docs_url=None, redoc_url=None, lifespan=_lifespan)
+    app.state.request_exit = None
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
@@ -163,6 +170,16 @@ def create_app(worker: WorkerLike, *, ping_timeout_s: float = 2.0) -> FastAPI:
     @app.get("/api/status")
     async def status() -> JSONResponse:
         return _json(worker.snapshot())
+
+    @app.post("/api/shutdown")
+    async def shutdown(request: Request) -> JSONResponse:
+        given = request.headers.get(STOP_TOKEN_HEADER, "")
+        request_exit = app.state.request_exit
+        if not stop_token or request_exit is None or not secrets.compare_digest(given, stop_token):
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+        log.info("shutdown requested by `armlab stop`")
+        request_exit()
+        return JSONResponse({"ok": True}, status_code=202)
 
     @app.post("/api/cmd")
     async def cmd(request: Request) -> JSONResponse:

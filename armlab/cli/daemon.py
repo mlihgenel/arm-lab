@@ -1,8 +1,13 @@
 """Run the agent in the background: ``armlab start|stop|restart|status|logs``.
 
-The agent runs with the Python that runs this command (the same environment, conda or venv), in
-its own session so closing the SSH connection does not stop it. Pid and console output live in
-the state folder (``armlab.paths.state_dir``).
+The agent runs with the Python that runs this command (the same environment, conda or venv),
+detached so closing the terminal or SSH connection does not stop it. Pid, port, stop token and
+console output live in the state folder (``armlab.paths.state_dir``).
+
+``stop`` works the same on Linux, macOS and Windows: it asks the agent over its loopback API
+(with the token from the pid file) to shut down, which parks the arm and closes any dataset.
+Only if the agent does not answer does it fall back to SIGTERM (POSIX; Windows has no signal the
+agent could handle) and, after the timeout, to a hard kill.
 """
 
 from __future__ import annotations
@@ -10,16 +15,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
+import secrets
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-from armlab import paths
+from armlab import oscompat, paths
 
 START_TIMEOUT_S = 30.0
+STOP_TOKEN_ENV = "ARMLAB_STOP_TOKEN"  # passed to the agent by `start`
+STOP_TOKEN_HEADER = "X-Armlab-Stop-Token"  # sent back by `stop` (see web/app.py)
 
 
 def add_start_arguments(p: argparse.ArgumentParser) -> None:
@@ -38,11 +45,11 @@ def console_log() -> Path:
 
 def _read_pid() -> dict | None:
     try:
-        info = json.loads(pid_file().read_text())
-        os.kill(int(info["pid"]), 0)
+        info = json.loads(pid_file().read_text(encoding="utf-8"))
+        alive = oscompat.pid_alive(int(info["pid"]))
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return info
+    return info if alive else None
 
 
 def status_json(port: int, timeout: float = 2.0) -> dict | None:
@@ -83,16 +90,18 @@ def start(args: argparse.Namespace) -> int:
         cmd += ["--safety", str(args.safety)]
     log = console_log()
     log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("w") as out:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
+    token = secrets.token_urlsafe(24)
+    # UTF-8 console log on every OS (a redirected Windows console would use the ANSI code page).
+    env = {**os.environ, STOP_TOKEN_ENV: token, "PYTHONIOENCODING": "utf-8"}
+    with log.open("w", encoding="utf-8") as out:
+        proc = oscompat.detached_popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env
         )
     pid_file().parent.mkdir(parents=True, exist_ok=True)
-    pid_file().write_text(json.dumps({"pid": proc.pid, "port": port, "device": entry.name}))
+    info = {"pid": proc.pid, "port": port, "device": entry.name, "stop_token": token}
+    pid_file().write_text(json.dumps(info), encoding="utf-8")
+    if not oscompat.WINDOWS:
+        pid_file().chmod(0o600)  # holds the stop token
     end = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < end:
         if proc.poll() is not None:
@@ -108,6 +117,21 @@ def start(args: argparse.Namespace) -> int:
     return 1
 
 
+def request_shutdown(port: int, token: str, timeout: float = 3.0) -> bool:
+    """Ask the agent to shut down cleanly; True if it accepted."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/shutdown",
+        data=b"",
+        method="POST",
+        headers={STOP_TOKEN_HEADER: token},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status == 202
+    except (OSError, ValueError):
+        return False
+
+
 def stop(args: argparse.Namespace) -> int:
     info = _read_pid()
     if not info:
@@ -116,24 +140,23 @@ def stop(args: argparse.Namespace) -> int:
         return 0
     pid = int(info["pid"])
     print(f"Stopping agent (pid {pid}); it parks the arm before exiting...")
-    os.kill(pid, signal.SIGTERM)
+    token = info.get("stop_token")
+    asked = bool(token) and request_shutdown(int(info["port"]), token)
+    if not asked and not oscompat.send_terminate(pid):
+        print(
+            "warning: the agent does not answer and this system has no signal it could handle; "
+            "waiting for it, then it is killed without parking the arm",
+            file=sys.stderr,
+        )
     end = time.monotonic() + getattr(args, "timeout", 90)
     while time.monotonic() < end:
-        try:
-            reaped = os.waitpid(pid, os.WNOHANG)[0] == pid  # our own child (tests): reap it
-        except ChildProcessError:
-            reaped = False  # started by an earlier `armlab start`: not our child
-        try:
-            if reaped:
-                raise ProcessLookupError(pid)
-            os.kill(pid, 0)
-        except OSError:
+        if not oscompat.pid_alive(pid):
             pid_file().unlink(missing_ok=True)
             print("Stopped.")
             return 0
         time.sleep(0.3)
-    print("warning: the agent did not exit in time; sending SIGKILL", file=sys.stderr)
-    os.kill(pid, signal.SIGKILL)
+    print("warning: the agent did not exit in time; killing it", file=sys.stderr)
+    oscompat.hard_kill(pid)
     pid_file().unlink(missing_ok=True)
     return 1
 
@@ -177,22 +200,32 @@ def logs(args: argparse.Namespace) -> int:
         return 1
     print(_tail(path, args.lines))
     if args.follow:
-        with path.open() as f:
-            f.seek(0, os.SEEK_END)
-            try:
-                while True:
-                    line = f.readline()
-                    if line:
-                        print(line, end="")
-                    else:
-                        time.sleep(0.3)
-            except KeyboardInterrupt:
-                pass
+        try:
+            _follow(path)
+        except KeyboardInterrupt:
+            pass
     return 0
+
+
+def _follow(path: Path) -> None:
+    """Print lines appended to the log. The file is opened only to read: Windows cannot rotate
+    (rename) a log that another process holds open. After a rotation, start from the top."""
+    pos = path.stat().st_size if path.exists() else 0
+    while True:
+        size = path.stat().st_size if path.exists() else 0
+        if size < pos:
+            pos = 0  # rotated: the new file is shorter
+        if size > pos:
+            with path.open("rb") as f:
+                f.seek(pos)
+                chunk = f.read()
+            pos += len(chunk)
+            print(chunk.decode("utf-8", errors="replace"), end="", flush=True)
+        time.sleep(0.3)
 
 
 def _tail(path: Path, n: int) -> str:
     try:
-        return "\n".join(path.read_text(errors="replace").splitlines()[-n:])
+        return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-n:])
     except OSError:
         return ""
