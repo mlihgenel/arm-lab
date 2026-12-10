@@ -22,7 +22,7 @@ from pathlib import Path
 
 from armlab import __version__, oscompat, serialports
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
-from armlab.hw.base import ArmBackend, CameraBackend, Positions
+from armlab.hw.base import OBS_MAX_FRAME_AGE_MS, ArmBackend, CameraBackend, Positions
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
 from armlab.protocol import (
@@ -130,6 +130,7 @@ class RecSession:
     finalizing: bool = False
     save_failed: bool = False
     sidecar_error: OSError | None = None
+    camera_note: str | None = None  # an episode was discarded because the camera stopped
 
 
 class Worker:
@@ -740,8 +741,9 @@ class Worker:
                     self._trip(ev)
                     return
                 warnings.append(ev.message)
-        camera = self._camera_trouble()
-        if camera:
+        if self._rec is not None and self._rec.camera_note:
+            warnings.append(self._rec.camera_note)
+        elif camera := self._camera_trouble():
             warnings.append(camera)
         self._warning = "; ".join(warnings) or None
 
@@ -751,24 +753,35 @@ class Worker:
             return None
         if self._camera_problem:
             return self._camera_problem
-        if self._failure_hint == FailureHint.CAMERA_LOST:
-            return CAMERA_SILENT_MSG
         if not self._camera_ok:
             return None
+        # After an episode was lost to the camera, report silence as soon as a recording would
+        # fail again, not only after CAMERA_SILENT_S.
+        lost = self._rec is not None and self._rec.camera_note
+        limit = OBS_MAX_FRAME_AGE_MS / 1000 if lost else CAMERA_SILENT_S
         stamp = self.camera.latest_timestamp()
-        if stamp is None or time.perf_counter() - stamp > CAMERA_SILENT_S:
+        if stamp is None or time.perf_counter() - stamp > limit:
             return CAMERA_SILENT_MSG
         return None
 
+    def _camera_fresh(self) -> bool:
+        """A recording observation would get a frame now."""
+        if self.camera is None or not self._camera_ok:
+            return False
+        stamp = self.camera.latest_timestamp()
+        return stamp is not None and time.perf_counter() - stamp <= OBS_MAX_FRAME_AGE_MS / 1000
+
     def _camera_reconnect(self, cmd: Command) -> Result:
-        """Close and reopen only the camera; the arms keep holding. Clears ERROR(camera_lost)."""
+        """Close and reopen only the camera; the arms keep holding."""
         if self.camera is None:
             return self._err(cmd, ErrorCode.RANGE, "no camera in the device file")
         if not self._hw_connected:
             return self._err(cmd, ErrorCode.BUSY, "hardware not connected")
-        if self._state == State.ERROR and self._failure_hint != FailureHint.CAMERA_LOST:
-            # Any other error needs the full connect checks.
-            return self._err(cmd, ErrorCode.BUSY, "not a camera error: use Connect")
+        recording = self._state == State.RESETTING
+        if recording:
+            if self._phase != "ready":
+                return self._err(cmd, ErrorCode.BUSY, "only between episodes")
+            self.follower.hold()  # the loop is blocked while the camera reopens
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)
         try:
@@ -782,21 +795,19 @@ class Worker:
             self._camera_problem = f"Could not open camera: {exc}"
             self._warning = self._camera_problem
             log.warning("camera reconnect failed: %s", exc)
+            if recording:
+                self._start_approach()
             return self._err(cmd, ErrorCode.INTERNAL, self._camera_problem)
         self._camera_problem = None
         self._camera_ok = True
         self._apply_preview()
         self._preview_enc.attach(self.camera)
         self._warning = None  # the next health check re-adds any arm warning
+        if self._rec is not None:
+            self._rec.camera_note = None
         log.info("camera reconnected")
-        if self._state == State.ERROR:
-            # Same as an emergency-stop reset: hold where the arm is, then IDLE.
-            self._failure_hint = None
-            self._error_msg = None
-            self.follower.hold()
-            self.follower.torque(True)
-            self._torque = True
-            self._set_state(State.IDLE)
+        if recording:
+            self._start_approach()
         return self._ack(cmd)
 
     def _wait_for_new_frame(self) -> None:
@@ -1073,12 +1084,7 @@ class Worker:
         # Ramp to the leader first (nothing recorded), then wait for the user in "ready".
         self.follower.torque(True)
         self._torque = True
-        start = self.follower.read_positions()
-        lead = self.leader.read_positions()
-        dur = move_duration(start, lead, self.safety.approach_speed, self.safety.approach_max_s)
-        self._set_state(State.RECORDING)
-        self._move = Move("approach", start, None, time.perf_counter(), dur, "ready")
-        self._phase = "approach"
+        self._start_approach()
         log.info(
             "recording %s: %d x %.0f s, countdown %.0f s, user-paced",
             path,
@@ -1087,6 +1093,16 @@ class Worker:
             clean["countdown_s"],
         )
         return self._ack(cmd)
+
+    def _start_approach(self) -> None:
+        """Ramp the follower to the leader (nothing recorded), then wait in "ready". Used at the
+        start of a session and after the loop was blocked, when the leader may have moved."""
+        start = self.follower.read_positions()
+        lead = self.leader.read_positions()
+        dur = move_duration(start, lead, self.safety.approach_speed, self.safety.approach_max_s)
+        self._set_state(State.RECORDING)
+        self._move = Move("approach", start, None, time.perf_counter(), dur, "ready")
+        self._phase = "approach"
 
     def _record_step(self, now: float, lead: Positions) -> Positions | None:
         """One 60 Hz tick of RECORDING / RESETTING / SAVING. Returns follower positions if read."""
@@ -1114,9 +1130,7 @@ class Worker:
                 try:
                     obs = self.follower.observe()
                 except TimeoutError as exc:
-                    self.follower.hold()
-                    self._abort_recording("camera", change_state=False)
-                    self._to_error(FailureHint.CAMERA_LOST, f"No camera frame: {exc}")
+                    self._drop_episode_without_camera(rec, exc, now)
                     return None
                 wait_ms = (time.perf_counter() - t0) * 1000
                 worst = self._metrics.get("camera_wait_max_ms") or 0.0
@@ -1140,6 +1154,20 @@ class Worker:
         if rec.follow:
             self._send(lead)
         return None
+
+    def _drop_episode_without_camera(self, rec: RecSession, exc: Exception, now: float) -> None:
+        """The camera stopped during an episode: lose that episode only. The session stays open,
+        the follower keeps following, and the next episode waits for a working camera."""
+        log.error("recording: no camera frame (%s); episode %d discarded", exc, rec.index + 1)
+        rec.ds.discard_episode()
+        rec.frames = 0
+        rec.next_queued = False
+        rec.camera_note = (
+            f"Camera lost: episode {rec.index + 1} was discarded. Reconnect the camera, "
+            "then record it again."
+        )
+        self._warning = rec.camera_note
+        self._enter_ready(now)
 
     def _enter_ready(self, now: float) -> None:
         rec = self._rec
@@ -1166,6 +1194,7 @@ class Worker:
         assert rec is not None
         rec.frames = 0
         rec.ticks = 0
+        rec.camera_note = None
         rec.phase_t0 = now
         self._set_state(State.RECORDING)
         self._phase = "recording"
@@ -1338,6 +1367,10 @@ class Worker:
             return self._err(cmd, ErrorCode.BUSY, "no recording")
         now = time.perf_counter()
         phase = self._phase
+        if phase in ("ready", "countdown") and not self._camera_fresh():
+            return self._err(
+                cmd, ErrorCode.BUSY, "camera not delivering frames: reconnect the camera"
+            )
         if phase == "ready":
             self._start_countdown(now)
         elif phase == "countdown":

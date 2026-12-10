@@ -504,48 +504,60 @@ def test_filesystem_error_at_record_start_keeps_the_arm_powered(setup):
     assert snap.state == State.IDLE and rig.follower.connected and rig.follower.torque_on
 
 
-def test_camera_timeout_while_recording(setup):
+def test_camera_timeout_discards_the_episode_and_keeps_the_session(setup):
     rig, factory, _ = setup
     rig.follower.camera = ("front", rig.camera)
-    start(rig, episode_s=30)
+    start(rig, episodes=2, episode_s=30)
     assert wait_phase(rig, "ready")
     rig.cmd(C.RECORD_NEXT)
     assert wait_phase(rig, "recording")
+    rig.camera.faults = frozenset({"camera_stall"})  # unplugged
+    assert wait_phase(rig, "ready")
+    snap = rig.worker.snapshot()
+    assert snap.state == State.RESETTING and snap.failure_hint is None
+    assert rig.wait_for(lambda s: "episode 1 was discarded" in (s.message or ""))
+    assert snap.job.dataset == "demo" and not factory.made[0].closed
+    assert factory.made[0].episode_lengths == [] and factory.made[0].buffer == []
+    # no new episode without frames
+    result = rig.cmd(C.RECORD_NEXT)
+    assert isinstance(result, ErrorMsg) and result.code == ErrorCode.BUSY
 
-    rig.camera.faults = frozenset({"camera_stall"})
-    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=3)
-    assert rig.worker.snapshot().failure_hint == FailureHint.CAMERA_LOST
-    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3) and factory.made[0].closed
 
-
-def test_camera_reconnect_clears_a_camera_error(setup, monkeypatch):
+def test_camera_reconnect_between_episodes_continues_the_session(setup, monkeypatch):
     import armlab.worker as worker_mod
 
     monkeypatch.setattr(worker_mod, "CAMERA_VERIFY_S", 0.3)
     rig, factory, _ = setup
     rig.follower.camera = ("front", rig.camera)
-    start(rig, episode_s=30)
+    start(rig, episodes=1, episode_s=0.4)
     assert wait_phase(rig, "ready")
-    rig.cmd(C.RECORD_NEXT)
-    assert wait_phase(rig, "recording")
-    rig.camera.faults = frozenset({"camera_stall"})  # unplugged
-    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=3)
-    assert rig.worker.snapshot().camera.problem  # the panel shows the reconnect button
+    rig.camera.faults = frozenset({"camera_stall"})
+    rig.camera.connect()  # freeze the capture timestamp "now"
+    assert rig.wait_for(lambda s: s.camera.age_ms is not None and s.camera.age_ms > 300)
+    assert isinstance(rig.cmd(C.RECORD_NEXT), ErrorMsg)
 
-    # Still unplugged: the reconnect fails and the arm stays latched in ERROR.
-    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), ErrorMsg)
-    assert rig.state == State.ERROR
-
-    rig.camera.faults = frozenset()  # plugged back in
+    assert isinstance(rig.cmd(C.CAMERA_RECONNECT), ErrorMsg)  # still unplugged
+    assert wait_phase(rig, "approach") and wait_phase(rig, "ready")  # session still there
+    rig.camera.faults = frozenset()
     connects = sum(1 for _, name in rig.calls if name == "connect")
     assert isinstance(rig.cmd(C.CAMERA_RECONNECT), Ack)
-    assert rig.wait_for(lambda s: s.state == State.IDLE)
-    snap = rig.worker.snapshot()
-    assert snap.failure_hint is None and snap.camera.problem is None
-    assert rig.follower.torque_on
+    assert wait_phase(rig, "approach") and wait_phase(rig, "ready")  # back to the leader first
     # only the camera was reopened, not the arms
     assert sum(1 for _, name in rig.calls if name == "connect") == connects + 1
-    assert rig.wait_for(lambda s: not s.camera.preview_stale)
+    assert rig.wait_for(lambda s: s.camera.problem is None)
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)
+    assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
+
+
+def test_camera_reconnect_is_refused_during_a_countdown(setup):
+    rig, _, _ = setup
+    start(rig, countdown_s=5)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "countdown")
+    result = rig.cmd(C.CAMERA_RECONNECT)
+    assert isinstance(result, ErrorMsg) and result.code == ErrorCode.BUSY
 
 
 def test_recorded_action_is_what_was_sent_after_the_observation(setup):

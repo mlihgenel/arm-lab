@@ -69,9 +69,7 @@ def test_invalid_transition_raises():
 
 
 def test_error_can_only_reconnect_or_disconnect():
-    # ERROR -> IDLE exists only for camera_reconnect after ERROR(camera_lost); the worker refuses
-    # it for every other failure (tests/test_worker.py::test_camera_reconnect_refuses_other_errors).
-    assert VALID_TRANSITIONS[State.ERROR] == {State.CONNECTING, State.DISCONNECTED, State.IDLE}
+    assert VALID_TRANSITIONS[State.ERROR] == {State.CONNECTING, State.DISCONNECTED}
 
 
 # ---------------------------------------------------------------- config

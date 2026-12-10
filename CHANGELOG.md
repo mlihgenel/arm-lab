@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- A camera that stops during a recording now costs only the running episode: the session stays
+  open, **Reconnect camera** works between episodes, and a new episode waits for frames. Before,
+  the whole session ended in an error.
 - Fixed: the recorded action is now the goal actually sent to the follower (after
   `max_relative_target`), and each observation is read before that command, as in LeRobot's
   own recorder.

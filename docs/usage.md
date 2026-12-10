@@ -103,6 +103,10 @@ Keyboard shortcuts while a recording is active (not while typing in a field):
 dataset. The **Stop** button during recording discards the running episode instead. The sound
 toggle turns the countdown and recording beeps on or off.
 
+If the camera stops during an episode, that episode is discarded and the session stays open in
+**Ready**; episodes already saved are kept. Check the cable, press **Reconnect camera**, then
+record the episode again. A new episode does not start while the camera sends no frames.
+
 ### Health, calibration, log
 
 - **Health**: voltage and temperature per arm with the warning and stop levels from

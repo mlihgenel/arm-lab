@@ -61,7 +61,8 @@ States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`
 | ESTOP | `estop_reset` / `disconnect` | IDLE / DISCONNECTED | the arm is never moved automatically |
 | any | safety trigger | ERROR | with a `failure_hint` |
 | ERROR | `connect` / `disconnect` | CONNECTING / DISCONNECTED | |
-| ERROR (`camera_lost`) | `camera_reconnect` | IDLE | only the camera is reopened; the arms keep holding |
+| IDLE, or RESETTING between episodes | `camera_reconnect` | unchanged | only the camera is reopened; during a session the follower then ramps back to the leader |
+| RECORDING | camera stops delivering frames | RESETTING ("ready") | that episode is discarded; the session stays open |
 
 ## Commands and the fast path
 

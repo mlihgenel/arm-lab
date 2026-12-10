@@ -27,12 +27,12 @@ ALLOWED: dict[S, frozenset[C]] = {
     ),
     S.TELEOP: frozenset({C.PREVIEW_SET}),
     S.RECORDING: frozenset({C.RECORD_NEXT, C.RECORD_RERECORD, C.RECORD_STOP, C.PREVIEW_SET}),
-    S.RESETTING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET}),
+    # camera_reconnect: only between episodes (the worker checks the "ready" phase).
+    S.RESETTING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET, C.CAMERA_RECONNECT}),
     S.SAVING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET}),
     S.REPLAY: frozenset({C.PREVIEW_SET}),
     S.PARKING: frozenset(),
-    # camera_reconnect leaves ERROR only when the camera was the failure (worker checks the hint).
-    S.ERROR: frozenset({C.CONNECT, C.DISCONNECT, C.CALIB_WRITE, C.PREVIEW_SET, C.CAMERA_RECONNECT}),
+    S.ERROR: frozenset({C.CONNECT, C.DISCONNECT, C.CALIB_WRITE, C.PREVIEW_SET}),
     S.ESTOP: frozenset({C.ESTOP_RESET, C.DISCONNECT}),
 }
 
@@ -48,7 +48,7 @@ VALID_TRANSITIONS: dict[S, frozenset[S]] = {
     S.SAVING: frozenset({S.RESETTING, S.RECORDING, S.IDLE, S.ESTOP, S.ERROR}),
     S.REPLAY: frozenset({S.IDLE, S.ESTOP, S.ERROR}),
     S.PARKING: frozenset({S.IDLE, S.DISCONNECTED, S.ESTOP, S.ERROR}),
-    S.ERROR: frozenset({S.CONNECTING, S.DISCONNECTED, S.IDLE}),  # IDLE: camera_reconnect only
+    S.ERROR: frozenset({S.CONNECTING, S.DISCONNECTED}),
     S.ESTOP: frozenset({S.IDLE, S.DISCONNECTED}),
 }
 
