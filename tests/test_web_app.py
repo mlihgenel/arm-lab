@@ -180,6 +180,8 @@ def test_tracked_command_recovers_running_result_without_resubmitting(client, wo
     assert pending["type"] == "pending"
     assert client.get(f"/api/cmd/{request_id}").json() == pending
     assert client.post("/api/cmd", json=command).json() == pending
+    # stop gets a normal timeout: 10 ms is less than one tick of asyncio's clock on Windows
+    monkeypatch.setattr(webapp, "CMD_TIMEOUT_S", 2.0)
     assert client.post("/api/stop").json()["type"] == "ack"
     fut.set_result(Ack(id=pending["id"], cmd="connect"))
     result = client.get(f"/api/cmd/{request_id}").json()

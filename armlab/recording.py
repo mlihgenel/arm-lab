@@ -144,7 +144,7 @@ def list_datasets(
                 recording_status = "incomplete"
             out.append(
                 {
-                    "name": str(ds.relative_to(root.resolve())),
+                    "name": ds.relative_to(root.resolve()).as_posix(),  # "user/old" on Windows too
                     "root_kind": kind,
                     "path": str(ds),
                     "episodes": meta.get("total_episodes"),

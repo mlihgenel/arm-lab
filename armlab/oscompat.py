@@ -54,7 +54,11 @@ def _windows_pid_alive(pid: int) -> bool:
     from ctypes import wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    # Declare every type: ctypes passes Python ints as 32-bit C ints, which cuts 64-bit handles.
     kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return False
@@ -185,7 +189,12 @@ def lower_current_thread_priority() -> bool:
             libc = ctypes.CDLL(None)
             return libc.pthread_set_qos_class_self_np(_QOS_CLASS_UTILITY, 0) == 0
         if WINDOWS:
+            from ctypes import wintypes
+
             kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+            # The current-thread pseudo handle is (HANDLE)-2: as a 32-bit int it is invalid.
+            kernel32.GetCurrentThread.restype = wintypes.HANDLE
+            kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
             thread = kernel32.GetCurrentThread()
             return bool(kernel32.SetThreadPriority(thread, _THREAD_PRIORITY_BELOW_NORMAL))
     except (AttributeError, OSError):
@@ -209,8 +218,12 @@ def replace(src: Path, dst: Path, attempts: int = 20, delay_s: float = 0.05) -> 
             time.sleep(delay_s)
 
 
-def atomic_write_text(path: Path, text: str) -> None:
-    """Write a whole file or nothing: a crash or power cut never leaves half a file."""
+def atomic_write_text(path: Path, text: str, *, durable: bool = True) -> None:
+    """Write a whole file or nothing: a crash never leaves half a file.
+
+    ``durable`` also flushes the data to the disk before the switch (``fsync``), so a power cut
+    keeps the new file. That can take seconds on a slow SD card or a busy disk: pass False from
+    the worker thread, which must not stall the control loop."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
     try:
@@ -220,7 +233,8 @@ def atomic_write_text(path: Path, text: str) -> None:
             temporary = Path(stream.name)
             stream.write(text)
             stream.flush()
-            os.fsync(stream.fileno())
+            if durable:
+                os.fsync(stream.fileno())
         replace(temporary, path)
     finally:
         if temporary is not None:

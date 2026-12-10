@@ -152,6 +152,7 @@ def test_remote_settings_come_from_remotes_yaml(cfg):
     assert remote._settings(args)["ssh"] == "other"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="systemd unit: POSIX paths and quoting")
 def test_service_unit_runs_this_python_and_stops_gently():
     unit = service.render("so101", 8001)
     assert f"ExecStart={sys.executable} -m armlab.agent --device so101 --port 8001" in unit

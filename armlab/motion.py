@@ -95,4 +95,6 @@ def save_rest(path: Path, pose: RestPose) -> None:
         "positions": {k: round(v, 2) for k, v in pose.positions.items()},
     }
     header = "# Rest pose written by the agent (rest_save). Valid only with this calibration.\n"
-    oscompat.atomic_write_text(path, header + yaml.safe_dump(data, sort_keys=False))
+    # Written on the worker thread: atomic, but without fsync (it can block the control loop for
+    # seconds on an SD card). A power cut may lose the newest pose; the arm then just holds.
+    oscompat.atomic_write_text(path, header + yaml.safe_dump(data, sort_keys=False), durable=False)
