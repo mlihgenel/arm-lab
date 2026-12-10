@@ -1,0 +1,77 @@
+"use strict";
+// The one Alpine component; the page's other scripts add their methods to it.
+
+function panel() {
+  return Object.assign({
+    status: {
+      state: "DISCONNECTED", joints: {}, temp_c: {}, voltage_v: {}, calibration: {}, versions: {},
+      job: {}, rest: {}, torque: null, camera: {},
+    },
+    connected: false,
+    statusReady: false,
+    pendingCommand: null,
+    log: [],
+    toast: "",
+    confirming: false,
+    restSaveConfirming: false,
+    calibConfirmArm: null, // "both" | "follower" | "leader" while the confirm box is open
+    rerecordConfirming: false,
+    stopConfirming: false,
+    audioOn: audioEnabled,
+    form: loadForm(),
+    datasets: [],
+    datasetsLoaded: false,
+    datasetsError: false,
+    datasetsRequest: 0,
+    camLive: false, // a stream URL is attached to the <img>
+    camError: false, // the last attach failed; a retry is pending
+    retry: 0,
+    statusTimer: null,
+    toastTimer: null,
+    cfg: null,
+    T,
+    PREVIEW_CHOICES,
+    PREVIEW_WIDTHS,
+
+    init() {
+      this.open();
+      this.loadDatasets();
+      this.loadConfig();
+      if (!rafStarted) {
+        rafStarted = true;
+        requestAnimationFrame(renderFrame);
+        // Browsers only allow audio after a user gesture: create/resume the context on the first one.
+        window.addEventListener("pointerdown", ensureAudio, { capture: true });
+        window.addEventListener("keydown", ensureAudio, { capture: true });
+      }
+    },
+
+    onKey(ev) {
+      if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+      if (["input", "textarea", "select"].includes(tag) || (ev.target && ev.target.isContentEditable)) return;
+      if (ev.code === "Space") { // EMERGENCY STOP, always
+        ev.preventDefault();
+        this.estop();
+        return;
+      }
+      if (this.anyConfirmOpen()) {
+        if (ev.key === "Escape") this.closeConfirms(); // Esc cancels an open confirm box
+        return;
+      }
+      if (!this.recordingActive()) return;
+      // Enter on a focused button must click that button (e.g. EMERGENCY STOP), not advance recording.
+      if (ev.key === "Enter" && tag === "button") return;
+      if (ev.key === "Enter" || ev.key === "ArrowRight") {
+        ev.preventDefault(); // also keeps Enter from clicking a focused button
+        this.recordNext();
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        this.askRerecord();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        this.askStop(true);
+      }
+    },
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, cameraMixin, healthMixin);
+}

@@ -71,12 +71,18 @@ are what keep the control loop safe. The wire formats are in [protocol.md](proto
 
 ## The panel has no build step
 
-The panel is plain files in `armlab/web/static/`: `index.html`, `style.css`, `app.js` and a
-vendored `alpine.min.js` (Alpine.js). There is no npm, bundler or transpiler. Edit a file, reload
-the browser. Do not add a build step or a CDN link; the panel must work offline on an edge device.
+The panel is plain files in `armlab/web/static/`: `index.html`, `style.css`, the scripts in
+`js/` and a vendored `alpine.min.js` (Alpine.js). There is no npm, bundler or transpiler. Edit a
+file, reload the browser. Do not add a build step or a CDN link; the panel must work offline on
+an edge device.
 
-User-visible text lives in the `T` object at the top of `app.js`. Add new strings there rather
-than in `index.html` or in the middle of the code, and keep them in English.
+The scripts in `js/` are classic scripts that share one global scope, loaded in the order
+`index.html` lists them: `strings.js` (all text), `state.js` (constants and the allowed-command
+mirror of `armlab/state.py`), `telemetry.js` (animation loop, clock, audio), then one script per
+topic that adds methods to the Alpine component, and `panel.js` that assembles it.
+
+User-visible text lives in the `T` object in `js/strings.js`. Add new strings there rather than in
+`index.html` or in the middle of the code, and keep them in English.
 
 ## Docs
 

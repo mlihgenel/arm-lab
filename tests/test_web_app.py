@@ -357,7 +357,7 @@ def test_the_panel_and_command_line_tools_are_allowed(client, worker):
     r = client.get("/api/camera/snapshot.jpg")
     assert r.headers["cross-origin-resource-policy"] == "same-origin"  # no <img> elsewhere
     assert r.headers["x-content-type-options"] == "nosniff"
-    js = client.get("/static/app.js")  # with nosniff a wrong type would stop the panel
+    js = client.get("/static/js/panel.js")  # with nosniff a wrong type would stop the panel
     assert js.headers["content-type"].startswith("text/javascript")
 
 

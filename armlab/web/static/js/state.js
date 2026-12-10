@@ -1,0 +1,65 @@
+"use strict";
+// Constants shared by the panel's scripts (one global scope).
+
+// Mirror of armlab/state.py ALLOWED (+ ALWAYS_ALLOWED stop/estop).
+const ALWAYS_ALLOWED = ["stop", "estop"];
+const ALLOWED = {
+  DISCONNECTED: ["connect"],
+  CONNECTING: [],
+  IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
+    "record_start", "preview_set", "camera_reconnect"],
+  TELEOP: ["preview_set"],
+  RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
+  RESETTING: ["record_next", "record_stop", "preview_set", "camera_reconnect"],
+  SAVING: ["record_next", "record_stop", "preview_set"],
+  REPLAY: ["preview_set"],
+  PARKING: [],
+  ERROR: ["connect", "disconnect", "calib_write", "preview_set"],
+  ESTOP: ["estop_reset", "disconnect"],
+};
+const BADGE = {
+  IDLE: "green", TELEOP: "green", RECORDING: "blue", REPLAY: "blue",
+  SAVING: "yellow", RESETTING: "yellow", PARKING: "yellow", ERROR: "red", ESTOP: "red",
+};
+const ARMS = ["follower", "leader"];
+const DIAL_JOINTS = ["shoulder_pan", "wrist_roll"];
+const SNAPSHOT_URL = "/api/camera/snapshot.jpg";
+const STREAM_URL = "/api/camera.mjpg";
+const PREVIEW_MODES = ["off", "low", "normal"];
+// Rate segment: "2" is the server's low mode, the others limit the normal mode.
+const PREVIEW_CHOICES = [
+  { key: "off", mode: "off" },
+  { key: "2", mode: "low" },
+  { key: "10", mode: "normal", fps: 10 },
+  { key: "15", mode: "normal", fps: 15 },
+  { key: "30", mode: "normal", fps: 30 },
+];
+const PREVIEW_WIDTHS = [320, 640];
+const CAM_RETRY_MS = 2000;
+// Must match the server-side dataset name check (record_start).
+const DATASET_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const DATASETS_URL = "/api/datasets";
+const RECORD_STATES = ["RECORDING", "RESETTING", "SAVING"];
+const FORM_KEY = "armlab.recordForm";
+const FORM_LIMITS = { episodes: [1, 500], episode_s: [1, 600], countdown_s: [0, 10] };
+const AUDIO_KEY = "armlab.audio";
+
+function defaultDatasetName() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${T.defaultTaskSlug}`;
+}
+
+function loadForm() {
+  // Only these keys are read back, so fields of older saved forms (e.g. the removed reset_s) drop out.
+  const form = { dataset: defaultDatasetName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(FORM_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      for (const k of Object.keys(form)) {
+        if (typeof saved[k] === typeof form[k]) form[k] = saved[k];
+      }
+    }
+  } catch (e) { /* ignore broken storage */ }
+  return form;
+}

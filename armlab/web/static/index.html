@@ -6,7 +6,16 @@
 <meta name="color-scheme" content="dark">
 <title>arm-lab</title>
 <link rel="stylesheet" href="/static/style.css">
-<script defer src="/static/app.js"></script>
+<script defer src="/static/js/strings.js"></script>
+<script defer src="/static/js/state.js"></script>
+<script defer src="/static/js/telemetry.js"></script>
+<script defer src="/static/js/net.js"></script>
+<script defer src="/static/js/control.js"></script>
+<script defer src="/static/js/record.js"></script>
+<script defer src="/static/js/datasets.js"></script>
+<script defer src="/static/js/camera.js"></script>
+<script defer src="/static/js/health.js"></script>
+<script defer src="/static/js/panel.js"></script>
 <script defer src="/static/alpine.min.js"></script>
 </head>
 <body x-data="panel()" @keydown.window="onKey($event)" :data-state="status.state">
@@ -97,7 +106,7 @@
     </section>
 
     <!-- Arm: schematic, dials and joint strips. Elements with an id are drawn by the
-         requestAnimationFrame loop in app.js (no Alpine bindings on their values). -->
+         requestAnimationFrame loop in js/telemetry.js (no Alpine bindings on their values). -->
     <section class="panel arm">
       <div class="panel-head">
         <h2 x-text="T.pose"></h2>

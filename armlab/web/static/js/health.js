@@ -1,0 +1,154 @@
+"use strict";
+// Status texts, calibration, health, banners and device config.
+
+const healthMixin = {
+    stateLabel() { return this.status.state || T.none; },
+    badgeClass() { return BADGE[this.status.state] || ""; },
+    hzText() { return this.status.hz == null ? `${T.none} Hz` : `${this.status.hz.toFixed(1)} Hz`; },
+    jointNames() {
+      const status = this.status;
+      return memoized(status, "jointNames", () => jointNames(status.joints));
+    },
+    calibRows() {
+      const status = this.status;
+      return memoized(status, "calibRows", () => Object.entries(status.calibration || {}).map(([arm, s]) => ({
+        arm,
+        id: s.id || T.none,
+        mark: s.match === true ? "✔" : s.match === false ? "✘" : "?",
+        bad: s.match === false,
+        sha: s.sha256 ? s.sha256.slice(0, 8) : T.none,
+      })));
+    },
+    calibMismatchArms() {
+      const status = this.status;
+      return memoized(status, "calibMismatchArms", () => Object.entries(status.calibration || {})
+        .filter(([, sample]) => sample?.match === false).map(([arm]) => arm));
+    },
+    calibDiffRows() {
+      const status = this.status;
+      return memoized(status, "calibDiffRows", () => {
+        const rows = [];
+        for (const arm of this.calibMismatchArms()) {
+          for (const [joint, fields] of Object.entries(status.calibration[arm].diff || {})) {
+            for (const [field, pair] of Object.entries(fields || {})) {
+              rows.push({ key: `${arm}/${joint}/${field}`, arm, joint, field,
+                file: pair?.[0] ?? T.none, motor: pair?.[1] ?? T.none });
+            }
+          }
+        }
+        return rows;
+      });
+    },
+    // One "both" button when every arm mismatches, otherwise one button per mismatching arm.
+    calibWriteTargets() {
+      const status = this.status;
+      return memoized(status, "calibWriteTargets", () => {
+        const bad = this.calibMismatchArms();
+        if (ARMS.every((a) => bad.includes(a))) return [{ arm: "both", label: T.calibWrite }];
+        return bad.map((arm) => ({ arm, label: `${T.calibWrite} (${arm})` }));
+      });
+    },
+
+    healthRows() {
+      const status = this.status;
+      const samples = status.health_samples;
+      const ready = this.statusReady;
+      return memoized(status, `healthRows:${ready}`, () => ARMS.map((arm) => {
+        const v = status.voltage_v?.[arm];
+        const temps = Object.entries(status.temp_c?.[arm] || {}).filter(([, value]) => Number.isFinite(value));
+        const hottest = temps.reduce((best, entry) => !best || entry[1] > best[1] ? entry : best, null);
+        const sample = samples?.[arm];
+        const age = typeof sample?.age_ms === "number" ? `${(sample.age_ms / 1000).toFixed(1)} s` : "";
+        const last = sample?.live === false || !ready;
+        return {
+          arm,
+          volt: typeof v === "number" ? `${v.toFixed(1)} V` : T.none,
+          hot: hottest ? `${hottest[0]} · ${hottest[1].toFixed(1)} °C` : T.none,
+          age: age && last ? `${T.lastMeasurement} · ${age}` : age,
+          suspect: sample?.suspect_joints?.join(", ") || "",
+        };
+      }), samples);
+    },
+
+    bannerShown() {
+      const s = this.status;
+      return s.state === "ERROR" || Boolean(s.failure_hint) || Boolean(s.message);
+    },
+    bannerClass() {
+      return this.status.state === "ERROR" || this.status.failure_hint ? "danger" : "warn";
+    },
+    cameraReconnectShown() {
+      const s = this.status;
+      if (!this.allowed("camera_reconnect") || !s.camera?.problem) return false;
+      return s.state !== "RESETTING" || this.phase() === "ready";
+    },
+    errorText() {
+      const s = this.status;
+      const hint = s.failure_hint ? (T.hints[s.failure_hint] || s.failure_hint) : "";
+      return [hint, s.message].filter(Boolean).join(" — ") || s.state;
+    },
+
+    // --- device config (name, safety thresholds) ---------------------------------------------
+    async loadConfig() {
+      try {
+        const r = await fetch("/api/config");
+        if (r.ok) this.cfg = await r.json();
+      } catch (e) { /* the panel works with the defaults */ }
+    },
+    deviceName() { return (this.cfg && this.cfg.name) || ""; },
+    stateText() { return T.stateText[this.status.state] || ""; },
+    tempLimits() { return (this.cfg && this.cfg.temperature_c) || SAFETY_DEFAULTS.temperature_c; },
+    voltLimits(arm) {
+      return ((this.cfg && this.cfg.voltage_v) || SAFETY_DEFAULTS.voltage_v)[arm] ||
+        SAFETY_DEFAULTS.voltage_v[arm];
+    },
+
+    // --- schematic pose ----------------------------------------------------------------------
+    pose(arm) {
+      const status = this.status;
+      return memoized(status, `pose:${arm}`, () => posePoints(status.joints?.[arm]));
+    },
+    poseShown() { return Boolean(this.pose("follower") || this.pose("leader")); },
+    dialShown(arm, joint) {
+      return Number.isFinite(this.status.joints?.[arm]?.[joint]);
+    },
+
+    // --- health: per-servo temperature cells and supply voltage ------------------------------
+    tempCells(arm) {
+      const status = this.status;
+      const lim = this.tempLimits();
+      return memoized(status, `tempCells:${arm}`, () => Object.entries(status.temp_c?.[arm] || {}).map(([joint, v]) => {
+        const ok = Number.isFinite(v);
+        const level = !ok ? "" : v >= lim.stop ? "stop" : v >= lim.warn ? "warn" : "";
+        // Heat tint from 20 °C (none) to the warning threshold (full).
+        const heat = ok ? Math.max(0, Math.min(1, (v - 20) / Math.max(1, lim.warn - 20))) : 0;
+        return { joint, label: T.jointLabels[joint] || joint, text: ok ? v.toFixed(0) : T.none,
+          level, heat: Math.round(heat * 100) };
+      }), lim);
+    },
+    voltRow(arm) {
+      const status = this.status;
+      const lim = this.voltLimits(arm);
+      return memoized(status, `voltRow:${arm}`, () => {
+        const v = status.voltage_v?.[arm];
+        const lo = lim.stop * 0.95;
+        const hi = lim.warn * 1.25;
+        const pct = (x) => Math.max(0, Math.min(100, ((x - lo) / (hi - lo)) * 100));
+        const ok = typeof v === "number";
+        return {
+          text: ok ? v.toFixed(1) : T.none,
+          level: !ok ? "" : v <= lim.stop ? "stop" : v <= lim.warn ? "warn" : "",
+          fill: ok ? pct(v) : 0,
+          warnAt: pct(lim.warn),
+          stopAt: pct(lim.stop),
+          scale: T.voltScale(lim.warn, lim.stop),
+        };
+      }, lim);
+    },
+
+    versionText() {
+      const v = this.status.versions || {};
+      const commit = v.lerobot_commit ? ` (${String(v.lerobot_commit).slice(0, 8)})` : "";
+      return `${T.versions}: agent ${v.agent || T.none} · lerobot ${v.lerobot || T.none}${commit}`;
+    },
+};
