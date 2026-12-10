@@ -71,8 +71,8 @@ each tick → `ack`/`error` returns through a future (2 s timeout). `stop` and `
 `threading.Event` that the worker checks at the start of each tick and inside waits; the
 request-to-hold latency is logged as `estop_latency_ms`.
 
-Known gap: while LeRobot encodes an episode (`SAVING`) the follower holds its last goal; the
-panel says so.
+While an episode is encoded (`SAVING`) a background thread writes it and the follower keeps
+following the leader. `REPLAY` and `replay_start` are reserved: replay is not implemented.
 
 ## Status
 
@@ -90,7 +90,6 @@ The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts a
 | TELEOP | continues (a person is at the leader arm) |
 | RECORDING / RESETTING | the episode being recorded is discarded, the dataset is finalised |
 | SAVING | finishes |
-| REPLAY | holds immediately |
 
 ## Safety
 

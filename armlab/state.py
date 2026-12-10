@@ -20,7 +20,6 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.PARK,
             C.CALIB_WRITE,
             C.RECORD_START,
-            C.REPLAY_START,
             C.PREVIEW_SET,
             C.CAMERA_RECONNECT,
         }

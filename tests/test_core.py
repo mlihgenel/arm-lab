@@ -42,7 +42,7 @@ def test_stop_and_estop_allowed_everywhere():
 
 def test_every_command_is_allowed_somewhere():
     allowed_anywhere = set().union(*ALLOWED.values()) | ALWAYS_ALLOWED
-    assert allowed_anywhere == set(CommandType)
+    assert allowed_anywhere == set(CommandType) - {CommandType.REPLAY_START}  # reserved
 
 
 def test_motion_commands_rejected_when_disconnected():

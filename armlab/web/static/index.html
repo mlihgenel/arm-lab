@@ -388,7 +388,8 @@
       <table class="datasets">
         <thead><tr><th x-text="T.colName"></th><th class="num" x-text="T.colEpisodes"></th><th class="num" x-text="T.colFrames"></th>
           <th class="num" x-text="T.colFps"></th><th x-text="T.colCameras"></th><th x-text="T.colTask"></th>
-          <th x-text="T.colDate"></th><th x-text="T.colRoot"></th></tr></thead>
+          <th x-text="T.colDate"></th><th x-text="T.colRoot"></th>
+          <th x-text="T.colCalib" :title="T.calibNote"></th></tr></thead>
         <tbody>
           <template x-for="d in datasetRows()" :key="d.key">
             <tr><td :title="d.path"><span class="mono" x-text="d.name"></span>
@@ -397,7 +398,9 @@
               <td class="num" x-text="d.episodes"></td>
               <td class="num" x-text="d.frames"></td><td class="num" x-text="d.fps"></td>
               <td x-text="d.cameras"></td><td class="task" :title="d.task" x-text="d.task"></td>
-              <td class="mono nowrap" x-text="d.date"></td><td x-text="d.root"></td></tr>
+              <td class="mono nowrap" x-text="d.date"></td><td x-text="d.root"></td>
+              <td><small class="tag" :class="{ bad: d.calibBad }" x-text="d.calib"
+                  :title="T.calibNote"></small></td></tr>
           </template>
         </tbody>
       </table>

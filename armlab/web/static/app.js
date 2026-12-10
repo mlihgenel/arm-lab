@@ -157,6 +157,10 @@ const T = {
   colTask: "task",
   colDate: "date",
   colRoot: "source",
+  colCalib: "calibration",
+  calibSame: "matches",
+  calibOther: "differs",
+  calibNote: "Compared with the calibration of the arms now connected.",
   rootKinds: { write: "writable", read: "read-only" },
   datasetStates: { in_progress: "Open session", incomplete: "Recording not completed" },
   // status.failure_hint -> user-facing explanation
@@ -247,7 +251,7 @@ const ALLOWED = {
   DISCONNECTED: ["connect"],
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
-    "record_start", "replay_start", "preview_set", "camera_reconnect"],
+    "record_start", "preview_set", "camera_reconnect"],
   TELEOP: ["preview_set"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
   RESETTING: ["record_next", "record_stop", "preview_set", "camera_reconnect"],
@@ -1031,6 +1035,9 @@ function panel() {
         task: d.task || T.none,
         recordingState: T.datasetStates[d.recording_status] || "",
         incomplete: d.recording_status === "incomplete",
+        calib: d.calibration_ok === true ? T.calibSame
+          : d.calibration_ok === false ? T.calibOther : T.none,
+        calibBad: d.calibration_ok === false,
         date: d.created_at ? String(d.created_at).slice(0, 16).replace("T", " ") : T.none,
         root: T.rootKinds[d.root_kind] || d.root_kind || T.none,
       })));

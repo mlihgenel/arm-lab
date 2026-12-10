@@ -123,10 +123,10 @@ def test_motion_command_rejected_while_disconnected(rig):
     assert rig.state == State.DISCONNECTED
 
 
-def test_unimplemented_commands_say_so(rig):
+def test_replay_is_reserved(rig):
     rig.cmd(C.CONNECT)
     res = rig.cmd(C.REPLAY_START)
-    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.UNSUPPORTED
+    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
 
 
 def test_preview_mode_validation(rig):
