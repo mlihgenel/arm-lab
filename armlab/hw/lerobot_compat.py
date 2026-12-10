@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import re
+import shutil
 import sys
 from dataclasses import dataclass
 from typing import Any
@@ -188,3 +189,22 @@ def episode_writer(dataset: Any) -> Any:
     ``dataset.writer`` in 0.7 (None once the dataset is finalized). 0.4 also has a
     ``writer`` attribute, but it is its parquet writer, so test for the buffer instead."""
     return dataset if "episode_buffer" in vars(dataset) else dataset.writer
+
+
+def discard_episode_buffer(dataset: Any) -> None:
+    """``dataset.clear_episode_buffer()`` that also removes the take's frame files on 0.4.
+
+    0.4 deletes the temporary PNGs of image features only, not of video features. The next take
+    reuses the same episode folder, so a shorter re-take would be encoded together with the
+    discarded take's remaining frames. 0.7 deletes every camera's folder itself.
+    """
+    if episode_writer(dataset) is not dataset:  # 0.7
+        dataset.clear_episode_buffer()
+        return
+    buffer = dataset.episode_buffer
+    index = None if buffer is None else buffer["episode_index"]
+    dataset.clear_episode_buffer()  # waits for the image writer before deleting
+    if index is None:
+        return
+    for key in dataset.meta.camera_keys:
+        shutil.rmtree(dataset._get_image_file_dir(int(index), key), ignore_errors=True)

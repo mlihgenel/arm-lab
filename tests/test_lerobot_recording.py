@@ -65,3 +65,51 @@ def test_lerobot_h264_dataset_round_trip(tmp_path, batch_size):
     info = json.loads((path / "meta/info.json").read_text())["features"]["observation.images.front"]
     if "video.preset" in info.get("info", {}):
         assert info["info"]["video.preset"] == X264_OPTIONS["preset"]
+
+
+def test_discarded_take_leaves_no_frames_in_the_retake(tmp_path):
+    """0.4 kept the PNGs of a discarded take; a shorter re-take was encoded with them."""
+    pytest.importorskip("lerobot")
+    import av
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    shape = (32, 48, 3)
+    robot = SimpleNamespace(
+        name="so101_follower",
+        action_features={"joint.pos": float},
+        observation_features={"joint.pos": float, "front": shape},
+        cameras={"front": object()},
+    )
+    path = tmp_path / "retake"
+    backend = LeRobotDatasetBackend(
+        robot,
+        path,
+        "local/retake",
+        "synthetic frames",
+        30,
+        vcodec="h264",
+        batch_encoding_size=1,
+        image_writer_threads_per_camera=1,
+    )
+
+    def record(frames: int, brightness: int) -> None:
+        for i in range(frames):
+            image = np.full(shape, brightness, dtype=np.uint8)
+            backend.add_frame({"joint.pos": float(i), "front": image}, {"joint": 0.0})
+
+    record(6, 40)  # a long dark take ...
+    backend.discard_episode()
+    record(2, 220)  # ... re-recorded as a short bright one
+    backend.save_episode()
+    record(3, 40)  # still in the buffer when the session closes
+    backend.close()
+
+    dataset = LeRobotDataset("local/retake", root=path, video_backend="pyav")
+    assert len(dataset) == 2 and dataset.num_episodes == 1
+    frames = []
+    for video in path.glob("videos/**/*.mp4"):
+        with av.open(str(video)) as container:
+            stream = container.streams.video[0]
+            frames += [f.to_ndarray(format="rgb24").mean() for f in container.decode(stream)]
+    assert len(frames) == 2 and min(frames) > 150
+    assert not list(path.glob("images/**/*.png"))

@@ -407,7 +407,7 @@ class LeRobotDatasetBackend:
         return int(buf.get("size", 0)) if buf else 0
 
     def discard_episode(self) -> None:
-        self.ds.clear_episode_buffer()
+        lerobot_compat.discard_episode_buffer(self.ds)
 
     def save_episode(self) -> None:
         self.ds.save_episode()
@@ -416,7 +416,7 @@ class LeRobotDatasetBackend:
         ds = self.ds
         try:
             if self.frames_in_buffer():
-                ds.clear_episode_buffer()
+                self.discard_episode()
         finally:
             ds.finalize()
 

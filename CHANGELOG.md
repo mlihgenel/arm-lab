@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- Fixed (LeRobot 0.4 line): the frames of a discarded or re-recorded take stayed on disk and
+  could be appended to the next take's video. Check datasets recorded on that line after using
+  re-record: a video with more frames than the episode is affected.
 - Fixed: the software joint limits were built on a ±100 scale while joint values are degrees.
   Joints with a wide range (such as wrist roll) were cut off near ±97°, and `joint_margin_deg`
   had no effect on narrower joints (the servos' own limits still applied). Wide joints can now
