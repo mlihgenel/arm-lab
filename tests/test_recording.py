@@ -648,19 +648,19 @@ def test_client_gone_waits_for_a_grace_period(setup, monkeypatch):
     assert factory.made[0].closed
 
 
-def test_client_gone_during_an_episode_finishes_it(setup, monkeypatch):
+def test_client_gone_during_an_episode_discards_it(setup, monkeypatch):
     import armlab.worker as worker_mod
 
-    monkeypatch.setattr(worker_mod, "CLIENT_GONE_GRACE_S", 0.1)
+    monkeypatch.setattr(worker_mod, "CLIENT_GONE_GRACE_S", 0.3)
     rig, factory, _ = setup
-    start(rig, episodes=5, episode_s=0.8)
+    start(rig, episodes=5, episode_s=30)
     assert wait_phase(rig, "ready")
     rig.cmd(C.RECORD_NEXT)
     assert wait_phase(rig, "recording")
     rig.worker.set_clients(0)
     rig.worker.client_gone()
-    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)
-    assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=5)  # not after 30 s
+    assert factory.made[0].episode_lengths == [] and factory.made[0].closed
 
 
 def test_shutdown_while_recording_closes_the_dataset(tmp_path):

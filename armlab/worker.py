@@ -267,7 +267,7 @@ class Worker:
         self._clients = n
 
     def client_gone(self) -> None:
-        # TELEOP keeps running (a person is at the arm). A recording finishes the episode in
+        # TELEOP keeps running (a person is at the arm). A recording discards the episode in
         # progress and stops; the worker acts on the flag in its own thread.
         log.info("last web client gone (state=%s)", self._state.value)
         self._client_gone_at = time.perf_counter()
@@ -1428,9 +1428,10 @@ class Worker:
         log.warning("no web client for %.0f s: stopping the recording", CLIENT_GONE_GRACE_S)
         rec.stop_requested = True
         rec.next_queued = False
-        if self._phase in ("ready", "countdown", "approach"):
+        # Nobody is watching: an episode still being recorded is discarded, not saved. A save
+        # already running finishes, then the dataset is finalized.
+        if self._state != State.SAVING:
             self._finalize_recording()
-        # recording: the episode runs to its end, is saved, then the dataset is finalized.
 
     # ------------------------------------------------------------------ snapshot
 

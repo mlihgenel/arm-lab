@@ -88,7 +88,7 @@ The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts a
 |---|---|
 | IDLE | unchanged |
 | TELEOP | continues (a person is at the leader arm) |
-| RECORDING / RESETTING | the current episode is saved, the dataset is finalised |
+| RECORDING / RESETTING | the episode being recorded is discarded, the dataset is finalised |
 | SAVING | finishes |
 | REPLAY | holds immediately |
 

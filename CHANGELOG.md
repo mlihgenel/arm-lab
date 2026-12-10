@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- When the browser is gone for more than 10 seconds, the episode being recorded is discarded
+  instead of running to its end (up to 10 minutes) with nobody watching.
 - A camera that stops during a recording now costs only the running episode: the session stays
   open, **Reconnect camera** works between episodes, and a new episode waits for frames. Before,
   the whole session ended in an error.

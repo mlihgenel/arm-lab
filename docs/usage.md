@@ -159,7 +159,7 @@ A page reload or a short tunnel drop is tolerated for 10 seconds.
 |---|---|
 | `IDLE` | Nothing |
 | `TELEOP` | Continues, since a person is at the leader arm |
-| Recording | The running episode is saved and the dataset is closed |
+| Recording | The episode being recorded is discarded (nobody was watching it) and the dataset is closed with the episodes already saved |
 | `SAVING` | Finishes |
 | `REPLAY` | The arm holds immediately |
 
