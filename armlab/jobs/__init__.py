@@ -30,7 +30,15 @@ KINDS = {
     "hub_push": "armlab.hub",
     "ssh_send": "armlab.targets",
 }
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
+
+
+def _readable(output: str) -> list[str]:
+    """Terminal output as plain lines: progress bars redraw with carriage returns and cursor
+    codes, which a web page or a file viewer would show as garbage."""
+    plain = _ANSI.sub("", output).replace("\r", "\n")
+    return [line.rstrip() for line in plain.split("\n") if line.strip()]
 
 
 def jobs_dir() -> Path:
@@ -113,7 +121,7 @@ class Store:
             data = self.log_path(job_id).read_bytes()[-64_000:]
         except FileNotFoundError:
             return ""
-        return mask("\n".join(data.decode("utf-8", "replace").splitlines()[-lines:]))
+        return mask("\n".join(_readable(data.decode("utf-8", "replace"))[-lines:]))
 
     def request_cancel(self, job_id: str) -> None:
         self._file(job_id, ".cancel").touch()

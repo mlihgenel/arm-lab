@@ -156,3 +156,14 @@ def test_a_record_being_replaced_is_read_again(tmp_path, monkeypatch):
     assert store.get(record["id"]) == record and not failures
     with pytest.raises(KeyError):
         store.get("000000000000")
+
+
+def test_progress_bars_are_shown_as_plain_lines(tmp_path):
+    store = Store(tmp_path)
+    record = store.new("sleep", None, {})
+    store.log_path(record["id"]).write_bytes(
+        b"uploading\n\r a.mp4:  50%|##  |\r a.mp4: 100%|####|\n\x1b[A\x1b[A\n\ndone\n"
+    )
+    assert store.log_tail(record["id"]) == (
+        "uploading\n a.mp4:  50%|##  |\n a.mp4: 100%|####|\ndone"
+    )
