@@ -72,7 +72,8 @@ def remote_command(activate: str | None, *words: str) -> str:
 
 
 def _ssh(target: str, command: str) -> int:
-    return subprocess.call(["ssh", "-o", "ConnectTimeout=10", target, command])
+    # `--` keeps a destination from ever being read as an ssh option
+    return subprocess.call(["ssh", "-o", "ConnectTimeout=10", "--", target, command])
 
 
 def _port_free(port: int) -> bool:
@@ -86,13 +87,28 @@ def run(args: argparse.Namespace) -> int:
     cfg = _settings(args)
     target, port = cfg["ssh"], cfg["port"]
     local = args.local_port or port
+    if target.startswith("-"):
+        print(f"error: {target!r} is not a valid SSH host (it starts with '-')", file=sys.stderr)
+        return 2
+    # Checked first: starting the remote agent and then failing here would leave it running.
+    if not _port_free(local):
+        print(
+            f"error: local port {local} is in use (an old tunnel or a local agent?); "
+            "pass --local-port",
+            file=sys.stderr,
+        )
+        return 1
 
     if not args.no_start:
         words = ["start", "--port", str(port)]
         if cfg["device"]:
             words += ["--device", cfg["device"]]
         print(f"Starting the agent on {target} ...", flush=True)
-        code = _ssh(target, remote_command(cfg["activate"], *words))
+        try:
+            code = _ssh(target, remote_command(cfg["activate"], *words))
+        except KeyboardInterrupt:
+            print("\nInterrupted while starting the agent; it may still be starting on the remote.")
+            return 130
         if code == 127:
             print(
                 "error: `armlab` was not found on the remote computer. Install it there, or "
@@ -105,13 +121,6 @@ def run(args: argparse.Namespace) -> int:
             print(f"error: starting the remote agent failed (exit {code})", file=sys.stderr)
             return code
 
-    if not _port_free(local):
-        print(
-            f"error: local port {local} is in use (an old tunnel or a local agent?); "
-            "pass --local-port",
-            file=sys.stderr,
-        )
-        return 1
     tunnel = subprocess.Popen(
         [
             "ssh",
@@ -122,6 +131,7 @@ def run(args: argparse.Namespace) -> int:
             "ServerAliveInterval=15",
             "-L",
             f"{local}:127.0.0.1:{port}",
+            "--",
             target,
         ]
     )
@@ -146,7 +156,11 @@ def run(args: argparse.Namespace) -> int:
     finally:
         if tunnel.poll() is None:
             tunnel.terminate()
-            tunnel.wait(5)
+            try:
+                tunnel.wait(5)
+            except subprocess.TimeoutExpired:
+                tunnel.kill()
+                tunnel.wait()
     if args.stop_on_exit:
         print(f"Stopping the agent on {target} (it parks the arm) ...")
         return _ssh(target, remote_command(cfg["activate"], "stop"))

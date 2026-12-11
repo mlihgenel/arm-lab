@@ -152,6 +152,80 @@ def test_remote_settings_come_from_remotes_yaml(cfg):
     assert remote._settings(args)["ssh"] == "other"
 
 
+def _remote_args(host="jet", **kw):
+    base = dict(
+        host=host, remote_env=None, device=None, port=None, local_port=None,
+        no_start=False, stop_on_exit=False, no_browser=True,
+    )  # fmt: skip
+    return argparse.Namespace(**{**base, **kw})
+
+
+@pytest.fixture
+def fake_ssh(monkeypatch):
+    calls = {"ssh": [], "popen": [], "tunnels": []}
+    monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/ssh")
+    monkeypatch.setattr(remote, "_port_free", lambda port: True)
+    monkeypatch.setattr(remote, "status_json", lambda port, timeout=0.5: {"ok": True})
+    monkeypatch.setattr(remote.subprocess, "call", lambda argv: calls["ssh"].append(argv) or 0)
+
+    class Tunnel:
+        def __init__(self, argv):
+            calls["popen"].append(argv)
+            calls["tunnels"].append(self)
+            self.killed = False
+            self.interrupted = False
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            if timeout is None and not self.killed and not self.interrupted:
+                self.interrupted = True
+                raise KeyboardInterrupt  # the user pressed Ctrl-C while the tunnel runs
+            if timeout is not None and not self.killed:
+                raise remote.subprocess.TimeoutExpired("ssh", timeout)
+            return 0
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            self.killed = True
+
+    monkeypatch.setattr(remote.subprocess, "Popen", lambda argv: Tunnel(argv))
+    return calls
+
+
+def test_connect_checks_the_local_port_before_starting_the_agent(cfg, fake_ssh, monkeypatch):
+    monkeypatch.setattr(remote, "_port_free", lambda port: False)
+    assert remote.run(_remote_args()) == 1
+    assert fake_ssh["ssh"] == [] and fake_ssh["popen"] == []
+
+
+def test_connect_rejects_a_host_that_looks_like_an_option(cfg, fake_ssh):
+    assert remote.run(_remote_args(host="-oProxyCommand=x")) == 2
+    assert fake_ssh["ssh"] == [] and fake_ssh["popen"] == []
+
+
+def test_connect_ctrl_c_closes_the_tunnel_and_kills_a_stuck_one(cfg, fake_ssh, capsys):
+    # Ctrl-C arrives in tunnel.wait(); terminate() is not enough, so wait(5) times out -> kill()
+    assert remote.run(_remote_args()) == 0
+    (start,) = fake_ssh["ssh"]
+    assert start[-3] == "--" and start[-2] == "jet"
+    assert fake_ssh["popen"][0][-2:] == ["--", "jet"]
+    assert fake_ssh["tunnels"][0].killed
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_connect_ctrl_c_while_starting_the_agent_exits_cleanly(cfg, fake_ssh, monkeypatch):
+    def interrupted(argv):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(remote.subprocess, "call", interrupted)
+    assert remote.run(_remote_args()) == 130
+    assert fake_ssh["popen"] == []
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="systemd unit: POSIX paths and quoting")
 def test_service_unit_runs_this_python_and_stops_gently():
     unit = service.render("so101", 8001)
