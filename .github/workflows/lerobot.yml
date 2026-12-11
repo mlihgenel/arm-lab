@@ -11,6 +11,8 @@ on:
     paths:
       - "armlab/hw/**"
       - "armlab/recording.py"
+      - "armlab/oscompat.py"
+      - "armlab/worker.py"
       - "armlab/datasets_tools.py"
       - "armlab/jobs/**"
       - "armlab/hub.py"
@@ -18,6 +20,8 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "tests/test_lerobot_*.py"
+      - "tests/test_hub.py"
+      - "tests/test_targets.py"
       - "tests/test_unplug.py"
       - "tests/fixtures/**"
       - ".github/workflows/lerobot.yml"
@@ -25,6 +29,8 @@ on:
     paths:
       - "armlab/hw/**"
       - "armlab/recording.py"
+      - "armlab/oscompat.py"
+      - "armlab/worker.py"
       - "armlab/datasets_tools.py"
       - "armlab/jobs/**"
       - "armlab/hub.py"
@@ -32,6 +38,8 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "tests/test_lerobot_*.py"
+      - "tests/test_hub.py"
+      - "tests/test_targets.py"
       - "tests/test_unplug.py"
       - "tests/fixtures/**"
       - ".github/workflows/lerobot.yml"
@@ -53,6 +61,7 @@ jobs:
         include:
           - { os: ubuntu-latest, python: "3.10", line: "0.4" } # JetPack 6, Pi OS Bookworm
           - { os: ubuntu-latest, python: "3.12", line: "0.7" }
+          - { os: windows-latest, python: "3.10", line: "0.4" }
           - { os: windows-latest, python: "3.12", line: "0.7" }
     name: lerobot ${{ matrix.line }} (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -70,7 +79,9 @@ jobs:
           assert line and line.name == '${{ matrix.line }}', v;
           assert c.problem(v) is None, c.problem(v)"
       - run: uv run armlab doctor --device mock
-      - run: uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_durability.py tests/test_hub.py tests/test_lerobot_compat.py tests/test_unplug.py
+      - run: >
+          uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_durability.py
+          tests/test_hub.py tests/test_targets.py tests/test_lerobot_compat.py tests/test_unplug.py
       # Can the 0.7 line train on a dataset recorded with 0.4 (a Jetson on Python 3.10)?
       - name: Train two steps on a 0.4 dataset
         if: matrix.line == '0.7' && matrix.os == 'ubuntu-latest'

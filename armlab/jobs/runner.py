@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import io
 import logging
 import os
 import subprocess
@@ -12,12 +13,56 @@ import threading
 import time
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from armlab import oscompat
 from armlab.jobs import KINDS, Store, mask, now, runner_identity
 
 CANCEL_POLL_S = 0.3
+
+
+class _JobLog(io.TextIOBase):
+    """Mask complete lines before writing them, including tokens split across writes."""
+
+    def __init__(self, output: IO[str]) -> None:
+        super().__init__()
+        self._output = output
+        self._pending: dict[int, str] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def encoding(self) -> str:
+        return self._output.encoding
+
+    def write(self, text: str) -> int:
+        thread = threading.get_ident()
+        with self._lock:
+            data = self._pending.pop(thread, "") + text
+            end = max(data.rfind("\n"), data.rfind("\r")) + 1
+            if end:
+                self._output.write(mask(data[:end]))
+                self._output.flush()
+            if end < len(data):
+                self._pending[thread] = data[end:]
+        return len(text)
+
+    def flush(self) -> None:
+        with self._lock:
+            if not self._output.closed:
+                self._output.flush()
+
+    def finish(self) -> None:
+        with self._lock:
+            for partial in self._pending.values():
+                self._output.write(mask(partial) + "\n")
+            self._pending.clear()
+            self._output.flush()
+
+
+def _relay_child_output(pipe: IO[bytes], output: IO[str]) -> None:
+    with io.TextIOWrapper(pipe, encoding="utf-8", errors="replace", newline="") as text:
+        for line in text:
+            output.write(line)
 
 
 class Context:
@@ -28,6 +73,7 @@ class Context:
         self.record = record
         self._lock = threading.Lock()
         self._child: subprocess.Popen | None = None
+        self._finished = threading.Event()
         self._committing = False
         self._written = 0.0
 
@@ -51,15 +97,28 @@ class Context:
     def child(self, command: list[str], **kwargs: Any):
         self.log("$ " + " ".join(command))
         with self._lock:
-            child = self._child = subprocess.Popen(command, **kwargs)
+            child = self._child = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs
+            )
         try:
             with child:
+                assert child.stdout is not None
+                output = threading.Thread(
+                    target=_relay_child_output, args=(child.stdout, sys.stdout), daemon=True
+                )
+                output.start()
                 try:
                     yield child
                 except BaseException:
                     with contextlib.suppress(ProcessLookupError):
                         child.kill()
                     raise
+                finally:
+                    if child.stdin is not None:
+                        with contextlib.suppress(BrokenPipeError):
+                            child.stdin.close()
+                    child.wait()
+                    output.join()
         finally:
             with self._lock:
                 self._child = None
@@ -76,6 +135,7 @@ class Context:
         with self.store.transaction():
             self.record.update(state=state, finished_at=now(), **changes)
             self.store.write(self.record)
+        self._finished.set()
         return True
 
     def finish(self, state: str, **changes: Any) -> bool:
@@ -84,7 +144,8 @@ class Context:
 
     def _watch_cancel(self) -> None:
         while not self.store.cancel_requested(self.record["id"]):
-            time.sleep(CANCEL_POLL_S)
+            if self._finished.wait(CANCEL_POLL_S):
+                return
         with self._lock:
             if self._committing or self.record["state"] != "running":
                 return
@@ -132,9 +193,16 @@ def run_job(store: Store, job_id: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     job_id, folder = argv if argv is not None else sys.argv[1:]
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    store = Store(Path(folder))
     oscompat.lower_process_priority()  # the control loop comes first
-    return run_job(Store(Path(folder)), job_id)
+    with store.log_path(job_id).open("a", encoding="utf-8", newline="") as output:
+        log = _JobLog(output)
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+            try:
+                return run_job(store, job_id)
+            finally:
+                log.finish()
 
 
 if __name__ == "__main__":

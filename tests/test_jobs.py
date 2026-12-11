@@ -18,6 +18,7 @@ from armlab.jobs import DatasetBusy, Store, busy_dataset, lock_dataset, mask
 from armlab.jobs.delete_episodes import run as delete_episodes
 from armlab.jobs.manager import JobManager, Refused
 from armlab.jobs.runner import Context
+from armlab.jobs.runner import main as run_runner
 from armlab.recording import read_sidecar, write_sidecar
 from armlab.web import app as webapp
 from tests.test_web_app import FakeWorker
@@ -229,6 +230,46 @@ def test_tokens_are_masked():
     assert mask("token hf_abcdefghijklmnop ok") == "token hf_*** ok"
     with pytest.raises(KeyError):
         Store().get("../../etc/passwd")
+
+
+def test_runner_tracebacks_are_masked_before_reaching_disk(jobs):
+    token = "hf_abcdefghijklmnop"
+    record = jobs.submit("sleep", None, {"steps": 1, "fail": f"failure with {token}"})
+    failed = wait(jobs, record["id"], "failed")
+    assert failed["message"] == "failure with hf_***"
+    output = jobs.store.log_path(record["id"]).read_text(encoding="utf-8")
+    assert "RuntimeError: failure with hf_***" in output and token not in output
+
+
+def test_runner_masks_split_library_output_and_child_output(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    record = store.new("sleep", None, {})
+    token = "hf_abcdefghijklmnop"
+    monkeypatch.setattr("armlab.oscompat.lower_process_priority", lambda: None)
+
+    def run(params, ctx):
+        sys.stderr.write("library: hf_abc")
+        sys.stderr.flush()
+        sys.stderr.write("defghijklmnop\n")
+        # Keep the token out of the command line so this tests the child's output stream.
+        with ctx.child(
+            [sys.executable, "-c", "import sys; print('child: ' + sys.stdin.read())"],
+            stdin=subprocess.PIPE,
+        ) as child:
+            assert child.stdin is not None
+            child.stdin.write(token.encode())
+            child.stdin.close()
+            assert child.wait() == 0
+        sys.stdout.write("partial: " + token)
+        return {}
+
+    monkeypatch.setattr("armlab.jobs.sleep.run", run)
+    assert run_runner([record["id"], str(tmp_path)]) == 0
+    output = store.log_path(record["id"]).read_text(encoding="utf-8")
+    assert token not in output
+    assert "child: hf_***" in output
+    assert "library: hf_***" in output
+    assert "partial: hf_***" in output
 
 
 def test_job_api(jobs):

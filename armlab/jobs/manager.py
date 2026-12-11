@@ -112,10 +112,9 @@ class JobManager:
 
     def _spawn(self, record: dict[str, Any]) -> None:
         command = [sys.executable, "-m", "armlab.jobs.runner", record["id"], str(self.store.folder)]
-        with self.store.log_path(record["id"]).open("ab") as out:
-            proc = self._procs[record["id"]] = oscompat.detached_popen(
-                command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT
-            )
+        proc = self._procs[record["id"]] = oscompat.detached_popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
         # Reserve the queue slot until the child can acquire the store lock and start.
         record.update(pid=proc.pid, process_started=runner_identity(proc.pid, record["id"]))
         self.store.write(record)
