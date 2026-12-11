@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from armlab import oscompat
+from armlab import datasets_tools, oscompat
 from armlab.hw import lerobot_compat
 from armlab.hw.base import Positions
 
@@ -40,10 +40,15 @@ class DatasetBackend(Protocol):
     def discard_episode(self) -> None: ...
 
     def save_episode(self) -> None:
-        """Write the buffered episode (may take seconds: video encoding)."""
+        """Write the buffered episode (may take seconds: video encoding). Once it returns, the
+        episode survives a crash or a power cut."""
 
     def close(self) -> None:
         """Encode anything batched and finalize; the dataset is complete afterwards."""
+
+    def recover(self) -> int | None:
+        """After a failed save and ``close``: remove what the failed episode left behind.
+        Returns the number of episodes kept, or None if the dataset could not be repaired."""
 
 
 class DatasetFactory(Protocol):
@@ -213,6 +218,10 @@ class MockDataset:
     def close(self) -> None:
         self.closed = True
         self._write_info()
+
+    def recover(self) -> int | None:
+        self.buffer = []
+        return len(self.episode_lengths) or None
 
     def _write_info(self) -> None:
         meta = self.path / "meta"
@@ -412,7 +421,11 @@ class LeRobotDatasetBackend:
         lerobot_compat.discard_episode_buffer(self.ds)
 
     def save_episode(self) -> None:
-        self.ds.save_episode()
+        started = time.time()
+        with lerobot_compat.one_file_per_episode(self.ds):
+            self.ds.save_episode()
+        lerobot_compat.close_episode_files(self.ds)
+        datasets_tools.persist(self.path, since=started)
 
     def close(self) -> None:
         ds = self.ds
@@ -421,6 +434,10 @@ class LeRobotDatasetBackend:
                 self.discard_episode()
         finally:
             ds.finalize()
+
+    def recover(self) -> int | None:
+        report = datasets_tools.repair(self.path)
+        return report.kept if report.usable else None
 
 
 def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:

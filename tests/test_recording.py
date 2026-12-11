@@ -455,6 +455,27 @@ def test_save_failure_reports_and_closes(setup):
     assert rig.follower.connected and rig.follower.torque_on  # a full disk is not a lost bus
 
 
+def test_save_failure_keeps_the_earlier_episodes(setup):
+    rig, factory, root = setup
+    start(rig, episodes=3, episode_s=0.3)
+    record_one(rig)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+
+    def broken():
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    ds.save_episode = broken
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3) and ds.closed
+    assert rig.wait_for(lambda s: "1 episode(s) kept" in (s.message or ""), timeout=3)
+    assert "No space" in rig.worker.snapshot().message
+    saved = read_sidecar(root / "demo")
+    assert saved["recording_status"] == "repaired" and saved["episodes_saved"] == 1
+    assert rig.worker.datasets()[0]["recording_status"] == "repaired"
+
+
 def test_snapshot_detects_stalled_control_during_save(setup):
     rig, factory, _ = setup
     writer_gate = threading.Event()
@@ -697,7 +718,7 @@ def test_save_past_shutdown_deadline_leaves_recording_incomplete(setup, monkeypa
     import armlab.worker as worker_mod
 
     rig, factory, root = setup
-    monkeypatch.setattr(worker_mod, "BG_JOIN_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(worker_mod, "BG_SHUTDOWN_TIMEOUT_S", 0.05)
     release = threading.Event()
     start(rig, episode_s=0.3)
     assert wait_phase(rig, "ready")

@@ -19,11 +19,13 @@ backend and the recorder have no version branches of their own (findings: LeRobo
 
 from __future__ import annotations
 
+import contextlib
 import importlib.metadata
 import logging
 import re
 import shutil
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -208,6 +210,63 @@ def discard_episode_buffer(dataset: Any) -> None:
         return
     for key in dataset.meta.camera_keys:
         shutil.rmtree(dataset._get_image_file_dir(int(index), key), ignore_errors=True)
+
+
+# ---------------------------------------------------------------- durable episodes
+# A parquet file is unreadable until its footer is written, and LeRobot appends several episodes
+# to the same data, metadata and video files, writing the footers only in finalize(). So a power
+# cut loses the whole session, and appending a video rewrites the file holding earlier episodes.
+# arm-lab gives every episode its own files, through LeRobot's own file rotation (a size limit
+# that the previous file always exceeds), and closes them right after the save.
+
+DEFAULT_DATA_FILE_MB = 100  # LeRobot's own defaults, kept in meta/info.json
+DEFAULT_VIDEO_FILE_MB = 200
+_ALWAYS_ROTATE_MB = 1e-9  # LeRobot requires a positive limit
+
+
+def _set_file_limits(info: Any, data_mb: float, video_mb: float) -> None:
+    values = {"data_files_size_in_mb": data_mb, "video_files_size_in_mb": video_mb}
+    for key, value in values.items():
+        if isinstance(info, dict):  # 0.4; 0.7 has a dataclass
+            info[key] = value
+        else:
+            setattr(info, key, value)
+
+
+def _file_limits(info: Any) -> tuple[float, float]:
+    get = info.__getitem__ if isinstance(info, dict) else lambda key: getattr(info, key)
+    return get("data_files_size_in_mb"), get("video_files_size_in_mb")
+
+
+@contextlib.contextmanager
+def one_file_per_episode(dataset: Any) -> Iterator[None]:
+    """Make the ``save_episode()`` inside start new files. After a successful save the normal
+    limits are written back to meta/info.json."""
+    info = dataset.meta.info
+    before = _file_limits(info)
+    _set_file_limits(info, _ALWAYS_ROTATE_MB, _ALWAYS_ROTATE_MB)
+    try:
+        yield
+    finally:
+        _set_file_limits(info, *before)
+    try:
+        from lerobot.datasets.io_utils import write_info
+    except ImportError:  # 0.4
+        from lerobot.datasets.utils import write_info
+    write_info(info, dataset.meta.root)
+
+
+def close_episode_files(dataset: Any) -> None:
+    """Write the parquet footers of the saved episodes without finalizing the dataset.
+
+    Only safe when every save runs inside ``one_file_per_episode``: LeRobot would otherwise
+    reopen the closed file for the next episode and overwrite it.
+    """
+    if episode_writer(dataset) is dataset:  # 0.4
+        dataset._close_writer()
+    else:
+        dataset.writer.close_writer()
+    dataset.meta._close_writer()  # flushes the buffered episode rows first
 
 
 # ---------------------------------------------------------------- follower

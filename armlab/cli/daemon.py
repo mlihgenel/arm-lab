@@ -25,6 +25,7 @@ from pathlib import Path
 from armlab import oscompat, paths
 
 START_TIMEOUT_S = 30.0
+STOP_TIMEOUT_S = 330.0  # longer than the agent waits for a running save (worker.py)
 STOP_TOKEN_ENV = "ARMLAB_STOP_TOKEN"  # passed to the agent by `start`
 STOP_TOKEN_HEADER = "X-Armlab-Stop-Token"  # sent back by `stop` (see web/app.py)
 
@@ -140,6 +141,9 @@ def stop(args: argparse.Namespace) -> int:
         return 0
     pid = int(info["pid"])
     print(f"Stopping agent (pid {pid}); it parks the arm before exiting...")
+    snap = status_json(int(info["port"]), timeout=1.0) or {}
+    if (snap.get("job") or {}).get("dataset"):
+        print("A recording is open: waiting for the dataset to be saved (can take minutes).")
     token = info.get("stop_token")
     asked = bool(token) and request_shutdown(int(info["port"]), token)
     if not asked and not oscompat.send_terminate(pid):
@@ -148,7 +152,7 @@ def stop(args: argparse.Namespace) -> int:
             "waiting for it, then it is killed without parking the arm",
             file=sys.stderr,
         )
-    end = time.monotonic() + getattr(args, "timeout", 90)
+    end = time.monotonic() + getattr(args, "timeout", STOP_TIMEOUT_S)
     while time.monotonic() < end:
         if not oscompat.pid_alive(pid):
             pid_file().unlink(missing_ok=True)
@@ -162,7 +166,7 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def restart(args: argparse.Namespace) -> int:
-    stop(argparse.Namespace(timeout=90))
+    stop(argparse.Namespace(timeout=STOP_TIMEOUT_S))
     return start(args)
 
 

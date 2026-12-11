@@ -111,8 +111,9 @@ or eviction the GET returns 404.
 - Fields not measured yet are `null`.
 
 In `/api/datasets`, `recording_status` is `in_progress` for an open session, `complete` for a
-dataset closed successfully, `incomplete` for one that failed or was cut short, and `null` for
-datasets that predate this field.
+dataset closed successfully, `repaired` for one cleaned up after a crash or a failed save,
+`incomplete` for one that failed or was cut short, and `null` for datasets that predate this
+field.
 
 ## `failure_hint`
 

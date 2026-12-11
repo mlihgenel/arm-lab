@@ -49,7 +49,7 @@ ExecStart={shlex.join(cmd)}
 RestartSec=5
 # SIGTERM makes the agent park the arm and close any dataset; give it time
 KillSignal=SIGTERM
-TimeoutStopSec=90
+TimeoutStopSec=330
 
 [Install]
 WantedBy=default.target

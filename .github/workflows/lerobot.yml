@@ -11,6 +11,7 @@ on:
     paths:
       - "armlab/hw/**"
       - "armlab/recording.py"
+      - "armlab/datasets_tools.py"
       - "pyproject.toml"
       - "uv.lock"
       - "tests/test_lerobot_*.py"
@@ -20,6 +21,7 @@ on:
     paths:
       - "armlab/hw/**"
       - "armlab/recording.py"
+      - "armlab/datasets_tools.py"
       - "pyproject.toml"
       - "uv.lock"
       - "tests/test_lerobot_*.py"
@@ -60,4 +62,4 @@ jobs:
           assert line and line.name == '${{ matrix.line }}', v;
           assert c.problem(v) is None, c.problem(v)"
       - run: uv run armlab doctor --device mock
-      - run: uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_compat.py tests/test_unplug.py
+      - run: uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_durability.py tests/test_lerobot_compat.py tests/test_unplug.py

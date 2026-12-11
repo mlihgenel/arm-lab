@@ -4,6 +4,12 @@
 
 First release as arm-lab.
 
+- Saved episodes now survive a power cut, a crash or a killed agent: each one is written to its
+  own files and flushed to the disk at once. Before, the whole session was lost.
+- `armlab dataset repair` removes what an interrupted save left behind (nothing is deleted), and
+  the agent does it itself after a failed save. `armlab dataset list` shows the datasets.
+- Stopping the agent now waits up to 5 minutes for a running save (before: 1 minute). Reinstall
+  the systemd service, if you use it, to get the longer stop timeout.
 - A camera that stops delivering frames is reopened automatically in the background, while
   teleoperation goes on.
 - Fixed: LeRobot refuses to send a goal while a camera is closed, so a camera that failed to open

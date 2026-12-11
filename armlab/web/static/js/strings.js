@@ -204,7 +204,11 @@ const T = {
   calibOther: "differs",
   calibNote: "Compared with the calibration of the arms now connected.",
   rootKinds: { write: "writable", read: "read-only" },
-  datasetStates: { in_progress: "Open session", incomplete: "Recording not completed" },
+  datasetStates: {
+    in_progress: "Open session",
+    incomplete: "Not completed: run armlab dataset repair",
+    repaired: "Repaired",
+  },
   // status.failure_hint -> user-facing explanation
   hints: {
     port_swap: "The ports may be swapped: check the ports in your device file (armlab doctor).",

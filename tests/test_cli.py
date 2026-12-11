@@ -156,7 +156,7 @@ def test_remote_settings_come_from_remotes_yaml(cfg):
 def test_service_unit_runs_this_python_and_stops_gently():
     unit = service.render("so101", 8001)
     assert f"ExecStart={sys.executable} -m armlab.agent --device so101 --port 8001" in unit
-    assert "KillSignal=SIGTERM" in unit and "TimeoutStopSec=90" in unit
+    assert "KillSignal=SIGTERM" in unit and "TimeoutStopSec=330" in unit
 
 
 def _free_port() -> int:
@@ -178,6 +178,48 @@ def test_start_status_stop_in_the_background(cfg, capsys):
     # stopped over the API (the path that also works on Windows), not by a signal
     log = (paths.default_log_dir() / "agent.log").read_text(encoding="utf-8")
     assert "shutdown requested by `armlab stop`" in log
+
+
+def test_stop_waits_longer_than_the_agent_waits_for_a_save():
+    from armlab import worker
+    from armlab.cli import daemon
+
+    assert daemon.STOP_TIMEOUT_S > worker.BG_SHUTDOWN_TIMEOUT_S + 15
+    assert f"TimeoutStopSec={daemon.STOP_TIMEOUT_S:.0f}" in service.render("so101", None)
+
+
+def test_dataset_command(cfg, capsys, monkeypatch):
+    from armlab import datasets_tools
+    from armlab.cli import dataset
+
+    root = cfg / "data" / "datasets"
+    assert main(["dataset", "list", "--device", "mock"]) == 0
+    assert "No datasets" in capsys.readouterr().out
+    assert main(["dataset", "repair", "missing", "--device", "mock"]) == 2
+    assert "no dataset at" in capsys.readouterr().err
+
+    (root / "demo" / "meta").mkdir(parents=True)
+    (root / "demo" / "meta" / "info.json").write_text(
+        '{"total_episodes": 2, "total_frames": 60, "fps": 30, "features": {}}'
+    )
+    assert main(["dataset", "list", "--device", "mock"]) == 0
+    assert "2 episodes" in capsys.readouterr().out
+
+    seen = []
+
+    def fake_repair(path, *, dry_run=False):
+        seen.append((path, dry_run))
+        return datasets_tools.RepairReport(path, "repaired", kept=2, moved=["images"])
+
+    monkeypatch.setattr(datasets_tools, "repair", fake_repair)
+    assert main(["dataset", "repair", "demo", "--dry-run", "--device", "mock"]) == 0
+    assert seen == [(root / "demo", True)]
+    assert "Can be repaired: 2 episode(s) kept" in capsys.readouterr().out
+
+    # never touch the dataset a running agent is recording
+    monkeypatch.setattr(dataset, "_recording_path", lambda args: (root / "demo").resolve())
+    assert main(["dataset", "repair", "demo", "--device", "mock"]) == 2
+    assert len(seen) == 1 and "recording this dataset" in capsys.readouterr().err
 
 
 def test_doctor_prints_ascii_where_the_console_cannot_show_marks(cfg, capsys, monkeypatch):

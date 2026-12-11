@@ -7,6 +7,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab devices           list device files
     armlab serve             run the agent in the foreground (opens the panel)
     armlab start|stop|restart|status|logs   run the agent in the background
+    armlab dataset list|repair              recorded datasets; repair after a crash
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
     armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
 
@@ -65,13 +66,18 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--timeout",
         type=float,
-        default=90,
+        default=daemon.STOP_TIMEOUT_S,
         help="seconds to wait for a clean exit before killing the agent",
     )
     sub.add_parser("status", help="show whether the background agent runs")
     s = sub.add_parser("logs", help="show the agent log")
     s.add_argument("-n", "--lines", type=int, default=50)
     s.add_argument("-f", "--follow", action="store_true")
+
+    s = sub.add_parser("dataset", help="list or repair recorded datasets")
+    from armlab.cli import dataset
+
+    dataset.add_arguments(s)
 
     s = sub.add_parser("connect", help="start the agent on another computer and open a tunnel")
     from armlab.cli import remote
@@ -107,6 +113,10 @@ def main(argv: list[str] | None = None) -> int:
         from armlab.cli import daemon
 
         return getattr(daemon, cmd)(args)
+    if cmd == "dataset":
+        from armlab.cli.dataset import run
+
+        return run(args)
     if cmd == "connect":
         from armlab.cli.remote import run
 

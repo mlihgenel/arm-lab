@@ -130,3 +130,11 @@ visible and bound to the Space key.
 user-paced (countdown, record, reset). During recording the worker reads joint positions from the
 bus and the newest camera frame (a frame reused twice is counted in `camera_dup_frames`). A
 sidecar `meta/armlab.json` stores calibration hashes and versions.
+
+A parquet file is unreadable until its footer is written, and LeRobot writes footers only when a
+session ends, appending several episodes to the same files. arm-lab therefore saves each episode
+into its own data, metadata and video files (through LeRobot's size-based file rotation), closes
+the parquet files and flushes them to the disk, all on the background save thread. The cost is
+one set of files per episode. `armlab/datasets_tools.py` repairs what a crash leaves behind; the
+LeRobot internals involved are in `lerobot_compat.py` and are tested by killing the writer
+process (`tests/test_lerobot_durability.py`).

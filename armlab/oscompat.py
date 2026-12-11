@@ -218,6 +218,19 @@ def replace(src: Path, dst: Path, attempts: int = 20, delay_s: float = 0.05) -> 
             time.sleep(delay_s)
 
 
+def flush_to_disk(path: Path) -> None:
+    """``fsync`` a file or (POSIX) a directory, so it survives a power cut."""
+    is_dir = path.is_dir()
+    if is_dir and os.name == "nt":
+        return  # directories cannot be opened on Windows
+    # Windows only flushes handles that are open for writing.
+    fd = os.open(path, os.O_RDONLY if os.name != "nt" else os.O_RDWR)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def atomic_write_text(path: Path, text: str, *, durable: bool = True) -> None:
     """Write a whole file or nothing: a crash never leaves half a file.
 

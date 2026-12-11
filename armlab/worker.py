@@ -80,7 +80,7 @@ COMM_ERRNOS = {errno.EIO, errno.ENXIO, errno.ENODEV, errno.EBADF, errno.EPIPE}
 # device not functioning, no such device, operation aborted, device not connected.
 COMM_WINERRORS = {2, 22, 31, 433, 995, 1167}
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
-BG_JOIN_TIMEOUT_S = 60.0  # longest a background save/finalize may take at shutdown
+BG_SHUTDOWN_TIMEOUT_S = 300.0  # longest a background save/finalize may take at shutdown
 EXIT_PARK_TIMEOUT_S = 6.0
 SETTLE_TOLERANCE = 1.5  # normalised units: "arrived" at the rest pose
 SETTLE_MAX_S = 1.5  # extra time after the ramp to let the follower catch up
@@ -132,6 +132,7 @@ class RecSession:
     bg_t0: float = 0.0
     finalizing: bool = False
     save_failed: bool = False
+    recovered: bool = False  # repaired after a failed save or close
     sidecar_error: OSError | None = None
     camera_note: str | None = None  # an episode was discarded because the camera stopped
 
@@ -221,7 +222,7 @@ class Worker:
         self._thread.start()
         self._preview_enc.start()
 
-    def shutdown(self, timeout: float = BG_JOIN_TIMEOUT_S + 15.0) -> None:
+    def shutdown(self, timeout: float = BG_SHUTDOWN_TIMEOUT_S + 15.0) -> None:
         self._quit.set()
         self._wake.set()
         if self._thread is not None:
@@ -1288,13 +1289,24 @@ class Worker:
         self._write_recording_status(rec, "in_progress", rec.saved + 1)
 
     def _close_dataset(self, rec: RecSession) -> None:
+        error: BaseException | None = None
         try:
             rec.ds.close()
-        except BaseException:
-            self._write_recording_status(rec, "incomplete", rec.saved)
-            raise
-        status = "incomplete" if rec.save_failed else "complete"
+        except BaseException as exc:  # noqa: BLE001 - re-raised after the repair
+            error = exc
+        status = "complete"
+        if error is not None or rec.save_failed:
+            status = "incomplete"
+            try:
+                kept = rec.ds.recover()
+            except Exception:  # noqa: BLE001
+                log.exception("could not repair %s", rec.ds.path)
+            else:
+                if kept is not None:
+                    status, rec.saved, rec.recovered = "repaired", kept, True
         self._write_recording_status(rec, status, rec.saved)
+        if error is not None:
+            raise error
 
     def _account_save(self, rec: RecSession, error: BaseException | None) -> None:
         if error is None:
@@ -1359,6 +1371,12 @@ class Worker:
         self._rec = None
         if error is not None:
             log.error("finalizing %s failed: %r", rec.ds.path, error)
+        if rec.recovered:  # shown with the error that caused it, which is already on screen
+            note = f"{rec.saved} episode(s) kept in dataset '{rec.name}'."
+            if self._error_msg:
+                self._error_msg = f"{self._error_msg} {note}"
+            else:
+                self._warning = note
         if self._state == State.SAVING:
             self._set_state(State.IDLE)
             if error is not None:
@@ -1409,7 +1427,7 @@ class Worker:
         if rec is None:
             return
         if rec.bg is not None:
-            rec.bg.join(BG_JOIN_TIMEOUT_S)
+            rec.bg.join(BG_SHUTDOWN_TIMEOUT_S)
             if rec.bg.is_alive():  # never close a dataset that is still being written
                 log.error("background %s still running at shutdown; dataset left open", rec.bg_kind)
                 return

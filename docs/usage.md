@@ -152,9 +152,29 @@ repeatedly usually has a bad cable.
 Lists datasets under `datasets.write_root` (writable) and `datasets.read_roots` (read-only), with
 episodes, frames, fps, cameras, task, date and folder. Two labels matter:
 
-- **In progress**: a recording session is open.
-- **Recording incomplete**: the recording was interrupted while saving or closing, or the episode
-  counters do not match. Check the dataset before you train on it.
+- **Open session**: a recording session is open.
+- **Not completed**: the session ended without closing the dataset, or the episode counters do
+  not match. Run `armlab dataset repair <name>` before you train on it.
+- **Repaired**: what an interrupted or failed save left behind was removed.
+
+### If the power fails or a save fails
+
+Every episode is written to its own files and flushed to the disk as soon as it is saved, so a
+power cut, a crash or a killed agent costs at most the episode being recorded or saved. Afterwards,
+on the computer that holds the dataset:
+
+```bash
+armlab dataset list
+armlab dataset repair <name> --dry-run   # what would change
+armlab dataset repair <name>
+```
+
+Repair keeps the complete episodes and moves the unfinished files to `<dataset>/.repair-trash/`;
+it deletes nothing. If a damaged episode has complete ones after it, it changes nothing and says
+so. When a save fails while the agent runs (a full disk, for example), the agent repairs the
+dataset itself. Datasets recorded by earlier versions of arm-lab kept all episodes in shared
+files, which are only readable after a normal end of the session: an interrupted one cannot be
+recovered.
 
 ## Where the data goes
 
@@ -207,7 +227,8 @@ Go through this once on each new computer, with the follower's power supply with
 
 ## Stopping the agent
 
-`Ctrl-C` in `armlab serve`, or `armlab stop` for a background agent. Stopping closes an open dataset and
+`Ctrl-C` in `armlab serve`, or `armlab stop` for a background agent. Stopping closes an open dataset (a
+running save may take minutes; `armlab stop` waits up to 330 s) and
 parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. `armlab stop`
 asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
 yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.
