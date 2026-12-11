@@ -189,8 +189,7 @@ class MockArm:
     def hold(self) -> None:
         self._log("hold")
         self.goal = self._positions()
-        self._pos = dict(self.goal)
-        self.torque_on = True
+        self._pos = dict(self.goal)  # goal := present; torque is left as it is (like the real arm)
 
     def torque(self, on: bool) -> None:
         self._log("torque")

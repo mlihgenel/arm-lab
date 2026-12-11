@@ -99,10 +99,13 @@ def test_write_goal_max_relative_target() -> None:
 
 def test_hold() -> None:
     f = follower()
+    f.connect()
     f.write_goal({"shoulder_pan": 8.0})
+    f.hold()
+    assert f.torque_on  # hold does not touch torque ...
     f.torque(False)
     f.hold()
-    assert f.torque_on
+    assert not f.torque_on  # ... and never turns it back on
     assert f.goal["shoulder_pan"] == pytest.approx(f.read_positions()["shoulder_pan"], abs=0.5)
 
 
