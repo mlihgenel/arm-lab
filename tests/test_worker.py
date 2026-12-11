@@ -902,3 +902,57 @@ def test_estop_torque_off_still_cuts_torque_when_hold_fails():
         assert r.state == State.ESTOP and not r.follower.torque_on
     finally:
         r.close()
+
+
+# ---------------------------------------------------------------- transient bus errors
+
+
+def test_a_single_bus_error_does_not_release_the_arm(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    assert rig.wait_for(lambda s: s.job.phase == "follow", timeout=3)
+    held = _count_holds(rig)
+    original = rig.leader.read_positions
+    failed: list[int] = []
+
+    def flaky():
+        if not failed:
+            failed.append(1)
+            raise ConnectionError("one bad read")
+        return original()
+
+    rig.leader.read_positions = flaky
+    assert rig.wait_for(lambda s: bool(failed), timeout=2)
+    time.sleep(0.8)  # long past the confirm window
+    assert rig.state == State.TELEOP and rig.follower.connected and rig.follower.torque_on
+    assert held == [1]  # held once on the glitch, then carried on
+
+
+def test_repeated_bus_errors_release_the_arm(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+
+    def dead():
+        raise ConnectionError("gone")
+
+    rig.leader.read_positions = dead
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=3)
+    assert not rig.follower.connected
+
+
+def test_one_bus_error_with_the_adapter_gone_releases_at_once(rig):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    rig.device.robot.port = "/dev/armlab-no-such-adapter"
+    original = rig.leader.read_positions
+    failed: list[int] = []
+
+    def once():
+        if not failed:
+            failed.append(1)
+            raise ConnectionError("unplugged")
+        return original()
+
+    rig.leader.read_positions = once
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=2)
+    assert not rig.follower.connected

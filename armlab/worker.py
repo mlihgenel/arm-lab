@@ -94,6 +94,12 @@ COMM_ERRNOS = {errno.EIO, errno.ENXIO, errno.ENODEV, errno.EBADF, errno.EPIPE}
 # Windows error codes of a serial port whose USB device went away: file not found, bad command,
 # device not functioning, no such device, operation aborted, device not connected.
 COMM_WINERRORS = {2, 22, 31, 433, 995, 1167}
+# One failed bus read (a glitch, a loose cable for a moment) must not let go of the arm: the bus
+# counts as lost after COMM_CONFIRM_N errors within COMM_CONFIRM_S (the loop runs every 16-100 ms,
+# so a dead bus is confirmed within a few ticks), or at once when the adapter is gone from the
+# system. Until then the follower is held and the loop carries on. Validate on real hardware.
+COMM_CONFIRM_N = 3
+COMM_CONFIRM_S = 0.5
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
 BG_SHUTDOWN_TIMEOUT_S = 300.0  # longest a background save/finalize may take at shutdown
 EXIT_PARK_TIMEOUT_S = 6.0
@@ -214,6 +220,7 @@ class Worker:
         self._port_list: list[serialports.SerialPort] | None = None  # cached OS port list
         self._port_list_at = -PORT_LIST_S
         self._port_list_job: threading.Thread | None = None
+        self._comm_errors: deque[float] = deque(maxlen=COMM_CONFIRM_N)
         self._preview_enc = PreviewEncoder(width=pv.width, quality=pv.quality, fps=pv.fps)
         self._clients = 0
         self._metrics: dict[str, float | None] = {}
@@ -756,6 +763,7 @@ class Worker:
             self._camera_job = None
         self._camera_failures = 0
         self._camera_retry_at = 0.0
+        self._comm_errors.clear()
         for _, arm, cfg in self._arms():
             try:
                 torque_off = cfg.disable_torque_on_disconnect if arm is self.follower else True
@@ -1012,13 +1020,46 @@ class Worker:
         self._to_error(ev.hint, ev.message)
         self._abort_recording_safely("safety", recording)
 
+    def _port_gone(self) -> bool:
+        """Is an arm's USB adapter missing from the system (cheap checks only)?"""
+        for _, _, cfg in self._arms():
+            if serialports.is_mock(cfg.port):
+                continue
+            if cfg.port.startswith("/dev/"):
+                listed = None
+            elif self._port_list is None:
+                continue  # Windows: the port list is not known yet
+            else:
+                listed = self._port_list
+            if not serialports.present(cfg.port, listed):
+                return True
+        return False
+
+    def _bus_lost(self) -> bool:
+        """Record a communication error; True when the bus counts as lost (see COMM_CONFIRM_N)."""
+        now = time.perf_counter()
+        window = max(COMM_CONFIRM_S, 3 * self._period())  # idle ticks are slower than control
+        self._comm_errors.append(now)
+        if not self._hw_connected or self._state not in MONITORED:
+            return True  # mid-connect or already released: nothing to ride out
+        recent = [t for t in self._comm_errors if now - t <= window]
+        return len(recent) >= COMM_CONFIRM_N or self._port_gone()
+
     def _fail(self, exc: Exception) -> None:
         """Latch ERROR after an unexpected exception. Never raises: every step has its own guard,
         and the state is set before any dataset work."""
         comm = _is_comm_error(exc)
-        log.error("worker error: %r", exc)
         latched = self._latched()
         recording = self._state == State.RECORDING
+        if comm and not self._bus_lost():
+            log.warning("bus error, holding and retrying: %r", exc)
+            if self._hw_connected and not latched:
+                try:
+                    self.follower.hold()
+                except Exception as hold_exc:  # noqa: BLE001
+                    log.warning("hold after bus error also failed: %s", hold_exc)
+            return
+        log.error("worker error: %r", exc)
         if self._hw_connected:
             if not latched:
                 try:
