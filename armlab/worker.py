@@ -17,7 +17,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from armlab import __version__, oscompat, serialports
@@ -31,6 +31,7 @@ from armlab.protocol import (
     CameraStatus,
     Command,
     CommandType,
+    EpisodeStats,
     ErrorCode,
     ErrorMsg,
     FailureHint,
@@ -44,6 +45,9 @@ from armlab.protocol import (
 from armlab.recording import (
     DatasetBackend,
     DatasetFactory,
+    disk_shortfall,
+    episode_bytes,
+    free_bytes,
     list_datasets,
     new_sidecar,
     validate_request,
@@ -59,6 +63,9 @@ PREVIEW_MODES = ("off", "low", "normal")
 PREVIEW_MAX_FPS = 60.0
 PREVIEW_WIDTHS = (320, 640)
 PORT_CHECK_S = 1.0  # how often the USB adapters' device paths are checked
+DISK_CHECK_S = 5.0  # how often the free disk space is read for the status
+TIMING_SLACK = 0.03  # share of frames an episode may miss before it is marked
+DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
 REC_STATES = frozenset({State.RECORDING, State.RESETTING, State.SAVING})
 MONITORED = (
     frozenset({State.IDLE, State.TELEOP, State.PARKING, State.ESTOP, State.ERROR}) | REC_STATES
@@ -133,8 +140,15 @@ class RecSession:
     finalizing: bool = False
     save_failed: bool = False
     recovered: bool = False  # repaired after a failed save or close
+    problems: list[str] = field(default_factory=list)  # found by checking the closed dataset
     sidecar_error: OSError | None = None
     camera_note: str | None = None  # an episode was discarded because the camera stopped
+    dup_start: int = 0  # camera frame reuse counter when the episode began
+    late_ticks: int = 0
+    late_max_ms: float = 0.0
+    wait_max_ms: float = 0.0
+    last: EpisodeStats | None = None  # the newest saved episode
+    pending: EpisodeStats | None = None  # the episode being saved
 
 
 class Worker:
@@ -173,6 +187,8 @@ class Worker:
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
         self._warning: str | None = None
+        # about a recording, kept until the next episode: health checks rebuild the warnings
+        self._record_note: str | None = None
         self._joints: dict[str, dict[str, float]] = {}
         self._temp: dict[str, dict[str, float]] = {}
         self._health_at: dict[str, float] = {}
@@ -191,6 +207,9 @@ class Worker:
         self._tick_stamps: deque[float] = deque(maxlen=120)
         self._tick_ms: deque[float] = deque(maxlen=600)
         self._next_t = 0.0
+        self._late_ms = 0.0  # how much later than planned the current tick started
+        self._disk_gb: float | None = None
+        self._disk_at = -DISK_CHECK_S
         self._next_health = 0.0
         self._last_publish = 0.0
         self._last_tick = time.perf_counter()
@@ -400,6 +419,7 @@ class Worker:
             )
         self._ticked_once = True
         self._last_tick = now
+        self._late_ms = max(0.0, gap_ms)
         self._poll_background(now)
         self._check_client_gone(now)
         self._watch_camera(now)
@@ -567,6 +587,7 @@ class Worker:
         self._failure_hint = None
         self._error_msg = None
         self._warning = None
+        self._record_note = None
         self._calib = {}
         try:
             for _, arm, _ in self._arms():
@@ -764,6 +785,8 @@ class Worker:
             warnings.append(self._rec.camera_note)
         elif camera := self._camera_trouble():
             warnings.append(camera)
+        if self._record_note:
+            warnings.append(self._record_note)
         self._warning = "; ".join(warnings) or None
 
     def _camera_trouble(self) -> str | None:
@@ -1110,6 +1133,9 @@ class Worker:
             return self._err(cmd, ErrorCode.UNSUPPORTED, "recording is not configured")
         if not self._camera_ok:
             return self._err(cmd, ErrorCode.RANGE, "camera not connected; recording needs a camera")
+        full = self._disk_problem(clean["episode_s"])
+        if full:
+            return self._err(cmd, ErrorCode.RANGE, full)
         path = Path(self.device.datasets.write_root).expanduser() / clean["dataset"]
         if path.exists():
             return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
@@ -1141,6 +1167,7 @@ class Worker:
             sidecar=sidecar,
         )
         self._metrics["camera_wait_max_ms"] = None
+        self._record_note = None
         self._dup_base = getattr(self.follower, "dup_frames", 0)
         # Ramp to the leader first (nothing recorded), then wait for the user in "ready".
         self.follower.torque(True)
@@ -1181,6 +1208,9 @@ class Worker:
             return None
         if self._state == State.RECORDING:
             rec.ticks += 1  # control every tick (60 Hz), a frame every `every`-th tick (30 Hz)
+            if rec.ticks > 1:
+                rec.late_max_ms = max(rec.late_max_ms, self._late_ms)
+                rec.late_ticks += self._late_ms > self._period() * 1000
             positions = None
             if (rec.ticks - 1) % rec.every != 0:
                 self._send(lead)
@@ -1196,6 +1226,7 @@ class Worker:
                     self._drop_episode_without_camera(rec, exc, now)
                     return None
                 wait_ms = (time.perf_counter() - t0) * 1000
+                rec.wait_max_ms = max(rec.wait_max_ms, wait_ms)
                 worst = self._metrics.get("camera_wait_max_ms") or 0.0
                 self._metrics["camera_wait_max_ms"] = round(max(worst, wait_ms), 1)
                 if wait_ms > CAMERA_WAIT_LOG_MS:
@@ -1248,6 +1279,11 @@ class Worker:
         if not self._camera_fresh():  # e.g. a queued episode while the camera reconnects
             self._enter_ready(now)
             return
+        full = self._disk_problem(rec.episode_s)
+        if full:  # a queued episode: say why it did not start
+            self._record_note = self._warning = full
+            self._enter_ready(now)
+            return
         if rec.countdown_s <= 0:
             self._begin_episode(now)
             return
@@ -1261,7 +1297,10 @@ class Worker:
         rec.frames = 0
         rec.ticks = 0
         rec.camera_note = None
+        self._record_note = None
         rec.phase_t0 = now
+        rec.dup_start = getattr(self.follower, "dup_frames", 0)
+        rec.late_ticks, rec.late_max_ms, rec.wait_max_ms = 0, 0.0, 0.0
         self._set_state(State.RECORDING)
         self._phase = "recording"
         log.info("recording episode %d/%d", rec.index + 1, rec.total)
@@ -1269,10 +1308,38 @@ class Worker:
     def _end_episode(self, now: float) -> None:
         rec = self._rec
         assert rec is not None
-        log.info("episode %d done (%d frames), saving", rec.index + 1, rec.frames)
+        rec.pending = stats = self._episode_stats(rec, now)
+        log.info(
+            "episode %d done (%d frames, %d reused camera frames, %d late ticks), saving",
+            rec.index + 1,
+            stats.frames,
+            stats.dup_frames,
+            stats.late_ticks,
+        )
         self._set_state(State.SAVING)
         self._phase = "saving"
         self._start_background("save", lambda: self._save_episode(rec))
+
+    def _episode_stats(self, rec: RecSession, now: float) -> EpisodeStats:
+        wall = max(now - rec.phase_t0, 1e-6)
+        dup = getattr(self.follower, "dup_frames", 0) - rec.dup_start
+        on_time = rec.frames + 1 >= wall * rec.fps * (1 - TIMING_SLACK)
+        return EpisodeStats(
+            index=rec.index,
+            frames=rec.frames,
+            wall_s=round(wall, 2),
+            dup_frames=dup,
+            late_ticks=rec.late_ticks,
+            max_tick_late_ms=round(rec.late_max_ms, 1),
+            camera_wait_max_ms=round(rec.wait_max_ms, 1),
+            timing_ok=on_time and dup <= max(1, rec.frames * DUP_FRAMES_OK),
+        )
+
+    def _disk_problem(self, episode_s: float) -> str | None:
+        cameras = [(c.width, c.height) for c in self.device.cameras.values()]
+        folder = Path(self.device.datasets.write_root).expanduser()
+        need = episode_bytes(cameras, self.device.loop.record_hz, episode_s)
+        return disk_shortfall(folder, need)
 
     def _write_recording_status(self, rec: RecSession, status: str, saved: int) -> None:
         try:
@@ -1286,6 +1353,8 @@ class Worker:
 
     def _save_episode(self, rec: RecSession) -> None:
         rec.ds.save_episode()
+        if rec.pending is not None:
+            rec.sidecar.setdefault("episodes", []).append(rec.pending.model_dump())
         self._write_recording_status(rec, "in_progress", rec.saved + 1)
 
     def _close_dataset(self, rec: RecSession) -> None:
@@ -1307,6 +1376,11 @@ class Worker:
         self._write_recording_status(rec, status, rec.saved)
         if error is not None:
             raise error
+        if status != "incomplete" and rec.saved:
+            try:
+                rec.problems = rec.ds.validate()
+            except Exception:  # noqa: BLE001 - the dataset is closed; only the check failed
+                log.exception("could not check %s", rec.ds.path)
 
     def _account_save(self, rec: RecSession, error: BaseException | None) -> None:
         if error is None:
@@ -1357,6 +1431,7 @@ class Worker:
                 self._to_error(FailureHint.SAVE_FAILED, f"Could not save episode: {error}")
                 return
             log.info("episode %d saved in %.1f s", rec.index + 1, took)
+            rec.last = rec.pending
             rec.index += 1
             done = rec.saved >= rec.total or rec.stop_requested
             if self._state != State.SAVING or done or not rec.follow:
@@ -1371,12 +1446,16 @@ class Worker:
         self._rec = None
         if error is not None:
             log.error("finalizing %s failed: %r", rec.ds.path, error)
+        if rec.problems:
+            log.error("dataset %s failed its check: %s", rec.ds.path, "; ".join(rec.problems))
+            note = f"Dataset '{rec.name}' has problems: {rec.problems[0]}"
+            self._record_note = self._warning = note
         if rec.recovered:  # shown with the error that caused it, which is already on screen
             note = f"{rec.saved} episode(s) kept in dataset '{rec.name}'."
             if self._error_msg:
                 self._error_msg = f"{self._error_msg} {note}"
             else:
-                self._warning = note
+                self._record_note = self._warning = note
         if self._state == State.SAVING:
             self._set_state(State.IDLE)
             if error is not None:
@@ -1455,6 +1534,9 @@ class Worker:
                 cmd, ErrorCode.BUSY, "camera not delivering frames: reconnect the camera"
             )
         if phase == "ready":
+            full = self._disk_problem(rec.episode_s)
+            if full:
+                return self._err(cmd, ErrorCode.RANGE, full)
             self._start_countdown(now)
         elif phase == "countdown":
             self._begin_episode(now)
@@ -1540,7 +1622,14 @@ class Worker:
 
     def _host_status(self) -> HostStatus:
         agent, total, cores = self._cpu.read()
-        return HostStatus(cpu_agent_pct=agent, cpu_total_pct=total, cpu_cores=cores)
+        now = time.perf_counter()
+        if now - self._disk_at >= DISK_CHECK_S:
+            self._disk_at = now
+            free = free_bytes(Path(self.device.datasets.write_root).expanduser())
+            self._disk_gb = None if free is None else round(free / 1e9, 1)
+        return HostStatus(
+            cpu_agent_pct=agent, cpu_total_pct=total, cpu_cores=cores, disk_free_gb=self._disk_gb
+        )
 
     def _camera_status(self) -> CameraStatus:
         problem = self._camera_trouble()
@@ -1606,6 +1695,7 @@ class Worker:
             next_queued=rec.next_queued,
             countdown_s=rec.countdown_s,
             stop_requested=rec.stop_requested,
+            last_episode=rec.last,
         )
 
     def _rest_status(self) -> RestStatus:

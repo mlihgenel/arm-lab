@@ -1,4 +1,5 @@
-"""Keeping recorded datasets readable: flush saved episodes to disk, repair after a crash.
+"""Keeping recorded datasets readable: flush saved episodes to disk, check a closed dataset,
+repair after a crash.
 
 ``persist`` runs after every saved episode (``recording.LeRobotDatasetBackend``). ``repair``
 brings a dataset left behind by a crash, a power cut or a failed save back to a state LeRobot can
@@ -122,6 +123,11 @@ class _Files:
             file_index=row[f"videos/{key}/file_index"],
         )
 
+    def video_frames(self, video: Path) -> int:
+        if video not in self._video:
+            self._video[video] = _video_frames(video)
+        return self._video[video]
+
     def complete(self, row: dict) -> bool:
         data = self.data_path(row)
         if data not in self._data:
@@ -135,10 +141,8 @@ class _Files:
         for key in self.video_keys:
             if row.get(f"videos/{key}/file_index") is None:
                 return False
-            video = self.video_path(row, key)
-            if video not in self._video:
-                self._video[video] = _video_frames(video)
-            if self._video[video] < round(row[f"videos/{key}/to_timestamp"] * self.info["fps"]):
+            frames = self.video_frames(self.video_path(row, key))
+            if frames < round(row[f"videos/{key}/to_timestamp"] * self.info["fps"]):
                 return False
         return True
 
@@ -290,6 +294,9 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
     if sidecar is not None:
         sidecar["recording_status"] = "repaired"
         sidecar["episodes_saved"] = len(kept)
+        if "episodes" in sidecar:
+            sidecar["episodes"] = [e for e in sidecar["episodes"] if e["index"] < len(kept)]
+        sidecar.pop("validation", None)  # described the files before the repair
         sidecar["repair"] = {
             "at": datetime.now().isoformat(timespec="seconds"),
             "kept": len(kept),
@@ -300,3 +307,97 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
             path / SIDECAR, json.dumps(sidecar, indent=2, ensure_ascii=False)
         )
     return report
+
+
+# ---------------------------------------------------------------- validation
+
+
+@dataclass
+class ValidationReport:
+    path: Path
+    episodes: int = 0
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def validate(path: Path, *, save: bool = True) -> ValidationReport:
+    """Check that a closed dataset is consistent: counters, joint data and every video's frames.
+
+    The result is stored in the sidecar (``save``), where the dataset list reads it.
+    """
+    path = Path(path)
+    report = ValidationReport(path)
+    info = _read_json(path / INFO)
+    if info is None:
+        report.problems.append(f"{INFO} is missing or unreadable")
+        return report
+    rows: list[dict] = []
+    for file in sorted(path.glob("meta/episodes/chunk-*/file-*.parquet")):
+        table = _read_table(file)
+        if table is None:
+            report.problems.append(f"{file.relative_to(path).as_posix()} is unreadable")
+        else:
+            rows += table.to_pylist()
+    report.episodes = len(rows)
+    sidecar = _read_json(path / SIDECAR)
+
+    if [r.get("episode_index") for r in rows] != list(range(len(rows))):
+        report.problems.append("episode numbers are not consecutive")
+    if info.get("total_episodes") != len(rows):
+        report.problems.append(
+            f"info.json counts {info.get('total_episodes')} episodes, {len(rows)} are stored"
+        )
+    if info.get("total_frames") != sum(r["length"] for r in rows):
+        report.problems.append("info.json counts a different number of frames")
+    if sidecar and sidecar.get("episodes_saved") not in (None, len(rows)):
+        report.problems.append(
+            f"the recording saved {sidecar['episodes_saved']} episodes, {len(rows)} are stored"
+        )
+
+    files = _Files(path, info)
+    video_rows: dict[Path, float] = {}  # video file -> frames its episodes need
+    for row in rows:
+        if not files.complete(row):
+            report.problems.append(f"episode {row['episode_index']}: data or video is missing")
+        for key in files.video_keys:
+            if row.get(f"videos/{key}/file_index") is not None:
+                video = files.video_path(row, key)
+                video_rows[video] = video_rows.get(video, 0) + row["length"]
+    for video, needed in video_rows.items():
+        frames = files.video_frames(video)
+        if frames > needed + 1:  # e.g. frames of a discarded take
+            report.problems.append(
+                f"{video.relative_to(path).as_posix()} has {frames} frames, expected {needed:.0f}"
+            )
+    for file in sorted(path.glob("data/*/*.parquet")):
+        problem = _bad_numbers(file)
+        if problem:
+            report.problems.append(f"{file.relative_to(path).as_posix()}: {problem}")
+
+    if save and sidecar is not None:
+        sidecar["validation"] = {
+            "ok": report.ok,
+            "problems": report.problems,
+            "checked_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        oscompat.atomic_write_text(
+            path / SIDECAR, json.dumps(sidecar, indent=2, ensure_ascii=False)
+        )
+    return report
+
+
+def _bad_numbers(file: Path) -> str | None:
+    import numpy as np
+
+    table = _read_table(file)
+    if table is None:
+        return "unreadable"
+    for column in ("action", "observation.state"):
+        if column in table.column_names:
+            values = np.array(table.column(column).to_pylist(), dtype=float)
+            if not np.isfinite(values).all():
+                return f"{column} contains NaN or infinity"
+    return None

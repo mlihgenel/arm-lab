@@ -216,6 +216,14 @@ def test_dataset_command(cfg, capsys, monkeypatch):
     assert seen == [(root / "demo", True)]
     assert "Can be repaired: 2 episode(s) kept" in capsys.readouterr().out
 
+    monkeypatch.setattr(
+        datasets_tools,
+        "validate",
+        lambda path: datasets_tools.ValidationReport(path, episodes=2, problems=["bad video"]),
+    )
+    assert main(["dataset", "validate", "demo", "--device", "mock"]) == 1
+    assert "problems found\n  bad video" in capsys.readouterr().out
+
     # never touch the dataset a running agent is recording
     monkeypatch.setattr(dataset, "_recording_path", lambda args: (root / "demo").resolve())
     assert main(["dataset", "repair", "demo", "--device", "mock"]) == 2

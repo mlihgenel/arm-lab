@@ -110,9 +110,15 @@ or eviction the GET returns 404.
   is only verified by `connect`.
 - Fields not measured yet are `null`.
 
+`host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
+the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
+`max_tick_late_ms`, `camera_wait_max_ms`, `timing_ok`). `/api/datasets` entries also carry
+`problems` (findings of the dataset check) and `timing_problems` (episodes marked).
+
 In `/api/datasets`, `recording_status` is `in_progress` for an open session, `complete` for a
 dataset closed successfully, `repaired` for one cleaned up after a crash or a failed save,
-`incomplete` for one that failed or was cut short, and `null` for datasets that predate this
+`incomplete` for one that failed or was cut short, `invalid` for a closed one that failed its
+check, and `null` for datasets that predate this
 field.
 
 ## `failure_hint`

@@ -29,6 +29,8 @@ const T = {
   checkArms: "Arms connected",
   checkCalib: "Calibration matches the motors",
   checkCamera: "Camera delivering frames",
+  checkDisk: (free, wanted) => free === null ? "Disk space unknown"
+    : wanted === undefined ? `Disk: ${free} GB free` : `Disk: ${free} GB free, ${wanted.toFixed(1)} GB wanted`,
   checkRest: "Rest pose saved (optional)",
   connectFirst: "Connect the arms on the Control page",
   datasetDetails: "Dataset",
@@ -208,7 +210,11 @@ const T = {
     in_progress: "Open session",
     incomplete: "Not completed: run armlab dataset repair",
     repaired: "Repaired",
+    invalid: "Check failed",
   },
+  timingProblems: (n) => `${n} episode(s) with timing problems`,
+  lastEpisode: (e) => `Episode ${e.index + 1} saved: ${e.frames} frames, ${e.dup_frames} reused camera frames` +
+    (e.timing_ok ? "" : " · timing problem"),
   // status.failure_hint -> user-facing explanation
   hints: {
     port_swap: "The ports may be swapped: check the ports in your device file (armlab doctor).",

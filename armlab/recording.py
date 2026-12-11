@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -28,6 +29,7 @@ SIDECAR = "armlab.json"  # our own metadata next to LeRobot's meta/info.json
 OLD_SIDECARS = ("robotlab.json",)  # datasets recorded before the project was renamed
 MIN_EPISODE_S = 1.0  # the panel uses the same bounds
 DEFAULT_COUNTDOWN_S = 3.0
+DISK_MARGIN_BYTES = 1 << 30  # free space kept beyond two episodes' worth of frames
 
 
 class DatasetBackend(Protocol):
@@ -49,6 +51,9 @@ class DatasetBackend(Protocol):
     def recover(self) -> int | None:
         """After a failed save and ``close``: remove what the failed episode left behind.
         Returns the number of episodes kept, or None if the dataset could not be repaired."""
+
+    def validate(self) -> list[str]:
+        """Check the closed dataset; returns what is wrong with it."""
 
 
 class DatasetFactory(Protocol):
@@ -106,6 +111,34 @@ def read_sidecar(path: Path) -> dict[str, Any]:
     return {}
 
 
+def episode_bytes(cameras: list[tuple[int, int]], fps: float, episode_s: float) -> int:
+    """Disk space one episode needs while it is recorded: uncompressed frames (deleted after
+    encoding) plus about 5% for the video and the joint data."""
+    return int(sum(w * h * 3 for w, h in cameras) * fps * episode_s * 1.05)
+
+
+def free_bytes(folder: Path) -> int | None:
+    """Free space where ``folder`` is (or will be) created; None if it cannot be asked."""
+    for candidate in (folder, *folder.parents):
+        if candidate.exists():
+            try:
+                return shutil.disk_usage(candidate).free
+            except OSError:
+                return None
+    return None
+
+
+def disk_shortfall(folder: Path, need: int) -> str | None:
+    """Why an episode of ``need`` bytes should not be started, or None."""
+    free = free_bytes(folder)
+    if free is None or free >= 2 * need + DISK_MARGIN_BYTES:
+        return None
+    return (
+        f"not enough disk space: {free / 1e9:.1f} GB free, "
+        f"about {(2 * need + DISK_MARGIN_BYTES) / 1e9:.1f} GB wanted for episodes this long"
+    )
+
+
 # ---------------------------------------------------------------- listing
 
 
@@ -140,6 +173,7 @@ def list_datasets(
                 if isinstance(v, dict) and v.get("dtype") in ("video", "image")
             ]
             side_sha = (side.get("calibration") or {}).get("follower")
+            problems = sum(1 for e in side.get("episodes") or [] if e.get("timing_ok") is False)
             recording_status = side.get("recording_status")
             if recording_status == "in_progress" and ds != active_path:
                 recording_status = "incomplete"
@@ -147,6 +181,9 @@ def list_datasets(
                 "total_episodes"
             ):
                 recording_status = "incomplete"
+            check = side.get("validation") or {}
+            if recording_status in ("complete", "repaired") and check.get("ok") is False:
+                recording_status = "invalid"
             out.append(
                 {
                     "name": ds.relative_to(root.resolve()).as_posix(),  # "user/old" on Windows too
@@ -159,6 +196,8 @@ def list_datasets(
                     "task": side.get("task"),
                     "created_at": side.get("created_at"),
                     "recording_status": recording_status,
+                    "problems": check.get("problems") or [],
+                    "timing_problems": problems,
                     "calibration_ok": None
                     if not side_sha or not calib_sha
                     else side_sha == calib_sha,
@@ -222,6 +261,9 @@ class MockDataset:
     def recover(self) -> int | None:
         self.buffer = []
         return len(self.episode_lengths) or None
+
+    def validate(self) -> list[str]:
+        return []
 
     def _write_info(self) -> None:
         meta = self.path / "meta"
@@ -422,6 +464,9 @@ class LeRobotDatasetBackend:
 
     def save_episode(self) -> None:
         started = time.time()
+        missing = lerobot_compat.missing_frames(self.ds)
+        if missing:
+            raise OSError(f"{missing} camera frame(s) could not be written (disk full?)")
         with lerobot_compat.one_file_per_episode(self.ds):
             self.ds.save_episode()
         lerobot_compat.close_episode_files(self.ds)
@@ -438,6 +483,9 @@ class LeRobotDatasetBackend:
     def recover(self) -> int | None:
         report = datasets_tools.repair(self.path)
         return report.kept if report.usable else None
+
+    def validate(self) -> list[str]:
+        return datasets_tools.validate(self.path).problems
 
 
 def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:

@@ -30,7 +30,9 @@ const datasetsMixin = {
         cameras: (d.cameras || []).join(", ") || T.none,
         task: d.task || T.none,
         recordingState: T.datasetStates[d.recording_status] || "",
-        incomplete: d.recording_status === "incomplete",
+        incomplete: ["incomplete", "invalid"].includes(d.recording_status),
+        problems: (d.problems || []).join(" · "),
+        timing: d.timing_problems ? T.timingProblems(d.timing_problems) : "",
         calib: d.calibration_ok === true ? T.calibSame
           : d.calibration_ok === false ? T.calibOther : T.none,
         calibBad: d.calibration_ok === false,

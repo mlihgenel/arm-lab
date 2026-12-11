@@ -116,6 +116,19 @@ class CalibrationStatus(BaseModel):
     diff: dict[str, dict[str, list[int]]] = Field(default_factory=dict)
 
 
+class EpisodeStats(BaseModel):
+    """How well one episode was recorded (also kept per episode in the dataset's sidecar)."""
+
+    index: int
+    frames: int
+    wall_s: float
+    dup_frames: int  # observations that reused the previous camera frame
+    late_ticks: int  # control ticks more than one period late
+    max_tick_late_ms: float
+    camera_wait_max_ms: float
+    timing_ok: bool  # frames match the elapsed time and few camera frames were reused
+
+
 class JobStatus(BaseModel):
     """Current job. ``phase``:
     teleop: "approach" | "follow"; rest/park: "parking";
@@ -147,6 +160,7 @@ class JobStatus(BaseModel):
     next_queued: bool = False  # "next" pressed while saving: countdown starts after the save
     countdown_s: float | None = None
     stop_requested: bool | None = None
+    last_episode: EpisodeStats | None = None  # the newest saved episode
 
 
 class RestStatus(BaseModel):
@@ -175,6 +189,7 @@ class HostStatus(BaseModel):
     cpu_agent_pct: float | None = None  # agent process, 100 = one core (like top)
     cpu_total_pct: float | None = None  # whole device, share of all cores; None off Linux
     cpu_cores: int | None = None
+    disk_free_gb: float | None = None  # where recordings are written
 
 
 class HealthSampleStatus(BaseModel):

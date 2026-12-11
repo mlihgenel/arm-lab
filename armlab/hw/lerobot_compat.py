@@ -212,6 +212,25 @@ def discard_episode_buffer(dataset: Any) -> None:
         shutil.rmtree(dataset._get_image_file_dir(int(index), key), ignore_errors=True)
 
 
+def missing_frames(dataset: Any) -> int:
+    """Camera frames of the buffered episode that are not on disk.
+
+    LeRobot's image writer threads only log a failed write (a full disk, for example), and the
+    video would then be encoded from fewer frames than the episode has.
+    """
+    writer = episode_writer(dataset)
+    buffer = writer.episode_buffer
+    if not buffer or not buffer.get("size"):
+        return 0
+    writer._wait_image_writer()
+    index = int(buffer["episode_index"])
+    missing = 0
+    for key in dataset.meta.video_keys:
+        folder = writer._get_image_file_dir(index, key)
+        missing += max(0, buffer["size"] - sum(1 for _ in folder.glob("frame-*")))
+    return missing
+
+
 # ---------------------------------------------------------------- durable episodes
 # A parquet file is unreadable until its footer is written, and LeRobot appends several episodes
 # to the same data, metadata and video files, writing the footers only in finalize(). So a power

@@ -342,6 +342,8 @@
             <p class="stage queued" x-show="job().next_queued" x-text="T.nextQueued"></p>
           </div>
           <p class="stage" x-show="phase() === 'finalizing'" x-text="T.finalizingText"></p>
+          <p class="hint mono" x-show="lastEpisodeText()" :class="{ bad: job().last_episode?.timing_ok === false }"
+            x-text="lastEpisodeText()"></p>
           <p class="stage bad" x-show="job().stop_requested" x-text="T.stopRequested"></p>
         </div>
         <div class="buttons">
@@ -389,8 +391,9 @@
           <template x-for="d in datasetRows()" :key="d.key">
             <tr class="clickable" :class="{ selected: selected === d.name }" @click="openDataset(d.name)">
               <td :title="d.path"><a class="mono" :href="`#/datasets/${encodeURIComponent(d.name)}`" x-text="d.name"></a>
-                <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState"
-                  x-text="d.recordingState"></small></td>
+                <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState" :title="d.problems"
+                  x-text="d.recordingState"></small>
+                <small class="tag bad" x-show="d.timing" x-text="d.timing"></small></td>
               <td class="num" x-text="d.episodes"></td>
               <td class="num" x-text="d.frames"></td><td class="num" x-text="d.fps"></td>
               <td x-text="d.cameras"></td><td class="task" :title="d.task" x-text="d.task"></td>

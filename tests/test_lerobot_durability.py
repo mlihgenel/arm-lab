@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from armlab.datasets_tools import INFO_COPY, TRASH, repair
+from armlab.datasets_tools import INFO_COPY, TRASH, repair, validate
 from armlab.recording import LeRobotDatasetBackend, new_sidecar, write_sidecar
 
 pytest.importorskip("lerobot")
@@ -48,6 +48,13 @@ def record(backend: LeRobotDatasetBackend, episode: int) -> None:
     for i in range(FRAMES):
         image = np.full(SHAPE, 40 + 60 * episode, dtype=np.uint8)
         backend.add_frame({"joint.pos": float(i), "front": image}, {"joint": float(episode)})
+
+
+def set_saved(path: Path, episodes: int) -> None:
+    """The worker keeps this count in the sidecar; these tests drive the writer directly."""
+    sidecar = json.loads((path / "meta/armlab.json").read_text())
+    sidecar.update(episodes_saved=episodes, recording_status="complete")
+    write_sidecar(path, sidecar)
 
 
 def check(path: Path, episodes: int) -> None:
@@ -192,3 +199,86 @@ def test_nothing_is_touched_when_no_episode_is_complete(tmp_path):
     assert repair(path).status == "empty"
     assert sorted(p.relative_to(path).as_posix() for p in path.rglob("*")) == before
     backend.close()
+
+
+def test_validate_accepts_good_datasets(tmp_path):
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    for episode in range(2):
+        record(backend, episode)
+        backend.save_episode()
+    backend.close()
+    set_saved(path, 2)
+    report = validate(path)
+    assert report.ok and report.episodes == 2, report.problems
+    assert json.loads((path / "meta/armlab.json").read_text())["validation"]["ok"] is True
+
+
+def test_validate_accepts_a_dataset_with_shared_files(tmp_path):
+    """LeRobot's normal layout (and arm-lab's before one file per episode)."""
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    for episode in range(3):
+        record(backend, episode)
+        backend.ds.save_episode()
+    backend.close()
+    assert len(list(path.glob("videos/*/*/*.mp4"))) == 1
+    set_saved(path, 3)
+    report = validate(path)
+    assert report.ok, report.problems
+
+
+def test_validate_finds_missing_and_surplus_video_and_bad_numbers(tmp_path):
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    for episode in range(2):
+        record(backend, episode)
+        backend.save_episode()
+    backend.add_frame(
+        {"joint.pos": float("nan"), "front": np.zeros(SHAPE, dtype=np.uint8)}, {"joint": 0.0}
+    )
+    backend.save_episode()
+    backend.close()
+    videos = sorted(path.glob("videos/*/*/*.mp4"))
+    videos[0].write_bytes(videos[0].read_bytes()[:200])  # cut off
+    videos[1].write_bytes(videos[2].read_bytes())  # 1 frame instead of 4 ...
+    report = validate(path)
+    text = " | ".join(report.problems)
+    assert "episode 0: data or video is missing" in text
+    assert "episode 1: data or video is missing" in text
+    assert "NaN" in text
+    stored = json.loads((path / "meta/armlab.json").read_text())["validation"]
+    assert stored["ok"] is False and stored["problems"] == report.problems
+
+
+def test_validate_finds_surplus_video_frames(tmp_path):
+    """The signature of the old re-record bug: more video frames than the episode has."""
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    record(backend, 0)
+    record(backend, 0)  # 8 frames
+    backend.save_episode()
+    record(backend, 1)
+    backend.save_episode()
+    backend.close()
+    videos = sorted(path.glob("videos/*/*/*.mp4"))
+    videos[1].write_bytes(videos[0].read_bytes())  # 8 frames for a 4-frame episode
+    problems = validate(path).problems
+    assert any("has 8 frames, expected 4" in p for p in problems), problems
+
+
+def test_a_frame_that_was_not_written_fails_the_save(tmp_path):
+    from armlab.hw import lerobot_compat
+
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    record(backend, 0)
+    backend.save_episode()
+    record(backend, 1)
+    lerobot_compat.episode_writer(backend.ds)._wait_image_writer()
+    next(path.glob("images/**/frame-*")).unlink()
+    with pytest.raises(OSError, match="1 camera frame"):
+        backend.save_episode()
+    backend.close()
+    assert backend.recover() == 1
+    check(path, 1)

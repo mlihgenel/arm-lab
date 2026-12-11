@@ -7,7 +7,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab devices           list device files
     armlab serve             run the agent in the foreground (opens the panel)
     armlab start|stop|restart|status|logs   run the agent in the background
-    armlab dataset list|repair              recorded datasets; repair after a crash
+    armlab dataset list|validate|repair     recorded datasets; check, repair after a crash
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
     armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
 
@@ -74,7 +74,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("-n", "--lines", type=int, default=50)
     s.add_argument("-f", "--follow", action="store_true")
 
-    s = sub.add_parser("dataset", help="list or repair recorded datasets")
+    s = sub.add_parser("dataset", help="list, check or repair recorded datasets")
     from armlab.cli import dataset
 
     dataset.add_arguments(s)

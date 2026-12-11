@@ -112,6 +112,10 @@ const recordMixin = {
       const n = typeof j.episode === "number" ? j.episode + 1 : T.none;
       return T.episodeProgress(n, j.episodes_total ?? T.none, j.episodes_saved ?? 0);
     },
+    lastEpisodeText() {
+      const e = this.job().last_episode;
+      return e ? T.lastEpisode(e) : "";
+    },
     recPhaseText() { return T.recPhases[this.phase()] || this.phase() || T.none; },
     recFrameText() {
       const j = this.status.job || {};

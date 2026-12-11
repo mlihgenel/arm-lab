@@ -57,7 +57,21 @@ const routerMixin = {
         { label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
         { label: T.checkCamera, ok: this.cameraReachable() && !camera.problem },
         { label: T.checkRest, ok: this.restValid(), optional: true },
+        this.diskCheck(),
       ];
+    },
+    // Room for the temporary frames of an episode this long (the agent applies the same rule).
+    diskCheck() {
+      const free = (this.status.host || {}).disk_free_gb;
+      const cameras = Object.values((this.cfg || {}).cameras || {});
+      const fps = ((this.cfg || {}).loop || {}).record_hz;
+      if (typeof free !== "number" || !cameras.length || !fps) {
+        return { label: T.checkDisk(typeof free === "number" ? free : null), ok: true };
+      }
+      const bytes = cameras.reduce((n, c) => n + c.width * c.height * 3, 0) * fps *
+        (Number(this.form.episode_s) || 0) * 1.05;
+      const wanted = (2 * bytes + 2 ** 30) / 1e9;
+      return { label: T.checkDisk(free, wanted), ok: free >= wanted };
     },
     metricTiles() {
       const metrics = this.status.metrics || {};

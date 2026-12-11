@@ -4,6 +4,11 @@
 
 First release as arm-lab.
 
+- An episode no longer starts without enough free disk space, and a camera frame that could not
+  be written fails the save instead of producing a video shorter than the episode.
+- Each episode gets quality statistics (frames, reused camera frames, late control ticks), shown
+  in the panel and kept in the dataset.
+- Every dataset is checked when it closes; `armlab dataset validate` does it on demand.
 - Saved episodes now survive a power cut, a crash or a killed agent: each one is written to its
   own files and flushed to the disk at once. Before, the whole session was lost.
 - `armlab dataset repair` removes what an interrupted save left behind (nothing is deleted), and

@@ -476,6 +476,78 @@ def test_save_failure_keeps_the_earlier_episodes(setup):
     assert rig.worker.datasets()[0]["recording_status"] == "repaired"
 
 
+def fake_disk(monkeypatch, free_gb):
+    import shutil as sh
+
+    import armlab.recording as recording
+
+    usage = sh._ntuple_diskusage(10**12, 0, int(free_gb * 1e9))
+    monkeypatch.setattr(recording.shutil, "disk_usage", lambda path: usage)
+
+
+def test_recording_needs_free_disk_space(setup, monkeypatch):
+    rig, factory, _ = setup
+    fake_disk(monkeypatch, 0.5)
+    result = start(rig)
+    assert isinstance(result, ErrorMsg) and result.code == ErrorCode.RANGE
+    assert "not enough disk space" in result.message and not factory.made
+
+    fake_disk(monkeypatch, 50)
+    assert isinstance(start(rig, episodes=3, episode_s=0.3), Ack)
+    assert wait_phase(rig, "ready")
+    fake_disk(monkeypatch, 0.5)  # it filled up between two episodes
+    result = rig.cmd(C.RECORD_NEXT)
+    assert isinstance(result, ErrorMsg) and "not enough disk space" in result.message
+    assert phase(rig) == "ready"
+
+
+def test_the_status_reports_free_disk_space(setup):
+    rig, _, _ = setup
+    assert rig.wait_for(lambda s: (s.host.disk_free_gb or 0) > 0)
+
+
+def test_every_episode_gets_quality_statistics(setup):
+    rig, _, root = setup
+    start(rig, episodes=2, episode_s=0.5)
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.job.last_episode is not None)
+    last = rig.worker.snapshot().job.last_episode
+    assert last.index == 0 and 10 <= last.frames <= 17 and 0.4 < last.wall_s < 0.8
+    assert last.timing_ok
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3)
+    saved = read_sidecar(root / "demo")["episodes"]
+    assert [e["index"] for e in saved] == [0, 1] and saved[0]["frames"] == last.frames
+    assert rig.worker.datasets()[0]["timing_problems"] == 0
+
+
+def test_a_failed_check_is_reported(setup):
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    factory.made[0].validate = lambda: ["episode 0: data or video is missing"]
+    record_one(rig)
+    assert rig.wait_for(lambda s: "has problems" in (s.message or ""), timeout=3)
+    assert rig.worker.snapshot().state == State.IDLE
+
+
+def test_list_datasets_shows_check_results_and_timing_problems(tmp_path):
+    ds = MockDataset(tmp_path / "demo", "local/demo", "t", 30)
+    ds.close()
+    write_sidecar(
+        ds.path,
+        {
+            "recording_status": "complete",
+            "episodes_saved": 0,
+            "episodes": [{"timing_ok": False}, {"timing_ok": True}],
+            "validation": {"ok": False, "problems": ["bad video"]},
+        },
+    )
+    row = list_datasets(tmp_path, [])[0]
+    assert row["recording_status"] == "invalid" and row["problems"] == ["bad video"]
+    assert row["timing_problems"] == 1
+
+
 def test_snapshot_detects_stalled_control_during_save(setup):
     rig, factory, _ = setup
     writer_gate = threading.Event()

@@ -1,4 +1,4 @@
-"""``armlab dataset``: list recorded datasets and repair one left behind by a crash."""
+"""``armlab dataset``: list, check and repair recorded datasets."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from pathlib import Path
 def add_arguments(p: argparse.ArgumentParser) -> None:
     sub = p.add_subparsers(dest="action", metavar="<action>", required=True)
     s = sub.add_parser("list", help="show the datasets of a device")
+    s.add_argument("--device", default=None, help="device name or YAML path")
+    s = sub.add_parser("validate", help="check that a dataset is complete and consistent")
+    s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--device", default=None, help="device name or YAML path")
     s = sub.add_parser("repair", help="make a dataset loadable after a crash or power cut")
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
@@ -56,9 +59,9 @@ def _recording_path(args: argparse.Namespace) -> Path | None:
     return (Path(cfg.datasets.write_root).expanduser() / name).resolve() if name else None
 
 
-def _repair(args: argparse.Namespace) -> int:
+def _closed_dataset(args: argparse.Namespace) -> Path | None:
+    """The dataset named on the command line, unless it is missing or being recorded."""
     from armlab import paths
-    from armlab.datasets_tools import repair
 
     path = Path(args.dataset).expanduser()
     if not (path / "meta").is_dir():
@@ -66,14 +69,38 @@ def _repair(args: argparse.Namespace) -> int:
             path = Path(_device(args.device).datasets.write_root).expanduser() / args.dataset
         except (paths.DeviceNotFound, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
-            return 2
+            return None
     if not (path / "meta").is_dir():
         print(f"error: no dataset at {path}", file=sys.stderr)
-        return 2
+        return None
     if _recording_path(args) == path.resolve():
-        print(
-            "error: the agent is recording this dataset; stop the recording first", file=sys.stderr
-        )
+        print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
+        return None
+    return path
+
+
+def _validate(args: argparse.Namespace) -> int:
+    from armlab.datasets_tools import validate
+
+    path = _closed_dataset(args)
+    if path is None:
+        return 2
+    try:
+        report = validate(path)
+    except ImportError as exc:
+        print(f"error: checking needs LeRobot's packages ({exc})", file=sys.stderr)
+        return 2
+    print(f"{path}\n{report.episodes} episode(s): {'OK' if report.ok else 'problems found'}")
+    for problem in report.problems:
+        print(f"  {problem}")
+    return 0 if report.ok else 1
+
+
+def _repair(args: argparse.Namespace) -> int:
+    from armlab.datasets_tools import repair
+
+    path = _closed_dataset(args)
+    if path is None:
         return 2
     try:
         report = repair(path, dry_run=args.dry_run)
@@ -99,4 +126,4 @@ def _repair(args: argparse.Namespace) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
-    return _list(args) if args.action == "list" else _repair(args)
+    return {"list": _list, "validate": _validate, "repair": _repair}[args.action](args)

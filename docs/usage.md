@@ -156,6 +156,23 @@ episodes, frames, fps, cameras, task, date and folder. Two labels matter:
 - **Not completed**: the session ended without closing the dataset, or the episode counters do
   not match. Run `armlab dataset repair <name>` before you train on it.
 - **Repaired**: what an interrupted or failed save left behind was removed.
+- **Check failed**: the dataset is not consistent (hover the label for the first findings, or run
+  `armlab dataset validate <name>`).
+
+Every dataset is checked when its session closes: episode and frame counts, joint values that are
+not numbers, and the number of frames in every video. A video with more frames than its episodes
+is how datasets recorded before the re-record fix show that problem.
+
+### Recording quality and disk space
+
+While a session runs, the panel shows how the last episode went: its frames and how many reused
+the previous camera frame. An episode is marked with a **timing problem** when it has over 3%
+fewer frames than its duration needs, or over 5% reused camera frames; the Datasets page counts
+those episodes.
+
+While an episode is recorded, its camera frames are stored uncompressed and encoded into video
+afterwards: a 640×480 camera needs about 1.7 GB per minute of episode. The Record page shows the
+free space, and an episode does not start unless there is room for two of them plus 1 GiB.
 
 ### If the power fails or a save fails
 
@@ -165,6 +182,7 @@ on the computer that holds the dataset:
 
 ```bash
 armlab dataset list
+armlab dataset validate <name>
 armlab dataset repair <name> --dry-run   # what would change
 armlab dataset repair <name>
 ```
