@@ -147,6 +147,15 @@ def disk_shortfall(folder: Path, need: int) -> str | None:
     )
 
 
+def episodes_in(path: Path) -> int | None:
+    """Episodes ``meta/info.json`` counts (what LeRobot continues from), None if unreadable."""
+    try:
+        info = json.loads((path / "meta" / "info.json").read_text(encoding="utf-8"))
+        return int(info["total_episodes"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def append_problem(path: Path, fps: int, calibration: dict[str, str | None]) -> str | None:
     """Why more episodes must not be added to the dataset at ``path``, or None."""
     try:
@@ -161,6 +170,14 @@ def append_problem(path: Path, fps: int, calibration: dict[str, str | None]) -> 
         return "the dataset was not completed: run `armlab dataset repair` first"
     if (side.get("validation") or {}).get("ok") is False:
         return "the dataset failed its check: see `armlab dataset validate`"
+    total = episodes_in(path)
+    if not total:
+        return "the dataset has no episodes: record it as a new dataset"
+    if side.get("episodes_saved") != total:
+        return (
+            f"the dataset holds {total} episodes but its record says "
+            f"{side.get('episodes_saved')}: run `armlab dataset repair` first"
+        )
     if info.get("fps") != fps:
         return f"the dataset has {info.get('fps')} fps, this device records {fps}"
     for role, sha in (side.get("calibration") or {}).items():

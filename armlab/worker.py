@@ -50,6 +50,7 @@ from armlab.recording import (
     append_problem,
     disk_shortfall,
     episode_bytes,
+    episodes_in,
     free_bytes,
     list_datasets,
     new_sidecar,
@@ -1202,7 +1203,7 @@ class Worker:
         base = 0
         if append:
             old = read_sidecar(path)
-            base = int(old.get("episodes_saved") or 0)
+            base = episodes_in(path) or 0  # meta/info.json is what LeRobot itself continues from
             session = {k: sidecar[k] for k in ("task", "device", "created_at", "versions")}
             session["first_episode"] = base
             sidecar = {**old, "sessions": [*old.get("sessions", []), session]}
@@ -1221,8 +1222,8 @@ class Worker:
             if ds is not None:
                 with contextlib.suppress(Exception):
                     ds.close()
-                if not append:
-                    shutil.rmtree(path, ignore_errors=True)  # just created and empty
+            if not append:
+                shutil.rmtree(path, ignore_errors=True)  # just created and empty
             what = "open" if append else "create"
             return self._err(cmd, ErrorCode.INTERNAL, f"could not {what} dataset: {exc}")
         self._rec = RecSession(
@@ -1429,6 +1430,16 @@ class Worker:
             rec.sidecar.setdefault("episodes", []).append(rec.pending.model_dump())
         self._write_recording_status(rec, "in_progress", rec.saved + 1)
 
+    @staticmethod
+    def _adopt_repair_record(rec: RecSession) -> None:
+        """The repair rewrote the sidecar (repair record, filtered episodes): keep that."""
+        disk = read_sidecar(rec.ds.path)
+        for key in ("episodes", "repair", "validation"):
+            if key in disk:
+                rec.sidecar[key] = disk[key]
+            else:
+                rec.sidecar.pop(key, None)
+
     def _close_dataset(self, rec: RecSession) -> None:
         error: BaseException | None = None
         try:
@@ -1445,6 +1456,11 @@ class Worker:
             else:
                 if kept is not None:
                     status, rec.saved, rec.recovered = "repaired", kept - rec.base, True
+                    self._adopt_repair_record(rec)
+        if status == "complete" and rec.base + rec.saved == 0:
+            # a new dataset without episodes would only be listed as a "complete" empty one
+            shutil.rmtree(rec.ds.path, ignore_errors=True)
+            return
         self._write_recording_status(rec, status, rec.saved)
         if error is not None:
             raise error

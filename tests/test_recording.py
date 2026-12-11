@@ -625,6 +625,88 @@ def test_a_dataset_that_cannot_be_opened_is_left_alone(setup):
     assert read_sidecar(root / "demo") == before and info(root / "demo")["total_episodes"] == 1
 
 
+def test_a_session_without_episodes_leaves_no_dataset_behind(setup):
+    rig, factory, root = setup
+    start(rig, episodes=3, episode_s=30)
+    assert wait_phase(rig, "ready")
+    assert isinstance(rig.worker.request_stop("s").result(timeout=2), Ack)
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=4)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3)
+    assert factory.made[0].closed
+    assert not (root / "demo").exists() and rig.worker.datasets() == []
+
+
+def test_a_dataset_without_episodes_cannot_be_continued(tmp_path):
+    from armlab.recording import append_problem
+
+    ds = MockDataset(tmp_path / "empty", "local/empty", "t", 30)
+    ds.close()
+    write_sidecar(ds.path, {"recording_status": "complete", "episodes_saved": 0, "calibration": {}})
+    assert "no episodes" in append_problem(ds.path, 30, {})
+
+
+def test_continue_is_refused_when_the_record_disagrees_with_the_dataset(setup):
+    rig, factory, root = setup
+    start(rig, episodes=1, episode_s=0.3)
+    record_one(rig)
+    assert closed(rig)
+    side = read_sidecar(root / "demo")
+    write_sidecar(root / "demo", {**side, "episodes_saved": 5})
+    result = continue_recording(rig)
+    assert isinstance(result, ErrorMsg) and "holds 1 episodes" in result.message
+
+
+def test_continue_counts_from_the_dataset_not_the_record(setup):
+    from armlab.recording import episodes_in
+
+    rig, factory, root = setup
+    start(rig, episodes=2, episode_s=0.3)
+    record_one(rig)
+    record_one(rig)
+    assert closed(rig)
+    assert episodes_in(root / "demo") == 2 and episodes_in(root / "none") is None
+
+
+def test_the_repair_record_survives_closing_after_a_failed_save(setup):
+    rig, factory, root = setup
+    start(rig, episodes=3, episode_s=0.3)
+    record_one(rig)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+
+    def broken():
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def repairing_recover():
+        side = read_sidecar(ds.path)
+        side["repair"] = {"moved": ["images"]}
+        side["episodes"] = side["episodes"][:1]
+        write_sidecar(ds.path, side)
+        return 1
+
+    ds.save_episode = broken
+    ds.recover = repairing_recover
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3)
+    assert rig.wait_for(lambda s: "1 episode(s) kept" in (s.message or ""), timeout=3)
+    saved = read_sidecar(root / "demo")
+    assert saved["repair"] == {"moved": ["images"]} and len(saved["episodes"]) == 1
+
+
+def test_a_half_made_new_dataset_folder_is_removed(setup):
+    rig, _, root = setup
+
+    def half_made(path, repo_id, task, fps, *, append=False):
+        (path / "meta").mkdir(parents=True)
+        raise RuntimeError("writer configuration failed")
+
+    rig.worker._dataset_factory = half_made
+    res = start(rig, name="half")
+    assert isinstance(res, ErrorMsg) and "could not create dataset" in res.message
+    assert not (root / "half").exists()
+
+
 def test_trash_hides_a_dataset_and_restore_brings_it_back(tmp_path):
     from armlab.recording import empty_trash, restore_dataset, trash_dataset, trashed
 
