@@ -69,3 +69,14 @@ def test_send_action_bypass_matches_the_installed_lerobot():
     from lerobot.robots.so_follower import SO101Follower
 
     assert hasattr(SO101Follower.send_action, "__wrapped__")
+
+
+def test_episodes_are_saved_without_the_process_pool():
+    calls = []
+
+    class Dataset:
+        def save_episode(self, **kwargs):
+            calls.append(kwargs)
+
+    compat.save_episode(Dataset())
+    assert calls == [{"parallel_encoding": False}]

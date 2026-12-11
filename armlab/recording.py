@@ -8,6 +8,7 @@ never calls ``add_frame`` while a save is in progress, so the dataset is never u
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -597,7 +598,12 @@ class LeRobotDatasetBackend:
                 batch_encoding_size=1,
                 **video,
             )
-        _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
+        try:
+            _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self.ds.finalize()
+            raise
         log.info(
             "LeRobot episode encoding: %s%s",
             vcodec,
@@ -624,7 +630,7 @@ class LeRobotDatasetBackend:
         if missing:
             raise OSError(f"{missing} camera frame(s) could not be written (disk full?)")
         with lerobot_compat.one_file_per_episode(self.ds):
-            self.ds.save_episode()
+            lerobot_compat.save_episode(self.ds)
         lerobot_compat.close_episode_files(self.ds)
         datasets_tools.persist(self.path, since=started)
 

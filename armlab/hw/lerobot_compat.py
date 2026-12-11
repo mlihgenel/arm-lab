@@ -320,6 +320,16 @@ def one_file_per_episode(dataset: Any) -> Iterator[None]:
     write_info(info, dataset.meta.root)
 
 
+def save_episode(dataset: Any) -> None:
+    """``dataset.save_episode()`` encoding the cameras one after the other.
+
+    Both lines (0.4 and 0.7) default to ``parallel_encoding=True``: with several cameras they
+    encode in a process pool, where a spawned worker loses arm-lab's x264 patch and a forked one
+    inherits our threads (deadlock risk).
+    """
+    dataset.save_episode(parallel_encoding=False)
+
+
 def close_episode_files(dataset: Any) -> None:
     """Write the parquet footers of the saved episodes without finalizing the dataset.
 
