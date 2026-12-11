@@ -7,7 +7,6 @@ __pycache__/
 
 # Veri / model / çıktılar (git'e girmez)
 data/
-!tests/fixtures/**/data/
 datasets/
 outputs/
 models/
@@ -21,6 +20,10 @@ wandb/
 *.ckpt
 *.onnx
 *.engine
+# except the tiny dataset the tests train on
+!tests/fixtures/**/data/
+!tests/fixtures/**/*.parquet
+!tests/fixtures/**/*.mp4
 
 # Sistem / editör
 .DS_Store
