@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -138,3 +139,20 @@ def test_jobs_command(jobs, capsys):
     assert main(["jobs", "logs", record["id"]]) == 0 and "step 1" in capsys.readouterr().out
     assert main(["jobs", "cancel", record["id"]]) == 1
     assert main(["jobs", "logs", "000000000000"]) == 2
+
+
+def test_a_record_being_replaced_is_read_again(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    record = store.new("sleep", "a", {})
+    read = Path.read_text
+    failures = [PermissionError(13, "in use")] * 3
+
+    def busy(self, *args, **kwargs):
+        if self.suffix == ".json" and failures:
+            raise failures.pop()
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    assert store.get(record["id"]) == record and not failures
+    with pytest.raises(KeyError):
+        store.get("000000000000")

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from armlab import oscompat, paths
 
 ACTIVE = ("queued", "running")
 FINISHED = ("done", "failed", "cancelled", "lost")
+READ_ATTEMPTS = 10
 # kind -> module with ``run(params, ctx) -> dict``
 KINDS = {
     "sleep": "armlab.jobs.sleep",  # for tests
@@ -83,10 +85,17 @@ class Store:
         )
 
     def get(self, job_id: str) -> dict[str, Any]:
-        try:
-            return json.loads(self._file(job_id, ".json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise KeyError(job_id) from None
+        file = self._file(job_id, ".json")
+        for attempt in range(READ_ATTEMPTS):
+            try:
+                return json.loads(file.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                break
+            except (OSError, ValueError):
+                # Windows refuses a read while the other process replaces the file. A record
+                # must not seem to vanish: the manager would start a second job.
+                time.sleep(0.01 * (attempt + 1))
+        raise KeyError(job_id)
 
     def list(self) -> list[dict[str, Any]]:
         """All jobs, newest first."""
