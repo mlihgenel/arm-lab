@@ -70,6 +70,7 @@ PREVIEW_MODES = ("off", "low", "normal")
 PREVIEW_MAX_FPS = 60.0
 PREVIEW_WIDTHS = (320, 640)
 PORT_CHECK_S = 1.0  # how often the USB adapters' device paths are checked
+PORT_LIST_S = 3.0  # how often the OS port list is refreshed (Windows enumeration can be slow)
 DISK_CHECK_S = 5.0  # how often the free disk space is read for the status
 TIMING_SLACK = 0.03  # share of frames an episode may miss before it is marked
 DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
@@ -210,6 +211,9 @@ class Worker:
         self._cpu = CpuSampler()
         self._ports: dict[str, bool] = {}
         self._ports_at = -PORT_CHECK_S
+        self._port_list: list[serialports.SerialPort] | None = None  # cached OS port list
+        self._port_list_at = -PORT_LIST_S
+        self._port_list_job: threading.Thread | None = None
         self._preview_enc = PreviewEncoder(width=pv.width, quality=pv.quality, fps=pv.fps)
         self._clients = 0
         self._metrics: dict[str, float | None] = {}
@@ -1747,18 +1751,44 @@ class Worker:
         span = self._tick_stamps[-1] - self._tick_stamps[0]
         return round((len(self._tick_stamps) - 1) / span, 1) if span > 0 else None
 
-    def _port_status(self) -> dict[str, bool]:
-        """Is each arm's USB adapter plugged in? Never opens the bus (serialports.present)."""
+    def _refresh_port_list(self) -> None:  # runs on a helper thread: it only lists, never opens
+        try:
+            self._port_list = serialports.list_ports()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("listing the serial ports failed: %s", exc)
+
+    def _cached_port_list(self) -> list[serialports.SerialPort] | None:
+        """The last OS port list (None before the first one is ready). The listing itself runs off
+        the worker thread: on Windows it can take long enough to stall the 60 Hz loop."""
         now = time.perf_counter()
-        if now - self._ports_at >= PORT_CHECK_S:
-            self._ports_at = now
+        job = self._port_list_job
+        if (job is None or not job.is_alive()) and now - self._port_list_at >= PORT_LIST_S:
+            self._port_list_at = now
+            self._port_list_job = threading.Thread(
+                target=self._refresh_port_list, name="armlab-ports", daemon=True
+            )
+            self._port_list_job.start()
+        return self._port_list
+
+    def _port_status(self) -> dict[str, bool]:
+        """Is each arm's USB adapter plugged in? Never opens the bus (serialports.present).
+        Never raises: a failure here must not turn into a worker error."""
+        now = time.perf_counter()
+        if now - self._ports_at < PORT_CHECK_S:
+            return dict(self._ports)
+        self._ports_at = now
+        try:
             ports = [cfg.port for _, _, cfg in self._arms()]
-            # /dev paths are checked on the filesystem; COM ports need one listing for both arms
+            # /dev paths are checked on the filesystem; COM ports need the port list for both arms
             on_fs = all(p.startswith("/dev/") or serialports.is_mock(p) for p in ports)
-            listed = None if on_fs else serialports.list_ports()
+            listed = None if on_fs else self._cached_port_list()
+            if not on_fs and listed is None:
+                return dict(self._ports)  # first listing not ready yet
             self._ports = {
                 role: serialports.present(cfg.port, listed) for role, _, cfg in self._arms()
             }
+        except Exception as exc:  # noqa: BLE001
+            log.warning("checking the USB adapters failed: %s", exc)
         return dict(self._ports)
 
     def _host_status(self) -> HostStatus:

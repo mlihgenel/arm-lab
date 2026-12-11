@@ -655,6 +655,17 @@ def test_estop_reset_after_losing_the_bus_goes_to_disconnected(rig):
     assert snap.state == State.DISCONNECTED and snap.failure_hint is None
 
 
+def _ports_now(r) -> dict[str, bool]:
+    """Force a port check, waiting for the helper thread that lists the OS ports."""
+    w = r.worker
+    w._port_list_at = w._ports_at = -100.0
+    w._port_status()
+    if w._port_list_job is not None:
+        w._port_list_job.join(2)
+    w._ports_at = -100.0
+    return w._port_status()
+
+
 def test_status_reports_usb_adapter_presence(monkeypatch):
     from armlab import serialports
 
@@ -663,12 +674,32 @@ def test_status_reports_usb_adapter_presence(monkeypatch):
     r = make()
     try:
         r.device.robot.port = "COM4"  # not a /dev path: checked against the port list
-        r.worker._ports_at = -10.0
-        assert r.worker._port_status() == {"follower": False, "leader": True}  # mock:// leader
+        assert _ports_now(r) == {"follower": False, "leader": True}  # mock:// leader
         listed.append(serialports.SerialPort("COM4", "A1", ""))  # plugged in
-        r.worker._ports_at = -10.0
-        assert r.worker._port_status()["follower"] is True
+        assert _ports_now(r)["follower"] is True
         assert r.wait_for(lambda s: s.ports.get("follower") is True)
+    finally:
+        r.close()
+
+
+def test_port_listing_never_runs_on_the_worker_thread_and_never_raises(monkeypatch):
+    from armlab import serialports
+
+    seen: list[str] = []
+
+    def listing():
+        seen.append(threading.current_thread().name)
+        raise OSError("SetupAPI failed")
+
+    monkeypatch.setattr(serialports, "list_ports", listing)
+    r = make()
+    try:
+        r.device.robot.port = "COM4"
+        r.cmd(C.CONNECT)
+        _ports_now(r)
+        time.sleep(0.3)
+        assert seen and "armlab-worker" not in seen
+        assert r.state == State.IDLE and r.worker._thread.is_alive()  # no _fail from the listing
     finally:
         r.close()
 
