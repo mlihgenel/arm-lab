@@ -48,7 +48,6 @@ def test_the_0_7_line_trains_on_it(tmp_path):
         "--num_workers=0",
         "--log_freq=1",
         "--save_checkpoint=false",
-        "--wandb.enable=false",
         f"--output_dir={tmp_path / 'out'}",
     ]
     done = subprocess.run(command, capture_output=True, text=True, timeout=600)
