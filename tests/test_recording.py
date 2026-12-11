@@ -977,6 +977,19 @@ def test_list_datasets_reads_write_and_read_roots(tmp_path):
     assert all(d["cameras"] == ["front"] for d in out)
 
 
+def test_a_symlinked_dataset_folder_does_not_break_the_list(tmp_path):
+    real = tmp_path / "elsewhere"
+    MockDataset(real / "x", "local/x", "t", 30)
+    w = tmp_path / "w"
+    MockDataset(w / "a", "local/a", "t", 30)
+    try:
+        (w / "linked").symlink_to(real / "x", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    names = {d["name"] for d in list_datasets(w, [])}
+    assert names == {"a", "linked"}
+
+
 def test_datasets_recorded_before_the_rename_keep_their_metadata(tmp_path):
     from armlab.recording import read_sidecar
 

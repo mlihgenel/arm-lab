@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -278,6 +279,12 @@ def test_dataset_command(cfg, capsys, monkeypatch):
     )
     assert main(["dataset", "list", "--device", "mock"]) == 0
     assert "2 episodes" in capsys.readouterr().out
+
+    (root / "odd" / "meta").mkdir(parents=True)
+    (root / "odd" / "meta" / "info.json").write_text('{"fps": 30}')  # no totals
+    assert main(["dataset", "list", "--device", "mock"]) == 0
+    assert "?" in capsys.readouterr().out
+    shutil.rmtree(root / "odd")
 
     seen = []
 

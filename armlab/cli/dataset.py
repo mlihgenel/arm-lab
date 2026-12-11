@@ -52,9 +52,9 @@ def _list(args: argparse.Namespace) -> int:
     width = max(len(r["name"]) for r in rows)
     for r in rows:
         status = r["recording_status"] or ""
-        print(
-            f"{r['name']:<{width}}  {r['episodes']:>4} episodes  {r['frames']:>7} frames  {status}"
-        )
+        episodes = "?" if r["episodes"] is None else r["episodes"]
+        frames = "?" if r["frames"] is None else r["frames"]
+        print(f"{r['name']:<{width}}  {episodes:>4} episodes  {frames:>7} frames  {status}")
     return 0
 
 

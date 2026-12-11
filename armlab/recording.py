@@ -244,9 +244,15 @@ def list_datasets(
         if not root.is_dir():
             continue
         for info in list(root.glob("*/meta/info.json")) + list(root.glob("*/*/meta/info.json")):
-            ds = info.parent.parent.resolve()
-            if any(part.startswith(".") for part in info.relative_to(root).parts):
-                continue  # the trash
+            try:
+                parts = info.relative_to(root).parts
+                if any(part.startswith(".") for part in parts):
+                    continue  # the trash
+                name = "/".join(parts[:-2])  # "user/old" on Windows too; symlinks stay unresolved
+                ds = info.parent.parent.resolve()  # only for finding duplicates
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.warning("skipping dataset %s: %s", info.parent.parent, exc)
+                continue
             if ds in seen:
                 continue
             seen.add(ds)
@@ -274,7 +280,7 @@ def list_datasets(
                 recording_status = "invalid"
             out.append(
                 {
-                    "name": ds.relative_to(root.resolve()).as_posix(),  # "user/old" on Windows too
+                    "name": name,
                     "root_kind": kind,
                     "path": str(ds),
                     "episodes": meta.get("total_episodes"),
