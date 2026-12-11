@@ -7,7 +7,8 @@ First release as arm-lab.
 - Datasets can be copied to another computer over SSH (`targets.yaml`, `armlab send --to`,
   `armlab targets check`), verified after the copy.
 - Datasets can be uploaded to the Hugging Face Hub from the panel or with `armlab send --hub`,
-  private by default, using the login saved on that computer.
+  private by default, using the login saved on that computer. Datasets from older versions and
+  from read-only folders can be sent too.
 - Background jobs run in their own processes (Jobs page, `armlab jobs`).
 - Episodes can be deleted from a recorded dataset; the original goes to the trash.
 - Recording can be continued into an existing dataset, if the frame rate, robot, cameras and

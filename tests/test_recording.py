@@ -986,3 +986,16 @@ def test_datasets_recorded_before_the_rename_keep_their_metadata(tmp_path):
     assert read_sidecar(tmp_path / "old")["recording_status"] == "complete"
     (meta / "armlab.json").write_text('{"recording_status": "in_progress"}')
     assert read_sidecar(tmp_path / "old")["recording_status"] == "in_progress"
+
+
+def test_send_jobs_accept_read_only_datasets_but_editing_does_not(setup, tmp_path):
+    rig, _, root = setup
+    shared = tmp_path / "shared"
+    (shared / "user").mkdir(parents=True)
+    MockDataset(shared / "user" / "old", "local/old", "t", 30).close()
+    rig.worker.device.datasets.read_roots = [str(shared)]
+    params = rig.worker.job_params("hub_push", "user/old", {"repo_id": "me/old"})
+    assert params["path"] == str((shared / "user" / "old").resolve())
+    for kind, name in (("delete_episodes", "user/old"), ("hub_push", "nope")):
+        with pytest.raises(ValueError):
+            rig.worker.job_params(kind, name, {"repo_id": "me/old", "episodes": [0]})

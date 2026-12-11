@@ -142,3 +142,12 @@ def test_send_command_needs_a_destination_and_a_login(tmp_path, monkeypatch, cap
     monkeypatch.setattr(hub, "identity", lambda: {"user": None, "reason": "not logged in"})
     assert main(["send", str(tmp_path / "demo"), "--hub", "--device", "mock"]) == 2
     assert "not logged in" in capsys.readouterr().err
+
+
+def test_an_older_dataset_without_a_sidecar_is_uploaded_untouched(tmp_path, fake_hub):
+    path = dataset(tmp_path)
+    (path / "meta/armlab.json").unlink()
+    before = sorted(f.relative_to(path).as_posix() for f in path.rglob("*"))
+    hub.run({"path": str(path), "repo_id": "me/old"}, Ctx())
+    assert "meta/info.json" in fake_hub["files"]
+    assert sorted(f.relative_to(path).as_posix() for f in path.rglob("*")) == before

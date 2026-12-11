@@ -447,7 +447,7 @@
             </div>
             <p x-show="selectedDataset().hub"><span x-text="T.onHub"></span>
               <a :href="selectedDataset().hub" target="_blank" rel="noopener noreferrer" x-text="selectedDataset().hub"></a></p>
-            <div x-show="selectedDataset().canContinue">
+            <div x-show="selectedDataset().canSend">
               <button class="btn small" x-show="!upload" @click="prepareUpload(selectedDataset().name)" x-text="T.uploadOpen"></button>
               <template x-if="upload">
                 <form class="upload" @submit.prevent="startUpload()">
@@ -467,7 +467,7 @@
                 </form>
               </template>
             </div>
-            <form class="episodes-delete" x-show="selectedDataset().canContinue && targets.length"
+            <form class="episodes-delete" x-show="selectedDataset().canSend && targets.length"
               @submit.prevent="sendToTarget(selectedDataset().name)">
               <label for="send-target"><span x-text="T.sendToLabel"></span>
                 <select id="send-target" x-model="sendTarget">

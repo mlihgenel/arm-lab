@@ -80,7 +80,7 @@ const jobsMixin = {
       try {
         const who = await (await fetch(HUB_URL)).json();
         if (this.upload?.name !== name) return;
-        if (who.user) this.upload.repo_id = `${who.user}/${name}`;
+        if (who.user) this.upload.repo_id = `${who.user}/${name.split("/").pop()}`;
         else this.upload.reason = who.reason || "";
       } catch (e) {
         if (this.upload?.name === name) this.upload.reason = e.message;

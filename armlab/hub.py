@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from armlab.datasets_tools import validate
-from armlab.recording import read_sidecar, write_sidecar
+from armlab.recording import read_sidecar, update_sidecar
 
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 # Only the dataset itself: not the repair trash or other local files in the folder.
@@ -48,10 +48,14 @@ def check_request(repo_id: Any, private: Any, license_: Any) -> tuple[str, bool,
 
 
 def ready_dataset(path: Path) -> None:
-    """Raise unless the dataset is complete and passes its check."""
-    if read_sidecar(path).get("recording_status") not in ("complete", "repaired"):
+    """Raise unless the dataset may be sent: not an unfinished recording, and consistent.
+
+    Datasets without a recording status (older versions, other tools) are judged by the check
+    alone. Nothing is written: the dataset may be in a read-only folder.
+    """
+    if read_sidecar(path).get("recording_status") in ("in_progress", "incomplete"):
         raise RuntimeError("the dataset was not completed: run `armlab dataset repair` first")
-    report = validate(path)
+    report = validate(path, save=False)
     if not report.ok:
         raise RuntimeError(f"the dataset failed its check: {report.problems[0]}")
 
@@ -86,13 +90,16 @@ def run(params: dict, ctx) -> dict:
         allow_patterns=UPLOAD_PATTERNS,
     )
     url = f"https://huggingface.co/datasets/{repo_id}"
-    side = read_sidecar(path)
-    side["hub"] = {
-        "repo_id": repo_id,
-        "private": private,
-        "url": url,
-        "pushed_at": datetime.now().isoformat(timespec="seconds"),
-        "episodes": side.get("episodes_saved"),
-    }
-    write_sidecar(path, side)
+    update_sidecar(
+        path,
+        lambda side: side.update(
+            hub={
+                "repo_id": repo_id,
+                "private": private,
+                "url": url,
+                "pushed_at": datetime.now().isoformat(timespec="seconds"),
+                "episodes": side.get("episodes_saved"),
+            }
+        ),
+    )
     return {"repo_id": repo_id, "url": url}

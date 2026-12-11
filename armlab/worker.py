@@ -354,11 +354,17 @@ class Worker:
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
-        if not dataset or not NAME_RE.match(dataset):
+        if not dataset or not isinstance(dataset, str):
             raise ValueError("a dataset name is needed")
-        path = Path(self.device.datasets.write_root).expanduser() / dataset
-        if not (path / "meta" / "info.json").is_file():
-            raise ValueError("no such dataset in the writable folder")
+        if kind in ("hub_push", "ssh_send"):  # only read: any listed dataset will do
+            found = [d for d in self.datasets() if d["name"] == dataset]
+            if not found:
+                raise ValueError("no such dataset")
+            path = Path(found[0]["path"])
+        else:
+            path = Path(self.device.datasets.write_root).expanduser() / dataset
+            if not NAME_RE.match(dataset) or not (path / "meta" / "info.json").is_file():
+                raise ValueError("no such dataset in the writable folder")
         if kind == "delete_episodes":
             episodes = params.get("episodes")
             if not isinstance(episodes, list) or not episodes:

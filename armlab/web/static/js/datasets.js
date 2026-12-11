@@ -56,6 +56,8 @@ const datasetsMixin = {
         recordingState: T.datasetStates[d.recording_status] || "",
         writable: d.root_kind === "write",
         hub: d.hub || "",
+        // sending only reads: older and read-only datasets too (the job checks them first)
+        canSend: !["in_progress", "incomplete", "invalid"].includes(d.recording_status),
         // the agent checks the rest (frame rate, calibration, cameras) when recording starts
         canContinue: d.root_kind === "write" && ["complete", "repaired"].includes(d.recording_status),
         canDelete: d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),

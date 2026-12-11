@@ -216,6 +216,15 @@ def empty_trash(write_root: str | Path) -> int:
     return len(entries)
 
 
+def update_sidecar(path: Path, change) -> None:
+    """Apply ``change`` to the dataset's own sidecar. Datasets without one are left untouched:
+    they were not recorded by arm-lab and may live in a read-only folder."""
+    if (path / "meta" / SIDECAR).is_file():
+        data = read_sidecar(path)
+        change(data)
+        write_sidecar(path, data)
+
+
 # ---------------------------------------------------------------- listing
 
 

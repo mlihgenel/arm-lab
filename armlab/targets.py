@@ -22,7 +22,7 @@ from armlab import paths
 from armlab.config import _Strict
 from armlab.datasets_tools import TRASH
 from armlab.hub import ready_dataset
-from armlab.recording import read_sidecar, write_sidecar
+from armlab.recording import update_sidecar
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
@@ -175,12 +175,13 @@ def send(path: Path, name: str, ctx) -> dict[str, Any]:
     if wrong:
         raise RuntimeError(f"{len(wrong)} file(s) did not arrive whole, e.g. {wrong[0]}")
     where = f"{t.ssh}:{folder}"
-    side = read_sidecar(path)
-    side["transfers"] = [
-        *[x for x in side.get("transfers", []) if x.get("target") != name],
-        {"target": name, "where": where, "at": datetime.now().isoformat(timespec="seconds")},
-    ]
-    write_sidecar(path, side)
+    entry = {"target": name, "where": where, "at": datetime.now().isoformat(timespec="seconds")}
+    update_sidecar(
+        path,
+        lambda side: side.update(
+            transfers=[*[x for x in side.get("transfers", []) if x.get("target") != name], entry]
+        ),
+    )
     return {"target": name, "where": where, "files": len(files)}
 
 

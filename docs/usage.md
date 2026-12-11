@@ -196,7 +196,8 @@ armlab send <name> --hub                      # private repository <your user>/<
 armlab send <name> --hub --repo-id org/name
 ```
 
-Only a completed dataset that passes its check is uploaded: `meta/` (including `armlab.json` with
+Datasets from older versions or other tools, also in read-only folders, can be sent too; an
+unfinished recording cannot. Only a dataset that passes its check is uploaded: `meta/` (including `armlab.json` with
 the task, device name, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
