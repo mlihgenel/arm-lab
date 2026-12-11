@@ -446,12 +446,20 @@ class Worker:
                     if now >= self._next_t:
                         self._tick(now)
                 except Exception as exc:  # noqa: BLE001
-                    self._fail(exc)
+                    self._fail_guarded(exc)
                 wait = max(0.0, self._next_t - time.perf_counter())
                 self._wake.wait(wait)
         finally:
             self._cleanup_on_exit()
             log.info("worker stopped")
+
+    def _fail_guarded(self, exc: Exception) -> None:
+        """_fail never raises by design; this keeps the worker thread alive even if it did."""
+        try:
+            self._fail(exc)
+            self._publish(force=True)  # the failed tick never reached its own publish
+        except Exception:  # noqa: BLE001
+            log.exception("handling the worker error failed")
 
     def _period(self) -> float:
         if self._state in FAST_STATES:
@@ -515,7 +523,7 @@ class Worker:
                 result = ErrorMsg(
                     id=cmd.id, cmd=cmd.type.value, code=ErrorCode.INTERNAL, message=str(exc)
                 )
-                self._fail(exc)
+                self._fail_guarded(exc)
             _resolve(fut, result)
             took_ms = (time.perf_counter() - t_cmd) * 1000
             if took_ms > STALL_LOG_MS:
@@ -775,6 +783,20 @@ class Worker:
                 self.follower.hold()
             self._set_state(State.IDLE)
 
+    def _latched(self) -> bool:
+        """ESTOP / ERROR: the arm was held on the way in and no goal is written any more."""
+        return self._state in (State.ESTOP, State.ERROR)
+
+    def _abort_recording_safely(self, why: str, recording: bool) -> None:
+        """Abort the recording after the arm is already safe; a failure here is only logged.
+        ``recording``: whether an episode was being recorded before the state was latched."""
+        if self._rec is None:
+            return
+        try:
+            self._abort_recording(why, change_state=False, recording=recording)
+        except Exception:  # noqa: BLE001
+            log.exception("aborting the recording (%s) failed", why)
+
     def _do_estop(self, t0: float) -> None:
         """Hold + latch ESTOP. Torque stays on unless safety.estop_mode == torque_off.
 
@@ -782,20 +804,25 @@ class Worker:
         goal, so the follower keeps holding. Holding again would take a position that sagged a
         little under gravity as the new goal: pressing the emergency stop repeatedly lowered
         the arm step by step. A repeated press therefore leaves the goal alone."""
-        latched = self._state in (State.ESTOP, State.ERROR)
+        latched = self._latched()
+        recording = self._state == State.RECORDING
+        # Hold, cut torque and latch first; the recording is cleaned up last, in its own guard,
+        # so a failing dataset call can never leave the state RECORDING with goals still written.
         if self._hw_connected:
-            try:
-                if not latched:
+            if not latched:
+                try:
                     self.follower.hold()
-                if self.safety.estop_mode == "torque_off":
+                except Exception:  # noqa: BLE001
+                    log.exception("estop: hardware hold failed")
+            if self.safety.estop_mode == "torque_off":
+                try:  # even when the hold failed: this is the strongest stop there is
                     self.follower.torque(False)
                     self._torque = False
-            except Exception:  # noqa: BLE001
-                log.exception("estop: hardware hold failed")
-        if self._rec is not None:
-            self._abort_recording("estop", change_state=False)
+                except Exception:  # noqa: BLE001
+                    log.exception("estop: torque off failed")
         if self._state != State.ESTOP and is_valid_transition(self._state, State.ESTOP):
             self._set_state(State.ESTOP)
+        self._abort_recording_safely("estop", recording)
         latency_ms = (time.perf_counter() - t0) * 1000
         self._metrics["estop_latency_ms"] = latency_ms
         log.warning("estop handled in %.1f ms (state=%s)", latency_ms, self._state.value)
@@ -963,31 +990,44 @@ class Worker:
     def _trip(self, ev: SafetyEvent) -> None:
         """Stop-level safety event: hold, (overtemp: torque off), latch ERROR."""
         log.error("safety trip: %s", ev.message)
-        try:
-            self.follower.hold()
-            if ev.hint == FailureHint.OVERTEMP:
-                self.follower.torque(False)
-                self._torque = False
-        except Exception:  # noqa: BLE001
-            log.exception("safety trip: hardware hold failed")
-        if self._rec is not None:
-            self._abort_recording("safety", change_state=False)
-        self._to_error(ev.hint, ev.message)
-
-    def _fail(self, exc: Exception) -> None:
-        comm = _is_comm_error(exc)
-        log.error("worker error: %r", exc)
-        if self._hw_connected:
+        latched = self._latched()
+        recording = self._state == State.RECORDING
+        # A persistent fault re-trips at every health check; once latched the arm is already held
+        # (holding again would take a sagged position as the new goal).
+        if not latched:
             try:
                 self.follower.hold()
-            except Exception as hold_exc:  # noqa: BLE001
-                log.warning("hold after failure also failed: %s", hold_exc)
+            except Exception:  # noqa: BLE001
+                log.exception("safety trip: hardware hold failed")
+        if ev.hint == FailureHint.OVERTEMP and self._torque is not False:
+            try:
+                self.follower.torque(False)
+                self._torque = False
+            except Exception:  # noqa: BLE001
+                log.exception("safety trip: torque off failed")
+        self._to_error(ev.hint, ev.message)
+        self._abort_recording_safely("safety", recording)
+
+    def _fail(self, exc: Exception) -> None:
+        """Latch ERROR after an unexpected exception. Never raises: every step has its own guard,
+        and the state is set before any dataset work."""
+        comm = _is_comm_error(exc)
+        log.error("worker error: %r", exc)
+        latched = self._latched()
+        recording = self._state == State.RECORDING
+        if self._hw_connected:
+            if not latched:
+                try:
+                    self.follower.hold()
+                except Exception as hold_exc:  # noqa: BLE001
+                    log.warning("hold after failure also failed: %s", hold_exc)
             if comm:
                 # The bus is gone (cable pulled / power cut): release everything so the ERROR
                 # state does not retry a dead port every tick and "Connect" can start clean.
-                self._cleanup_hw()
-        if self._rec is not None:
-            self._abort_recording("failure", change_state=False)
+                try:
+                    self._cleanup_hw()
+                except Exception:  # noqa: BLE001
+                    log.exception("releasing the hardware after failure failed")
         if comm:
             msg = (
                 "Lost communication with the arms (a USB cable may be unplugged or power cut). "
@@ -995,7 +1035,11 @@ class Worker:
             )
         else:
             msg = f"Unexpected error: {exc}"
-        self._to_error(FailureHint.LINK_LOST, msg)
+        try:
+            self._to_error(FailureHint.LINK_LOST, msg)
+        except Exception:  # noqa: BLE001
+            log.exception("could not latch ERROR")
+        self._abort_recording_safely("failure", recording)
 
     def _cleanup_on_exit(self) -> None:
         """On shutdown (SIGTERM/SIGINT): park to the rest pose when that is safe, then disconnect.
@@ -1569,9 +1613,14 @@ class Worker:
         if rec.bg is None:
             self._start_background("finalize", lambda: self._close_dataset(rec))
 
-    def _abort_recording(self, why: str, *, change_state: bool = True) -> None:
-        """Stop/estop/fault: drop the episode in progress (never save half an episode)."""
+    def _abort_recording(
+        self, why: str, *, change_state: bool = True, recording: bool | None = None
+    ) -> None:
+        """Stop/estop/fault: drop the episode in progress (never save half an episode).
+        ``recording`` says whether one was in progress when the state was already latched."""
         rec = self._rec
+        if recording is None:
+            recording = self._state == State.RECORDING
         if rec is None:
             return
         log.warning("recording aborted (%s)", why)
@@ -1580,8 +1629,12 @@ class Worker:
         rec.next_queued = False
         if rec.bg is not None:
             return  # the running save/finalize finishes; _poll_background then finalizes
-        if self._state == State.RECORDING and rec.frames:
-            rec.ds.discard_episode()
+        if recording and rec.frames:
+            try:
+                rec.ds.discard_episode()
+            except Exception:  # noqa: BLE001 - the dataset is closed and repaired below
+                log.exception("discarding the episode failed")
+                rec.save_failed = True
             rec.frames = 0
         if change_state:
             self._finalize_recording()

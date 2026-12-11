@@ -746,3 +746,128 @@ def test_the_button_reopens_the_camera_and_disconnect_waits_for_it(rig):
 def test_camera_reconnect_needs_connected_arms(rig):
     result = rig.cmd(C.CAMERA_RECONNECT)
     assert isinstance(result, ErrorMsg) and result.code == ErrorCode.BUSY  # DISCONNECTED
+
+
+# ---------------------------------------------------------------- safety paths: latch first
+
+
+def _recording_rig(tmp_path, **kw) -> tuple[Rig, list]:
+    from armlab.recording import mock_dataset_factory
+
+    made: list = []
+    make_ds = mock_dataset_factory()
+
+    def factory(path, repo_id, task, fps, *, append=False):
+        ds = make_ds(path, repo_id, task, fps, append=append)
+        made.append(ds)
+        return ds
+
+    r = Rig(dataset_factory=factory, write_root=tmp_path / "datasets", **kw)
+    r.cmd(C.CONNECT)
+    r.cmd(C.RECORD_START, dataset="demo", task="t", episodes=2, episode_s=30, countdown_s=0)
+    assert r.wait_for(lambda s: s.job.phase == "ready", timeout=4)
+    assert isinstance(r.cmd(C.RECORD_NEXT), Ack)
+    assert r.wait_for(lambda s: s.state == State.RECORDING and s.job.frame > 3, timeout=4)
+    return r, made
+
+
+def _raise(*_a, **_k):
+    raise RuntimeError("dataset exploded")
+
+
+def _goal_writes(rig) -> int:
+    return sum(1 for _, name in rig.calls if name == "write_goal")
+
+
+def test_estop_latches_even_if_discarding_the_episode_raises(tmp_path):
+    r, made = _recording_rig(tmp_path)
+    try:
+        made[0].discard_episode = _raise
+        r.worker.request_estop("e").result(timeout=2)
+        assert r.state == State.ESTOP
+        writes = _goal_writes(r)
+        time.sleep(0.3)
+        assert r.state == State.ESTOP and _goal_writes(r) == writes  # no goals after the latch
+        assert r.wait_for(lambda s: s.job.phase is None, timeout=3)  # the dataset still closes
+        assert made[0].closed
+    finally:
+        r.close()
+
+
+def test_safety_trip_latches_even_if_discarding_the_episode_raises(tmp_path):
+    r, made = _recording_rig(tmp_path)
+    try:
+        made[0].discard_episode = _raise
+        r.follower.faults = frozenset({"overtemp"})
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+        writes = _goal_writes(r)
+        time.sleep(0.3)
+        assert r.state == State.ERROR and _goal_writes(r) == writes
+        assert not r.follower.torque_on
+    finally:
+        r.close()
+
+
+def test_fail_never_raises_and_the_worker_survives(tmp_path):
+    r, made = _recording_rig(tmp_path)
+    try:
+        made[0].discard_episode = _raise
+        r.follower.hold = _raise  # even the hold in the failure path fails
+        r.leader.read_positions = _raise
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+        assert r.worker._thread.is_alive()
+        assert isinstance(r.cmd(C.DISCONNECT), Ack)  # still answers commands
+    finally:
+        r.close()
+
+
+def test_a_raising_fail_handler_cannot_kill_the_worker_thread(rig):
+    rig.cmd(C.CONNECT)
+    rig.worker._fail = _raise
+    original = rig.leader.read_positions
+    rig.leader.read_positions = _raise
+    time.sleep(0.4)
+    rig.leader.read_positions = original
+    assert rig.worker._thread.is_alive()
+    assert isinstance(rig.cmd(C.DISCONNECT), Ack)
+
+
+def test_persistent_undervolt_holds_only_once():
+    r = make()
+    try:
+        r.cmd(C.CONNECT)
+        r.cmd(C.TELEOP_START)
+        held = _count_holds(r)
+        r.follower.faults = frozenset({"undervolt"})
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+        time.sleep(1.6)  # several health checks while the fault persists
+        assert r.state == State.ERROR and len(held) == 1
+    finally:
+        r.close()
+
+
+def test_failure_in_error_state_does_not_hold_again():
+    r = make(faults={"overtemp"})
+    try:
+        r.cmd(C.CONNECT)
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=5)
+        held = _count_holds(r)
+        r.worker._fail(RuntimeError("late error"))
+        assert held == []
+    finally:
+        r.close()
+
+
+def test_estop_torque_off_still_cuts_torque_when_hold_fails():
+    r = make(safety=SafetyConfig(estop_mode="torque_off"))
+    try:
+        r.cmd(C.CONNECT)
+
+        def broken_hold():
+            raise ConnectionError("bus error")
+
+        r.follower.hold = broken_hold
+        r.worker.request_estop("e").result(timeout=2)
+        assert r.state == State.ESTOP and not r.follower.torque_on
+    finally:
+        r.close()
