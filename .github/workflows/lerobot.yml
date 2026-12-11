@@ -19,6 +19,7 @@ on:
       - "uv.lock"
       - "tests/test_lerobot_*.py"
       - "tests/test_unplug.py"
+      - "tests/fixtures/**"
       - ".github/workflows/lerobot.yml"
   pull_request:
     paths:
@@ -32,6 +33,7 @@ on:
       - "uv.lock"
       - "tests/test_lerobot_*.py"
       - "tests/test_unplug.py"
+      - "tests/fixtures/**"
       - ".github/workflows/lerobot.yml"
 
 permissions:
@@ -69,3 +71,9 @@ jobs:
           assert c.problem(v) is None, c.problem(v)"
       - run: uv run armlab doctor --device mock
       - run: uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_durability.py tests/test_hub.py tests/test_lerobot_compat.py tests/test_unplug.py
+      # Can the 0.7 line train on a dataset recorded with 0.4 (a Jetson on Python 3.10)?
+      - name: Train two steps on a 0.4 dataset
+        if: matrix.line == '0.7' && matrix.os == 'ubuntu-latest'
+        run: |
+          uv pip install "lerobot[training]>=0.7,<0.8"
+          uv run --no-sync pytest -q tests/test_lerobot_train.py
