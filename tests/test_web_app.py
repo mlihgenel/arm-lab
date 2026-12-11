@@ -6,6 +6,7 @@ import concurrent.futures
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,6 +33,12 @@ class FakeWorker:
         if not self.never_resolve:
             fut.set_result(self.reply or Ack(id=cmd_id, cmd=name))
         return fut
+
+    def delete_dataset(self, name: str):
+        outcome = {"missing": FileNotFoundError, "busy": RuntimeError, "Bad": ValueError}
+        if name in outcome:
+            raise outcome[name](name)
+        return Path("/datasets/.trash") / name
 
     def submit(self, cmd: Command):
         self.submitted.append(cmd)
@@ -403,3 +410,16 @@ def test_the_panel_page_carries_a_content_security_policy(client):
     digest = base64.b64encode(hashlib.sha256(inline[0].encode()).digest()).decode()
     assert f"'sha256-{digest}'" in policy
     assert not re.search(r"\son[a-z]+\s*=", r.text), "inline event handlers would be blocked"
+
+
+@pytest.mark.parametrize(
+    ("name", "status"), [("demo", 200), ("Bad", 400), ("missing", 404), ("busy", 409)]
+)
+def test_delete_dataset(client, name, status):
+    r = client.post(f"/api/datasets/{name}/delete")
+    assert r.status_code == status and r.json()["ok"] is (status == 200)
+
+
+def test_delete_dataset_is_refused_from_another_origin(client):
+    r = client.post("/api/datasets/demo/delete", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403

@@ -8,7 +8,8 @@ const recordMixin = {
     },
     recDotShown() { return this.status.state === "RECORDING" && this.phase() === "recording"; },
     saveForm() {
-      try { localStorage.setItem(FORM_KEY, JSON.stringify(this.form)); } catch (e) { /* ignore */ }
+      // "append" is a one-off choice made on the Datasets page, not a preference
+      try { localStorage.setItem(FORM_KEY, JSON.stringify({ ...this.form, append: false })); } catch (e) { /* ignore */ }
     },
     datasetExists(name) {
       return this.datasets.some((d) => d.name === name && d.root_kind === "write");
@@ -18,7 +19,9 @@ const recordMixin = {
       const f = this.form;
       const e = {};
       const name = String(f.dataset || "");
-      e.dataset = !DATASET_RE.test(name) ? T.datasetBad : this.datasetExists(name) ? T.datasetExists : "";
+      const exists = this.datasetExists(name);
+      e.dataset = !DATASET_RE.test(name) ? T.datasetBad
+        : f.append ? (exists ? "" : T.datasetMissing) : (exists ? T.datasetExists : "");
       const task = String(f.task || "").trim();
       e.task = task.length < 1 || task.length > 200 ? T.taskBad : "";
       for (const [k, [lo, hi]] of Object.entries(FORM_LIMITS)) {
@@ -37,8 +40,9 @@ const recordMixin = {
       const f = this.form;
       this.cmd("record_start", {
         dataset: f.dataset, task: String(f.task).trim(), episodes: f.episodes,
-        episode_s: f.episode_s, countdown_s: f.countdown_s,
+        episode_s: f.episode_s, countdown_s: f.countdown_s, append: Boolean(f.append),
       });
+      this.form.append = false;
     },
     job() { return this.status.job || {}; },
     // record_next: ready -> countdown; countdown -> record now; recording -> end episode early;
@@ -91,7 +95,7 @@ const recordMixin = {
     recordStop() { this.cmd("record_stop"); },
     anyConfirmOpen() {
       return this.confirming || this.restSaveConfirming || Boolean(this.calibConfirmArm) ||
-        this.rerecordConfirming || this.stopConfirming;
+        this.rerecordConfirming || this.stopConfirming || Boolean(this.deleteConfirm);
     },
     closeConfirms() {
       this.confirming = false;
@@ -99,6 +103,7 @@ const recordMixin = {
       this.calibConfirmArm = null;
       this.rerecordConfirming = false;
       this.stopConfirming = false;
+      this.deleteConfirm = null;
     },
     toggleAudio() {
       audioEnabled = !audioEnabled;

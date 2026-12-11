@@ -23,11 +23,11 @@ SHAPE = (32, 48, 3)
 FRAMES = 4
 
 
-def make_backend(path: Path) -> LeRobotDatasetBackend:
+def make_backend(path: Path, *, append: bool = False, shape=SHAPE) -> LeRobotDatasetBackend:
     robot = SimpleNamespace(
         name="so101_follower",
         action_features={"joint.pos": float},
-        observation_features={"joint.pos": float, "front": SHAPE},
+        observation_features={"joint.pos": float, "front": shape},
         cameras={"front": object()},
     )
     backend = LeRobotDatasetBackend(
@@ -39,8 +39,10 @@ def make_backend(path: Path) -> LeRobotDatasetBackend:
         vcodec="h264",
         batch_encoding_size=1,
         image_writer_threads_per_camera=1,
+        append=append,
     )
-    write_sidecar(path, new_sidecar("synthetic frames", "mock", {}, {}))
+    if not append:
+        write_sidecar(path, new_sidecar("synthetic frames", "mock", {}, {}))
     return backend
 
 
@@ -281,4 +283,37 @@ def test_a_frame_that_was_not_written_fails_the_save(tmp_path):
         backend.save_episode()
     backend.close()
     assert backend.recover() == 1
+    check(path, 1)
+
+
+@pytest.mark.parametrize("shared_files", [False, True], ids=["per-episode", "shared-files"])
+def test_more_episodes_can_be_added_to_a_closed_dataset(tmp_path, shared_files):
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    for episode in range(2):
+        record(backend, episode)
+        # shared files: how datasets recorded before one-file-per-episode look
+        backend.ds.save_episode() if shared_files else backend.save_episode()
+    backend.close()
+    set_saved(path, 2)
+
+    for episode in (2, 3):  # two sessions of one episode each
+        more = make_backend(path, append=True)
+        record(more, episode)
+        more.save_episode()
+        more.close()
+        set_saved(path, episode + 1)
+        assert validate(path).ok, validate(path).problems
+    check(path, 4)
+
+
+def test_adding_frames_of_another_resolution_is_refused(tmp_path):
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    record(backend, 0)
+    backend.save_episode()
+    backend.close()
+    set_saved(path, 1)
+    with pytest.raises(ValueError, match="observation.images.front differs"):
+        make_backend(path, append=True, shape=(64, 96, 3))
     check(path, 1)

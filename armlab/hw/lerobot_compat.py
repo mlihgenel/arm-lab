@@ -212,6 +212,29 @@ def discard_episode_buffer(dataset: Any) -> None:
         shutil.rmtree(dataset._get_image_file_dir(int(index), key), ignore_errors=True)
 
 
+def open_for_append(path: Any, repo_id: str, image_writer_threads: int, video: dict) -> Any:
+    """Reopen a finalized dataset to add episodes. The next save starts new files.
+
+    LeRobot would try the Hugging Face Hub for a dataset with missing files, so call this only
+    for a dataset that passed ``datasets_tools.validate``.
+    """
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    if hasattr(LeRobotDataset, "resume"):  # 0.7
+        return LeRobotDataset.resume(
+            repo_id,
+            root=path,
+            image_writer_processes=0,
+            image_writer_threads=image_writer_threads,
+            batch_encoding_size=1,
+            **video,
+        )
+    dataset = LeRobotDataset(repo_id, root=path, batch_encoding_size=1, **video)
+    dataset.start_image_writer(num_processes=0, num_threads=image_writer_threads)
+    dataset.episode_buffer = dataset.create_episode_buffer()
+    return dataset
+
+
 def missing_frames(dataset: Any) -> int:
     """Camera frames of the buffered episode that are not on disk.
 

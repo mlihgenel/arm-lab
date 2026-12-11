@@ -16,6 +16,7 @@ when the configuration is loaded). Default port: 8000.
 | GET | `/api/cmd/{request_id}` | Current result of a tracked command |
 | POST | `/api/estop` | Emergency stop (no body, fast path) |
 | POST | `/api/stop` | Stop (fast path) |
+| POST | `/api/datasets/{name}/delete` | Move a dataset of the writable folder to its trash: `{ok, moved_to}`, or `{ok: false, error}` with 400 (bad name), 404 (not there) or 409 (being recorded) |
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
@@ -43,6 +44,7 @@ when the configuration is loaded). Default port: 8000.
 | `calib_write` | `{"arm": "follower"\|"leader"}` | write the calibration file to the motors |
 | `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
+| `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |

@@ -163,6 +163,23 @@ Every dataset is checked when its session closes: episode and frame counts, join
 not numbers, and the number of frames in every video. A video with more frames than its episodes
 is how datasets recorded before the re-record fix show that problem.
 
+### Continue a dataset, delete one
+
+Select a dataset on the Datasets page:
+
+- **Continue recording** adds episodes to it (a closed or repaired dataset of this computer's
+  writable folder). The agent refuses when the frame rate, the robot, the cameras or the
+  calibration differ from the dataset's, so one dataset never mixes setups. The task may differ.
+- **Delete** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
+  empty the trash:
+
+```bash
+armlab dataset delete <name>
+armlab dataset restore              # what is in the trash
+armlab dataset restore <entry>
+armlab dataset empty-trash          # deletes for good; asks first
+```
+
 ### Recording quality and disk space
 
 While a session runs, the panel shows how the last episode went: its frames and how many reused
@@ -199,7 +216,8 @@ recovered.
 Each recording creates `<datasets.write_root>/<name>` (default
 `~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
 `local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity and
-software versions. A recording never overwrites an existing dataset.
+software versions. A recording never overwrites an existing dataset; **Continue recording**
+only adds to it.
 
 Next steps with LeRobot:
 

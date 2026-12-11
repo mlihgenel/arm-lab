@@ -45,11 +45,14 @@ from armlab.protocol import (
 from armlab.recording import (
     DatasetBackend,
     DatasetFactory,
+    append_problem,
     disk_shortfall,
     episode_bytes,
     free_bytes,
     list_datasets,
     new_sidecar,
+    read_sidecar,
+    trash_dataset,
     validate_request,
     write_sidecar,
 )
@@ -126,7 +129,8 @@ class RecSession:
     every: int  # record a frame every `every`-th control tick (teleop_hz / record_hz)
     sidecar: dict
     index: int = 0  # current episode index
-    saved: int = 0
+    base: int = 0  # episodes the dataset already had when this session started
+    saved: int = 0  # episodes saved by this session
     frames: int = 0  # frames in the current episode buffer
     ticks: int = 0  # control ticks in the current episode
     next_queued: bool = False  # user pressed "next" while the previous episode was saving
@@ -334,6 +338,12 @@ class Worker:
         return list_datasets(
             d.write_root, d.read_roots, sha, active_path=None if rec is None else rec.ds.path
         )
+
+    def delete_dataset(self, name: str) -> Path:
+        """Move a dataset to the trash. Any thread; RuntimeError while it is being recorded."""
+        if self.snapshot().job.dataset == name:
+            raise RuntimeError("this dataset is being recorded")
+        return trash_dataset(self.device.datasets.write_root, name)
 
     def public_config(self) -> dict:
         d = self.device
@@ -1137,23 +1147,42 @@ class Worker:
         if full:
             return self._err(cmd, ErrorCode.RANGE, full)
         path = Path(self.device.datasets.write_root).expanduser() / clean["dataset"]
-        if path.exists():
-            return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
         fps = self.device.loop.record_hz
         calib = {r: c.sha256 for r, c in self._calib.items()}
+        append = clean["append"]
+        if append:
+            problem = append_problem(path, int(fps), calib)
+            if problem:
+                return self._err(cmd, ErrorCode.RANGE, f"cannot continue: {problem}")
+        elif path.exists():
+            return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
         sidecar = new_sidecar(clean["task"], self.device.name, calib, dict(self._versions))
+        base = 0
+        if append:
+            old = read_sidecar(path)
+            base = int(old.get("episodes_saved") or 0)
+            session = {k: sidecar[k] for k in ("task", "device", "created_at", "versions")}
+            session["first_episode"] = base
+            sidecar = {**old, "sessions": [*old.get("sessions", []), session]}
+            sidecar.pop("validation", None)  # checked again when this session closes
         ds = None
         try:  # filesystem / dataset errors must not be mistaken for a lost bus
             path.parent.mkdir(parents=True, exist_ok=True)
-            ds = self._dataset_factory(path, f"local/{clean['dataset']}", clean["task"], int(fps))
-            write_sidecar(path, sidecar)
+            ds = self._dataset_factory(
+                path, f"local/{clean['dataset']}", clean["task"], int(fps), append=append
+            )
+            write_sidecar(
+                path, {**sidecar, "recording_status": "in_progress", "episodes_saved": base}
+            )
         except Exception as exc:  # noqa: BLE001
-            log.exception("could not create dataset %s", path)
+            log.exception("could not %s dataset %s", "open" if append else "create", path)
             if ds is not None:
                 with contextlib.suppress(Exception):
                     ds.close()
-                shutil.rmtree(path, ignore_errors=True)  # just created and empty
-            return self._err(cmd, ErrorCode.INTERNAL, f"could not create dataset: {exc}")
+                if not append:
+                    shutil.rmtree(path, ignore_errors=True)  # just created and empty
+            what = "open" if append else "create"
+            return self._err(cmd, ErrorCode.INTERNAL, f"could not {what} dataset: {exc}")
         self._rec = RecSession(
             ds=ds,
             id=cmd.id,
@@ -1165,6 +1194,7 @@ class Worker:
             fps=fps,
             every=round(self.device.loop.teleop_hz / fps),  # exact: DeviceConfig checks it
             sidecar=sidecar,
+            base=base,
         )
         self._metrics["camera_wait_max_ms"] = None
         self._record_note = None
@@ -1325,7 +1355,7 @@ class Worker:
         dup = getattr(self.follower, "dup_frames", 0) - rec.dup_start
         on_time = rec.frames + 1 >= wall * rec.fps * (1 - TIMING_SLACK)
         return EpisodeStats(
-            index=rec.index,
+            index=rec.base + rec.index,
             frames=rec.frames,
             wall_s=round(wall, 2),
             dup_frames=dup,
@@ -1345,7 +1375,7 @@ class Worker:
         try:
             write_sidecar(
                 rec.ds.path,
-                {**rec.sidecar, "recording_status": status, "episodes_saved": saved},
+                {**rec.sidecar, "recording_status": status, "episodes_saved": rec.base + saved},
             )
         except OSError as exc:
             rec.sidecar_error = exc
@@ -1372,11 +1402,11 @@ class Worker:
                 log.exception("could not repair %s", rec.ds.path)
             else:
                 if kept is not None:
-                    status, rec.saved, rec.recovered = "repaired", kept, True
+                    status, rec.saved, rec.recovered = "repaired", kept - rec.base, True
         self._write_recording_status(rec, status, rec.saved)
         if error is not None:
             raise error
-        if status != "incomplete" and rec.saved:
+        if status != "incomplete" and rec.base + rec.saved:
             try:
                 rec.problems = rec.ds.validate()
             except Exception:  # noqa: BLE001 - the dataset is closed; only the check failed
@@ -1451,7 +1481,7 @@ class Worker:
             note = f"Dataset '{rec.name}' has problems: {rec.problems[0]}"
             self._record_note = self._warning = note
         if rec.recovered:  # shown with the error that caused it, which is already on screen
-            note = f"{rec.saved} episode(s) kept in dataset '{rec.name}'."
+            note = f"{rec.base + rec.saved} episode(s) kept in dataset '{rec.name}'."
             if self._error_msg:
                 self._error_msg = f"{self._error_msg} {note}"
             else:

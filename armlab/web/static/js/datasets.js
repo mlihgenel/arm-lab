@@ -18,6 +18,30 @@ const datasetsMixin = {
       }
       this.datasetsLoaded = true;
     },
+    continueRecording(row) {
+      if (!row.canContinue) return;
+      this.form.dataset = row.name;
+      if (row.task !== T.none) this.form.task = row.task;
+      this.form.append = true;
+      location.hash = "#/record";
+    },
+    async deleteDataset(name) {
+      this.deleteConfirm = null;
+      let why = "";
+      try {
+        const r = await fetch(`${DATASETS_URL}/${encodeURIComponent(name)}/delete`, { method: "POST" });
+        if (!r.ok) why = (await r.json()).error || String(r.status);
+      } catch (e) {
+        why = e.message;
+      }
+      if (why) {
+        this.deleteError = T.deleteFailed(why);
+      } else {
+        this.deleteError = "";
+        this.closeDataset();
+      }
+      await this.loadDatasets();
+    },
     datasetRows() {
       const datasets = this.datasets;
       return memoized(datasets, "datasetRows", () => datasets.map((d) => ({
@@ -30,6 +54,10 @@ const datasetsMixin = {
         cameras: (d.cameras || []).join(", ") || T.none,
         task: d.task || T.none,
         recordingState: T.datasetStates[d.recording_status] || "",
+        writable: d.root_kind === "write",
+        // the agent checks the rest (frame rate, calibration, cameras) when recording starts
+        canContinue: d.root_kind === "write" && ["complete", "repaired"].includes(d.recording_status),
+        canDelete: d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
         incomplete: ["incomplete", "invalid"].includes(d.recording_status),
         problems: (d.problems || []).join(" · "),
         timing: d.timing_problems ? T.timingProblems(d.timing_problems) : "",

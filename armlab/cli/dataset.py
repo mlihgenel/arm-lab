@@ -1,4 +1,4 @@
-"""``armlab dataset``: list, check and repair recorded datasets."""
+"""``armlab dataset``: list, check, repair, delete and restore recorded datasets."""
 
 from __future__ import annotations
 
@@ -18,6 +18,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--dry-run", action="store_true", help="only report what would change")
     s.add_argument("--device", default=None, help="device name or YAML path")
+    _add_trash_actions(sub)
+
+
+def _add_trash_actions(sub) -> None:
+    delete = sub.add_parser("delete", help="move a dataset to the trash")
+    delete.add_argument("dataset", help="dataset name")
+    restore = sub.add_parser("restore", help="bring a dataset back from the trash")
+    restore.add_argument("dataset", nargs="?", help="entry in the trash; without it, list them")
+    empty = sub.add_parser("empty-trash", help="delete the trashed datasets for good")
+    empty.add_argument("--yes", action="store_true", help="do not ask")
+    for parser in (delete, restore, empty):
+        parser.add_argument("--device", default=None, help="device name or YAML path")
 
 
 def _device(name: str | None):
@@ -125,5 +137,71 @@ def _repair(args: argparse.Namespace) -> int:
     return 0 if report.usable else 1
 
 
+def _delete(args: argparse.Namespace) -> int:
+    from armlab import recording
+
+    root = Path(_device(args.device).datasets.write_root).expanduser()
+    recorded = _recording_path(args)
+    if recorded is not None and recorded == (root / args.dataset).resolve():
+        print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
+        return 2
+    try:
+        moved = recording.trash_dataset(root, args.dataset)
+    except (ValueError, FileNotFoundError):
+        print(f"error: no dataset named {args.dataset!r} in {root}", file=sys.stderr)
+        return 2
+    print(f"Moved to {moved}\nUndo: armlab dataset restore {moved.name}")
+    return 0
+
+
+def _restore(args: argparse.Namespace) -> int:
+    from armlab import recording
+
+    root = _device(args.device).datasets.write_root
+    if not args.dataset:
+        entries = recording.trashed(root)
+        print("\n".join(entries) if entries else "The trash is empty.")
+        return 0
+    try:
+        path = recording.restore_dataset(root, args.dataset)
+    except FileNotFoundError:
+        print(f"error: {args.dataset!r} is not in the trash", file=sys.stderr)
+        return 2
+    except FileExistsError as exc:
+        print(f"error: a dataset named {exc} exists already", file=sys.stderr)
+        return 2
+    print(f"Restored {path}")
+    return 0
+
+
+def _empty_trash(args: argparse.Namespace) -> int:
+    from armlab import recording
+
+    root = _device(args.device).datasets.write_root
+    entries = recording.trashed(root)
+    if not entries:
+        print("The trash is empty.")
+        return 0
+    print("\n".join(entries))
+    if not args.yes:
+        try:
+            answer = input(f"Delete these {len(entries)} dataset(s) for good? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing deleted.")
+            return 1
+    print(f"Deleted {recording.empty_trash(root)} dataset(s).")
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
-    return {"list": _list, "validate": _validate, "repair": _repair}[args.action](args)
+    actions = {
+        "list": _list,
+        "validate": _validate,
+        "repair": _repair,
+        "delete": _delete,
+        "restore": _restore,
+        "empty-trash": _empty_trash,
+    }
+    return actions[args.action](args)

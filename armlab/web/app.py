@@ -78,6 +78,7 @@ class WorkerLike(Protocol):
     def set_clients(self, n: int) -> None: ...
     def client_gone(self) -> None: ...
     def datasets(self) -> list[dict]: ...
+    def delete_dataset(self, name: str) -> Path: ...  # moves it to the trash
     def public_config(self) -> dict: ...
     def camera_jpeg(self) -> bytes | None: ...
 
@@ -320,6 +321,24 @@ def create_app(
     async def datasets() -> JSONResponse:
         # disk scan: keep it off the event loop (it would stall /ws and the camera stream)
         return _json({"datasets": await run_in_threadpool(worker.datasets)})
+
+    @app.post("/api/datasets/{name}/delete")
+    async def delete_dataset(name: str) -> JSONResponse:
+        def reply(status: int, **body) -> JSONResponse:
+            return JSONResponse({"ok": status == 200, **body}, status_code=status)
+
+        try:
+            moved = await run_in_threadpool(worker.delete_dataset, name)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except FileNotFoundError:
+            return reply(404, error="no such dataset in the writable folder")
+        except RuntimeError as exc:
+            return reply(409, error=str(exc))
+        except OSError as exc:
+            return reply(500, error=f"could not move the dataset: {exc}")
+        log.info("dataset %s moved to the trash: %s", name, moved)
+        return reply(200, moved_to=str(moved))
 
     @app.get("/api/config")
     async def config() -> JSONResponse:

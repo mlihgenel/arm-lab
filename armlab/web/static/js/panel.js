@@ -36,6 +36,8 @@ function panel() {
     THEMES: typeof THEMES === "undefined" ? [] : THEMES,
     page: "control",
     selected: null, // dataset open in the drawer
+    deleteConfirm: null, // dataset name waiting for "move to trash"
+    deleteError: "",
     routed: false,
 
     setTheme(theme) {

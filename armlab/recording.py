@@ -57,7 +57,11 @@ class DatasetBackend(Protocol):
 
 
 class DatasetFactory(Protocol):
-    def __call__(self, path: Path, repo_id: str, task: str, fps: int) -> DatasetBackend: ...
+    def __call__(
+        self, path: Path, repo_id: str, task: str, fps: int, *, append: bool = False
+    ) -> DatasetBackend:
+        """A new dataset at ``path``, or with ``append`` the existing one, ready for more
+        episodes. Raises ValueError when the existing dataset does not fit this setup."""
 
 
 # ---------------------------------------------------------------- validation / sidecar
@@ -83,6 +87,9 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         return None, "episode duration must be 1-600 s"
     if not 0 <= countdown_s <= 10:
         return None, "countdown must be 0-10 s"
+    append = args.get("append", False)
+    if not isinstance(append, bool):
+        return None, "append must be true or false"
     # `reset_s` (old fixed pause between episodes) is ignored: the user starts each episode.
     return {
         "dataset": name,
@@ -90,6 +97,7 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         "episodes": episodes,
         "episode_s": episode_s,
         "countdown_s": countdown_s,
+        "append": append,
     }, None
 
 
@@ -139,6 +147,75 @@ def disk_shortfall(folder: Path, need: int) -> str | None:
     )
 
 
+def append_problem(path: Path, fps: int, calibration: dict[str, str | None]) -> str | None:
+    """Why more episodes must not be added to the dataset at ``path``, or None."""
+    try:
+        info = json.loads((path / "meta" / "info.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "there is no readable dataset with this name"
+    side = read_sidecar(path)
+    if not side:
+        return "only datasets recorded with arm-lab can be continued"
+    status = side.get("recording_status")
+    if status not in ("complete", "repaired"):
+        return "the dataset was not completed: run `armlab dataset repair` first"
+    if (side.get("validation") or {}).get("ok") is False:
+        return "the dataset failed its check: see `armlab dataset validate`"
+    if info.get("fps") != fps:
+        return f"the dataset has {info.get('fps')} fps, this device records {fps}"
+    for role, sha in (side.get("calibration") or {}).items():
+        if sha and calibration.get(role) and sha != calibration[role]:
+            return f"the {role} calibration changed since this dataset was recorded"
+    return None
+
+
+# ---------------------------------------------------------------- trash
+
+TRASH_DIR = ".trash"  # inside the write root; hidden from the dataset list
+
+
+def trash_dataset(write_root: str | Path, name: str) -> Path:
+    """Move a dataset of the write root into its trash folder; nothing is deleted."""
+    if not NAME_RE.match(name):
+        raise ValueError("not a dataset name")
+    root = Path(write_root).expanduser()
+    source = root / name
+    if source.is_symlink() or not (source / "meta" / "info.json").is_file():
+        raise FileNotFoundError(name)
+    target = root / TRASH_DIR / f"{name}-{datetime.now():%Y%m%d-%H%M%S}"
+    if target.exists():
+        target = target.with_name(f"{target.name}-{time.monotonic_ns() % 10000}")
+    target.parent.mkdir(exist_ok=True)
+    source.rename(target)  # same filesystem: all or nothing
+    return target
+
+
+def trashed(write_root: str | Path) -> list[str]:
+    folder = Path(write_root).expanduser() / TRASH_DIR
+    return sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+
+
+def restore_dataset(write_root: str | Path, entry: str) -> Path:
+    """Bring a trashed dataset back under its old name."""
+    root = Path(write_root).expanduser()
+    if entry not in trashed(root):
+        raise FileNotFoundError(entry)
+    name = re.sub(r"-\d{8}-\d{6}(-\d+)?$", "", entry)
+    if (root / name).exists():
+        raise FileExistsError(name)
+    (root / TRASH_DIR / entry).rename(root / name)
+    return root / name
+
+
+def empty_trash(write_root: str | Path) -> int:
+    """Delete the trashed datasets for good. Returns how many."""
+    root = Path(write_root).expanduser()
+    entries = trashed(root)
+    for entry in entries:
+        shutil.rmtree(root / TRASH_DIR / entry)
+    return len(entries)
+
+
 # ---------------------------------------------------------------- listing
 
 
@@ -159,6 +236,8 @@ def list_datasets(
             continue
         for info in list(root.glob("*/meta/info.json")) + list(root.glob("*/*/meta/info.json")):
             ds = info.parent.parent.resolve()
+            if any(part.startswith(".") for part in info.relative_to(root).parts):
+                continue  # the trash
             if ds in seen:
                 continue
             seen.add(ds)
@@ -218,8 +297,17 @@ class MockDataset:
 
     save_delay_s = 0.05
 
-    def __init__(self, path: Path, repo_id: str, task: str, fps: int, *, slow: bool = False):
-        if path.exists():
+    def __init__(
+        self,
+        path: Path,
+        repo_id: str,
+        task: str,
+        fps: int,
+        *,
+        slow: bool = False,
+        append: bool = False,
+    ):
+        if path.exists() and not append:
             raise FileExistsError(path)
         self.path = path
         self.repo_id = repo_id
@@ -231,7 +319,14 @@ class MockDataset:
         self.saved_frames: list[dict[str, Any]] = []
         self.closed = False
         self.writer_threads: set[str] = set()
-        path.mkdir(parents=True)
+        if append:
+            info = json.loads((path / "meta" / "info.json").read_text(encoding="utf-8"))
+            count, total = info["total_episodes"], info["total_frames"]
+            self.episode_lengths = [total // count] * count if count else []
+            if count:
+                self.episode_lengths[-1] += total % count
+        else:
+            path.mkdir(parents=True)
         self._write_info()
 
     def add_frame(self, observation: dict[str, Any], action: Positions) -> None:
@@ -279,8 +374,10 @@ class MockDataset:
 
 
 def mock_dataset_factory(slow: bool = False) -> DatasetFactory:
-    def make(path: Path, repo_id: str, task: str, fps: int) -> DatasetBackend:
-        return MockDataset(path, repo_id, task, fps, slow=slow)
+    def make(
+        path: Path, repo_id: str, task: str, fps: int, *, append: bool = False
+    ) -> DatasetBackend:
+        return MockDataset(path, repo_id, task, fps, slow=slow, append=append)
 
     return make
 
@@ -379,6 +476,23 @@ def _configure_lerobot_writer(dataset: Any, patch_encoder: bool) -> None:
     writer._save_image = save_image
 
 
+def _feature_mismatch(robot_type: str, features: dict, meta: Any) -> str | None:
+    """Why this robot's frames do not fit the dataset described by ``meta``, or None."""
+    if meta.robot_type != robot_type:
+        return f"the dataset was recorded with a {meta.robot_type}, this is a {robot_type}"
+
+    def shape(feature: dict) -> tuple:
+        return (feature["dtype"], tuple(feature["shape"]), list(feature.get("names") or []))
+
+    for key, feature in features.items():
+        if key not in meta.features or shape(meta.features[key]) != shape(feature):
+            return f"{key} differs from the dataset (another camera or resolution?)"
+    extra = set(meta.camera_keys) - set(features)
+    if extra:
+        return f"the dataset has cameras this device does not: {', '.join(sorted(extra))}"
+    return None
+
+
 class LeRobotDatasetBackend:
     """Same steps as ``lerobot_record.py`` (feature building, frames, save, finalize)."""
 
@@ -393,6 +507,7 @@ class LeRobotDatasetBackend:
         vcodec: str,
         batch_encoding_size: int,
         image_writer_threads_per_camera: int,
+        append: bool = False,
     ) -> None:
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
         from lerobot.datasets.pipeline_features import (
@@ -429,18 +544,26 @@ class LeRobotDatasetBackend:
                 batch_encoding_size,
             )
         video = lerobot_compat.encoder_kwargs(vcodec, X264_OPTIONS)
-        self.ds = LeRobotDataset.create(
-            repo_id,
-            fps,
-            root=path,
-            robot_type=robot.name,
-            features=features,
-            use_videos=True,
-            image_writer_processes=0,
-            image_writer_threads=image_writer_threads_per_camera * n_cams,
-            batch_encoding_size=1,
-            **video,
-        )
+        threads = image_writer_threads_per_camera * n_cams
+        if append:
+            self.ds = lerobot_compat.open_for_append(path, repo_id, threads, video)
+            mismatch = _feature_mismatch(robot.name, features, self.ds.meta)
+            if mismatch:
+                self.ds.finalize()
+                raise ValueError(mismatch)
+        else:
+            self.ds = LeRobotDataset.create(
+                repo_id,
+                fps,
+                root=path,
+                robot_type=robot.name,
+                features=features,
+                use_videos=True,
+                image_writer_processes=0,
+                image_writer_threads=threads,
+                batch_encoding_size=1,
+                **video,
+            )
         _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
         log.info(
             "LeRobot episode encoding: %s%s",
@@ -489,7 +612,9 @@ class LeRobotDatasetBackend:
 
 
 def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:
-    def make(path: Path, repo_id: str, task: str, fps: int) -> DatasetBackend:
+    def make(
+        path: Path, repo_id: str, task: str, fps: int, *, append: bool = False
+    ) -> DatasetBackend:
         return LeRobotDatasetBackend(
             robot,
             path,
@@ -499,6 +624,7 @@ def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:
             vcodec=cfg.vcodec,
             batch_encoding_size=cfg.batch_encoding_size,
             image_writer_threads_per_camera=cfg.image_writer_threads_per_camera,
+            append=append,
         )
 
     return make

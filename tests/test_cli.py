@@ -230,6 +230,26 @@ def test_dataset_command(cfg, capsys, monkeypatch):
     assert len(seen) == 1 and "recording this dataset" in capsys.readouterr().err
 
 
+def test_dataset_delete_restore_and_empty_trash(cfg, capsys, monkeypatch):
+    root = cfg / "data" / "datasets"
+    (root / "demo" / "meta").mkdir(parents=True)
+    (root / "demo" / "meta" / "info.json").write_text('{"total_episodes": 1, "total_frames": 3}')
+    assert main(["dataset", "delete", "other", "--device", "mock"]) == 2
+    assert main(["dataset", "delete", "demo", "--device", "mock"]) == 0
+    assert not (root / "demo").exists()
+    capsys.readouterr()
+    assert main(["dataset", "restore", "--device", "mock"]) == 0
+    entry = capsys.readouterr().out.strip()
+    assert main(["dataset", "restore", entry, "--device", "mock"]) == 0
+    assert (root / "demo").is_dir()
+    assert main(["dataset", "delete", "demo", "--device", "mock"]) == 0
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    assert main(["dataset", "empty-trash", "--device", "mock"]) == 1
+    assert list((root / ".trash").iterdir())
+    assert main(["dataset", "empty-trash", "--yes", "--device", "mock"]) == 0
+    assert not list((root / ".trash").iterdir())
+
+
 def test_doctor_prints_ascii_where_the_console_cannot_show_marks(cfg, capsys, monkeypatch):
     monkeypatch.setattr(doctor.oscompat, "can_print", lambda text, stream=None: False)
     doctor.run(argparse.Namespace(device="examples/devices/so101.yaml"))

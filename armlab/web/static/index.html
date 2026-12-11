@@ -297,8 +297,13 @@
         <a href="#/control" x-text="T.connectFirst"></a></p>
       <div class="record" x-show="!recordingActive()">
         <form class="recform" @submit.prevent="recordStart()" @input="saveForm()" @change="saveForm()">
+          <div class="confirm" x-show="form.append">
+            <p x-text="T.appending(form.dataset)"></p>
+            <div><button type="button" class="btn quiet small" @click="form.append = false; form.dataset = ''"
+              x-text="T.appendCancel"></button></div>
+          </div>
           <label for="rec-dataset"><span x-text="T.datasetName"></span>
-            <input id="rec-dataset" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off"
+            <input id="rec-dataset" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off" :readonly="form.append"
               spellcheck="false" :class="formErrors().dataset ? 'invalid' : ''">
             <small :class="formErrors().dataset ? 'bad' : 'hint'"
               x-text="formErrors().dataset || T.datasetHint"></small></label>
@@ -422,12 +427,25 @@
               <dt x-text="T.colRoot"></dt><dd x-text="selectedDataset().root"></dd>
               <dt x-text="T.folder"></dt><dd class="mono path" x-text="selectedDataset().path"></dd>
             </dl>
+            <p class="bad" x-show="selectedDataset().problems" x-text="selectedDataset().problems"></p>
             <div class="soon-actions">
+              <button class="btn small primary" :disabled="!selectedDataset().canContinue" :title="T.datasetContinueTitle"
+                @click="continueRecording(selectedDataset())" x-text="T.datasetContinue"></button>
+              <button class="btn small stop" :disabled="!selectedDataset().canDelete"
+                @click="deleteConfirm = selectedDataset().name" x-text="T.datasetDelete"></button>
               <template x-for="a in T.datasetActions" :key="a">
                 <button class="btn small" disabled :title="T.coming" x-text="a"></button>
               </template>
             </div>
-            <p class="hint" x-text="T.coming"></p>
+            <div class="confirm" x-show="deleteConfirm === selectedDataset()?.name">
+              <p x-text="T.confirmDelete(deleteConfirm)"></p>
+              <div>
+                <button class="btn stop" @click="deleteDataset(deleteConfirm)" x-text="T.yesDelete"></button>
+                <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
+              </div>
+            </div>
+            <p class="bad" x-show="deleteError" x-text="deleteError"></p>
+            <p class="hint" x-text="`${T.datasetActions.join(', ')}: ${T.coming}`"></p>
           </div>
         </template>
       </aside>

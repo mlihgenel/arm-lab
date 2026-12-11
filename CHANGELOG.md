@@ -4,6 +4,10 @@
 
 First release as arm-lab.
 
+- Recording can be continued into an existing dataset, if the frame rate, robot, cameras and
+  calibration still match.
+- Datasets can be deleted from the panel or with `armlab dataset delete`. They go to a trash
+  folder; `restore` brings them back and `empty-trash` removes them for good.
 - An episode no longer starts without enough free disk space, and a camera frame that could not
   be written fails the save instead of producing a video shorter than the episode.
 - Each episode gets quality statistics (frames, reused camera frames, late control ticks), shown

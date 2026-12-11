@@ -41,8 +41,8 @@ class Factory:
         self.made: list[MockDataset] = []
         self._make = mock_dataset_factory(slow=slow)
 
-    def __call__(self, path, repo_id, task, fps):
-        ds = self._make(path, repo_id, task, fps)
+    def __call__(self, path, repo_id, task, fps, *, append=False):
+        ds = self._make(path, repo_id, task, fps, append=append)
         self.made.append(ds)
         return ds
 
@@ -546,6 +546,113 @@ def test_list_datasets_shows_check_results_and_timing_problems(tmp_path):
     row = list_datasets(tmp_path, [])[0]
     assert row["recording_status"] == "invalid" and row["problems"] == ["bad video"]
     assert row["timing_problems"] == 1
+
+
+def continue_recording(rig, name="demo", episodes=1, task="pick the cube"):
+    return rig.cmd(
+        C.RECORD_START,
+        dataset=name,
+        task=task,
+        episodes=episodes,
+        episode_s=0.3,
+        countdown_s=0,
+        append=True,
+    )
+
+
+def closed(rig):
+    return rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+
+
+def test_recording_can_be_continued(setup):
+    rig, factory, root = setup
+    start(rig, episodes=2, episode_s=0.3)
+    record_one(rig)
+    record_one(rig)
+    assert closed(rig)
+    assert isinstance(continue_recording(rig, task="push the cube"), Ack)
+    record_one(rig)
+    assert closed(rig)
+    assert len(factory.made) == 2 and info(root / "demo")["total_episodes"] == 3
+    side = read_sidecar(root / "demo")
+    assert side["episodes_saved"] == 3 and side["recording_status"] == "complete"
+    assert [e["index"] for e in side["episodes"]] == [0, 1, 2]
+    assert side["task"] == "pick the cube"
+    assert side["sessions"][0]["task"] == "push the cube"
+    assert side["sessions"][0]["first_episode"] == 2
+
+
+def test_continue_is_refused_when_the_dataset_does_not_fit(setup):
+    rig, factory, root = setup
+
+    def refused(text):
+        result = continue_recording(rig)
+        assert isinstance(result, ErrorMsg) and result.code == ErrorCode.RANGE
+        assert text in result.message, result.message
+
+    refused("no readable dataset")
+    start(rig, episodes=1, episode_s=0.3)
+    record_one(rig)
+    assert closed(rig)
+    good = read_sidecar(root / "demo")
+    for change, text in (
+        ({"recording_status": "incomplete"}, "not completed"),
+        ({"validation": {"ok": False}}, "failed its check"),
+        ({"calibration": {"follower": "another"}}, "calibration changed"),
+    ):
+        write_sidecar(root / "demo", {**good, **change})
+        refused(text)
+    write_sidecar(root / "demo", good)
+    meta = root / "demo" / "meta" / "info.json"
+    meta.write_text(json.dumps({**info(root / "demo"), "fps": 20}))
+    refused("20 fps")
+    assert len(factory.made) == 1 and (root / "demo").is_dir()
+
+
+def test_a_dataset_that_cannot_be_opened_is_left_alone(setup):
+    rig, factory, root = setup
+    start(rig, episodes=1, episode_s=0.3)
+    record_one(rig)
+    assert closed(rig)
+    before = read_sidecar(root / "demo")
+
+    def broken(path, repo_id, task, fps, *, append=False):
+        raise ValueError("observation.images.front differs from the dataset")
+
+    rig.worker._dataset_factory = broken
+    result = continue_recording(rig)
+    assert isinstance(result, ErrorMsg) and "could not open dataset" in result.message
+    assert read_sidecar(root / "demo") == before and info(root / "demo")["total_episodes"] == 1
+
+
+def test_trash_hides_a_dataset_and_restore_brings_it_back(tmp_path):
+    from armlab.recording import empty_trash, restore_dataset, trash_dataset, trashed
+
+    MockDataset(tmp_path / "demo", "local/demo", "t", 30).close()
+    for bad in ("../demo", "a/b", ".trash", ""):
+        with pytest.raises(ValueError):
+            trash_dataset(tmp_path, bad)
+    with pytest.raises(FileNotFoundError):
+        trash_dataset(tmp_path, "other")
+    moved = trash_dataset(tmp_path, "demo")
+    assert not (tmp_path / "demo").exists() and (moved / "meta" / "info.json").is_file()
+    assert list_datasets(tmp_path, []) == [] and trashed(tmp_path) == [moved.name]
+    with pytest.raises(FileNotFoundError):
+        restore_dataset(tmp_path, "../demo")
+    assert restore_dataset(tmp_path, moved.name) == tmp_path / "demo"
+    trash_dataset(tmp_path, "demo")
+    assert empty_trash(tmp_path) == 1 and trashed(tmp_path) == []
+
+
+def test_the_dataset_being_recorded_cannot_be_deleted(setup):
+    rig, _, root = setup
+    start(rig, episodes=1, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    with pytest.raises(RuntimeError):
+        rig.worker.delete_dataset("demo")
+    record_one(rig)
+    assert closed(rig)
+    assert rig.worker.delete_dataset("demo").is_dir() and not (root / "demo").exists()
 
 
 def test_snapshot_detects_stalled_control_during_save(setup):
