@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -483,25 +483,31 @@ def create_app(
         worker.set_clients(clients)
         last_seen = time.monotonic()
 
+        why = "client closed"
+
         async def reader() -> None:
-            nonlocal last_seen
+            nonlocal last_seen, why
             try:
                 while True:
                     await ws.receive_text()  # any frame counts as a heartbeat
                     last_seen = time.monotonic()
-            except Exception:
-                return
+            except WebSocketDisconnect as exc:
+                why = f"client closed (code {exc.code})"
+            except Exception as exc:
+                why = f"receive failed: {type(exc).__name__}: {exc}"
 
         reader_task = asyncio.create_task(reader())
         try:
             while not reader_task.done():
                 if time.monotonic() - last_seen > ping_timeout_s:
+                    why = f"no ping for {ping_timeout_s:g} s (ping timeout)"
                     break
                 await ws.send_text(worker.snapshot().model_dump_json())
                 await asyncio.sleep(PUSH_INTERVAL_S)
-        except Exception:
-            pass  # client vanished mid-send
+        except Exception as exc:
+            why = f"send failed: {type(exc).__name__}: {exc}"  # client vanished mid-send
         finally:
+            log.info("WebSocket ended: %s", why)
             reader_task.cancel()
             clients -= 1
             worker.set_clients(clients)

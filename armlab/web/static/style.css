@@ -303,6 +303,9 @@
     cursor: pointer;
     transition: transform 60ms var(--ease), box-shadow 60ms var(--ease);
   }
+  .estop-state { margin-left: 8px; font-size: .8em; }
+  .estop.failed { outline: 3px solid #fff; animation: none; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .estop:hover { background: #ad1d13; }
   .estop:active { transform: translate(4px, 4px); box-shadow: none; }
 
@@ -574,6 +577,7 @@
   .log li { display: flex; gap: 10px; }
   .log li::before { content: ">"; color: var(--accent); }
   .log .time { color: var(--term-dim); flex: none; }
+  .log li.info { color: var(--term-dim); }
   .log li.error { color: var(--term-err); }
 
   footer.versions { color: var(--ink-3); }

@@ -1,6 +1,16 @@
 "use strict";
 // The one Alpine component; the page's other scripts add their methods to it.
 
+// Fields where Space is a typed character (not checkboxes, radios, buttons or selects).
+function isTextEntry(el) {
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const tag = (el.tagName || "").toLowerCase();
+  if (tag === "textarea") return true;
+  if (tag !== "input") return false;
+  return !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"].includes((el.type || "").toLowerCase());
+}
+
 function panel() {
   return Object.assign({
     status: {
@@ -11,6 +21,8 @@ function panel() {
     statusReady: false,
     pendingCommand: null,
     log: [],
+    estopState: "", // "" | sending | confirmed | failed
+    estopTimer: null,
     toast: "",
     confirming: false,
     restSaveConfirming: false,
@@ -70,7 +82,7 @@ function panel() {
     onKey(ev) {
       if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       const tag = (ev.target && ev.target.tagName || "").toLowerCase();
-      if (["input", "textarea", "select"].includes(tag) || (ev.target && ev.target.isContentEditable)) return;
+      if (isTextEntry(ev.target)) return; // Space types there; select, checkbox and button focus still stop
       if (ev.code === "Space") { // EMERGENCY STOP, always
         ev.preventDefault();
         this.estop();

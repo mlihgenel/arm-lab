@@ -296,7 +296,8 @@ def test_ws_status_and_client_tracking(worker, monkeypatch):
     assert worker.gone == 1
 
 
-def test_ws_ping_timeout(worker, monkeypatch):
+def test_ws_ping_timeout(worker, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="armlab.web.app")
     monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.05)
     with TestClient(
         webapp.create_app(worker, ping_timeout_s=0.3), base_url="http://localhost"
@@ -307,6 +308,7 @@ def test_ws_ping_timeout(worker, monkeypatch):
                 time.sleep(0.02)
             assert worker.gone == 1
             assert worker.clients_log == [1, 0]
+            assert "ping timeout" in caplog.text
             del ws
 
 

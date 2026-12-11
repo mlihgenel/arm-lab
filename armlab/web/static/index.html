@@ -68,15 +68,17 @@
     <span class="readout conn" :class="connected ? 'ok' : 'bad'"><span class="dot" aria-hidden="true"></span>
       <span x-text="connected ? T.connected : T.disconnected"></span></span>
   </div>
-  <button class="estop" @click="estop()">
+  <button class="estop" :class="estopState" @click="estop()">
     <span x-text="T.estop"></span><kbd>Space</kbd>
+    <span class="estop-state" x-show="estopState" x-text="estopText()"></span>
   </button>
+  <div class="sr-only" role="status" aria-live="assertive" x-text="estopText()"></div>
 </header>
 
 <div class="banners">
-  <div class="banner warn" x-show="!connected" x-text="T.connLost"></div>
-  <div class="banner warn" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
-  <div class="banner warn" x-show="status.seq && (!statusReady || status.worker_stale)" x-text="T.lastStatus"></div>
+  <div class="banner warn" role="status" aria-live="polite" x-show="!connected" x-text="T.connLost"></div>
+  <div class="banner warn" role="status" aria-live="polite" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
+  <div class="banner warn" role="status" aria-live="polite" x-show="status.seq && (!statusReady || status.worker_stale)" x-text="T.lastStatus"></div>
   <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
   <div class="banner danger" x-show="status.state === 'ESTOP'">
     <span x-text="T.estopActive"></span>
@@ -87,7 +89,7 @@
     <a class="btn small" href="#/health" x-show="status.failure_hint === 'calib_mismatch' && page !== 'health'"
       x-text="T.openHealth"></a>
     <button class="btn small" x-show="cameraReconnectShown()" @click="cmd('camera_reconnect')"
-      :disabled="pendingCommand" x-text="T.cameraReconnect"></button>
+      :disabled="!allowed('camera_reconnect')" x-text="T.cameraReconnect"></button>
   </div>
   <div class="banner info" x-show="phaseBanner()" x-text="phaseBanner()"></div>
   <div class="banner danger" role="alert" x-show="toast" x-text="toast"></div>
