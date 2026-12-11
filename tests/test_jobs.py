@@ -55,6 +55,42 @@ def test_a_job_runs_in_its_own_process_and_reports(jobs):
     assert "step 3" in jobs.store.log_tail(record["id"])
 
 
+def test_launcher_hands_the_job_to_its_child(jobs, monkeypatch):
+    runner_pid = os.getpid()
+    launcher = SimpleNamespace(pid=runner_pid + 1, returncode=None, wait=lambda _: None)
+    launcher.poll = lambda: launcher.returncode
+    identities = {launcher.pid: "launcher creation time", runner_pid: "runner creation time"}
+    monkeypatch.setattr(oscompat, "detached_popen", lambda *args, **kwargs: launcher)
+    monkeypatch.setattr(oscompat, "process_identity", lambda pid, command: identities.get(pid))
+    monkeypatch.setattr(oscompat, "lower_process_priority", lambda: None)
+    record = jobs.submit("sleep", "demo", {})
+    job_id = record["id"]
+    restarted = JobManager(jobs.store, kinds=("sleep",))
+    restarted.poll()
+    queued = jobs.store.get(job_id)
+    assert queued["state"] == "queued"
+    assert (queued["pid"], queued["process_started"]) == (launcher.pid, identities[launcher.pid])
+    monkeypatch.setattr(os, "getppid", lambda: launcher.pid + 1)
+    assert run_runner([job_id, str(jobs.store.folder)]) == 1
+    assert jobs.store.get(job_id) == queued
+
+    def run(params, ctx):
+        running = jobs.store.get(job_id)
+        assert (running["pid"], running["process_started"]) == (runner_pid, identities[runner_pid])
+        # Once the child claims the job, the launcher's exit must not make it lost.
+        launcher.returncode = 0
+        identities.pop(launcher.pid)
+        jobs.poll()
+        restarted.poll()
+        assert jobs.store.get(job_id)["state"] == "running"
+        return {}
+
+    monkeypatch.setattr("armlab.jobs.sleep.run", run)
+    monkeypatch.setattr(os, "getppid", lambda: launcher.pid)
+    assert run_runner([job_id, str(jobs.store.folder)]) == 0
+    assert jobs.store.get(job_id)["state"] == "done"
+
+
 def test_a_failing_job_keeps_the_reason(jobs):
     record = jobs.submit("sleep", None, {"steps": 1, "fail": "disk on fire"})
     failed = wait(jobs, record["id"], "failed")
@@ -117,10 +153,15 @@ def test_a_queued_job_waits_until_the_recording_stops(jobs):
     wait(jobs, record["id"], "done")
 
 
-def test_a_reused_pid_does_not_hold_the_dataset_or_queue(jobs, monkeypatch):
+@pytest.mark.parametrize("launcher_alive", [False, True])
+def test_a_reused_pid_does_not_hold_the_dataset_or_queue(jobs, monkeypatch, launcher_alive):
     record = jobs.store.new("sleep", "a", {})
     record.update(state="running", pid=os.getpid(), process_started="previous birth")
     jobs.store.write(record)
+    if launcher_alive:
+        jobs._procs[record["id"]] = SimpleNamespace(
+            pid=os.getpid() + 1, poll=lambda: None, wait=lambda _: None
+        )
     monkeypatch.setattr(oscompat, "process_identity", lambda pid, command: "current birth")
     assert not busy_dataset("a", jobs.store)
     jobs.poll()

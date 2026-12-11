@@ -165,7 +165,10 @@ def run_job(store: Store, job_id: str) -> int:
         if record["state"] != "queued":
             return 0 if record["state"] == "cancelled" else 1
         pid = os.getpid()
-        if record.get("pid") not in (None, pid):
+        # A Windows venv redirector starts the interpreter as its child. The queue
+        # reservation can therefore belong to our parent until we publish our own PID.
+        launch_pid = record.get("pid")
+        if launch_pid not in (None, pid) and launch_pid != os.getppid():
             return 1
         if store.cancel_requested(job_id):
             record.update(state="cancelled", finished_at=now())

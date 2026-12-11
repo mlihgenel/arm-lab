@@ -84,8 +84,12 @@ class JobManager:
                     self._procs.pop(job_id, None)
                 if record["state"] not in ACTIVE:
                     continue
-                started = record["state"] == "running" or record.get("pid") is not None
-                if exited or (proc is None and started and not runner_alive(record)):
+                pid = record.get("pid")
+                if record["state"] == "queued" and pid is None:
+                    continue
+                # After handoff from a launcher, the record identifies the interpreter.
+                alive = not exited if proc is not None and proc.pid == pid else runner_alive(record)
+                if not alive:
                     record.update(
                         state="lost",
                         message="the job process ended unexpectedly",
@@ -115,6 +119,6 @@ class JobManager:
         proc = self._procs[record["id"]] = oscompat.detached_popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
-        # Reserve the queue slot until the child can acquire the store lock and start.
+        # Reserve the queue slot with the launched process until the runner takes over.
         record.update(pid=proc.pid, process_started=runner_identity(proc.pid, record["id"]))
         self.store.write(record)
