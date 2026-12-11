@@ -8,6 +8,7 @@ no password prompts; rsync when both sides have it (it resumes), otherwise tar o
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -18,11 +19,10 @@ from typing import Any
 import yaml
 from pydantic import Field, field_validator
 
-from armlab import paths
+from armlab import oscompat, paths
 from armlab.config import _Strict
 from armlab.datasets_tools import TRASH
-from armlab.hub import ready_dataset
-from armlab.recording import update_sidecar
+from armlab.hub import ready_dataset, save_transfer_sidecar
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
@@ -44,7 +44,6 @@ class Target(_Strict):
     @field_validator("datasets_dir")
     @classmethod
     def _folder(cls, value: str) -> str:
-        # goes into remote shell commands unquoted, so that ~ works
         if not re.fullmatch(r"(~/)?[A-Za-z0-9_./-]+", value) or value.startswith("-"):
             raise ValueError("datasets_dir: letters, digits, _ . / - and a leading ~/ only")
         return value.rstrip("/") or "/"
@@ -82,6 +81,10 @@ def _ssh(t: Target, command: str) -> subprocess.CompletedProcess:
     )
 
 
+def _remote_path(path: str) -> str:
+    return "~/" + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+
+
 def check(t: Target) -> list[tuple[str, bool, str]]:
     """``(what, ok, detail)`` for each thing a transfer (and later training) needs."""
     results: list[tuple[str, bool, str]] = []
@@ -98,8 +101,9 @@ def check(t: Target) -> list[tuple[str, bool, str]]:
 
     if not remote("login without a password", "true"):
         return results
-    remote("writable folder", f"mkdir -p {t.datasets_dir} && test -w {t.datasets_dir}")
-    remote("free space", f"df -Ph {t.datasets_dir} | tail -n 1")
+    folder = _remote_path(t.datasets_dir)
+    remote("writable folder", f"mkdir -p {folder} && test -w {folder}")
+    remote("free space", f"df -Ph {folder} | tail -n 1")
     remote("rsync (optional; tar otherwise)", "command -v rsync")
     activate = f"{t.activate} && " if t.activate else ""
     remote(
@@ -119,7 +123,11 @@ def local_files(path: Path) -> dict[str, int]:
 
 
 def remote_files(t: Target, folder: str) -> dict[str, int]:
-    done = _ssh(t, f"cd {folder} && find . -type f -exec wc -c {{}} +")
+    roots = " -o ".join(f"-path {shlex.quote('./' + name)}" for name in SKIP)
+    command = (
+        f"cd {_remote_path(folder)} && find . \\( {roots} \\) -prune -o -type f -exec wc -c {{}} +"
+    )
+    done = _ssh(t, command)
     if done.returncode != 0:
         raise RuntimeError(f"cannot list the copy: {done.stderr.strip()}")
     files = {}
@@ -130,10 +138,25 @@ def remote_files(t: Target, folder: str) -> dict[str, int]:
     return files
 
 
+def _tar_command(t: Target, folder: str) -> list[str]:
+    dest = _remote_path(folder)
+    script = (
+        f"set -e; dest={dest}; "
+        'stage=$(mktemp -d "${dest}.incoming.XXXXXXXX"); '
+        """trap 'if [ -e "$stage/old" ] || [ -L "$stage/old" ]; then """
+        """if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then """
+        """mv "$stage/old" "$dest" || exit 1; fi; fi; rm -rf "$stage"' EXIT; """
+        "trap 'exit 1' HUP INT TERM; "
+        'mkdir "$stage/new"; tar -xf - -C "$stage/new"; '
+        'if [ -e "$dest" ] || [ -L "$dest" ]; then mv "$dest" "$stage/old"; fi; '
+        'mv "$stage/new" "$dest"'
+    )
+    return ["ssh", *SSH_OPTIONS, t.ssh, script]
+
+
 def _copy_with_tar(t: Target, path: Path, folder: str, files: dict[str, int], ctx) -> None:
-    command = ["ssh", *SSH_OPTIONS, t.ssh, f"mkdir -p {folder} && tar -xf - -C {folder}"]
     total, sent = max(1, sum(files.values())), 0
-    with subprocess.Popen(command, stdin=subprocess.PIPE) as proc:
+    with ctx.child(_tar_command(t, folder), stdin=subprocess.PIPE) as proc:
         assert proc.stdin is not None
         with tarfile.open(fileobj=proc.stdin, mode="w|") as archive:
             for name, size in files.items():
@@ -145,38 +168,50 @@ def _copy_with_tar(t: Target, path: Path, folder: str, files: dict[str, int], ct
             raise RuntimeError("tar over ssh failed (see the log)")
 
 
-def _copy_with_rsync(t: Target, path: Path, folder: str, ctx) -> None:
-    command = ["rsync", "-a", "--partial", "-e", " ".join(["ssh", *SSH_OPTIONS])]
+def _rsync_command(t: Target, path: Path, folder: str) -> list[str]:
+    command = ["rsync", "-a", "--partial", "--delete", "-e", shlex.join(["ssh", *SSH_OPTIONS])]
     for name in SKIP:
         command += ["--exclude", f"/{name}/"]
-    command += [f"{path}/", f"{t.ssh}:{folder.removeprefix('~/')}/"]
-    if ctx.run(command) != 0:
-        raise RuntimeError("rsync failed (see the log)")
+    return [*command, f"{path}/", f"{t.ssh}:{_remote_path(folder + '/')}"]
 
 
 def send(path: Path, name: str, ctx) -> dict[str, Any]:
     """Copy a completed, checked dataset to the target ``name`` and verify the copy."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", path.name):
+        raise ValueError(f"unsafe dataset name for SSH: {path.name!r}")
     t = target(name)
     ctx.progress(None, "checking")
     ready_dataset(path)
-    folder = f"{t.datasets_dir}/{path.name}"
-    probe = _ssh(t, f"mkdir -p {folder} && (command -v rsync >/dev/null && echo rsync || echo tar)")
+    folder = f"{t.datasets_dir.rstrip('/')}/{path.name}"
+    probe = _ssh(
+        t,
+        f"mkdir -p {_remote_path(t.datasets_dir)}"
+        " && (command -v rsync >/dev/null && echo rsync || echo tar)",
+    )
     if probe.returncode != 0:
         raise RuntimeError(f"cannot reach {t.ssh}: {probe.stderr.strip()}")
     files = local_files(path)
     ctx.progress(None, "copying")
-    if "rsync" in probe.stdout and shutil.which("rsync"):
-        _copy_with_rsync(t, path, folder, ctx)
+    if not oscompat.WINDOWS and probe.stdout.strip() == "rsync" and shutil.which("rsync"):
+        if ctx.run(_rsync_command(t, path, folder)) != 0:
+            raise RuntimeError("rsync failed (see the log)")
     else:
         _copy_with_tar(t, path, folder, files, ctx)
     ctx.progress(None, "verifying")
     copied = remote_files(t, folder)
     wrong = [f for f, size in files.items() if copied.get(f) != size]
+    extra = sorted(copied.keys() - files.keys())
+    problems = []
     if wrong:
-        raise RuntimeError(f"{len(wrong)} file(s) did not arrive whole, e.g. {wrong[0]}")
+        problems.append(f"{len(wrong)} file(s) did not arrive whole, e.g. {wrong[0]}")
+    if extra:
+        problems.append(f"{len(extra)} unexpected remote file(s), e.g. {extra[0]}")
+    if problems:
+        raise RuntimeError(". ".join(problems))
     where = f"{t.ssh}:{folder}"
     entry = {"target": name, "where": where, "at": datetime.now().isoformat(timespec="seconds")}
-    update_sidecar(
+    save_transfer_sidecar(
+        ctx,
         path,
         lambda side: side.update(
             transfers=[*[x for x in side.get("transfers", []) if x.get("target") != name], entry]

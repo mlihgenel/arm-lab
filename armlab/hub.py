@@ -7,6 +7,7 @@ panel must not collect secrets.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from datetime import datetime
 from pathlib import Path
@@ -60,11 +61,22 @@ def ready_dataset(path: Path) -> None:
         raise RuntimeError(f"the dataset failed its check: {report.problems[0]}")
 
 
+def save_transfer_sidecar(ctx, path: Path, change) -> None:
+    try:
+        update_sidecar(path, change)
+    except OSError as exc:
+        ctx.log(f"warning: could not update the local transfer history: {exc}")
+
+
 def run(params: dict, ctx) -> dict:
     """The ``hub_push`` job."""
     from huggingface_hub import HfApi
-    from huggingface_hub.errors import RepositoryNotFoundError
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError
+    from lerobot.datasets.lerobot_dataset import (
+        CODEBASE_VERSION,
+        LeRobotDataset,
+        create_lerobot_dataset_card,
+    )
 
     path = Path(params["path"])
     repo_id, private, license_ = check_request(
@@ -72,8 +84,9 @@ def run(params: dict, ctx) -> dict:
     )
     ctx.progress(None, "checking")
     ready_dataset(path)
+    api = HfApi()
     try:
-        existing = HfApi().repo_info(repo_id, repo_type="dataset")
+        existing = api.repo_info(repo_id, repo_type="dataset")
     except RepositoryNotFoundError:
         existing = None
     if existing is not None and private and not existing.private:
@@ -82,15 +95,27 @@ def run(params: dict, ctx) -> dict:
     ctx.progress(None, "uploading")
     ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
     dataset = LeRobotDataset(f"local/{path.name}", root=path)
-    dataset.repo_id = dataset.meta.repo_id = repo_id
-    dataset.push_to_hub(
-        private=private,
-        license=license_,
-        tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
+    api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=True)
+    api.upload_folder(
+        repo_id=repo_id,
+        folder_path=path,
+        repo_type="dataset",
         allow_patterns=UPLOAD_PATTERNS,
+        delete_patterns=UPLOAD_PATTERNS,
     )
+    card = create_lerobot_dataset_card(
+        tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
+        dataset_info=dataset.meta.info,
+        license=license_,
+        repo_id=repo_id,
+    )
+    card.push_to_hub(repo_id=repo_id, repo_type="dataset")
+    with contextlib.suppress(RevisionNotFoundError):
+        api.delete_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
+    api.create_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
     url = f"https://huggingface.co/datasets/{repo_id}"
-    update_sidecar(
+    save_transfer_sidecar(
+        ctx,
         path,
         lambda side: side.update(
             hub={

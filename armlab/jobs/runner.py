@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import logging
 import os
@@ -45,12 +46,25 @@ class Context:
 
     def run(self, command: list[str], **kwargs: Any) -> int:
         """Run a program whose output goes to the job log; killed if the job is cancelled."""
+        with self.child(command, **kwargs) as child:
+            return child.wait()
+
+    @contextlib.contextmanager
+    def child(self, command: list[str], **kwargs: Any):
         self.log("$ " + " ".join(command))
-        self._child = subprocess.Popen(command, **kwargs)
+        with self._lock:
+            child = self._child = subprocess.Popen(command, **kwargs)
         try:
-            return self._child.wait()
+            with child:
+                try:
+                    yield child
+                except BaseException:
+                    with contextlib.suppress(ProcessLookupError):
+                        child.kill()
+                    raise
         finally:
-            self._child = None
+            with self._lock:
+                self._child = None
 
     def _watch_cancel(self) -> None:
         while not self.store.cancel_requested(self.record["id"]):

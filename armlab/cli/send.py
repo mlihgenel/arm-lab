@@ -32,6 +32,9 @@ class Console:
     def run(self, command: list[str]) -> int:
         return subprocess.call(command)
 
+    def child(self, command: list[str], **kwargs):
+        return subprocess.Popen(command, **kwargs)
+
 
 class QuietCopy(Console):
     """Progress lines only when the phase changes (a copy reports every file)."""

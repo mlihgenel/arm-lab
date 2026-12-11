@@ -52,7 +52,13 @@ def fake_hub(monkeypatch):
     from huggingface_hub.utils import filter_repo_objects
     from lerobot.datasets import lerobot_dataset
 
-    calls: dict = {"existing": None, "files": [], "card": False, "created": None}
+    calls: dict = {
+        "existing": None,
+        "files": [],
+        "card": False,
+        "created": None,
+        "remote": {"videos/deleted.mp4", "README.md"},
+    }
 
     class Api:
         def repo_info(self, repo_id, repo_type):
@@ -64,15 +70,15 @@ def fake_hub(monkeypatch):
         def create_repo(self, repo_id, private, repo_type, exist_ok):
             calls["created"] = (repo_id, private, repo_type)
 
-        def upload_folder(self, folder_path, allow_patterns, ignore_patterns, **kwargs):
+        def upload_folder(self, folder_path, allow_patterns, delete_patterns, **kwargs):
             every = [
                 p.relative_to(folder_path).as_posix() for p in folder_path.rglob("*") if p.is_file()
             ]
-            calls["files"] = sorted(
-                filter_repo_objects(
-                    every, allow_patterns=allow_patterns, ignore_patterns=ignore_patterns
-                )
+            calls["files"] = sorted(filter_repo_objects(every, allow_patterns=allow_patterns))
+            calls["remote"].difference_update(
+                set(filter_repo_objects(calls["remote"], allow_patterns=delete_patterns))
             )
+            calls["remote"].update(calls["files"])
 
         def delete_tag(self, *args, **kwargs):
             pass
@@ -112,6 +118,7 @@ def test_upload_sends_only_the_dataset(tmp_path, fake_hub):
     tops = {f.split("/")[0] for f in fake_hub["files"]}
     assert tops == {"meta", "data", "videos"}
     assert "meta/info.json" in fake_hub["files"] and "meta/armlab.json" in fake_hub["files"]
+    assert fake_hub["remote"] == {*fake_hub["files"], "README.md"}
     side = json.loads((path / "meta/armlab.json").read_text())
     assert side["hub"]["repo_id"] == "me/demo" and side["hub"]["private"] is True
 
@@ -151,3 +158,14 @@ def test_an_older_dataset_without_a_sidecar_is_uploaded_untouched(tmp_path, fake
     hub.run({"path": str(path), "repo_id": "me/old"}, Ctx())
     assert "meta/info.json" in fake_hub["files"]
     assert sorted(f.relative_to(path).as_posix() for f in path.rglob("*")) == before
+
+
+def test_read_only_sidecar_keeps_a_successful_upload(tmp_path, fake_hub, monkeypatch):
+    def read_only(*args):
+        raise PermissionError("read-only dataset")
+
+    monkeypatch.setattr(hub, "update_sidecar", read_only)
+    path = dataset(tmp_path)
+    ctx = Ctx()
+    assert hub.run({"path": str(path), "repo_id": "me/demo"}, ctx)["repo_id"] == "me/demo"
+    assert "read-only dataset" in ctx.lines[-1]
