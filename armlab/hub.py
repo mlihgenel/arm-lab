@@ -1,0 +1,98 @@
+"""Upload a dataset to the Hugging Face Hub.
+
+arm-lab never asks for, receives or stores a token: ``huggingface_hub`` reads the one saved on
+this computer by ``hf auth login`` (or ``HF_TOKEN``). The agent may sit behind a tunnel, so the
+panel must not collect secrets.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from armlab.datasets_tools import validate
+from armlab.recording import read_sidecar, write_sidecar
+
+REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+# Only the dataset itself: not the repair trash or other local files in the folder.
+UPLOAD_PATTERNS = ["meta/*", "data/*", "videos/*"]
+DEFAULT_TAGS = ["LeRobot", "so101", "armlab"]
+LOGIN_HINT = "run `hf auth login` (or `huggingface-cli login`) on the robot computer"
+
+
+def identity() -> dict[str, Any]:
+    """Who this computer is logged in as: ``{user, orgs}``, or ``{user: None, reason}``."""
+    try:
+        from huggingface_hub import HfApi, get_token
+    except ImportError:
+        return {"user": None, "reason": "huggingface_hub is not installed (it comes with LeRobot)"}
+    if not get_token():
+        return {"user": None, "reason": f"not logged in: {LOGIN_HINT}"}
+    try:
+        me = HfApi().whoami()
+    except Exception as exc:  # noqa: BLE001 - network or an expired token
+        return {"user": None, "reason": f"could not reach Hugging Face: {type(exc).__name__}"}
+    return {"user": me.get("name"), "orgs": [o["name"] for o in me.get("orgs", [])]}
+
+
+def check_request(repo_id: Any, private: Any, license_: Any) -> tuple[str, bool, str]:
+    if not isinstance(repo_id, str) or not REPO_ID.match(repo_id) or ".." in repo_id:
+        raise ValueError("repo id must look like user-or-organisation/name")
+    if not isinstance(private, bool):
+        raise ValueError("private must be true or false")
+    if not isinstance(license_, str) or not re.fullmatch(r"[a-z0-9.-]{1,40}", license_):
+        raise ValueError("license must be an identifier such as apache-2.0")
+    return repo_id, private, license_
+
+
+def ready_dataset(path: Path) -> None:
+    """Raise unless the dataset is complete and passes its check."""
+    if read_sidecar(path).get("recording_status") not in ("complete", "repaired"):
+        raise RuntimeError("the dataset was not completed: run `armlab dataset repair` first")
+    report = validate(path)
+    if not report.ok:
+        raise RuntimeError(f"the dataset failed its check: {report.problems[0]}")
+
+
+def run(params: dict, ctx) -> dict:
+    """The ``hub_push`` job."""
+    from huggingface_hub import HfApi
+    from huggingface_hub.errors import RepositoryNotFoundError
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    path = Path(params["path"])
+    repo_id, private, license_ = check_request(
+        params["repo_id"], params.get("private", True), params.get("license", "apache-2.0")
+    )
+    ctx.progress(None, "checking")
+    ready_dataset(path)
+    try:
+        existing = HfApi().repo_info(repo_id, repo_type="dataset")
+    except RepositoryNotFoundError:
+        existing = None
+    if existing is not None and private and not existing.private:
+        # uploading does not change the visibility of an existing repository
+        raise RuntimeError(f"{repo_id} exists and is public; choose another name")
+    ctx.progress(None, "uploading")
+    ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
+    dataset = LeRobotDataset(f"local/{path.name}", root=path)
+    dataset.repo_id = dataset.meta.repo_id = repo_id
+    dataset.push_to_hub(
+        private=private,
+        license=license_,
+        tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
+        allow_patterns=UPLOAD_PATTERNS,
+    )
+    url = f"https://huggingface.co/datasets/{repo_id}"
+    side = read_sidecar(path)
+    side["hub"] = {
+        "repo_id": repo_id,
+        "private": private,
+        "url": url,
+        "pushed_at": datetime.now().isoformat(timespec="seconds"),
+        "episodes": side.get("episodes_saved"),
+    }
+    write_sidecar(path, side)
+    return {"repo_id": repo_id, "url": url}

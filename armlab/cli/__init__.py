@@ -9,6 +9,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab start|stop|restart|status|logs   run the agent in the background
     armlab dataset list|validate|repair     recorded datasets; check, repair after a crash
     armlab jobs list|logs|cancel            background tasks
+    armlab send NAME --hub                  upload a dataset
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
     armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
 
@@ -85,6 +86,11 @@ def _parser() -> argparse.ArgumentParser:
 
     jobs.add_arguments(s)
 
+    s = sub.add_parser("send", help="upload a dataset to the Hugging Face Hub")
+    from armlab.cli import send
+
+    send.add_arguments(s)
+
     s = sub.add_parser("connect", help="start the agent on another computer and open a tunnel")
     from armlab.cli import remote
 
@@ -125,6 +131,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "jobs":
         from armlab.cli.jobs import run
+
+        return run(args)
+    if cmd == "send":
+        from armlab.cli.send import run
 
         return run(args)
     if cmd == "connect":

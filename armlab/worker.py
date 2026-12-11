@@ -22,6 +22,7 @@ from pathlib import Path
 
 from armlab import __version__, oscompat, serialports
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
+from armlab.hub import check_request
 from armlab.hw.base import OBS_MAX_FRAME_AGE_MS, ArmBackend, CameraBackend, Positions
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
@@ -364,6 +365,13 @@ class Worker:
             if not all(type(e) is int and e >= 0 for e in episodes):
                 raise ValueError("episodes: a list of episode numbers")
             return {"path": str(path), "episodes": episodes}
+        if kind == "hub_push":
+            repo_id, private, license_ = check_request(
+                params.get("repo_id"),
+                params.get("private", True),
+                params.get("license", "apache-2.0"),
+            )
+            return {"path": str(path), "repo_id": repo_id, "private": private, "license": license_}
         raise ValueError(f"unknown job kind {kind!r}")
 
     def public_config(self) -> dict:

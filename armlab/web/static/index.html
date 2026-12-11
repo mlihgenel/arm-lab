@@ -445,6 +445,28 @@
                 <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
               </div>
             </div>
+            <p x-show="selectedDataset().hub"><span x-text="T.onHub"></span>
+              <a :href="selectedDataset().hub" target="_blank" rel="noopener noreferrer" x-text="selectedDataset().hub"></a></p>
+            <div x-show="selectedDataset().canContinue">
+              <button class="btn small" x-show="!upload" @click="prepareUpload(selectedDataset().name)" x-text="T.uploadOpen"></button>
+              <template x-if="upload">
+                <form class="upload" @submit.prevent="startUpload()">
+                  <p class="hint" x-show="upload.reason" x-text="upload.reason"></p>
+                  <label for="upload-repo"><span x-text="T.uploadRepo"></span>
+                    <input id="upload-repo" type="text" class="mono" x-model="upload.repo_id" autocomplete="off"
+                      spellcheck="false" :placeholder="`user/${upload.name}`" @input="upload.confirming = false"></label>
+                  <label class="check"><input type="checkbox" x-model="upload.private" @change="upload.confirming = false">
+                    <span x-text="T.uploadPrivate"></span></label>
+                  <p class="bad" x-show="upload.confirming" x-text="T.uploadPublicWarning"></p>
+                  <div>
+                    <button type="submit" class="btn small primary" :disabled="!upload.repo_id.includes('/')"
+                      x-text="upload.confirming ? T.uploadPublicYes : T.uploadButton"></button>
+                    <button type="button" class="btn small quiet" @click="upload = null" x-text="T.cancel"></button>
+                  </div>
+                  <p class="bad" x-show="upload.error" x-text="upload.error"></p>
+                </form>
+              </template>
+            </div>
             <form class="episodes-delete" x-show="selectedDataset().canContinue"
               @submit.prevent="deleteEpisodes(selectedDataset().name)">
               <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>

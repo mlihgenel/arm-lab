@@ -1,0 +1,143 @@
+"""Hugging Face upload with the Hub faked: nothing here talks to the network."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from armlab import hub
+from armlab.cli import main
+
+
+class Ctx:
+    def __init__(self):
+        self.lines = []
+
+    def progress(self, fraction, phase):
+        self.lines.append(phase)
+
+    def log(self, line):
+        self.lines.append(line)
+
+
+@pytest.mark.parametrize("repo_id", ["me/demo", "my-org/so101.v2"])
+def test_a_good_request(repo_id):
+    assert hub.check_request(repo_id, True, "apache-2.0") == (repo_id, True, "apache-2.0")
+
+
+@pytest.mark.parametrize(
+    ("repo_id", "private", "license_"),
+    [
+        ("demo", True, "mit"),
+        ("a/b/c", True, "mit"),
+        ("../x/y", True, "mit"),
+        ("me/de mo", True, "mit"),
+        (None, True, "mit"),
+        ("me/demo", "yes", "mit"),
+        ("me/demo", True, "rm -rf"),
+    ],
+)
+def test_bad_requests(repo_id, private, license_):
+    with pytest.raises(ValueError):
+        hub.check_request(repo_id, private, license_)
+
+
+@pytest.fixture
+def fake_hub(monkeypatch):
+    """Records what would be uploaded."""
+    hf = pytest.importorskip("huggingface_hub")
+    pytest.importorskip("lerobot")
+    from huggingface_hub.errors import RepositoryNotFoundError
+    from huggingface_hub.utils import filter_repo_objects
+    from lerobot.datasets import lerobot_dataset
+
+    calls: dict = {"existing": None, "files": [], "card": False, "created": None}
+
+    class Api:
+        def repo_info(self, repo_id, repo_type):
+            if calls["existing"] is None:
+                response = type("R", (), {"status_code": 404, "headers": {}, "request": None})()
+                raise RepositoryNotFoundError("missing", response=response)
+            return calls["existing"]
+
+        def create_repo(self, repo_id, private, repo_type, exist_ok):
+            calls["created"] = (repo_id, private, repo_type)
+
+        def upload_folder(self, folder_path, allow_patterns, ignore_patterns, **kwargs):
+            every = [
+                p.relative_to(folder_path).as_posix() for p in folder_path.rglob("*") if p.is_file()
+            ]
+            calls["files"] = sorted(
+                filter_repo_objects(
+                    every, allow_patterns=allow_patterns, ignore_patterns=ignore_patterns
+                )
+            )
+
+        def delete_tag(self, *args, **kwargs):
+            pass
+
+        def create_tag(self, *args, **kwargs):
+            pass
+
+    class Card:
+        def push_to_hub(self, **kwargs):
+            calls["card"] = True
+
+    monkeypatch.setattr(hf, "HfApi", Api)
+    monkeypatch.setattr(lerobot_dataset, "HfApi", Api)
+    monkeypatch.setattr(lerobot_dataset, "create_lerobot_dataset_card", lambda **kw: Card())
+    return calls
+
+
+def dataset(tmp_path):
+    from tests.test_lerobot_durability import make_backend, record, set_saved
+
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    record(backend, 0)
+    backend.save_episode()
+    backend.close()
+    set_saved(path, 1)
+    (path / ".repair-trash" / "meta").mkdir(parents=True)
+    (path / ".repair-trash" / "meta" / "info.json").write_text("{}")
+    return path
+
+
+def test_upload_sends_only_the_dataset(tmp_path, fake_hub):
+    path = dataset(tmp_path)
+    result = hub.run({"path": str(path), "repo_id": "me/demo", "private": True}, Ctx())
+    assert result == {"repo_id": "me/demo", "url": "https://huggingface.co/datasets/me/demo"}
+    assert fake_hub["created"] == ("me/demo", True, "dataset") and fake_hub["card"]
+    tops = {f.split("/")[0] for f in fake_hub["files"]}
+    assert tops == {"meta", "data", "videos"}
+    assert "meta/info.json" in fake_hub["files"] and "meta/armlab.json" in fake_hub["files"]
+    side = json.loads((path / "meta/armlab.json").read_text())
+    assert side["hub"]["repo_id"] == "me/demo" and side["hub"]["private"] is True
+
+
+def test_a_private_upload_never_goes_into_a_public_repository(tmp_path, fake_hub):
+    path = dataset(tmp_path)
+    fake_hub["existing"] = type("Info", (), {"private": False})()
+    with pytest.raises(RuntimeError, match="is public"):
+        hub.run({"path": str(path), "repo_id": "me/demo", "private": True}, Ctx())
+    assert not fake_hub["files"]
+
+
+def test_an_unfinished_dataset_is_not_uploaded(tmp_path, fake_hub):
+    path = dataset(tmp_path)
+    side = json.loads((path / "meta/armlab.json").read_text())
+    side["recording_status"] = "in_progress"
+    (path / "meta/armlab.json").write_text(json.dumps(side))
+    with pytest.raises(RuntimeError, match="not completed"):
+        hub.run({"path": str(path), "repo_id": "me/demo"}, Ctx())
+    assert not fake_hub["files"] and fake_hub["created"] is None
+
+
+def test_send_command_needs_a_destination_and_a_login(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "demo" / "meta").mkdir(parents=True)
+    assert main(["send", str(tmp_path / "demo")]) == 2
+    monkeypatch.setattr(hub, "identity", lambda: {"user": None, "reason": "not logged in"})
+    assert main(["send", str(tmp_path / "demo"), "--hub", "--device", "mock"]) == 2
+    assert "not logged in" in capsys.readouterr().err

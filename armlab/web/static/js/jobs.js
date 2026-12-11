@@ -2,6 +2,7 @@
 // Background jobs: the Jobs page and the actions that start one.
 
 const JOBS_URL = "/api/jobs";
+const HUB_URL = "/api/hub";
 const JOB_ACTIVE = ["queued", "running"];
 const JOBS_POLL_MS = 2000;
 
@@ -71,6 +72,30 @@ const jobsMixin = {
       }
       location.hash = "#/jobs";
       return "";
+    },
+    // The upload form of the drawer: who is logged in, and the suggested repository name.
+    async prepareUpload(name) {
+      this.upload = { name, repo_id: "", private: true, confirming: false, error: "", reason: "" };
+      try {
+        const who = await (await fetch(HUB_URL)).json();
+        if (this.upload?.name !== name) return;
+        if (who.user) this.upload.repo_id = `${who.user}/${name}`;
+        else this.upload.reason = who.reason || "";
+      } catch (e) {
+        if (this.upload?.name === name) this.upload.reason = e.message;
+      }
+    },
+    async startUpload() {
+      const u = this.upload;
+      if (!u || !u.repo_id) return;
+      if (!u.private && !u.confirming) {
+        u.confirming = true; // publishing is asked about once more
+        return;
+      }
+      u.confirming = false;
+      const why = await this.submitJob("hub_push", u.name, { repo_id: u.repo_id.trim(), private: u.private });
+      u.error = why ? T.jobRefused(why) : "";
+      if (!why) this.upload = null;
     },
     async deleteEpisodes(name) {
       const episodes = parseEpisodes(this.episodesToDelete);

@@ -43,6 +43,7 @@ function panel() {
     jobsError: false,
     jobsTimer: null,
     jobLog: null, // {id, text} of the opened log
+    upload: null, // the drawer's Hugging Face form
     routed: false,
 
     setTheme(theme) {

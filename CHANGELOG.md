@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- Datasets can be uploaded to the Hugging Face Hub from the panel or with `armlab send --hub`,
+  private by default, using the login saved on that computer.
 - Background jobs run in their own processes (Jobs page, `armlab jobs`).
 - Episodes can be deleted from a recorded dataset; the original goes to the trash.
 - Recording can be continued into an existing dataset, if the frame rate, robot, cameras and

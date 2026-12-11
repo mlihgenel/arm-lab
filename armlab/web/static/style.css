@@ -560,6 +560,8 @@
   .jobs li > .tag { margin-left: 0; }
   .jobs li > button:first-of-type { margin-left: auto; }
   .jobs pre.log { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
+  .upload { display: grid; gap: 8px; margin: 8px 0; }
+  .upload .check { display: flex; align-items: center; gap: 8px; }
   .episodes-delete { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
   .episodes-delete small { flex-basis: 100%; }
 

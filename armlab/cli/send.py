@@ -1,0 +1,61 @@
+"""``armlab send``: copy a recorded dataset elsewhere, in the foreground (no agent needed)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from armlab.cli.dataset import _closed_dataset
+
+
+def add_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
+    p.add_argument("--hub", action="store_true", help="upload to the Hugging Face Hub")
+    p.add_argument("--repo-id", help="default: <your user>/<dataset name>")
+    p.add_argument("--public", action="store_true", help="visible to everyone (default: private)")
+    p.add_argument("--license", default="apache-2.0")
+    p.add_argument("--device", default=None, help="device name or YAML path")
+
+
+class Console:
+    """The job context of a foreground run."""
+
+    def progress(self, fraction: float | None, phase: str) -> None:
+        print(f"-- {phase}", flush=True)
+
+    def log(self, line: str) -> None:
+        print(line, flush=True)
+
+
+def run(args: argparse.Namespace) -> int:
+    from armlab import hub
+
+    if not args.hub:
+        print("error: say where to send it: --hub", file=sys.stderr)
+        return 2
+    path = _closed_dataset(args)
+    if path is None:
+        return 2
+    repo_id = args.repo_id
+    if not repo_id:
+        who = hub.identity()
+        if not who["user"]:
+            print(f"error: {who['reason']}", file=sys.stderr)
+            return 2
+        repo_id = f"{who['user']}/{path.name}"
+    params = {
+        "path": str(path),
+        "repo_id": repo_id,
+        "private": not args.public,
+        "license": args.license,
+    }
+    try:
+        result = hub.run(params, Console())
+    except ImportError as exc:
+        print(f"error: uploading needs LeRobot's packages ({exc})", file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Done: {result['url']}")
+    return 0

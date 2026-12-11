@@ -19,6 +19,7 @@ const routerMixin = {
       const changed = page !== this.page;
       this.page = page;
       this.selected = page === "datasets" ? item : null;
+      if (this.upload?.name !== this.selected) this.upload = null;
       if (!changed) return;
       this.closeConfirms();
       if (page === "datasets") this.loadDatasets();

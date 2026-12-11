@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from armlab import hub
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.jobs.manager import JobManager, Refused
 from armlab.protocol import (
@@ -398,6 +399,11 @@ def create_app(
 
     if jobs is not None:
         _add_job_routes(app, worker, jobs)
+
+    @app.get("/api/hub")
+    async def hub_identity() -> JSONResponse:
+        # who this computer is logged in as; never the token itself
+        return _json(await run_in_threadpool(hub.identity))
 
     @app.get("/api/config")
     async def config() -> JSONResponse:

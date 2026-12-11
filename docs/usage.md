@@ -180,6 +180,26 @@ armlab dataset restore <entry>
 armlab dataset empty-trash          # deletes for good; asks first
 ```
 
+### Upload to Hugging Face
+
+Log in once on the computer that holds the datasets (the robot computer), in its LeRobot
+environment: `hf auth login` (older versions: `huggingface-cli login`). A fine-grained token with
+write access to your own repositories is enough. arm-lab never asks for the token and the panel
+never sees it.
+
+Then, on the Datasets page, **Upload to Hugging Face** starts a job with the repository
+`<your user>/<name>`, private unless you say otherwise. A public dataset shows your camera video
+to everyone. Or from a terminal, in the foreground:
+
+```bash
+armlab send <name> --hub                      # private repository <your user>/<name>
+armlab send <name> --hub --repo-id org/name
+```
+
+Only a completed dataset that passes its check is uploaded: `meta/` (including `armlab.json` with
+the task, device name, versions and calibration hashes), `data/` and `videos/`. An existing
+public repository is never used for a private upload.
+
 ### Delete episodes
 
 In the same place, **Delete episodes** takes numbers as the panel shows them (from 1), such as

@@ -277,6 +277,7 @@ def list_datasets(
                     "recording_status": recording_status,
                     "problems": check.get("problems") or [],
                     "timing_problems": problems,
+                    "hub": (side.get("hub") or {}).get("url"),
                     "calibration_ok": None
                     if not side_sha or not calib_sha
                     else side_sha == calib_sha,

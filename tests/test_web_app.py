@@ -423,3 +423,8 @@ def test_delete_dataset(client, name, status):
 def test_delete_dataset_is_refused_from_another_origin(client):
     r = client.post("/api/datasets/demo/delete", headers={"Origin": "http://evil.example"})
     assert r.status_code == 403
+
+
+def test_hub_identity_never_includes_a_token(client, monkeypatch):
+    monkeypatch.setattr(webapp.hub, "identity", lambda: {"user": "me", "orgs": []})
+    assert client.get("/api/hub").json() == {"user": "me", "orgs": []}
