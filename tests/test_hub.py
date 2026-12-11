@@ -137,7 +137,8 @@ def test_an_unfinished_dataset_is_not_uploaded(tmp_path, fake_hub):
 def test_send_command_needs_a_destination_and_a_login(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
     (tmp_path / "demo" / "meta").mkdir(parents=True)
-    assert main(["send", str(tmp_path / "demo")]) == 2
+    with pytest.raises(SystemExit):  # --hub or --to
+        main(["send", str(tmp_path / "demo")])
     monkeypatch.setattr(hub, "identity", lambda: {"user": None, "reason": "not logged in"})
     assert main(["send", str(tmp_path / "demo"), "--hub", "--device", "mock"]) == 2
     assert "not logged in" in capsys.readouterr().err

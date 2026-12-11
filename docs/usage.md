@@ -200,6 +200,13 @@ Only a completed dataset that passes its check is uploaded: `meta/` (including `
 the task, device name, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
+### Copy to another computer over SSH
+
+For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
+robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Send** on the
+Datasets page, or `armlab send <name> --to <target>`. The copy is verified file by file; the
+temporary frames and the repair trash stay behind.
+
 ### Delete episodes
 
 In the same place, **Delete episodes** takes numbers as the panel shows them (from 1), such as

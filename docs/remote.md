@@ -125,3 +125,29 @@ parks the arm. Logs: `journalctl --user -u armlab`.
   is better for recording sessions.
 - If the tunnel drops while a recording runs, the agent waits 10 seconds, then saves the episode
   and closes the dataset ([usage.md](usage.md#if-the-browser-disconnects)).
+
+## Send datasets to a GPU machine
+
+This is the other direction: the computer with the robot copies a dataset to another one.
+
+1. On the robot computer, make a key and put it on the GPU machine, so that no password is asked:
+
+   ```bash
+   ssh-keygen -t ed25519          # if there is no key yet
+   ssh-copy-id user@gpu-machine
+   ```
+
+2. Describe the machine in `targets.yaml` in the configuration folder (`~/.config/armlab/`,
+   Windows: `%APPDATA%\armlab\`):
+
+   ```yaml
+   gpu-box:
+     ssh: user@gpu-machine        # or an alias from ~/.ssh/config
+     datasets_dir: ~/datasets     # default: armlab-datasets in the home folder
+     activate: source ~/lerobot/.venv/bin/activate   # optional, used by the check
+   ```
+
+3. Test it: `armlab targets check gpu-box`.
+
+Datasets arrive as `<datasets_dir>/<name>`; rsync is used when both computers have it (an
+interrupted copy then resumes), otherwise tar over SSH.

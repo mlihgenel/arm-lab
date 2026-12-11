@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- Datasets can be copied to another computer over SSH (`targets.yaml`, `armlab send --to`,
+  `armlab targets check`), verified after the copy.
 - Datasets can be uploaded to the Hugging Face Hub from the panel or with `armlab send --hub`,
   private by default, using the login saved on that computer.
 - Background jobs run in their own processes (Jobs page, `armlab jobs`).

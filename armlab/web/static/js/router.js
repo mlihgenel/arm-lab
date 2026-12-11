@@ -22,7 +22,10 @@ const routerMixin = {
       if (this.upload?.name !== this.selected) this.upload = null;
       if (!changed) return;
       this.closeConfirms();
-      if (page === "datasets") this.loadDatasets();
+      if (page === "datasets") {
+        this.loadDatasets();
+        this.loadTargets();
+      }
       if (page === "settings") this.loadConfig();
       if (page === "jobs") this.loadJobs();
       this.syncCamera(); // no stream on pages without the camera

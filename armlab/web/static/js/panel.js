@@ -44,6 +44,8 @@ function panel() {
     jobsTimer: null,
     jobLog: null, // {id, text} of the opened log
     upload: null, // the drawer's Hugging Face form
+    targets: [], // computers to send datasets to (targets.yaml)
+    sendTarget: "",
     routed: false,
 
     setTheme(theme) {

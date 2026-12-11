@@ -61,6 +61,7 @@ from armlab.recording import (
 from armlab.safety import HealthFilter, SafetyEvent
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.sysload import CpuSampler
+from armlab.targets import target as find_target
 
 log = logging.getLogger(__name__)
 
@@ -372,6 +373,10 @@ class Worker:
                 params.get("license", "apache-2.0"),
             )
             return {"path": str(path), "repo_id": repo_id, "private": private, "license": license_}
+        if kind == "ssh_send":
+            name = params.get("target")
+            find_target(str(name))  # raises ValueError for an unknown one
+            return {"path": str(path), "target": str(name)}
         raise ValueError(f"unknown job kind {kind!r}")
 
     def public_config(self) -> dict:

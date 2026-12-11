@@ -26,6 +26,7 @@ KINDS = {
     "sleep": "armlab.jobs.sleep",  # for tests
     "delete_episodes": "armlab.jobs.delete_episodes",
     "hub_push": "armlab.hub",
+    "ssh_send": "armlab.targets",
 }
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
 

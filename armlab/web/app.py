@@ -40,6 +40,7 @@ from armlab.protocol import (
     PendingCommand,
     StatusSnapshot,
 )
+from armlab.targets import load_targets
 
 STATIC_DIR = Path(__file__).parent / "static"
 # Windows reads MIME types from the registry, where .js is sometimes text/plain; with nosniff
@@ -404,6 +405,14 @@ def create_app(
     async def hub_identity() -> JSONResponse:
         # who this computer is logged in as; never the token itself
         return _json(await run_in_threadpool(hub.identity))
+
+    @app.get("/api/targets")
+    async def list_targets() -> JSONResponse:
+        try:
+            targets = await run_in_threadpool(load_targets)
+        except (OSError, ValueError) as exc:
+            return _json({"targets": [], "error": str(exc)})
+        return _json({"targets": [{"name": n, "ssh": t.ssh} for n, t in targets.items()]})
 
     @app.get("/api/config")
     async def config() -> JSONResponse:

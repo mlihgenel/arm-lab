@@ -1,0 +1,189 @@
+"""Send a dataset to another computer over SSH (``targets.yaml``).
+
+This is the robot computer pushing to, say, a GPU machine (``remotes.yaml`` is the other
+direction: your computer connecting to the robot). It uses your SSH configuration and keys, with
+no password prompts; rsync when both sides have it (it resumes), otherwise tar over ssh.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tarfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import Field, field_validator
+
+from armlab import paths
+from armlab.config import _Strict
+from armlab.datasets_tools import TRASH
+from armlab.hub import ready_dataset
+from armlab.recording import read_sidecar, write_sidecar
+
+SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
+CHECK_TIMEOUT_S = 30
+
+
+class Target(_Strict):
+    ssh: str  # an ~/.ssh/config alias or user@host
+    datasets_dir: str = Field(default="armlab-datasets")  # relative paths: from the remote home
+    activate: str | None = None  # shell line that puts LeRobot on the PATH there
+
+    @field_validator("ssh")
+    @classmethod
+    def _host(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", value):
+            raise ValueError("ssh: a host alias or user@host")
+        return value
+
+    @field_validator("datasets_dir")
+    @classmethod
+    def _folder(cls, value: str) -> str:
+        # goes into remote shell commands unquoted, so that ~ works
+        if not re.fullmatch(r"(~/)?[A-Za-z0-9_./-]+", value) or value.startswith("-"):
+            raise ValueError("datasets_dir: letters, digits, _ . / - and a leading ~/ only")
+        return value.rstrip("/") or "/"
+
+
+def targets_file() -> Path:
+    return paths.config_dir() / "targets.yaml"
+
+
+def load_targets() -> dict[str, Target]:
+    try:
+        data = yaml.safe_load(targets_file().read_text(encoding="utf-8")) or {}
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{targets_file()}: expected names with their settings")
+    return {str(name): Target.model_validate(value) for name, value in data.items()}
+
+
+def target(name: str) -> Target:
+    targets = load_targets()
+    if name not in targets:
+        known = ", ".join(targets) or "none"
+        raise ValueError(f"no target named {name!r} in {targets_file()} (known: {known})")
+    return targets[name]
+
+
+def _ssh(t: Target, command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["ssh", *SSH_OPTIONS, t.ssh, command],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=CHECK_TIMEOUT_S,
+    )
+
+
+def check(t: Target) -> list[tuple[str, bool, str]]:
+    """``(what, ok, detail)`` for each thing a transfer (and later training) needs."""
+    results: list[tuple[str, bool, str]] = []
+
+    def remote(what: str, command: str) -> bool:
+        try:
+            done = _ssh(t, command)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            results.append((what, False, str(exc)))
+            return False
+        text = (done.stdout.strip() or done.stderr.strip()).splitlines()
+        results.append((what, done.returncode == 0, text[-1] if text else ""))
+        return done.returncode == 0
+
+    if not remote("login without a password", "true"):
+        return results
+    remote("writable folder", f"mkdir -p {t.datasets_dir} && test -w {t.datasets_dir}")
+    remote("free space", f"df -Ph {t.datasets_dir} | tail -n 1")
+    remote("rsync (optional; tar otherwise)", "command -v rsync")
+    activate = f"{t.activate} && " if t.activate else ""
+    remote(
+        "LeRobot (for training)", f"{activate}python -c 'import lerobot;print(lerobot.__version__)'"
+    )
+    remote("NVIDIA GPU (for training)", "nvidia-smi --query-gpu=name --format=csv,noheader")
+    return results
+
+
+def local_files(path: Path) -> dict[str, int]:
+    """What belongs to the dataset: relative path -> size."""
+    return {
+        f.relative_to(path).as_posix(): f.stat().st_size
+        for f in sorted(path.rglob("*"))
+        if f.is_file() and f.relative_to(path).parts[0] not in SKIP
+    }
+
+
+def remote_files(t: Target, folder: str) -> dict[str, int]:
+    done = _ssh(t, f"cd {folder} && find . -type f -exec wc -c {{}} +")
+    if done.returncode != 0:
+        raise RuntimeError(f"cannot list the copy: {done.stderr.strip()}")
+    files = {}
+    for line in done.stdout.splitlines():
+        size, _, name = line.strip().partition(" ")
+        if name.startswith("./"):  # not the "total" lines
+            files[name[2:]] = int(size)
+    return files
+
+
+def _copy_with_tar(t: Target, path: Path, folder: str, files: dict[str, int], ctx) -> None:
+    command = ["ssh", *SSH_OPTIONS, t.ssh, f"mkdir -p {folder} && tar -xf - -C {folder}"]
+    total, sent = max(1, sum(files.values())), 0
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as proc:
+        assert proc.stdin is not None
+        with tarfile.open(fileobj=proc.stdin, mode="w|") as archive:
+            for name, size in files.items():
+                archive.add(path / name, arcname=name, recursive=False)
+                sent += size
+                ctx.progress(sent / total, "copying")
+        proc.stdin.close()
+        if proc.wait() != 0:
+            raise RuntimeError("tar over ssh failed (see the log)")
+
+
+def _copy_with_rsync(t: Target, path: Path, folder: str, ctx) -> None:
+    command = ["rsync", "-a", "--partial", "-e", " ".join(["ssh", *SSH_OPTIONS])]
+    for name in SKIP:
+        command += ["--exclude", f"/{name}/"]
+    command += [f"{path}/", f"{t.ssh}:{folder.removeprefix('~/')}/"]
+    if ctx.run(command) != 0:
+        raise RuntimeError("rsync failed (see the log)")
+
+
+def send(path: Path, name: str, ctx) -> dict[str, Any]:
+    """Copy a completed, checked dataset to the target ``name`` and verify the copy."""
+    t = target(name)
+    ctx.progress(None, "checking")
+    ready_dataset(path)
+    folder = f"{t.datasets_dir}/{path.name}"
+    probe = _ssh(t, f"mkdir -p {folder} && (command -v rsync >/dev/null && echo rsync || echo tar)")
+    if probe.returncode != 0:
+        raise RuntimeError(f"cannot reach {t.ssh}: {probe.stderr.strip()}")
+    files = local_files(path)
+    ctx.progress(None, "copying")
+    if "rsync" in probe.stdout and shutil.which("rsync"):
+        _copy_with_rsync(t, path, folder, ctx)
+    else:
+        _copy_with_tar(t, path, folder, files, ctx)
+    ctx.progress(None, "verifying")
+    copied = remote_files(t, folder)
+    wrong = [f for f, size in files.items() if copied.get(f) != size]
+    if wrong:
+        raise RuntimeError(f"{len(wrong)} file(s) did not arrive whole, e.g. {wrong[0]}")
+    where = f"{t.ssh}:{folder}"
+    side = read_sidecar(path)
+    side["transfers"] = [
+        *[x for x in side.get("transfers", []) if x.get("target") != name],
+        {"target": name, "where": where, "at": datetime.now().isoformat(timespec="seconds")},
+    ]
+    write_sidecar(path, side)
+    return {"target": name, "where": where, "files": len(files)}
+
+
+def run(params: dict, ctx) -> dict:
+    """The ``ssh_send`` job."""
+    return send(Path(params["path"]), params["target"], ctx)

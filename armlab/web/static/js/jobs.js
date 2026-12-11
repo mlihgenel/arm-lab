@@ -3,6 +3,7 @@
 
 const JOBS_URL = "/api/jobs";
 const HUB_URL = "/api/hub";
+const TARGETS_URL = "/api/targets";
 const JOB_ACTIVE = ["queued", "running"];
 const JOBS_POLL_MS = 2000;
 
@@ -96,6 +97,17 @@ const jobsMixin = {
       const why = await this.submitJob("hub_push", u.name, { repo_id: u.repo_id.trim(), private: u.private });
       u.error = why ? T.jobRefused(why) : "";
       if (!why) this.upload = null;
+    },
+    async loadTargets() {
+      try {
+        const r = await fetch(TARGETS_URL);
+        if (r.ok) this.targets = (await r.json()).targets || [];
+      } catch (e) { /* the form stays hidden */ }
+      if (!this.targets.some((t) => t.name === this.sendTarget)) this.sendTarget = this.targets[0]?.name || "";
+    },
+    async sendToTarget(name) {
+      const why = await this.submitJob("ssh_send", name, { target: this.sendTarget });
+      this.deleteError = why ? T.jobRefused(why) : "";
     },
     async deleteEpisodes(name) {
       const episodes = parseEpisodes(this.episodesToDelete);

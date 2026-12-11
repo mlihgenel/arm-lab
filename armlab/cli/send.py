@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 
 from armlab.cli.dataset import _closed_dataset
@@ -10,7 +11,9 @@ from armlab.cli.dataset import _closed_dataset
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
-    p.add_argument("--hub", action="store_true", help="upload to the Hugging Face Hub")
+    where = p.add_mutually_exclusive_group(required=True)
+    where.add_argument("--hub", action="store_true", help="upload to the Hugging Face Hub")
+    where.add_argument("--to", metavar="TARGET", help="copy over SSH to a target of targets.yaml")
     p.add_argument("--repo-id", help="default: <your user>/<dataset name>")
     p.add_argument("--public", action="store_true", help="visible to everyone (default: private)")
     p.add_argument("--license", default="apache-2.0")
@@ -26,16 +29,37 @@ class Console:
     def log(self, line: str) -> None:
         print(line, flush=True)
 
+    def run(self, command: list[str]) -> int:
+        return subprocess.call(command)
+
+
+class QuietCopy(Console):
+    """Progress lines only when the phase changes (a copy reports every file)."""
+
+    last = ""
+
+    def progress(self, fraction: float | None, phase: str) -> None:
+        if phase != self.last:
+            self.last = phase
+            super().progress(fraction, phase)
+
 
 def run(args: argparse.Namespace) -> int:
     from armlab import hub
 
-    if not args.hub:
-        print("error: say where to send it: --hub", file=sys.stderr)
-        return 2
     path = _closed_dataset(args)
     if path is None:
         return 2
+    if args.to:
+        from armlab import targets
+
+        try:
+            result = targets.send(path, args.to, QuietCopy())
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Done: {result['where']} ({result['files']} files)")
+        return 0
     repo_id = args.repo_id
     if not repo_id:
         who = hub.identity()
