@@ -266,6 +266,7 @@ def test_stop_waits_longer_than_the_agent_waits_for_a_save():
 def test_dataset_command(cfg, capsys, monkeypatch):
     from armlab import datasets_tools
     from armlab.cli import dataset
+    from armlab.jobs import busy_dataset
 
     root = cfg / "data" / "datasets"
     assert main(["dataset", "list", "--device", "mock"]) == 0
@@ -289,6 +290,7 @@ def test_dataset_command(cfg, capsys, monkeypatch):
     seen = []
 
     def fake_repair(path, *, dry_run=False):
+        assert busy_dataset(path.name)
         seen.append((path, dry_run))
         return datasets_tools.RepairReport(path, "repaired", kept=2, moved=["images"])
 
@@ -297,18 +299,43 @@ def test_dataset_command(cfg, capsys, monkeypatch):
     assert seen == [(root / "demo", True)]
     assert "Can be repaired: 2 episode(s) kept" in capsys.readouterr().out
 
-    monkeypatch.setattr(
-        datasets_tools,
-        "validate",
-        lambda path: datasets_tools.ValidationReport(path, episodes=2, problems=["bad video"]),
-    )
+    def fake_validate(path):
+        assert busy_dataset(path.name)
+        return datasets_tools.ValidationReport(path, episodes=2, problems=["bad video"])
+
+    monkeypatch.setattr(datasets_tools, "validate", fake_validate)
     assert main(["dataset", "validate", "demo", "--device", "mock"]) == 1
     assert "problems found\n  bad video" in capsys.readouterr().out
+    assert not busy_dataset("demo")
 
     # never touch the dataset a running agent is recording
     monkeypatch.setattr(dataset, "_recording_path", lambda args: (root / "demo").resolve())
     assert main(["dataset", "repair", "demo", "--device", "mock"]) == 2
     assert len(seen) == 1 and "recording this dataset" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("action", ["validate", "repair"])
+@pytest.mark.parametrize("owner", ["command", "job"])
+def test_dataset_command_reports_a_busy_dataset(cfg, capsys, monkeypatch, action, owner):
+    from armlab import datasets_tools
+    from armlab.jobs import Store, lock_dataset
+
+    path = cfg / "data" / "datasets" / "demo"
+    (path / "meta").mkdir(parents=True)
+    monkeypatch.setattr("armlab.cli.dataset._recording_path", lambda args: None)
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("a busy dataset reached the operation")
+
+    monkeypatch.setattr(datasets_tools, action, unexpected_call)
+    args = ["dataset", action, "demo", "--device", "mock"]
+    if owner == "command":
+        with lock_dataset(path):
+            assert main(args) == 1
+    else:
+        Store().new("ssh_send", "demo", {})
+        assert main(args) == 1
+    assert "another job or command is working on 'demo'" in capsys.readouterr().err
 
 
 def test_dataset_delete_restore_and_empty_trash(cfg, capsys, monkeypatch):

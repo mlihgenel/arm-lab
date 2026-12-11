@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from armlab.jobs import busy_dataset
+from armlab.jobs import DatasetBusy, busy_dataset, lock_dataset
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -90,9 +90,6 @@ def _closed_dataset(args: argparse.Namespace) -> Path | None:
     if _recording_path(args) == path.resolve():
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
         return None
-    if busy_dataset(path.name):
-        print("error: a job is working on this dataset (see `armlab jobs list`)", file=sys.stderr)
-        return None
     return path
 
 
@@ -103,7 +100,11 @@ def _validate(args: argparse.Namespace) -> int:
     if path is None:
         return 2
     try:
-        report = validate(path)
+        with lock_dataset(path):
+            report = validate(path)
+    except DatasetBusy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except ImportError as exc:
         print(f"error: checking needs LeRobot's packages ({exc})", file=sys.stderr)
         return 2
@@ -120,7 +121,11 @@ def _repair(args: argparse.Namespace) -> int:
     if path is None:
         return 2
     try:
-        report = repair(path, dry_run=args.dry_run)
+        with lock_dataset(path):
+            report = repair(path, dry_run=args.dry_run)
+    except DatasetBusy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except ImportError as exc:
         print(f"error: repairing needs LeRobot's packages ({exc})", file=sys.stderr)
         return 2
