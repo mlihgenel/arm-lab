@@ -54,6 +54,9 @@ function panel() {
     jobs: [],
     jobsError: false,
     jobsTimer: null,
+    jobsLoop: 0, // generation of the polling loop; older loops stop
+    jobLogError: "",
+    jobActionError: "",
     jobLog: null, // {id, text} of the opened log
     upload: null, // the drawer's Hugging Face form
     targets: [], // computers to send datasets to (targets.yaml)

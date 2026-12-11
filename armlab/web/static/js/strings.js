@@ -66,6 +66,8 @@ const T = {
   jobStates: { queued: "Waiting", running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Stopped unexpectedly" },
   jobLogButton: "Log",
   jobNoOutput: "No output.",
+  jobLogFailed: (why) => `Could not read the job output: ${why}`,
+  jobCancelRefused: (why) => `Could not cancel the job: ${why}`,
   jobRefused: (why) => `Not started: ${why}`,
   episodesDeleteLabel: "Delete episodes",
   episodesPlaceholder: "e.g. 2, 5-7",

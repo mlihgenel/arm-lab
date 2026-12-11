@@ -21,18 +21,35 @@ function parseEpisodes(text) {
   return [...out].sort((a, b) => a - b);
 }
 
+// Why a request was refused: the reply's `error`/`detail`, else the HTTP status.
+async function refusalReason(r) {
+  try {
+    const body = await r.json();
+    const why = body.error || body.detail;
+    if (typeof why === "string" && why) return why;
+  } catch (e) { /* no JSON body */ }
+  return `HTTP ${r.status}`;
+}
+
 const jobsMixin = {
     async loadJobs() {
+      // One polling loop at a time: a second call (page revisit, cancel) joins the running one.
       clearTimeout(this.jobsTimer);
+      const mine = ++this.jobsLoop;
       try {
         const r = await fetch(JOBS_URL);
         if (!r.ok) throw new Error(String(r.status));
-        this.jobs = (await r.json()).jobs || [];
+        const jobs = (await r.json()).jobs || [];
+        if (mine !== this.jobsLoop) return; // a newer load took over
+        this.jobs = jobs;
         this.jobsError = false;
         if (this.jobLog) await this.loadJobLog(this.jobLog.id);
       } catch (e) {
+        if (mine !== this.jobsLoop) return;
         this.jobsError = true;
       }
+      if (mine !== this.jobsLoop) return;
+      clearTimeout(this.jobsTimer);
       if (this.page === "jobs") this.jobsTimer = setTimeout(() => this.loadJobs(), JOBS_POLL_MS);
     },
     jobRows() {
@@ -48,15 +65,29 @@ const jobsMixin = {
       }));
     },
     async loadJobLog(id) {
-      const r = await fetch(`${JOBS_URL}/${encodeURIComponent(id)}/log`);
-      if (r.ok) this.jobLog = { id, text: (await r.json()).log || T.jobNoOutput };
+      try {
+        const r = await fetch(`${JOBS_URL}/${encodeURIComponent(id)}/log`);
+        if (!r.ok) throw new Error(await refusalReason(r));
+        const text = (await r.json()).log || T.jobNoOutput;
+        this.jobLogError = "";
+        if (this.jobLog?.id === id || !this.jobLog) this.jobLog = { id, text };
+      } catch (e) {
+        this.jobLogError = T.jobLogFailed(e.message);
+      }
     },
     toggleJobLog(id) {
+      this.jobLogError = "";
       if (this.jobLog?.id === id) this.jobLog = null;
       else this.loadJobLog(id);
     },
     async cancelJob(id) {
-      await fetch(`${JOBS_URL}/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+      this.jobActionError = "";
+      try {
+        const r = await fetch(`${JOBS_URL}/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+        if (!r.ok) this.jobActionError = T.jobCancelRefused(await refusalReason(r));
+      } catch (e) {
+        this.jobActionError = T.jobCancelRefused(T.netError);
+      }
       await this.loadJobs();
     },
     // Starts a job and shows the Jobs page; returns the reason when it was refused.
@@ -67,7 +98,7 @@ const jobsMixin = {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind, dataset, params }),
         });
-        if (!r.ok) return (await r.json()).error || String(r.status);
+        if (!r.ok) return await refusalReason(r);
       } catch (e) {
         return e.message;
       }

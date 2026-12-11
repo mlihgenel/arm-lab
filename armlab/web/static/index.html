@@ -501,6 +501,8 @@
       <section class="panel jobs-panel">
         <div class="panel-head"><h2 x-text="T.pages.jobs"></h2></div>
         <p class="bad" x-show="jobsError" x-text="T.jobsError"></p>
+        <p class="bad" role="alert" x-show="jobActionError" x-text="jobActionError"></p>
+        <p class="bad" role="alert" x-show="jobLogError" x-text="jobLogError"></p>
         <p class="dim" x-show="!jobsError && jobs.length === 0" x-text="T.noJobs"></p>
         <ul class="jobs">
           <template x-for="j in jobRows()" :key="j.id">

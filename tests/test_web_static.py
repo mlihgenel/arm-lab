@@ -381,3 +381,12 @@ for (const bad of ["", "0", "a", "3-1", "1,", "1-9999"]) assert.equal(parse(bad)
         [node, "-e", script, str(jobs_js)], capture_output=True, text=True, timeout=30
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_jobs_show_refusals_and_poll_once():
+    js = (STATIC / "js/jobs.js").read_text(encoding="utf-8")
+    cancel = re.search(r"async cancelJob\(id\) \{(.*?)\n    \},", js, re.S).group(1)
+    assert "r.ok" in cancel and "jobActionError" in cancel
+    log = re.search(r"async loadJobLog\(id\) \{(.*?)\n    \},", js, re.S).group(1)
+    assert "jobLogError" in log and "catch" in log
+    assert "jobsLoop" in js  # only the newest polling loop reschedules itself
