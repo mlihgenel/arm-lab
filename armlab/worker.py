@@ -198,6 +198,7 @@ class Worker:
         self._camera_problem: str | None = None  # why the camera is not open
         self._camera_job: threading.Thread | None = None  # reopens the camera off this thread
         self._camera_job_error: str | None = None
+        self._camera_leaked: threading.Thread | None = None  # reconnect that would not finish
         self._camera_failures = 0  # reconnects in a row that did not work
         self._camera_retry_at = 0.0
         self._failure_hint: FailureHint | None = None
@@ -423,7 +424,8 @@ class Worker:
         self._wake.set()
         return fut
 
-    def _process_fast(self) -> None:
+    def _process_fast(self) -> bool:
+        """Handle waiting stop / estop requests; True if there were any."""
         with self._lock:
             pending, self._fast = self._fast, []
         # estop first, then stop
@@ -442,6 +444,7 @@ class Worker:
                 )
         if pending:
             self._publish(force=True)
+        return bool(pending)
 
     # ------------------------------------------------------------------ main loop
 
@@ -462,7 +465,28 @@ class Worker:
                 self._wake.wait(wait)
         finally:
             self._cleanup_on_exit()
+            self._answer_pending()
             log.info("worker stopped")
+
+    def _answer_pending(self) -> None:
+        """At shutdown nobody is left to handle waiting requests: answer them instead of letting
+        their callers time out."""
+        with self._lock:
+            pending, self._fast = self._fast, []
+        for kind, cmd_id, fut, _ in pending:
+            _resolve(fut, self._shutting_down(cmd_id, kind))
+        while True:
+            try:
+                cmd, fut = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            _resolve(fut, self._shutting_down(cmd.id, cmd.type.value))
+
+    @staticmethod
+    def _shutting_down(cmd_id: str, kind: str) -> ErrorMsg:
+        return ErrorMsg(
+            id=cmd_id, cmd=kind, code=ErrorCode.CANCELLED, message="agent shutting down"
+        )
 
     def _fail_guarded(self, exc: Exception) -> None:
         """_fail never raises by design; this keeps the worker thread alive even if it did."""
@@ -519,6 +543,7 @@ class Worker:
 
     def _drain(self) -> None:
         while True:
+            self._process_fast()  # an e-stop must not wait behind a queue of slow commands
             try:
                 cmd, fut = self._queue.get_nowait()
             except queue.Empty:
@@ -594,6 +619,13 @@ class Worker:
                 return self._err(cmd, ErrorCode.RANGE, "arm must be follower, leader or both")
             if not self._hw_connected:
                 return self._err(cmd, ErrorCode.BUSY, "hardware not connected")
+            if which in ("follower", "both"):
+                # Motor settings can only be written with torque off. The arm goes limp here.
+                try:
+                    self.follower.torque(False)
+                    self._torque = False
+                except Exception as exc:  # noqa: BLE001
+                    return self._err(cmd, ErrorCode.INTERNAL, f"could not release torque: {exc}")
             for role, backend, _ in self._arms():
                 if which in (role, "both"):
                     backend.write_calibration()
@@ -667,7 +699,10 @@ class Worker:
             self._cleanup_hw()
             self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
             return
-        if self.camera is not None:
+        if self.camera is not None and self._camera_is_leaked():
+            self._camera_problem = "Camera is still busy from an earlier reconnect."
+            self._warning = self._camera_problem
+        elif self.camera is not None:
             try:
                 self.camera.connect()
                 self._camera_ok = True
@@ -755,11 +790,17 @@ class Worker:
         self._failure_hint = None
         self._error_msg = None
 
+    def _camera_is_leaked(self) -> bool:
+        """A reconnect thread outlived its join timeout and may still be inside the camera:
+        closing (or reopening) the camera now would race with it."""
+        return self._camera_leaked is not None and self._camera_leaked.is_alive()
+
     def _cleanup_hw(self) -> None:
         if self._camera_job is not None:  # never close the camera while it is being opened
             self._camera_job.join(CAMERA_JOIN_TIMEOUT_S)
             if self._camera_job.is_alive():
-                log.warning("camera reconnect still running at disconnect")
+                log.error("camera reconnect still running at disconnect: leaked, camera not closed")
+                self._camera_leaked = self._camera_job
             self._camera_job = None
         self._camera_failures = 0
         self._camera_retry_at = 0.0
@@ -772,7 +813,7 @@ class Worker:
                 log.warning("disconnect failed: %s", exc)
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)  # stop peeking before the camera goes away
-        if self.camera is not None:
+        if self.camera is not None and not self._camera_is_leaked():
             try:
                 self.camera.disconnect()
             except Exception as exc:  # noqa: BLE001
@@ -936,7 +977,7 @@ class Worker:
         self._start_camera_job()
 
     def _start_camera_job(self) -> None:
-        if self._camera_job is not None:
+        if self._camera_job is not None or self._camera_is_leaked():
             return
         if self._camera_ok:  # it was working until now
             self._metrics["camera_drops"] = (self._metrics.get("camera_drops") or 0.0) + 1
@@ -1095,7 +1136,8 @@ class Worker:
         if not self._hw_connected:
             return
         try:
-            self.follower.hold()
+            if not self._latched():
+                self.follower.hold()
             if self._state in {State.IDLE, State.PARKING} | MOTION_STATES and self._rest_valid():
                 self._blocking_park()
         except Exception:  # noqa: BLE001
@@ -1110,6 +1152,9 @@ class Worker:
         t0 = time.perf_counter()
         period = 1.0 / self.device.loop.teleop_hz
         while True:
+            if self._process_fast():  # stop / e-stop pressed during the exit park: hold and quit
+                log.warning("exit park aborted by stop/estop")
+                break
             now = time.perf_counter()
             a = Move("parking", start, target, t0, dur, "disconnect").alpha(now)
             goal, _ = clip(lerp(start, target, a), self._limits)

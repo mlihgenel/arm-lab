@@ -956,3 +956,108 @@ def test_one_bus_error_with_the_adapter_gone_releases_at_once(rig):
     rig.leader.read_positions = once
     assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=2)
     assert not rig.follower.connected
+
+
+# ---------------------------------------------------------------- shutdown, queue, calibration
+
+
+def test_calib_write_releases_follower_torque_before_writing(rig):
+    rig.cmd(C.CONNECT)
+    rig.calls.clear()
+    assert isinstance(rig.cmd(C.CALIB_WRITE, arm="follower"), Ack)
+    names = [name for _, name in rig.calls]
+    assert "torque" in names and "write_calibration" in names
+    assert names.index("torque") < names.index("write_calibration")
+    assert rig.state == State.IDLE
+
+
+def test_estop_is_handled_between_queued_commands(rig):
+    rig.cmd(C.CONNECT)
+    handle = rig.worker._handle
+    seen: list[State] = []
+
+    def spying_handle(cmd):
+        seen.append(rig.worker._state)
+        if len(seen) == 1:
+            rig.worker.request_estop("e")  # pressed while the first command runs
+        return handle(cmd)
+
+    rig.worker._handle = spying_handle
+    futs = [rig.worker.submit(Command(type=C.PREVIEW_SET, args={"mode": "low"})) for _ in range(3)]
+    for f in futs:
+        f.result(timeout=3)
+    assert seen[0] == State.IDLE and seen[1:] == [State.ESTOP, State.ESTOP]
+
+
+def test_estop_during_the_exit_park_stops_it_and_holds(tmp_path):
+    r = make(rest_path=tmp_path / "rest.json")
+    try:
+        r.cmd(C.CONNECT)
+        r.cmd(C.REST_SAVE)
+        r.cmd(C.TELEOP_START)
+        assert r.wait_for(lambda s: s.job.phase == "follow", timeout=10)
+        r.worker.request_stop("s").result(timeout=2)
+        held = _count_holds(r)
+        writes: list[int] = []
+        write = r.follower.write_goal
+
+        def spying_write(goal):
+            writes.append(1)
+            if len(writes) == 3:  # the estop arrives while the park runs
+                r.worker.request_estop("e")
+            return write(goal)
+
+        r.follower.write_goal = spying_write
+        r.worker._quit.set()
+        r.worker._wake.set()
+        r.worker._thread.join(10)
+        assert not r.worker._thread.is_alive()
+        assert len(writes) < 10  # the park was abandoned right after the estop
+        assert held  # and the arm was held
+    finally:
+        r.close()
+
+
+def test_pending_requests_are_answered_at_shutdown():
+    r = make()
+    r.cmd(C.CONNECT)
+    r.worker._quit.set()
+    r.worker._thread.join(5)
+    f1 = r.worker.request_estop("late")
+    f2 = r.worker.submit(Command(type=C.PREVIEW_SET, args={"mode": "low"}))
+    r.worker._answer_pending()
+    for f in (f1, f2):
+        res = f.result(timeout=1)
+        assert isinstance(res, ErrorMsg) and "shutting down" in res.message
+
+
+def test_a_stuck_camera_reconnect_is_not_closed_underneath(monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CAMERA_JOIN_TIMEOUT_S", 0.1)
+    r = make()
+    release = threading.Event()
+    try:
+        r.cmd(C.CONNECT)
+        connect = r.camera.connect
+        closed: list[str] = []
+        disconnect = r.camera.disconnect
+
+        def stuck():
+            release.wait(5)
+            connect()
+
+        def spying_disconnect():
+            closed.append(threading.current_thread().name)
+            disconnect()
+
+        r.camera.connect = stuck
+        r.camera.disconnect = spying_disconnect
+        assert isinstance(r.cmd(C.CAMERA_RECONNECT), Ack)
+        assert r.wait_for(lambda s: len(closed) == 1)  # the reconnect thread's own close
+        assert isinstance(r.cmd(C.DISCONNECT), Ack)
+        assert r.worker._camera_is_leaked()
+        assert closed == ["camera-reconnect"]  # the worker did not close it concurrently
+    finally:
+        release.set()
+        r.close()
