@@ -366,8 +366,9 @@ def test_status_marks_temperature_jump_and_keeps_last_sample_after_disconnect(ri
     rig.follower.temp_c["wrist_flex"] = 31.0
 
     rig.cmd(C.DISCONNECT)
+    # the reply can arrive just before the new status is published
+    assert rig.wait_for(lambda s: not s.health_samples["follower"].live)
     last = rig.worker.snapshot().health_samples["follower"]
-    assert not last.live
     time.sleep(0.03)
     assert rig.worker.snapshot().health_samples["follower"].age_ms > last.age_ms
 
