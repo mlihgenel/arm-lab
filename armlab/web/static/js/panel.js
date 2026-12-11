@@ -70,6 +70,8 @@ function panel() {
 
     init() {
       this.route();
+      this.$watch(() => this.tabTitle(), (title) => { document.title = title; });
+      document.title = this.tabTitle();
       this.open();
       this.loadDatasets();
       this.loadConfig();

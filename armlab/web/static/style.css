@@ -134,9 +134,23 @@
     display: flex; flex-direction: column;
     background: var(--surface); border-right: var(--bw-strong) solid var(--border);
   }
-  .brand { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px 14px; border-bottom: var(--bw) solid var(--border); min-height: 67px; }
+  .brand { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 4px 16px; border-bottom: var(--bw) solid var(--border); height: 70px; }
   .title { font: 400 24px/1.1 var(--display); letter-spacing: .04em; text-transform: uppercase; }
-  .device { color: var(--ink-3); font-size: 11px; }
+  /* wordmark, placed in em so it scales with font-size: ARM in front, the SO-101 over LAB (its
+     left edge sits .51em before the L), LAB behind. The two arm images differ only in colours
+     (ring in the sidebar colour, outline in the text colour), so one shows per theme. */
+  .logo { position: relative; display: block; font-size: 44px; line-height: 1; height: 1em; width: 3.42em; }
+  .logo-a { position: absolute; left: 0; top: 0; z-index: 3; }
+  .logo-b { position: absolute; left: 1.939em; top: 0; z-index: 1; }
+  .logo-arm { position: absolute; left: -.506em; top: 0; height: 1em; width: auto; z-index: 2; }
+  .logo-arm.for-dark { display: none; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .logo-arm.for-light { display: none; }
+    :root:not([data-theme="light"]) .logo-arm.for-dark { display: block; }
+  }
+  :root[data-theme="dark"] .logo-arm.for-light { display: none; }
+  :root[data-theme="dark"] .logo-arm.for-dark { display: block; }
+  .device { color: var(--ink-3); font-size: 11px; line-height: 1.2; }
   .navlink {
     display: flex; align-items: center; gap: 12px; padding: 13px 16px;
     font: 700 12px var(--mono); letter-spacing: .12em; text-transform: uppercase;

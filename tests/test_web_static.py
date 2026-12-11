@@ -232,6 +232,24 @@ def test_package_data_includes_subfolders():
     assert '"web/static/**/*"' in pyproject
 
 
+def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    for name in ("arm-light.png", "arm-dark.png", "favicon.png", "apple-touch-icon.png"):
+        assert f"/static/assets/brand/{name}" in html
+        assert (STATIC / "assets/brand" / name).read_bytes().startswith(b"\x89PNG")
+    # one image shows per theme, for the system setting and for a chosen theme
+    assert ".logo-arm.for-dark { display: none; }" in css
+    assert ':root[data-theme="dark"] .logo-arm.for-dark { display: block; }' in css
+    assert html.count('name="theme-color"') == 2
+    # the tab title follows the page and shows a red dot while recording
+    router = (STATIC / "js/router.js").read_text(encoding="utf-8")
+    assert "tabTitle()" in router and "REC" in router
+    panel = (STATIC / "js/panel.js").read_text(encoding="utf-8")
+    assert "document.title = this.tabTitle()" in panel
+    assert "Content-Security-Policy" not in html  # images stay same-origin files, no data: needed
+
+
 PAGES = ("control", "record", "datasets", "jobs", "health", "settings")
 
 

@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- The panel has a logo: the SO-101 arm stands behind the M of ARM and over the L of LAB, with a
+  version for the light and one for the dark theme, and a favicon. The arm is rendered from the
+  SO-ARM100 model (Apache-2.0, see `assets/so101/LICENSE`).
 - Datasets can be copied to another computer over SSH (`targets.yaml`, `armlab send --to`,
   `armlab targets check`), verified after the copy.
 - Datasets can be uploaded to the Hugging Face Hub from the panel or with `armlab send --hub`,

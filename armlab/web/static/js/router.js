@@ -30,6 +30,11 @@ const routerMixin = {
       if (page === "jobs") this.loadJobs();
       this.syncCamera(); // no stream on pages without the camera
     },
+    // Tab title: the page, and a red dot while a session records, so it shows from another tab.
+    tabTitle() {
+      const recording = RECORD_STATES.includes(this.status?.state);
+      return `${recording ? "\u25cf REC \u00b7 " : ""}${T.pages[this.page] || T.pages.control} \u00b7 ${T.title}`;
+    },
     // Opening the panel while a recording session runs goes to it.
     followRecording(state) {
       if (this.routed) return;
