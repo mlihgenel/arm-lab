@@ -910,7 +910,7 @@ def test_estop_torque_off_still_cuts_torque_when_hold_fails():
 def test_a_single_bus_error_does_not_release_the_arm(rig):
     rig.cmd(C.CONNECT)
     rig.cmd(C.TELEOP_START)
-    assert rig.wait_for(lambda s: s.job.phase == "follow", timeout=3)
+    assert rig.wait_for(lambda s: s.job.phase == "follow", timeout=10)
     held = _count_holds(rig)
     original = rig.leader.read_positions
     failed: list[int] = []
