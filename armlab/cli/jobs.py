@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from armlab.jobs import ACTIVE, Store
+from armlab.jobs import Store
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -32,16 +32,17 @@ def run(args: argparse.Namespace) -> int:
             )
         return 0
     try:
-        record = store.get(args.id)
+        store.get(args.id)
     except KeyError:
         print(f"error: no job {args.id!r}", file=sys.stderr)
         return 2
     if args.action == "logs":
         print(store.log_tail(args.id, args.lines))
         return 0
-    if record["state"] not in ACTIVE:
+    record = store.request_cancel(args.id)
+    if record is None:
+        record = store.get(args.id)
         print(f"error: the job is {record['state']}", file=sys.stderr)
         return 1
-    store.request_cancel(args.id)
-    print("Cancel requested.")
+    print("Cancelled." if record["state"] == "cancelled" else "Cancel requested.")
     return 0

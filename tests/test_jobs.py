@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from armlab import oscompat
 from armlab.cli import main
-from armlab.jobs import Store, busy_dataset, mask
+from armlab.jobs import DatasetBusy, Store, busy_dataset, lock_dataset, mask
+from armlab.jobs.delete_episodes import run as delete_episodes
 from armlab.jobs.manager import JobManager, Refused
+from armlab.jobs.runner import Context
+from armlab.recording import read_sidecar, write_sidecar
 from armlab.web import app as webapp
 from tests.test_web_app import FakeWorker
 
@@ -96,6 +103,126 @@ def test_no_job_starts_during_a_recording_and_unknown_kinds_are_refused(jobs):
         busy.submit("sleep", None, {})
     with pytest.raises(Refused, match="unknown"):
         JobManager(jobs.store).submit("sleep", None, {})  # test-only kind
+
+
+def test_a_queued_job_waits_until_the_recording_stops(jobs):
+    record = jobs.store.new("sleep", "waiting", {"steps": 1})
+    recording = "recording"
+    jobs._recording = lambda: recording
+    jobs.poll()
+    assert not jobs._procs
+    assert jobs.store.get(record["id"])["state"] == "queued"
+    recording = None
+    wait(jobs, record["id"], "done")
+
+
+def test_a_reused_pid_does_not_hold_the_dataset_or_queue(jobs, monkeypatch):
+    record = jobs.store.new("sleep", "a", {})
+    record.update(state="running", pid=os.getpid(), process_started="previous birth")
+    jobs.store.write(record)
+    monkeypatch.setattr(oscompat, "process_identity", lambda pid, command: "current birth")
+    assert not busy_dataset("a", jobs.store)
+    jobs.poll()
+    assert jobs.store.get(record["id"])["state"] == "lost"
+
+
+def test_foreground_commands_and_jobs_exclude_each_other(jobs, tmp_path):
+    path = tmp_path / "a"
+    with lock_dataset(path, jobs.store):
+        assert busy_dataset("a", jobs.store)
+        with pytest.raises(Refused, match="another job or command"):
+            jobs.submit("sleep", "a", {})
+        with pytest.raises(DatasetBusy):
+            with lock_dataset(path, jobs.store):
+                pytest.fail("acquired a held dataset lock")
+    assert not busy_dataset("a", jobs.store)
+    record = jobs.submit("sleep", "a", {"steps": 100, "step_s": 0.5})
+    with pytest.raises(DatasetBusy):
+        with lock_dataset(path, jobs.store):
+            pytest.fail("acquired a dataset reserved by a job")
+    jobs.cancel(record["id"])
+
+
+def test_foreground_send_holds_the_dataset_lock(jobs, tmp_path, monkeypatch):
+    path = tmp_path / "a"
+    path.mkdir()
+    monkeypatch.setattr("armlab.cli.send._closed_dataset", lambda args: path)
+
+    def transfer(path, target, ctx):
+        assert busy_dataset(path.name, jobs.store)
+        with pytest.raises(Refused):
+            jobs.submit("sleep", path.name, {})
+        return {"where": target, "files": 2}
+
+    monkeypatch.setattr("armlab.targets.send", transfer)
+    assert main(["send", str(path), "--to", "gpu"]) == 0
+    assert not busy_dataset(path.name, jobs.store)
+
+
+def test_cli_cancels_a_queued_job_without_an_agent(jobs, capsys):
+    record = jobs.store.new("sleep", "a", {})
+    assert main(["jobs", "cancel", record["id"]]) == 0
+    assert "Cancelled." in capsys.readouterr().out
+    assert jobs.store.get(record["id"])["state"] == "cancelled"
+    jobs.poll()
+    assert not jobs._procs and not busy_dataset("a", jobs.store)
+
+
+def test_cancellation_does_not_overwrite_completion(jobs):
+    record = jobs.store.new("sleep", None, {})
+    record.update(state="running")
+    jobs.store.write(record)
+    ctx = Context(jobs.store, record)
+    jobs.store.request_cancel(record["id"])
+    assert ctx.finish("done", result={})
+    ctx._watch_cancel()
+    assert not ctx.finish("cancelled")
+    assert jobs.store.get(record["id"])["state"] == "done"
+
+
+def test_cancellation_kills_a_streaming_transfer_child(jobs, monkeypatch):
+    record = jobs.store.new("ssh_send", None, {})
+    record.update(state="running")
+    jobs.store.write(record)
+    ctx = Context(jobs.store, record)
+
+    def exit_runner(code):
+        raise SystemExit(code)
+
+    monkeypatch.setattr(os, "_exit", exit_runner)
+    with ctx.child(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE
+    ) as child:
+        jobs.store.request_cancel(record["id"])
+        with pytest.raises(SystemExit):
+            ctx._watch_cancel()
+        assert child.poll() != 0
+    assert jobs.store.get(record["id"])["state"] == "cancelled"
+
+
+def test_episode_delete_restores_original_if_installation_fails(tmp_path, monkeypatch):
+    path = tmp_path / "a"
+    (path / "meta").mkdir(parents=True)
+    (path / "meta/info.json").write_text("{}")
+    original = {"recording_status": "complete", "episodes_saved": 2}
+    write_sidecar(path, original)
+    monkeypatch.setattr(
+        "armlab.jobs.delete_episodes.validate", lambda path: SimpleNamespace(ok=True, episodes=2)
+    )
+    monkeypatch.setattr("armlab.hw.lerobot_compat.delete_episodes", lambda *args: args[-1].mkdir())
+    rename = Path.rename
+
+    def refuse_install(self, target):
+        if self.name == ".edit-a":
+            raise PermissionError("cannot install edited dataset")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", refuse_install)
+    ctx = SimpleNamespace(progress=lambda *_: None)
+    with pytest.raises(PermissionError, match="cannot install"):
+        delete_episodes({"path": str(path), "episodes": [0]}, ctx)
+    assert read_sidecar(path) == original
+    assert not (tmp_path / ".edit-a").exists()
 
 
 def test_tokens_are_masked():

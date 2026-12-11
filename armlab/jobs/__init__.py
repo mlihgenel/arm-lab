@@ -4,16 +4,21 @@ Each job is a separate process (``python -m armlab.jobs.runner``), so it never s
 interpreter with the control loop, and it keeps running if the agent restarts. Its state is one
 JSON file in ``<state>/jobs/``, with the output next to it.
 
-Only one side writes a record: the manager while the job waits to start (or after its runner
-died), the runner while it runs. Cancelling is a flag file the runner watches.
+The manager, runner and CLI share a lock for queue transitions. A running job watches for
+cancellation requests while reporting progress.
 """
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
+import os
 import re
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +59,45 @@ def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+@contextmanager
+def _file_lock(path: Path, *, blocking: bool = True) -> Iterator[bool]:
+    """The OS releases the lock if its owner exits. Keep the file so every caller locks it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as stream:
+        try:
+            if oscompat.WINDOWS:
+                import msvcrt
+
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except OSError as exc:
+            if blocking or exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            yield False
+        else:
+            yield True
+
+
+def runner_identity(pid: int, job_id: str) -> str | None:
+    return oscompat.process_identity(pid, f" -m armlab.jobs.runner {job_id} ")
+
+
+def runner_alive(record: dict[str, Any]) -> bool:
+    pid = record.get("pid")
+    if not isinstance(pid, int):
+        return False
+    current = runner_identity(pid, record["id"])
+    if current is None:
+        return False
+    expected = record.get("process_started")
+    # Older POSIX records can be verified by their command line alone.
+    return current == expected or (expected is None and not oscompat.WINDOWS)
+
+
 class Store:
     def __init__(self, folder: Path | None = None) -> None:
         self.folder = folder or jobs_dir()
@@ -66,6 +110,13 @@ class Store:
     def log_path(self, job_id: str) -> Path:
         return self._file(job_id, ".log")
 
+    def transaction(self):
+        return _file_lock(self.folder / ".queue.lock")
+
+    def foreground_lock(self, name: str):
+        key = hashlib.sha256(os.fsencode(os.path.normcase(name))).hexdigest()
+        return _file_lock(self.folder / f".foreground-{key}.lock", blocking=False)
+
     def new(self, kind: str, dataset: str | None, params: dict[str, Any]) -> dict[str, Any]:
         record = {
             "id": uuid.uuid4().hex[:12],
@@ -77,6 +128,7 @@ class Store:
             "phase": None,
             "message": None,
             "pid": None,
+            "process_started": None,
             "result": None,
             "created_at": now(),
             "started_at": None,
@@ -123,13 +175,50 @@ class Store:
             return ""
         return mask("\n".join(_readable(data.decode("utf-8", "replace"))[-lines:]))
 
-    def request_cancel(self, job_id: str) -> None:
-        self._file(job_id, ".cancel").touch()
+    def request_cancel(self, job_id: str) -> dict[str, Any] | None:
+        with self.transaction():
+            record = self.get(job_id)
+            if record["state"] not in ACTIVE:
+                return None
+            if record["state"] == "queued":
+                record.update(state="cancelled", finished_at=now())
+                self.write(record)
+            else:
+                self._file(job_id, ".cancel").touch()
+            return record
 
     def cancel_requested(self, job_id: str) -> bool:
         return self._file(job_id, ".cancel").exists()
 
 
 def busy_dataset(name: str, store: Store | None = None) -> bool:
-    """Whether a waiting or running job works on this dataset."""
-    return any(r["dataset"] == name and r["state"] in ACTIVE for r in (store or Store()).list())
+    """Whether a foreground command or a queued or live job works on this dataset."""
+    store = store or Store()
+    with store.foreground_lock(name) as available:
+        return not available or _dataset_has_job(name, store)
+
+
+def _dataset_has_job(name: str, store: Store) -> bool:
+    return any(
+        r["dataset"]
+        and os.path.normcase(r["dataset"]) == os.path.normcase(name)
+        and (r["state"] == "queued" or (r["state"] == "running" and runner_alive(r)))
+        for r in store.list()
+    )
+
+
+class DatasetBusy(RuntimeError):
+    """A foreground command or job already holds the dataset."""
+
+
+@contextmanager
+def lock_dataset(path: Path, store: Store | None = None) -> Iterator[None]:
+    """Reserve a closed dataset for foreground work, including on read-only roots."""
+    store = store or Store()
+    with store.foreground_lock(path.name) as acquired:
+        if not acquired:
+            raise DatasetBusy(f"another job or command is working on {path.name!r}")
+        with store.transaction():
+            if _dataset_has_job(path.name, store):
+                raise DatasetBusy(f"another job or command is working on {path.name!r}")
+        yield

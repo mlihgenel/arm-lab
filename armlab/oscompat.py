@@ -71,6 +71,63 @@ def _windows_pid_alive(pid: int) -> bool:
         kernel32.CloseHandle(handle)
 
 
+def process_identity(pid: int, command_fragment: str) -> str | None:
+    """Identify a live process. On POSIX also require the expected command and arguments."""
+    if pid <= 0:
+        return None
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [
+            ctypes.POINTER(wintypes.FILETIME)
+        ] * 4
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return None
+        try:
+            code = wintypes.DWORD()
+            if (
+                not kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                or code.value != _STILL_ACTIVE
+            ):
+                return None
+            created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+            if kernel32.GetProcessTimes(
+                handle,
+                ctypes.byref(created),
+                ctypes.byref(exited),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            ):
+                return f"{created.dwHighDateTime}:{created.dwLowDateTime}"
+        finally:
+            kernel32.CloseHandle(handle)
+        return None
+    try:
+        out = subprocess.run(
+            ["/bin/ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "lstart=", "-o", "command="],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=2,
+            env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    fields = out.stdout.split(maxsplit=6)
+    if out.returncode or len(fields) != 7 or fields[0].startswith("Z"):
+        return None
+    if command_fragment not in f" {fields[6].strip()} ":
+        return None
+    return " ".join(fields[1:6])
+
+
 def reap(pid: int) -> bool:
     """Collect an exited child of this process (POSIX zombies); True if it was reaped."""
     if WINDOWS:

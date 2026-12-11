@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from pathlib import Path
 
 from armlab.cli.dataset import _closed_dataset
+from armlab.jobs import DatasetBusy, lock_dataset
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -48,11 +50,20 @@ class QuietCopy(Console):
 
 
 def run(args: argparse.Namespace) -> int:
-    from armlab import hub
-
     path = _closed_dataset(args)
     if path is None:
         return 2
+    try:
+        with lock_dataset(path):
+            return _send(args, path)
+    except DatasetBusy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _send(args: argparse.Namespace, path: Path) -> int:
+    from armlab import hub
+
     if args.to:
         from armlab import targets
 

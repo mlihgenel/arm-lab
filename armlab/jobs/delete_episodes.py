@@ -51,7 +51,15 @@ def run(params: dict, ctx) -> dict:
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)  # a copy; the original is untouched
         raise
+    begin_commit = getattr(ctx, "begin_commit", None)
+    if begin_commit is not None:
+        begin_commit()
     original = trash_dataset(path.parent, path.name)
-    target.rename(path)
+    try:
+        target.rename(path)
+    except OSError:
+        original.rename(path)
+        shutil.rmtree(target, ignore_errors=True)
+        raise
     ctx.log(json.dumps({"original": str(original)}))
     return {"episodes": len(kept), "original": original.name}

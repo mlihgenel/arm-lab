@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from armlab import oscompat
-from armlab.jobs import ACTIVE, KINDS, Store, now
+from armlab.jobs import ACTIVE, KINDS, Store, busy_dataset, now, runner_alive, runner_identity
 
 log = logging.getLogger(__name__)
 
@@ -57,71 +57,65 @@ class JobManager:
     def submit(self, kind: str, dataset: str | None, params: dict[str, Any]) -> dict[str, Any]:
         if kind not in self.kinds:
             raise Refused(f"unknown job kind {kind!r}")
-        with self._lock:
+        with self._lock, self.store.transaction():
             if self._recording() is not None:
                 raise Refused("finish the recording first")
-            if dataset and any(
-                r["dataset"] == dataset and r["state"] in ACTIVE for r in self.store.list()
-            ):
-                raise Refused(f"another job is working on {dataset!r}")
+            if dataset and busy_dataset(dataset, self.store):
+                raise Refused(f"another job or command is working on {dataset!r}")
             record = self.store.new(kind, dataset, params)
             log.info("job %s queued: %s %s", record["id"], kind, dataset or "")
             self._start_next()
         return record
 
     def cancel(self, job_id: str) -> dict[str, Any]:
-        with self._lock:
-            record = self.store.get(job_id)
-            if record["state"] not in ACTIVE:
-                raise Refused("the job is not running")
-            self.store.request_cancel(job_id)
-            if record["state"] == "queued" and job_id not in self._procs:
-                record.update(state="cancelled", finished_at=now())
-                self.store.write(record)
+        record = self.store.request_cancel(job_id)
+        if record is None:
+            raise Refused("the job is not running")
         return record
 
     def poll(self) -> None:
         """Mark jobs whose process died, then start the next waiting one."""
-        with self._lock:
+        with self._lock, self.store.transaction():
             for record in self.store.list():
+                job_id = record["id"]
+                proc = self._procs.get(job_id)
+                exited = proc is not None and proc.poll() is not None
+                if exited:
+                    self._procs.pop(job_id, None)
                 if record["state"] not in ACTIVE:
                     continue
-                proc = self._procs.get(record["id"])
-                if proc is not None:
-                    dead = proc.poll() is not None
-                else:  # started by an agent that has since restarted
-                    dead = record["state"] == "running" and not oscompat.pid_alive(record["pid"])
-                if not dead:
-                    continue
-                record = self.store.get(record["id"])  # it may have finished meanwhile
-                if record["state"] in ACTIVE:
+                started = record["state"] == "running" or record.get("pid") is not None
+                if exited or (proc is None and started and not runner_alive(record)):
                     record.update(
                         state="lost",
                         message="the job process ended unexpectedly",
                         finished_at=now(),
                     )
                     self.store.write(record)
-                    log.warning("job %s lost", record["id"])
-                self._procs.pop(record["id"], None)
+                    log.warning("job %s lost", job_id)
             self._start_next()
 
     def _start_next(self) -> None:
-        """One job at a time: they compete for the same disk and network. Caller holds the lock."""
+        """Start at most one job while idle. Caller holds the manager and store locks."""
+        if self._recording() is not None:
+            return
         records = self.store.list()[::-1]  # oldest first
         for record in records:
-            if record["state"] == "running":
+            if record["state"] == "running" or (
+                record["state"] == "queued" and record.get("pid") is not None
+            ):
                 return
-            proc = self._procs.get(record["id"])
-            if record["state"] == "queued" and proc is not None and proc.poll() is None:
-                return  # started, not yet reporting
         for record in records:
-            if record["state"] == "queued" and record["id"] not in self._procs:
+            if record["state"] == "queued":
                 self._spawn(record)
                 return
 
     def _spawn(self, record: dict[str, Any]) -> None:
         command = [sys.executable, "-m", "armlab.jobs.runner", record["id"], str(self.store.folder)]
         with self.store.log_path(record["id"]).open("ab") as out:
-            self._procs[record["id"]] = oscompat.detached_popen(
+            proc = self._procs[record["id"]] = oscompat.detached_popen(
                 command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT
             )
+        # Reserve the queue slot until the child can acquire the store lock and start.
+        record.update(pid=proc.pid, process_started=runner_identity(proc.pid, record["id"]))
+        self.store.write(record)
