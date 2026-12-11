@@ -6,6 +6,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from armlab.jobs import busy_dataset
+
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     sub = p.add_subparsers(dest="action", metavar="<action>", required=True)
@@ -88,6 +90,9 @@ def _closed_dataset(args: argparse.Namespace) -> Path | None:
     if _recording_path(args) == path.resolve():
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
         return None
+    if busy_dataset(path.name):
+        print("error: a job is working on this dataset (see `armlab jobs list`)", file=sys.stderr)
+        return None
     return path
 
 
@@ -144,6 +149,9 @@ def _delete(args: argparse.Namespace) -> int:
     recorded = _recording_path(args)
     if recorded is not None and recorded == (root / args.dataset).resolve():
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
+        return 2
+    if busy_dataset(args.dataset):
+        print("error: a job is working on this dataset (see `armlab jobs list`)", file=sys.stderr)
         return 2
     try:
         moved = recording.trash_dataset(root, args.dataset)

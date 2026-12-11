@@ -218,6 +218,20 @@ def replace(src: Path, dst: Path, attempts: int = 20, delay_s: float = 0.05) -> 
             time.sleep(delay_s)
 
 
+def lower_process_priority() -> None:
+    """Let this process yield the CPU to others (background jobs)."""
+    with contextlib.suppress(OSError):
+        if WINDOWS:
+            import ctypes
+
+            kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x4000)  # below normal
+        else:
+            os.nice(10)
+
+
 def flush_to_disk(path: Path) -> None:
     """``fsync`` a file or (POSIX) a directory, so it survives a power cut."""
     is_dir = path.is_dir()

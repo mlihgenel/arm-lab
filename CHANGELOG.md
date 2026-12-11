@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- Background jobs run in their own processes (Jobs page, `armlab jobs`).
+- Episodes can be deleted from a recorded dataset; the original goes to the trash.
 - Recording can be continued into an existing dataset, if the frame rate, robot, cameras and
   calibration still match.
 - Datasets can be deleted from the panel or with `armlab dataset delete`. They go to a trash

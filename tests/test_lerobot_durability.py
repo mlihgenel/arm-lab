@@ -317,3 +317,44 @@ def test_adding_frames_of_another_resolution_is_refused(tmp_path):
     with pytest.raises(ValueError, match="observation.images.front differs"):
         make_backend(path, append=True, shape=(64, 96, 3))
     check(path, 1)
+
+
+class _Ctx:
+    def progress(self, fraction, phase):
+        pass
+
+    def log(self, line):
+        pass
+
+
+def test_episodes_can_be_deleted(tmp_path):
+    from armlab.jobs import delete_episodes
+
+    path = tmp_path / "durable"
+    backend = make_backend(path)
+    for episode in range(3):
+        record(backend, episode)
+        backend.save_episode()
+    backend.close()
+    set_saved(path, 3)
+    side = json.loads((path / "meta/armlab.json").read_text())
+    side["episodes"] = [{"index": i, "frames": 4, "timing_ok": i != 2} for i in range(3)]
+    write_sidecar(path, side)
+
+    with pytest.raises(RuntimeError, match="at least one must remain"):
+        delete_episodes.run({"path": str(path), "episodes": [0, 1, 2]}, _Ctx())
+    result = delete_episodes.run({"path": str(path), "episodes": [0]}, _Ctx())
+    assert result["episodes"] == 2
+    assert (tmp_path / ".trash" / result["original"] / "meta/info.json").is_file()
+    assert not (tmp_path / ".edit-durable").exists()
+
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    dataset = LeRobotDataset("local/durable", root=path, video_backend="pyav")
+    assert dataset.num_episodes == 2 and len(dataset) == 2 * FRAMES
+    assert [dataset[i]["action"].item() for i in (0, FRAMES)] == [1.0, 2.0]
+    assert [dataset[i]["episode_index"].item() for i in (0, FRAMES)] == [0, 1]
+    after = json.loads((path / "meta/armlab.json").read_text())
+    assert [(e["index"], e["timing_ok"]) for e in after["episodes"]] == [(0, True), (1, False)]
+    assert after["edits"] == [{"op": "delete_episodes", "episodes": [0]}]
+    assert validate(path).ok

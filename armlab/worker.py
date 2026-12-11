@@ -43,6 +43,7 @@ from armlab.protocol import (
     StatusSnapshot,
 )
 from armlab.recording import (
+    NAME_RE,
     DatasetBackend,
     DatasetFactory,
     append_problem,
@@ -166,6 +167,7 @@ class Worker:
         versions: dict[str, str | None] | None = None,
         rest_path: Path | None = None,
         dataset_factory: DatasetFactory | None = None,
+        dataset_busy: Callable[[str], bool] = lambda name: False,
     ) -> None:
         self.device = device
         self.safety = safety
@@ -230,6 +232,7 @@ class Worker:
         self._ticked_once = False
         self._health_filter = HealthFilter(safety)
         self._dataset_factory = dataset_factory
+        self._dataset_busy = dataset_busy  # a background job is working on it
         self._rec: RecSession | None = None
         self._client_gone_at: float | None = None
         self._dup_base = 0
@@ -343,7 +346,25 @@ class Worker:
         """Move a dataset to the trash. Any thread; RuntimeError while it is being recorded."""
         if self.snapshot().job.dataset == name:
             raise RuntimeError("this dataset is being recorded")
+        if self._dataset_busy(name):
+            raise RuntimeError("a job is working on this dataset")
         return trash_dataset(self.device.datasets.write_root, name)
+
+    def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
+        """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
+        if not dataset or not NAME_RE.match(dataset):
+            raise ValueError("a dataset name is needed")
+        path = Path(self.device.datasets.write_root).expanduser() / dataset
+        if not (path / "meta" / "info.json").is_file():
+            raise ValueError("no such dataset in the writable folder")
+        if kind == "delete_episodes":
+            episodes = params.get("episodes")
+            if not isinstance(episodes, list) or not episodes:
+                raise ValueError("episodes: a list of episode numbers")
+            if not all(type(e) is int and e >= 0 for e in episodes):
+                raise ValueError("episodes: a list of episode numbers")
+            return {"path": str(path), "episodes": episodes}
+        raise ValueError(f"unknown job kind {kind!r}")
 
     def public_config(self) -> dict:
         d = self.device
@@ -1150,6 +1171,8 @@ class Worker:
         fps = self.device.loop.record_hz
         calib = {r: c.sha256 for r, c in self._calib.items()}
         append = clean["append"]
+        if self._dataset_busy(clean["dataset"]):
+            return self._err(cmd, ErrorCode.BUSY, "a job is working on this dataset")
         if append:
             problem = append_problem(path, int(fps), calib)
             if problem:

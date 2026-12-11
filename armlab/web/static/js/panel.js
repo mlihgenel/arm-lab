@@ -38,6 +38,11 @@ function panel() {
     selected: null, // dataset open in the drawer
     deleteConfirm: null, // dataset name waiting for "move to trash"
     deleteError: "",
+    episodesToDelete: "",
+    jobs: [],
+    jobsError: false,
+    jobsTimer: null,
+    jobLog: null, // {id, text} of the opened log
     routed: false,
 
     setTheme(theme) {
@@ -90,5 +95,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, cameraMixin, healthMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, cameraMixin, healthMixin, routerMixin);
 }

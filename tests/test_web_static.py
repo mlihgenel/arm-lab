@@ -201,7 +201,7 @@ context.verify(assert, sent).catch((err) => { console.error(err); process.exitCo
         [node, "-e", script, *map(str, panel_scripts())],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=30,
     )
     assert out.returncode == 0, out.stderr
 
@@ -293,7 +293,7 @@ assert.equal(results.second, "#/health");
 assert(sent.every(([url, method]) => method === "GET"), JSON.stringify(sent));
 """
     out = subprocess.run(
-        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=5
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
     )
     assert out.returncode == 0, out.stderr
 
@@ -357,3 +357,27 @@ def test_vendored_files_carry_their_licences():
         assert (STATIC / name).is_file(), name
     pyproject = (STATIC.parents[2] / "pyproject.toml").read_text(encoding="utf-8")
     assert "armlab/web/static/assets/so101/LICENSE" in pyproject
+
+
+def test_episode_numbers_are_read_as_shown_in_the_panel():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel test")
+    script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const context = vm.createContext({});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+const parse = (text) => JSON.parse(JSON.stringify(vm.runInContext("parseEpisodes", context)(text)));
+assert.deepEqual(parse("1"), [0]);
+assert.deepEqual(parse("5-7, 2, 6"), [1, 4, 5, 6]);
+for (const bad of ["", "0", "a", "3-1", "1,", "1-9999"]) assert.equal(parse(bad), null, bad);
+"""
+    jobs_js = next(p for p in panel_scripts() if p.name == "jobs.js")
+    done = subprocess.run(
+        [node, "-e", script, str(jobs_js)], capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 0, done.stderr

@@ -220,11 +220,14 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         faults = parse_faults(args.mock_fault)
 
     from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
+    from armlab.jobs import Store, busy_dataset
+    from armlab.jobs.manager import JobManager
     from armlab.web.app import create_app
     from armlab.worker import Worker
 
     follower, leader, camera = build_backends(device, faults)
     rest_path = paths.rest_pose_file(entry)
+    store = Store()
     worker = Worker(
         device,
         safety,
@@ -234,10 +237,14 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         versions=backend_versions(device),
         rest_path=rest_path,
         dataset_factory=build_dataset_factory(device, follower, faults),
+        dataset_busy=lambda name: busy_dataset(name, store),
     )
+    jobs = JobManager(store, recording=lambda: worker.snapshot().job.dataset)
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
-    app = create_app(worker, ping_timeout_s=safety.client_ping_timeout_s, stop_token=stop_token)
+    app = create_app(
+        worker, ping_timeout_s=safety.client_ping_timeout_s, stop_token=stop_token, jobs=jobs
+    )
 
     import uvicorn
 
@@ -252,6 +259,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     # Windows: 1 ms timer resolution for the 60 Hz loop until the arm is parked (oscompat).
     with oscompat.high_res_timer():
         worker.start()
+        jobs.start()
         if _want_browser(getattr(args, "open_browser", False)):
             _open_when_ready(f"http://localhost:{port}")
 
@@ -278,6 +286,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         try:
             server.run()
         finally:
+            jobs.stop()  # running jobs go on by themselves
             worker.shutdown()
     return 0
 

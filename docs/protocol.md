@@ -17,6 +17,10 @@ when the configuration is loaded). Default port: 8000.
 | POST | `/api/estop` | Emergency stop (no body, fast path) |
 | POST | `/api/stop` | Stop (fast path) |
 | POST | `/api/datasets/{name}/delete` | Move a dataset of the writable folder to its trash: `{ok, moved_to}`, or `{ok: false, error}` with 400 (bad name), 404 (not there) or 409 (being recorded) |
+| GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `result`, times |
+| POST | `/api/jobs` | `{kind, dataset, params}` starts one: 202 `{id}`, 400 for a bad request, 409 when it may not start now. Kinds: `delete_episodes` (`params.episodes`: numbers from 0) |
+| GET | `/api/jobs/{id}/log?tail=200` | The end of a job's output |
+| POST | `/api/jobs/{id}/cancel` | Stop a waiting or running job |
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |

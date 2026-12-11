@@ -23,6 +23,7 @@ const routerMixin = {
       this.closeConfirms();
       if (page === "datasets") this.loadDatasets();
       if (page === "settings") this.loadConfig();
+      if (page === "jobs") this.loadJobs();
       this.syncCamera(); // no stream on pages without the camera
     },
     // Opening the panel while a recording session runs goes to it.

@@ -15,6 +15,7 @@
 <script defer src="/static/js/control.js"></script>
 <script defer src="/static/js/record.js"></script>
 <script defer src="/static/js/datasets.js"></script>
+<script defer src="/static/js/jobs.js"></script>
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
 <script defer src="/static/js/router.js"></script>
@@ -444,6 +445,15 @@
                 <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
               </div>
             </div>
+            <form class="episodes-delete" x-show="selectedDataset().canContinue"
+              @submit.prevent="deleteEpisodes(selectedDataset().name)">
+              <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>
+                <input id="episodes-delete" type="text" class="mono" x-model="episodesToDelete" autocomplete="off"
+                  :placeholder="T.episodesPlaceholder"></label>
+              <button type="submit" class="btn small stop" :disabled="!episodesToDelete.trim()"
+                x-text="T.episodesDeleteButton"></button>
+              <small class="hint" x-text="T.episodesDeleteHint"></small>
+            </form>
             <p class="bad" x-show="deleteError" x-text="deleteError"></p>
             <p class="hint" x-text="`${T.datasetActions.join(', ')}: ${T.coming}`"></p>
           </div>
@@ -454,9 +464,23 @@
 
   <template x-if="page === 'jobs'">
     <div class="pagebody">
-      <section class="panel placeholder">
+      <section class="panel jobs-panel">
         <div class="panel-head"><h2 x-text="T.pages.jobs"></h2></div>
-        <p x-text="T.jobsPlaceholder"></p>
+        <p class="bad" x-show="jobsError" x-text="T.jobsError"></p>
+        <p class="dim" x-show="!jobsError && jobs.length === 0" x-text="T.noJobs"></p>
+        <ul class="jobs">
+          <template x-for="j in jobRows()" :key="j.id">
+            <li>
+              <span class="tag" :class="{ bad: j.bad }" x-text="j.state"></span>
+              <b x-text="j.kind"></b> <span class="mono" x-text="j.dataset"></span>
+              <span class="dim mono" x-text="j.date"></span>
+              <span :class="j.bad ? 'bad' : 'hint'" x-text="j.note"></span>
+              <button class="btn quiet small" @click="toggleJobLog(j.id)" x-text="T.jobLogButton"></button>
+              <button class="btn small stop" x-show="j.active" @click="cancelJob(j.id)" x-text="T.cancel"></button>
+              <pre class="log" x-show="jobLog?.id === j.id" x-text="jobLog?.text"></pre>
+            </li>
+          </template>
+        </ul>
       </section>
     </div>
   </template>

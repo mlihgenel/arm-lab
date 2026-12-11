@@ -124,6 +124,14 @@ no CDN, so it works offline through a tunnel. Two update paths keep it smooth:
 Colour carries meaning only (green ok, amber warning, red danger); the emergency stop is always
 visible and bound to the Space key.
 
+## Background jobs
+
+Uploads, copies and dataset edits run as separate processes (`python -m armlab.jobs.runner`),
+detached from the agent and at lower priority: they never share the interpreter with the 60 Hz
+loop or the event loop. A job is one JSON file plus its output in `<state>/jobs/`. The manager in
+the agent writes a record only while it waits or after its process died; the running job writes it
+otherwise, and cancelling is a flag file the job watches.
+
 ## Recording
 
 `record_start` creates a LeRobot v3 dataset under `datasets.write_root/<name>`. Episodes are

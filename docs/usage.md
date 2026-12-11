@@ -180,6 +180,21 @@ armlab dataset restore <entry>
 armlab dataset empty-trash          # deletes for good; asks first
 ```
 
+### Delete episodes
+
+In the same place, **Delete episodes** takes numbers as the panel shows them (from 1), such as
+`2, 5-7`. It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
+copy is checked, and only then is the original moved to the trash. Datasets whose episodes share
+video files (recorded by earlier versions) cannot be edited this way on the LeRobot 0.4 line.
+
+### Jobs
+
+Long tasks run as separate processes, one at a time, at low priority, so teleoperation is not
+slowed. The Jobs page shows their state and output and can cancel them; `armlab jobs list`,
+`logs <id>` and `cancel <id>` do the same. A running job goes on when the agent stops. No job
+starts while a recording session is open, and a dataset with a job cannot be recorded into,
+deleted or repaired.
+
 ### Recording quality and disk space
 
 While a session runs, the panel shows how the last episode went: its frames and how many reused

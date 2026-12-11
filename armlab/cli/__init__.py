@@ -8,6 +8,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab serve             run the agent in the foreground (opens the panel)
     armlab start|stop|restart|status|logs   run the agent in the background
     armlab dataset list|validate|repair     recorded datasets; check, repair after a crash
+    armlab jobs list|logs|cancel            background tasks
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
     armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
 
@@ -79,6 +80,11 @@ def _parser() -> argparse.ArgumentParser:
 
     dataset.add_arguments(s)
 
+    s = sub.add_parser("jobs", help="background tasks: list, logs, cancel")
+    from armlab.cli import jobs
+
+    jobs.add_arguments(s)
+
     s = sub.add_parser("connect", help="start the agent on another computer and open a tunnel")
     from armlab.cli import remote
 
@@ -115,6 +121,10 @@ def main(argv: list[str] | None = None) -> int:
         return getattr(daemon, cmd)(args)
     if cmd == "dataset":
         from armlab.cli.dataset import run
+
+        return run(args)
+    if cmd == "jobs":
+        from armlab.cli.jobs import run
 
         return run(args)
     if cmd == "connect":

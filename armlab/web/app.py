@@ -28,6 +28,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from armlab.cli.daemon import STOP_TOKEN_HEADER
+from armlab.jobs.manager import JobManager, Refused
 from armlab.protocol import (
     SCHEMA_VERSION,
     Ack,
@@ -79,6 +80,7 @@ class WorkerLike(Protocol):
     def client_gone(self) -> None: ...
     def datasets(self) -> list[dict]: ...
     def delete_dataset(self, name: str) -> Path: ...  # moves it to the trash
+    def job_params(self, kind: str, dataset: str | None, params: dict) -> dict: ...
     def public_config(self) -> dict: ...
     def camera_jpeg(self) -> bytes | None: ...
 
@@ -226,8 +228,62 @@ def content_security_policy(html: str) -> str:
     )
 
 
+def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
+    def reply(status: int, **body) -> JSONResponse:
+        return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
+
+    @app.get("/api/jobs")
+    async def list_jobs(limit: int = 50) -> JSONResponse:
+        records = await run_in_threadpool(jobs.store.list)
+        return reply(200, jobs=records[: max(1, limit)])
+
+    @app.post("/api/jobs")
+    async def submit_job(request: Request) -> JSONResponse:
+        try:
+            body = json.loads(await request.body())
+            kind, dataset, params = body["kind"], body.get("dataset"), body.get("params") or {}
+            if not isinstance(kind, str) or not isinstance(params, dict):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            return reply(400, error="body must be {kind, dataset, params}")
+
+        def submit() -> dict:
+            return jobs.submit(kind, dataset, worker.job_params(kind, dataset, params))
+
+        try:
+            record = await run_in_threadpool(submit)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except Refused as exc:
+            return reply(409, error=str(exc))
+        return reply(202, id=record["id"])
+
+    @app.get("/api/jobs/{job_id}/log")
+    async def job_log(job_id: str, tail: int = 200) -> JSONResponse:
+        try:
+            await run_in_threadpool(jobs.store.get, job_id)
+            text = await run_in_threadpool(jobs.store.log_tail, job_id, max(1, min(tail, 1000)))
+        except KeyError:
+            return reply(404, error="no such job")
+        return reply(200, log=text)
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    async def cancel_job(job_id: str) -> JSONResponse:
+        try:
+            await run_in_threadpool(jobs.cancel, job_id)
+        except KeyError:
+            return reply(404, error="no such job")
+        except Refused as exc:
+            return reply(409, error=str(exc))
+        return reply(202)
+
+
 def create_app(
-    worker: WorkerLike, *, ping_timeout_s: float = 2.0, stop_token: str | None = None
+    worker: WorkerLike,
+    *,
+    ping_timeout_s: float = 2.0,
+    stop_token: str | None = None,
+    jobs: JobManager | None = None,
 ) -> FastAPI:
     """``stop_token`` enables ``POST /api/shutdown`` (``armlab stop`` on every OS); the agent
     sets ``app.state.request_exit`` to the function that ends the server."""
@@ -339,6 +395,9 @@ def create_app(
             return reply(500, error=f"could not move the dataset: {exc}")
         log.info("dataset %s moved to the trash: %s", name, moved)
         return reply(200, moved_to=str(moved))
+
+    if jobs is not None:
+        _add_job_routes(app, worker, jobs)
 
     @app.get("/api/config")
     async def config() -> JSONResponse:

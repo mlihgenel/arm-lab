@@ -235,6 +235,28 @@ def open_for_append(path: Any, repo_id: str, image_writer_threads: int, video: d
     return dataset
 
 
+def delete_episodes(path: Any, repo_id: str, episodes: list[int], target: Any) -> None:
+    """LeRobot's ``delete_episodes``: writes the remaining episodes to ``target``.
+
+    Videos holding several episodes must be re-encoded; the 0.4 tool does that with another
+    codec than arm-lab records with, so there only one-video-per-episode datasets are accepted.
+    """
+    from lerobot.datasets.dataset_tools import delete_episodes as delete
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    dataset = LeRobotDataset(repo_id, root=path)
+    if not hasattr(LeRobotDataset, "resume"):  # 0.4
+        total = dataset.meta.total_episodes
+        for key in dataset.meta.video_keys:
+            files = {str(dataset.meta.get_video_file_path(i, key)) for i in range(total)}
+            if len(files) != total:
+                raise RuntimeError(
+                    "episodes share video files (recorded by an older version): deleting would "
+                    "re-encode them with another codec on LeRobot 0.4"
+                )
+    delete(dataset, episodes, output_dir=target, repo_id=repo_id)
+
+
 def missing_frames(dataset: Any) -> int:
     """Camera frames of the buffered episode that are not on disk.
 
