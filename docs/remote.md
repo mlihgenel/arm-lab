@@ -123,8 +123,8 @@ parks the arm. Logs: `journalctl --user -u armlab`.
 - Wi-Fi power saving can cause stutter in the preview and late status updates. On Linux you can
   turn it off for the interface (for example `sudo iw dev wlan0 set power_save off`). A wired link
   is better for recording sessions.
-- If the tunnel drops while a recording runs, the agent waits 10 seconds, then saves the episode
-  and closes the dataset ([usage.md](usage.md#if-the-browser-disconnects)).
+- If the tunnel drops while a recording runs, the agent waits 10 seconds, then discards the episode
+  in progress and closes the dataset (finished episodes are kept) ([usage.md](usage.md#if-the-browser-disconnects)).
 
 ## Send datasets to a GPU machine
 

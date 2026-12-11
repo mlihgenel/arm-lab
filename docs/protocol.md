@@ -16,7 +16,7 @@ when the configuration is loaded). Default port: 8000.
 | GET | `/api/cmd/{request_id}` | Current result of a tracked command |
 | POST | `/api/estop` | Emergency stop (no body, fast path) |
 | POST | `/api/stop` | Stop (fast path) |
-| POST | `/api/datasets/{name}/delete` | Move a dataset of the writable folder to its trash: `{ok, moved_to}`, or `{ok: false, error}` with 400 (bad name), 404 (not there) or 409 (being recorded) |
+| POST | `/api/datasets/{name}/delete` | Move a dataset of the writable folder to its trash: `{ok, moved_to}`, or `{ok: false, error}` with 400 (bad name), 404 (not there), 409 (being recorded) or 500 (the move to the trash failed) |
 | GET | `/api/hub` | Who the computer is logged in as on Hugging Face: `{user, orgs}` or `{user: null, reason}`. Never the token |
 | GET | `/api/targets` | The SSH targets of `targets.yaml`: `{targets: [{name, ssh}], error?}` |
 | GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `result`, times |
@@ -47,7 +47,7 @@ when the configuration is loaded). Default port: 8000.
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
-| `calib_write` | `{"arm": "follower"\|"leader"}` | write the calibration file to the motors |
+| `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
 | `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
 | `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
@@ -147,6 +147,21 @@ requests. The agent therefore refuses (HTTP 403, logged) every request that:
 Clients that send no `Origin`, such as `curl`, scripts and `armlab stop`, are not affected. Through
 `armlab connect` the panel opens at `http://localhost:<port>`, which passes both checks.
 
+## WebSocket heartbeat
+
+The agent pushes a `status` message about ten times a second. The client answers with any text
+frame (the panel sends `ping`, at most every 500 ms and only after a status arrives, because
+background tabs throttle timers). A client that sends nothing for `safety.client_ping_timeout_s`
+(5 s by default) is dropped: the agent closes the socket and logs the reason (`ping timeout`,
+`client closed (code ...)` or a send/receive failure). When the last client is gone the agent
+reacts as described in [usage.md](usage.md#if-the-browser-disconnects).
+
+The panel closes and reopens its socket when no status arrives for 6 s (`STATUS_TIMEOUT_MS`).
+This limit must not be shorter than the agent's ping timeout: with a shorter one a slow link made
+the page reconnect in a loop. The close code and reason are shown in the panel's log. Reconnect
+delays are 1, 2 and then 5 s.
+
 ## Versioning
 
-When the schema changes, `v` is incremented; a client that sees an unknown `v` shows a warning.
+When the schema changes, `v` is incremented (now `1`); the panel shows a warning when a `status`
+message carries a `v` it does not know.
