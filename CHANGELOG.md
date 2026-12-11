@@ -49,6 +49,42 @@ First release as arm-lab.
 - Fixed (LeRobot 0.4 line): the frames of a discarded or re-recorded take stayed on disk and
   could be appended to the next take's video. Check datasets recorded on that line after using
   re-record: a video with more frames than the episode is affected.
+- Safety: the emergency stop and safety trips now latch (ESTOP / ERROR) and hold the arm before
+  the recording is cleaned up. Before, a failing dataset call (a full disk) could leave the state
+  at recording with the follower still following the leader. An internal error can no longer
+  stop the control thread.
+- Safety: a fault that persists in ERROR or ESTOP (such as low voltage) no longer re-holds the
+  arm at every health check, which let it creep down.
+- Safety: a single failed bus read no longer releases the arm. It is held, and released only
+  when the error repeats (3 times within 0.5 s) or the USB adapter is gone.
+- Safety: in `estop_mode: torque_off` the torque is cut even when the hold failed; a stop or
+  emergency stop during shutdown ends the exit park; an emergency stop is handled between queued
+  commands; requests still waiting at shutdown are answered.
+- Writing calibration to the follower turns its torque off first (motor settings need it), so
+  the arm goes limp; the agent then reconnects.
+- Serial ports are listed off the control loop and cached for 3 s (slow on Windows).
+- The panel shows whether the agent confirmed an emergency stop, sends an unconfirmed one again,
+  and shows the real reason when a command is refused. The status timeout is now 6 s (was 2 s,
+  shorter than the agent's own); the panel and the agent log why a connection closed.
+- Space triggers the emergency stop outside text fields, including on buttons and lists.
+- `armlab connect` checks the local port before it starts the remote agent, exits cleanly on
+  Ctrl-C and refuses an ssh host that starts with `-`.
+- Fixed: sending a dataset name with shell characters over SSH ran them on the other machine.
+  Names are now checked and quoted.
+- Fixed: after deleting episodes, sending or uploading again left the old files at the
+  destination, so training would read deleted episodes. The copy now matches the dataset, and
+  the check after an SSH copy also reports extra files.
+- Fixed: a queued job could start during a recording; a job record whose process id was reused
+  could block the queue; `armlab send` did not lock the dataset; a failed final rename in
+  Delete episodes could hide the dataset; a successful transfer from a read-only folder was
+  reported as failed. Job logs on disk now hide Hugging Face tokens.
+- Fixed: a dataset folder that is a symlink broke the dataset list; a session without episodes
+  left an empty dataset marked complete; a failed dataset creation left a half-made folder; the
+  agent's own repair record was overwritten; continuing a dataset took its episode count from
+  arm-lab's record instead of LeRobot's.
+- Episodes with several cameras are encoded one camera after the other, not in a process pool
+  that lost the encoder settings.
+- The `lerobot` extra is limited to Python below 3.14, where no LeRobot line runs.
 - Fixed: the software joint limits were built on a ±100 scale while joint values are degrees.
   Joints with a wide range (such as wrist roll) were cut off near ±97°, and `joint_margin_deg`
   had no effect on narrower joints (the servos' own limits still applied). Wide joints can now

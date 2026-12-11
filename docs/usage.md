@@ -43,8 +43,10 @@ only on the Control and Record pages.
 - **Connection**: whether the browser still receives status from the agent. If it drops, the
   panel says so and reconnects.
 - **EMERGENCY STOP**: stops motion at once and locks all motion commands. Press the **Space**
-  key anywhere on the page (except in a text field) for the same effect. Use the unlock button to
-  release it; the arm is never moved automatically afterwards. By default the arm holds its
+  key anywhere on the page (except in a text field) for the same effect. The bar shows whether the
+  agent confirmed it; an unconfirmed stop is sent again up to three times, and "NOT confirmed"
+  means: press again and check the connection. Use the unlock button to release it; the arm is
+  never moved automatically afterwards. By default the arm holds its
   position with torque on (`estop_mode: hold`, [configuration.md](configuration.md#safetyyaml)).
 
 ### Camera
@@ -119,7 +121,7 @@ Keyboard shortcuts while a recording is active (not while typing in a field):
 | Enter or Right arrow | Start the episode / skip the countdown / end the episode / queue the next one |
 | Left arrow | Re-record the current episode (asks for confirmation; the episode is deleted) |
 | Esc | Finish the recording (asks for confirmation). Esc also closes an open confirmation box |
-| Space | Emergency stop, always |
+| Space | Emergency stop (anywhere outside a text field) |
 
 **Finish recording** saves the running episode if it is at least 1 second long, and closes the
 dataset. The **Stop** button during recording discards the running episode instead. The sound
@@ -141,7 +143,8 @@ repeatedly usually has a bad cable.
   [configuration.md](configuration.md#safetyyaml)).
 - **Calibration**: for each arm, the file and motor values that differ. If they differ the arm is
   not configured and not moved. A button writes the file's calibration to the motors, after a
-  confirmation. A hint explains common failures: swapped ports (`port_swap`), calibration
+  confirmation. Writing to the follower turns its torque off first, so support the arm or bring
+  it to rest before you press it; the agent reconnects afterwards. A hint explains common failures: swapped ports (`port_swap`), calibration
   mismatch, low voltage, overtemperature, lost link.
 - **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
   (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
@@ -170,6 +173,9 @@ Select a dataset on the Datasets page:
 - **Continue recording** adds episodes to it (a closed or repaired dataset of this computer's
   writable folder). The agent refuses when the frame rate, the robot, the cameras or the
   calibration differ from the dataset's, so one dataset never mixes setups. The task may differ.
+  It also refuses a dataset without episodes, or one whose episode count disagrees with
+  arm-lab's own record of it (run `armlab dataset repair <name>` first). A recording session that
+  saved no episode does not leave an empty dataset behind.
 - **Delete** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
   empty the trash:
 
@@ -205,8 +211,11 @@ public repository is never used for a private upload.
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
 robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Send** on the
-Datasets page, or `armlab send <name> --to <target>`. The copy is verified file by file; the
-temporary frames and the repair trash stay behind.
+Datasets page, or `armlab send <name> --to <target>`. Afterwards every file's path and size are compared
+with the original; missing, cut-short and extra files are reported. Sending a dataset again
+makes the copy match it, so files of deleted episodes do not stay behind (the same holds for a
+Hub upload). The temporary frames and the repair trash stay behind. Windows always copies with
+tar over ssh.
 
 ### Delete episodes
 
@@ -220,8 +229,10 @@ video files (recorded by earlier versions) cannot be edited this way on the LeRo
 Long tasks run as separate processes, one at a time, at low priority, so teleoperation is not
 slowed. The Jobs page shows their state and output and can cancel them; `armlab jobs list`,
 `logs <id>` and `cancel <id>` do the same. A running job goes on when the agent stops. No job
-starts while a recording session is open, and a dataset with a job cannot be recorded into,
-deleted or repaired.
+starts while a recording session is open (a queued job waits for it to close), and a dataset
+with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset validate` and
+`dataset repair` lock the dataset the same way while they run. Without a running agent,
+`armlab jobs cancel` cancels a queued job directly.
 
 ### Recording quality and disk space
 
