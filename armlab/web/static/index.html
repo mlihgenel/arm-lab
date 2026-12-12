@@ -401,8 +401,8 @@
           <th x-text="T.colCalib" :title="T.calibNote"></th></tr></thead>
         <tbody>
           <template x-for="d in datasetRows()" :key="d.key">
-            <tr class="clickable" :class="{ selected: selected === d.name }" @click="openDataset(d.name)">
-              <td :title="d.path"><a class="mono" :href="`#/datasets/${encodeURIComponent(d.name)}`" x-text="d.name"></a>
+            <tr class="clickable" :class="{ selected: selected === 'id:' + d.id }" @click="openDataset(d.id)">
+              <td :title="d.path"><a class="mono" :href="`#/datasets/id:${d.id}`" x-text="d.name"></a>
                 <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState" :title="d.problems"
                   x-text="d.recordingState"></small>
                 <small class="tag bad" x-show="d.timing" x-text="d.timing"></small></td>
@@ -432,6 +432,7 @@
               <dt x-text="T.colDate"></dt><dd class="mono" x-text="selectedDataset().date"></dd>
               <dt x-text="T.colCalib"></dt><dd x-text="selectedDataset().calib"></dd>
               <dt x-text="T.colRoot"></dt><dd x-text="selectedDataset().root"></dd>
+              <dt x-text="T.device"></dt><dd x-text="cfg?.name || T.none"></dd>
               <dt x-text="T.folder"></dt><dd class="mono path" x-text="selectedDataset().path"></dd>
             </dl>
             <p class="bad" x-show="selectedDataset().problems" x-text="selectedDataset().problems"></p>
@@ -439,22 +440,22 @@
               <button class="btn small primary" :disabled="!selectedDataset().canContinue" :title="T.datasetContinueTitle"
                 @click="continueRecording(selectedDataset())" x-text="T.datasetContinue"></button>
               <button class="btn small stop" :disabled="!selectedDataset().canDelete"
-                @click="deleteConfirm = selectedDataset().name" x-text="T.datasetDelete"></button>
+                @click="deleteConfirm = selectedDataset().id" x-text="T.datasetDelete"></button>
               <template x-for="a in T.datasetActions" :key="a">
                 <button class="btn small" disabled :title="T.coming" x-text="a"></button>
               </template>
             </div>
-            <div class="confirm" x-show="deleteConfirm === selectedDataset()?.name">
-              <p x-text="T.confirmDelete(deleteConfirm)"></p>
+            <div class="confirm" x-show="deleteConfirm === selectedDataset()?.id">
+              <p x-text="T.confirmDelete(selectedDataset().name)"></p>
               <div>
-                <button class="btn stop" @click="deleteDataset(deleteConfirm)" x-text="T.yesDelete"></button>
+                <button class="btn stop" @click="deleteDataset(selectedDataset())" x-text="T.yesDelete"></button>
                 <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
               </div>
             </div>
             <p x-show="selectedDataset().hub"><span x-text="T.onHub"></span>
               <a :href="selectedDataset().hub" target="_blank" rel="noopener noreferrer" x-text="selectedDataset().hub"></a></p>
             <div x-show="selectedDataset().canSend">
-              <button class="btn small" x-show="!upload" @click="prepareUpload(selectedDataset().name)" x-text="T.uploadOpen"></button>
+              <button class="btn small" x-show="!upload" @click="prepareUpload(selectedDataset())" x-text="T.uploadOpen"></button>
               <template x-if="upload">
                 <form class="upload" @submit.prevent="startUpload()">
                   <p class="hint" x-show="upload.reason" x-text="upload.reason"></p>
@@ -474,7 +475,7 @@
               </template>
             </div>
             <form class="episodes-delete" x-show="selectedDataset().canSend && targets.length"
-              @submit.prevent="sendToTarget(selectedDataset().name)">
+              @submit.prevent="sendToTarget(selectedDataset())">
               <label for="send-target"><span x-text="T.sendToLabel"></span>
                 <select id="send-target" x-model="sendTarget">
                   <template x-for="t in targets" :key="t.name">
@@ -484,7 +485,7 @@
               <button type="submit" class="btn small" :disabled="!sendTarget" x-text="T.sendButton"></button>
             </form>
             <form class="episodes-delete" x-show="selectedDataset().canContinue"
-              @submit.prevent="deleteEpisodes(selectedDataset().name)">
+              @submit.prevent="deleteEpisodes(selectedDataset())">
               <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>
                 <input id="episodes-delete" type="text" class="mono" x-model="episodesToDelete" autocomplete="off"
                   :placeholder="T.episodesPlaceholder"></label>

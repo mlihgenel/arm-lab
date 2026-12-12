@@ -9,8 +9,10 @@ never calls ``add_frame`` while a save is in progress, so the dataset is never u
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -246,6 +248,31 @@ def update_sidecar(path: Path, change) -> None:
 # ---------------------------------------------------------------- listing
 
 
+class DatasetConflict(RuntimeError):
+    """The selected folder is ambiguous or no longer matches the catalog."""
+
+
+def dataset_id(path: Path) -> str:
+    """Identify a folder, not its mutable contents or its position in the list."""
+    resolved = path.resolve(strict=True)
+    return _resolved_id(resolved)
+
+
+def _resolved_id(resolved: Path) -> str:
+    stat = resolved.stat()
+    key = os.fsencode(os.path.normcase(resolved)) + f"\0{stat.st_dev}:{stat.st_ino}".encode()
+    return hashlib.sha256(key).hexdigest()
+
+
+def verify_dataset(path: Path, expected: str) -> None:
+    try:
+        if dataset_id(path) == expected and (path / "meta/info.json").is_file():
+            return
+    except (OSError, RuntimeError):
+        pass
+    raise DatasetConflict("dataset changed or disappeared; select it again")
+
+
 def list_datasets(
     write_root: str | Path,
     read_roots: list[str],
@@ -267,13 +294,20 @@ def list_datasets(
                 if any(part.startswith(".") for part in parts):
                     continue  # the trash
                 name = "/".join(parts[:-2])  # "user/old" on Windows too; symlinks stay unresolved
-                ds = info.parent.parent.resolve()  # only for finding duplicates
+                source = info.parent.parent
+                ds = source.resolve(strict=True)
+                linked = ds != root.resolve().joinpath(*parts[:-2])
+                identity = _resolved_id(ds)
+                if linked:
+                    identity = "link-" + hashlib.sha256(os.fsencode(source.absolute())).hexdigest()
+                modified = info.stat().st_mtime
             except (OSError, ValueError, RuntimeError) as exc:
                 log.warning("skipping dataset %s: %s", info.parent.parent, exc)
                 continue
-            if ds in seen:
+            key = source.absolute() if linked else ds
+            if key in seen:
                 continue
-            seen.add(ds)
+            seen.add(key)
             try:
                 meta = json.loads(info.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -300,6 +334,8 @@ def list_datasets(
                 {
                     "name": name,
                     "root_kind": kind,
+                    "dataset_id": identity,
+                    "linked": linked,
                     "path": str(ds),
                     "episodes": meta.get("total_episodes"),
                     "frames": meta.get("total_frames"),
@@ -308,13 +344,18 @@ def list_datasets(
                     "task": side.get("task"),
                     "created_at": side.get("created_at"),
                     "recording_status": recording_status,
-                    "problems": check.get("problems") or [],
+                    "problems": (
+                        ["Linked folder: select the original in a configured root"]
+                        if linked
+                        else []
+                    )
+                    + (check.get("problems") or []),
                     "timing_problems": problems,
                     "hub": (side.get("hub") or {}).get("url"),
                     "calibration_ok": None
                     if not side_sha or not calib_sha
                     else side_sha == calib_sha,
-                    "_mtime": info.stat().st_mtime,
+                    "_mtime": modified,
                 }
             )
     out.sort(key=lambda d: d["_mtime"], reverse=True)

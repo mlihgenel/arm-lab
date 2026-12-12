@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- Dataset actions now stay on the selected folder when different roots contain the same name.
+  Ambiguous name-only requests are refused. Queued jobs recheck the source directory before use.
 - The panel has a logo: the SO-101 arm stands behind the M of ARM and over the L of LAB, with a
   version for the light and one for the dark theme, and a favicon. The arm is rendered from the
   SO-ARM100 model (Apache-2.0, see `assets/so101/LICENSE`).

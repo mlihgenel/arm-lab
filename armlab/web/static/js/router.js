@@ -1,5 +1,5 @@
 "use strict";
-// Pages are chosen by the URL hash (#/record, #/datasets/<name>), so the server needs no routes
+// Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
 const PAGES = ["control", "record", "datasets", "jobs", "health", "settings"];
@@ -19,7 +19,11 @@ const routerMixin = {
       const changed = page !== this.page;
       this.page = page;
       this.selected = page === "datasets" ? item : null;
-      if (this.upload?.name !== this.selected) this.upload = null;
+      this.upload = null;
+      this.deleteConfirm = null;
+      this.episodesToDelete = "";
+      this.deleteError = "";
+      this.pinDataset();
       if (!changed) return;
       this.closeConfirms();
       if (page === "datasets") {
@@ -41,10 +45,17 @@ const routerMixin = {
       this.routed = true;
       if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
     },
-    openDataset(name) { location.hash = `#/datasets/${encodeURIComponent(name)}`; },
+    openDataset(id) { location.hash = `#/datasets/id:${id}`; },
     closeDataset() { location.hash = "#/datasets"; },
+    // Resolve old name-only bookmarks once. Never pick the first of several matches.
+    pinDataset() {
+      if (!this.selected || this.selected.startsWith("id:") || !this.datasetsLoaded) return;
+      const matches = this.datasets.filter((d) => d.name === this.selected);
+      if (matches.length === 1) this.openDataset(matches[0].dataset_id);
+      else this.closeDataset();
+    },
     selectedDataset() {
-      return this.selected ? this.datasetRows().find((d) => d.name === this.selected) || null : null;
+      return this.selected ? this.datasetRows().find((d) => "id:" + d.id === this.selected) || null : null;
     },
     // 01 connect .. 05 train: where the user is in the workflow.
     flowSteps() {

@@ -9,7 +9,7 @@ const recordMixin = {
     recDotShown() { return this.status.state === "RECORDING" && this.phase() === "recording"; },
     saveForm() {
       // "append" is a one-off choice made on the Datasets page, not a preference
-      try { localStorage.setItem(FORM_KEY, JSON.stringify({ ...this.form, append: false })); } catch (e) { /* ignore */ }
+      try { localStorage.setItem(FORM_KEY, JSON.stringify({ ...this.form, append: false, dataset_id: undefined })); } catch (e) { /* ignore */ }
     },
     datasetExists(name) {
       return this.datasets.some((d) => d.name === name && d.root_kind === "write");
@@ -41,6 +41,7 @@ const recordMixin = {
       this.cmd("record_start", {
         dataset: f.dataset, task: String(f.task).trim(), episodes: f.episodes,
         episode_s: f.episode_s, countdown_s: f.countdown_s, append: Boolean(f.append),
+        dataset_id: f.append ? f.dataset_id : undefined,
       });
       this.form.append = false;
     },

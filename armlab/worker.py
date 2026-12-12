@@ -46,6 +46,7 @@ from armlab.protocol import (
 from armlab.recording import (
     NAME_RE,
     DatasetBackend,
+    DatasetConflict,
     DatasetFactory,
     append_problem,
     disk_shortfall,
@@ -57,6 +58,7 @@ from armlab.recording import (
     read_sidecar,
     trash_dataset,
     validate_request,
+    verify_dataset,
     write_sidecar,
 )
 from armlab.safety import HealthFilter, SafetyEvent
@@ -357,45 +359,72 @@ class Worker:
             d.write_root, d.read_roots, sha, active_path=None if rec is None else rec.ds.path
         )
 
-    def delete_dataset(self, name: str) -> Path:
+    def _check_writable_dataset(self, name: str, expected: str | None) -> None:
+        if not NAME_RE.fullmatch(name):
+            raise ValueError("not a writable dataset name")
+        config = self.device.datasets
+        path = Path(config.write_root).expanduser() / name
+        if path.resolve() != path.parent.resolve() / name:
+            raise DatasetConflict("cannot edit a linked dataset")
+        if expected is not None:
+            verify_dataset(path, expected)
+        elif any(
+            (Path(root) / name / "meta/info.json").is_file()
+            and (Path(root) / name).resolve() != path.resolve()
+            for root in config.read_roots
+        ):
+            raise DatasetConflict("select the writable dataset explicitly")
+
+    def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
         """Move a dataset to the trash. Any thread; RuntimeError while it is being recorded."""
         if self.snapshot().job.dataset == name:
             raise RuntimeError("this dataset is being recorded")
         if self._dataset_busy(name):
             raise RuntimeError("a job is working on this dataset")
+        self._check_writable_dataset(name, dataset_id)
         return trash_dataset(self.device.datasets.write_root, name)
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
         if not dataset or not isinstance(dataset, str):
             raise ValueError("a dataset name is needed")
-        if kind in ("hub_push", "ssh_send"):  # only read: any listed dataset will do
-            found = [d for d in self.datasets() if d["name"] == dataset]
+        if "path" in params:
+            raise ValueError("select a dataset from the list instead of supplying a path")
+        found = [d for d in self.datasets() if d["name"] == dataset]
+        if "dataset_id" in params:
+            found = [d for d in found if d["dataset_id"] == params["dataset_id"]]
             if not found:
-                raise ValueError("no such dataset")
-            path = Path(found[0]["path"])
-        else:
-            path = Path(self.device.datasets.write_root).expanduser() / dataset
-            if not NAME_RE.match(dataset) or not (path / "meta" / "info.json").is_file():
-                raise ValueError("no such dataset in the writable folder")
+                raise DatasetConflict("dataset changed or disappeared; select it again")
+        if not found:
+            raise ValueError("no such dataset")
+        if len(found) != 1:
+            raise DatasetConflict("multiple datasets have this name; select a folder")
+        row = found[0]
+        if row["linked"]:
+            raise ValueError("select the original dataset in a configured root")
+        if kind == "delete_episodes" and (
+            row["root_kind"] != "write" or not NAME_RE.fullmatch(dataset)
+        ):
+            raise ValueError("no such dataset in the writable folder")
+        source = {"path": row["path"], "dataset_id": row["dataset_id"]}
         if kind == "delete_episodes":
             episodes = params.get("episodes")
             if not isinstance(episodes, list) or not episodes:
                 raise ValueError("episodes: a list of episode numbers")
             if not all(type(e) is int and e >= 0 for e in episodes):
                 raise ValueError("episodes: a list of episode numbers")
-            return {"path": str(path), "episodes": episodes}
+            return {**source, "episodes": episodes}
         if kind == "hub_push":
             repo_id, private, license_ = check_request(
                 params.get("repo_id"),
                 params.get("private", True),
                 params.get("license", "apache-2.0"),
             )
-            return {"path": str(path), "repo_id": repo_id, "private": private, "license": license_}
+            return {**source, "repo_id": repo_id, "private": private, "license": license_}
         if kind == "ssh_send":
             name = params.get("target")
             find_target(str(name))  # raises ValueError for an unknown one
-            return {"path": str(path), "target": str(name)}
+            return {**source, "target": str(name)}
         raise ValueError(f"unknown job kind {kind!r}")
 
     def public_config(self) -> dict:
@@ -1328,6 +1357,10 @@ class Worker:
         if self._dataset_busy(clean["dataset"]):
             return self._err(cmd, ErrorCode.BUSY, "a job is working on this dataset")
         if append:
+            try:
+                self._check_writable_dataset(clean["dataset"], cmd.args.get("dataset_id"))
+            except (OSError, RuntimeError) as exc:
+                return self._err(cmd, ErrorCode.RANGE, f"cannot continue: {exc}")
             problem = append_problem(path, int(fps), calib)
             if problem:
                 return self._err(cmd, ErrorCode.RANGE, f"cannot continue: {problem}")

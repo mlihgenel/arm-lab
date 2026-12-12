@@ -132,6 +132,12 @@ loop or the event loop. A job is one JSON file plus its output in `<state>/jobs/
 the agent writes a record only while it waits or after its process died; the running job writes it
 otherwise, and cancelling is a flag file the job watches.
 
+The catalog derives an opaque folder ID from the normalized resolved path and the directory's
+filesystem identity. Job submission resolves the name and ID against the current catalog.
+The runner checks the folder again before dispatch. Editing requires the writable root.
+Foreground commands resolve aliases before taking the lock. Locks remain conservative:
+datasets with the same final folder name serialize even when their IDs differ.
+
 ## Recording
 
 `record_start` creates a LeRobot v3 dataset under `datasets.write_root/<name>`. Episodes are

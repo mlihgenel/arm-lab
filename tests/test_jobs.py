@@ -376,3 +376,38 @@ def test_progress_bars_are_shown_as_plain_lines(tmp_path):
     assert store.log_tail(record["id"]) == (
         "uploading\n a.mp4:  50%|##  |\n a.mp4: 100%|####|\ndone"
     )
+
+
+def test_queued_job_rejects_replaced_source(tmp_path, monkeypatch):
+    from armlab.recording import MockDataset, dataset_id
+
+    path = tmp_path / "demo"
+    MockDataset(path, "local/demo", "first", 30).close()
+    store = Store(tmp_path / "jobs")
+    record = store.new("hub_push", "demo", {"path": str(path), "dataset_id": dataset_id(path)})
+    path.rename(tmp_path / "original")
+    MockDataset(path, "local/demo", "second", 30).close()
+    called = []
+    monkeypatch.setattr("armlab.hub.run", lambda *args: called.append(args))
+    monkeypatch.setattr("armlab.oscompat.lower_process_priority", lambda: None)
+    assert run_runner([record["id"], str(store.folder)]) == 1
+    failed = store.get(record["id"])
+    assert failed["state"] == "failed" and "select it again" in failed["message"]
+    assert not called
+
+
+def test_nested_dataset_job_and_alias_share_foreground_lock(jobs, tmp_path):
+    path = tmp_path / "user" / "demo"
+    path.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(path, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with lock_dataset(alias, jobs.store):
+        assert busy_dataset("user/demo", jobs.store)
+        with pytest.raises(Refused):
+            jobs.submit("sleep", "user/demo", {})
+    jobs.store.new("sleep", "user/demo", {})
+    with pytest.raises(DatasetBusy), lock_dataset(alias, jobs.store):
+        pytest.fail("a second writer acquired the dataset")

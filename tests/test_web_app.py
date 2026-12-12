@@ -34,7 +34,7 @@ class FakeWorker:
             fut.set_result(self.reply or Ack(id=cmd_id, cmd=name))
         return fut
 
-    def delete_dataset(self, name: str):
+    def delete_dataset(self, name: str, dataset_id: str | None = None):
         outcome = {"missing": FileNotFoundError, "busy": RuntimeError, "Bad": ValueError}
         if name in outcome:
             raise outcome[name](name)

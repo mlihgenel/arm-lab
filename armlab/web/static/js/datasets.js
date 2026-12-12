@@ -16,20 +16,25 @@ const datasetsMixin = {
         if (request !== this.datasetsRequest) return;
         this.datasetsError = true;
       }
-      this.datasetsLoaded = true;
+      if (!this.datasetsError) {
+        this.datasetsLoaded = true;
+        this.pinDataset();
+        if (this.selected?.startsWith("id:") && !this.selectedDataset()) this.closeDataset();
+      }
     },
     continueRecording(row) {
       if (!row.canContinue) return;
       this.form.dataset = row.name;
       if (row.task !== T.none) this.form.task = row.task;
       this.form.append = true;
+      this.form.dataset_id = row.id;
       location.hash = "#/record";
     },
-    async deleteDataset(name) {
+    async deleteDataset(row) {
       this.deleteConfirm = null;
       let why = "";
       try {
-        const r = await fetch(`${DATASETS_URL}/${encodeURIComponent(name)}/delete`, { method: "POST" });
+        const r = await fetch(`${DATASETS_URL}/${encodeURIComponent(row.name)}/delete?dataset_id=${encodeURIComponent(row.id)}`, { method: "POST" });
         if (!r.ok) why = (await r.json()).error || String(r.status);
       } catch (e) {
         why = e.message;
@@ -45,7 +50,8 @@ const datasetsMixin = {
     datasetRows() {
       const datasets = this.datasets;
       return memoized(datasets, "datasetRows", () => datasets.map((d) => ({
-        key: `${d.root_kind}/${d.path || d.name}`,
+        key: d.dataset_id,
+        id: d.dataset_id,
         name: d.name,
         path: d.path || "",
         episodes: d.episodes ?? T.none,
@@ -57,10 +63,10 @@ const datasetsMixin = {
         writable: d.root_kind === "write",
         hub: d.hub || "",
         // sending only reads: older and read-only datasets too (the job checks them first)
-        canSend: !["in_progress", "incomplete", "invalid"].includes(d.recording_status),
+        canSend: !d.linked && !["in_progress", "incomplete", "invalid"].includes(d.recording_status),
         // the agent checks the rest (frame rate, calibration, cameras) when recording starts
-        canContinue: d.root_kind === "write" && ["complete", "repaired"].includes(d.recording_status),
-        canDelete: d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
+        canContinue: !d.linked && !d.name.includes("/") && d.root_kind === "write" && ["complete", "repaired"].includes(d.recording_status),
+        canDelete: !d.linked && d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
         incomplete: ["incomplete", "invalid"].includes(d.recording_status),
         problems: (d.problems || []).join(" · "),
         timing: d.timing_problems ? T.timingProblems(d.timing_problems) : "",

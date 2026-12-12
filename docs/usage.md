@@ -168,7 +168,10 @@ is how datasets recorded before the re-record fix show that problem.
 
 ### Continue a dataset, delete one
 
-Select a dataset on the Datasets page:
+Select a dataset on the Datasets page. If multiple rows have the same name, check the device
+and folder in the details before sending or editing. Each row has its own link. If the folder
+disappears or is replaced, refresh and select the intended dataset again. For a linked folder,
+add the original parent directory to `datasets.read_roots` and select the original row.
 
 - **Continue recording** adds episodes to it (a closed or repaired dataset of this computer's
   writable folder). The agent refuses when the frame rate, the robot, the cameras or the

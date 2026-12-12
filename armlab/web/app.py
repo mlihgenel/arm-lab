@@ -40,6 +40,7 @@ from armlab.protocol import (
     PendingCommand,
     StatusSnapshot,
 )
+from armlab.recording import DatasetConflict
 from armlab.targets import load_targets
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -82,7 +83,9 @@ class WorkerLike(Protocol):
     def set_clients(self, n: int) -> None: ...
     def client_gone(self) -> None: ...
     def datasets(self) -> list[dict]: ...
-    def delete_dataset(self, name: str) -> Path: ...  # moves it to the trash
+    def delete_dataset(
+        self, name: str, dataset_id: str | None = None
+    ) -> Path: ...  # moves it to the trash
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict: ...
     def public_config(self) -> dict: ...
     def camera_jpeg(self) -> bytes | None: ...
@@ -247,6 +250,10 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
             kind, dataset, params = body["kind"], body.get("dataset"), body.get("params") or {}
             if not isinstance(kind, str) or not isinstance(params, dict):
                 raise TypeError
+            if "path" in body or "dataset_id" in params:
+                raise ValueError
+            if "dataset_id" in body:
+                params["dataset_id"] = body["dataset_id"]
         except (ValueError, KeyError, TypeError):
             return reply(400, error="body must be {kind, dataset, params}")
 
@@ -257,7 +264,7 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
             record = await run_in_threadpool(submit)
         except ValueError as exc:
             return reply(400, error=str(exc))
-        except Refused as exc:
+        except (Refused, DatasetConflict) as exc:
             return reply(409, error=str(exc))
         return reply(202, id=record["id"])
 
@@ -382,12 +389,12 @@ def create_app(
         return _json({"datasets": await run_in_threadpool(worker.datasets)})
 
     @app.post("/api/datasets/{name}/delete")
-    async def delete_dataset(name: str) -> JSONResponse:
+    async def delete_dataset(name: str, dataset_id: str | None = None) -> JSONResponse:
         def reply(status: int, **body) -> JSONResponse:
             return JSONResponse({"ok": status == 200, **body}, status_code=status)
 
         try:
-            moved = await run_in_threadpool(worker.delete_dataset, name)
+            moved = await run_in_threadpool(worker.delete_dataset, name, dataset_id)
         except ValueError as exc:
             return reply(400, error=str(exc))
         except FileNotFoundError:

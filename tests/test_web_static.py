@@ -408,3 +408,55 @@ def test_jobs_show_refusals_and_poll_once():
     log = re.search(r"async loadJobLog\(id\) \{(.*?)\n    \},", js, re.S).group(1)
     assert "jobLogError" in log and "catch" in log
     assert "jobsLoop" in js  # only the newest polling loop reschedules itself
+
+
+def test_dataset_drawer_and_requests_follow_id_across_reordering():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+    script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const sent = [];
+const location = { hash: "" };
+const context = vm.createContext({
+  location, setTimeout, clearTimeout, assert,
+  fetch: async (url, options) => {
+    if (options?.body) sent.push(JSON.parse(options.body));
+    return {ok: true, json: async () => ({user: "tester"})};
+  },
+});
+for (const file of process.argv.slice(1)) vm.runInContext(fs.readFileSync(file, "utf8"), context);
+vm.runInContext(`
+  (async () => {
+    const v = panel();
+    v.page = "datasets";
+    v.datasetsLoaded = true;
+    const a = {name: "demo", dataset_id: "a", root_kind: "write"};
+    const b = {name: "demo", dataset_id: "b", root_kind: "read"};
+    v.datasets = [a, b];
+    location.hash = "#/datasets/demo";
+    v.route();
+    assert.equal(v.selectedDataset(), null);
+    v.openDataset("b");
+    v.route();
+    await v.prepareUpload(v.selectedDataset());
+    v.datasets = [b, a];
+    assert.equal(v.selectedDataset().id, "b");
+    await v.startUpload();
+    await v.sendToTarget(v.selectedDataset());
+    v.datasets = [a];
+    assert.equal(v.selectedDataset(), null);
+  })()
+`, context).then(() => {
+  assert.deepEqual(sent.map(j => [j.kind, j.dataset, j.dataset_id]),
+    [["hub_push", "demo", "b"], ["ssh_send", "demo", "b"]]);
+}).catch(e => { console.error(e); process.exitCode = 1; });
+"""
+    out = subprocess.run(
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr

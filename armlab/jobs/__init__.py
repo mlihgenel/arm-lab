@@ -194,6 +194,7 @@ class Store:
 def busy_dataset(name: str, store: Store | None = None) -> bool:
     """Whether a foreground command or a queued or live job works on this dataset."""
     store = store or Store()
+    name = Path(name).name
     with store.foreground_lock(name) as available:
         return not available or _dataset_has_job(name, store)
 
@@ -201,7 +202,7 @@ def busy_dataset(name: str, store: Store | None = None) -> bool:
 def _dataset_has_job(name: str, store: Store) -> bool:
     return any(
         r["dataset"]
-        and os.path.normcase(r["dataset"]) == os.path.normcase(name)
+        and os.path.normcase(Path(r["dataset"]).name) == os.path.normcase(name)
         and (r["state"] == "queued" or (r["state"] == "running" and runner_alive(r)))
         for r in store.list()
     )
@@ -215,6 +216,7 @@ class DatasetBusy(RuntimeError):
 def lock_dataset(path: Path, store: Store | None = None) -> Iterator[None]:
     """Reserve a closed dataset for foreground work, including on read-only roots."""
     store = store or Store()
+    path = path.resolve()
     with store.foreground_lock(path.name) as acquired:
         if not acquired:
             raise DatasetBusy(f"another job or command is working on {path.name!r}")

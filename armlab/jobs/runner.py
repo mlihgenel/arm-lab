@@ -185,7 +185,12 @@ def run_job(store: Store, job_id: str) -> int:
     threading.Thread(target=ctx._watch_cancel, name="job-cancel", daemon=True).start()
     try:
         module = importlib.import_module(KINDS[record["kind"]])
-        result = module.run(record["params"], ctx)
+        params = record["params"]
+        if "dataset_id" in params:
+            from armlab.recording import verify_dataset
+
+            verify_dataset(Path(params["path"]), params["dataset_id"])
+        result = module.run(params, ctx)
     except BaseException as exc:  # noqa: BLE001 - everything ends up in the record
         traceback.print_exc()
         ctx.finish("failed", message=mask(str(exc) or type(exc).__name__))

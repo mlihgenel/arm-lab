@@ -16,11 +16,11 @@ when the configuration is loaded). Default port: 8000.
 | GET | `/api/cmd/{request_id}` | Current result of a tracked command |
 | POST | `/api/estop` | Emergency stop (no body, fast path) |
 | POST | `/api/stop` | Stop (fast path) |
-| POST | `/api/datasets/{name}/delete` | Move a dataset of the writable folder to its trash: `{ok, moved_to}`, or `{ok: false, error}` with 400 (bad name), 404 (not there), 409 (being recorded) or 500 (the move to the trash failed) |
+| POST | `/api/datasets/{name}/delete?dataset_id=...` | Move a writable dataset to its trash. Returns `{ok, moved_to}` or `{ok: false, error}` with 400 (bad name), 404 (missing), 409 (busy, ambiguous or stale selection) or 500 (move failed). |
 | GET | `/api/hub` | Who the computer is logged in as on Hugging Face: `{user, orgs}` or `{user: null, reason}`. Never the token |
 | GET | `/api/targets` | The SSH targets of `targets.yaml`: `{targets: [{name, ssh}], error?}` |
 | GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `result`, times |
-| POST | `/api/jobs` | `{kind, dataset, params}` starts one: 202 `{id}`, 400 for a bad request, 409 when it may not start now. Kinds: `delete_episodes` (`params.episodes`: numbers from 0), `hub_push` (`params.repo_id`, `private` (default true), `license`), `ssh_send` (`params.target`) |
+| POST | `/api/jobs` | `{kind, dataset, dataset_id, params}` starts one: 202 `{id}`, 400 for a bad request, 409 for a selection conflict or a busy dataset. Kinds: `delete_episodes` (`params.episodes`: numbers from 0), `hub_push` (`params.repo_id`, `private` (default true), `license`), `ssh_send` (`params.target`) |
 | GET | `/api/jobs/{id}/log?tail=200` | The end of a job's output |
 | POST | `/api/jobs/{id}/cancel` | Stop a waiting or running job |
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
@@ -121,7 +121,14 @@ or eviction the GET returns 404.
 `host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
 `max_tick_late_ms`, `camera_wait_max_ms`, `timing_ok`). `/api/datasets` entries also carry
-`problems` (findings of the dataset check) and `timing_problems` (episodes marked).
+`problems` (dataset findings) and `timing_problems` (episodes marked).
+
+Use the opaque `dataset_id` from that list together with the dataset name. Pass it at the
+top level of a job request, in the delete query, or in the `record_start` arguments for
+`append: true`. Never send a filesystem path. A `linked` row is informational only.
+Legacy name-only clients must select an unambiguous dataset. On a stale or ambiguous
+selection, refresh the list and ask the operator to choose again. Append reports a
+`range` command error for a mismatched folder. The ID identifies a directory, not a data revision.
 
 In `/api/datasets`, `recording_status` is `in_progress` for an open session, `complete` for a
 dataset closed successfully, `repaired` for one cleaned up after a crash or a failed save,

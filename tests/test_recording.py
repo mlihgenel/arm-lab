@@ -1094,3 +1094,101 @@ def test_send_jobs_accept_read_only_datasets_but_editing_does_not(setup, tmp_pat
     for kind, name in (("delete_episodes", "user/old"), ("hub_push", "nope")):
         with pytest.raises(ValueError):
             rig.worker.job_params(kind, name, {"repo_id": "me/old", "episodes": [0]})
+
+
+def test_duplicate_dataset_names_need_an_explicit_selection(setup, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from armlab.jobs.manager import JobManager
+    from armlab.web.app import create_app
+
+    rig, _, root = setup
+    shared = tmp_path / "shared"
+    rig.worker.device.datasets.read_roots = [str(shared)]
+    for folder in (root, shared):
+        MockDataset(folder / "demo", "local/demo", folder.name, 30).close()
+    jobs = JobManager()
+    sent = []
+    monkeypatch.setattr(jobs, "submit", lambda k, d, p: sent.append(p) or {"id": "fake"})
+    monkeypatch.setattr("armlab.worker.find_target", lambda target: None)
+    app = create_app(rig.worker, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as client:
+        body = {"kind": "hub_push", "dataset": "demo", "params": {"repo_id": "me/demo"}}
+
+        def post():
+            return client.post("/api/jobs", json=body)
+
+        assert post().status_code == 409, sent
+        assert not sent
+        rows = client.get("/api/datasets").json()["datasets"]
+        ids = {row["root_kind"]: row["dataset_id"] for row in rows}
+        assert ids["read"] != ids["write"]
+        for order in (rows, rows[::-1]):
+            monkeypatch.setattr(rig.worker, "datasets", lambda order=order: order)
+            body["dataset_id"] = ids["read"]
+            for kind, params in (
+                ("hub_push", {"repo_id": "me/demo"}),
+                ("ssh_send", {"target": "gpu"}),
+            ):
+                body.update(kind=kind, params=params)
+                assert post().status_code == 202
+                assert sent[-1]["path"] == str((shared / "demo").resolve())
+        body["dataset_id"] = "stale"
+        assert post().status_code == 409
+        body.update(kind="delete_episodes", dataset_id=ids["read"], params={"episodes": [0]})
+        assert post().status_code == 400
+        assert (
+            client.post("/api/datasets/demo/delete", params={"dataset_id": ids["read"]}).status_code
+            == 409
+        )
+        assert (root / "demo").exists()
+        assert len(sent) == 4
+        body["dataset_id"] = ids["write"]
+        assert post().status_code == 202
+        assert sent[-1]["path"] == str((root / "demo").resolve())
+        assert client.post("/api/datasets/demo/delete").status_code == 409
+        moved = client.post("/api/datasets/demo/delete", params={"dataset_id": ids["write"]})
+        assert moved.status_code == 200 and not (root / "demo").exists()
+        assert (shared / "demo").exists()
+
+
+def test_linked_datasets_are_visible_but_not_actionable(setup, tmp_path):
+    rig, _, root = setup
+    other = tmp_path / "other" / "demo"
+    MockDataset(other, "local/demo", "read only", 30).close()
+    root.mkdir(exist_ok=True)
+    try:
+        (root / "alias").symlink_to(other, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    rig.worker.device.datasets.read_roots = [str(other.parent)]
+    rows = {d["name"]: d for d in rig.worker.datasets()}
+    assert rows["alias"]["linked"] and rows["alias"]["problems"]
+    assert rows["alias"]["dataset_id"] != rows["demo"]["dataset_id"]
+    with pytest.raises(ValueError, match="original dataset"):
+        rig.worker.job_params("hub_push", "alias", {"repo_id": "me/alias"})
+    with pytest.raises(RuntimeError, match="linked"):
+        rig.worker.delete_dataset("alias")
+    with pytest.raises(ValueError, match="path"):
+        rig.worker.job_params("hub_push", "demo", {"repo_id": "me/demo", "path": str(root)})
+    assert other.exists()
+
+
+def test_append_refuses_the_read_only_twin(setup, tmp_path):
+    rig, _, root = setup
+    shared = tmp_path / "shared"
+    rig.worker.device.datasets.read_roots = [str(shared)]
+    for folder in (root, shared):
+        MockDataset(folder / "demo", "local/demo", "example", 30).close()
+    row = next(d for d in rig.worker.datasets() if d["root_kind"] == "read")
+    result = rig.cmd(
+        C.RECORD_START,
+        dataset="demo",
+        append=True,
+        dataset_id=row["dataset_id"],
+        task="pick",
+        episodes=1,
+        episode_s=1,
+    )
+    assert isinstance(result, ErrorMsg) and "select it again" in result.message
+    assert rig.worker.snapshot().state == State.IDLE

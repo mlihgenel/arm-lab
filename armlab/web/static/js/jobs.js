@@ -91,12 +91,12 @@ const jobsMixin = {
       await this.loadJobs();
     },
     // Starts a job and shows the Jobs page; returns the reason when it was refused.
-    async submitJob(kind, dataset, params) {
+    async submitJob(kind, row, params) {
       try {
         const r = await fetch(JOBS_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ kind, dataset, params }),
+          body: JSON.stringify({ kind, dataset: row.name, dataset_id: row.id, params }),
         });
         if (!r.ok) return await refusalReason(r);
       } catch (e) {
@@ -106,26 +106,26 @@ const jobsMixin = {
       return "";
     },
     // The upload form of the drawer: who is logged in, and the suggested repository name.
-    async prepareUpload(name) {
-      this.upload = { name, repo_id: "", private: true, confirming: false, error: "", reason: "" };
+    async prepareUpload({ name, id }) {
+      this.upload = { name, id, repo_id: "", private: true, confirming: false, error: "", reason: "" };
       try {
         const who = await (await fetch(HUB_URL)).json();
-        if (this.upload?.name !== name) return;
+        if (this.upload?.id !== id) return;
         if (who.user) this.upload.repo_id = `${who.user}/${name.split("/").pop()}`;
         else this.upload.reason = who.reason || "";
       } catch (e) {
-        if (this.upload?.name === name) this.upload.reason = e.message;
+        if (this.upload?.id === id) this.upload.reason = e.message;
       }
     },
     async startUpload() {
       const u = this.upload;
-      if (!u || !u.repo_id) return;
+      if (!u || u.id !== this.selectedDataset()?.id || !u.repo_id) return;
       if (!u.private && !u.confirming) {
         u.confirming = true; // publishing is asked about once more
         return;
       }
       u.confirming = false;
-      const why = await this.submitJob("hub_push", u.name, { repo_id: u.repo_id.trim(), private: u.private });
+      const why = await this.submitJob("hub_push", u, { repo_id: u.repo_id.trim(), private: u.private });
       u.error = why ? T.jobRefused(why) : "";
       if (!why) this.upload = null;
     },
@@ -136,17 +136,17 @@ const jobsMixin = {
       } catch (e) { /* the form stays hidden */ }
       if (!this.targets.some((t) => t.name === this.sendTarget)) this.sendTarget = this.targets[0]?.name || "";
     },
-    async sendToTarget(name) {
-      const why = await this.submitJob("ssh_send", name, { target: this.sendTarget });
+    async sendToTarget(row) {
+      const why = await this.submitJob("ssh_send", row, { target: this.sendTarget });
       this.deleteError = why ? T.jobRefused(why) : "";
     },
-    async deleteEpisodes(name) {
+    async deleteEpisodes(row) {
       const episodes = parseEpisodes(this.episodesToDelete);
       if (!episodes) {
         this.deleteError = T.episodesBad;
         return;
       }
-      const why = await this.submitJob("delete_episodes", name, { episodes });
+      const why = await this.submitJob("delete_episodes", row, { episodes });
       this.deleteError = why ? T.jobRefused(why) : "";
       if (!why) this.episodesToDelete = "";
     },
