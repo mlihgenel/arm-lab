@@ -20,6 +20,15 @@ let sockSeq = 0;
 let lastPingAt = 0; // performance.now() of the last heartbeat sent on `sock`
 let logId = 0;
 let versionWarned = false;
+let panelTab = ""; // Command and socket credential, kept in this page's memory.
+const BROWSER_PROOF = "armlab.browser-proof";
+
+function panelFetch(url, options = {}) {
+  return fetch(url, {
+    ...options,
+    headers: { ...options.headers, "X-Armlab-Tab": panelTab },
+  });
+}
 
 // A protocol reply (a message with a `type`: ack, error, pending) from a response; anything else (an origin refusal,
 // a proxy page, a 5xx) becomes an error carrying the real reason.
@@ -36,11 +45,53 @@ let camSrc = ""; // URL currently attached to the <img>, "" when detached
 let camRetryTimer = null;
 
 const netMixin = {
+    async startPanelSession() {
+      const ticket = location.hash.startsWith("#pair=") ? location.hash.slice(6) : null;
+      if (ticket !== null) history.replaceState(null, "", location.pathname);
+      // A separate origin-scoped proof lets a reload get a new tab without sharing control.
+      let proof = "";
+      try { proof = sessionStorage.getItem(BROWSER_PROOF) || ""; } catch (e) { /* storage unavailable */ }
+      try {
+        const response = await fetch("/api/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Armlab-Browser": proof },
+          body: JSON.stringify({ ticket }),
+          signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        });
+        const result = await response.json();
+        if (!response.ok || typeof result.tab !== "string") return false;
+        panelTab = result.tab;
+        try { sessionStorage.setItem(BROWSER_PROOF, result.proof); } catch (e) { /* current page still works */ }
+        this.paired = true;
+        return true;
+      } catch (e) { return false; }
+    },
+
+    async changeControl(action) {
+      try {
+        const result = await panelFetch(`/api/session/${action}`, {
+          method: "POST", signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        });
+        if (!result.ok) this.showToast(await refusalReason(result));
+      } catch (e) { this.showToast(T.netError); }
+    },
+
+    async reconnect() {
+      try {
+        const result = await panelFetch("/api/status", { signal: AbortSignal.timeout(POST_TIMEOUT_MS) });
+        if ([401, 403, 404].includes(result.status)) {
+          this.paired = false;
+          return;
+        }
+      } catch (e) { /* Agent or tunnel is down; try the socket again. */ }
+      this.open();
+    },
+
     open() {
       // Alpine calls init() by itself; never open a second socket while one is alive.
       if (sock && sock.readyState <= WebSocket.OPEN) return;
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      const ws = new WebSocket(`${proto}://${location.host}/ws`, ["armlab.v1", panelTab]);
       const mine = ++sockSeq; // handlers of an outdated socket must not touch shared state
       sock = ws;
       ws.onopen = () => {
@@ -60,6 +111,7 @@ const netMixin = {
         let next;
         try { next = JSON.parse(ev.data); } catch (e) { return; }
         if (next?.type !== "status") return;
+        this.operator = next.operator === true;
         if (next.v !== undefined && next.v !== SUPPORTED_SCHEMA && !versionWarned) {
           versionWarned = true;
           this.showToast(T.unknownVersion(next.v, SUPPORTED_SCHEMA));
@@ -103,6 +155,7 @@ const netMixin = {
         if (mine !== sockSeq) return;
         this.addNote(`${T.wsClosed} (${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`);
         this.connected = false;
+        this.operator = false;
         this.statusReady = false;
         clearTimeout(this.statusTimer);
         freezeClock();
@@ -110,14 +163,14 @@ const netMixin = {
         this.syncCamera();
         const delay = RECONNECT_S[Math.min(this.retry, RECONNECT_S.length - 1)];
         this.retry += 1;
-        setTimeout(() => this.open(), delay * 1000);
+        setTimeout(() => this.reconnect(), delay * 1000);
       };
       ws.onerror = () => ws.close();
     },
 
     allowed(type) {
       if (ALWAYS_ALLOWED.includes(type)) return true;
-      if (!this.statusReady || this.status.worker_stale || this.pendingCommand) return false;
+      if (!this.operator || !this.statusReady || this.status.worker_stale || this.pendingCommand) return false;
       return (ALLOWED[this.status.state] || []).includes(type);
     },
 
@@ -125,7 +178,7 @@ const netMixin = {
     async post(url, body, label) {
       let m;
       try {
-        const r = await fetch(url, {
+        const r = await panelFetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: body === undefined ? undefined : JSON.stringify(body),
@@ -151,7 +204,7 @@ const netMixin = {
       try {
         let result;
         try {
-          const response = await fetch("/api/cmd", {
+          const response = await panelFetch("/api/cmd", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ type, args, v: 1, request_id: requestId }),
@@ -174,8 +227,8 @@ const netMixin = {
       const deadline = performance.now() + COMMAND_RESULT_WAIT_MS;
       while (performance.now() < deadline) {
         try {
-          const response = await fetch(`/api/cmd/${requestId}`, { signal: AbortSignal.timeout(2000) });
-          if (response.status === 404) return null;
+          const response = await panelFetch(`/api/cmd/${requestId}`, { signal: AbortSignal.timeout(2000) });
+          if (response.status === 401 || response.status === 404) return null;
           if (response.ok) {
             const result = await response.json();
             if (result.type === "ack" || result.type === "error") return result;

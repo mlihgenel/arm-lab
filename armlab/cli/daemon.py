@@ -23,6 +23,7 @@ import urllib.request
 from pathlib import Path
 
 from armlab import oscompat, paths
+from armlab.cli.panel import local_opener, local_request
 
 START_TIMEOUT_S = 30.0
 STOP_TIMEOUT_S = 330.0  # longer than the agent waits for a running save (worker.py)
@@ -54,6 +55,10 @@ def _read_pid() -> dict | None:
 
 
 def status_json(port: int, timeout: float = 2.0) -> dict | None:
+    try:
+        return local_request(port, "/api/status", timeout=timeout)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=timeout) as r:
             return json.load(r)
@@ -100,9 +105,7 @@ def start(args: argparse.Namespace) -> int:
         )
     pid_file().parent.mkdir(parents=True, exist_ok=True)
     info = {"pid": proc.pid, "port": port, "device": entry.name, "stop_token": token}
-    pid_file().write_text(json.dumps(info), encoding="utf-8")
-    if not oscompat.WINDOWS:
-        pid_file().chmod(0o600)  # holds the stop token
+    oscompat.atomic_write_text(pid_file(), json.dumps(info))
     end = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < end:
         if proc.poll() is not None:
@@ -112,6 +115,7 @@ def start(args: argparse.Namespace) -> int:
             return 1
         if status_json(port, timeout=0.5) is not None:
             print(f"Agent running (pid {proc.pid}, device {entry.name}, http://127.0.0.1:{port}).")
+            print(f"Open the panel with armlab panel --port {port}.")
             return 0
         time.sleep(0.3)
     print(f"warning: no answer on port {port} after {START_TIMEOUT_S:.0f} s; see {log}")
@@ -127,7 +131,7 @@ def request_shutdown(port: int, token: str, timeout: float = 3.0) -> bool:
         headers={STOP_TOKEN_HEADER: token},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with local_opener().open(req, timeout=timeout) as r:
             return r.status == 202
     except (OSError, ValueError):
         return False

@@ -52,7 +52,7 @@ this repository with `.` in place of `arm-lab` (for example `pip install ".[lero
 pip install "arm-lab[lerobot]"
 armlab setup      # finds the arms and camera, writes a device file
 armlab doctor     # checks the installation and the device file
-armlab serve      # opens the panel at http://localhost:8000
+armlab serve      # opens a paired browser tab
 ```
 
 The arms need a LeRobot calibration first (`lerobot-calibrate`); see [docs/install.md](docs/install.md).

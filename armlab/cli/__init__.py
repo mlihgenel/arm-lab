@@ -73,6 +73,11 @@ def _parser() -> argparse.ArgumentParser:
         help="seconds to wait for a clean exit before killing the agent",
     )
     sub.add_parser("status", help="show whether the background agent runs")
+    from armlab.cli import panel
+
+    panel.add_arguments(
+        sub.add_parser("panel", help="open a paired browser tab for the running agent")
+    )
     s = sub.add_parser("logs", help="show the agent log")
     s.add_argument("-n", "--lines", type=int, default=50)
     s.add_argument("-f", "--follow", action="store_true")
@@ -127,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "devices":
         return _devices()
+    if cmd == "panel":
+        from armlab.cli import panel
+
+        return panel.run(args)
     if cmd in ("start", "stop", "restart", "status", "logs"):
         from armlab.cli import daemon
 

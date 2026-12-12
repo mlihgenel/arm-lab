@@ -6,6 +6,35 @@ models in `armlab/protocol.py` are the single source of truth.
 The server listens on a loopback address only (`127.0.0.1` by default; other hosts are rejected
 when the configuration is loaded). Default port: 8000.
 
+## Pairing and control
+
+The CLI obtains an expiring, single-use link. The agent binds the link to the browser's exact
+loopback host and port, which may differ from the server's bound port when using SSH forwarding.
+The browser removes the fragment from its address and exchanges the ticket at
+`POST /api/session`. The response sets an HttpOnly, SameSite=Strict cookie and returns two
+values. The cookie name includes the browser host and port so separate tunnels to the same
+agent can coexist in one browser. The browser proof is scoped to the origin and tab session,
+so a reload can get a fresh tab. The tab token stays in page memory. Open a new paired link
+to start another independent tab.
+
+Send `X-Armlab-Tab` with API calls and open the WebSocket with subprotocols `armlab.v1` and
+the tab token. The server selects only `armlab.v1`. Camera URLs use the browser cookie for
+same-origin image requests. The socket's status message includes `operator` for that tab.
+`POST /api/session/take` requires a live socket and refuses while another tab has control.
+`POST /api/session/release` gives up control. A viewer can send stop and emergency stop.
+Other commands and changes require control. Long enough loss of the operator connection still
+ends an unattended recording even if viewers are connected.
+
+The browser receives 401 when pairing is required, 403 when it lacks the tab or operator
+credential, and 409 when control is unavailable. Sessions clear when the agent stops.
+Compare the response before reporting a confirmed E-STOP.
+
+The unauthenticated `GET /api/health` returns just the panel protocol revision. `armlab status`
+uses the private local key to read status. That key also authorizes creating pairing tickets.
+The shutdown key has a separate purpose. The system assumes a trusted local OS account and a
+verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html).
+
 ## Endpoints
 
 | Method | Path | Description |

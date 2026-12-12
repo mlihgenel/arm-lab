@@ -37,7 +37,7 @@ def test_worker_releases_hardware_when_the_bus_dies_and_can_reconnect():
 
         r.leader.read_positions = original  # cable plugged back in
         assert isinstance(r.cmd(C.CONNECT), Ack)
-        assert r.worker.snapshot().state == State.IDLE
+        assert r.wait_for(lambda s: s.state == State.IDLE)
     finally:
         r.close()
 

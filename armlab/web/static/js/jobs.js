@@ -37,7 +37,7 @@ const jobsMixin = {
       clearTimeout(this.jobsTimer);
       const mine = ++this.jobsLoop;
       try {
-        const r = await fetch(JOBS_URL);
+        const r = await panelFetch(JOBS_URL);
         if (!r.ok) throw new Error(String(r.status));
         const jobs = (await r.json()).jobs || [];
         if (mine !== this.jobsLoop) return; // a newer load took over
@@ -66,7 +66,7 @@ const jobsMixin = {
     },
     async loadJobLog(id) {
       try {
-        const r = await fetch(`${JOBS_URL}/${encodeURIComponent(id)}/log`);
+        const r = await panelFetch(`${JOBS_URL}/${encodeURIComponent(id)}/log`);
         if (!r.ok) throw new Error(await refusalReason(r));
         const text = (await r.json()).log || T.jobNoOutput;
         this.jobLogError = "";
@@ -83,7 +83,7 @@ const jobsMixin = {
     async cancelJob(id) {
       this.jobActionError = "";
       try {
-        const r = await fetch(`${JOBS_URL}/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+        const r = await panelFetch(`${JOBS_URL}/${encodeURIComponent(id)}/cancel`, { method: "POST" });
         if (!r.ok) this.jobActionError = T.jobCancelRefused(await refusalReason(r));
       } catch (e) {
         this.jobActionError = T.jobCancelRefused(T.netError);
@@ -93,7 +93,7 @@ const jobsMixin = {
     // Starts a job and shows the Jobs page; returns the reason when it was refused.
     async submitJob(kind, row, params) {
       try {
-        const r = await fetch(JOBS_URL, {
+        const r = await panelFetch(JOBS_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind, dataset: row.name, dataset_id: row.id, params }),
@@ -109,7 +109,7 @@ const jobsMixin = {
     async prepareUpload({ name, id }) {
       this.upload = { name, id, repo_id: "", private: true, confirming: false, error: "", reason: "" };
       try {
-        const who = await (await fetch(HUB_URL)).json();
+        const who = await (await panelFetch(HUB_URL)).json();
         if (this.upload?.id !== id) return;
         if (who.user) this.upload.repo_id = `${who.user}/${name.split("/").pop()}`;
         else this.upload.reason = who.reason || "";
@@ -131,7 +131,7 @@ const jobsMixin = {
     },
     async loadTargets() {
       try {
-        const r = await fetch(TARGETS_URL);
+        const r = await panelFetch(TARGETS_URL);
         if (r.ok) this.targets = (await r.json()).targets || [];
       } catch (e) { /* the form stays hidden */ }
       if (!this.targets.some((t) => t.name === this.sendTarget)) this.sendTarget = this.targets[0]?.name || "";

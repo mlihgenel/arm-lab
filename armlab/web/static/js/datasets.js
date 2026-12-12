@@ -6,7 +6,7 @@ const datasetsMixin = {
     async loadDatasets() {
       const request = ++this.datasetsRequest;
       try {
-        const r = await fetch(DATASETS_URL);
+        const r = await panelFetch(DATASETS_URL);
         if (!r.ok) throw new Error(String(r.status));
         const m = await r.json();
         if (request !== this.datasetsRequest) return;
@@ -34,7 +34,7 @@ const datasetsMixin = {
       this.deleteConfirm = null;
       let why = "";
       try {
-        const r = await fetch(`${DATASETS_URL}/${encodeURIComponent(row.name)}/delete?dataset_id=${encodeURIComponent(row.id)}`, { method: "POST" });
+        const r = await panelFetch(`${DATASETS_URL}/${encodeURIComponent(row.name)}/delete?dataset_id=${encodeURIComponent(row.id)}`, { method: "POST" });
         if (!r.ok) why = (await r.json()).error || String(r.status);
       } catch (e) {
         why = e.message;

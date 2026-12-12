@@ -18,6 +18,9 @@ function panel() {
       job: {}, rest: {}, torque: null, camera: {},
     },
     connected: false,
+    paired: false,
+    pairingPending: true,
+    operator: false,
     statusReady: false,
     pendingCommand: null,
     log: [],
@@ -68,13 +71,17 @@ function panel() {
       applyTheme(theme);
     },
 
-    init() {
-      this.route();
+    async init() {
       this.$watch(() => this.tabTitle(), (title) => { document.title = title; });
       document.title = this.tabTitle();
-      this.open();
-      this.loadDatasets();
-      this.loadConfig();
+      const paired = await this.startPanelSession();
+      this.pairingPending = false;
+      if (paired) {
+        this.route();
+        this.open();
+        this.loadDatasets();
+        this.loadConfig();
+      }
       if (!rafStarted) {
         rafStarted = true;
         requestAnimationFrame(renderFrame);

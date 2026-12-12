@@ -93,7 +93,7 @@ jobs:
           armlab --version
           armlab doctor --device mock
           armlab start --device mock --port 8123
-          curl -fsS http://127.0.0.1:8123/api/status | grep -q '"state"'
+          armlab panel --port 8123 --url > /dev/null
           for f in js/panel.js js/arm3d/viewer.mjs vendor/three/build/three.core.min.js assets/so101/follower.glb; do
             curl -fsS -o /dev/null "http://127.0.0.1:8123/static/$f"
           done
@@ -129,8 +129,7 @@ jobs:
           armlab --version
           armlab doctor --device mock
           armlab start --device mock --port 8123
-          $status = Invoke-RestMethod http://127.0.0.1:8123/api/status
-          if (-not $status.state) { throw "no state in /api/status" }
+          armlab panel --port 8123 --url | Out-Null
           foreach ($f in "js/panel.js", "js/arm3d/viewer.mjs", "vendor/three/build/three.core.min.js", "assets/so101/follower.glb") {
             Invoke-WebRequest "http://127.0.0.1:8123/static/$f" -UseBasicParsing | Out-Null
           }

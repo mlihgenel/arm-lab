@@ -320,7 +320,7 @@ def test_job_api(jobs):
                 raise ValueError("no such dataset")
             return params
 
-    app = webapp.create_app(Worker(), jobs=jobs)
+    app = webapp.create_app(Worker(), sessions=None, jobs=jobs)
     with TestClient(app, base_url="http://localhost") as client:
         assert client.post("/api/jobs", content="[]").status_code == 400
         assert (

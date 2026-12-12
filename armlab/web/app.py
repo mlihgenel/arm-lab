@@ -42,6 +42,16 @@ from armlab.protocol import (
 )
 from armlab.recording import DatasetConflict
 from armlab.targets import load_targets
+from armlab.web.sessions import (
+    BROWSER_HEADER,
+    PANEL_HEADER,
+    PANEL_PROTOCOL,
+    SUBPROTOCOL,
+    TAB_HEADER,
+    PanelSessions,
+    Tab,
+    loopback_host,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 # Windows reads MIME types from the registry, where .js is sometimes text/plain; with nosniff
@@ -104,19 +114,9 @@ class WorkerLike(Protocol):
 # So every request must name a loopback host, and a request that changes something (POST, the
 # WebSocket) must come from the panel's own origin when the client sends one. Browsers always
 # send Origin on such requests; command line tools (curl, `armlab stop`) send none.
-LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
-
-
-def _host_name(host: str) -> str:
-    host = host.strip().lower()
-    if host.startswith("["):  # [::1]:8000
-        return host[: host.find("]") + 1]
-    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
-
-
 def origin_problem(host: str | None, origin: str | None, changes_state: bool) -> str | None:
     """Why a request must be refused, or None. ``host`` and ``origin`` are the raw headers."""
-    if not host or _host_name(host) not in LOOPBACK_NAMES:
+    if not host or not loopback_host(host):
         return f"host {host!r} is not this computer"
     if changes_state and origin is not None and origin.lower() != f"http://{host.lower()}":
         return f"origin {origin!r} is not the panel"
@@ -206,6 +206,8 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
+        if app.state.panel_sessions is not None:
+            app.state.panel_sessions.clear()
 
 
 def content_security_policy(html: str) -> str:
@@ -294,11 +296,15 @@ def create_app(
     ping_timeout_s: float = 2.0,
     stop_token: str | None = None,
     jobs: JobManager | None = None,
+    sessions: PanelSessions | None,
 ) -> FastAPI:
-    """``stop_token`` enables ``POST /api/shutdown`` (``armlab stop`` on every OS); the agent
-    sets ``app.state.request_exit`` to the function that ends the server."""
+    """Build the local API. The agent supplies sessions; isolated route tests can use None.
+
+    The shutdown key is separate from panel pairing. The agent sets request_exit after binding.
+    """
     app = FastAPI(title="arm-lab", docs_url=None, redoc_url=None, lifespan=_lifespan)
     app.state.request_exit = None
+    app.state.panel_sessions = sessions
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
@@ -309,6 +315,81 @@ def create_app(
         headers = {**_NO_STORE, "Content-Security-Policy": policy}
         return FileResponse(STATIC_DIR / "index.html", headers=headers)
 
+    @app.get("/api/health")
+    async def health() -> JSONResponse:
+        return _json({"panel_protocol": PANEL_PROTOCOL if sessions is not None else None})
+
+    def operator_changed(was_live: bool) -> None:
+        assert sessions is not None
+        operator = sessions.operator
+        live = operator is not None and sessions.controls(operator)
+        if live != was_live:
+            worker.set_clients(int(live))
+            if not live:
+                worker.client_gone()
+
+    @app.post("/api/pairing")
+    async def issue_ticket(request: Request) -> JSONResponse:
+        if sessions is None or not sessions.local(
+            request.headers.get(PANEL_HEADER, ""), request.headers.get("origin")
+        ):
+            return _json({"error": "local panel key required"}, 403)
+        try:
+            host = (await request.json())["host"]
+        except (ValueError, TypeError, KeyError):
+            host = None
+        if not isinstance(host, str) or not loopback_host(host):
+            return _json({"error": "a loopback browser host is required"}, 400)
+        return _json({"panel_protocol": PANEL_PROTOCOL, "ticket": sessions.issue(host)})
+
+    @app.post("/api/session")
+    async def start_session(request: Request) -> JSONResponse:
+        host = request.headers["host"]
+        if sessions is None or request.headers.get("origin") != f"http://{host.lower()}":
+            return _json({"error": "panel origin required"}, 403)
+        cookie_name = sessions.cookie_name(host)
+        cookie = request.cookies.get(cookie_name, "")
+        try:
+            code = (await request.json()).get("ticket")
+        except (ValueError, AttributeError):
+            return _json({"error": "invalid pairing request"}, 400)
+        if code is not None:
+            cookie = sessions.pair(code, host, cookie) if isinstance(code, str) else None
+        browser = sessions.browser(cookie, host) if cookie else None
+        if browser is None:
+            return _json({"error": "Open a fresh link with armlab panel or armlab connect."}, 401)
+        if code is None and not secrets.compare_digest(
+            request.headers.get(BROWSER_HEADER, "").encode(), browser.proof.encode()
+        ):
+            return _json({"error": "Open a fresh link with armlab panel or armlab connect."}, 401)
+        token = sessions.new_tab(browser)
+        if token is None:
+            return _json({"error": "too many panel tabs"}, 429)
+        response = _json({"tab": token, "proof": browser.proof})
+        response.set_cookie(cookie_name, cookie, httponly=True, samesite="strict", path="/api")
+        response.set_cookie(cookie_name, cookie, httponly=True, samesite="strict", path="/ws")
+        return response
+
+    @app.post("/api/session/take")
+    async def take_control(request: Request) -> JSONResponse:
+        tab: Tab = request.state.panel_tab
+        assert sessions is not None
+        operator = sessions.operator
+        live = operator is not None and sessions.controls(operator)
+        if not sessions.take(tab):
+            return _json({"error": "Another panel has control, or this tab is disconnected."}, 409)
+        operator_changed(live)
+        return _json({"ok": True})
+
+    @app.post("/api/session/release")
+    async def release_control(request: Request) -> JSONResponse:
+        assert sessions is not None
+        if not sessions.controls(request.state.panel_tab):
+            return _json({"error": "This tab does not have control."}, 403)
+        sessions.operator = None
+        operator_changed(True)
+        return _json({"ok": True})
+
     @app.get("/api/status")
     async def status() -> JSONResponse:
         return _json(worker.snapshot())
@@ -317,7 +398,11 @@ def create_app(
     async def shutdown(request: Request) -> JSONResponse:
         given = request.headers.get(STOP_TOKEN_HEADER, "")
         request_exit = app.state.request_exit
-        if not stop_token or request_exit is None or not secrets.compare_digest(given, stop_token):
+        if (
+            not stop_token
+            or request_exit is None
+            or not secrets.compare_digest(given.encode(), stop_token.encode())
+        ):
             return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
         log.info("shutdown requested by `armlab stop`")
         request_exit()
@@ -341,7 +426,14 @@ def create_app(
         except ValidationError as exc:
             msg = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
             return _json(_error(cmd_id, name, ErrorCode.SCHEMA, msg))
-        if "request_id" not in body or command.type in (CommandType.STOP, CommandType.ESTOP):
+        safety_command = command.type in (CommandType.STOP, CommandType.ESTOP)
+        if (
+            sessions is not None
+            and not safety_command
+            and not sessions.controls(request.state.panel_tab)
+        ):
+            return _json({"error": "Take control in this tab first."}, 403)
+        if "request_id" not in body or safety_command:
             return _json(await _dispatch(worker, command))
 
         try:
@@ -440,6 +532,8 @@ def create_app(
     async def camera_stream(request: Request) -> Response:
         if not worker.preview_active():
             return _json({"detail": PREVIEW_OFF_DETAIL}, status=503)
+        host = request.headers["host"]
+        cookie = "" if sessions is None else request.cookies.get(sessions.cookie_name(host), "")
 
         async def frames():
             loop = asyncio.get_running_loop()
@@ -455,6 +549,8 @@ def create_app(
             last_seq = -1
             idle_since = time.monotonic()
             while worker.preview_active():
+                if sessions is not None and sessions.browser(cookie, host) is None:
+                    return
                 if await request.is_disconnected():
                     return
                 latest = worker.preview_latest()
@@ -486,9 +582,33 @@ def create_app(
             log.warning("refused WebSocket: %s", problem)
             await ws.close(code=1008)  # before accept: the handshake gets HTTP 403
             return
-        await ws.accept()
-        clients += 1
-        worker.set_clients(clients)
+        tab = None
+        token = ""
+        if sessions is not None:
+            host = ws.headers["host"]
+            browser = sessions.browser(ws.cookies.get(sessions.cookie_name(host), ""), host)
+            protocols = ws.scope["subprotocols"]
+            if (
+                ws.headers.get("origin") == f"http://{host.lower()}"
+                and len(protocols) == 2
+                and protocols[0] == SUBPROTOCOL
+            ):
+                token = protocols[1]
+                tab = sessions.tab(token, browser)
+            if tab is None:
+                await ws.close(code=1008)
+                return
+        await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
+        if sessions is None:
+            clients += 1
+            worker.set_clients(clients)
+        else:
+            assert tab is not None
+            live = sessions.controls(tab)
+            tab.sockets += 1
+            sessions.touch(tab)
+            if not live and sessions.controls(tab):
+                worker.set_clients(1)
         last_seen = time.monotonic()
 
         why = "client closed"
@@ -510,17 +630,37 @@ def create_app(
                 if time.monotonic() - last_seen > ping_timeout_s:
                     why = f"no ping for {ping_timeout_s:g} s (ping timeout)"
                     break
-                await ws.send_text(worker.snapshot().model_dump_json())
+                snapshot = worker.snapshot()
+                if sessions is None:
+                    await ws.send_text(snapshot.model_dump_json())
+                else:
+                    assert tab is not None
+                    if sessions.tab(token, tab.browser) is None:
+                        break
+                    sessions.touch(tab)
+                    await ws.send_json(
+                        {
+                            **snapshot.model_dump(mode="json"),
+                            "operator": sessions.controls(tab),
+                        }
+                    )
                 await asyncio.sleep(PUSH_INTERVAL_S)
         except Exception as exc:
             why = f"send failed: {type(exc).__name__}: {exc}"  # client vanished mid-send
         finally:
             log.info("WebSocket ended: %s", why)
             reader_task.cancel()
-            clients -= 1
-            worker.set_clients(clients)
-            if clients == 0:
-                worker.client_gone()
+            if sessions is None:
+                clients -= 1
+                worker.set_clients(clients)
+                if clients == 0:
+                    worker.client_gone()
+            else:
+                assert tab is not None
+                live = sessions.controls(tab)
+                tab.sockets -= 1
+                if live:
+                    operator_changed(live)
             try:
                 await ws.close()
             except Exception:
@@ -535,6 +675,39 @@ def create_app(
         if problem:
             log.warning("refused %s %s: %s", request.method, request.url.path, problem)
             return JSONResponse({"ok": False, "error": f"forbidden: {problem}"}, status_code=403)
+        path = request.url.path
+        if (
+            sessions is None
+            or not path.startswith("/api/")
+            or path in ("/api/health", "/api/pairing", "/api/session", "/api/shutdown")
+        ):
+            return await call_next(request)
+        origin = request.headers.get("origin")
+        if (
+            path == "/api/status"
+            and not changes_state
+            and sessions.local(request.headers.get(PANEL_HEADER, ""), origin)
+        ):
+            return await call_next(request)
+        host = request.headers["host"]
+        browser = sessions.browser(request.cookies.get(sessions.cookie_name(host), ""), host)
+        if browser is None:
+            return _json({"error": "Pair this browser with the agent first."}, 401)
+        if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
+            return _json({"error": "panel origin required"}, 403)
+        if changes_state:
+            tab = sessions.tab(request.headers.get(TAB_HEADER, ""), browser)
+            if origin != f"http://{host.lower()}" or tab is None:
+                return _json({"error": "panel tab required"}, 403)
+            request.state.panel_tab = tab
+            if path not in ("/api/cmd", "/api/estop", "/api/stop", "/api/session/take"):
+                if not sessions.controls(tab):
+                    return _json({"error": "Take control in this tab first."}, 403)
+        elif (
+            path not in ("/api/camera.mjpg", "/api/camera/snapshot.jpg")
+            and sessions.tab(request.headers.get(TAB_HEADER, ""), browser) is None
+        ):
+            return _json({"error": "panel tab required"}, 403)
         return await call_next(request)
 
     @app.middleware("http")

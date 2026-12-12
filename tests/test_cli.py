@@ -166,7 +166,12 @@ def fake_ssh(monkeypatch):
     calls = {"ssh": [], "popen": [], "tunnels": []}
     monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(remote, "_port_free", lambda port: True)
-    monkeypatch.setattr(remote, "status_json", lambda port, timeout=0.5: {"ok": True})
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda tunnel, port: True)
+    monkeypatch.setattr(
+        remote,
+        "_panel_link",
+        lambda host, activate, port, local: f"http://127.0.0.1:{local}/#pair=test",
+    )
     monkeypatch.setattr(remote.subprocess, "call", lambda argv: calls["ssh"].append(argv) or 0)
 
     class Tunnel:
@@ -375,23 +380,44 @@ def test_sigterm_still_parks_the_arm(cfg):
     import signal
     import time
     import urllib.request
+    from http.cookiejar import CookieJar
+
+    from websockets.sync.client import connect
 
     from armlab import oscompat
-    from armlab.cli import daemon
+    from armlab.cli import daemon, panel
+    from armlab.web.sessions import SUBPROTOCOL, TAB_HEADER
 
     port = _free_port()
     assert main(["start", "--device", "mock", "--port", str(port)]) == 0
     pid = json.loads(daemon.pid_file().read_text(encoding="utf-8"))["pid"]
     try:
-        for kind in ("connect", "rest_save"):
+        origin = f"http://127.0.0.1:{port}"
+        ticket = panel.panel_url(port).partition("#pair=")[2]
+        jar = CookieJar()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        headers = {"Origin": origin, "Content-Type": "application/json"}
+
+        def post(path, body):
             req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/cmd",
-                data=json.dumps({"type": kind}).encode(),
-                headers={"Content-Type": "application/json"},
+                origin + path, data=json.dumps(body).encode(), headers=headers
             )
-            with urllib.request.urlopen(req, timeout=5) as r:
-                assert json.load(r)["type"] == "ack"
-            time.sleep(0.5)
+            with opener.open(req, timeout=5) as response:
+                return json.load(response)
+
+        headers[TAB_HEADER] = post("/api/session", {"ticket": ticket})["tab"]
+        cookie = next(c for c in jar if c.path == "/ws")
+        with connect(
+            origin.replace("http:", "ws:") + "/ws",
+            origin=origin,
+            subprotocols=[SUBPROTOCOL, headers[TAB_HEADER]],
+            additional_headers={"Cookie": f"{cookie.name}={cookie.value}"},
+        ) as socket:
+            assert not json.loads(socket.recv(timeout=5))["operator"]
+            assert post("/api/session/take", {})["ok"]
+            for kind in ("connect", "rest_save"):
+                assert post("/api/cmd", {"type": kind})["type"] == "ack"
+                time.sleep(0.5)
         os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 20
         while oscompat.pid_alive(pid) and time.monotonic() < deadline:
@@ -403,3 +429,37 @@ def test_sigterm_still_parks_the_arm(cfg):
         daemon.pid_file().unlink(missing_ok=True)
     log = (paths.default_log_dir() / "agent.log").read_text(encoding="utf-8")
     assert "exit: parking to rest pose" in log and "worker stopped" in log
+
+
+def test_connect_refuses_an_incompatible_agent_and_closes_tunnel(
+    cfg, fake_ssh, monkeypatch, capsys
+):
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: False)
+
+    def unexpected_pairing(*args):
+        pytest.fail("requested pairing before verifying the forwarded agent")
+
+    monkeypatch.setattr(remote, "_panel_link", unexpected_pairing)
+    assert remote.run(_remote_args(port=8123, local_port=8124, no_start=True)) == 1
+    assert fake_ssh["ssh"] == []
+    assert "127.0.0.1:8124:127.0.0.1:8123" in fake_ssh["popen"][0]
+    assert fake_ssh["tunnels"][0].killed
+    assert "check the SSH host" in capsys.readouterr().err
+
+
+def test_connect_requests_pairing_for_forwarded_port(monkeypatch):
+    calls = []
+    key = "x" * 43
+    expected = f"http://127.0.0.1:8124/#pair={key}"
+    reply = remote.subprocess.CompletedProcess([], 0, expected + "\n", "")
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return reply
+
+    monkeypatch.setattr(remote.subprocess, "run", fake_run)
+    assert remote._panel_link("jet", None, 8123, 8124) == expected
+    assert "StrictHostKeyChecking=yes" in calls[0]
+    assert calls[0][-3:] == ["--", "jet", "armlab panel --url --port 8123 --local-port 8124"]
+    reply.stdout = expected.replace(":8124", ":8123")
+    assert remote._panel_link("jet", None, 8123, 8124) is None

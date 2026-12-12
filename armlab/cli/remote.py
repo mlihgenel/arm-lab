@@ -17,18 +17,22 @@ Per-host settings can live in ``<config>/remotes.yaml``::
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import webbrowser
 
 import yaml
 
 from armlab import oscompat, paths
-from armlab.cli.daemon import status_json
+from armlab.cli.panel import local_opener
+from armlab.web.sessions import PANEL_PROTOCOL
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -73,11 +77,65 @@ def remote_command(activate: str | None, *words: str) -> str:
 
 def _ssh(target: str, command: str) -> int:
     # `--` keeps a destination from ever being read as an ssh option
-    return subprocess.call(["ssh", "-o", "ConnectTimeout=10", "--", target, command])
+    return subprocess.call(
+        [
+            "ssh",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "--",
+            target,
+            command,
+        ]
+    )
+
+
+def _panel_link(target: str, activate: str | None, port: int, local: int) -> str | None:
+    command = remote_command(
+        activate, "panel", "--url", "--port", str(port), "--local-port", str(local)
+    )
+    result = subprocess.run(
+        [
+            "ssh",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "--",
+            target,
+            command,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    url = result.stdout.strip()
+    if result.returncode or not re.fullmatch(
+        rf"http://127\.0\.0\.1:{local}/#pair=[A-Za-z0-9_-]{{43}}", url
+    ):
+        return None
+    return url
 
 
 def _port_free(port: int) -> bool:
     return oscompat.port_free(port)
+
+
+def _wait_for_tunnel(tunnel: subprocess.Popen, port: int) -> bool:
+    deadline = time.monotonic() + 10
+    opener = local_opener()
+    while tunnel.poll() is None and time.monotonic() < deadline:
+        try:
+            with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=0.5) as reply:
+                body = json.load(reply)
+                return isinstance(body, dict) and body.get("panel_protocol") == PANEL_PROTOCOL
+        except (urllib.error.HTTPError, ValueError):
+            return False
+        except OSError:
+            time.sleep(0.1)
+    return False
 
 
 def run(args: argparse.Namespace) -> int:
@@ -129,30 +187,39 @@ def run(args: argparse.Namespace) -> int:
             "ExitOnForwardFailure=yes",
             "-o",
             "ServerAliveInterval=15",
+            "-o",
+            "StrictHostKeyChecking=yes",
             "-L",
-            f"{local}:127.0.0.1:{port}",
+            f"127.0.0.1:{local}:127.0.0.1:{port}",
             "--",
             target,
         ]
     )
-    url = f"http://localhost:{local}"
     try:
-        for _ in range(100):
-            if tunnel.poll() is not None:
-                print("error: the SSH tunnel closed", file=sys.stderr)
-                return 1
-            if status_json(local, timeout=0.5) is not None:
-                break
-            time.sleep(0.2)
+        url = (
+            _panel_link(target, cfg["activate"], port, local)
+            if _wait_for_tunnel(tunnel, local)
+            else None
+        )
+        if url is None or tunnel.poll() is not None:
+            print(
+                "error: could not pair with the remote agent; check the SSH host, "
+                "agent port and matching arm-lab versions",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"Panel: {url.partition('#')[0]}  (Ctrl-C closes the tunnel)", flush=True)
+        if args.no_browser:
+            print(f"One-time link (expires in 90 seconds): {url}", flush=True)
         else:
-            print(f"warning: no answer through the tunnel yet; try {url}", file=sys.stderr)
-        print(f"Panel: {url}  (Ctrl-C closes the tunnel)", flush=True)
-        if not args.no_browser:
             threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         tunnel.wait()
         print("The SSH tunnel closed.")
     except KeyboardInterrupt:
         print()
+    except (OSError, subprocess.TimeoutExpired):
+        print("error: could not read a pairing link over SSH", file=sys.stderr)
+        return 1
     finally:
         if tunnel.poll() is None:
             tunnel.terminate()

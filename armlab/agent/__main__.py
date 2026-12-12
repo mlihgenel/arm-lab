@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -133,24 +134,7 @@ def _want_browser(choice: bool | None) -> bool:
     )
 
 
-def _open_when_ready(url: str) -> None:
-    import threading
-    import urllib.request
-    import webbrowser
-
-    def wait_then_open() -> None:
-        for _ in range(100):
-            try:
-                urllib.request.urlopen(f"{url}/api/status", timeout=1).close()
-                break
-            except OSError:
-                time.sleep(0.2)
-        webbrowser.open(url)
-
-    threading.Thread(target=wait_then_open, name="armlab-browser", daemon=True).start()
-
-
-def _agent_server(config):
+def _agent_server(config, on_started):
     """uvicorn.Server that returns after a SIGTERM/SIGINT instead of dying.
 
     uvicorn (0.29+) catches the signal, shuts the server down, then raises the same signal again
@@ -166,6 +150,11 @@ def _agent_server(config):
     from uvicorn.server import HANDLED_SIGNALS
 
     class AgentServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                on_started()
+
         @contextlib.contextmanager
         def capture_signals(self):
             if threading.current_thread() is not threading.main_thread():
@@ -219,10 +208,12 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
         faults = parse_faults(args.mock_fault)
 
+    from armlab.cli import panel
     from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
     from armlab.jobs import Store, busy_dataset
     from armlab.jobs.manager import JobManager
     from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
     from armlab.worker import Worker
 
     follower, leader, camera = build_backends(device, faults)
@@ -242,9 +233,32 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     jobs = JobManager(store, recording=lambda: worker.snapshot().job.dataset)
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
+    sessions = PanelSessions()
     app = create_app(
-        worker, ping_timeout_s=safety.client_ping_timeout_s, stop_token=stop_token, jobs=jobs
+        worker,
+        ping_timeout_s=safety.client_ping_timeout_s,
+        stop_token=stop_token,
+        jobs=jobs,
+        sessions=sessions,
     )
+    credential = panel.key_file(port)
+    host = "[::1]" if device.server.host == "::1" else device.server.host
+    key_written = False
+
+    def on_started() -> None:
+        import argparse
+        import threading
+
+        nonlocal key_written
+        oscompat.atomic_write_text(credential, json.dumps({"host": host, "key": sessions.key}))
+        key_written = True
+        if _want_browser(getattr(args, "open_browser", False)):
+            threading.Thread(
+                target=panel.run,
+                args=(argparse.Namespace(port=port, local_port=None, url=False),),
+                name="armlab-browser",
+                daemon=True,
+            ).start()
 
     import uvicorn
 
@@ -260,9 +274,6 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     with oscompat.high_res_timer():
         worker.start()
         jobs.start()
-        if _want_browser(getattr(args, "open_browser", False)):
-            _open_when_ready(f"http://localhost:{port}")
-
         log.info(
             "arm-lab agent: device=%s host=%s port=%s faults=%s",
             device.name,
@@ -278,14 +289,26 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 host=device.server.host,
                 port=port,
                 log_level="info",
+                proxy_headers=False,
                 timeout_graceful_shutdown=2,
-            )
+            ),
+            on_started,
         )
         # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
         app.state.request_exit = lambda: setattr(server, "should_exit", True)
         try:
             server.run()
         finally:
+            if key_written:
+                try:
+                    if (
+                        json.loads(credential.read_text(encoding="utf-8")).get("key")
+                        == sessions.key
+                    ):
+                        credential.unlink()
+                except (OSError, ValueError):
+                    log.warning("could not remove the local panel credential")
+            sessions.clear()
             jobs.stop()  # running jobs go on by themselves
             worker.shutdown()
     return 0

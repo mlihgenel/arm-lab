@@ -210,7 +210,9 @@ def test_dangerous_or_unknown_settings_are_refused(value):
 
 def test_targets_api(tmp_path, monkeypatch):
     monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path))
-    with TestClient(webapp.create_app(FakeWorker()), base_url="http://localhost") as client:
+    with TestClient(
+        webapp.create_app(FakeWorker(), sessions=None), base_url="http://localhost"
+    ) as client:
         assert client.get("/api/targets").json() == {"targets": []}
         (tmp_path / "targets.yaml").write_text("box: {ssh: me@box}\n")
         assert client.get("/api/targets").json() == {"targets": [{"name": "box", "ssh": "me@box"}]}

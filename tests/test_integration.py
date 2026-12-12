@@ -23,7 +23,7 @@ def client():
     follower, leader, camera = build_backends(device)
     worker = Worker(device, SafetyConfig(), follower, leader, camera)
     worker.start()
-    with TestClient(create_app(worker), base_url="http://localhost") as c:
+    with TestClient(create_app(worker, sessions=None), base_url="http://localhost") as c:
         yield c
     worker.shutdown()
 

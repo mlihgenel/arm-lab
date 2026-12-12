@@ -88,7 +88,7 @@ def worker() -> FakeWorker:
 
 @pytest.fixture
 def client(worker: FakeWorker):
-    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
+    with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
         yield c
 
 
@@ -241,7 +241,7 @@ def test_camera_mjpg_streams_new_frames_only(worker, monkeypatch):
     frames = iter([(1, b"\xff\xd8A\xff\xd9"), (1, b"\xff\xd8A\xff\xd9"), (2, b"\xff\xd8B\xff\xd9")])
     worker.preview_active = lambda: True
     worker.preview_latest = lambda: next(frames, (2, b"\xff\xd8B\xff\xd9"))
-    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
+    with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
         r = c.get("/api/camera.mjpg")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("multipart/x-mixed-replace; boundary=frame")
@@ -270,7 +270,7 @@ def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
 
     worker.preview_active = lambda: seq < 3
     worker.preview_latest = latest
-    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
+    with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
         t = threading.Thread(target=announce)
         t0 = time.monotonic()
         t.start()
@@ -282,7 +282,7 @@ def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
 
 def test_ws_status_and_client_tracking(worker, monkeypatch):
     monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.02)
-    with TestClient(webapp.create_app(worker), base_url="http://localhost") as c:
+    with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
         with c.websocket_connect("/ws", headers={"host": "localhost"}) as ws:
             msg = ws.receive_json()
             assert msg["type"] == "status" and msg["state"] == "IDLE"
@@ -300,7 +300,7 @@ def test_ws_ping_timeout(worker, monkeypatch, caplog):
     caplog.set_level("INFO", logger="armlab.web.app")
     monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.05)
     with TestClient(
-        webapp.create_app(worker, ping_timeout_s=0.3), base_url="http://localhost"
+        webapp.create_app(worker, sessions=None, ping_timeout_s=0.3), base_url="http://localhost"
     ) as c:
         with c.websocket_connect("/ws", headers={"host": "localhost"}) as ws:
             deadline = time.monotonic() + 2
@@ -314,7 +314,7 @@ def test_ws_ping_timeout(worker, monkeypatch, caplog):
 
 def test_shutdown_needs_the_stop_token(worker):
     exits = []
-    app = webapp.create_app(worker, stop_token="s3cret")
+    app = webapp.create_app(worker, sessions=None, stop_token="s3cret")
     app.state.request_exit = lambda: exits.append(True)
     with TestClient(app, base_url="http://localhost") as c:
         assert c.post("/api/shutdown").status_code == 403
@@ -348,7 +348,9 @@ def test_a_foreign_web_page_cannot_send_commands(client, worker, path):
 
 def test_a_rebound_dns_name_is_refused(worker):
     # DNS rebinding: evil.example now resolves to 127.0.0.1, so the page is "same-origin"
-    with TestClient(webapp.create_app(worker), base_url="http://evil.example:8000") as c:
+    with TestClient(
+        webapp.create_app(worker, sessions=None), base_url="http://evil.example:8000"
+    ) as c:
         assert c.get("/api/status").status_code == 403
         assert c.post("/api/cmd", json={"type": "connect"}).status_code == 403
     assert worker.submitted == []

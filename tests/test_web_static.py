@@ -180,6 +180,7 @@ vm.runInContext(`
   globalThis.verify = async (assert, sent) => {
     assert.equal(view.recordNext({ detail: 1 }), undefined);
     view.statusReady = true;
+    view.operator = true;
     const first = view.recordNext({ detail: 1 });
     assert(view.pendingCommand);
     assert.equal(view.recordNext({ detail: 1 }), undefined);

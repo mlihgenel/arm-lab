@@ -1111,7 +1111,7 @@ def test_duplicate_dataset_names_need_an_explicit_selection(setup, tmp_path, mon
     sent = []
     monkeypatch.setattr(jobs, "submit", lambda k, d, p: sent.append(p) or {"id": "fake"})
     monkeypatch.setattr("armlab.worker.find_target", lambda target: None)
-    app = create_app(rig.worker, jobs=jobs)
+    app = create_app(rig.worker, sessions=None, jobs=jobs)
     with TestClient(app, base_url="http://localhost") as client:
         body = {"kind": "hub_push", "dataset": "demo", "params": {"repo_id": "me/demo"}}
 

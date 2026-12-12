@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- The local and SSH panels pair through one-time links. One tab takes control at a time, and
+  paired viewers can still send an emergency stop.
 - Dataset actions now stay on the selected folder when different roots contain the same name.
   Ambiguous name-only requests are refused. Queued jobs recheck the source directory before use.
 - The panel has a logo: the SO-101 arm stands behind the M of ARM and over the L of LAB, with a

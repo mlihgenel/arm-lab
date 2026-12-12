@@ -96,7 +96,7 @@ const healthMixin = {
     // --- device config (name, safety thresholds) ---------------------------------------------
     async loadConfig() {
       try {
-        const r = await fetch("/api/config");
+        const r = await panelFetch("/api/config");
         if (r.ok) this.cfg = await r.json();
       } catch (e) { /* the panel works with the defaults */ }
     },

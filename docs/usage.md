@@ -1,17 +1,21 @@
 # Usage
 
-Start the agent and open the panel (default <http://localhost:8000>):
+Start the agent to open a paired panel. The default port is 8000.
 
 ```bash
 armlab serve                   # your default device
 armlab serve --device mock     # no hardware
 ```
 
-`serve` opens a browser when a display is available (`--no-open` to prevent it). From another
-computer, use `armlab connect` ([remote.md](remote.md)).
+`serve` opens a paired browser tab when a display is available. After `armlab start`, or when
+using `serve --no-open`, run `armlab panel` to open a tab. Pass `--port` when serving on a
+non-default port. From another computer, use `armlab connect` ([remote guide](remote.md)).
 
-The panel only sends commands. The agent owns the hardware and decides what is allowed in each
-state; a command that is not allowed is refused with a message and changes nothing.
+Select **Take control** to run the robot or change datasets. A paired tab starts in **View only**.
+Use **Release control** before handing over to another tab. If the live connection drops, the
+same tab can recover control after reconnecting unless another operator has taken it. Reloading
+creates a fresh viewer. Any paired tab can send **E-STOP**, even while its live status connection
+is reconnecting. A disconnected network can still prevent delivery, so check the confirmation.
 
 ## Panel tour
 

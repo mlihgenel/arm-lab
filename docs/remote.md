@@ -5,9 +5,9 @@ your laptop. The agent runs on the device; your browser talks to it through an S
 
 ## Why loopback and a tunnel
 
-The panel has no login and can move motors, so the agent listens on `127.0.0.1` only. The device
-file refuses any other `server.host`. An SSH tunnel carries the traffic over a connection that is
-already authenticated and encrypted, and nothing is exposed on the network.
+The agent accepts loopback addresses only, with `127.0.0.1` as the default. The local
+port forward also binds to `127.0.0.1`. SSH carries panel traffic to the authenticated device.
+A one-time pairing link grants access to the browser on the forwarded port.
 
 ## Set up the device once
 
@@ -19,8 +19,9 @@ armlab setup
 armlab doctor
 ```
 
-Make sure you can `ssh` to the device from your laptop without a password prompt (use SSH keys),
-for example with an entry in `~/.ssh/config`:
+Make sure you can `ssh` to the device from your laptop without a password prompt (use SSH keys).
+Verify and register the device's host key with OpenSSH before using `armlab connect`.
+Configure an alias in `~/.ssh/config` if you want a short name for the device.
 
 ```
 Host my-jetson
@@ -42,10 +43,12 @@ armlab connect my-jetson
 This does three things:
 
 1. Runs `armlab start` on the device over SSH (nothing happens if the agent already runs).
-2. Opens a tunnel from `localhost:8000` on your laptop to `127.0.0.1:8000` on the device.
-3. Opens the panel in your browser.
+2. Opens a tunnel from `127.0.0.1:8000` on your laptop to `127.0.0.1:8000` on the device.
+3. Gets a one-time browser link through SSH and opens it. Choose **Take control** in the panel.
 
 Press Ctrl-C to close the tunnel. The agent keeps running on the device.
+Use matching arm-lab versions on the device and the laptop. If pairing fails after an upgrade,
+restart the running agent with the matching version once it's safe to park the arm.
 
 | Option | Meaning |
 |---|---|
@@ -55,7 +58,7 @@ Press Ctrl-C to close the tunnel. The agent keeps running on the device.
 | `--remote-env CMD` | Shell command to run before `armlab` on the remote side |
 | `--no-start` | Only open the tunnel; do not start the agent |
 | `--stop-on-exit` | Stop the remote agent when you close the tunnel |
-| `--no-browser` | Do not open a browser |
+| `--no-browser` | Print the one-time link for a local browser. It expires after 90 seconds. |
 
 If `armlab` is not on the device's default `PATH` (it is in a conda environment or a venv), tell
 `connect` how to activate it:
