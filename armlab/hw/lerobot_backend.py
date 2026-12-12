@@ -36,7 +36,27 @@ from armlab.hw.base import (
 
 log = logging.getLogger(__name__)
 
+CONNECT_ATTEMPTS = 3
+CONNECT_RETRY_DELAY_S = 0.15
+
 CALIB_FIELDS = ("homing_offset", "range_min", "range_max")
+
+
+class _HoldUnconfirmed(RuntimeError):
+    """Abort connect if any follower joint could not be put back into hold."""
+
+
+def _transient_bus_error(exc: Exception) -> bool:
+    if isinstance(exc, _HoldUnconfirmed):
+        return False
+    message = str(exc).lower()
+    if "could not connect on port" in message:
+        # Both versions wrap port-open errors. 0.4 also wraps ConnectionError
+        # from its subsequent handshake with exactly the same port-open message.
+        return isinstance(exc.__cause__, ConnectionError)
+    return (
+        isinstance(exc, ConnectionError) or "txrxresult" in message or "no status packet" in message
+    )
 
 
 def _strip(d: dict[str, Any]) -> dict[str, float]:
@@ -114,17 +134,34 @@ class LeRobotArm:
     def connect(self) -> None:
         self.configured = False
         self.connect_jump_raw = None
-        if mismatch := serialports.serial_mismatch(self.cfg.port, self.cfg.usb_serial):
-            raise RuntimeError(f"{self.role}: {mismatch}")  # before anything is sent to a motor
-        if lerobot_compat.port_is_open(self.bus):
-            # Left open by a failed disconnect (e.g. the USB cable was pulled): start clean,
-            # otherwise LeRobot refuses with "already connected" / "Port is in use".
-            self._force_close()
-        try:
-            self.bus.connect()  # handshake: raises if a motor does not answer
-        except Exception:
-            self._force_close()
-            raise
+        for attempt in range(1, CONNECT_ATTEMPTS + 1):
+            if mismatch := serialports.serial_mismatch(self.cfg.port, self.cfg.usb_serial):
+                raise RuntimeError(f"{self.role}: {mismatch}")  # before opening a motor port
+            bus = self.bus
+            if lerobot_compat.port_is_open(bus):
+                self._force_close()
+            try:
+                self._connect_once()
+                if attempt > 1:
+                    log.warning(
+                        "%s connect attempt %d/%d completed", self.role, attempt, CONNECT_ATTEMPTS
+                    )
+                return
+            except Exception as exc:
+                self._force_close()  # no motor writes during cleanup
+                log.warning(
+                    "%s connect attempt %d/%d: %s", self.role, attempt, CONNECT_ATTEMPTS, exc
+                )
+                if not _transient_bus_error(exc):
+                    raise
+                if attempt == CONNECT_ATTEMPTS:
+                    raise ConnectionError(
+                        f"{self.role} failed after {attempt} attempts: {exc}"
+                    ) from exc
+                time.sleep(CONNECT_RETRY_DELAY_S)
+
+    def _connect_once(self) -> None:
+        self.bus.connect()
         if not self._calibration_matches():
             log.warning("%s: calibration mismatch, torque untouched, not configured", self.role)
             return
@@ -132,11 +169,33 @@ class LeRobotArm:
         if self.role == "follower":
             # Make "torque on" mean "stay here" before configure() enables torque.
             self.bus.sync_write("Goal_Position", before, normalize=False)
-        self.dev.configure()
+        try:
+            self.dev.configure()
+        except Exception as exc:
+            if self.role == "follower":
+                self._restore_follower_hold(exc)
+            raise
         after = self.bus.sync_read("Present_Position", normalize=False)
         self.connect_jump_raw = max(abs(after[m] - before[m]) for m in before)
         self.configured = True
         log.info("%s connected (connect jump %d raw ticks)", self.role, self.connect_jump_raw)
+
+    def _restore_follower_hold(self, configure_error: Exception) -> None:
+        # A joint may have sagged since the initial sync_write. Require its own
+        # acknowledged goal write before enabling it, and still try every other joint.
+        failed = []
+        for motor in self.bus.motors:
+            try:
+                present = self.bus.read("Present_Position", motor, normalize=False, num_retry=2)
+                self.bus.write("Goal_Position", motor, present, normalize=False, num_retry=2)
+                self.bus.enable_torque(motor, num_retry=2)
+            except Exception as exc:
+                failed.append(f"{motor}: {exc}")
+        if failed:
+            raise _HoldUnconfirmed(
+                f"{self.role} configure failed: {configure_error}. "
+                f"Could not confirm holding torque on {', '.join(failed)}"
+            ) from configure_error
 
     def disconnect(self, *, torque_off: bool) -> None:
         if self._dev is None:
