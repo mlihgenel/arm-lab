@@ -74,10 +74,16 @@ const routerMixin = {
     preflight() {
       const calib = Object.values(this.status.calibration || {});
       const camera = this.status.camera || {};
+      // Every camera must deliver frames: a silent second camera is named, not hidden.
+      const silent = Object.entries(this.status.cameras || {})
+        .filter(([, c]) => c.problem).map(([key]) => key);
       return [
         { label: T.checkArms, ok: !["DISCONNECTED", "CONNECTING", "ERROR"].includes(this.status.state) },
         { label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
-        { label: T.checkCamera, ok: this.cameraReachable() && !camera.problem },
+        {
+          label: silent.length ? T.checkCameraNamed(silent) : T.checkCamera,
+          ok: this.cameraReachable() && !camera.problem && !silent.length,
+        },
         { label: T.checkRest, ok: this.restValid(), optional: true },
         this.diskCheck(),
       ];

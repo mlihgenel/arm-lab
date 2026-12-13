@@ -31,6 +31,7 @@ from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
 from armlab.protocol import (
     Ack,
     CalibrationStatus,
+    CameraKeyStatus,
     CameraStatus,
     Command,
     CommandType,
@@ -93,6 +94,18 @@ CAMERA_VERIFY_S = 2.0  # a reopened camera must deliver a second, newer frame wi
 CAMERA_RETRY_S = (2.0, 5.0, 10.0, 30.0)  # waits between automatic reconnects; the last repeats
 CAMERA_JOIN_TIMEOUT_S = 15.0  # longest wait for a running reconnect before the hardware closes
 CAMERA_SILENT_MSG = "Camera sends no frames: reconnecting. If it keeps failing, check its cable."
+
+
+def _extra_camera_msg(keys: list[str]) -> str:
+    # Only the primary camera is reopened by the agent; the others come back with the arm.
+    names = ", ".join(repr(k) for k in keys)
+    plural = "s" if len(keys) > 1 else ""
+    return (
+        f"Camera{plural} {names} send{'' if plural else 's'} no frames: check the cable, "
+        "then disconnect and connect again. No episode is recorded until it is back."
+    )
+
+
 CAMERA_RECONNECTING_MSG = "Reconnecting the camera..."
 COMM_ERRNOS = {errno.EIO, errno.ENXIO, errno.ENODEV, errno.EBADF, errno.EPIPE}
 # Windows error codes of a serial port whose USB device went away: file not found, bad command,
@@ -1032,7 +1045,17 @@ class Worker:
         self._warning = "; ".join(warnings) or None
 
     def _camera_trouble(self) -> str | None:
-        """Why the camera needs attention while connected (None if it is fine or absent)."""
+        """Why a camera needs attention while connected (None if all are fine or absent)."""
+        primary = self._primary_camera_trouble()
+        if primary or self.camera is None or not self._hw_connected or not self._camera_ok:
+            return primary
+        lost = self._rec is not None and self._rec.camera_note
+        limit = OBS_MAX_FRAME_AGE_MS / 1000 if lost else CAMERA_SILENT_S
+        silent = self._silent_extra_cameras(limit)
+        return _extra_camera_msg(silent) if silent else None
+
+    def _primary_camera_trouble(self) -> str | None:
+        """The same for the primary camera only: the one the agent can reopen by itself."""
         if self.camera is None or not self._hw_connected:
             return None
         if self._camera_problem:
@@ -1048,12 +1071,30 @@ class Worker:
             return CAMERA_SILENT_MSG
         return None
 
+    def _extra_camera_ages(self) -> dict[str, float | None]:
+        """Seconds since the newest capture of every camera but the primary one."""
+        ages = getattr(self.follower, "camera_ages", None)
+        if ages is None or not self._hw_connected:
+            return {}
+        try:
+            all_ages = ages()
+        except Exception:  # noqa: BLE001 - a status read must never break the control loop
+            log.exception("reading camera ages failed")
+            return {}
+        primary = next(iter(self.device.cameras), None)
+        return {k: v for k, v in all_ages.items() if k != primary}
+
+    def _silent_extra_cameras(self, limit_s: float) -> list[str]:
+        return [k for k, age in self._extra_camera_ages().items() if age is None or age > limit_s]
+
     def _camera_fresh(self) -> bool:
-        """A recording observation would get a frame now."""
+        """A recording observation would get a frame from every camera now."""
         if self.camera is None or not self._camera_ok:
             return False
         stamp = self.camera.latest_timestamp()
-        return stamp is not None and time.perf_counter() - stamp <= OBS_MAX_FRAME_AGE_MS / 1000
+        if stamp is None or time.perf_counter() - stamp > OBS_MAX_FRAME_AGE_MS / 1000:
+            return False
+        return not self._silent_extra_cameras(OBS_MAX_FRAME_AGE_MS / 1000)
 
     def _camera_reconnect(self, cmd: Command) -> Result:
         """The panel's button: reopen the camera now instead of waiting for the next retry."""
@@ -1082,7 +1123,7 @@ class Worker:
             or self._state in (State.DISCONNECTED, State.CONNECTING, State.PARKING)
             or self._phase in ("countdown", "recording")
             or now < self._camera_retry_at
-            or self._camera_trouble() is None
+            or self._primary_camera_trouble() is None
         ):
             return
         self._start_camera_job()
@@ -1582,8 +1623,10 @@ class Worker:
         rec.ds.discard_episode()
         rec.frames = 0
         rec.next_queued = False
+        name = getattr(exc, "camera", None)
+        which = f"Camera {name!r}" if name else "Camera"
         rec.camera_note = (
-            f"Camera lost: episode {rec.index + 1} was discarded. Reconnect the camera, "
+            f"{which} lost: episode {rec.index + 1} was discarded. Reconnect the camera, "
             "then record it again."
         )
         self._warning = rec.camera_note
@@ -1880,9 +1923,13 @@ class Worker:
         now = time.perf_counter()
         phase = self._phase
         if phase in ("ready", "countdown") and not self._camera_fresh():
-            return self._err(
-                cmd, ErrorCode.BUSY, "camera not delivering frames: reconnect the camera"
+            silent = self._silent_extra_cameras(OBS_MAX_FRAME_AGE_MS / 1000)
+            reason = (
+                _extra_camera_msg(silent)
+                if silent
+                else "camera not delivering frames: reconnect the camera"
             )
+            return self._err(cmd, ErrorCode.BUSY, reason)
         if phase == "ready":
             full = self._disk_problem(rec.episode_s)
             if full:
@@ -2007,8 +2054,28 @@ class Worker:
             cpu_agent_pct=agent, cpu_total_pct=total, cpu_cores=cores, disk_free_gb=self._disk_gb
         )
 
+    def _cameras_status(self) -> dict[str, CameraKeyStatus]:
+        """Every configured camera by name, from the timestamps the capture threads publish."""
+        ages = getattr(self.follower, "camera_ages", None)
+        if ages is None or not self._hw_connected or self.camera is None:
+            return {}
+        try:
+            seen = ages()
+        except Exception:  # noqa: BLE001
+            return {}
+        primary = next(iter(self.device.cameras), None)
+        out = {}
+        for key, age in seen.items():
+            silent = age is None or age > CAMERA_SILENT_S
+            out[key] = CameraKeyStatus(
+                primary=key == primary,
+                age_ms=None if age is None else round(age * 1000, 1),
+                problem=("no frames" if silent else None),
+            )
+        return out
+
     def _camera_status(self) -> CameraStatus:
-        problem = self._camera_trouble()
+        problem = self._primary_camera_trouble()
         if not self._camera_ok or self.camera is None:
             return CameraStatus(
                 problem=problem,
@@ -2126,6 +2193,7 @@ class Worker:
             rest=self._rest_status(),
             torque=self._torque,
             camera=self._camera_status(),
+            cameras=self._cameras_status(),
             host=self._host_status(),
             ports=self._port_status(),
             clients=self._clients,

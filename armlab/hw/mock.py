@@ -16,13 +16,22 @@ from armlab.hw.base import (
     JOINTS,
     OBS_MAX_FRAME_AGE_MS,
     CalibrationInfo,
+    CameraFrameError,
     Health,
     Positions,
     limits_from_ranges,
 )
 
 FAULTS: frozenset[str] = frozenset(
-    {"overtemp", "undervolt", "calib_mismatch", "camera_stall", "port_swap", "slow_save"}
+    {
+        "overtemp",
+        "undervolt",
+        "calib_mismatch",
+        "camera_stall",
+        "camera2_stall",  # every camera but the first stops delivering frames
+        "port_swap",
+        "slow_save",
+    }
 )
 
 REST_POSE: Positions = {
@@ -74,6 +83,7 @@ class MockArm:
         self.faults = frozenset(faults)
         self.leader = leader
         self.camera: tuple[str, MockCamera] | None = None
+        self.extra_cameras: dict[str, MockCamera] = {}  # the cameras after the first one
         self.call_log = call_log
         self.connected = False
         self.torque_on = False
@@ -93,10 +103,14 @@ class MockArm:
         self.connected = True
         self.torque_on = self.role == "follower"
         self._last_update = time.perf_counter()
+        for camera in self.extra_cameras.values():  # a real robot opens its cameras with the bus
+            camera.connect()
 
     def disconnect(self, *, torque_off: bool) -> None:
         self._log("disconnect")
         self.connected = False
+        for camera in self.extra_cameras.values():
+            camera.disconnect()
         if torque_off:
             self.torque_on = False
 
@@ -178,9 +192,23 @@ class MockArm:
         if self.camera is None:
             obs["front"] = np.zeros((48, 64, 3), dtype=np.uint8)
         else:
-            key, camera = self.camera
-            obs[key], _ = camera.read_latest(OBS_MAX_FRAME_AGE_MS)
+            for key, camera in (self.camera, *self.extra_cameras.items()):
+                try:
+                    obs[key], _ = camera.read_latest(OBS_MAX_FRAME_AGE_MS)
+                except TimeoutError as exc:
+                    raise CameraFrameError(f"camera {key!r}: {exc}", key) from exc
         return obs
+
+    def camera_ages(self) -> dict[str, float | None]:
+        """Seconds since each configured camera's newest capture (None: no frame)."""
+        if self.camera is None:
+            return {}
+        now = time.perf_counter()
+        ages: dict[str, float | None] = {}
+        for key, camera in (self.camera, *self.extra_cameras.items()):
+            stamp = camera.latest_timestamp()
+            ages[key] = None if stamp is None else max(0.0, now - stamp)
+        return ages
 
     def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
         self._log("joint_limits")

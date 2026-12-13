@@ -150,6 +150,8 @@
   }
   :root[data-theme="dark"] .logo-arm.for-light { display: none; }
   :root[data-theme="dark"] .logo-arm.for-dark { display: block; }
+  .camlist { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .camchip.bad { font-weight: 700; }
   .device { color: var(--ink-3); font-size: 11px; line-height: 1.2; max-width: 165px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .navlink {
     display: flex; align-items: center; gap: 12px; padding: 13px 16px;

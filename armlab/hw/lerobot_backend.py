@@ -29,6 +29,7 @@ from armlab.hw import lerobot_compat
 from armlab.hw.base import (
     OBS_MAX_FRAME_AGE_MS,
     CalibrationInfo,
+    CameraFrameError,
     Health,
     Positions,
     limits_from_ranges,
@@ -263,12 +264,27 @@ class LeRobotArm:
         """
         obs: dict = {f"{k}.pos": v for k, v in self.bus.sync_read("Present_Position").items()}
         for key, cam in self.dev.cameras.items():
-            frame, stamp = _read_camera_frame(cam, OBS_MAX_FRAME_AGE_MS)
+            frame, stamp = _read_camera_frame(cam, OBS_MAX_FRAME_AGE_MS, key)
             if self._last_frame_stamps.get(key) == stamp:
                 self.dup_frames += 1
             self._last_frame_stamps[key] = stamp
             obs[key] = frame
         return obs
+
+    def camera_ages(self) -> dict[str, float | None]:
+        """Seconds since each configured camera's newest capture (None: no frame or not open).
+        Only reads the timestamps the capture threads already publish."""
+        if self._dev is None:
+            return {}
+        now = time.perf_counter()
+        ages: dict[str, float | None] = {}
+        for key, cam in self._dev.cameras.items():
+            stamp = None
+            if cam.is_connected:
+                with cam.frame_lock:
+                    stamp = cam.latest_timestamp
+            ages[key] = None if stamp is None else max(0.0, now - stamp)
+        return ages
 
     def write_goal(self, action: Positions) -> Positions:
         if self.role != "follower":
@@ -306,18 +322,19 @@ class LeRobotArm:
             self.bus.disable_torque()
 
 
-def _read_camera_frame(cam: Any, max_age_ms: float):
+def _read_camera_frame(cam: Any, max_age_ms: float, key: str | None = None):
     # LeRobot OpenCVCamera publishes both fields together under this lock. Its public
     # read_latest returns only the image, so a second timestamp read can race capture.
+    name = f"camera {key!r}" if key else str(cam)
     if not cam.is_connected:
-        raise TimeoutError(f"{cam}: camera is not connected")
+        raise CameraFrameError(f"{name} is not connected", key)
     with cam.frame_lock:
         frame, stamp = cam.latest_frame, cam.latest_timestamp
     if frame is None or stamp is None:
-        raise TimeoutError(f"{cam}: no camera frame")
+        raise CameraFrameError(f"{name}: no camera frame", key)
     age_ms = (time.perf_counter() - stamp) * 1000
     if age_ms > max_age_ms:
-        raise TimeoutError(f"{cam}: frame is {age_ms:.1f} ms old (limit {max_age_ms} ms)")
+        raise CameraFrameError(f"{name}: frame is {age_ms:.1f} ms old (limit {max_age_ms} ms)", key)
     return frame, stamp
 
 

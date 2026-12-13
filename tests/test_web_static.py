@@ -472,3 +472,15 @@ def test_the_panel_names_the_device_and_its_computer():
     title = js[js.index("tabTitle() {") : js.index("followRecording(state)")]
     assert "deviceName()" in title and "machineName()" in title
     assert "c.host" in js
+
+
+def test_the_camera_card_lists_every_camera_by_name():
+    js = panel_js()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "cameraKeys()" in html and "cameraChip(" in html and "status.cameras" in html
+    assert "cameraChip(key)" in js and "T.camNoFrames" in js
+
+
+def test_the_recording_checklist_names_a_silent_camera():
+    js = panel_js()
+    assert "T.checkCameraNamed(silent)" in js and "!silent.length" in js

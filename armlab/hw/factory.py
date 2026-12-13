@@ -20,9 +20,13 @@ def build_backends(
         follower = MockArm("follower", device.robot, faults=fault_set, leader=leader)
         camera = None
         if device.cameras:
-            key, cam_cfg = next(iter(device.cameras.items()))
-            camera = MockCamera(cam_cfg, faults=fault_set)
-            follower.camera = (key, camera)
+            first, *others = device.cameras.items()
+            camera = MockCamera(first[1], faults=fault_set)
+            follower.camera = (first[0], camera)
+            # `camera2_stall` stops every camera after the first, as `camera_stall` does the first
+            other_faults = fault_set | ({"camera_stall"} if "camera2_stall" in fault_set else set())
+            for key, cam_cfg in others:
+                follower.extra_cameras[key] = MockCamera(cam_cfg, faults=other_faults)
         return follower, leader, camera
 
     from armlab.hw.lerobot_backend import LeRobotArm, LeRobotCamera

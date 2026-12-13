@@ -96,6 +96,14 @@ const cameraMixin = {
       return `${T.previewLabel} ${fps} FPS · ${T.frameAge} ${age(c.age_ms)} · ` +
         `${T.previewAge} ${age(c.preview_age_ms)}`;
     },
+    // Every configured camera by name, so a lost second camera is named (shown with 2 or more).
+    cameraKeys() { return Object.keys(this.status.cameras || {}); },
+    cameraChip(key) {
+      const c = (this.status.cameras || {})[key] || {};
+      const state = c.problem ? T.camNoFrames
+        : typeof c.age_ms === "number" ? `${Math.round(c.age_ms)} ms` : T.none;
+      return `${key}${c.primary ? ` (${T.camPreviewMark})` : ""}: ${state}`;
+    },
     openSnapshot() {
       window.open(`${SNAPSHOT_URL}?t=${Date.now()}`, "_blank");
     },

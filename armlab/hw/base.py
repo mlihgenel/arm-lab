@@ -105,6 +105,14 @@ class ArmBackend(Protocol):
 OBS_MAX_FRAME_AGE_MS = 200
 
 
+class CameraFrameError(TimeoutError):
+    """A recording observation got no fresh frame from one camera; ``camera`` names it."""
+
+    def __init__(self, message: str, camera: str | None = None) -> None:
+        super().__init__(message)
+        self.camera = camera
+
+
 class CameraBackend(Protocol):
     """Timestamps are ``time.perf_counter()`` values: the clock LeRobot's cameras stamp frames
     with, and the one the worker schedules its loop on. (``time.monotonic()`` ticks in 15.6 ms

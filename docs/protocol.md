@@ -136,6 +136,10 @@ or eviction the GET returns 404.
 - `health_samples` gives, per arm, the age of the last health reading, suspicious servos and
   whether the reading is live.
 - `worker_stale` is true when the worker is late, independent of background saving.
+- `cameras` lists every configured camera by its name in the device file: `primary` (the one the
+  preview and `camera` describe), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
+  empty while disconnected. The agent reopens only the primary camera by itself; a silent second
+  camera is named in the warning, and no episode is recorded until it delivers frames again.
 - `camera.age_ms` is the age of the newest captured frame. `preview_age_ms` is the age of the
   frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured
   on the agent (what reaches the browser depends on the network). With `preview_stale` the panel

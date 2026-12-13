@@ -35,6 +35,7 @@ const T = {
   checkArms: "Arms connected",
   checkCalib: "Calibration matches the motors",
   checkCamera: "Camera delivering frames",
+  checkCameraNamed: (keys) => `Camera ${keys.join(", ")}: no frames`,
   checkDisk: (free, wanted) => free === null ? "Disk space unknown"
     : wanted === undefined ? `Disk: ${free} GB free` : `Disk: ${free} GB free, ${wanted.toFixed(1)} GB wanted`,
   checkRest: "Rest pose saved (optional)",
@@ -155,6 +156,9 @@ const T = {
   camStale: "Waiting for a fresh preview",
   camOff: "Camera off",
   camNotConnected: "Camera not connected",
+  camList: "Cameras",
+  camNoFrames: "no frames",
+  camPreviewMark: "preview",
   camSnapshot: "Snapshot",
   camSnapshotTitle: "Open a single frame in a new tab",
   previewLabel: "Preview",

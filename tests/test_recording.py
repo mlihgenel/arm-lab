@@ -1233,3 +1233,85 @@ def test_append_refuses_the_read_only_twin(setup, tmp_path):
     )
     assert isinstance(result, ErrorMsg) and "select it again" in result.message
     assert rig.worker.snapshot().state == State.IDLE
+
+
+@pytest.fixture
+def two_cameras(tmp_path):
+    """A rig whose follower has a second camera, "wrist", next to "front"."""
+    from armlab.hw.mock import MockCamera
+
+    factory = Factory()
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path / "datasets")
+    rig.follower.camera = ("front", rig.camera)
+    wrist_cfg = rig.device.cameras["front"].model_copy()
+    rig.device.cameras["wrist"] = wrist_cfg
+    wrist = MockCamera(wrist_cfg)
+    rig.follower.extra_cameras["wrist"] = wrist
+    rig.cmd(C.CONNECT)
+    yield rig, factory, wrist
+    rig.close()
+
+
+def test_every_camera_is_listed_by_name(two_cameras):
+    rig, _, _ = two_cameras
+    assert rig.wait_for(lambda s: set(s.cameras) == {"front", "wrist"})
+    cameras = rig.worker.snapshot().cameras
+    assert cameras["front"].primary and not cameras["wrist"].primary
+    assert all(c.problem is None and c.age_ms is not None for c in cameras.values())
+    assert rig.worker.snapshot().camera.problem is None  # the legacy field still says "front"
+
+
+def test_losing_the_second_camera_is_named_and_the_episode_is_not_kept(two_cameras, monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CAMERA_SILENT_S", 0.3)
+    rig, factory, wrist = two_cameras
+    start(rig, episodes=2, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    wrist.faults = frozenset({"camera_stall"})  # unplugged mid-episode
+    assert wait_phase(rig, "ready")
+    assert rig.wait_for(lambda s: "'wrist' lost" in (s.message or ""))
+    dataset = factory.made[0]
+    assert dataset.episode_lengths == [] and dataset.buffer == [] and not dataset.closed
+    # the status names the camera that is gone and not the one that works
+    assert rig.wait_for(lambda s: s.cameras["wrist"].problem == "no frames")
+    cameras = rig.worker.snapshot().cameras
+    assert cameras["front"].problem is None and rig.worker.snapshot().camera.problem is None
+    # no new episode starts without it, and the refusal says which camera
+    refused = rig.cmd(C.RECORD_NEXT)
+    assert isinstance(refused, ErrorMsg) and refused.code == ErrorCode.BUSY
+    assert "'wrist'" in refused.message
+    # plugged back in: recording works again, and the discarded episode left nothing behind
+    wrist.faults = frozenset()
+    assert rig.wait_for(lambda s: s.cameras["wrist"].problem is None)
+    assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
+    assert wait_phase(rig, "recording")
+
+
+def test_the_second_camera_stalled_before_recording_blocks_the_first_episode(two_cameras):
+    rig, factory, wrist = two_cameras
+    wrist.faults = frozenset({"camera_stall"})
+    start(rig, episodes=1, episode_s=30)
+    assert wait_phase(rig, "ready")
+    refused = rig.cmd(C.RECORD_NEXT)
+    assert isinstance(refused, ErrorMsg) and "'wrist'" in refused.message
+    assert factory.made[0].buffer == []
+
+
+def test_the_mock_factory_builds_every_camera_and_stalls_only_the_later_ones():
+    from armlab.config import load_device
+    from armlab.hw.factory import build_backends
+    from armlab.paths import BUILTIN_DEVICES
+
+    device = load_device(BUILTIN_DEVICES / "mock.yaml")
+    device.cameras["wrist"] = device.cameras["front"].model_copy()
+    follower, _, camera = build_backends(device, faults={"camera2_stall"})
+    assert follower.camera[0] == "front" and list(follower.extra_cameras) == ["wrist"]
+    assert "camera_stall" not in camera.faults
+    assert "camera_stall" in follower.extra_cameras["wrist"].faults
+    follower.connect()
+    camera.connect()
+    ages = follower.camera_ages()
+    assert set(ages) == {"front", "wrist"}

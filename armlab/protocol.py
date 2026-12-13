@@ -183,6 +183,14 @@ class CameraStatus(BaseModel):
     problem: str | None = None  # camera not open or silent; `camera_reconnect` may fix it
 
 
+class CameraKeyStatus(BaseModel):
+    """One configured camera, by the name in the device file (``cameras:`` key)."""
+
+    primary: bool = False  # the one the preview shows; ``StatusSnapshot.camera`` describes it
+    age_ms: float | None = None  # age of its newest capture; None: no frame yet or not open
+    problem: str | None = None  # why a recording would not get frames from it
+
+
 class HostStatus(BaseModel):
     """CPU load of the device running the agent (armlab/sysload.py)."""
 
@@ -222,6 +230,8 @@ class StatusSnapshot(BaseModel):
     # follower torque currently enabled (None when disconnected)
     torque: bool | None = None
     camera: CameraStatus = Field(default_factory=CameraStatus)
+    # Every configured camera by name (empty while disconnected); `camera` is the primary one.
+    cameras: dict[str, CameraKeyStatus] = Field(default_factory=dict)
     host: HostStatus = Field(default_factory=HostStatus)
     # {"follower": True, "leader": False}: the arm's USB adapter (device path) exists. Says
     # nothing about motor power; "connect" checks that.
