@@ -34,10 +34,11 @@ const routerMixin = {
       if (page === "jobs") this.loadJobs();
       this.syncCamera(); // no stream on pages without the camera
     },
-    // Tab title: the page, and a red dot while a session records, so it shows from another tab.
+    // Tab title: the page, the device and its computer, and a red dot while a session records, so it shows from another tab.
     tabTitle() {
       const recording = RECORD_STATES.includes(this.status?.state);
-      return `${recording ? "\u25cf REC \u00b7 " : ""}${T.pages[this.page] || T.pages.control} \u00b7 ${T.title}`;
+      const where = this.deviceName() ? ` \u00b7 ${this.deviceName()}${this.machineName() ? ` @ ${this.machineName()}` : ""}` : "";
+      return `${recording ? "\u25cf REC \u00b7 " : ""}${T.pages[this.page] || T.pages.control}${where} \u00b7 ${T.title}`;
     },
     // Opening the panel while a recording session runs goes to it.
     followRecording(state) {
@@ -104,6 +105,7 @@ const routerMixin = {
     configRows() {
       const c = this.cfg || {};
       const rows = [[T.cfgDevice, c.name]];
+      if (c.host) rows.push([T.machine, c.host]);
       if (c.mock) rows.push([T.cfgKind, T.cfgMock]);
       for (const arm of ARMS) {
         const side = arm === "follower" ? c.robot : c.teleop;

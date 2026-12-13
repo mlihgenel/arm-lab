@@ -88,6 +88,7 @@ const T = {
   ],
   appearance: "Appearance",
   device: "Device",
+  machine: "Runs on",
   cfgDevice: "name",
   cfgKind: "kind",
   cfgMock: "mock (no hardware)",

@@ -461,3 +461,14 @@ vm.runInContext(`
         [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
     )
     assert out.returncode == 0, out.stderr
+
+
+def test_the_panel_names_the_device_and_its_computer():
+    """The header, the tab title and Settings say which device and which computer this is."""
+    js = panel_js()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "machineName()" in html and "machineName()" in js
+    assert "T.machine" in html  # the full text stays available as a tooltip
+    title = js[js.index("tabTitle() {") : js.index("followRecording(state)")]
+    assert "deviceName()" in title and "machineName()" in title
+    assert "c.host" in js

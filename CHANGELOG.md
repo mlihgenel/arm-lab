@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- The panel names the device and the computer it runs on (`mock @ my-laptop`) in the sidebar, the
+  tab title and Settings, so a local demo and a robot behind an SSH tunnel can be told apart.
 - `armlab open` chooses between this computer, a remote device and the demo. It reuses a
   running agent for the same device and never stops or replaces one.
 - `armlab doctor --json` prints the checks as data with stable ids, and `doctor` now also checks

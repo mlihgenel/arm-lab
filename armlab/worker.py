@@ -10,6 +10,7 @@ import contextlib
 import errno
 import logging
 import math
+import platform
 import queue
 import re
 import shutil
@@ -474,6 +475,7 @@ class Worker:
         d = self.device
         return {
             "name": d.name,
+            "host": platform.node(),  # the computer the agent runs on, for the panel header
             "mock": d.is_mock,
             "robot": {"id": d.robot.id, "port": d.robot.port},
             "teleop": {"id": d.teleop.id, "port": d.teleop.port},

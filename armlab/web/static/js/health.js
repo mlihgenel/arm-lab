@@ -101,6 +101,8 @@ const healthMixin = {
       } catch (e) { /* the panel works with the defaults */ }
     },
     deviceName() { return (this.cfg && this.cfg.name) || ""; },
+    // The computer the agent runs on: tells a local demo from a robot behind an SSH tunnel.
+    machineName() { return (this.cfg && this.cfg.host) || ""; },
     stateText() { return T.stateText[this.status.state] || ""; },
     tempLimits() { return (this.cfg && this.cfg.temperature_c) || SAFETY_DEFAULTS.temperature_c; },
     voltLimits(arm) {

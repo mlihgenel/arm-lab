@@ -82,6 +82,7 @@ def test_status_over_websocket_reflects_state_changes(client):
 def test_config_endpoint_does_not_leak_more_than_needed(client):
     cfg = client.get("/api/config").json()
     assert cfg["mock"] is True and cfg["estop_mode"] == "hold"
+    assert isinstance(cfg["host"], str) and cfg["host"]  # the computer the agent runs on
 
 
 def test_stop_endpoint_in_idle_is_a_noop_ack(client):
