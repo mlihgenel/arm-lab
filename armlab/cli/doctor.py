@@ -9,8 +9,10 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import importlib.util
+import json
 import os
 import platform
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +33,30 @@ class Check:
     name: str
     detail: str
     fix: str = ""
+
+    @property
+    def id(self) -> str:
+        """A stable key for the panel and scripts: ``follower port`` -> ``follower_port``."""
+        return re.sub(r"[^a-z0-9]+", "_", self.name.lower()).strip("_")
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "id": self.id,
+            "status": self.status,
+            "name": self.name,
+            "detail": self.detail,
+            "fix": self.fix if self.status != OK else "",
+        }
+
+
+def _folder_check(name: str, folder: Path) -> Check:
+    """Writable now, or creatable: the nearest folder that exists must accept files."""
+    probe = folder if folder.exists() else next((p for p in folder.parents if p.exists()), folder)
+    if folder.exists() and not folder.is_dir():
+        return Check(FAIL, name, f"{folder} is not a folder", f"move {folder} out of the way")
+    if os.access(probe, os.W_OK):
+        return Check(OK, name, str(folder))
+    return Check(FAIL, name, f"{folder}: no write permission", f"make {probe} writable")
 
 
 def _version(dist: str) -> str | None:
@@ -72,7 +98,12 @@ def collect(device_spec: str | None) -> list[Check]:
     out: list[Check] = []
     out.append(_python_check(sys.version_info[:2]))
     out.append(Check(OK, "armlab", __version__))
-    out.append(Check(OK, "Folders", f"config {paths.config_dir()}, data {paths.data_dir()}"))
+    for name, folder in (
+        ("Config folder", paths.config_dir()),
+        ("Data folder", paths.data_dir()),
+        ("State folder", paths.state_dir()),
+    ):
+        out.append(_folder_check(name, folder))
 
     try:
         entry = paths.resolve_device(device_spec)
@@ -202,7 +233,22 @@ def _hardware_checks(device) -> list[Check]:
     return out
 
 
+def report(device_spec: str | None) -> dict:
+    """The checks as plain data (what ``--json`` prints). Read-only, like ``collect``."""
+    checks = collect(device_spec)
+    return {
+        "ok": not any(c.status == FAIL for c in checks),
+        "failed": sum(c.status == FAIL for c in checks),
+        "warnings": sum(c.status == WARN for c in checks),
+        "checks": [c.to_dict() for c in checks],
+    }
+
+
 def run(args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        data = report(args.device)
+        print(json.dumps(data, indent=2))
+        return 0 if data["ok"] else 1
     checks = collect(args.device)
     width = max(len(c.name) for c in checks)
     fancy = oscompat.can_print("".join(MARK.values()) + ARROW)

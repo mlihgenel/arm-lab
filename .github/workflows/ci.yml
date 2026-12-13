@@ -92,6 +92,7 @@ jobs:
           export PATH=/tmp/wheel-env/bin:$PATH
           armlab --version
           armlab doctor --device mock
+          armlab doctor --device mock --json | python -c "import json, sys; assert json.load(sys.stdin)['ok']"
           armlab start --device mock --port 8123
           armlab panel --port 8123 --url > /dev/null
           for f in js/panel.js js/arm3d/viewer.mjs vendor/three/build/three.core.min.js assets/so101/follower.glb; do
@@ -128,6 +129,7 @@ jobs:
           $env:PATH = "$env:RUNNER_TEMP\wheel-env\Scripts;$env:PATH"
           armlab --version
           armlab doctor --device mock
+          if (-not ((armlab doctor --device mock --json | Out-String | ConvertFrom-Json).ok)) { throw "doctor reported a problem" }
           armlab start --device mock --port 8123
           armlab panel --port 8123 --url | Out-Null
           foreach ($f in "js/panel.js", "js/arm3d/viewer.mjs", "vendor/three/build/three.core.min.js", "assets/so101/follower.glb") {

@@ -54,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("doctor", help="check the installation and a device file")
     s.add_argument("--device", default=None, help="device name or YAML path")
+    s.add_argument("--json", action="store_true", help="print the checks as JSON")
 
     sub.add_parser("devices", help="list device files")
 

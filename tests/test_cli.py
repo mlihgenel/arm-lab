@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import shutil
 import socket
 import sys
@@ -74,6 +76,37 @@ def test_doctor_mock_passes_and_missing_device_fails(cfg, capsys):
     assert doctor.run(argparse.Namespace(device="mock")) == 0
     assert doctor.run(argparse.Namespace(device=None)) == 1
     assert "armlab setup" in capsys.readouterr().out
+
+
+def test_doctor_json_is_structured_and_matches_the_exit_code(cfg, capsys):
+    assert doctor.run(argparse.Namespace(device="mock", json=True)) == 0
+    data = json.loads(capsys.readouterr().out)  # nothing else is printed
+    assert data["ok"] is True and data["failed"] == 0
+    ids = [c["id"] for c in data["checks"]]
+    assert {"python", "armlab", "config_folder", "state_folder", "dataset_folder"} <= set(ids)
+    assert len(ids) == len(set(ids))
+    assert all(set(c) == {"id", "status", "name", "detail", "fix"} for c in data["checks"])
+    assert doctor.run(argparse.Namespace(device=None, json=True)) == 1
+    data = json.loads(capsys.readouterr().out)
+    missing = next(c for c in data["checks"] if c["id"] == "device_file")
+    assert data["ok"] is False and missing["status"] == "fail" and "armlab setup" in missing["fix"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_doctor_reports_an_unwritable_state_folder(cfg, monkeypatch, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root ignores permission bits")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(locked / "state"))
+    try:
+        checks = {c.id: c for c in doctor.collect("mock")}
+    finally:
+        locked.chmod(0o700)
+    state = checks["state_folder"]
+    assert state.status == doctor.FAIL and "writable" in state.fix
+    assert checks["config_folder"].status == doctor.OK
 
 
 def test_doctor_reports_missing_ports_with_a_fix(cfg):

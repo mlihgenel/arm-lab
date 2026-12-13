@@ -10,6 +10,14 @@
   right release for your Python. arm-lab does not need LeRobot for the mock device or on a
   laptop that only connects to an edge device.
 
+## Pick a route
+
+| You have | Route | Section |
+|---|---|---|
+| A laptop or desktop, new install, real arms or demo | `pip install "arm-lab[lerobot]"` (demo and remote control only: without the extra) | [Install with pip or uv](#install-with-pip-or-uv) |
+| An environment where LeRobot already works | `pip install -e .` into it, without the extra | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
+| A Jetson or another edge device with its own PyTorch | `scripts/safe-install.sh`, which lists versions and stops before pip moves a protected package | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+
 ## Which Python?
 
 arm-lab supports two LeRobot release lines, because LeRobot 0.5 and newer need Python 3.12
@@ -186,10 +194,15 @@ armlab setup      # writes ~/.config/armlab/devices/<name>.yaml
 armlab doctor     # read-only checks, with a fix for each problem
 ```
 
-`doctor` checks the Python and package versions, whether LeRobot is installed, the server port,
-the serial ports (present and readable), the calibration files and the camera. It does not open
-a port or move an arm, so it is safe while an agent is running. Use `armlab doctor --device
-mock` to check an install without hardware.
+`doctor` checks the Python and package versions, that the config, data and state folders can be
+written, whether LeRobot is installed, the server port, the serial ports (present and readable),
+the calibration files and the camera. It does not open a port or move an arm, so it is safe while
+an agent is running. Use `armlab doctor --device mock` to check an install without hardware.
+
+Every problem comes with the reason and one next step. `doctor` never upgrades a package or runs
+a command as administrator for you. For scripts and the panel, `armlab doctor --json` prints the
+same checks as data: `ok`, the counts, and a list of `{id, status, name, detail, fix}` with
+stable ids such as `follower_port`. The exit code is 1 when a check fails.
 
 ## Uninstall
 

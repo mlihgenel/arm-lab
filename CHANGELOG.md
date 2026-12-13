@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- `armlab doctor --json` prints the checks as data with stable ids, and `doctor` now also checks
+  that the config, data and state folders can be written.
 - The local and SSH panels pair through one-time links. One tab takes control at a time, and
   paired viewers can still send an emergency stop.
 - Dataset actions now stay on the selected folder when different roots contain the same name.
