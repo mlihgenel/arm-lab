@@ -390,6 +390,15 @@ class Worker:
             raise ValueError("a dataset name is needed")
         if "path" in params:
             raise ValueError("select a dataset from the list instead of supplying a path")
+        options = {
+            "delete_episodes": {"episodes"},
+            "hub_push": {"repo_id", "private", "license"},
+            "ssh_send": {"target"},
+        }.get(kind)
+        if options is None:
+            raise ValueError("unknown job kind")
+        if params.keys() - options - {"dataset_id"}:
+            raise ValueError("unexpected job option")
         found = [d for d in self.datasets() if d["name"] == dataset]
         if "dataset_id" in params:
             found = [d for d in found if d["dataset_id"] == params["dataset_id"]]
@@ -421,11 +430,11 @@ class Worker:
                 params.get("license", "apache-2.0"),
             )
             return {**source, "repo_id": repo_id, "private": private, "license": license_}
-        if kind == "ssh_send":
-            name = params.get("target")
-            find_target(str(name))  # raises ValueError for an unknown one
-            return {**source, "target": str(name)}
-        raise ValueError(f"unknown job kind {kind!r}")
+        name = params.get("target")
+        if not isinstance(name, str) or not name:
+            raise ValueError("select a configured SSH target")
+        find_target(name)
+        return {**source, "target": name}
 
     def public_config(self) -> dict:
         d = self.device

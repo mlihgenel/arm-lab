@@ -1152,6 +1152,42 @@ def test_duplicate_dataset_names_need_an_explicit_selection(setup, tmp_path, mon
         assert (shared / "demo").exists()
 
 
+@pytest.mark.parametrize(
+    ("body", "params"),
+    [
+        ({"activate": "extra setting"}, {"target": "gpu"}),
+        ({}, {"target": "gpu", "activate": "extra setting"}),
+        ({}, {"target": 12}),
+        ({}, []),
+        ({"dataset_id": []}, {"target": "gpu"}),
+    ],
+)
+def test_panel_rejects_invalid_transfer_options(setup, monkeypatch, body, params):
+    from fastapi.testclient import TestClient
+
+    from armlab.jobs.manager import JobManager
+    from armlab.web.app import create_app
+
+    rig, _, root = setup
+    MockDataset(root / "demo", "local/demo", "example", 30).close()
+    jobs = JobManager()
+    submitted = []
+    monkeypatch.setattr(jobs, "submit", lambda *args: submitted.append(args) or {"id": "fake"})
+
+    def find_target(name):
+        if name != "gpu":
+            raise ValueError("unknown target")
+
+    monkeypatch.setattr("armlab.worker.find_target", find_target)
+    app = create_app(rig.worker, sessions=None, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post(
+            "/api/jobs", json={"kind": "ssh_send", "dataset": "demo", "params": params, **body}
+        )
+    assert response.status_code == 400
+    assert not submitted
+
+
 def test_linked_datasets_are_visible_but_not_actionable(setup, tmp_path):
     rig, _, root = setup
     other = tmp_path / "other" / "demo"

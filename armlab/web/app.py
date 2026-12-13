@@ -249,12 +249,21 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
     async def submit_job(request: Request) -> JSONResponse:
         try:
             body = json.loads(await request.body())
-            kind, dataset, params = body["kind"], body.get("dataset"), body.get("params") or {}
+            if not isinstance(body, dict) or body.keys() - {
+                "kind",
+                "dataset",
+                "dataset_id",
+                "params",
+            }:
+                raise ValueError
+            kind, dataset, params = body["kind"], body.get("dataset"), body.get("params", {})
             if not isinstance(kind, str) or not isinstance(params, dict):
                 raise TypeError
-            if "path" in body or "dataset_id" in params:
+            if "dataset_id" in params:
                 raise ValueError
             if "dataset_id" in body:
+                if not isinstance(body["dataset_id"], str) or not body["dataset_id"]:
+                    raise ValueError
                 params["dataset_id"] = body["dataset_id"]
         except (ValueError, KeyError, TypeError):
             return reply(400, error="body must be {kind, dataset, params}")
