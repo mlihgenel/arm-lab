@@ -23,7 +23,7 @@ from armlab import oscompat, paths
 from armlab.config import _Strict
 from armlab.datasets_tools import TRASH
 from armlab.hub import ready_dataset, save_transfer_sidecar
-from armlab.transfer_files import stage_dataset
+from armlab.transfer_files import require_approval, stage_dataset, transfer_plan
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
@@ -59,6 +59,8 @@ def load_targets() -> dict[str, Target]:
         data = yaml.safe_load(targets_file().read_text(encoding="utf-8")) or {}
     except FileNotFoundError:
         return {}
+    except yaml.YAMLError as exc:
+        raise ValueError("targets.yaml contains invalid YAML") from exc
     if not isinstance(data, dict):
         raise ValueError(f"{targets_file()}: expected names with their settings")
     return {str(name): Target.model_validate(value) for name, value in data.items()}
@@ -130,8 +132,9 @@ def remote_files(t: Target, folder: str) -> dict[str, int]:
     return files
 
 
-def _tar_command(t: Target, folder: str) -> list[str]:
+def _tar_command(t: Target, folder: str, remove: tuple[str, ...] = ()) -> list[str]:
     dest = _remote_path(folder)
+    approved = shlex.quote("\n".join(f"./{name}" for name in remove))
     script = (
         f"set -e; dest={dest}; "
         'stage=$(mktemp -d "${dest}.incoming.XXXXXXXX"); '
@@ -144,18 +147,21 @@ def _tar_command(t: Target, folder: str) -> list[str]:
         '[ -d "$dest" ] && [ ! -L "$dest" ]; '
         'stage_root=$(cd "$stage/new" && pwd); '
         '(cd "$dest"; find . ! -type d -exec sh -c '
-        """'root=$1; shift; for f do [ -f "$f" ] && [ ! -L "$f" ] """
-        """&& [ -f "$root/$f" ] || { echo "Destination contains extra files" >&2; exit 1; }; """
-        """done' sh "$stage_root" {} +); """
+        """'root=$1; allowed=$2; shift 2; for f do [ -f "$f" ] && [ ! -L "$f" ] """
+        """&& { [ -f "$root/$f" ] || printf "%s\\n" "$allowed" | grep -Fxq -e "$f"; } """
+        """|| { echo "Destination contains extra files" >&2; exit 1; }; """
+        f"""done' sh "$stage_root" {approved} {{}} +); """
         'mv "$dest" "$stage/old"; fi; '
         'mv "$stage/new" "$dest"'
     )
     return ["ssh", *SSH_OPTIONS, t.ssh, script]
 
 
-def _copy_with_tar(t: Target, path: Path, folder: str, files: dict[str, int], ctx) -> None:
+def _copy_with_tar(
+    t: Target, path: Path, folder: str, files: dict[str, int], ctx, remove: tuple[str, ...] = ()
+) -> None:
     total, sent = max(1, sum(files.values())), 0
-    with ctx.child(_tar_command(t, folder), stdin=subprocess.PIPE) as proc:
+    with ctx.child(_tar_command(t, folder, remove), stdin=subprocess.PIPE) as proc:
         assert proc.stdin is not None
         with tarfile.open(fileobj=proc.stdin, mode="w|") as archive:
             for name, size in files.items():
@@ -174,37 +180,55 @@ def _rsync_command(t: Target, path: Path, folder: str) -> list[str]:
     return [*command, f"{path}/", f"{t.ssh}:{_remote_path(folder + '/')}"]
 
 
-def send(path: Path, name: str, ctx) -> dict[str, Any]:
-    """Copy a completed, checked dataset to the target ``name`` and verify the copy."""
+def _destination(path: Path, name: str) -> tuple[Target, str]:
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", path.name):
         raise ValueError(f"unsafe dataset name for SSH: {path.name!r}")
     t = target(name)
+    return t, f"{t.datasets_dir.rstrip('/')}/{path.name}"
+
+
+def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict]:
+    probe = _ssh(
+        t,
+        f"dest={_remote_path(folder)}"
+        ' && if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then exit 1; fi'
+        " && (command -v rsync >/dev/null && echo rsync || echo tar)"
+        ' && if [ -d "$dest" ]; then '
+        'links=$(find "$dest" -type l -print) && [ -z "$links" ] && echo existing; fi',
+    )
+    if probe.returncode != 0:
+        raise RuntimeError(f"cannot inspect destination {t.ssh}: {probe.stderr.strip()}")
+    mode, _, flags = probe.stdout.strip().partition("\n")
+    if mode not in ("rsync", "tar") or flags not in ("", "existing"):
+        raise RuntimeError("invalid transfer response from destination")
+    existing = remote_files(t, folder) if flags == "existing" else {}
+    return mode, transfer_plan(f"{t.ssh}:{folder}", files, existing)
+
+
+def preview(params: dict) -> dict:
+    path = Path(params["path"])
+    t, folder = _destination(path, params["target"])
+    with stage_dataset(path) as (staged, files):
+        ready_dataset(staged)
+        return _inspect(t, folder, files)[1]
+
+
+def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, Any]:
+    """Copy a completed, checked dataset to the target ``name`` and verify the copy."""
+    t, folder = _destination(path, name)
     ctx.progress(None, "checking")
-    folder = f"{t.datasets_dir.rstrip('/')}/{path.name}"
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
-        probe = _ssh(
-            t,
-            f"mkdir -p {_remote_path(t.datasets_dir)}"
-            f" && dest={_remote_path(folder)}"
-            ' && if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then exit 1; fi'
-            " && (command -v rsync >/dev/null && echo rsync || echo tar)"
-            ' && if [ -d "$dest" ]; then '
-            'links=$(find "$dest" -type l -print) && [ -z "$links" ] && echo existing; fi',
-        )
-        if probe.returncode != 0:
-            raise RuntimeError(f"cannot reach {t.ssh}: {probe.stderr.strip()}")
-        mode, _, flags = probe.stdout.strip().partition("\n")
-        if mode not in ("rsync", "tar") or flags not in ("", "existing"):
-            raise RuntimeError("invalid transfer response from destination")
-        if "existing" in flags:
-            extra = sorted(remote_files(t, folder).keys() - files.keys())
-            if extra:
-                raise RuntimeError(
-                    f"destination has files that would be removed, e.g. {extra[0]!r}"
-                )
+        mode, plan = _inspect(t, folder, files)
+        require_approval(plan, approval)
+        created = _ssh(t, f"mkdir -p {_remote_path(t.datasets_dir)}")
+        if created.returncode:
+            raise RuntimeError(f"cannot create destination folder: {created.stderr.strip()}")
         ctx.progress(None, "copying")
-        if not oscompat.WINDOWS and mode == "rsync" and shutil.which("rsync"):
+        if plan["remove"]:
+            # A staged replacement checks the deletion list just before installing the copy.
+            _copy_with_tar(t, staged, folder, files, ctx, tuple(plan["remove"]))
+        elif not oscompat.WINDOWS and mode == "rsync" and shutil.which("rsync"):
             if ctx.run(_rsync_command(t, staged, folder)) != 0:
                 raise RuntimeError("rsync failed (see the log)")
         else:
@@ -234,4 +258,4 @@ def send(path: Path, name: str, ctx) -> dict[str, Any]:
 
 def run(params: dict, ctx) -> dict:
     """The ``ssh_send`` job."""
-    return send(Path(params["path"]), params["target"], ctx)
+    return send(Path(params["path"]), params["target"], ctx, params.get("approval"))

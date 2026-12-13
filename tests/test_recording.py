@@ -738,7 +738,7 @@ def test_the_dataset_being_recorded_cannot_be_deleted(setup):
 
 
 def test_snapshot_detects_stalled_control_during_save(setup):
-    rig, factory, _ = setup
+    rig, factory, root = setup
     writer_gate = threading.Event()
     worker_gate = threading.Event()
     try:
@@ -766,7 +766,11 @@ def test_snapshot_detects_stalled_control_during_save(setup):
         assert rig.wait_for(lambda s: s.state == State.SAVING and s.worker_stale)
         assert rig.worker.snapshot().failure_hint == FailureHint.LINK_LOST
         worker_gate.set()
-        assert rig.wait_for(lambda s: s.state == State.SAVING and not s.worker_stale)
+        assert rig.wait_for(lambda s: s.state == State.ESTOP and not s.worker_stale)
+        writer_gate.set()
+        assert closed(rig)
+        assert info(root / "demo")["total_episodes"] == 1
+        assert rig.state == State.ESTOP
     finally:
         worker_gate.set()
         writer_gate.set()

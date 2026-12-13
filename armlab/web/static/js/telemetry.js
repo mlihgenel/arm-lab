@@ -135,7 +135,7 @@ function updateTelemetry(joints) {
 
 function refreshSnapshot(status, next) {
   // The server can update stale-worker notices and sample age without publishing a new seq.
-  for (const key of ["worker_stale", "failure_hint", "message"]) {
+  for (const key of ["worker_stale", "failure_hint", "message", "hz", "torque"]) {
     if (next[key] !== status[key]) status[key] = next[key];
   }
   const samples = next.health_samples;

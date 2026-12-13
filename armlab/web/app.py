@@ -27,8 +27,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from armlab import hub
+from armlab import hub, targets
 from armlab.cli.daemon import STOP_TOKEN_HEADER
+from armlab.jobs import mask, mask_job
 from armlab.jobs.manager import JobManager, Refused
 from armlab.protocol import (
     SCHEMA_VERSION,
@@ -41,7 +42,7 @@ from armlab.protocol import (
     StatusSnapshot,
 )
 from armlab.recording import DatasetConflict
-from armlab.targets import load_targets
+from armlab.targets import load_targets, targets_file
 from armlab.web.sessions import (
     BROWSER_HEADER,
     PANEL_HEADER,
@@ -124,6 +125,8 @@ def origin_problem(host: str | None, origin: str | None, changes_state: bool) ->
 
 
 def _json(model_or_dict: Any, status: int = 200) -> JSONResponse:
+    if isinstance(model_or_dict, ErrorMsg):
+        model_or_dict = model_or_dict.model_copy(update={"message": mask(model_or_dict.message)})
     content = (
         model_or_dict.model_dump(mode="json")
         if hasattr(model_or_dict, "model_dump")
@@ -238,15 +241,26 @@ def content_security_policy(html: str) -> str:
 
 def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
     def reply(status: int, **body) -> JSONResponse:
+        if "error" in body:
+            body["error"] = mask_job(body["error"], {}, jobs.store.folder)
         return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
 
     @app.get("/api/jobs")
     async def list_jobs(limit: int = 50) -> JSONResponse:
         records = await run_in_threadpool(jobs.store.list)
-        return reply(200, jobs=records[: max(1, limit)])
+        fields = ("id", "kind", "dataset", "state", "progress", "phase", "message", "created_at")
+        visible = []
+        for record in records[: max(1, limit)]:
+            row = {}
+            for key in fields:
+                value = record.get(key)
+                row[key] = (
+                    mask_job(value, record, jobs.store.folder) if isinstance(value, str) else value
+                )
+            visible.append(row)
+        return reply(200, jobs=visible)
 
-    @app.post("/api/jobs")
-    async def submit_job(request: Request) -> JSONResponse:
+    async def job_request(request: Request) -> tuple[str, str | None, dict]:
         try:
             body = json.loads(await request.body())
             if not isinstance(body, dict) or body.keys() - {
@@ -265,13 +279,32 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
                 if not isinstance(body["dataset_id"], str) or not body["dataset_id"]:
                     raise ValueError
                 params["dataset_id"] = body["dataset_id"]
-        except (ValueError, KeyError, TypeError):
-            return reply(400, error="body must be {kind, dataset, params}")
+            return kind, dataset, params
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError("body must be {kind, dataset, params}") from exc
 
-        def submit() -> dict:
-            return jobs.submit(kind, dataset, worker.job_params(kind, dataset, params))
-
+    @app.post("/api/jobs/preview")
+    async def preview_job(request: Request) -> JSONResponse:
         try:
+            kind, dataset, params = await job_request(request)
+            inspect = {"ssh_send": targets.preview, "hub_push": hub.preview}.get(kind)
+            if inspect is None or "approval" in params:
+                return reply(400, error="select a transfer to preview")
+            prepared = await run_in_threadpool(worker.job_params, kind, dataset, params)
+            return reply(200, plan=await run_in_threadpool(inspect, prepared))
+        except (RuntimeError, OSError, ValueError) as exc:
+            return reply(409, error=str(exc))
+        except ImportError:
+            return reply(503, error="The transfer dependency is missing on the robot computer.")
+
+    @app.post("/api/jobs")
+    async def submit_job(request: Request) -> JSONResponse:
+        try:
+            kind, dataset, params = await job_request(request)
+
+            def submit() -> dict:
+                return jobs.submit(kind, dataset, worker.job_params(kind, dataset, params))
+
             record = await run_in_threadpool(submit)
         except ValueError as exc:
             return reply(400, error=str(exc))
@@ -282,7 +315,6 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
     @app.get("/api/jobs/{job_id}/log")
     async def job_log(job_id: str, tail: int = 200) -> JSONResponse:
         try:
-            await run_in_threadpool(jobs.store.get, job_id)
             text = await run_in_threadpool(jobs.store.log_tail, job_id, max(1, min(tail, 1000)))
         except KeyError:
             return reply(404, error="no such job")
@@ -383,6 +415,8 @@ def create_app(
     async def take_control(request: Request) -> JSONResponse:
         tab: Tab = request.state.panel_tab
         assert sessions is not None
+        if worker.snapshot().worker_stale:
+            return _json({"error": "The control worker is unresponsive."}, 503)
         operator = sessions.operator
         live = operator is not None and sessions.controls(operator)
         if not sessions.take(tab):
@@ -436,6 +470,10 @@ def create_app(
             msg = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
             return _json(_error(cmd_id, name, ErrorCode.SCHEMA, msg))
         safety_command = command.type in (CommandType.STOP, CommandType.ESTOP)
+        if not safety_command and worker.snapshot().worker_stale:
+            return _json(
+                _error(cmd_id, name, ErrorCode.BUSY, "The control worker is unresponsive.")
+            )
         if (
             sessions is not None
             and not safety_command
@@ -487,7 +525,15 @@ def create_app(
     @app.get("/api/datasets")
     async def datasets() -> JSONResponse:
         # disk scan: keep it off the event loop (it would stall /ws and the camera stream)
-        return _json({"datasets": await run_in_threadpool(worker.datasets)})
+        rows = await run_in_threadpool(worker.datasets)
+        return _json(
+            {
+                "datasets": [
+                    {**row, "hub": hub.dataset_url(row["hub"])} if "hub" in row else row
+                    for row in rows
+                ]
+            }
+        )
 
     @app.post("/api/datasets/{name}/delete")
     async def delete_dataset(name: str, dataset_id: str | None = None) -> JSONResponse:
@@ -520,7 +566,7 @@ def create_app(
         try:
             targets = await run_in_threadpool(load_targets)
         except (OSError, ValueError) as exc:
-            return _json({"targets": [], "error": str(exc)})
+            return _json({"targets": [], "error": mask_job(str(exc), {}, targets_file().parent)})
         return _json({"targets": [{"name": n, "ssh": t.ssh} for n, t in targets.items()]})
 
     @app.get("/api/config")

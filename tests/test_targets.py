@@ -161,6 +161,27 @@ def test_tar_preserves_a_file_added_after_preflight(tmp_path, remote, monkeypatc
     assert late.read_text() == "keep"
 
 
+@posix
+def test_ssh_removes_only_files_in_the_confirmed_plan(tmp_path, remote):
+    source = dataset(tmp_path)
+    params = {"path": str(source), "target": "gpu"}
+    assert targets.preview(params)["remove"] == []
+    assert not (remote / "in").exists()
+    targets.send(source, "gpu", Ctx())
+    extra = remote / "in/demo/previous.txt"
+    extra.write_text("first")
+    plan = targets.preview(params)
+    assert plan["remove"] == ["previous.txt"]
+    assert "meta/info.json" in plan["replace"]
+    extra.write_text("different size")
+    with pytest.raises(RuntimeError, match="review the destination again"):
+        targets.send(source, "gpu", Ctx(), plan["approval"])
+    assert extra.read_text() == "different size"
+    plan = targets.preview(params)
+    targets.send(source, "gpu", Ctx(), plan["approval"])
+    assert not extra.exists()
+
+
 def test_legacy_layout_is_included_in_the_transfer(tmp_path):
     path = tmp_path / "legacy"
     files = (
@@ -273,3 +294,5 @@ def test_targets_api(tmp_path, monkeypatch):
         assert client.get("/api/targets").json() == {"targets": [{"name": "box", "ssh": "me@box"}]}
         (tmp_path / "targets.yaml").write_text("box: {ssh: '-x'}\n")
         assert "error" in client.get("/api/targets").json()
+        (tmp_path / "targets.yaml").write_text("box: {ssh: [\n")
+        assert client.get("/api/targets").json()["error"] == "targets.yaml contains invalid YAML"

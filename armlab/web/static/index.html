@@ -86,11 +86,12 @@
   <div class="banner warn" role="status" aria-live="polite" x-show="paired && !connected" x-text="T.connLost"></div>
   <div class="banner info" x-show="connected && statusReady">
     <span x-text="operator ? 'You have control' : 'View only'"></span>
-    <button class="btn small" x-show="!operator" @click="changeControl('take')">Take control</button>
+    <button class="btn small" x-show="!operator" :disabled="status.worker_stale" @click="changeControl('take')">Take control</button>
     <button class="btn small" x-show="operator" @click="changeControl('release')">Release control</button>
   </div>
   <div class="banner warn" role="status" aria-live="polite" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
-  <div class="banner warn" role="status" aria-live="polite" x-show="status.seq && (!statusReady || status.worker_stale)" x-text="T.lastStatus"></div>
+  <div class="banner warn" role="status" aria-live="polite" x-show="status.worker_stale || status.seq && !statusReady"
+    x-text="status.worker_stale ? T.workerOffline : T.lastStatus"></div>
   <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
   <div class="banner danger" x-show="status.state === 'ESTOP'">
     <span x-text="T.estopActive"></span>
@@ -469,14 +470,14 @@
                   <p class="hint" x-show="upload.reason" x-text="upload.reason"></p>
                   <label for="upload-repo"><span x-text="T.uploadRepo"></span>
                     <input id="upload-repo" type="text" class="mono" x-model="upload.repo_id" autocomplete="off"
-                      spellcheck="false" :placeholder="`user/${upload.name}`" @input="upload.confirming = false"></label>
-                  <label class="check"><input type="checkbox" x-model="upload.private" @change="upload.confirming = false">
+                      spellcheck="false" :disabled="transferChecking" :placeholder="`user/${upload.name}`" @input="transferReview = null"></label>
+                  <label class="check"><input type="checkbox" x-model="upload.private" :disabled="transferChecking" @change="transferReview = null">
                     <span x-text="T.uploadPrivate"></span></label>
-                  <p class="bad" x-show="upload.confirming" x-text="T.uploadPublicWarning"></p>
+                  <p class="bad" x-show="!upload.private" x-text="T.uploadPublicWarning"></p>
                   <div>
-                    <button type="submit" class="btn small primary" :disabled="!upload.repo_id.includes('/')"
-                      x-text="upload.confirming ? T.uploadPublicYes : T.uploadButton"></button>
-                    <button type="button" class="btn small quiet" @click="upload = null" x-text="T.cancel"></button>
+                    <button type="submit" class="btn small primary" :disabled="transferChecking || !upload.repo_id.includes('/')"
+                      x-text="T.reviewUpload"></button>
+                    <button type="button" class="btn small quiet" :disabled="transferChecking" @click="upload = null; transferReview = null" x-text="T.cancel"></button>
                   </div>
                   <p class="bad" x-show="upload.error" x-text="upload.error"></p>
                 </form>
@@ -485,13 +486,35 @@
             <form class="episodes-delete" x-show="operator && selectedDataset().canSend && targets.length"
               @submit.prevent="sendToTarget(selectedDataset())">
               <label for="send-target"><span x-text="T.sendToLabel"></span>
-                <select id="send-target" x-model="sendTarget">
+                <select id="send-target" x-model="sendTarget" :disabled="transferChecking" @change="transferReview = null">
                   <template x-for="t in targets" :key="t.name">
                     <option :value="t.name" x-text="`${t.name} (${t.ssh})`"></option>
                   </template>
                 </select></label>
-              <button type="submit" class="btn small" :disabled="!sendTarget" x-text="T.sendButton"></button>
+              <button type="submit" class="btn small" :disabled="transferChecking || !sendTarget" x-text="T.reviewSend"></button>
             </form>
+            <template x-if="operator && transferReview?.row.id === selectedDataset()?.id">
+              <div class="confirm">
+                <p class="mono" x-text="transferReview.plan.destination"></p>
+                <details open>
+                  <summary x-text="`Send ${transferReview.plan.files.length} files (${transferReview.plan.bytes.toLocaleString()} bytes)`"></summary>
+                  <ul><template x-for="file in transferReview.plan.files" :key="file"><li class="mono" x-text="file"></li></template></ul>
+                </details>
+                <details x-show="transferReview.plan.replace.length">
+                  <summary x-text="`Replace ${transferReview.plan.replace.length} files`"></summary>
+                  <ul><template x-for="file in transferReview.plan.replace" :key="file"><li class="mono" x-text="file"></li></template></ul>
+                </details>
+                <details open class="bad" x-show="transferReview.plan.remove.length">
+                  <summary x-text="`Delete ${transferReview.plan.remove.length} files at the destination`"></summary>
+                  <ul><template x-for="file in transferReview.plan.remove" :key="file"><li class="mono" x-text="file"></li></template></ul>
+                </details>
+                <div>
+                  <button type="button" class="btn small primary" @click="approveTransfer()"
+                    x-text="transferReview.plan.remove.length ? T.approveDeleteSend : T.approveSend"></button>
+                  <button type="button" class="btn small quiet" @click="transferReview = null" x-text="T.cancel"></button>
+                </div>
+              </div>
+            </template>
             <form class="episodes-delete" x-show="operator && selectedDataset().canContinue"
               @submit.prevent="deleteEpisodes(selectedDataset())">
               <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>

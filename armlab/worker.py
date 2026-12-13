@@ -11,6 +11,7 @@ import errno
 import logging
 import math
 import queue
+import re
 import shutil
 import threading
 import time
@@ -274,6 +275,12 @@ class Worker:
 
     def submit(self, cmd: Command) -> Future[Result]:
         fut: Future[Result] = Future()
+        if self._quit.is_set():
+            fut.set_result(self._shutting_down(cmd.id, cmd.type.value))
+            return fut
+        if cmd.type not in (CommandType.STOP, CommandType.ESTOP) and self.snapshot().worker_stale:
+            fut.set_result(self._err(cmd, ErrorCode.BUSY, "The control worker is unresponsive."))
+            return fut
         self._queue.put((cmd, fut))
         self._wake.set()
         return fut
@@ -290,10 +297,8 @@ class Worker:
             health_at = self._snap_health_at
         now = time.perf_counter()
         silent_for = now - self._last_tick
-        worker_stale = (
-            self._thread is not None
-            and snap.state != State.DISCONNECTED
-            and silent_for * 1000 > self.safety.worker_tick_timeout_ms
+        worker_stale = self._thread is not None and (
+            not self._thread.is_alive() or silent_for * 1000 > self.safety.worker_tick_timeout_ms
         )
         updates = {}
         if health_at:
@@ -309,6 +314,8 @@ class Worker:
         if worker_stale:
             updates.update(
                 worker_stale=True,
+                hz=None,
+                torque=None,
                 failure_hint=FailureHint.LINK_LOST,
                 message=f"Worker not responding for {silent_for:.1f} s",
             )
@@ -392,8 +399,8 @@ class Worker:
             raise ValueError("select a dataset from the list instead of supplying a path")
         options = {
             "delete_episodes": {"episodes"},
-            "hub_push": {"repo_id", "private", "license"},
-            "ssh_send": {"target"},
+            "hub_push": {"repo_id", "private", "license", "approval"},
+            "ssh_send": {"target", "approval"},
         }.get(kind)
         if options is None:
             raise ValueError("unknown job kind")
@@ -416,6 +423,11 @@ class Worker:
         ):
             raise ValueError("no such dataset in the writable folder")
         source = {"path": row["path"], "dataset_id": row["dataset_id"]}
+        if "approval" in params:
+            approval = params["approval"]
+            if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{64}", approval):
+                raise ValueError("review the transfer before approving it")
+            source["approval"] = approval
         if kind == "delete_episodes":
             episodes = params.get("episodes")
             if not isinstance(episodes, list) or not episodes:
@@ -493,6 +505,7 @@ class Worker:
                 self._wake.clear()
                 try:
                     self._process_fast()
+                    self._trip_control_timeout(time.perf_counter())
                     self._drain()
                     now = time.perf_counter()
                     if now >= self._next_t:
@@ -541,6 +554,18 @@ class Worker:
             hz = self.device.loop.idle_hz
         return 1.0 / hz
 
+    def _trip_control_timeout(self, now: float) -> bool:
+        if (
+            self._thread is not None
+            and self._state in MOTION_STATES
+            and (now - self._last_tick) * 1000 > self.safety.worker_tick_timeout_ms
+        ):
+            log.warning("control tick timed out; latching emergency stop")
+            self._do_estop(now)
+            self._publish(force=True)
+            return True
+        return False
+
     def _tick(self, now: float) -> None:
         t0 = time.perf_counter()
         gap_ms = (now - self._last_tick) * 1000 - self._period() * 1000
@@ -557,6 +582,7 @@ class Worker:
         self._watch_camera(now)
         if self._hw_connected and self._state in MONITORED:
             lead = self.leader.read_positions()
+            self._trip_control_timeout(time.perf_counter())
             foll: Positions | None = None
             if self._state == State.TELEOP:
                 self._teleop_step(now, lead)
@@ -590,6 +616,13 @@ class Worker:
                 log.warning("command %s was cancelled by its caller; skipped", cmd.type.value)
                 continue
             t_cmd = time.perf_counter()
+            if (
+                cmd.type not in (CommandType.STOP, CommandType.ESTOP)
+                and self._thread is not None
+                and (t_cmd - self._last_tick) * 1000 > self.safety.worker_tick_timeout_ms
+            ):
+                _resolve(fut, self._err(cmd, ErrorCode.BUSY, "The control worker is unresponsive."))
+                continue
             try:
                 result = self._handle(cmd)
             except Exception as exc:  # noqa: BLE001
@@ -1251,6 +1284,8 @@ class Worker:
         # (max_relative_target can make it lag) or the settle time runs out.
         target, _ = clip(mv.target, self._limits)
         pos = self.follower.read_positions()
+        if self._trip_control_timeout(time.perf_counter()):
+            return
         err = max((abs(pos[j] - target[j]) for j in target if j in pos), default=0.0)
         if err > SETTLE_TOLERANCE and now - mv.t0 < mv.duration + SETTLE_MAX_S:
             return
@@ -1473,6 +1508,8 @@ class Worker:
                     obs = self.follower.observe()
                 except TimeoutError as exc:
                     self._drop_episode_without_camera(rec, exc, now)
+                    return None
+                if self._trip_control_timeout(time.perf_counter()):
                     return None
                 wait_ms = (time.perf_counter() - t0) * 1000
                 rec.wait_max_ms = max(rec.wait_max_ms, wait_ms)

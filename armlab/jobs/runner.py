@@ -12,11 +12,12 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
 from armlab import oscompat
-from armlab.jobs import KINDS, Store, mask, now, runner_identity
+from armlab.jobs import KINDS, Store, mask, mask_job, now, runner_identity
 
 CANCEL_POLL_S = 0.3
 
@@ -24,9 +25,10 @@ CANCEL_POLL_S = 0.3
 class _JobLog(io.TextIOBase):
     """Mask complete lines before writing them, including tokens split across writes."""
 
-    def __init__(self, output: IO[str]) -> None:
+    def __init__(self, output: IO[str], redact: Callable[[str], str]) -> None:
         super().__init__()
         self._output = output
+        self._redact = redact
         self._pending: dict[int, str] = {}
         self._lock = threading.Lock()
 
@@ -40,7 +42,7 @@ class _JobLog(io.TextIOBase):
             data = self._pending.pop(thread, "") + text
             end = max(data.rfind("\n"), data.rfind("\r")) + 1
             if end:
-                self._output.write(mask(data[:end]))
+                self._output.write(self._redact(data[:end]))
                 self._output.flush()
             if end < len(data):
                 self._pending[thread] = data[end:]
@@ -54,7 +56,7 @@ class _JobLog(io.TextIOBase):
     def finish(self) -> None:
         with self._lock:
             for partial in self._pending.values():
-                self._output.write(mask(partial) + "\n")
+                self._output.write(self._redact(partial) + "\n")
             self._pending.clear()
             self._output.flush()
 
@@ -194,7 +196,7 @@ def run_job(store: Store, job_id: str) -> int:
         result = module.run(params, ctx)
     except BaseException as exc:  # noqa: BLE001 - everything ends up in the record
         traceback.print_exc()
-        ctx.finish("failed", message=mask(str(exc) or type(exc).__name__))
+        ctx.finish("failed", message=mask_job(str(exc) or type(exc).__name__, record, store.folder))
         return 1
     ctx.finish("done", progress=1.0, result=result)
     return 0
@@ -205,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
     store = Store(Path(folder))
     oscompat.lower_process_priority()  # the control loop comes first
     with store.log_path(job_id).open("a", encoding="utf-8", newline="") as output:
-        log = _JobLog(output)
+        record = store.get(job_id)
+        log = _JobLog(output, lambda text: mask_job(text, record, store.folder))
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
             try:

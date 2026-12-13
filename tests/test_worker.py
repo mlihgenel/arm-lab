@@ -117,6 +117,29 @@ def test_disconnect_releases_hardware(rig):
     assert not rig.follower.torque_on  # config: disable_torque_on_disconnect
 
 
+def test_a_stalled_teleop_tick_latches_estop_before_resuming(rig, monkeypatch):
+    rig.cmd(C.CONNECT)
+    rig.cmd(C.TELEOP_START)
+    entered = threading.Event()
+    release = threading.Event()
+    read = rig.leader.read_positions
+
+    def stalled_read():
+        entered.set()
+        release.wait(3)
+        return read()
+
+    monkeypatch.setattr(rig.leader, "read_positions", stalled_read)
+    try:
+        assert entered.wait(2)
+        assert rig.wait_for(lambda s: s.worker_stale, timeout=2)
+        stale = rig.worker.snapshot()
+        assert stale.hz is None and stale.torque is None
+    finally:
+        release.set()
+    assert rig.wait_for(lambda s: s.state == State.ESTOP and not s.worker_stale)
+
+
 def test_motion_command_rejected_while_disconnected(rig):
     res = rig.cmd(C.TELEOP_START)
     assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY

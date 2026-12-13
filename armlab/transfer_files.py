@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,41 @@ PAYLOAD = re.compile(
     r"|videos/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/chunk-[0-9]+"
     r"|chunk-[0-9]+/[A-Za-z0-9_][A-Za-z0-9_.-]*)/(?:file|episode)-[0-9]+\.mp4"
 )
+SAFE_REMOTE_NAME = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+
+
+def transfer_plan(
+    destination: str,
+    files: dict[str, int],
+    existing: dict[str, int | None],
+    *,
+    revision: str | None = None,
+) -> dict:
+    remove = sorted(existing.keys() - files.keys())
+    if any(
+        not SAFE_REMOTE_NAME.fullmatch(name) or any(part in (".", "..") for part in name.split("/"))
+        for name in remove
+    ):
+        raise ValueError("destination contains a file name that cannot be safely replaced")
+    payload = json.dumps([destination, files, existing, revision], sort_keys=True).encode()
+    return {
+        "destination": destination,
+        "files": sorted(files),
+        "bytes": sum(files.values()),
+        "replace": sorted(files.keys() & existing.keys()),
+        "remove": remove,
+        "approval": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def require_approval(plan: dict, approval: str | None) -> None:
+    if approval is not None and approval != plan["approval"]:
+        raise RuntimeError("the transfer changed; review the destination again")
+    if plan["remove"] and approval is None:
+        raise RuntimeError(
+            f"destination has files that would be removed, e.g. {plan['remove'][0]!r}; "
+            "review and approve the transfer in the panel"
+        )
 
 
 def _sources(root: Path) -> Iterator[tuple[Path, str]]:

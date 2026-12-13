@@ -71,11 +71,11 @@ def fake_hub(monkeypatch):
         def create_repo(self, repo_id, private, repo_type, exist_ok):
             calls["created"] = (repo_id, private, repo_type)
 
-        def list_repo_files(self, repo_id, repo_type):
+        def list_repo_files(self, repo_id, repo_type, revision):
             return sorted(calls["remote"])
 
         def upload_folder(self, folder_path, allow_patterns, **kwargs):
-            assert "delete_patterns" not in kwargs
+            calls["remote"].difference_update(kwargs["delete_patterns"] or [])
             every = [
                 p.relative_to(folder_path).as_posix() for p in folder_path.rglob("*") if p.is_file()
             ]
@@ -143,12 +143,24 @@ def test_a_private_upload_never_goes_into_a_public_repository(tmp_path, fake_hub
 
 def test_upload_preserves_surplus_files_at_an_existing_destination(tmp_path, fake_hub):
     path = dataset(tmp_path)
-    fake_hub["existing"] = type("Info", (), {"private": True})()
+    fake_hub["existing"] = type("Info", (), {"private": True, "sha": "revision-before"})()
     fake_hub["remote"].add("videos/previous.mp4")
     with pytest.raises(RuntimeError, match="would be removed.*videos/previous.mp4"):
         hub.run({"path": str(path), "repo_id": "me/demo"}, Ctx())
     assert not fake_hub["files"] and fake_hub["created"] is None
     assert fake_hub["remote"] == {"README.md", "videos/previous.mp4"}
+
+    params = {"path": str(path), "repo_id": "me/demo"}
+    plan = hub.preview(params)
+    assert plan["remove"] == ["videos/previous.mp4"]
+    assert "meta/info.json" in plan["files"]
+    fake_hub["existing"].sha = "revision-changed"
+    with pytest.raises(RuntimeError, match="review the destination again"):
+        hub.run({**params, "approval": plan["approval"]}, Ctx())
+    assert fake_hub["remote"] == {"README.md", "videos/previous.mp4"}
+    current = hub.preview(params)
+    hub.run({**params, "approval": current["approval"]}, Ctx())
+    assert "videos/previous.mp4" not in fake_hub["remote"]
 
 
 def test_an_unfinished_dataset_is_not_uploaded(tmp_path, fake_hub):

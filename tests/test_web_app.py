@@ -115,6 +115,22 @@ def test_cmd_valid_ack(client, worker):
     assert r.headers["cache-control"] == "no-store"
 
 
+def test_stale_worker_refuses_motion_but_accepts_estop(client, worker, monkeypatch):
+    monkeypatch.setattr(worker, "snapshot", lambda: StatusSnapshot(worker_stale=True))
+    refused = client.post("/api/cmd", json={"type": "teleop_start", "v": 1}).json()
+    assert refused["code"] == "busy"
+    assert worker.submitted == []
+    assert client.post("/api/estop").json()["type"] == "ack"
+
+
+def test_dataset_links_are_limited_to_hugging_face(client, worker, monkeypatch):
+    safe = "https://huggingface.co/datasets/team/example"
+    monkeypatch.setattr(
+        worker, "datasets", lambda: [{"hub": value} for value in ("javascript:void(0)", safe)]
+    )
+    assert client.get("/api/datasets").json()["datasets"] == [{"hub": None}, {"hub": safe}]
+
+
 def test_invalid_body_schema(client):
     r = client.post("/api/cmd", content=b"not json")
     assert r.status_code == 200 and r.json()["code"] == "schema"

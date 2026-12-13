@@ -107,7 +107,8 @@ const jobsMixin = {
     },
     // The upload form of the drawer: who is logged in, and the suggested repository name.
     async prepareUpload({ name, id }) {
-      this.upload = { name, id, repo_id: "", private: true, confirming: false, error: "", reason: "" };
+      this.transferReview = null;
+      this.upload = { name, id, repo_id: "", private: true, error: "", reason: "" };
       try {
         const who = await (await panelFetch(HUB_URL)).json();
         if (this.upload?.id !== id) return;
@@ -120,14 +121,7 @@ const jobsMixin = {
     async startUpload() {
       const u = this.upload;
       if (!u || u.id !== this.selectedDataset()?.id || !u.repo_id) return;
-      if (!u.private && !u.confirming) {
-        u.confirming = true; // publishing is asked about once more
-        return;
-      }
-      u.confirming = false;
-      const why = await this.submitJob("hub_push", u, { repo_id: u.repo_id.trim(), private: u.private });
-      u.error = why ? T.jobRefused(why) : "";
-      if (!why) this.upload = null;
+      u.error = await this.reviewTransfer("hub_push", u, { repo_id: u.repo_id.trim(), private: u.private });
     },
     async loadTargets() {
       try {
@@ -137,8 +131,43 @@ const jobsMixin = {
       if (!this.targets.some((t) => t.name === this.sendTarget)) this.sendTarget = this.targets[0]?.name || "";
     },
     async sendToTarget(row) {
-      const why = await this.submitJob("ssh_send", row, { target: this.sendTarget });
-      this.deleteError = why ? T.jobRefused(why) : "";
+      this.deleteError = await this.reviewTransfer("ssh_send", row, { target: this.sendTarget });
+    },
+    async reviewTransfer(kind, row, params) {
+      if (this.transferChecking) return "";
+      this.transferReview = null;
+      this.transferChecking = true;
+      try {
+        const r = await panelFetch(`${JOBS_URL}/preview`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind, dataset: row.name, dataset_id: row.id, params }),
+        });
+        if (!r.ok) return T.jobRefused(await refusalReason(r));
+        const { plan } = await r.json();
+        if (this.selectedDataset()?.id === row.id) {
+          this.transferReview = { kind, row, params, plan };
+        }
+      } catch (e) {
+        return T.jobRefused(e.message);
+      } finally {
+        this.transferChecking = false;
+      }
+      return "";
+    },
+    async approveTransfer() {
+      const review = this.transferReview;
+      if (!this.operator || this.transferChecking || !review ||
+          review.row.id !== this.selectedDataset()?.id) return;
+      this.transferReview = null;
+      this.transferChecking = true;
+      try {
+        const { kind, row, params, plan } = review;
+        const why = await this.submitJob(kind, row, { ...params, approval: plan.approval });
+        this.deleteError = why ? T.jobRefused(why) : "";
+      } finally {
+        this.transferChecking = false;
+      }
     },
     async deleteEpisodes(row) {
       const episodes = parseEpisodes(this.episodesToDelete);

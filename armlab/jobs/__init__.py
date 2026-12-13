@@ -37,6 +37,14 @@ KINDS = {
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
+_HTTP_AUTH = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+")
+_URL_LOGIN = re.compile(r"(https?://)[^\s/@]+@")
+_SECRET_FIELD = re.compile(
+    r"""(?ix)
+    (\b(?:[\w-]*token|[\w-]*password|[\w-]*secret|[\w-]*api[-_]?key)['"]?\s*[:=]\s*)
+    (?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&,;\]}]+)
+    """
+)
 
 
 def _readable(output: str) -> list[str]:
@@ -51,8 +59,22 @@ def jobs_dir() -> Path:
 
 
 def mask(text: str) -> str:
-    """Hide Hugging Face tokens that a library might print."""
-    return _TOKEN.sub("hf_***", text)
+    """Hide credentials that a job or a library might print."""
+    text = _TOKEN.sub("hf_***", text)
+    text = _HTTP_AUTH.sub(r"\1***", text)
+    text = _URL_LOGIN.sub(r"\1***@", text)
+    return _SECRET_FIELD.sub(r"\1***", text)
+
+
+def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
+    source = (record.get("params") or {}).get("path")
+    paths = {str(folder), str(Path.home())}
+    if isinstance(source, str) and Path(source).is_absolute():
+        paths.add(source.rstrip("/\\"))
+    for path in sorted(paths - {"", "/", "\\"}, key=len, reverse=True):
+        for spelling in {path, path.replace("\\", "/"), path.replace("\\", "\\\\")}:
+            text = text.replace(spelling, "[local path]")
+    return mask(text)
 
 
 def now() -> str:
@@ -172,11 +194,13 @@ class Store:
         return records
 
     def log_tail(self, job_id: str, lines: int = 200) -> str:
+        record = self.get(job_id)
         try:
             data = self.log_path(job_id).read_bytes()[-64_000:]
         except FileNotFoundError:
             return ""
-        return mask("\n".join(_readable(data.decode("utf-8", "replace"))[-lines:]))
+        text = "\n".join(_readable(data.decode("utf-8", "replace"))[-lines:])
+        return mask_job(text, record, self.folder)
 
     def request_cancel(self, job_id: str) -> dict[str, Any] | None:
         with self.transaction():

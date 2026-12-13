@@ -278,6 +278,26 @@ def test_tokens_are_masked():
         Store().get("../../etc/passwd")
 
 
+def test_job_api_hides_credentials_and_internal_parameters(jobs):
+    token = "synthetic-secret-value"
+    path = "/local/private/datasets/demo"
+    record = jobs.store.new("ssh_send", "demo", {"path": path, "target": "gpu"})
+    error = f"Authorization: Bearer {token}\ncopy failed: {path}"
+    record.update(state="failed", message=error)
+    jobs.store.write(record)
+    jobs.store.log_path(record["id"]).write_text(error)
+    app = webapp.create_app(FakeWorker(), sessions=None, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as client:
+        rows = client.get("/api/jobs")
+        logs = client.get(f"/api/jobs/{record['id']}/log")
+        for response in (rows, logs):
+            assert response.headers["cache-control"] == "no-store"
+            assert token not in response.text and path not in response.text
+        assert "params" not in rows.json()["jobs"][0]
+        assert "copy failed" in logs.json()["log"]
+    assert jobs.store.get(record["id"])["params"]["path"] == path
+
+
 def test_runner_tracebacks_are_masked_before_reaching_disk(jobs):
     token = "hf_abcdefghijklmnop"
     record = jobs.submit("sleep", None, {"steps": 1, "fail": f"failure with {token}"})
@@ -343,6 +363,28 @@ def test_job_api(jobs):
         assert "step 1" in client.get(f"/api/jobs/{job_id}/log").json()["log"]
         assert client.get("/api/jobs/000000000000/log").status_code == 404
         assert client.post(f"/api/jobs/{job_id}/cancel").status_code == 409
+
+
+def test_transfer_preview_does_not_queue_a_job(jobs, monkeypatch):
+    class Worker(FakeWorker):
+        def job_params(self, kind, dataset, params):
+            assert (kind, dataset, params) == ("ssh_send", "demo", {"target": "gpu"})
+            return {**params, "path": "/local/demo"}
+
+    def preview(params):
+        assert params == {"path": "/local/demo", "target": "gpu"}
+        return {"remove": ["previous.mp4"], "approval": "a" * 64}
+
+    monkeypatch.setattr("armlab.targets.preview", preview)
+    app = webapp.create_app(Worker(), sessions=None, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as client:
+        response = client.post(
+            "/api/jobs/preview",
+            json={"kind": "ssh_send", "dataset": "demo", "params": {"target": "gpu"}},
+        )
+    assert response.status_code == 200
+    assert response.json()["plan"]["remove"] == ["previous.mp4"]
+    assert not jobs.store.list()
 
 
 def test_jobs_command(jobs, capsys):

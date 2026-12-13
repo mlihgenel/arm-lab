@@ -15,11 +15,21 @@ from typing import Any
 
 from armlab.datasets_tools import validate
 from armlab.recording import read_sidecar, update_sidecar
-from armlab.transfer_files import stage_dataset
+from armlab.transfer_files import require_approval, stage_dataset, transfer_plan
 
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 DEFAULT_TAGS = ["LeRobot", "so101", "armlab"]
 LOGIN_HINT = "run `hf auth login` (or `huggingface-cli login`) on the robot computer"
+DATASET_URL_PREFIX = "https://huggingface.co/datasets/"
+
+
+def dataset_url(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.startswith(DATASET_URL_PREFIX):
+        return None
+    repo = value.removeprefix(DATASET_URL_PREFIX)
+    if ".." in repo or not REPO_ID.fullmatch(repo):
+        return None
+    return value
 
 
 def identity() -> dict[str, Any]:
@@ -67,10 +77,45 @@ def save_transfer_sidecar(ctx, path: Path, change) -> None:
         ctx.log(f"warning: could not update the local transfer history: {exc}")
 
 
+def _inspect(api, repo_id: str, private: bool, files: dict[str, int]) -> tuple[Any, dict]:
+    from huggingface_hub.errors import RepositoryNotFoundError
+
+    try:
+        existing = api.repo_info(repo_id, repo_type="dataset")
+    except RepositoryNotFoundError:
+        existing = None
+    revision = None
+    current = {}
+    if existing is not None:
+        if private and not existing.private:
+            raise RuntimeError(f"{repo_id} exists and is public; choose another name")
+        revision = existing.sha
+        current = {
+            name: None
+            for name in api.list_repo_files(repo_id, repo_type="dataset", revision=revision)
+            if name.startswith(("meta/", "data/", "videos/"))
+        }
+    is_private = private if existing is None else existing.private
+    visibility = "private" if is_private else "public"
+    destination = f"{DATASET_URL_PREFIX}{repo_id} ({visibility})"
+    return existing, transfer_plan(destination, files, current, revision=revision)
+
+
+def preview(params: dict) -> dict:
+    from huggingface_hub import HfApi
+
+    repo_id, private, _ = check_request(
+        params["repo_id"], params.get("private", True), params.get("license", "apache-2.0")
+    )
+    with stage_dataset(Path(params["path"])) as (staged, files):
+        ready_dataset(staged)
+        return _inspect(HfApi(), repo_id, private, files)[1]
+
+
 def run(params: dict, ctx) -> dict:
     """The ``hub_push`` job."""
     from huggingface_hub import HfApi
-    from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError
+    from huggingface_hub.errors import RevisionNotFoundError
     from lerobot.datasets.lerobot_dataset import (
         CODEBASE_VERSION,
         LeRobotDataset,
@@ -85,24 +130,8 @@ def run(params: dict, ctx) -> dict:
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
         api = HfApi()
-        try:
-            existing = api.repo_info(repo_id, repo_type="dataset")
-        except RepositoryNotFoundError:
-            existing = None
-        if existing is not None and private and not existing.private:
-            # uploading does not change the visibility of an existing repository
-            raise RuntimeError(f"{repo_id} exists and is public; choose another name")
-        if existing is not None:
-            remote = api.list_repo_files(repo_id, repo_type="dataset")
-            extra = sorted(
-                name
-                for name in remote
-                if name.startswith(("meta/", "data/", "videos/")) and name not in files
-            )
-            if extra:
-                raise RuntimeError(
-                    f"destination has files that would be removed, e.g. {extra[0]!r}"
-                )
+        existing, plan = _inspect(api, repo_id, private, files)
+        require_approval(plan, params.get("approval"))
         ctx.progress(None, "uploading")
         ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
         dataset = LeRobotDataset(f"local/{path.name}", root=staged)
@@ -112,18 +141,21 @@ def run(params: dict, ctx) -> dict:
             license=license_,
             repo_id=repo_id,
         )
-        api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=True)
+        if existing is None:
+            api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=False)
         api.upload_folder(
             repo_id=repo_id,
             folder_path=staged,
             repo_type="dataset",
             allow_patterns=list(files),
+            parent_commit=existing.sha if existing is not None else None,
+            delete_patterns=plan["remove"] or None,
         )
     card.push_to_hub(repo_id=repo_id, repo_type="dataset")
     with contextlib.suppress(RevisionNotFoundError):
         api.delete_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
     api.create_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
-    url = f"https://huggingface.co/datasets/{repo_id}"
+    url = f"{DATASET_URL_PREFIX}{repo_id}"
     save_transfer_sidecar(
         ctx,
         path,

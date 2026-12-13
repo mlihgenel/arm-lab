@@ -3,7 +3,7 @@
 
 const healthMixin = {
     stateLabel() { return this.status.state || T.none; },
-    badgeClass() { return BADGE[this.status.state] || ""; },
+    badgeClass() { return this.status.worker_stale ? "" : BADGE[this.status.state] || ""; },
     hzText() { return this.status.hz == null ? `${T.none} Hz` : `${this.status.hz.toFixed(1)} Hz`; },
     // A marker on a joint strip where the saved rest pose is.
     restMarkStyle(name) {

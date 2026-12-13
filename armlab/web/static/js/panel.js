@@ -64,6 +64,8 @@ function panel() {
     upload: null, // the drawer's Hugging Face form
     targets: [], // computers to send datasets to (targets.yaml)
     sendTarget: "",
+    transferReview: null,
+    transferChecking: false,
     routed: false,
 
     setTheme(theme) {
