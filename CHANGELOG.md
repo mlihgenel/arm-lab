@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- `armlab setup` refuses to give one serial port to both arms, even when it is written two ways
+  (`COM4`/`com4`, `/dev/cu.*`/`/dev/tty.*`, a by-id link), and checks the USB serial number again
+  when a port is re-plugged or before the device file is written.
 - Every camera in the device file is tracked by name. A second camera that stops is named in the
   warning and in the discarded episode's message, no episode starts without it, and the panel
   lists each camera's state.

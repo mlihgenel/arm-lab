@@ -12,12 +12,13 @@ import argparse
 import glob
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import yaml
 
-from armlab import oscompat, paths, serialports
+from armlab import oscompat, paths, portsetup, serialports
+from armlab.serialports import SerialPort
 
 Ask = Callable[[str], str]
 
@@ -39,9 +40,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
 # ------------------------------------------------------------------------------ discovery
 
 
-def serial_ports() -> list[str]:
-    """USB serial ports, named as the device file stores them (armlab/serialports.py)."""
-    return [p.device for p in serialports.list_ports()]
+def serial_ports() -> Sequence[SerialPort | str]:
+    """Take one snapshot of the USB ports and their identities."""
+    return serialports.list_ports()
 
 
 def usb_serial(port: str) -> str | None:
@@ -93,9 +94,39 @@ def _choose(ask: Ask | None, label: str, options: list[str], default: str | None
     return answer
 
 
-def find_arm_ports(ask: Ask) -> tuple[str, str]:
-    """Unplug-and-see: the port that disappears belongs to the arm that was unplugged."""
-    before = set(serial_ports())
+def _scan_ports() -> tuple[SerialPort, ...]:
+    # Name-only discovery can still supply a serial lookup separately.
+    ports = (
+        item if isinstance(item, SerialPort) else SerialPort(item, usb_serial(item), "")
+        for item in serial_ports()
+    )
+    return portsetup.candidate_ports(ports, key=serialports.port_key)
+
+
+def _unplugged(before: tuple[SerialPort, ...], role: str) -> SerialPort:
+    delta = portsetup.unplug_delta(before, _scan_ports(), key=serialports.port_key)
+    if len(delta.removed) != 1:
+        raise SetupError(f"expected one port to disappear, saw {len(delta.removed)}; try again")
+    if delta.added:
+        raise SetupError(f"serial ports changed while identifying the {role}; try again")
+    (port,) = delta.removed
+    if port.serial_number and sum(p.serial_number == port.serial_number for p in before) > 1:
+        # Two boards with the same serial can only be identified by their unchanged paths.
+        return SerialPort(port.device, None, port.description)
+    return port
+
+
+def _returned_port(expected: SerialPort, ports: tuple[SerialPort, ...], role: str) -> SerialPort:
+    match = portsetup.compare_identity(expected, ports, key=serialports.port_key)
+    if match.status == "missing":
+        raise SetupError(f"the {role} port did not come back; check the cable")
+    if match.status in ("mismatch", "ambiguous") or match.port is None:
+        raise SetupError(f"the {role} USB adapter could not be verified; check the cable")
+    return match.port
+
+
+def _identify_arm_ports(ask: Ask) -> tuple[SerialPort, SerialPort]:
+    before = _scan_ports()
     if len(before) < 2:
         raise SetupError(
             f"found {len(before)} serial port(s); plug in both arms' USB cables "
@@ -103,23 +134,52 @@ def find_arm_ports(ask: Ask) -> tuple[str, str]:
         )
     print(f"Found {len(before)} serial ports.")
     ask("Unplug the USB cable of the FOLLOWER arm (the one that moves), then press Enter ")
-    gone = before - set(serial_ports())
-    if len(gone) != 1:
-        raise SetupError(f"expected one port to disappear, saw {len(gone)}; try again")
-    follower = gone.pop()
+    removed = _unplugged(before, "follower")
     ask("Plug it back in, then press Enter ")
-    rest = sorted(set(serial_ports()) - {follower})
-    if follower not in serial_ports():
-        raise SetupError("the follower port did not come back; check the cable")
-    if len(rest) == 1:
-        return follower, rest[0]
-    ask("Now unplug the USB cable of the LEADER arm (the one you move by hand), then press Enter ")
-    gone = set(rest) - set(serial_ports())
-    if len(gone) != 1:
-        raise SetupError(f"expected one port to disappear, saw {len(gone)}; try again")
-    leader = gone.pop()
-    ask("Plug it back in, then press Enter ")
-    return follower, leader
+    returned = _scan_ports()
+    follower = _returned_port(removed, returned, "follower")
+    if len(before) == len(returned) == 2:
+        # The existing two-port flow only uses the other adapter from the first scan.
+        (other,) = [
+            p
+            for p in before
+            if serialports.port_key(p.device) != serialports.port_key(removed.device)
+        ]
+        if other.serial_number and other.serial_number == follower.serial_number:
+            other = SerialPort(other.device, None, other.description)
+        leader = _returned_port(other, returned, "leader")
+    else:
+        ask(
+            "Now unplug the USB cable of the LEADER arm (the one you move by hand), "
+            "then press Enter "
+        )
+        leader = _unplugged(returned, "leader")
+        if serialports.port_key(leader.device) == serialports.port_key(follower.device):
+            raise SetupError("the follower was unplugged instead of the leader; try again")
+        ask("Plug it back in, then press Enter ")
+        returned = _scan_ports()
+        follower = _returned_port(follower, returned, "follower")
+        leader = _returned_port(leader, returned, "leader")
+    f_serial, l_serial = _validate_roles(follower.device, leader.device, returned)
+    return (
+        SerialPort(follower.device, f_serial, follower.description),
+        SerialPort(leader.device, l_serial, leader.description),
+    )
+
+
+def _validate_roles(
+    follower: str, leader: str, ports: tuple[SerialPort, ...] = ()
+) -> tuple[str | None, str | None]:
+    try:
+        return portsetup.validate_roles(follower, leader, ports, key=serialports.port_key)
+    except ValueError as exc:
+        raise SetupError(str(exc)) from exc
+
+
+def find_arm_ports(ask: Ask) -> tuple[str, str]:
+    """Identify the ports by unplugging and reconnecting the selected arms."""
+    follower, leader = _identify_arm_ports(ask)
+    return follower.device, leader.device
 
 
 # ------------------------------------------------------------------------------ output
@@ -223,7 +283,16 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
     if not (follower_port and leader_port):
         if ask is None:
             raise SetupError("--follower-port and --leader-port are required with --yes")
-        follower_port, leader_port = find_arm_ports(ask)
+        identified = _identify_arm_ports(ask)
+        follower_port, leader_port = (port.device for port in identified)
+    else:
+        # Explicit ports remain valid for offline setup. Lock any USB identity seen now.
+        _validate_roles(follower_port, leader_port)
+        saved = _validate_roles(follower_port, leader_port, _scan_ports())
+        identified = tuple(
+            SerialPort(port, usb, "")
+            for port, usb in zip((follower_port, leader_port), saved, strict=True)
+        )
     print(f"Follower: {follower_port}\nLeader:   {leader_port}")
 
     calib_dir = Path(args.calibration_dir or default_calibration_dir()).expanduser()
@@ -253,9 +322,13 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
             )
     camera = None if camera.lower() == "none" else camera
 
-    serials = (usb_serial(follower_port), usb_serial(leader_port))
-    if all(serials) and serials[0] == serials[1]:
-        serials = (None, None)  # two adapters with one serial number cannot tell the arms apart
+    current = _scan_ports()
+    for role, port in zip(("follower", "leader"), identified, strict=True):
+        if port.serial_number:
+            match = portsetup.compare_identity(port, current, key=serialports.port_key)
+            if match.status != "match":
+                raise SetupError(f"the {role} serial port changed during setup; try again")
+    serials = _validate_roles(follower_port, leader_port, current)
     text = render(
         name,
         (follower_port, follower_id),

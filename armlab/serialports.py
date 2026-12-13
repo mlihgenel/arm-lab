@@ -67,18 +67,20 @@ def list_ports() -> list[SerialPort]:
     return sorted(found, key=lambda p: p.device)
 
 
-def _same(a: str, b: str) -> bool:
+def port_key(device: str) -> str:
+    """Canonical name for comparing aliases without opening a serial device."""
     if sys.platform == "win32":
-        return a.upper() == b.upper()  # com4 and COM4 are the same port
-    if sys.platform == "darwin":
-        a, b = (x.replace("/dev/cu.", "/dev/tty.", 1) for x in (a, b))
-    return a == b or os.path.realpath(a) == os.path.realpath(b)
+        return device.replace("/", "\\").upper().removeprefix("\\\\.\\")
+    if sys.platform == "darwin" and device.startswith("/dev/cu."):
+        device = "/dev/tty." + device.removeprefix("/dev/cu.")
+    return os.path.realpath(device)
 
 
 def find(device: str, ports: list[SerialPort] | None = None) -> SerialPort | None:
     """The listed port a device-file name refers to (by-id link, cu./tty. twin, COM case)."""
+    expected = port_key(device)
     for p in list_ports() if ports is None else ports:
-        if _same(p.device, device):
+        if port_key(p.device) == expected:
             return p
     return None
 
