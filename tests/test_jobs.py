@@ -278,6 +278,16 @@ def test_tokens_are_masked():
         Store().get("../../etc/passwd")
 
 
+@pytest.mark.parametrize(
+    "source", ["/local/private/datasets/demo", "C:\\Users\\me\\datasets\\demo"]
+)
+def test_job_paths_are_masked_whatever_os_wrote_them(tmp_path, source):
+    from armlab.jobs import mask_job
+
+    text = mask_job(f"copy failed: {source}", {"params": {"path": source}}, tmp_path)
+    assert source not in text and "[local path]" in text
+
+
 def test_job_api_hides_credentials_and_internal_parameters(jobs):
     token = "synthetic-secret-value"
     path = "/local/private/datasets/demo"

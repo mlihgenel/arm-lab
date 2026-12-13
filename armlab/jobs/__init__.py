@@ -20,7 +20,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from armlab import oscompat, paths
@@ -69,7 +69,10 @@ def mask(text: str) -> str:
 def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
     source = (record.get("params") or {}).get("path")
     paths = {str(folder), str(Path.home())}
-    if isinstance(source, str) and Path(source).is_absolute():
+    # A job record may come from the other OS family (a Windows panel on a Linux robot).
+    if isinstance(source, str) and (
+        PurePosixPath(source).is_absolute() or PureWindowsPath(source).is_absolute()
+    ):
         paths.add(source.rstrip("/\\"))
     for path in sorted(paths - {"", "/", "\\"}, key=len, reverse=True):
         for spelling in {path, path.replace("\\", "/"), path.replace("\\", "\\\\")}:
