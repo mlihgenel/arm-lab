@@ -17,7 +17,8 @@ from pathlib import Path
 
 import yaml
 
-from armlab import oscompat, paths, portsetup, serialports
+from armlab import camerasetup, oscompat, paths, portsetup, serialports
+from armlab.camerasetup import CameraDraft
 from armlab.serialports import SerialPort
 
 Ask = Callable[[str], str]
@@ -30,7 +31,16 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--follower-id", default=None, help="follower calibration id")
     p.add_argument("--leader-id", default=None, help="leader calibration id")
     p.add_argument("--calibration-dir", default=None, help="LeRobot calibration folder")
-    p.add_argument("--camera", default=None, help="camera path or index, or 'none'")
+    p.add_argument(
+        "--camera",
+        action="append",
+        default=None,
+        metavar="[NAME=]PATH",
+        help="a camera path or index, or 'none'. Repeat for more cameras, naming them "
+        "(--camera front=/dev/v4l/by-id/... --camera wrist=1). The first is the primary one.",
+    )
+    p.add_argument("--camera-size", default="640x480", help="width x height (default 640x480)")
+    p.add_argument("--camera-fps", type=int, default=30, help="frames per second (default 30)")
     p.add_argument("--force", action="store_true", help="overwrite an existing device file")
     p.add_argument(
         "--yes", action="store_true", help="never ask; fail if a required value is missing"
@@ -52,6 +62,8 @@ def usb_serial(port: str) -> str | None:
 
 def cameras() -> list[str]:
     """Linux cameras by stable path. macOS and Windows have no such list: use an index."""
+    if not sys.platform.startswith("linux"):
+        return []
     found = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
     return found or sorted(glob.glob("/dev/v4l/by-path/*-video-index0"))
 
@@ -176,6 +188,80 @@ def _validate_roles(
         raise SetupError(str(exc)) from exc
 
 
+def _camera_links() -> dict[str, str]:
+    """Linux by-id / by-path links and where they point (empty elsewhere)."""
+    links: dict[str, str] = {}
+    if not sys.platform.startswith("linux"):
+        return links  # no such links: a camera is an index
+    for folder in ("by-id", "by-path"):
+        for link in glob.glob(f"/dev/v4l/{folder}/*-video-index0"):
+            links[link] = os.path.realpath(link)
+    return links
+
+
+def _choose_cameras(args: argparse.Namespace, ask: Ask | None) -> list[CameraDraft]:
+    """The cameras of the new device file. Nothing is opened: see armlab/camerasetup.py."""
+    try:
+        size = camerasetup.parse_size(_given(getattr(args, "camera_size", None), "640x480"))
+        fps = _given(getattr(args, "camera_fps", None), 30)
+        specs = args.camera
+        if isinstance(specs, str):
+            specs = [specs]
+        if specs is None:
+            specs = _ask_cameras(ask)
+        specs = [spec for spec in specs if spec.strip().lower() != "none"]
+        drafts = [
+            camerasetup.parse_camera(spec, first=i == 0, size=size, fps=fps)
+            for i, spec in enumerate(specs)
+        ]
+        if not sys.platform.startswith("linux"):
+            for draft in drafts:
+                if draft.path.startswith("/dev/"):
+                    raise camerasetup.CameraSetupError(
+                        f"camera {draft.name!r}: on macOS and Windows a camera is an index such "
+                        f"as 0, not {draft.path!r} (`/dev/...` paths exist only on Linux)"
+                    )
+        links = _camera_links()
+        fixed = []
+        for draft in drafts:
+            stable = camerasetup.stable_path(draft.path, links)
+            if stable:
+                print(
+                    f"note: {draft.path} can change between reboots; using {stable} "
+                    f"for camera {draft.name!r}"
+                )
+                draft = CameraDraft(draft.name, stable, draft.width, draft.height, draft.fps)
+            fixed.append(draft)
+        return camerasetup.validate(fixed)
+    except camerasetup.CameraSetupError as exc:
+        raise SetupError(str(exc)) from exc
+
+
+def _given(value, default):
+    """A value the user did give (0 included), else the default."""
+    return default if value is None else value
+
+
+def _ask_cameras(ask: Ask | None) -> list[str]:
+    cams = cameras()
+    if ask is None:
+        return [cams[0]] if len(cams) == 1 else []
+    if cams:
+        print("Cameras:")
+    else:
+        print("No camera listed (macOS and Windows have no list): 0 is the first camera.")
+    first = _choose(ask, "Camera (path, index or 'none')", cams, cams[0] if cams else "none")
+    if first.strip().lower() == "none":
+        return []
+    chosen = [first]
+    while len(chosen) < camerasetup.MAX_CAMERAS:
+        more = ask("Another camera? NAME=PATH (empty to finish): ").strip()
+        if not more:
+            break
+        chosen.append(more)
+    return chosen
+
+
 def find_arm_ports(ask: Ask) -> tuple[str, str]:
     """Identify the ports by unplugging and reconnecting the selected arms."""
     follower, leader = _identify_arm_ports(ask)
@@ -190,7 +276,7 @@ def render(
     follower: tuple[str, str],
     leader: tuple[str, str],
     calib_dir: str,
-    camera: str | None,
+    cameras: list[CameraDraft],
     serials: tuple[str | None, str | None] = (None, None),
 ) -> str:
     """Annotated device file. Values are dumped with YAML quoting."""
@@ -203,19 +289,18 @@ def render(
             return f"  usb_serial: {q(v)} # this USB adapter; a swapped cable is refused\n"
         return "  # usb_serial: ... # the adapter's serial number, if it has one\n"
 
-    cam = (
-        f"""cameras: # the first camera is shown in the panel and recorded
-  front:
-    type: opencv
-    path: {q(camera)} # a device path or an index such as "0"
-    width: 640
-    height: 480
-    fps: 30
-    # fourcc: YUYV # set only if your camera needs it
-"""
-        if camera
-        else "cameras: {} # add one later: see docs/configuration.md\n"
-    )
+    if cameras:
+        lines = ["cameras: # the first camera is shown in the panel; all of them are recorded\n"]
+        for cam in cameras:
+            lines.append(
+                f"  {q(cam.name)}:\n    type: opencv\n"
+                f'    path: {q(cam.path)} # a device path or an index such as "0"\n'
+                f"    width: {cam.width}\n    height: {cam.height}\n    fps: {cam.fps}\n"
+            )
+        lines.append("    # fourcc: YUYV # set only if your camera needs it\n")
+        cam_text = "".join(lines)
+    else:
+        cam_text = "cameras: {} # add one later: see docs/configuration.md\n"
     return f"""# Device file written by `armlab setup`. Reference: docs/configuration.md
 name: {q(name)}
 
@@ -235,7 +320,7 @@ teleop: # leader arm
 {serial(serials[1])}
 calibration_dir: {q(calib_dir)}
 
-{cam}
+{cam_text}
 preview:
   width: 320 # JPEG width in the panel (320 or 640, switchable live)
   quality: 70
@@ -307,20 +392,7 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
         ask, "Leader calibration id", l_ids, l_ids[0] if len(l_ids) == 1 else "leader_arm"
     )
 
-    camera = args.camera
-    if camera is None:
-        cams = cameras()
-        if ask is None:
-            camera = cams[0] if len(cams) == 1 else "none"
-        else:
-            if cams:
-                print("Cameras:")
-            else:
-                print("No camera listed (macOS and Windows have no list): 0 is the first camera.")
-            camera = _choose(
-                ask, "Camera (path, index or 'none')", cams, cams[0] if cams else "none"
-            )
-    camera = None if camera.lower() == "none" else camera
+    drafts = _choose_cameras(args, ask)
 
     current = _scan_ports()
     for role, port in zip(("follower", "leader"), identified, strict=True):
@@ -334,7 +406,7 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
         (follower_port, follower_id),
         (leader_port, leader_id),
         str(calib_dir),
-        camera,
+        drafts,
         serials,
     )
     path.parent.mkdir(parents=True, exist_ok=True)

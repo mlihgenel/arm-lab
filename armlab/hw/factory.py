@@ -57,7 +57,10 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
     if device.is_mock:
         from armlab.recording import mock_dataset_factory
 
-        return mock_dataset_factory(slow="slow_save" in set(faults))
+        return mock_dataset_factory(
+            slow="slow_save" in set(faults),
+            cameras={k: (c.height, c.width) for k, c in device.cameras.items()} or None,
+        )
     from armlab.recording import lerobot_dataset_factory
 
     def make(path, repo_id, task, fps):

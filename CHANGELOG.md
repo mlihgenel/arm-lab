@@ -4,6 +4,9 @@
 
 First release as arm-lab.
 
+- `armlab setup` takes several named cameras (`--camera front=PATH --camera wrist=1`, `--camera-size`,
+  `--camera-fps`), refuses duplicates, prefers stable Linux paths and never opens a camera.
+  Continuing a dataset checks its cameras and their size before the session opens.
 - `armlab setup` refuses to give one serial port to both arms, even when it is written two ways
   (`COM4`/`com4`, `/dev/cu.*`/`/dev/tty.*`, a by-id link), and checks the USB serial number again
   when a port is re-plugged or before the device file is written.

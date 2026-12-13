@@ -37,9 +37,9 @@ def short_episodes(monkeypatch):
 class Factory:
     """Mock dataset factory that remembers the datasets it created."""
 
-    def __init__(self, slow: bool = False):
+    def __init__(self, slow: bool = False, cameras=None):
         self.made: list[MockDataset] = []
-        self._make = mock_dataset_factory(slow=slow)
+        self._make = mock_dataset_factory(slow=slow, cameras=cameras)
 
     def __call__(self, path, repo_id, task, fps, *, append=False):
         ds = self._make(path, repo_id, task, fps, append=append)
@@ -1240,7 +1240,7 @@ def two_cameras(tmp_path):
     """A rig whose follower has a second camera, "wrist", next to "front"."""
     from armlab.hw.mock import MockCamera
 
-    factory = Factory()
+    factory = Factory(cameras={"front": (480, 640), "wrist": (480, 640)})
     rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path / "datasets")
     rig.follower.camera = ("front", rig.camera)
     wrist_cfg = rig.device.cameras["front"].model_copy()
@@ -1442,3 +1442,134 @@ def test_three_cameras_fail_independently():
     assert stalled("camera_stall:side,camera_stall") == {"front", "side"}
     with pytest.raises(ValueError, match="unknown fault"):
         parse_faults("camera_stall2")
+
+
+def _dataset_with_cameras(tmp_path, features):
+    ds = MockDataset(tmp_path / "old", "local/old", "t", 30)
+    ds.add_frame({"a.pos": 0.0}, {})
+    ds.save_episode()
+    ds.close()
+    info = json.loads((ds.path / "meta" / "info.json").read_text())
+    info["features"] = features
+    (ds.path / "meta" / "info.json").write_text(json.dumps(info))
+    write_sidecar(ds.path, {"recording_status": "complete", "episodes_saved": 1, "calibration": {}})
+    return ds.path
+
+
+@pytest.mark.parametrize(
+    ("features", "cameras", "expected"),
+    [
+        ({"observation.images.front": {"shape": [480, 640, 3]}}, {"front": (480, 640)}, None),
+        ({"observation.images.front": {"dtype": "video"}}, {"front": (480, 640)}, None),
+        (
+            {"observation.images.front": {"shape": [480, 640, 3]}},
+            {"front": (720, 1280)},
+            "[480, 640, 3] (height, width, channels), this device records [720, 1280, 3]",
+        ),
+        (
+            {"observation.images.front": {"shape": [480, 640, 3]}},
+            {"front": (480, 640), "wrist": (480, 640)},
+            "has cameras the dataset does not: wrist",
+        ),
+        (
+            {"observation.images.front": {}, "observation.images.wrist": {}},
+            {"front": (480, 640)},
+            "dataset has cameras this device does not: wrist",
+        ),
+        ({"observation.images.top": {}}, {"front": (480, 640)}, "does not: top"),
+        ({}, {"front": (480, 640)}, "cannot be read"),
+        ([], {"front": (480, 640)}, "cannot be read"),
+        ({"observation.images.front": "video"}, {"front": (480, 640)}, "cannot be read"),
+        # known features without a camera, and a device that has one
+        ({"observation.state": {"dtype": "float32"}}, {"front": (480, 640)}, "does not: front"),
+        ({"observation.state": {"dtype": "float32"}}, {}, None),
+        ({"observation.images.front": {"dtype": "float32"}}, {"front": (480, 640)}, "float32"),
+        (
+            {"observation.images.front": {"shape": [480, 640, 1]}},
+            {"front": (480, 640)},
+            "[480, 640, 1]",
+        ),
+        (
+            {"observation.images.front": {"shape": [3, 480, 640]}},
+            {"front": (480, 640)},
+            "[3, 480, 640] (height, width, channels)",
+        ),
+        (
+            {"observation.images.front": {"shape": "tall"}},
+            {"front": (480, 640)},
+            "unreadable shape",
+        ),
+        ({"observation.images.front": {"shape": [480, 640]}}, {"front": (480, 640)}, "unreadable"),
+        (
+            {"observation.images.front": {"shape": [480, 640, True]}},
+            {"front": (480, 640)},
+            "unreadable",
+        ),
+    ],
+)
+def test_continuing_checks_the_camera_schema_before_a_session_opens(
+    tmp_path, features, cameras, expected
+):
+    from armlab.recording import append_problem
+
+    path = _dataset_with_cameras(tmp_path, features)
+    problem = append_problem(path, 30, {}, cameras)  # never raises, whatever info.json holds
+    assert (problem is None) if expected is None else (expected in problem)
+    assert append_problem(path, 30, {}) is None  # without cameras the old checks are unchanged
+
+
+def test_continue_with_another_camera_is_refused_by_the_worker(two_cameras):
+    rig, factory, _ = two_cameras
+    start(rig, name="old", episodes=1, episode_s=0.3)
+    ds = factory.made[0]
+    record_one(rig)
+    assert closed(rig)
+    info = json.loads((ds.path / "meta" / "info.json").read_text())
+    info["features"] = {"observation.images.front": {"dtype": "video"}}
+    (ds.path / "meta" / "info.json").write_text(json.dumps(info))
+    refused = continue_recording(rig, name="old")
+    assert (
+        isinstance(refused, ErrorMsg) and "cameras the dataset does not: wrist" in refused.message
+    )
+
+
+def test_a_dataset_with_two_cameras_can_be_continued_with_the_same_two(two_cameras):
+    rig, factory, _ = two_cameras
+    start(rig, name="pair", episodes=1, episode_s=0.3)
+    record_one(rig)
+    assert closed(rig)
+    info = json.loads((factory.made[0].path / "meta" / "info.json").read_text())
+    assert sorted(info["features"]) == [
+        "observation.images.front",
+        "observation.images.wrist",
+    ]  # the mock records the schema of the device file
+    assert isinstance(continue_recording(rig, name="pair"), Ack)
+
+
+def test_a_broken_camera_description_is_a_refusal_not_a_fault(two_cameras):
+    rig, factory, _ = two_cameras
+    start(rig, name="odd", episodes=1, episode_s=0.3)
+    record_one(rig)
+    assert closed(rig)
+    info_path = factory.made[0].path / "meta" / "info.json"
+    for broken in (["observation.images.front"], "text", {"observation.images.front": 5}):
+        info = json.loads(info_path.read_text())
+        info["features"] = broken
+        info_path.write_text(json.dumps(info))
+        refused = continue_recording(rig, name="odd")
+        assert isinstance(refused, ErrorMsg) and refused.code == ErrorCode.RANGE
+        assert "cannot be read" in refused.message
+        assert rig.state == State.IDLE  # the worker did not fall into ERROR
+    info_path.write_text("[1, 2]")  # not even a JSON object
+    refused = continue_recording(rig, name="odd")
+    assert isinstance(refused, ErrorMsg) and rig.state == State.IDLE
+
+
+def test_a_single_camera_with_another_name_is_written_and_checked_by_that_name(tmp_path):
+    ds = MockDataset(tmp_path / "w", "local/w", "t", 30, cameras={"wrist": (480, 640)})
+    ds.add_frame({"a.pos": 0.0}, {})
+    ds.save_episode()
+    ds.close()
+    info = json.loads((ds.path / "meta" / "info.json").read_text())
+    assert list(info["features"]) == ["observation.images.wrist"]
+    assert info["features"]["observation.images.wrist"]["shape"] == [480, 640, 3]

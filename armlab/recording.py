@@ -159,8 +159,62 @@ def episodes_in(path: Path) -> int | None:
         return None
 
 
-def append_problem(path: Path, fps: int, calibration: dict[str, str | None]) -> str | None:
-    """Why more episodes must not be added to the dataset at ``path``, or None."""
+UNREADABLE_CAMERAS = "the dataset's camera information cannot be read: it is not a LeRobot dataset"
+
+
+def camera_schema_problem(info: object, cameras: dict[str, tuple[int, int]]) -> str | None:
+    """Why the cameras of ``info.json`` and the device's ``cameras`` (name -> (height, width))
+    cannot share one dataset, or None. Never raises: whatever ``info`` holds is checked.
+
+    This is an early filter for the clear cases (a camera more or less, another size, a
+    different shape or type). LeRobot's own comparison, with the axis names, still runs when the
+    dataset is opened."""
+    features = info.get("features") if isinstance(info, dict) else None
+    if not isinstance(features, dict) or not features:
+        return UNREADABLE_CAMERAS
+    prefix = "observation.images."
+    recorded: dict[str, dict] = {}
+    for key, feature in features.items():
+        if isinstance(key, str) and key.startswith(prefix):
+            if not isinstance(feature, dict):
+                return UNREADABLE_CAMERAS
+            recorded[key.removeprefix(prefix)] = feature
+    missing = sorted(set(recorded) - set(cameras))
+    if missing:
+        return f"the dataset has cameras this device does not: {', '.join(missing)}"
+    extra = sorted(set(cameras) - set(recorded))
+    if extra:
+        return f"this device has cameras the dataset does not: {', '.join(extra)}"
+    for name, feature in recorded.items():
+        dtype = feature.get("dtype")
+        if dtype is not None and dtype not in ("video", "image"):
+            return f"camera {name} is stored as {dtype}, not as video or images"
+        shape = feature.get("shape")
+        height, width = cameras[name]
+        if shape is not None and (
+            not isinstance(shape, list)
+            or len(shape) != 3
+            or not all(isinstance(n, int) and not isinstance(n, bool) for n in shape)
+        ):
+            return f"camera {name} has an unreadable shape in the dataset: {shape}"
+        if shape is not None and shape != [height, width, 3]:
+            return (
+                f"camera {name} was recorded as {shape} (height, width, channels), "
+                f"this device records {[height, width, 3]}"
+            )
+    return None
+
+
+def append_problem(
+    path: Path,
+    fps: int,
+    calibration: dict[str, str | None],
+    cameras: dict[str, tuple[int, int]] | None = None,
+) -> str | None:
+    """Why more episodes must not be added to the dataset at ``path``, or None.
+
+    With ``cameras`` (name -> (height, width)) the cameras are compared too, before a session
+    opens, instead of at the first frame."""
     try:
         info = json.loads((path / "meta" / "info.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -186,6 +240,8 @@ def append_problem(path: Path, fps: int, calibration: dict[str, str | None]) -> 
     for role, sha in (side.get("calibration") or {}).items():
         if sha and calibration.get(role) and sha != calibration[role]:
             return f"the {role} calibration changed since this dataset was recorded"
+    if cameras is not None:
+        return camera_schema_problem(info, cameras)
     return None
 
 
@@ -381,9 +437,11 @@ class MockDataset:
         *,
         slow: bool = False,
         append: bool = False,
+        cameras: dict[str, tuple[int, int]] | None = None,
     ):
         if path.exists() and not append:
             raise FileExistsError(path)
+        self.cameras = cameras  # name -> (height, width); None: one camera "front", no shape
         self.path = path
         self.repo_id = repo_id
         self.task = task
@@ -443,16 +501,28 @@ class MockDataset:
             "robot_type": "mock",
             "total_episodes": len(self.episode_lengths),
             "total_frames": sum(self.episode_lengths),
-            "features": {"observation.images.front": {"dtype": "video"}},
+            "features": {
+                f"observation.images.{name}": (
+                    {"dtype": "video"}
+                    if size is None
+                    else {"dtype": "video", "shape": [size[0], size[1], 3]}
+                )
+                for name, size in (self.cameras or {"front": None}).items()
+            },
         }
         (meta / "info.json").write_text(json.dumps(info), encoding="utf-8")
 
 
-def mock_dataset_factory(slow: bool = False) -> DatasetFactory:
+def mock_dataset_factory(
+    slow: bool = False, cameras: dict[str, tuple[int, int]] | None = None
+) -> DatasetFactory:
+    """Mock datasets. With ``cameras`` (name -> (height, width), from the device file) they
+    record the schema of that device, so continuing a mock dataset behaves like a real one."""
+
     def make(
         path: Path, repo_id: str, task: str, fps: int, *, append: bool = False
     ) -> DatasetBackend:
-        return MockDataset(path, repo_id, task, fps, slow=slow, append=append)
+        return MockDataset(path, repo_id, task, fps, slow=slow, append=append, cameras=cameras)
 
     return make
 

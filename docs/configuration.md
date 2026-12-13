@@ -91,6 +91,21 @@ keep `usb_serial` set there.
 | `fps` | int | 30 | Capture rate |
 | `fourcc` | string | none | Pixel format such as `YUYV` or `MJPG`, only if the camera needs it |
 
+Name each camera in lowercase letters, digits and `_` (`front`, `wrist`): the name becomes the
+dataset feature `observation.images.<name>`. The first one is the primary camera: the panel
+previews it and the legacy `camera` status describes it. Every camera is recorded and watched by
+name (`status.cameras`). `armlab setup` takes the cameras as `--camera front=PATH --camera
+wrist=1 [--camera-size 640x480] [--camera-fps 30]`, refuses a name or a camera used twice, and on
+Linux replaces a plain `/dev/videoN` by its `/dev/v4l/by-id` link, which survives a reboot. Setup
+only lists and checks names: it never opens a camera, so the macOS and Windows camera permission
+is asked when the panel first previews or records.
+
+Continuing a dataset (`append`) is refused before the session opens when its cameras, their
+height x width x channels or their type differ from the device file, or when the dataset's camera
+information cannot be read. LeRobot's own check, with the axis names, still runs when the dataset
+is opened. On macOS and Windows a camera is an index (`0`); on Linux `0`, `/dev/video0` and the
+by-id link to it are one camera, and `setup` refuses to list it twice.
+
 ### `loop`
 
 | Key | Default | Meaning |

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import statistics
 import subprocess
 import time
@@ -413,7 +414,7 @@ def _opencv_config(c: CameraConfig):
     from lerobot.cameras.opencv import OpenCVCameraConfig
 
     return OpenCVCameraConfig(
-        index_or_path=int(c.path) if c.path.isdigit() else Path(c.path),  # macOS: index
+        index_or_path=int(c.path) if re.fullmatch(r"[0-9]+", c.path) else Path(c.path),
         fps=c.fps,
         width=c.width,
         height=c.height,

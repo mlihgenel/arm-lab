@@ -1523,7 +1523,12 @@ class Worker:
                 self._check_writable_dataset(clean["dataset"], cmd.args.get("dataset_id"))
             except (OSError, RuntimeError) as exc:
                 return self._err(cmd, ErrorCode.RANGE, f"cannot continue: {exc}")
-            problem = append_problem(path, int(fps), calib)
+            problem = append_problem(
+                path,
+                int(fps),
+                calib,
+                {k: (c.height, c.width) for k, c in self.device.cameras.items()},
+            )
             if problem:
                 return self._err(cmd, ErrorCode.RANGE, f"cannot continue: {problem}")
         elif path.exists():
