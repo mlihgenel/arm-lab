@@ -55,9 +55,10 @@ def fake_hub(monkeypatch):
     calls: dict = {
         "existing": None,
         "files": [],
+        "sidecar": None,
         "card": False,
         "created": None,
-        "remote": {"videos/deleted.mp4", "README.md"},
+        "remote": {"README.md"},
     }
 
     class Api:
@@ -70,14 +71,18 @@ def fake_hub(monkeypatch):
         def create_repo(self, repo_id, private, repo_type, exist_ok):
             calls["created"] = (repo_id, private, repo_type)
 
-        def upload_folder(self, folder_path, allow_patterns, delete_patterns, **kwargs):
+        def list_repo_files(self, repo_id, repo_type):
+            return sorted(calls["remote"])
+
+        def upload_folder(self, folder_path, allow_patterns, **kwargs):
+            assert "delete_patterns" not in kwargs
             every = [
                 p.relative_to(folder_path).as_posix() for p in folder_path.rglob("*") if p.is_file()
             ]
             calls["files"] = sorted(filter_repo_objects(every, allow_patterns=allow_patterns))
-            calls["remote"].difference_update(
-                set(filter_repo_objects(calls["remote"], allow_patterns=delete_patterns))
-            )
+            sidecar = folder_path / "meta/armlab.json"
+            if sidecar.is_file():
+                calls["sidecar"] = json.loads(sidecar.read_text())
             calls["remote"].update(calls["files"])
 
         def delete_tag(self, *args, **kwargs):
@@ -112,12 +117,17 @@ def dataset(tmp_path):
 
 def test_upload_sends_only_the_dataset(tmp_path, fake_hub):
     path = dataset(tmp_path)
+    (path / "meta" / "credentials.txt").write_text("local only")
+    sidecar = path / "meta/armlab.json"
+    sidecar.write_text(json.dumps({**json.loads(sidecar.read_text()), "hub": {"url": "/local"}}))
     result = hub.run({"path": str(path), "repo_id": "me/demo", "private": True}, Ctx())
     assert result == {"repo_id": "me/demo", "url": "https://huggingface.co/datasets/me/demo"}
     assert fake_hub["created"] == ("me/demo", True, "dataset") and fake_hub["card"]
     tops = {f.split("/")[0] for f in fake_hub["files"]}
     assert tops == {"meta", "data", "videos"}
     assert "meta/info.json" in fake_hub["files"] and "meta/armlab.json" in fake_hub["files"]
+    assert "meta/credentials.txt" not in fake_hub["files"]
+    assert "hub" not in fake_hub["sidecar"]
     assert fake_hub["remote"] == {*fake_hub["files"], "README.md"}
     side = json.loads((path / "meta/armlab.json").read_text())
     assert side["hub"]["repo_id"] == "me/demo" and side["hub"]["private"] is True
@@ -129,6 +139,16 @@ def test_a_private_upload_never_goes_into_a_public_repository(tmp_path, fake_hub
     with pytest.raises(RuntimeError, match="is public"):
         hub.run({"path": str(path), "repo_id": "me/demo", "private": True}, Ctx())
     assert not fake_hub["files"]
+
+
+def test_upload_preserves_surplus_files_at_an_existing_destination(tmp_path, fake_hub):
+    path = dataset(tmp_path)
+    fake_hub["existing"] = type("Info", (), {"private": True})()
+    fake_hub["remote"].add("videos/previous.mp4")
+    with pytest.raises(RuntimeError, match="would be removed.*videos/previous.mp4"):
+        hub.run({"path": str(path), "repo_id": "me/demo"}, Ctx())
+    assert not fake_hub["files"] and fake_hub["created"] is None
+    assert fake_hub["remote"] == {"README.md", "videos/previous.mp4"}
 
 
 def test_an_unfinished_dataset_is_not_uploaded(tmp_path, fake_hub):

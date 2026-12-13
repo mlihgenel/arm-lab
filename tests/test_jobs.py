@@ -126,12 +126,17 @@ def test_cancel_running_and_waiting_jobs(jobs):
 def test_a_killed_runner_is_noticed_even_after_a_restart(jobs):
     record = jobs.submit("sleep", "a", {"steps": 100, "step_s": 0.5})
     running = wait(jobs, record["id"], "running")
+    transfer = jobs.store.transfer_path(record["id"])
+    transfer.mkdir()
+    (transfer / "payload").write_text("temporary")
     restarted = JobManager(jobs.store, kinds=("sleep",))
     restarted.poll()
     assert jobs.store.get(record["id"])["state"] == "running"  # still alive: left alone
+    assert transfer.is_dir()
     oscompat.hard_kill(running["pid"])
     jobs._procs[record["id"]].wait(10)
     assert wait(restarted, record["id"], "lost")["message"]
+    assert not transfer.exists()
 
 
 def test_no_job_starts_during_a_recording_and_unknown_kinds_are_refused(jobs):

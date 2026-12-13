@@ -23,6 +23,7 @@ from armlab import oscompat, paths
 from armlab.config import _Strict
 from armlab.datasets_tools import TRASH
 from armlab.hub import ready_dataset, save_transfer_sidecar
+from armlab.transfer_files import stage_dataset
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
@@ -113,15 +114,6 @@ def check(t: Target) -> list[tuple[str, bool, str]]:
     return results
 
 
-def local_files(path: Path) -> dict[str, int]:
-    """What belongs to the dataset: relative path -> size."""
-    return {
-        f.relative_to(path).as_posix(): f.stat().st_size
-        for f in sorted(path.rglob("*"))
-        if f.is_file() and f.relative_to(path).parts[0] not in SKIP
-    }
-
-
 def remote_files(t: Target, folder: str) -> dict[str, int]:
     roots = " -o ".join(f"-path {shlex.quote('./' + name)}" for name in SKIP)
     command = (
@@ -148,7 +140,14 @@ def _tar_command(t: Target, folder: str) -> list[str]:
         """mv "$stage/old" "$dest" || exit 1; fi; fi; rm -rf "$stage"' EXIT; """
         "trap 'exit 1' HUP INT TERM; "
         'mkdir "$stage/new"; tar -xf - -C "$stage/new"; '
-        'if [ -e "$dest" ] || [ -L "$dest" ]; then mv "$dest" "$stage/old"; fi; '
+        'if [ -e "$dest" ] || [ -L "$dest" ]; then '
+        '[ -d "$dest" ] && [ ! -L "$dest" ]; '
+        'stage_root=$(cd "$stage/new" && pwd); '
+        '(cd "$dest"; find . ! -type d -exec sh -c '
+        """'root=$1; shift; for f do [ -f "$f" ] && [ ! -L "$f" ] """
+        """&& [ -f "$root/$f" ] || { echo "Destination contains extra files" >&2; exit 1; }; """
+        """done' sh "$stage_root" {} +); """
+        'mv "$dest" "$stage/old"; fi; '
         'mv "$stage/new" "$dest"'
     )
     return ["ssh", *SSH_OPTIONS, t.ssh, script]
@@ -169,7 +168,7 @@ def _copy_with_tar(t: Target, path: Path, folder: str, files: dict[str, int], ct
 
 
 def _rsync_command(t: Target, path: Path, folder: str) -> list[str]:
-    command = ["rsync", "-a", "--partial", "--delete", "-e", shlex.join(["ssh", *SSH_OPTIONS])]
+    command = ["rsync", "-a", "--partial", "-e", shlex.join(["ssh", *SSH_OPTIONS])]
     for name in SKIP:
         command += ["--exclude", f"/{name}/"]
     return [*command, f"{path}/", f"{t.ssh}:{_remote_path(folder + '/')}"]
@@ -181,22 +180,35 @@ def send(path: Path, name: str, ctx) -> dict[str, Any]:
         raise ValueError(f"unsafe dataset name for SSH: {path.name!r}")
     t = target(name)
     ctx.progress(None, "checking")
-    ready_dataset(path)
     folder = f"{t.datasets_dir.rstrip('/')}/{path.name}"
-    probe = _ssh(
-        t,
-        f"mkdir -p {_remote_path(t.datasets_dir)}"
-        " && (command -v rsync >/dev/null && echo rsync || echo tar)",
-    )
-    if probe.returncode != 0:
-        raise RuntimeError(f"cannot reach {t.ssh}: {probe.stderr.strip()}")
-    files = local_files(path)
-    ctx.progress(None, "copying")
-    if not oscompat.WINDOWS and probe.stdout.strip() == "rsync" and shutil.which("rsync"):
-        if ctx.run(_rsync_command(t, path, folder)) != 0:
-            raise RuntimeError("rsync failed (see the log)")
-    else:
-        _copy_with_tar(t, path, folder, files, ctx)
+    with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
+        ready_dataset(staged)
+        probe = _ssh(
+            t,
+            f"mkdir -p {_remote_path(t.datasets_dir)}"
+            f" && dest={_remote_path(folder)}"
+            ' && if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then exit 1; fi'
+            " && (command -v rsync >/dev/null && echo rsync || echo tar)"
+            ' && if [ -d "$dest" ]; then '
+            'links=$(find "$dest" -type l -print) && [ -z "$links" ] && echo existing; fi',
+        )
+        if probe.returncode != 0:
+            raise RuntimeError(f"cannot reach {t.ssh}: {probe.stderr.strip()}")
+        mode, _, flags = probe.stdout.strip().partition("\n")
+        if mode not in ("rsync", "tar") or flags not in ("", "existing"):
+            raise RuntimeError("invalid transfer response from destination")
+        if "existing" in flags:
+            extra = sorted(remote_files(t, folder).keys() - files.keys())
+            if extra:
+                raise RuntimeError(
+                    f"destination has files that would be removed, e.g. {extra[0]!r}"
+                )
+        ctx.progress(None, "copying")
+        if not oscompat.WINDOWS and mode == "rsync" and shutil.which("rsync"):
+            if ctx.run(_rsync_command(t, staged, folder)) != 0:
+                raise RuntimeError("rsync failed (see the log)")
+        else:
+            _copy_with_tar(t, staged, folder, files, ctx)
     ctx.progress(None, "verifying")
     copied = remote_files(t, folder)
     wrong = [f for f, size in files.items() if copied.get(f) != size]

@@ -110,6 +110,9 @@ class Store:
     def log_path(self, job_id: str) -> Path:
         return self._file(job_id, ".log")
 
+    def transfer_path(self, job_id: str) -> Path:
+        return self._file(job_id, ".transfer")
+
     def transaction(self):
         return _file_lock(self.folder / ".queue.lock")
 

@@ -8,7 +8,6 @@ import shutil
 import stat
 import subprocess
 import sys
-from pathlib import PureWindowsPath
 
 import pytest
 from fastapi.testclient import TestClient
@@ -84,6 +83,18 @@ def test_a_dataset_arrives_without_temporary_files(tmp_path, remote, monkeypatch
     if method == "tar":
         monkeypatch.setattr(targets.shutil, "which", lambda name: None)
     path = dataset(tmp_path)
+    (path / "meta" / "credentials.txt").write_text("local only")
+    (path / "data" / "chunk-000" / "debug.parquet").write_text("local only")
+    (tmp_path / "outside").write_text("local only")
+    (path / "data" / "chunk-000" / "file-001.parquet").symlink_to(tmp_path / "outside")
+    (path / "meta" / "armlab.json").write_text(
+        json.dumps(
+            {
+                "recording_status": "complete",
+                "transfers": [{"target": "gpu", "where": "/local/path"}],
+            }
+        )
+    )
     ctx = Ctx()
     result = targets.send(path, "gpu", ctx)
     arrived = remote / "in" / "demo"
@@ -95,12 +106,16 @@ def test_a_dataset_arrives_without_temporary_files(tmp_path, remote, monkeypatch
         "videos/cam/chunk-000/file-000.mp4",
     ]
     assert result == {"target": "gpu", "where": "me@gpu:~/in/demo", "files": 4}
+    assert json.loads((arrived / "meta/armlab.json").read_text()) == {
+        "recording_status": "complete"
+    }
     assert "verifying" in ctx.phases
     sidecar = json.loads((path / "meta/armlab.json").read_text())
     assert sidecar["transfers"][0]["where"] == "me@gpu:~/in/demo"
     (path / "videos/cam/chunk-000/file-000.mp4").unlink()
-    targets.send(path, "gpu", Ctx())
-    assert not (arrived / "videos/cam/chunk-000/file-000.mp4").exists()
+    with pytest.raises(RuntimeError, match="would be removed.*file-000.mp4"):
+        targets.send(path, "gpu", Ctx())
+    assert (arrived / "videos/cam/chunk-000/file-000.mp4").exists()
     assert len(json.loads((path / "meta/armlab.json").read_text())["transfers"]) == 1
 
 
@@ -127,6 +142,45 @@ def test_tar_restores_the_previous_copy_if_installation_fails(tmp_path, remote, 
     assert [p.name for p in (remote / "in").iterdir()] == ["demo"]
 
 
+@posix
+def test_tar_preserves_a_file_added_after_preflight(tmp_path, remote, monkeypatch):
+    monkeypatch.setattr(targets.shutil, "which", lambda name: None)
+    path = dataset(tmp_path)
+    targets.send(path, "gpu", Ctx())
+    late = remote / "in/demo/meta/late.txt"
+    remote_files = targets.remote_files
+
+    def create_after_listing(t, folder):
+        files = remote_files(t, folder)
+        late.write_text("keep")
+        return files
+
+    monkeypatch.setattr(targets, "remote_files", create_after_listing)
+    with pytest.raises(RuntimeError, match="tar over ssh failed"):
+        targets.send(path, "gpu", Ctx())
+    assert late.read_text() == "keep"
+
+
+def test_legacy_layout_is_included_in_the_transfer(tmp_path):
+    path = tmp_path / "legacy"
+    files = (
+        "meta/info.json",
+        "meta/tasks.jsonl",
+        "meta/episodes.jsonl",
+        "meta/episodes_stats.jsonl",
+        "data/chunk-000/episode-000000.parquet",
+        "videos/chunk-000/observation.images.cam/episode-000000.mp4",
+    )
+    for name in files:
+        file = path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("{}")
+    with targets.stage_dataset(path) as (staged, manifest):
+        assert set(manifest) == set(files)
+        assert all((staged / name).read_text() == "{}" for name in files)
+    assert not staged.exists()
+
+
 @pytest.mark.parametrize("name", ["demo; echo unsafe", "-demo", "demo name", "demo\n"])
 def test_unsafe_dataset_names_are_refused_before_ssh(tmp_path, name):
     with pytest.raises(ValueError, match="unsafe dataset name"):
@@ -142,16 +196,17 @@ def test_windows_builds_the_tar_command_even_when_rsync_is_available(tmp_path, m
     monkeypatch.setattr(
         targets, "_ssh", lambda *args: subprocess.CompletedProcess([], 0, stdout="rsync\n")
     )
-    monkeypatch.setattr(targets, "local_files", lambda path: {})
-    monkeypatch.setattr(targets, "remote_files", lambda *args: {})
     monkeypatch.setattr(targets, "save_transfer_sidecar", lambda *args: None)
     commands = []
-    monkeypatch.setattr(
-        targets,
-        "_copy_with_tar",
-        lambda t, path, folder, *_: commands.append(targets._tar_command(t, folder)),
-    )
-    targets.send(PureWindowsPath(r"C:\data\demo"), "gpu", Ctx())
+    copied = {}
+
+    def copy(t, path, folder, files, ctx):
+        commands.append(targets._tar_command(t, folder))
+        copied.update(files)
+
+    monkeypatch.setattr(targets, "_copy_with_tar", copy)
+    monkeypatch.setattr(targets, "remote_files", lambda *args: copied)
+    targets.send(dataset(tmp_path), "gpu", Ctx())
     (command,) = commands
     assert command[:-1] == ["ssh", *targets.SSH_OPTIONS, "gpu"]
     assert "dest=~/in/demo;" in command[-1] and 'tar -xf - -C "$stage/new"' in command[-1]

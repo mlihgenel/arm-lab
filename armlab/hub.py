@@ -15,10 +15,9 @@ from typing import Any
 
 from armlab.datasets_tools import validate
 from armlab.recording import read_sidecar, update_sidecar
+from armlab.transfer_files import stage_dataset
 
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
-# Only the dataset itself: not the repair trash or other local files in the folder.
-UPLOAD_PATTERNS = ["meta/*", "data/*", "videos/*"]
 DEFAULT_TAGS = ["LeRobot", "so101", "armlab"]
 LOGIN_HINT = "run `hf auth login` (or `huggingface-cli login`) on the robot computer"
 
@@ -83,32 +82,43 @@ def run(params: dict, ctx) -> dict:
         params["repo_id"], params.get("private", True), params.get("license", "apache-2.0")
     )
     ctx.progress(None, "checking")
-    ready_dataset(path)
-    api = HfApi()
-    try:
-        existing = api.repo_info(repo_id, repo_type="dataset")
-    except RepositoryNotFoundError:
-        existing = None
-    if existing is not None and private and not existing.private:
-        # uploading does not change the visibility of an existing repository
-        raise RuntimeError(f"{repo_id} exists and is public; choose another name")
-    ctx.progress(None, "uploading")
-    ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
-    dataset = LeRobotDataset(f"local/{path.name}", root=path)
-    api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=True)
-    api.upload_folder(
-        repo_id=repo_id,
-        folder_path=path,
-        repo_type="dataset",
-        allow_patterns=UPLOAD_PATTERNS,
-        delete_patterns=UPLOAD_PATTERNS,
-    )
-    card = create_lerobot_dataset_card(
-        tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
-        dataset_info=dataset.meta.info,
-        license=license_,
-        repo_id=repo_id,
-    )
+    with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
+        ready_dataset(staged)
+        api = HfApi()
+        try:
+            existing = api.repo_info(repo_id, repo_type="dataset")
+        except RepositoryNotFoundError:
+            existing = None
+        if existing is not None and private and not existing.private:
+            # uploading does not change the visibility of an existing repository
+            raise RuntimeError(f"{repo_id} exists and is public; choose another name")
+        if existing is not None:
+            remote = api.list_repo_files(repo_id, repo_type="dataset")
+            extra = sorted(
+                name
+                for name in remote
+                if name.startswith(("meta/", "data/", "videos/")) and name not in files
+            )
+            if extra:
+                raise RuntimeError(
+                    f"destination has files that would be removed, e.g. {extra[0]!r}"
+                )
+        ctx.progress(None, "uploading")
+        ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
+        dataset = LeRobotDataset(f"local/{path.name}", root=staged)
+        card = create_lerobot_dataset_card(
+            tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
+            dataset_info=dataset.meta.info,
+            license=license_,
+            repo_id=repo_id,
+        )
+        api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=True)
+        api.upload_folder(
+            repo_id=repo_id,
+            folder_path=staged,
+            repo_type="dataset",
+            allow_patterns=list(files),
+        )
     card.push_to_hub(repo_id=repo_id, repo_type="dataset")
     with contextlib.suppress(RevisionNotFoundError):
         api.delete_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")

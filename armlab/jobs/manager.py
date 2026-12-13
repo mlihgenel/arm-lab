@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import subprocess
 import sys
 import threading
@@ -82,14 +83,23 @@ class JobManager:
                 exited = proc is not None and proc.poll() is not None
                 if exited:
                     self._procs.pop(job_id, None)
-                if record["state"] not in ACTIVE:
-                    continue
                 pid = record.get("pid")
                 if record["state"] == "queued" and pid is None:
                     continue
+                transfer = self.store.transfer_path(job_id)
+                active = record["state"] in ACTIVE
+                if not active and not transfer.is_dir():
+                    continue
                 # After handoff from a launcher, the record identifies the interpreter.
                 alive = not exited if proc is not None and proc.pid == pid else runner_alive(record)
-                if not alive:
+                if alive:
+                    continue
+                if transfer.is_dir() and not transfer.is_symlink():
+                    try:
+                        shutil.rmtree(transfer)
+                    except OSError:
+                        log.warning("could not remove staging files for job %s", job_id)
+                if active:
                     record.update(
                         state="lost",
                         message="the job process ended unexpectedly",

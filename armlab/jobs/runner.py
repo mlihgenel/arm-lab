@@ -71,6 +71,7 @@ class Context:
     def __init__(self, store: Store, record: dict[str, Any]) -> None:
         self.store = store
         self.record = record
+        self.transfer_path = store.transfer_path(record["id"])
         self._lock = threading.Lock()
         self._child: subprocess.Popen | None = None
         self._finished = threading.Event()
