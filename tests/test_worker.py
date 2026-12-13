@@ -140,6 +140,49 @@ def test_a_stalled_teleop_tick_latches_estop_before_resuming(rig, monkeypatch):
     assert rig.wait_for(lambda s: s.state == State.ESTOP and not s.worker_stale)
 
 
+def test_a_slow_connect_is_busy_not_stale(rig, monkeypatch):
+    # A real connect takes ~1.3 s (camera warm-up, retries): longer than the tick timeout.
+    connect = rig.worker._do_connect
+    entered = threading.Event()
+
+    def slow_connect():
+        entered.set()
+        time.sleep(0.8)
+        connect()
+
+    monkeypatch.setattr(rig.worker, "_do_connect", slow_connect)
+    pending = rig.worker.submit(Command(type=C.CONNECT, args={}))
+    assert entered.wait(2)
+    time.sleep(0.6)
+    snap = rig.worker.snapshot()
+    assert not snap.worker_stale and snap.failure_hint is None
+    queued = rig.worker.submit(Command(type=C.TELEOP_START, args={}))
+    assert isinstance(pending.result(timeout=3), Ack)
+    assert isinstance(queued.result(timeout=3), Ack)
+    assert rig.state == State.TELEOP
+
+
+def test_a_hung_command_is_reported_stale(rig, monkeypatch):
+    monkeypatch.setattr("armlab.worker.COMMAND_STALE_S", 0.3)
+    release = threading.Event()
+    connect = rig.worker._do_connect
+
+    def hung_connect():
+        release.wait(3)
+        connect()
+
+    monkeypatch.setattr(rig.worker, "_do_connect", hung_connect)
+    pending = rig.worker.submit(Command(type=C.CONNECT, args={}))
+    try:
+        assert rig.wait_for(lambda s: s.worker_stale, timeout=2)
+        refused = rig.worker.submit(Command(type=C.TELEOP_START, args={})).result(timeout=1)
+        assert isinstance(refused, ErrorMsg) and refused.code == ErrorCode.BUSY
+    finally:
+        release.set()
+    assert isinstance(pending.result(timeout=3), Ack)
+    assert rig.wait_for(lambda s: not s.worker_stale and s.state == State.IDLE)
+
+
 def test_motion_command_rejected_while_disconnected(rig):
     res = rig.cmd(C.TELEOP_START)
     assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY

@@ -82,7 +82,7 @@ def _sources(root: Path) -> Iterator[tuple[Path, str]]:
                     yield source, relative
 
 
-def _copy_sidecar(source: Path, destination: Path) -> None:
+def _sidecar_bytes(source: Path) -> bytes:
     raw = json.loads(source.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("dataset sidecar must be a JSON object")
@@ -90,7 +90,20 @@ def _copy_sidecar(source: Path, destination: Path) -> None:
     # validation, repair and transfer history can contain machine paths.
     fields = ("task", "created_at", "calibration", "versions", "episodes_saved", "recording_status")
     payload = {key: raw[key] for key in fields if key in raw}
-    destination.write_text(json.dumps(payload), encoding="utf-8")
+    return json.dumps(payload).encode("utf-8")
+
+
+def dataset_files(path: Path) -> dict[str, int]:
+    """The payload ``stage_dataset`` would build (relative name -> size), without copying.
+
+    A preview needs only names and sizes; staging a large dataset on another volume would
+    copy every video for one click."""
+    files = {}
+    for source, name in _sources(path.resolve()):
+        files[name] = len(_sidecar_bytes(source)) if name in SIDECARS else source.stat().st_size
+    if "meta/info.json" not in files:
+        raise ValueError("dataset has no regular meta/info.json file")
+    return files
 
 
 @contextmanager
@@ -117,7 +130,7 @@ def stage_dataset(
             dest = root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             if name in SIDECARS:
-                _copy_sidecar(source, dest)
+                dest.write_bytes(_sidecar_bytes(source))
             elif name.startswith("meta/"):
                 shutil.copyfile(source, dest)
             else:

@@ -162,6 +162,49 @@ def test_tar_preserves_a_file_added_after_preflight(tmp_path, remote, monkeypatc
 
 
 @posix
+def test_preview_lists_the_staged_payload_without_copying_it(tmp_path, remote, monkeypatch):
+    from armlab import transfer_files
+
+    source = dataset(tmp_path)
+    (source / "meta/armlab.json").write_text(
+        json.dumps({"recording_status": "complete", "transfers": [{"where": "/local/path"}]})
+    )
+    with transfer_files.stage_dataset(source) as (_, staged):
+        pass
+    assert transfer_files.dataset_files(source) == staged
+
+    def no_staging(*args, **kwargs):
+        raise AssertionError("a preview must not copy the dataset")
+
+    monkeypatch.setattr(targets, "stage_dataset", no_staging)
+    plan = targets.preview({"path": str(source), "target": "gpu"})
+    assert plan["files"] == sorted(staged)
+    monkeypatch.setattr(targets, "stage_dataset", transfer_files.stage_dataset)
+    monkeypatch.setattr(targets.shutil, "which", lambda name: None)
+    # The approval from the copy-free preview matches the staged job.
+    targets.send(source, "gpu", Ctx(), plan["approval"])
+
+
+@posix
+def test_tar_replacement_keeps_local_only_folders_at_the_destination(tmp_path, remote, monkeypatch):
+    monkeypatch.setattr(targets.shutil, "which", lambda name: None)
+    source = dataset(tmp_path)
+    targets.send(source, "gpu", Ctx())
+    arrived = remote / "in/demo"
+    for name in ("images/cam/frame-000000.png", ".repair-trash/old/file.parquet"):
+        (arrived / name).parent.mkdir(parents=True, exist_ok=True)
+        (arrived / name).write_text("made on the destination")
+    (arrived / "previous.txt").write_text("approved for removal")
+    plan = targets.preview({"path": str(source), "target": "gpu"})
+    assert plan["remove"] == ["previous.txt"]
+    targets.send(source, "gpu", Ctx(), plan["approval"])
+    assert not (arrived / "previous.txt").exists()
+    assert (arrived / "images/cam/frame-000000.png").read_text() == "made on the destination"
+    assert (arrived / ".repair-trash/old/file.parquet").read_text() == "made on the destination"
+    assert [p.name for p in (remote / "in").iterdir()] == ["demo"]
+
+
+@posix
 def test_ssh_removes_only_files_in_the_confirmed_plan(tmp_path, remote):
     source = dataset(tmp_path)
     params = {"path": str(source), "target": "gpu"}

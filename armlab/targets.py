@@ -23,7 +23,12 @@ from armlab import oscompat, paths
 from armlab.config import _Strict
 from armlab.datasets_tools import TRASH
 from armlab.hub import ready_dataset, save_transfer_sidecar
-from armlab.transfer_files import require_approval, stage_dataset, transfer_plan
+from armlab.transfer_files import (
+    dataset_files,
+    require_approval,
+    stage_dataset,
+    transfer_plan,
+)
 
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
@@ -135,24 +140,35 @@ def remote_files(t: Target, folder: str) -> dict[str, int]:
 def _tar_command(t: Target, folder: str, remove: tuple[str, ...] = ()) -> list[str]:
     dest = _remote_path(folder)
     approved = shlex.quote("\n".join(f"./{name}" for name in remove))
+    roots = " -o ".join(f"-path {shlex.quote('./' + name)}" for name in SKIP)
+    # Local-only folders (temporary frames, the repair trash) are never sent and never
+    # removed: they move from the old copy into the new one.
+    keep = " ".join(shlex.quote(name) for name in SKIP)
     script = (
-        f"set -e; dest={dest}; "
+        f"set -e; dest={dest}; keep_stage=; "
         'stage=$(mktemp -d "${dest}.incoming.XXXXXXXX"); '
         """trap 'if [ -e "$stage/old" ] || [ -L "$stage/old" ]; then """
         """if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then """
-        """mv "$stage/old" "$dest" || exit 1; fi; fi; rm -rf "$stage"' EXIT; """
+        """mv "$stage/old" "$dest" || exit 1; fi; fi; """
+        """if [ -z "$keep_stage" ]; then rm -rf "$stage"; fi' EXIT; """
         "trap 'exit 1' HUP INT TERM; "
         'mkdir "$stage/new"; tar -xf - -C "$stage/new"; '
         'if [ -e "$dest" ] || [ -L "$dest" ]; then '
-        '[ -d "$dest" ] && [ ! -L "$dest" ]; '
+        '{ [ -d "$dest" ] && [ ! -L "$dest" ]; } || '
+        '{ echo "Destination is not a plain folder" >&2; exit 1; }; '
         'stage_root=$(cd "$stage/new" && pwd); '
-        '(cd "$dest"; find . ! -type d -exec sh -c '
+        f'(cd "$dest"; find . \\( {roots} \\) -prune -o ! -type d -exec sh -c '
         """'root=$1; allowed=$2; shift 2; for f do [ -f "$f" ] && [ ! -L "$f" ] """
         """&& { [ -f "$root/$f" ] || printf "%s\\n" "$allowed" | grep -Fxq -e "$f"; } """
-        """|| { echo "Destination contains extra files" >&2; exit 1; }; """
+        """|| { echo "Destination contains extra files: $f" >&2; exit 1; }; """
         f"""done' sh "$stage_root" {approved} {{}} +); """
         'mv "$dest" "$stage/old"; fi; '
-        'mv "$stage/new" "$dest"'
+        'mv "$stage/new" "$dest"; '
+        f"for name in {keep}; do "
+        'if [ -d "$stage/old/$name" ] && [ ! -L "$stage/old/$name" ]; then '
+        'mv "$stage/old/$name" "$dest/$name" || { keep_stage=1; '
+        'echo "Could not move $name into the new copy; it stays in $stage/old" >&2; }; '
+        "fi; done"
     )
     return ["ssh", *SSH_OPTIONS, t.ssh, script]
 
@@ -208,9 +224,9 @@ def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict]:
 def preview(params: dict) -> dict:
     path = Path(params["path"])
     t, folder = _destination(path, params["target"])
-    with stage_dataset(path) as (staged, files):
-        ready_dataset(staged)
-        return _inspect(t, folder, files)[1]
+    files = dataset_files(path)
+    ready_dataset(path)  # read-only check; the job checks its staged copy again
+    return _inspect(t, folder, files)[1]
 
 
 def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, Any]:

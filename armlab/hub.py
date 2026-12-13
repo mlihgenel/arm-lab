@@ -15,7 +15,12 @@ from typing import Any
 
 from armlab.datasets_tools import validate
 from armlab.recording import read_sidecar, update_sidecar
-from armlab.transfer_files import require_approval, stage_dataset, transfer_plan
+from armlab.transfer_files import (
+    dataset_files,
+    require_approval,
+    stage_dataset,
+    transfer_plan,
+)
 
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 DEFAULT_TAGS = ["LeRobot", "so101", "armlab"]
@@ -107,9 +112,10 @@ def preview(params: dict) -> dict:
     repo_id, private, _ = check_request(
         params["repo_id"], params.get("private", True), params.get("license", "apache-2.0")
     )
-    with stage_dataset(Path(params["path"])) as (staged, files):
-        ready_dataset(staged)
-        return _inspect(HfApi(), repo_id, private, files)[1]
+    path = Path(params["path"])
+    files = dataset_files(path)
+    ready_dataset(path)  # read-only check; the job checks its staged copy again
+    return _inspect(HfApi(), repo_id, private, files)[1]
 
 
 def run(params: dict, ctx) -> dict:

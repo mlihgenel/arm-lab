@@ -109,6 +109,9 @@ EXIT_PARK_TIMEOUT_S = 6.0
 SETTLE_TOLERANCE = 1.5  # normalised units: "arrived" at the rest pose
 SETTLE_MAX_S = 1.5  # extra time after the ramp to let the follower catch up
 STALL_LOG_MS = 150  # log worker tick gaps longer than this (beyond the expected period)
+# A command outside the motion states (connect with camera warm-up and retries, calibration
+# reads) legitimately keeps the loop away from its ticks; it counts as hung only after this.
+COMMAND_STALE_S = 30.0
 PUBLISH_MIN_INTERVAL_S = 0.05  # snapshots are rebuilt at most 20 Hz
 Result = Ack | ErrorMsg
 
@@ -237,6 +240,7 @@ class Worker:
         self._next_health = 0.0
         self._last_publish = 0.0
         self._last_tick = time.perf_counter()
+        self._command_since: float | None = None  # set while _drain handles a command
         self._seq = 0
         self._versions: dict[str, str | None] = {"agent": __version__, "lerobot": None}
         self._versions.update(versions or {})
@@ -297,8 +301,14 @@ class Worker:
             health_at = self._snap_health_at
         now = time.perf_counter()
         silent_for = now - self._last_tick
+        limit_s = self.safety.worker_tick_timeout_ms / 1000
+        command_since = self._command_since
+        if command_since is not None and snap.state not in MOTION_STATES:
+            # Busy with a slow command while nothing moves: not unresponsive. Later commands
+            # queue behind it instead of being refused.
+            silent_for, limit_s = now - command_since, max(limit_s, COMMAND_STALE_S)
         worker_stale = self._thread is not None and (
-            not self._thread.is_alive() or silent_for * 1000 > self.safety.worker_tick_timeout_ms
+            not self._thread.is_alive() or silent_for > limit_s
         )
         updates = {}
         if health_at:
@@ -623,6 +633,7 @@ class Worker:
             ):
                 _resolve(fut, self._err(cmd, ErrorCode.BUSY, "The control worker is unresponsive."))
                 continue
+            self._command_since = t_cmd
             try:
                 result = self._handle(cmd)
             except Exception as exc:  # noqa: BLE001
@@ -631,12 +642,14 @@ class Worker:
                     id=cmd.id, cmd=cmd.type.value, code=ErrorCode.INTERNAL, message=str(exc)
                 )
                 self._fail_guarded(exc)
+            finally:
+                took_ms = (time.perf_counter() - t_cmd) * 1000
+                if took_ms > STALL_LOG_MS:
+                    # slow by design (e.g. connect: camera warm-up ~1.3 s); not a stall
+                    log.info("command %s took %.0f ms", cmd.type.value, took_ms)
+                    self._last_tick = time.perf_counter() - self._period()
+                self._command_since = None  # only after the tick clock is current again
             _resolve(fut, result)
-            took_ms = (time.perf_counter() - t_cmd) * 1000
-            if took_ms > STALL_LOG_MS:
-                # slow by design (e.g. connect: camera warm-up ~1.3 s); not a stall
-                log.info("command %s took %.0f ms", cmd.type.value, took_ms)
-                self._last_tick = time.perf_counter() - self._period()
             self._publish(force=True)
 
     def _ack(self, cmd: Command) -> Ack:
