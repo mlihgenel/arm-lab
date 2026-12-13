@@ -204,6 +204,125 @@ def test_tar_replacement_keeps_local_only_folders_at_the_destination(tmp_path, r
     assert [p.name for p in (remote / "in").iterdir()] == ["demo"]
 
 
+def _protected(arrived):
+    for name in ("images/cam/frame-000000.png", ".repair-trash/old/file.parquet"):
+        (arrived / name).parent.mkdir(parents=True, exist_ok=True)
+        (arrived / name).write_text("made on the destination")
+
+
+def _fake_mv(tmp_path, body):
+    mv = tmp_path / "bin" / "mv"
+    mv.write_text(f'#!/bin/sh\n{body}\nexec /bin/mv "$@"\n')
+    mv.chmod(mv.stat().st_mode | stat.S_IXUSR)
+
+
+@posix
+def test_a_failed_protected_move_restores_everything_and_fails(tmp_path, remote, monkeypatch):
+    monkeypatch.setattr(targets.shutil, "which", lambda name: None)
+    source = dataset(tmp_path)
+    targets.send(source, "gpu", Ctx())
+    arrived = remote / "in/demo"
+    _protected(arrived)
+    (source / "meta/info.json").write_text("new")
+    _fake_mv(tmp_path, 'case "$2" in */new/images) exit 1;; esac')
+    with pytest.raises(RuntimeError, match="tar over ssh failed"):
+        targets.send(source, "gpu", Ctx())
+    assert (arrived / "meta/info.json").read_text() == "{}"  # the previous copy is back
+    assert (arrived / "images/cam/frame-000000.png").read_text() == "made on the destination"
+    assert (arrived / ".repair-trash/old/file.parquet").exists()
+    assert [p.name for p in (remote / "in").iterdir()] == ["demo"]
+
+
+@posix
+def test_a_signal_right_after_the_swap_keeps_the_local_only_folders(tmp_path, remote, monkeypatch):
+    monkeypatch.setattr(targets.shutil, "which", lambda name: None)
+    source = dataset(tmp_path)
+    targets.send(source, "gpu", Ctx())
+    arrived = remote / "in/demo"
+    _protected(arrived)
+    (source / "meta/info.json").write_text("new")
+    # TERM arrives as soon as the new copy has been moved into place
+    _fake_mv(tmp_path, 'case "$1" in */new) /bin/mv "$@"; kill -TERM $PPID; exit 0;; esac')
+    try:
+        targets.send(source, "gpu", Ctx())
+    except RuntimeError:
+        pass  # whether the signal reaches the script in time is not what is tested
+    assert (arrived / "images/cam/frame-000000.png").read_text() == "made on the destination"
+    assert (arrived / ".repair-trash/old/file.parquet").exists()
+    assert (arrived / "meta/info.json").read_text() in ("{}", "new")  # one whole copy
+    assert [p.name for p in (remote / "in").iterdir()] == ["demo"]
+
+
+@posix
+@pytest.mark.parametrize("name", ["images", ".repair-trash"])
+def test_a_protected_name_that_is_not_a_folder_is_refused_clearly(tmp_path, remote, name):
+    source = dataset(tmp_path)
+    targets.send(source, "gpu", Ctx())
+    arrived = remote / "in/demo"
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    shutil.rmtree(arrived / name, ignore_errors=True)
+    (arrived / name).symlink_to(outside)
+    with pytest.raises(RuntimeError, match=f"{name} is not a plain folder"):
+        targets.preview({"path": str(source), "target": "gpu"})
+    with pytest.raises(RuntimeError, match=f"{name} is not a plain folder"):
+        targets.send(source, "gpu", Ctx())
+    assert (outside / "keep.txt").read_text() == "keep" and (arrived / name).is_symlink()
+
+
+@posix
+def test_a_protected_link_created_after_the_preview_is_not_deleted(tmp_path, remote, monkeypatch):
+    monkeypatch.setattr(targets.shutil, "which", lambda name: None)
+    source = dataset(tmp_path)
+    targets.send(source, "gpu", Ctx())
+    arrived = remote / "in/demo"
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    inspect = targets._inspect
+
+    def link_after_inspection(*args, **kwargs):
+        result = inspect(*args, **kwargs)
+        shutil.rmtree(arrived / "images", ignore_errors=True)
+        (arrived / "images").symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(targets, "_inspect", link_after_inspection)
+    with pytest.raises(RuntimeError, match="tar over ssh failed"):
+        targets.send(source, "gpu", Ctx())
+    assert (arrived / "images").is_symlink() and arrived.is_dir()
+
+
+@posix
+def test_the_approval_notices_a_same_size_change_to_a_file_that_would_be_removed(tmp_path, remote):
+    source = dataset(tmp_path)
+    params = {"path": str(source), "target": "gpu"}
+    targets.send(source, "gpu", Ctx())
+    extra = remote / "in/demo/previous.txt"
+    extra.write_text("first")
+    plan = targets.preview(params)
+    extra.write_text("other")  # same size, different content
+    assert targets.preview(params)["approval"] != plan["approval"]
+    with pytest.raises(RuntimeError, match="review the destination again"):
+        targets.send(source, "gpu", Ctx(), plan["approval"])
+    assert extra.read_text() == "other"
+
+
+def test_a_linked_sidecar_is_refused_by_the_preview_and_the_transfer(tmp_path, monkeypatch):
+    from armlab import transfer_files
+
+    source = dataset(tmp_path)
+    real = tmp_path / "elsewhere.json"
+    real.write_text('{"recording_status": "in_progress"}')
+    (source / "meta/armlab.json").unlink()
+    (source / "meta/armlab.json").symlink_to(real)
+    with pytest.raises(ValueError, match="meta/armlab.json is a link"):
+        transfer_files.dataset_files(source)
+    with pytest.raises(ValueError, match="meta/armlab.json is a link"):
+        with transfer_files.stage_dataset(source):
+            pass
+
+
 @posix
 def test_ssh_removes_only_files_in_the_confirmed_plan(tmp_path, remote):
     source = dataset(tmp_path)

@@ -153,6 +153,28 @@ def test_a_stalled_teleop_tick_latches_estop_before_resuming(strict_rig, monkeyp
     assert rig.wait_for(lambda s: s.state == State.ESTOP and not s.worker_stale)
 
 
+def test_a_teleop_start_blocked_past_the_timeout_never_moves_the_arm(strict_rig, monkeypatch):
+    rig = strict_rig
+    rig.cmd(C.CONNECT)
+    read = rig.follower.read_positions
+    entered = threading.Event()
+
+    def blocked_read():
+        entered.set()
+        time.sleep(0.9)  # longer than the 500 ms control timeout
+        return read()
+
+    monkeypatch.setattr(rig.follower, "read_positions", blocked_read)
+    pending = rig.worker.submit(Command(type=C.TELEOP_START, args={}))
+    assert entered.wait(2)
+    refused = pending.result(timeout=5)
+    assert isinstance(refused, ErrorMsg) and refused.code == ErrorCode.BUSY
+    monkeypatch.setattr(rig.follower, "read_positions", read)
+    assert rig.wait_for(lambda s: s.state == State.ESTOP and not s.worker_stale)
+    time.sleep(0.3)
+    assert rig.state == State.ESTOP  # it does not resume by itself
+
+
 def test_a_slow_connect_is_busy_not_stale(strict_rig, monkeypatch):
     rig = strict_rig
     # A real connect takes ~1.3 s (camera warm-up, retries): longer than the tick timeout.

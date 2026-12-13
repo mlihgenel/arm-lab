@@ -66,6 +66,10 @@ def mask(text: str) -> str:
     return _SECRET_FIELD.sub(r"\1***", text)
 
 
+def _windows_path(path: str) -> bool:
+    return PureWindowsPath(path).is_absolute() and not PurePosixPath(path).is_absolute()
+
+
 def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
     source = (record.get("params") or {}).get("path")
     paths = {str(folder), str(Path.home())}
@@ -75,6 +79,11 @@ def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
     ):
         paths.add(source.rstrip("/\\"))
     for path in sorted(paths - {"", "/", "\\"}, key=len, reverse=True):
+        if _windows_path(path):
+            # Windows paths compare without case, and either slash may be written.
+            parts = [re.escape(part) for part in re.split(r"[\\/]+", path) if part]
+            text = re.sub(r"[\\/]+".join(parts), "[local path]", text, flags=re.IGNORECASE)
+            continue
         for spelling in {path, path.replace("\\", "/"), path.replace("\\", "\\\\")}:
             text = text.replace(spelling, "[local path]")
     return mask(text)

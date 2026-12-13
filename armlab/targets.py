@@ -137,38 +137,82 @@ def remote_files(t: Target, folder: str) -> dict[str, int]:
     return files
 
 
+def remote_fingerprints(t: Target, folder: str, names: list[str]) -> dict[str, str]:
+    """POSIX ``cksum`` (CRC and size) of files that would be removed, so an approval stops
+    matching when one of them changes content with the same size."""
+    if not names:
+        return {}
+    quoted = " ".join(shlex.quote(name) for name in names)
+    done = _ssh(t, f"cd {_remote_path(folder)} && cksum -- {quoted}")
+    if done.returncode != 0:
+        raise RuntimeError(f"cannot read the files to be removed: {done.stderr.strip()}")
+    result = {}
+    for line in done.stdout.splitlines():
+        crc, _, rest = line.strip().partition(" ")
+        size, _, name = rest.partition(" ")
+        result[name] = f"{crc}:{size}"
+    return result
+
+
+def _protected_guard() -> str:
+    """Shell: the local-only folders may exist at the destination only as real folders.
+
+    The preview and the install use this same rule, so a change in between is caught by the
+    install instead of being followed or deleted."""
+    checks = "".join(
+        f'p="$dest"/{shlex.quote(name)}; '
+        'if [ -e "$p" ] || [ -L "$p" ]; then '
+        'if [ ! -d "$p" ] || [ -L "$p" ]; then '
+        'echo "$p is not a plain folder; move it away and send again" >&2; exit 1; fi; fi; '
+        for name in SKIP
+    )
+    return checks
+
+
+def _prune_protected() -> str:
+    roots = " -o ".join(f'-path "$dest"/{shlex.quote(name)}' for name in SKIP)
+    return f"\\( {roots} \\) -prune -o"
+
+
 def _tar_command(t: Target, folder: str, remove: tuple[str, ...] = ()) -> list[str]:
     dest = _remote_path(folder)
     approved = shlex.quote("\n".join(f"./{name}" for name in remove))
     roots = " -o ".join(f"-path {shlex.quote('./' + name)}" for name in SKIP)
-    # Local-only folders (temporary frames, the repair trash) are never sent and never
-    # removed: they move from the old copy into the new one.
     keep = " ".join(shlex.quote(name) for name in SKIP)
+    # The destination is replaced in one rename. Local-only folders (temporary frames, the
+    # repair trash) are never sent and never removed: they move from the old copy into the new
+    # one BEFORE it goes live. Any failure or signal before that point puts everything back
+    # (`undo`), and a failure exits non-zero so the transfer is not recorded as done.
     script = (
-        f"set -e; dest={dest}; keep_stage=; "
+        f"set -e; dest={dest}; moved=; installed=; "
         'stage=$(mktemp -d "${dest}.incoming.XXXXXXXX"); '
-        """trap 'if [ -e "$stage/old" ] || [ -L "$stage/old" ]; then """
-        """if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then """
-        """mv "$stage/old" "$dest" || exit 1; fi; fi; """
-        """if [ -z "$keep_stage" ]; then rm -rf "$stage"; fi' EXIT; """
+        "undo() { "
+        'if [ -z "$installed" ]; then '
+        'for n in $moved; do mv "$stage/new/$n" "$stage/old/$n" || true; done; '
+        'if [ -e "$stage/old" ] || [ -L "$stage/old" ]; then '
+        'if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then '
+        'mv "$stage/old" "$dest" || { echo "previous copy kept in $stage/old" >&2; '
+        "return 1; }; fi; fi; fi; "
+        'rm -rf "$stage"; }; '
+        "trap 'undo || exit 1' EXIT; "
         "trap 'exit 1' HUP INT TERM; "
         'mkdir "$stage/new"; tar -xf - -C "$stage/new"; '
         'if [ -e "$dest" ] || [ -L "$dest" ]; then '
         '{ [ -d "$dest" ] && [ ! -L "$dest" ]; } || '
         '{ echo "Destination is not a plain folder" >&2; exit 1; }; '
+        f"{_protected_guard()}"
         'stage_root=$(cd "$stage/new" && pwd); '
         f'(cd "$dest"; find . \\( {roots} \\) -prune -o ! -type d -exec sh -c '
         """'root=$1; allowed=$2; shift 2; for f do [ -f "$f" ] && [ ! -L "$f" ] """
         """&& { [ -f "$root/$f" ] || printf "%s\\n" "$allowed" | grep -Fxq -e "$f"; } """
         """|| { echo "Destination contains extra files: $f" >&2; exit 1; }; """
         f"""done' sh "$stage_root" {approved} {{}} +); """
-        'mv "$dest" "$stage/old"; fi; '
-        'mv "$stage/new" "$dest"; '
-        f"for name in {keep}; do "
-        'if [ -d "$stage/old/$name" ] && [ ! -L "$stage/old/$name" ]; then '
-        'mv "$stage/old/$name" "$dest/$name" || { keep_stage=1; '
-        'echo "Could not move $name into the new copy; it stays in $stage/old" >&2; }; '
-        "fi; done"
+        'mv "$dest" "$stage/old"; '
+        f"for n in {keep}; do "
+        'if [ -d "$stage/old/$n" ]; then '
+        'mv "$stage/old/$n" "$stage/new/$n"; moved="$moved $n"; fi; '
+        "done; fi; "
+        'mv "$stage/new" "$dest"; installed=1'
     )
     return ["ssh", *SSH_OPTIONS, t.ssh, script]
 
@@ -207,10 +251,14 @@ def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict]:
     probe = _ssh(
         t,
         f"dest={_remote_path(folder)}"
-        ' && if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then exit 1; fi'
+        ' && if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then '
+        'echo "$dest is not a plain folder" >&2; exit 1; fi'
         " && (command -v rsync >/dev/null && echo rsync || echo tar)"
         ' && if [ -d "$dest" ]; then '
-        'links=$(find "$dest" -type l -print) && [ -z "$links" ] && echo existing; fi',
+        f"{_protected_guard()}"
+        f'links=$(find "$dest" {_prune_protected()} -type l -print | head -n 1); '
+        'if [ -n "$links" ]; then echo "destination contains a symbolic link: $links" >&2; '
+        "exit 1; fi; echo existing; fi",
     )
     if probe.returncode != 0:
         raise RuntimeError(f"cannot inspect destination {t.ssh}: {probe.stderr.strip()}")
@@ -218,7 +266,9 @@ def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict]:
     if mode not in ("rsync", "tar") or flags not in ("", "existing"):
         raise RuntimeError("invalid transfer response from destination")
     existing = remote_files(t, folder) if flags == "existing" else {}
-    return mode, transfer_plan(f"{t.ssh}:{folder}", files, existing)
+    doomed = sorted(existing.keys() - files.keys())
+    fingerprints = remote_fingerprints(t, folder, doomed)
+    return mode, transfer_plan(f"{t.ssh}:{folder}", files, existing, fingerprints=fingerprints)
 
 
 def preview(params: dict) -> dict:

@@ -37,6 +37,7 @@ def transfer_plan(
     existing: dict[str, int | None],
     *,
     revision: str | None = None,
+    fingerprints: dict[str, str] | None = None,
 ) -> dict:
     remove = sorted(existing.keys() - files.keys())
     if any(
@@ -44,7 +45,9 @@ def transfer_plan(
         for name in remove
     ):
         raise ValueError("destination contains a file name that cannot be safely replaced")
-    payload = json.dumps([destination, files, existing, revision], sort_keys=True).encode()
+    payload = json.dumps(
+        [destination, files, existing, revision, fingerprints or {}], sort_keys=True
+    ).encode()
     return {
         "destination": destination,
         "files": sorted(files),
@@ -80,6 +83,10 @@ def _sources(root: Path) -> Iterator[tuple[Path, str]]:
                     continue
                 if stat.S_ISREG(source.lstat().st_mode):
                     yield source, relative
+                elif relative in SIDECARS:
+                    # Staging would leave it out silently while a read of the original follows
+                    # it: refuse, so the preview, the validation and the transfer agree.
+                    raise ValueError(f"{relative} is a link, not a file; replace it with the file")
 
 
 def _sidecar_bytes(source: Path) -> bytes:

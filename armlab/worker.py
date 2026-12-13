@@ -112,6 +112,18 @@ STALL_LOG_MS = 150  # log worker tick gaps longer than this (beyond the expected
 # A command outside the motion states (connect with camera warm-up and retries, calibration
 # reads) legitimately keeps the loop away from its ticks; it counts as hung only after this.
 COMMAND_STALE_S = 30.0
+# Commands that put the arm in motion never get that allowance: one that is blocked past the
+# control timeout (a hung bus read) must not start moving the arm when the call finally returns.
+MOTION_COMMANDS = frozenset(
+    {
+        CommandType.TELEOP_START,
+        CommandType.REST_GO,
+        CommandType.PARK,
+        CommandType.RECORD_START,
+        CommandType.REPLAY_START,
+        CommandType.DISCONNECT,  # with park=true it is a move
+    }
+)
 PUBLISH_MIN_INTERVAL_S = 0.05  # snapshots are rebuilt at most 20 Hz
 Result = Ack | ErrorMsg
 
@@ -564,6 +576,16 @@ class Worker:
             hz = self.device.loop.idle_hz
         return 1.0 / hz
 
+    def _expired_motion_start(self, cmd: Command, started: float) -> bool:
+        """A motion command that took longer than the control timeout is answered with an error
+        and the arm is stopped, even when the call itself finally succeeded."""
+        late = (time.perf_counter() - started) * 1000 > self.safety.worker_tick_timeout_ms
+        if not (late and cmd.type in MOTION_COMMANDS and self._state in MOTION_STATES):
+            return False
+        log.warning("%s took too long; latching emergency stop", cmd.type.value)
+        self._do_estop(time.perf_counter())
+        return True
+
     def _trip_control_timeout(self, now: float) -> bool:
         if (
             self._thread is not None
@@ -633,9 +655,12 @@ class Worker:
             ):
                 _resolve(fut, self._err(cmd, ErrorCode.BUSY, "The control worker is unresponsive."))
                 continue
-            self._command_since = t_cmd
+            if cmd.type not in MOTION_COMMANDS:
+                self._command_since = t_cmd
             try:
                 result = self._handle(cmd)
+                if self._expired_motion_start(cmd, t_cmd):
+                    result = self._err(cmd, ErrorCode.BUSY, "The control worker was unresponsive.")
             except Exception as exc:  # noqa: BLE001
                 log.exception("command %s failed", cmd.type.value)
                 result = ErrorMsg(

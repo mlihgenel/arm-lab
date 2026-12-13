@@ -288,6 +288,24 @@ def test_job_paths_are_masked_whatever_os_wrote_them(tmp_path, source):
     assert source not in text and "[local path]" in text
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        r"C:\Users\Operator\Data\Demo",
+        "C:/Users/Operator/Data/Demo",
+        r"c:\users\operator\data\demo",
+        "C:\\\\Users\\\\Operator\\\\Data\\\\Demo",
+        "C:/Users\\Operator/DATA/demo",
+    ],
+)
+def test_windows_job_paths_are_masked_in_any_spelling(tmp_path, written):
+    from armlab.jobs import mask_job
+
+    record = {"params": {"path": "C:/Users/Operator/Data/Demo"}}
+    text = mask_job(f"failed: {written}\\meta\\info.json", record, tmp_path)
+    assert "Operator" not in text and "[local path]" in text
+
+
 def test_job_api_hides_credentials_and_internal_parameters(jobs):
     token = "synthetic-secret-value"
     path = "/local/private/datasets/demo"
