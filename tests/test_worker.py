@@ -624,7 +624,8 @@ def test_preview_does_not_slow_teleop(rig):
     time.sleep(1.5)
     assert rig.worker.snapshot().hz >= 55
     # 10 ms on a quiet machine; shared Windows runners add scheduler noise of their own.
-    assert rig.worker.snapshot().metrics["tick_jitter_p99_ms"] < 25
+    limit = 60 if sys.platform == "win32" else 25  # the Windows runner's timer is coarse
+    assert rig.worker.snapshot().metrics["tick_jitter_p99_ms"] < limit
 
 
 def test_preview_drops_stale_frames():

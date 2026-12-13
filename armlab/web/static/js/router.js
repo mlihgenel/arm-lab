@@ -75,8 +75,10 @@ const routerMixin = {
       const calib = Object.values(this.status.calibration || {});
       const camera = this.status.camera || {};
       // Every camera must deliver frames: a silent second camera is named, not hidden.
+      // `ready` is the agent's own decision (a fresh frame for a recording observation), so the
+      // checklist and the record command can never disagree.
       const silent = Object.entries(this.status.cameras || {})
-        .filter(([, c]) => c.problem).map(([key]) => key);
+        .filter(([, c]) => c.problem || c.ready === false).map(([key]) => key);
       return [
         { label: T.checkArms, ok: !["DISCONNECTED", "CONNECTING", "ERROR"].includes(this.status.state) },
         { label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },

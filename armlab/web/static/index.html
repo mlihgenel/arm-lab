@@ -149,7 +149,7 @@
       <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
       <p class="hint camlist" x-show="cameraKeys().length > 1" :aria-label="T.camList">
         <template x-for="key in cameraKeys()" :key="key">
-          <span class="mono camchip" :class="{ bad: status.cameras[key].problem }" x-text="cameraChip(key)"></span>
+          <span class="mono camchip" :class="{ bad: status.cameras[key].problem || status.cameras[key].ready === false }" x-text="cameraChip(key)"></span>
         </template>
       </p>
       <div class="camfoot">

@@ -1315,3 +1315,130 @@ def test_the_mock_factory_builds_every_camera_and_stalls_only_the_later_ones():
     camera.connect()
     ages = follower.camera_ages()
     assert set(ages) == {"front", "wrist"}
+
+
+def _blind_to_the_wrist(wrist):
+    """Observations that never look at the wrist's health: a camera loss the recording loop has
+    not noticed yet (a low record rate, or the moment between two observations). Its
+    timestamps, which the status reads, still show that it stopped."""
+    import numpy as np
+
+    wrist.read_latest = lambda max_age_ms: (np.zeros((48, 64, 3), np.uint8), time.perf_counter())
+
+
+def _record_until_a_second(rig):
+    start(rig, episodes=2, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    assert rig.wait_for(lambda s: s.job.frame >= 31, timeout=5)  # the 1 s minimum
+
+
+def test_finishing_by_hand_after_a_known_camera_loss_does_not_keep_the_episode(two_cameras):
+    rig, factory, wrist = two_cameras
+    _blind_to_the_wrist(wrist)
+    _record_until_a_second(rig)
+    wrist.faults = frozenset({"camera_stall"})
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready is False)
+    assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
+    assert wait_phase(rig, "ready")
+    assert rig.wait_for(lambda s: "'wrist' lost" in (s.message or ""))
+    dataset = factory.made[0]
+    assert dataset.episode_lengths == [] and not dataset.closed
+
+
+def test_stopping_after_a_known_camera_loss_closes_the_session_without_that_episode(two_cameras):
+    rig, factory, wrist = two_cameras
+    _blind_to_the_wrist(wrist)
+    _record_until_a_second(rig)
+    wrist.faults = frozenset({"camera_stall"})
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready is False)
+    assert isinstance(rig.cmd(C.RECORD_STOP), Ack)
+    assert closed(rig)
+    assert factory.made[0].episode_lengths == []
+
+
+def test_a_camera_missing_from_the_backend_answer_is_not_ready(two_cameras, monkeypatch):
+    rig, _, _ = two_cameras
+    assert rig.wait_for(lambda s: s.cameras.get("wrist") and s.cameras["wrist"].ready)
+    monkeypatch.setattr(rig.follower, "camera_ages", lambda: {"front": 0.01})  # no "wrist" key
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready is False)
+    wrist = rig.worker.snapshot().cameras["wrist"]
+    assert wrist.problem == "no frames" and wrist.age_ms is None
+    assert rig.worker.snapshot().cameras["front"].ready  # the others are judged on their own
+
+    def broken():
+        raise RuntimeError("driver gone")
+
+    monkeypatch.setattr(rig.follower, "camera_ages", broken)  # unknown is not "fine"
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready is False)
+    start(rig, episodes=1, episode_s=30)
+    assert wait_phase(rig, "ready")
+    refused = rig.cmd(C.RECORD_NEXT)
+    assert isinstance(refused, ErrorMsg) and "'wrist'" in refused.message
+
+
+def test_a_second_camera_that_cannot_be_opened_is_named_and_blocks_episodes(tmp_path):
+    from armlab.hw.mock import MockCamera
+
+    factory = Factory()
+    rig = Rig(safety=FAST, dataset_factory=factory, write_root=tmp_path / "datasets")
+    try:
+        rig.follower.camera = ("front", rig.camera)
+        cfg = rig.device.cameras["front"].model_copy()
+        rig.device.cameras["wrist"] = cfg
+        rig.follower.extra_cameras["wrist"] = MockCamera(cfg, faults=frozenset({"open_fails"}))
+        assert isinstance(rig.cmd(C.CONNECT), Ack)
+        assert rig.worker.snapshot().state == State.IDLE  # the arms stay usable
+        assert rig.wait_for(lambda s: "Could not open camera 'wrist'" in (s.message or ""))
+        assert rig.worker.snapshot().cameras["wrist"].ready is False
+        start(rig, episodes=1, episode_s=30)
+        assert wait_phase(rig, "ready")
+        refused = rig.cmd(C.RECORD_NEXT)
+        assert isinstance(refused, ErrorMsg) and "'wrist'" in refused.message
+    finally:
+        rig.close()
+
+
+def test_the_second_camera_comes_back_after_disconnect_and_connect(two_cameras):
+    rig, _, wrist = two_cameras
+    wrist.faults = frozenset({"camera_stall"})
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready is False)
+    assert isinstance(rig.cmd(C.DISCONNECT), Ack)
+    assert not wrist.connected
+    wrist.faults = frozenset()  # plugged back in
+    assert isinstance(rig.cmd(C.CONNECT), Ack)
+    assert wrist.connected and rig.wait_for(lambda s: s.cameras["wrist"].ready)
+
+
+def test_a_silent_second_camera_while_idle_is_a_warning_not_a_fault(two_cameras, monkeypatch):
+    import armlab.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "CAMERA_SILENT_S", 0.3)
+    rig, _, wrist = two_cameras
+    wrist.faults = frozenset({"camera_stall"})
+    assert rig.wait_for(lambda s: "'wrist'" in (s.message or "") and s.state == State.IDLE)
+    assert rig.worker.snapshot().failure_hint is None and rig.follower.connected
+
+
+def test_three_cameras_fail_independently():
+    from armlab.config import load_device
+    from armlab.hw.factory import build_backends
+    from armlab.hw.mock import parse_faults
+    from armlab.paths import BUILTIN_DEVICES
+
+    device = load_device(BUILTIN_DEVICES / "mock.yaml")
+    for name in ("wrist", "side"):
+        device.cameras[name] = device.cameras["front"].model_copy()
+
+    def stalled(spec):
+        follower, _, camera = build_backends(device, faults=parse_faults(spec))
+        every = {"front": camera, **follower.extra_cameras}
+        return {k for k, cam in every.items() if "camera_stall" in cam.faults}
+
+    assert stalled("camera_stall") == {"front"}  # the first camera, as it always was
+    assert stalled("camera2_stall") == {"wrist", "side"}
+    assert stalled("camera_stall:wrist") == {"wrist"}  # one camera by its name
+    assert stalled("camera_stall:side,camera_stall") == {"front", "side"}
+    with pytest.raises(ValueError, match="unknown fault"):
+        parse_faults("camera_stall2")

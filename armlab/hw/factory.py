@@ -21,12 +21,12 @@ def build_backends(
         camera = None
         if device.cameras:
             first, *others = device.cameras.items()
-            camera = MockCamera(first[1], faults=fault_set)
+            camera = MockCamera(first[1], faults=_camera_faults(first[0], True, fault_set))
             follower.camera = (first[0], camera)
-            # `camera2_stall` stops every camera after the first, as `camera_stall` does the first
-            other_faults = fault_set | ({"camera_stall"} if "camera2_stall" in fault_set else set())
             for key, cam_cfg in others:
-                follower.extra_cameras[key] = MockCamera(cam_cfg, faults=other_faults)
+                follower.extra_cameras[key] = MockCamera(
+                    cam_cfg, faults=_camera_faults(key, False, fault_set)
+                )
         return follower, leader, camera
 
     from armlab.hw.lerobot_backend import LeRobotArm, LeRobotCamera
@@ -35,6 +35,21 @@ def build_backends(
     leader = LeRobotArm("leader", device.teleop, device.calibration_dir)
     camera = LeRobotCamera(follower, next(iter(device.cameras))) if device.cameras else None
     return follower, leader, camera
+
+
+def _camera_faults(key: str, primary: bool, faults: frozenset[str]) -> frozenset[str]:
+    """What one mock camera does: ``camera_stall`` stops the primary one, ``camera2_stall`` the
+    others, ``camera_stall:NAME`` exactly one, and ``camera_open_fails`` the others cannot open."""
+    mine: set[str] = set()
+    if (
+        ("camera_stall" in faults and primary)
+        or ("camera2_stall" in faults and not primary)
+        or f"camera_stall:{key}" in faults
+    ):
+        mine.add("camera_stall")
+    if "camera_open_fails" in faults and not primary:
+        mine.add("open_fails")
+    return frozenset(mine)
 
 
 def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: Iterable[str] = ()):

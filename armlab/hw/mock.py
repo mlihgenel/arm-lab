@@ -29,6 +29,7 @@ FAULTS: frozenset[str] = frozenset(
         "calib_mismatch",
         "camera_stall",
         "camera2_stall",  # every camera but the first stops delivering frames
+        "camera_open_fails",  # the cameras after the first cannot be opened
         "port_swap",
         "slow_save",
     }
@@ -54,9 +55,13 @@ def parse_faults(spec: str | None) -> frozenset[str]:
     if not spec:
         return frozenset()
     names = {s.strip() for s in spec.split(",") if s.strip()}
-    unknown = sorted(names - FAULTS)
+    # ``camera_stall:wrist`` stops one camera by its name in the device file
+    named = {n for n in names if n.startswith("camera_stall:") and n != "camera_stall:"}
+    unknown = sorted(names - named - FAULTS)
     if unknown:
-        raise ValueError(f"unknown fault(s) {unknown}; valid: {sorted(FAULTS)}")
+        raise ValueError(
+            f"unknown fault(s) {unknown}; valid: {sorted(FAULTS)} or camera_stall:NAME"
+        )
     return frozenset(names)
 
 
@@ -103,14 +108,10 @@ class MockArm:
         self.connected = True
         self.torque_on = self.role == "follower"
         self._last_update = time.perf_counter()
-        for camera in self.extra_cameras.values():  # a real robot opens its cameras with the bus
-            camera.connect()
 
     def disconnect(self, *, torque_off: bool) -> None:
         self._log("disconnect")
         self.connected = False
-        for camera in self.extra_cameras.values():
-            camera.disconnect()
         if torque_off:
             self.torque_on = False
 
@@ -198,6 +199,20 @@ class MockArm:
                 except TimeoutError as exc:
                     raise CameraFrameError(f"camera {key!r}: {exc}", key) from exc
         return obs
+
+    def connect_extra_cameras(self, primary: str | None) -> dict[str, str]:
+        """Like the real arm: the cameras after the primary one are opened separately."""
+        failed: dict[str, str] = {}
+        for key, camera in self.extra_cameras.items():
+            if "open_fails" in camera.faults:
+                failed[key] = "mock camera cannot be opened"
+            else:
+                camera.connect()
+        return failed
+
+    def disconnect_extra_cameras(self, primary: str | None) -> None:
+        for camera in self.extra_cameras.values():
+            camera.disconnect()
 
     def camera_ages(self) -> dict[str, float | None]:
         """Seconds since each configured camera's newest capture (None: no frame)."""

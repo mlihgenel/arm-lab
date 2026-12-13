@@ -25,7 +25,13 @@ from pathlib import Path
 from armlab import __version__, oscompat, serialports
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.hub import check_request
-from armlab.hw.base import OBS_MAX_FRAME_AGE_MS, ArmBackend, CameraBackend, Positions
+from armlab.hw.base import (
+    OBS_MAX_FRAME_AGE_MS,
+    ArmBackend,
+    CameraBackend,
+    CameraFrameError,
+    Positions,
+)
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
 from armlab.protocol import (
@@ -823,6 +829,7 @@ class Worker:
             self._cleanup_hw()
             self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
             return
+        self._open_extra_cameras()
         if self.camera is not None and self._camera_is_leaked():
             self._camera_problem = "Camera is still busy from an earlier reconnect."
             self._warning = self._camera_problem
@@ -914,6 +921,22 @@ class Worker:
         self._failure_hint = None
         self._error_msg = None
 
+    def _open_extra_cameras(self) -> None:
+        """Open every configured camera but the primary one. The agent reopens only the primary
+        camera by itself, so a failure here is reported by name and the arms stay usable."""
+        opener = getattr(self.follower, "connect_extra_cameras", None)
+        if opener is None or not self.device.cameras:
+            return
+        try:
+            failed = opener(next(iter(self.device.cameras)))
+        except Exception as exc:  # noqa: BLE001
+            failed = {k: str(exc) for k in list(self.device.cameras)[1:]}
+        for key, why in failed.items():
+            log.warning("camera %s could not be opened: %s", key, why)
+        if failed:
+            names = ", ".join(repr(k) for k in failed)
+            self._warning = f"Could not open camera {names}: {'; '.join(failed.values())}"
+
     def _camera_is_leaked(self) -> bool:
         """A reconnect thread outlived its join timeout and may still be inside the camera:
         closing (or reopening) the camera now would race with it."""
@@ -937,6 +960,12 @@ class Worker:
                 log.warning("disconnect failed: %s", exc)
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)  # stop peeking before the camera goes away
+        closer = getattr(self.follower, "disconnect_extra_cameras", None)
+        if closer is not None:
+            try:
+                closer(next(iter(self.device.cameras), None))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("closing the other cameras failed: %s", exc)
         if self.camera is not None and not self._camera_is_leaked():
             try:
                 self.camera.disconnect()
@@ -1079,10 +1108,10 @@ class Worker:
         try:
             all_ages = ages()
         except Exception:  # noqa: BLE001 - a status read must never break the control loop
-            log.exception("reading camera ages failed")
-            return {}
+            log.warning("reading camera ages failed", exc_info=True)
+            all_ages = {}  # unknown is not fresh: every extra camera counts as silent
         primary = next(iter(self.device.cameras), None)
-        return {k: v for k, v in all_ages.items() if k != primary}
+        return {k: all_ages.get(k) for k in self.device.cameras if k != primary}
 
     def _silent_extra_cameras(self, limit_s: float) -> list[str]:
         return [k for k, age in self._extra_camera_ages().items() if age is None or age > limit_s]
@@ -1091,10 +1120,18 @@ class Worker:
         """A recording observation would get a frame from every camera now."""
         if self.camera is None or not self._camera_ok:
             return False
-        stamp = self.camera.latest_timestamp()
-        if stamp is None or time.perf_counter() - stamp > OBS_MAX_FRAME_AGE_MS / 1000:
-            return False
-        return not self._silent_extra_cameras(OBS_MAX_FRAME_AGE_MS / 1000)
+        return not self._lost_cameras()
+
+    def _lost_cameras(self) -> list[str]:
+        """Cameras (all of them) that would not give a recording observation a frame now."""
+        limit = OBS_MAX_FRAME_AGE_MS / 1000
+        lost = []
+        if self.camera is not None:
+            stamp = self.camera.latest_timestamp()
+            if stamp is None or time.perf_counter() - stamp > limit:
+                lost.append(next(iter(self.device.cameras), "camera"))
+        lost += self._silent_extra_cameras(limit)
+        return lost
 
     def _camera_reconnect(self, cmd: Command) -> Result:
         """The panel's button: reopen the camera now instead of waiting for the next retry."""
@@ -1624,7 +1661,7 @@ class Worker:
         rec.frames = 0
         rec.next_queued = False
         name = getattr(exc, "camera", None)
-        which = f"Camera {name!r}" if name else "Camera"
+        which = "Camera" if not name else "Cameras " + name if "," in name else f"Camera {name!r}"
         rec.camera_note = (
             f"{which} lost: episode {rec.index + 1} was discarded. Reconnect the camera, "
             "then record it again."
@@ -1677,6 +1714,17 @@ class Worker:
     def _end_episode(self, now: float) -> None:
         rec = self._rec
         assert rec is not None
+        lost = self._lost_cameras()
+        if lost:
+            # Every way of finishing an episode ends here: a camera known to be gone means the
+            # episode is incomplete, however it was finished (time, Next or Stop).
+            names = ", ".join(lost)
+            self._drop_episode_without_camera(
+                rec, CameraFrameError(f"no frame from {names}", names), now
+            )
+            if rec.stop_requested:
+                self._finalize_recording()
+            return
         rec.pending = stats = self._episode_stats(rec, now)
         log.info(
             "episode %d done (%d frames, %d reused camera frames, %d late ticks), saving",
@@ -1923,7 +1971,8 @@ class Worker:
         now = time.perf_counter()
         phase = self._phase
         if phase in ("ready", "countdown") and not self._camera_fresh():
-            silent = self._silent_extra_cameras(OBS_MAX_FRAME_AGE_MS / 1000)
+            primary_key = next(iter(self.device.cameras), None)
+            silent = [k for k in self._lost_cameras() if k != primary_key]
             reason = (
                 _extra_camera_msg(silent)
                 if silent
@@ -2061,16 +2110,17 @@ class Worker:
             return {}
         try:
             seen = ages()
-        except Exception:  # noqa: BLE001
-            return {}
+        except Exception:  # noqa: BLE001 - unknown is shown as "no frames", never as fine
+            seen = {}
         primary = next(iter(self.device.cameras), None)
         out = {}
-        for key, age in seen.items():
-            silent = age is None or age > CAMERA_SILENT_S
+        for key in self.device.cameras:  # the configured cameras, whatever the backend returns
+            age = seen.get(key)
             out[key] = CameraKeyStatus(
                 primary=key == primary,
                 age_ms=None if age is None else round(age * 1000, 1),
-                problem=("no frames" if silent else None),
+                problem="no frames" if age is None or age > CAMERA_SILENT_S else None,
+                ready=age is not None and age <= OBS_MAX_FRAME_AGE_MS / 1000,
             )
         return out
 

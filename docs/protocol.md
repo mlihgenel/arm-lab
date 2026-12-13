@@ -138,7 +138,9 @@ or eviction the GET returns 404.
 - `worker_stale` is true when the worker is late, independent of background saving.
 - `cameras` lists every configured camera by its name in the device file: `primary` (the one the
   preview and `camera` describe), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
-  empty while disconnected. The agent reopens only the primary camera by itself; a silent second
+  empty while disconnected. `ready` is the agent's own answer to "would a recording observation get
+a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
+and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
   camera is named in the warning, and no episode is recorded until it delivers frames again.
 - `camera.age_ms` is the age of the newest captured frame. `preview_age_ms` is the age of the
   frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured

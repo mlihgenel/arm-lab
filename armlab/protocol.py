@@ -188,7 +188,8 @@ class CameraKeyStatus(BaseModel):
 
     primary: bool = False  # the one the preview shows; ``StatusSnapshot.camera`` describes it
     age_ms: float | None = None  # age of its newest capture; None: no frame yet or not open
-    problem: str | None = None  # why a recording would not get frames from it
+    problem: str | None = None  # silent for seconds: the camera needs attention
+    ready: bool = False  # newest capture is fresh enough for a recording observation (200 ms)
 
 
 class HostStatus(BaseModel):

@@ -35,7 +35,9 @@ def test_setup_refuses_aliases_for_one_port(
         monkeypatch.setattr(
             serialports.os.path,
             "realpath",
-            lambda path, *a, **kw: leader if path == follower else realpath(path, *a, **kw),
+            lambda path, *a, **kw: (
+                leader if path in (follower, leader) else realpath(path, *a, **kw)
+            ),
         )
     monkeypatch.setattr(serialports, "list_ports", lambda: [port(follower, "A")])
     args = argparse.Namespace(
