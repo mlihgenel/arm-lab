@@ -104,7 +104,13 @@ def start(args: argparse.Namespace) -> int:
             cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env
         )
     pid_file().parent.mkdir(parents=True, exist_ok=True)
-    info = {"pid": proc.pid, "port": port, "device": entry.name, "stop_token": token}
+    info = {
+        "pid": proc.pid,
+        "port": port,
+        "device": entry.name,
+        "device_path": str(entry.path),
+        "stop_token": token,
+    }
     oscompat.atomic_write_text(pid_file(), json.dumps(info))
     end = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < end:

@@ -4,6 +4,8 @@
 
 First release as arm-lab.
 
+- `armlab open` chooses between this computer, a remote device and the demo. It reuses a
+  running agent for the same device and never stops or replaces one.
 - `armlab doctor --json` prints the checks as data with stable ids, and `doctor` now also checks
   that the config, data and state folders can be written.
 - The local and SSH panels pair through one-time links. One tab takes control at a time, and

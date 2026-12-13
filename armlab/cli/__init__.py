@@ -11,6 +11,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab jobs list|logs|cancel            background tasks
     armlab send NAME --hub|--to TARGET      upload or copy a dataset
     armlab targets list|check               computers to copy to over SSH
+    armlab open              choose: this computer, a remote device or the demo
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
     armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
 
@@ -103,6 +104,11 @@ def _parser() -> argparse.ArgumentParser:
 
     targets.add_arguments(s)
 
+    s = sub.add_parser("open", help="choose this computer, a remote device or the demo")
+    from armlab.cli import launcher
+
+    launcher.add_arguments(s)
+
     s = sub.add_parser("connect", help="start the agent on another computer and open a tunnel")
     from armlab.cli import remote
 
@@ -155,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "targets":
         from armlab.cli.targets import run
+
+        return run(args)
+    if cmd == "open":
+        from armlab.cli.launcher import run
 
         return run(args)
     if cmd == "connect":

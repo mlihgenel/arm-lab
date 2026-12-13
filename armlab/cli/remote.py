@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.error
 import webbrowser
+from pathlib import Path
 
 import yaml
 
@@ -55,18 +56,88 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-browser", action="store_true", help="do not open a browser")
 
 
-def _settings(args: argparse.Namespace) -> dict:
+def _text(name: str, field: str, value, *, required: bool = False) -> str | None:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"remotes.yaml: {name}: {field} must be text")
+    return value
+
+
+def load_remotes() -> dict[str, dict]:
+    """``remotes.yaml`` with every field checked, keyed by the name as text.
+
+    The menu of ``armlab open`` and ``armlab connect`` both use this, so they always agree on
+    what a name means. ``activate`` stays a shell command because this file is the user's own
+    trusted configuration; nothing a browser sends ever reaches it."""
     path = paths.config_dir() / "remotes.yaml"
-    remotes = {}
-    if path.is_file():
-        remotes = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    s = dict(remotes.get(args.host) or {})
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"{path}: cannot read ({type(exc).__name__})") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: expected names with their settings")
+    remotes: dict[str, dict] = {}
+    for key, value in raw.items():
+        name = str(key)
+        if name in remotes:
+            raise ValueError(f"remotes.yaml: {name!r} is listed twice")
+        if value is None:
+            value = {}
+        if not isinstance(value, dict):
+            raise ValueError(f"remotes.yaml: {name}: expected settings (ssh, device, port ...)")
+        ssh = _text(name, "ssh", value.get("ssh"))
+        if ssh is not None and (ssh.startswith("-") or any(c.isspace() for c in ssh)):
+            raise ValueError(f"remotes.yaml: {name}: ssh is not a valid SSH host")
+        port = value.get("port")
+        if port is not None and (
+            isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+        ):
+            raise ValueError(f"remotes.yaml: {name}: port must be a number from 1 to 65535")
+        remotes[name] = {
+            "ssh": ssh,
+            "activate": _text(name, "activate", value.get("activate")),
+            "device": _text(name, "device", value.get("device")),
+            "port": port,
+        }
+    return remotes
+
+
+def _settings(args: argparse.Namespace) -> dict:
+    s = load_remotes().get(args.host) or {}
     return {
-        "ssh": s.get("ssh", args.host),
+        "ssh": s.get("ssh") or args.host,
         "activate": args.remote_env if args.remote_env is not None else s.get("activate"),
         "device": args.device or s.get("device"),
         "port": int(args.port or s.get("port") or 8000),
     }
+
+
+def _remote_device(target: str, activate: str | None) -> str | None:
+    """The device the remote agent runs, from ``armlab status`` there (None: cannot tell)."""
+    try:
+        result = subprocess.run(
+            [
+                "ssh",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "--",
+                target,
+                remote_command(activate, "status"),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"\bdevice ([^\s,]+),", result.stdout)
+    return match.group(1) if match else None
 
 
 def remote_command(activate: str | None, *words: str) -> str:
@@ -142,7 +213,11 @@ def run(args: argparse.Namespace) -> int:
     if shutil.which("ssh") is None:
         print("error: ssh is not installed or not on PATH", file=sys.stderr)
         return 2
-    cfg = _settings(args)
+    try:
+        cfg = _settings(args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     target, port = cfg["ssh"], cfg["port"]
     local = args.local_port or port
     if target.startswith("-"):
@@ -178,6 +253,18 @@ def run(args: argparse.Namespace) -> int:
         if code != 0:
             print(f"error: starting the remote agent failed (exit {code})", file=sys.stderr)
             return code
+
+    if cfg["device"] and not args.no_start:
+        running = _remote_device(target, cfg["activate"])
+        wanted = Path(cfg["device"]).stem if cfg["device"].endswith(".yaml") else cfg["device"]
+        if running is not None and running != wanted:
+            print(
+                f"error: {target} already runs an agent for the device {running!r}, not "
+                f"{wanted!r}. It is left as it is; stop it there with `armlab stop` when no "
+                "recording is in progress, then connect again.",
+                file=sys.stderr,
+            )
+            return 1
 
     tunnel = subprocess.Popen(
         [

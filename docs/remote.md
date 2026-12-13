@@ -3,6 +3,28 @@
 You can plug the arms into an edge device (a Jetson, a Raspberry Pi, a small PC) and work from
 your laptop. The agent runs on the device; your browser talks to it through an SSH tunnel.
 
+## Choose where to work: `armlab open`
+
+```bash
+armlab open                   # a menu: Up/Down and Enter (q cancels)
+armlab open --demo            # the mock device, no hardware
+armlab open --local so101     # a device file on this computer
+armlab open --remote my-jetson
+armlab open --list [--json]   # only list the choices
+```
+
+Without a terminal that understands cursor keys (a pipe, a dumb terminal, Windows outside
+Windows Terminal) the menu is a numbered list instead.
+
+The menu lists the device files on this computer, the names in `remotes.yaml`, the plain `Host`
+names from `~/.ssh/config` (patterns, negated names and quoted names are skipped, `Include` files
+are not followed) and the demo. With no device file on this computer it offers `armlab setup`. `targets.yaml`, where datasets
+are sent, is a different list. Remote choices run `armlab connect`, so keys and the first
+host verification stay in your terminal. An agent that already runs on this computer is used
+when its device file is the one you ask for (the demo is always the built-in file). A busy port without
+an agent record starts nothing. For another device, `open` refuses and tells you to run
+`armlab stop`: stopping parks the arm, so it is never done for you.
+
 ## Why loopback and a tunnel
 
 The agent accepts loopback addresses only, with `127.0.0.1` as the default. The local

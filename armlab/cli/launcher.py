@@ -1,0 +1,373 @@
+"""``armlab open``: choose where the panel runs: this computer, a remote device or the demo.
+
+Nothing here is new machinery. It lists what already exists (device files, ``remotes.yaml``,
+host aliases from ``~/.ssh/config``) and hands over to the commands that do the work:
+``armlab start`` + ``armlab panel`` for this computer, ``armlab connect`` for a remote device.
+
+* An agent that already runs is reused when it is the requested device and never stopped or
+  replaced: stopping parks the arm, so it stays a deliberate ``armlab stop``.
+* Keys, first-time host verification and everything else about SSH stay in the terminal and
+  in ``~/.ssh/config``. ``targets.yaml`` (where datasets are sent) is not part of this list.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from armlab import paths
+
+LOCAL, REMOTE, DEMO, SETUP = "local", "remote", "demo", "setup"
+Ask = Callable[[str], str]
+
+
+@dataclass
+class Choice:
+    kind: str  # local | remote | demo | setup
+    name: str
+    label: str
+    detail: str = ""
+    source: str = ""  # where the entry comes from, for remote ones: remotes.yaml | ssh config
+
+
+def ssh_aliases(config: Path | None = None) -> list[str]:
+    """Plain ``Host`` names from an OpenSSH config, read as text and never run.
+
+    Comments, ``Host=name``, patterns (``*``, ``?``) and negated names (``!name``) are handled;
+    a name that is also negated on the same line is left out. Quoted names and ``Include``
+    files are not followed: ``armlab open --remote NAME`` still takes any alias."""
+    config = config or Path.home() / ".ssh" / "config"
+    try:
+        lines = config.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    names: list[str] = []
+    for line in lines:
+        match = re.match(r"\s*Host(?:\s+|\s*=\s*)(.+)$", line, flags=re.IGNORECASE)
+        if not match:
+            continue
+        words = re.sub(r"(^|\s)#.*$", "", match.group(1)).split()
+        negated = {w[1:] for w in words if w.startswith("!")}
+        for name in words:
+            if (
+                re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name)
+                and name not in negated
+                and name not in names
+            ):
+                names.append(name)
+    return names
+
+
+def saved_remotes() -> dict[str, dict]:
+    from armlab.cli.remote import load_remotes
+
+    return load_remotes()
+
+
+def choices(ssh_config: Path | None = None) -> list[Choice]:
+    out: list[Choice] = []
+    for entry in paths.list_devices():
+        if entry.name == "mock":
+            continue
+        out.append(Choice(LOCAL, entry.name, f"This Computer · {entry.name}", str(entry.path)))
+    if not out:
+        out.append(Choice(SETUP, "setup", "This Computer · set up a device", "runs `armlab setup`"))
+    remotes = saved_remotes()
+    for name, settings in remotes.items():
+        out.append(
+            Choice(
+                REMOTE,
+                name,
+                f"Remote Device · {name}",
+                str(settings.get("ssh") or name),
+                "remotes.yaml",
+            )
+        )
+    for alias in ssh_aliases(ssh_config):
+        if alias not in remotes:
+            out.append(Choice(REMOTE, alias, f"Remote Device · {alias}", alias, "ssh config"))
+    out.append(Choice(DEMO, "mock", "Try Demo · no hardware needed", "built-in mock device"))
+    return out
+
+
+def add_arguments(p: argparse.ArgumentParser) -> None:
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--demo", action="store_true", help="open the demo (mock device)")
+    group.add_argument(
+        "--local",
+        nargs="?",
+        const="",
+        metavar="DEVICE",
+        help="use a device on this computer (default device when no name is given)",
+    )
+    group.add_argument("--remote", metavar="NAME", help="a remotes.yaml name or an SSH host alias")
+    group.add_argument("--list", action="store_true", help="only list the choices")
+    p.add_argument("--json", action="store_true", help="with --list: print the choices as JSON")
+    p.add_argument("--port", type=int, default=None, help="agent port")
+    p.add_argument("--local-port", type=int, default=None, help="remote: browser-side port")
+    p.add_argument("--no-browser", action="store_true", help="remote: do not open a browser")
+
+
+def _print_list(items: list[Choice], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps([asdict(c) for c in items], indent=2))
+        return
+    for number, c in enumerate(items, 1):
+        print(f"{number:>2}. {c.label}" + (f"  ({c.detail})" if c.detail else ""))
+
+
+UP, DOWN, ENTER, CANCEL = "up", "down", "enter", "cancel"
+Key = str | None
+
+
+def _arrow_menu_available() -> bool:
+    """Arrow keys need a real terminal that understands ANSI; anything else gets the numbers."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    if os.environ.get("TERM", "") in ("dumb", "") and os.name != "nt":
+        return False
+    if os.name == "nt":
+        return bool(os.environ.get("WT_SESSION"))  # Windows Terminal; not tried elsewhere
+    try:
+        import termios  # noqa: F401
+        import tty  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def _keys() -> Iterator[Callable[[], Key]]:
+    """Yield a function that blocks for one key press and names it (up, down, enter, cancel,
+    a digit, or None for anything else). The terminal is restored on every way out."""
+    if os.name == "nt":
+        import msvcrt
+
+        def read_windows() -> Key:
+            ch = msvcrt.getwch()
+            if ch in ("\x00", "\xe0"):
+                return {"H": UP, "P": DOWN}.get(msvcrt.getwch())
+            return _name(ch, "")
+
+        yield read_windows
+        return
+
+    import select
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+
+    def read_posix() -> Key:
+        ch = os.read(fd, 1).decode("utf-8", "ignore")
+        rest = ""
+        if ch == "\x1b":
+            while select.select([fd], [], [], 0.05)[0] and len(rest) < 2:
+                rest += os.read(fd, 1).decode("utf-8", "ignore")
+        return _name(ch, rest)
+
+    try:
+        tty.setcbreak(fd)
+        yield read_posix
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+def _name(ch: str, rest: str) -> Key:
+    if ch == "\x1b":
+        return {"[A": UP, "[B": DOWN, "OA": UP, "OB": DOWN, "": CANCEL}.get(rest)
+    if ch in ("\r", "\n"):
+        return ENTER
+    if ch in ("k", "K"):
+        return UP
+    if ch in ("j", "J"):
+        return DOWN
+    if ch in ("q", "Q", "\x03", "\x04"):  # q, Ctrl-C, Ctrl-D
+        return CANCEL
+    return ch if ch.isdigit() else None
+
+
+def _arrow_pick(items: list[Choice], read: Callable[[], Key], out=None) -> Choice | None:
+    """Move with the arrow keys (or j/k, or a number), Enter chooses, Esc/q cancels."""
+    out = out or sys.stdout
+    index, width = 0, max(len(c.label) for c in items)
+
+    def draw(first: bool) -> None:
+        if not first:
+            out.write(f"\x1b[{len(items) + 1}A")
+        out.write("\x1b[2K  Up/Down to move, Enter to choose, q to cancel\n")
+        for i, c in enumerate(items):
+            line = f"{c.label:<{width}}" + (f"  ({c.detail})" if c.detail else "")
+            out.write("\x1b[2K" + (f"\x1b[7m> {line}\x1b[0m" if i == index else f"  {line}"))
+            out.write("\n")
+        out.flush()
+
+    out.write("\x1b[?25l")  # hide the cursor while the menu is up
+    try:
+        draw(True)
+        while True:
+            key = read()
+            if key == UP:
+                index = (index - 1) % len(items)
+            elif key == DOWN:
+                index = (index + 1) % len(items)
+            elif key == ENTER:
+                return items[index]
+            elif key == CANCEL:
+                return None
+            elif key and key.isdigit() and 1 <= int(key) <= len(items):
+                index = int(key) - 1
+            else:
+                continue
+            draw(False)
+    finally:
+        out.write("\x1b[?25h")
+        out.flush()
+
+
+def _pick(items: list[Choice], ask: Ask | None) -> Choice | None:
+    if ask is None and _arrow_menu_available():
+        try:
+            with _keys() as read:
+                return _arrow_pick(items, read)
+        except KeyboardInterrupt:
+            print()
+            return None
+        except (OSError, ImportError):
+            pass  # the terminal refused raw keys: use the numbered list below
+    _print_list(items, False)
+    answer = (ask or input)("Number (empty to cancel): ").strip()
+    if not answer:
+        return None
+    if answer.isdigit() and 1 <= int(answer) <= len(items):
+        return items[int(answer) - 1]
+    print(f"error: {answer!r} is not one of the numbers above", file=sys.stderr)
+    return None
+
+
+RECORDING_STATES = {"RECORDING", "RESETTING", "SAVING"}
+
+
+def _running_agent() -> dict | None:
+    """The agent ``armlab start`` recorded, if it is alive and the record is usable."""
+    from armlab.cli import daemon
+
+    info = daemon._read_pid()
+    if info is None:
+        return None
+    port = info.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(
+            f"the agent record {daemon.pid_file()} is damaged: run `armlab stop`, then open again"
+        )
+    return info
+
+
+def _open_local(device: str | None, port: int | None) -> int:
+    from armlab import oscompat
+    from armlab.cli import daemon, panel
+
+    try:
+        entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
+        running = _running_agent()
+    except (paths.DeviceNotFound, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    wanted = str(entry.path)
+    if running is not None:
+        if running.get("device_path") != wanted:
+            snap = daemon.status_json(int(running["port"]), timeout=1.0) or {}
+            what = running.get("device_path") or running.get("device")
+            if snap.get("state") in RECORDING_STATES:
+                print(
+                    f"error: the agent on this computer ({what}) is recording. It is left "
+                    "alone: finish or stop the recording in the panel first.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"error: the agent that already runs here is not {entry.name!r} ({what}). "
+                    "It is not changed from here: if nothing is being recorded, stop it with "
+                    f"`armlab stop` (it parks the arm), then open {entry.name!r}.",
+                    file=sys.stderr,
+                )
+            return 1
+        device_port = int(running["port"])
+        print(f"Using the agent that already runs ({entry.name}, port {device_port}).")
+    else:
+        if not oscompat.port_free(device_port):
+            print(
+                f"error: port {device_port} is in use by something armlab did not start here "
+                "(an agent started by hand or as a service, or another program). Nothing was "
+                "started. Check it with `armlab status`, or pass --port.",
+                file=sys.stderr,
+            )
+            return 1
+        code = daemon.start(argparse.Namespace(device=wanted, port=port, safety=None))
+        if code != 0:
+            return code
+    code = panel.run(argparse.Namespace(port=device_port, local_port=None, url=False))
+    if code != 0:
+        print(f"The agent runs. Open the panel again with `armlab panel --port {device_port}`.")
+    return code
+
+
+def _open_remote(name: str, args: argparse.Namespace) -> int:
+    from armlab.cli import remote
+
+    return remote.run(
+        argparse.Namespace(
+            host=name,
+            remote_env=None,
+            device=None,
+            port=args.port,
+            local_port=args.local_port,
+            no_start=False,
+            stop_on_exit=False,
+            no_browser=args.no_browser,
+        )
+    )
+
+
+def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
+    try:
+        items = choices()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.list:
+        _print_list(items, args.json)
+        return 0
+    if (args.demo or args.local is not None) and (args.no_browser or args.local_port):
+        print("error: --no-browser and --local-port only apply to --remote", file=sys.stderr)
+        return 2
+    if args.demo:
+        return _open_local(str(paths.BUILTIN_DEVICES / "mock.yaml"), args.port)
+    if args.local is not None:
+        return _open_local(args.local or None, args.port)
+    if args.remote:
+        return _open_remote(args.remote, args)
+    if ask is None and not sys.stdin.isatty():
+        print("error: choose with --demo, --local, --remote or --list", file=sys.stderr)
+        return 2
+    chosen = _pick(items, ask)
+    if chosen is None:
+        return 1
+    if chosen.kind == REMOTE:
+        return _open_remote(chosen.name, args)
+    if chosen.kind == SETUP:
+        from armlab.cli import _parser
+        from armlab.cli import setup as setup_cmd
+
+        return setup_cmd.run(_parser().parse_args(["setup"]))
+    if chosen.kind == DEMO:
+        return _open_local(str(paths.BUILTIN_DEVICES / "mock.yaml"), args.port)
+    return _open_local(chosen.detail, args.port)
