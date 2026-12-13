@@ -23,7 +23,7 @@ from armlab.recording import (
 from tests.test_worker import Rig
 
 C = CommandType
-FAST = SafetyConfig(approach_speed=400, approach_max_s=0.5)
+FAST = SafetyConfig(approach_speed=400, approach_max_s=0.5, worker_tick_timeout_ms=5000)
 
 
 @pytest.fixture(autouse=True)
@@ -739,6 +739,7 @@ def test_the_dataset_being_recorded_cannot_be_deleted(setup):
 
 def test_snapshot_detects_stalled_control_during_save(setup):
     rig, factory, root = setup
+    rig.worker.safety = rig.worker.safety.model_copy(update={"worker_tick_timeout_ms": 500})
     writer_gate = threading.Event()
     worker_gate = threading.Event()
     try:
