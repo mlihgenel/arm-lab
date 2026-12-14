@@ -62,3 +62,21 @@ def test_disconnecting_on_purpose_still_releases_the_follower():
         assert not r.follower.torque_on
     finally:
         r.close()
+
+
+def test_with_the_leader_missing_connect_never_touches_the_follower():
+    """Configuring a follower releases its torque for a moment: every press of Connect with the
+    leader unplugged lowered a holding arm another step (seen on the real arm)."""
+    r = Rig()
+    try:
+
+        def no_leader():
+            raise ConnectionError("leader is not there")
+
+        r.leader.connect = no_leader
+        for _ in range(3):
+            r.cmd(C.CONNECT)
+            assert r.wait_for(lambda s: s.state == State.ERROR, timeout=3)
+        assert ("armlab-worker", "connect") not in r.calls
+    finally:
+        r.close()

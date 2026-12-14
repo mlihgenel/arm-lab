@@ -879,7 +879,10 @@ class Worker:
         self._record_note = None
         self._calib = {}
         try:
-            for _, arm, _ in self._arms():
+            # The leader first: configuring the follower releases its torque for a moment, so an
+            # arm in the air sags a little. With the leader missing that must not happen, or each
+            # press of Connect would lower a holding follower another step.
+            for _, arm, _ in reversed(self._arms()):
                 arm.connect()
             self._hw_connected = True
         except Exception as exc:  # noqa: BLE001
