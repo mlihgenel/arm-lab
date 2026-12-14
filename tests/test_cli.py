@@ -496,3 +496,42 @@ def test_connect_requests_pairing_for_forwarded_port(monkeypatch):
     assert calls[0][-3:] == ["--", "jet", "armlab panel --url --port 8123 --local-port 8124"]
     reply.stdout = expected.replace(":8124", ":8123")
     assert remote._panel_link("jet", None, 8123, 8124) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process table")
+def test_a_stale_pid_file_never_stops_an_unrelated_process(cfg, capsys):
+    """After a power cut agent.json can name a PID that now belongs to another program."""
+    import subprocess
+
+    from armlab.cli import daemon
+
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        daemon.pid_file().parent.mkdir(parents=True, exist_ok=True)
+        daemon.pid_file().write_text(
+            json.dumps({"pid": other.pid, "port": 8999, "stop_token": "x"}), encoding="utf-8"
+        )
+        assert daemon._read_pid() is None
+        assert daemon.stop(argparse.Namespace(timeout=1)) == 0
+        assert "not running" in capsys.readouterr().out
+        assert other.poll() is None  # still alive: it was never signalled
+    finally:
+        other.kill()
+        other.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process table")
+def test_a_pid_file_whose_process_identity_changed_is_stale(cfg, monkeypatch):
+    from armlab.cli import daemon
+
+    daemon.pid_file().parent.mkdir(parents=True, exist_ok=True)
+    daemon.pid_file().write_text(
+        json.dumps({"pid": os.getpid(), "port": 8999, "identity": "an earlier process"}),
+        encoding="utf-8",
+    )
+    agent = ("now", f"{sys.executable} -m armlab.agent --port 8999")
+    monkeypatch.setattr(daemon.oscompat, "_process_record", lambda pid: agent)
+    assert daemon._read_pid() is None  # same command, other start time: a reused PID
+    monkeypatch.setattr(daemon.oscompat, "_process_record", lambda pid: True)
+    kept = daemon._read_pid()  # unreadable process table: keep the record, but unverified
+    assert kept is not None and kept["verified"] is False

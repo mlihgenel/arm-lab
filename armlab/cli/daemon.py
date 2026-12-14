@@ -24,6 +24,7 @@ from pathlib import Path
 
 from armlab import oscompat, paths
 from armlab.cli.panel import local_opener, local_request
+from armlab.config import port_number
 
 START_TIMEOUT_S = 30.0
 STOP_TIMEOUT_S = 330.0  # longer than the agent waits for a running save (worker.py)
@@ -33,7 +34,7 @@ STOP_TOKEN_HEADER = "X-Armlab-Stop-Token"  # sent back by `stop` (see web/app.py
 
 def add_start_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--device", default=None, help="device name or YAML path")
-    p.add_argument("--port", type=int, default=None, help="override server.port")
+    p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--safety", default=None, help="safety YAML")
 
 
@@ -45,13 +46,29 @@ def console_log() -> Path:
     return paths.default_log_dir() / "agent-console.log"
 
 
+AGENT_COMMAND = "armlab.agent"
+
+
 def _read_pid() -> dict | None:
+    """The recorded agent, unless that process is gone or is now some other program.
+
+    After a power cut the PID in a stale ``agent.json`` can belong to an unrelated process:
+    ``stop`` then terminated it and ``start`` refused to run. The command and the start time
+    recorded at start must still match. When the process table cannot be read the record is
+    kept (``info["verified"]`` is False) and nothing may be signalled on its word."""
     try:
         info = json.loads(pid_file().read_text(encoding="utf-8"))
-        alive = oscompat.pid_alive(int(info["pid"]))
+        pid = int(info["pid"])
+        alive = oscompat.pid_alive(pid)
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return info if alive else None
+    if not alive:
+        return None
+    same = oscompat.same_process(pid, AGENT_COMMAND, info.get("identity"))
+    if same is False:
+        return None
+    info["verified"] = same is True
+    return info
 
 
 def status_json(port: int, timeout: float = 2.0) -> dict | None:
@@ -60,7 +77,8 @@ def status_json(port: int, timeout: float = 2.0) -> dict | None:
     except (OSError, ValueError, KeyError, TypeError):
         pass
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=timeout) as r:
+        # never through an http_proxy: a loopback agent is asked directly
+        with local_opener().open(f"http://127.0.0.1:{port}/api/status", timeout=timeout) as r:
             return json.load(r)
     except (OSError, ValueError):
         return None
@@ -74,7 +92,26 @@ def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry, int]:
     return entry, port
 
 
+def _forget(pid: int) -> None:
+    """Remove agent.json only if it still describes ``pid`` (never another start's record)."""
+    try:
+        recorded = json.loads(pid_file().read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return
+    if recorded == pid:
+        pid_file().unlink(missing_ok=True)
+
+
 def start(args: argparse.Namespace) -> int:
+    # Two starts at once both launched an agent; the loser exited and deleted the winner's
+    # record, leaving a running agent that `status` and `stop` could not see.
+    from armlab.jobs import _file_lock
+
+    with _file_lock(paths.state_dir() / "agent-start.lock"):
+        return _start(args)
+
+
+def _start(args: argparse.Namespace) -> int:
     running = _read_pid()
     if running:
         print(f"Agent already running (pid {running['pid']}, port {running['port']}).")
@@ -110,12 +147,13 @@ def start(args: argparse.Namespace) -> int:
         "device": entry.name,
         "device_path": str(entry.path),
         "stop_token": token,
+        "identity": oscompat.process_identity(proc.pid, AGENT_COMMAND),
     }
     oscompat.atomic_write_text(pid_file(), json.dumps(info))
     end = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < end:
         if proc.poll() is not None:
-            pid_file().unlink(missing_ok=True)
+            _forget(proc.pid)
             print("error: the agent exited while starting:", file=sys.stderr)
             print(_tail(log, 20), file=sys.stderr)
             return 1
@@ -155,13 +193,23 @@ def stop(args: argparse.Namespace) -> int:
     if (snap.get("job") or {}).get("dataset"):
         print("A recording is open: waiting for the dataset to be saved (can take minutes).")
     token = info.get("stop_token")
+    # The API only answers the agent that holds the token: safe even if the PID is uncertain.
     asked = bool(token) and request_shutdown(int(info["port"]), token)
-    if not asked and not oscompat.send_terminate(pid):
-        print(
-            "warning: the agent does not answer and this system has no signal it could handle; "
-            "waiting for it, then it is killed without parking the arm",
-            file=sys.stderr,
-        )
+    verified = info.get("verified", True)
+    if not asked:
+        if not verified:
+            print(
+                f"error: process {pid} could not be identified as the agent and does not answer; "
+                f"nothing was signalled. Check it yourself, then remove {pid_file()}",
+                file=sys.stderr,
+            )
+            return 1
+        if not oscompat.send_terminate(pid):
+            print(
+                "warning: the agent does not answer and this system has no signal it could "
+                "handle; waiting for it, then it is killed without parking the arm",
+                file=sys.stderr,
+            )
     end = time.monotonic() + getattr(args, "timeout", STOP_TIMEOUT_S)
     while time.monotonic() < end:
         if not oscompat.pid_alive(pid):
@@ -169,6 +217,14 @@ def stop(args: argparse.Namespace) -> int:
             print("Stopped.")
             return 0
         time.sleep(0.3)
+    # The PID may have been reused while we waited: kill only the very process recorded.
+    if oscompat.same_process(pid, AGENT_COMMAND, info.get("identity")) is not True:
+        print(
+            f"error: the agent did not exit in time and process {pid} can no longer be "
+            "identified as it; nothing was killed",
+            file=sys.stderr,
+        )
+        return 1
     print("warning: the agent did not exit in time; killing it", file=sys.stderr)
     oscompat.hard_kill(pid)
     pid_file().unlink(missing_ok=True)
@@ -176,7 +232,10 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def restart(args: argparse.Namespace) -> int:
-    stop(argparse.Namespace(timeout=STOP_TIMEOUT_S))
+    stopped = stop(argparse.Namespace(timeout=STOP_TIMEOUT_S))
+    if stopped != 0:
+        print("error: not starting again while the old agent may still run", file=sys.stderr)
+        return stopped
     return start(args)
 
 

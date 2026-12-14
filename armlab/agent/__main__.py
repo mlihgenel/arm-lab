@@ -13,7 +13,7 @@ from pathlib import Path
 
 from armlab import oscompat, paths
 from armlab.cli.daemon import STOP_TOKEN_ENV
-from armlab.config import load_device, load_safety
+from armlab.config import load_device, load_safety, port_number
 
 
 class _RateLimitFilter(logging.Filter):
@@ -114,7 +114,7 @@ def add_serve_arguments(p: argparse.ArgumentParser) -> None:
         default=None,
         help="safety YAML (default: ~/.config/armlab/safety.yaml if present, else built-in)",
     )
-    p.add_argument("--port", type=int, default=None, help="override server.port")
+    p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
     p.add_argument(
         "--log-dir",
@@ -242,7 +242,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         sessions=sessions,
     )
     credential = panel.key_file(port)
-    host = "[::1]" if device.server.host == "::1" else device.server.host
+    host = device.server.host
     key_written = False
 
     def on_started() -> None:
@@ -268,6 +268,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         import cv2  # noqa: F401
     except ImportError:
         log.warning("OpenCV missing: camera preview will not work")
+    oscompat.raise_open_file_limit()
     install_gc_monitor()
     freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on the Orin
     # Windows: 1 ms timer resolution for the 60 Hz loop until the arm is parked (oscompat).
@@ -290,6 +291,9 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 port=port,
                 log_level="info",
                 proxy_headers=False,
+                # One line per request filled the never-rotated console log at 13.8 MiB/s under
+                # load; refusals and errors are logged by the app itself.
+                access_log=False,
                 timeout_graceful_shutdown=2,
             ),
             on_started,

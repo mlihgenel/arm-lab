@@ -103,3 +103,17 @@ def test_atomic_write_text_leaves_no_temporary_file(tmp_path):
     oscompat.atomic_write_text(target, "a: 2\n")
     assert target.read_text(encoding="utf-8") == "a: 2\n"
     assert [p.name for p in target.parent.iterdir()] == ["pose.yaml"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no open-file limit to lift on Windows")
+def test_the_open_file_limit_is_lifted_towards_the_hard_limit(monkeypatch):
+    import resource
+
+    calls = []
+    monkeypatch.setattr(resource, "getrlimit", lambda what: (1024, 4096))
+    monkeypatch.setattr(resource, "setrlimit", lambda what, value: calls.append(value))
+    assert oscompat.raise_open_file_limit() == 4096
+    assert calls == [(4096, 4096)]
+    calls.clear()
+    monkeypatch.setattr(resource, "getrlimit", lambda what: (70000, resource.RLIM_INFINITY))
+    assert oscompat.raise_open_file_limit() == 70000 and calls == []

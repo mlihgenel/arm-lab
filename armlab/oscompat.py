@@ -71,10 +71,12 @@ def _windows_pid_alive(pid: int) -> bool:
         kernel32.CloseHandle(handle)
 
 
-def process_identity(pid: int, command_fragment: str) -> str | None:
-    """Identify a live process. On POSIX also require the expected command and arguments."""
+def _process_record(pid: int) -> tuple[str, str] | bool:
+    """``(identity, command)`` of a live process, False if there is none, True if unreadable.
+
+    The identity is the process's start time: a PID reused later has a different one."""
     if pid <= 0:
-        return None
+        return False
     if WINDOWS:
         import ctypes
         from ctypes import wintypes
@@ -89,14 +91,14 @@ def process_identity(pid: int, command_fragment: str) -> str | None:
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
-            return None
+            return False
         try:
             code = wintypes.DWORD()
             if (
                 not kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
                 or code.value != _STILL_ACTIVE
             ):
-                return None
+                return False
             created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
             if kernel32.GetProcessTimes(
                 handle,
@@ -105,10 +107,11 @@ def process_identity(pid: int, command_fragment: str) -> str | None:
                 ctypes.byref(kernel),
                 ctypes.byref(user),
             ):
-                return f"{created.dwHighDateTime}:{created.dwLowDateTime}"
+                # Windows gives no command line here: callers compare the start time only.
+                return (f"{created.dwHighDateTime}:{created.dwLowDateTime}", "")
         finally:
             kernel32.CloseHandle(handle)
-        return None
+        return True
     try:
         out = subprocess.run(
             ["/bin/ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "lstart=", "-o", "command="],
@@ -119,13 +122,44 @@ def process_identity(pid: int, command_fragment: str) -> str | None:
             env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return True
     fields = out.stdout.split(maxsplit=6)
-    if out.returncode or len(fields) != 7 or fields[0].startswith("Z"):
+    if out.returncode and not out.stdout.strip():
+        return False  # ps answers 1 with no line for a PID that does not exist
+    if len(fields) != 7:
+        return True
+    if fields[0].startswith("Z"):
+        return False
+    return (" ".join(fields[1:6]), fields[6].strip())
+
+
+def process_identity(pid: int, command_fragment: str) -> str | None:
+    """Identify a live process. On POSIX also require the expected command and arguments."""
+    record = _process_record(pid)
+    if isinstance(record, bool):
         return None
-    if command_fragment not in f" {fields[6].strip()} ":
+    identity, command = record
+    if not WINDOWS and command_fragment not in f" {command} ":
         return None
-    return " ".join(fields[1:6])
+    return identity
+
+
+def same_process(pid: int, command_fragment: str, recorded: str | None) -> bool | None:
+    """Is ``pid`` still the process recorded earlier? None when that cannot be told.
+
+    POSIX checks the command (``command_fragment``) and, when recorded, the start time.
+    Windows can only compare the start time, so a record without one is unknown there."""
+    record = _process_record(pid)
+    if record is True:
+        return None
+    if record is False:
+        return False
+    identity, command = record
+    if WINDOWS:
+        return None if recorded is None else identity == recorded
+    if command_fragment not in f" {command} ":
+        return False
+    return recorded is None or identity == recorded
 
 
 def reap(pid: int) -> bool:
@@ -287,6 +321,26 @@ def lower_process_priority() -> None:
             kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x4000)  # below normal
         else:
             os.nice(10)
+
+
+def raise_open_file_limit(target: int = 65536) -> int | None:
+    """Lift the soft limit on open files towards the hard limit (POSIX); returns the new limit.
+
+    Linux starts many services at 1024. Idle connections from another local process used them
+    all, after which the panel and the job queue failed with "Too many open files"."""
+    try:
+        import resource
+    except ImportError:  # Windows has no such limit to lift
+        return None
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        wanted = target if hard == resource.RLIM_INFINITY else min(target, hard)
+        if soft != resource.RLIM_INFINITY and soft < wanted:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+            return wanted
+        return soft
+    except (OSError, ValueError):
+        return None
 
 
 def flush_to_disk(path: Path) -> None:
