@@ -36,6 +36,7 @@ def run(mode, *, source_fps: float, fps: float = 30, seconds: float = 1.0) -> li
     cam = FakeCamera()
     enc.attach(cam)
     enc.set_mode(mode)
+    enc.subscribe(lambda: None)  # nothing is encoded without a viewer
     start = cam.ts  # later frames are "in the future"; only the stale-frame guard cares
     for i in range(round(source_fps * seconds)):
         cam.ts = start + i / source_fps
@@ -75,3 +76,47 @@ def test_preview_fps_defaults_to_30_and_must_be_positive():
     assert PreviewConfig().fps == 30
     with pytest.raises(ValidationError):
         PreviewConfig(fps=0)
+
+
+def test_nothing_is_encoded_while_nobody_watches():
+    enc = preview.PreviewEncoder(fps=30)
+    cam = FakeCamera()
+    enc.attach(cam)
+    enc.set_mode("normal")
+    assert not enc.watched()
+    for _ in range(10):
+        cam.ts += 1 / 30
+        enc._tick()
+    assert cam.reads == []  # no read, no JPEG
+    unsubscribe = enc.subscribe(lambda: None)
+    assert enc.watched()
+    enc._tick()
+    assert len(cam.reads) == 1  # the first frame is taken at once
+    unsubscribe()
+    cam.ts += 1
+    enc._tick()
+    assert len(cam.reads) == 1  # and it stops again when the last viewer goes
+
+
+def test_a_new_viewer_is_not_stale_while_its_first_jpeg_is_on_its_way():
+    enc = preview.PreviewEncoder(fps=30)
+    enc.attach(FakeCamera())
+    enc.set_mode("normal")
+    enc.subscribe(lambda: None)  # no JPEG yet: the panel would close the stream if it read "stale"
+    assert enc.stats()[2] is False
+    enc._watch_since -= preview.WATCH_GRACE_S + 1  # the grace is over and still no frame
+    assert enc.stats()[2] is True
+
+
+def test_a_second_viewer_does_not_restart_the_rate_limit():
+    enc = preview.PreviewEncoder(fps=30)
+    cam = FakeCamera()
+    enc.attach(cam)
+    enc.set_mode("low")  # 2 frames a second
+    enc.subscribe(lambda: None)
+    enc._tick()
+    assert len(cam.reads) == 1
+    cam.ts += 0.033  # far too soon for another low-mode frame
+    enc.subscribe(lambda: None)  # a second viewer joins
+    enc._tick()
+    assert len(cam.reads) == 1

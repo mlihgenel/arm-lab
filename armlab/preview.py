@@ -34,6 +34,7 @@ MAX_FRAME_AGE_MS = 500
 FPS_WINDOW_S = 2.0
 IDLE_WAIT_S = 0.5  # off / detached: sleep until woken
 POLL_S = 0.005  # how often an active preview looks for a new camera frame
+WATCH_GRACE_S = 2.0  # a new viewer may wait this long for its first JPEG
 CAP_TOLERANCE_S = 0.01  # a frame may be this early (capture timestamp jitter)
 
 
@@ -75,6 +76,7 @@ class PreviewEncoder:
         self._generation = 0
         self._last_frame_ts: float | None = None
         self._out_stamps: deque[float] = deque()
+        self._watch_since = 0.0  # when the first viewer of the moment subscribed
         self.errors = 0
         # Preview thread only: capture time of the last handled frame, reset per generation.
         self._handled_ts: float | None = None
@@ -138,7 +140,13 @@ class PreviewEncoder:
         Lets the MJPEG stream sleep until a frame exists instead of polling for it.
         """
         with self._lock:
+            if not self._listeners:
+                # The first viewer: take the next frame right away. A later one only joins, so it
+                # cannot restart the rate limit or cancel an encode that is under way for another.
+                self._generation += 1
+                self._watch_since = time.perf_counter()
             self._listeners.add(callback)
+        self._wake.set()
 
         def unsubscribe() -> None:
             with self._lock:
@@ -149,6 +157,11 @@ class PreviewEncoder:
     @property
     def mode(self) -> Mode:
         return self._mode
+
+    def watched(self) -> bool:
+        """Whether a stream is waiting for frames. Nobody watching means nothing is encoded."""
+        with self._lock:
+            return bool(self._listeners)
 
     # ---------------------------------------------------------------- readers
 
@@ -175,7 +188,12 @@ class PreviewEncoder:
             fps = len(self._out_stamps) / FPS_WINDOW_S if self._active() else None
             ts = self._last_frame_ts
             age = None if ts is None else round(max(0.0, (now - ts) * 1000), 1)
-            return fps, age, self._stale(now)
+            stale = self._stale(now)
+            if stale and self._listeners and now - self._watch_since < WATCH_GRACE_S:
+                # The first JPEG of a viewer is still on its way: the panel closes a stream the
+                # moment it reads "stale", which would cancel it again and again.
+                stale = False
+            return fps, age, stale
 
     # ---------------------------------------------------------------- thread
 
@@ -203,7 +221,7 @@ class PreviewEncoder:
         """Encode the newest camera frame if it is due; return how long to sleep."""
         with self._lock:
             cam = self._camera
-            active = self._active()
+            active = self._active() and bool(self._listeners)  # JPEGs only for a viewer
             interval = self._interval()
             generation = self._generation
         if generation != self._handled_generation:  # attach / mode change: take the next frame
@@ -216,7 +234,12 @@ class PreviewEncoder:
         if ts is not None and (self._handled_ts is None or ts - self._handled_ts >= min_gap):
             read_ts = self._grab(cam, generation)
             self._handled_ts = ts if read_ts is None else read_ts
-        return POLL_S
+        if self._handled_ts is None:
+            return POLL_S
+        # No frame can be due before one gap has passed since the last one: sleep until then
+        # instead of waking 200 times a second (a stalled camera keeps polling every POLL_S).
+        until_due = self._handled_ts + min_gap - time.perf_counter()
+        return min(IDLE_WAIT_S, max(POLL_S, until_due))
 
     def _grab(self, cam: CameraBackend, generation: int) -> float | None:
         """Read, encode and publish the newest frame; return its capture time if one was read."""

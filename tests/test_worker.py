@@ -242,6 +242,7 @@ def test_preview_mode_validation(rig):
 
 def test_preview_rate_and_width_change_while_running(rig):
     rig.cmd(C.CONNECT)
+    rig.worker.preview_subscribe(lambda: None)  # frames are made only for a viewer
     cam = rig.worker.snapshot().camera
     assert (cam.preview_fps, cam.preview_width) == (30, 320)
     assert isinstance(rig.cmd(C.PREVIEW_SET, mode="normal", fps=10, width=640), Ack)
@@ -601,6 +602,7 @@ def test_preview_runs_after_connect_and_follows_mode(rig):
     assert rig.worker.preview_latest() is None and not rig.worker.preview_active()
     rig.cmd(C.CONNECT)
     assert rig.worker.preview_active()
+    rig.worker.preview_subscribe(lambda: None)  # frames are made only for a viewer
     assert rig.wait_for(lambda s: (s.camera.fps or 0) > 5, timeout=3), "normal mode ~10 fps"
     seq, jpg = rig.worker.preview_latest()
     assert jpg[:2] == b"\xff\xd8"
@@ -741,6 +743,7 @@ def test_preview_survives_encoder_errors(rig, monkeypatch):
 
     monkeypatch.setattr(preview, "encode_jpeg", flaky)
     rig.cmd(C.CONNECT)
+    rig.worker.preview_subscribe(lambda: None)  # frames are made only for a viewer
     assert rig.wait_for(lambda s: (s.camera.fps or 0) > 3, timeout=3)  # thread still alive
 
 
@@ -1166,3 +1169,24 @@ def test_a_stuck_camera_reconnect_is_not_closed_underneath(monkeypatch):
     finally:
         release.set()
         r.close()
+
+
+def test_an_unwatched_preview_is_not_stale_while_the_camera_delivers(rig):
+    """The panel opens the stream only when `preview_stale` is False; with nobody watching no
+    JPEG is made, so the camera's own frame age has to decide, or the stream never opens."""
+    rig.cmd(C.CONNECT)
+    assert rig.wait_for(lambda s: s.camera.age_ms is not None and not s.camera.preview_stale)
+    assert not rig.worker._preview_enc.watched()
+    unsubscribe = rig.worker.preview_subscribe(lambda: None)
+    assert rig.wait_for(lambda s: (s.camera.fps or 0) > 3, timeout=3)
+    unsubscribe()
+
+
+def test_the_tick_percentiles_do_not_outlive_a_change_of_state(rig):
+    rig.cmd(C.CONNECT)
+    rig.worker._tick_stamps.extend(range(30))  # a spacing history of the old state
+    rig.worker._percentiles = {"tick_jitter_p99_ms": 99.0}
+    rig.worker._percentiles_at = time.perf_counter()
+    rig.cmd(C.TELEOP_START)
+    assert rig.wait_for(lambda s: s.state == State.TELEOP, timeout=3)
+    assert rig.worker._percentiles.get("tick_jitter_p99_ms") != 99.0

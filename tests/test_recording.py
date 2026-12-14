@@ -883,7 +883,8 @@ def test_blocked_preview_encoder_does_not_stall_capture(setup, monkeypatch):
 
     rig, _, _ = setup
     rig.follower.camera = ("front", rig.camera)
-    assert rig.wait_for(lambda s: not s.camera.preview_stale)
+    rig.worker.preview_subscribe(lambda: None)  # frames are made only for a viewer
+    assert rig.wait_for(lambda s: rig.worker.preview_latest() is not None)  # one JPEG exists
     release = threading.Event()
     encode_jpeg = preview.encode_jpeg
 

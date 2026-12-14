@@ -254,12 +254,26 @@ class MockCamera:
         self.call_log = call_log
         self.connected = False
         self._first: tuple[np.ndarray, float] | None = None
+        self._cache: tuple[np.ndarray, float] | None = None
 
     def _log(self, name: str) -> None:
         if self.call_log is not None:
             self.call_log.append((threading.current_thread().name, name))
 
     def _frame(self, ts: float) -> tuple[np.ndarray, float]:
+        """The pattern for one camera timestamp. It is made once: the worker's observation and the
+        preview ask for the same frame, and synthesising it twice cost more than the control
+        loop. The array is read-only, as it is shared. (Two threads asking for the same new
+        timestamp at once may both synthesise it; the result is the same.)"""
+        cached = self._cache
+        if cached is not None and cached[1] == ts:
+            return cached
+        frame, ts = self._synthesise(ts)
+        frame.setflags(write=False)
+        self._cache = (frame, ts)
+        return frame, ts
+
+    def _synthesise(self, ts: float) -> tuple[np.ndarray, float]:
         h, w = self.cfg.height, self.cfg.width
         x = np.arange(w, dtype=np.int64)
         shift = int(ts * 120)

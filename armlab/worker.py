@@ -83,6 +83,7 @@ PREVIEW_MAX_FPS = 60.0
 PREVIEW_WIDTHS = (320, 640)
 PORT_CHECK_S = 1.0  # how often the USB adapters' device paths are checked
 PORT_LIST_S = 3.0  # how often the OS port list is refreshed (Windows enumeration can be slow)
+PERCENTILES_EVERY_S = 1.0  # how often the tick p99 values are recomputed for the status
 DISK_CHECK_S = 5.0  # how often the free disk space is read for the status
 TIMING_SLACK = 0.03  # share of frames an episode may miss before it is marked
 DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
@@ -272,6 +273,8 @@ class Worker:
         self._metrics: dict[str, float | None] = {}
         self._tick_stamps: deque[float] = deque(maxlen=120)
         self._tick_ms: deque[float] = deque(maxlen=600)
+        self._percentiles: dict[str, float] = {}  # refreshed once a second, see _tick_percentiles
+        self._percentiles_at = 0.0
         self._next_t = 0.0
         self._late_ms = 0.0  # how much later than planned the current tick started
         self._disk_gb: float | None = None
@@ -674,8 +677,9 @@ class Worker:
                 self._health_check()
         self._tick_stamps.append(now)
         self._next_t = max(self._next_t + self._period(), time.perf_counter())
-        self._tick_ms.append((time.perf_counter() - t0) * 1000)
         self._publish()
+        # after the publish: it is the dearest part of a tick, and the metric must show it
+        self._tick_ms.append((time.perf_counter() - t0) * 1000)
 
     # ------------------------------------------------------------------ commands
 
@@ -812,6 +816,7 @@ class Worker:
             log.info("state %s -> %s", self._state.value, dst.value)
         if dst != self._state:
             self._tick_stamps.clear()  # Hz must describe the current mode, not a blend
+            self._percentiles_at = 0.0  # and so must the p99 values
         if dst not in MOTION_STATES:
             self._move = None
             self._phase = None
@@ -2270,7 +2275,11 @@ class Worker:
             fps=fps,
             age_ms=age,
             preview_age_ms=preview_age,
-            preview_stale=preview_stale or age is None or age > MAX_FRAME_AGE_MS,
+            # With nobody watching no JPEG is made, so only the camera's own frame age says
+            # whether a stream could start; the encoder's staleness counts once it runs.
+            preview_stale=(preview_stale and self._preview_enc.watched())
+            or age is None
+            or age > MAX_FRAME_AGE_MS,
             preview=self._effective_preview,
             preview_fps=self._preview_enc.normal_fps,
             preview_width=self._preview_enc.width,
@@ -2325,6 +2334,25 @@ class Worker:
             positions=dict(self._rest.positions),
         )
 
+    def _tick_percentiles(self, now: float) -> dict[str, float]:
+        """p99 of the tick time and of the tick spacing error. Sorting hundreds of values at every
+        publish was the dearest part of a tick; they only need to be fresh once a second."""
+        if now - self._percentiles_at < PERCENTILES_EVERY_S and self._percentiles:
+            return self._percentiles
+        out: dict[str, float] = {}
+        if self._tick_ms:
+            ordered = sorted(self._tick_ms)
+            out["tick_p99_ms"] = round(ordered[int(0.99 * (len(ordered) - 1))], 2)
+        if len(self._tick_stamps) >= 20:
+            stamps = list(self._tick_stamps)
+            period = self._period()
+            dev = sorted(
+                abs((b - a) - period) * 1000 for a, b in zip(stamps, stamps[1:], strict=False)
+            )
+            out["tick_jitter_p99_ms"] = round(dev[int(0.99 * (len(dev) - 1))], 2)
+        self._percentiles, self._percentiles_at = out, now
+        return out
+
     def _publish(self, force: bool = False) -> None:
         now = time.perf_counter()
         if not force and now - self._last_publish < PUBLISH_MIN_INTERVAL_S:
@@ -2336,16 +2364,7 @@ class Worker:
             metrics["camera_dup_frames"] = float(
                 getattr(self.follower, "dup_frames", 0) - self._dup_base
             )
-        if self._tick_ms:
-            ordered = sorted(self._tick_ms)
-            metrics["tick_p99_ms"] = round(ordered[int(0.99 * (len(ordered) - 1))], 2)
-        if len(self._tick_stamps) >= 20:
-            stamps = list(self._tick_stamps)
-            period = self._period()
-            dev = sorted(
-                abs((b - a) - period) * 1000 for a, b in zip(stamps, stamps[1:], strict=False)
-            )
-            metrics["tick_jitter_p99_ms"] = round(dev[int(0.99 * (len(dev) - 1))], 2)
+        metrics.update(self._tick_percentiles(now))
         snap = StatusSnapshot(
             seq=self._seq,
             state=self._state,

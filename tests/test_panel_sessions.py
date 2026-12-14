@@ -231,3 +231,38 @@ def test_many_fresh_browsers_evict_the_oldest_idle_one(panel):
         credentials = tab(client, issue(client, sessions))  # asserts 200
     assert len(sessions.browsers) <= 32
     assert client.post("/api/estop", headers=credentials).json()["type"] == "ack"
+
+
+def test_refusals_carry_the_security_headers_too(panel):
+    """The header middleware wraps the session gate, so even a 401/403 is not cacheable and cannot
+    be embedded by another site."""
+    client, _, _ = panel
+    for response in (
+        client.get("/api/status"),  # not paired: 401
+        client.post("/api/estop", headers={"Origin": "http://evil.example"}),  # 403
+        client.get("/static/js/state.js"),
+    ):
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["cross-origin-resource-policy"] == "same-origin"
+    assert client.get("/api/status").headers["cache-control"] == "no-store"
+    assert client.get("/static/js/state.js").headers["cache-control"] == "no-cache"
+
+
+def test_an_oversized_body_and_a_server_error_carry_the_security_headers_too():
+    worker = FakeWorker()
+
+    def broken():
+        raise RuntimeError("boom")
+
+    worker.snapshot = broken
+    with TestClient(
+        create_app(worker, sessions=None), base_url=ORIGIN, raise_server_exceptions=False
+    ) as client:
+        for response, status in (
+            (client.post("/api/cmd", content=b"x" * 70_000), 413),
+            (client.get("/api/status"), 500),
+        ):
+            assert response.status_code == status
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers["cross-origin-resource-policy"] == "same-origin"
+            assert response.headers["cache-control"] == "no-store"

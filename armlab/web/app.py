@@ -26,6 +26,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from armlab import hub, targets
 from armlab.cli.daemon import STOP_TOKEN_HEADER
@@ -794,8 +796,8 @@ def create_app(
             except Exception:
                 pass
 
-    @app.middleware("http")
-    async def same_origin_only(request: Request, call_next) -> Response:
+    def refusal(request: Request) -> Response | None:
+        """The answer for a request that must not reach the app (None: let it through)."""
         changes_state = request.method not in ("GET", "HEAD", "OPTIONS")
         problem = origin_problem(
             request.headers.get("host"), request.headers.get("origin"), changes_state
@@ -809,14 +811,14 @@ def create_app(
             or not path.startswith("/api/")
             or path in ("/api/health", "/api/pairing", "/api/session", "/api/shutdown")
         ):
-            return await call_next(request)
+            return None
         origin = request.headers.get("origin")
         if (
             path == "/api/status"
             and not changes_state
             and sessions.local(request.headers.get(PANEL_HEADER, ""), origin)
         ):
-            return await call_next(request)
+            return None
         host = request.headers["host"]
         browser = sessions.browser(request.cookies.get(sessions.cookie_name(host), ""), host)
         if browser is None:
@@ -836,21 +838,66 @@ def create_app(
             and sessions.tab(request.headers.get(TAB_HEADER, ""), browser) is None
         ):
             return _json({"error": "panel tab required"}, 403)
-        return await call_next(request)
+        return None
 
-    @app.middleware("http")
-    async def no_store(request: Request, call_next) -> Response:
-        response = await call_next(request)
-        # Other sites cannot even show the camera stream in an <img>; no MIME type guessing.
-        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
-        elif request.url.path.startswith("/static/"):
-            # revalidate (cheap 304 via ETag) so a UI update is never served from a stale cache
-            response.headers["Cache-Control"] = "no-cache"
-        return response
+    class SameOriginGate:
+        """Origin, host and session checks in front of every HTTP request (pure ASGI: a
+        BaseHTTPMiddleware copies every chunk of the camera stream through a task group)."""
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] == "http":
+                refused = refusal(Request(scope))
+                if refused is not None:
+                    await refused(scope, receive, send)
+                    return
+            await self.app(scope, receive, send)
+
+    class SecurityHeaders:
+        """Other sites cannot even show the camera stream in an <img>; no MIME type guessing;
+        no stale cache for the API or the scripts."""
+
+        def __init__(self, app: ASGIApp) -> None:
+            self.app = app
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http":
+                await self.app(scope, receive, send)
+                return
+            path = scope["path"]
+            started = False
+
+            async def send_with_headers(message: Message) -> None:
+                nonlocal started
+                if message["type"] == "http.response.start":
+                    started = True
+                    headers = MutableHeaders(scope=message)
+                    headers["Cross-Origin-Resource-Policy"] = "same-origin"
+                    headers["X-Content-Type-Options"] = "nosniff"
+                    if path.startswith("/api/"):
+                        headers["Cache-Control"] = "no-store"
+                    elif path.startswith("/static/"):
+                        # revalidate (cheap 304 via ETag): a UI update is never served stale
+                        headers["Cache-Control"] = "no-cache"
+                await send(message)
+
+            try:
+                await self.app(scope, receive, send_with_headers)
+            except Exception:
+                if started:
+                    raise
+                # Otherwise the server's own 500 would go out without these headers.
+                log.exception("unhandled error in %s %s", scope.get("method"), path)
+                error = JSONResponse({"ok": False, "error": "internal error"}, status_code=500)
+                await error(scope, receive, send_with_headers)
+
+    # Each one added later wraps the earlier ones: gate (innermost), body limit, headers (outer),
+    # so a refused or oversized request carries the headers too.
+    app.add_middleware(SameOriginGate)
+    app.add_middleware(BodyLimit)
+    app.add_middleware(SecurityHeaders)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-    app.add_middleware(BodyLimit)
     return app
