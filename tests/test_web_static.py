@@ -635,3 +635,234 @@ def test_hardware_alerts_are_announced_to_screen_readers():
     estop_banner = 'role="alert" x-show="status.state === \'ESTOP\'"'
     assert estop_banner in html
     assert ":role=\"bannerClass() === 'danger' ? 'alert' : 'status'\"" in html
+
+
+_FAKE_DOM = """
+    const focused = [];
+    const el = (name, extra = {}) => ({ name, isConnected: true, disabled: false, offsetParent: {},
+      focus() { focused.push(name); document.activeElement = this; },
+      setAttribute(k, v) { this[k] = v; }, contains(o) { return o === this; }, ...extra });
+    globalThis.document = { body: el("body"), activeElement: null,
+      querySelectorAll: () => [view.hiddenBox, view.shownBox].filter(Boolean),
+      querySelector: () => view.drawer };
+    document.activeElement = document.body;
+    view.$nextTick = (fn) => fn();
+    globalThis.requestAnimationFrame = (fn) => fn();
+    globalThis.CSS = { escape: (text) => text };
+"""
+
+
+def test_focus_goes_into_a_confirm_box_and_back_to_its_opener():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const opener = el("save-button");
+    document.activeElement = opener;
+    view.hiddenBox = el("hidden", { offsetParent: null });
+    view.shownBox = el("confirm");
+    view.focusFor("confirm", true, () => view.visibleConfirm());
+    assert.equal(document.activeElement.name, "confirm");        // into the visible box only
+    assert.equal(view.shownBox.tabindex, "-1");
+    // The box hides, but the browser still reports it as the active element until the next paint.
+    view.shownBox.offsetParent = null;
+    view.focusFor("confirm", false, () => null);
+    assert.equal(document.activeElement.name, "save-button");    // back to the button that asked
+    assert.deepEqual(view.focusBack, {});
+    """
+    )
+
+
+def test_focus_is_not_taken_back_from_somewhere_the_user_went():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const opener = el("save-button");
+    document.activeElement = opener;
+    view.shownBox = el("confirm");
+    view.focusFor("confirm", true, () => view.visibleConfirm());
+    document.activeElement = el("name-field");                    // the user clicked a text field
+    view.focusFor("confirm", false, () => null);
+    assert.equal(document.activeElement.name, "name-field");
+    """
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("disabled", "true"), ("isConnected", "false"), ("offsetParent", "null")]
+)
+def test_focus_is_not_given_to_an_opener_that_is_gone_or_disabled(field, value):
+    _run_panel_script(
+        _FAKE_DOM
+        + f"""
+    const opener = el("save-button");
+    document.activeElement = opener;
+    view.shownBox = el("confirm");
+    view.focusFor("confirm", true, () => view.visibleConfirm());
+    opener["{field}"] = {value};
+    document.activeElement = document.body;
+    view.focusFor("confirm", false, () => null);
+    assert.equal(document.activeElement.name, "body");
+    """
+    )
+
+
+def test_focus_returns_to_the_dataset_row_when_the_drawer_closes():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const row = el("dataset-link");
+    document.activeElement = row;
+    view.drawer = el("drawer");
+    view.focusFor("drawer", true, () => document.querySelector(".drawer"));
+    assert.equal(document.activeElement.name, "drawer");
+    document.activeElement = document.body;                       // Esc: the drawer hides
+    view.focusFor("drawer", false, () => null);
+    assert.equal(document.activeElement.name, "dataset-link");
+    """
+    )
+
+
+def test_focus_waits_for_a_box_that_is_not_shown_yet():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const row = el("dataset-link");
+    document.activeElement = row;
+    view.drawer = el("drawer", { offsetParent: null });              // x-show has not run yet
+    let frames = 0;
+    globalThis.requestAnimationFrame = (fn) => {
+      if (++frames === 2) view.drawer.offsetParent = {};
+      fn();
+    };
+    view.focusFor("drawer", true, () => document.querySelector(".drawer"));
+    assert.equal(document.activeElement.name, "drawer");
+    assert.equal(frames, 2);
+    """
+    )
+
+
+def test_focus_finds_the_same_link_again_when_the_list_was_drawn_anew():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const row = el("old-link", { getAttribute: (k) => (k === "href" ? "#/datasets/x" : null) });
+    document.activeElement = row;
+    view.drawer = el("drawer");
+    view.focusFor("drawer", true, () => document.querySelector(".drawer"));
+    row.isConnected = false;                                        // the table re-rendered
+    const fresh = el("new-link");
+    const find = document.querySelector;
+    document.querySelector = (q) => (q === 'a[href="#/datasets/x"]' ? fresh : find(q));
+    view.drawer.offsetParent = null;                                // the drawer hides
+    view.focusFor("drawer", false, () => null);
+    assert.equal(document.activeElement.name, "new-link");
+    """
+    )
+
+
+def test_focus_is_given_back_even_when_the_closing_box_is_not_hidden_yet():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const opener = el("save-button");
+    document.activeElement = opener;
+    view.shownBox = el("confirm");
+    view.focusFor("confirm", true, () => view.visibleConfirm());
+    // the state changed, the DOM has not: the box is still shown and still has the focus
+    view.focusFor("confirm", false, () => null);
+    assert.equal(document.activeElement.name, "save-button");
+    """
+    )
+
+
+def test_enter_inside_the_drawer_never_advances_a_recording():
+    _run_panel_script(
+        """
+    const calls = [];
+    view.recordingActive = () => true;
+    view.recordNext = () => calls.push("next");
+    view.askRerecord = () => calls.push("rerecord");
+    view.askStop = () => calls.push("stop");
+    const key = (target, k) =>
+      view.onKey({ key: k, code: k, target, repeat: false, preventDefault() {} });
+    const inDrawer = { tagName: "ASIDE", closest: (s) => (s.includes(".drawer") ? {} : null) };
+    const inBody = { tagName: "BODY", closest: () => null };
+    for (const k of ["Enter", "ArrowRight", "ArrowLeft"]) key(inDrawer, k);
+    assert.deepEqual(calls, [], "focus in the drawer is not focus on the recording");
+    key(inBody, "Enter");
+    assert.deepEqual(calls, ["next"]);
+    """
+    )
+
+
+def test_a_late_opening_never_takes_the_focus_from_a_field_the_user_went_to():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    document.activeElement = el("dataset-link");
+    view.drawer = el("drawer", { offsetParent: null });              // not drawn yet
+    const waiting = [];
+    globalThis.requestAnimationFrame = (fn) => waiting.push(fn);
+    view.focusFor("drawer", true, () => document.querySelector(".drawer"));
+    document.activeElement = el("name-field");                        // the user clicked a field
+    view.drawer.offsetParent = {};                                    // now the drawer is drawn
+    waiting.shift()();
+    assert.equal(document.activeElement.name, "name-field");
+    """
+    )
+
+
+def test_closing_cancels_an_opening_that_is_still_waiting_for_its_frame():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    document.activeElement = el("dataset-link");
+    view.drawer = el("drawer", { offsetParent: null });
+    const waiting = [];
+    globalThis.requestAnimationFrame = (fn) => waiting.push(fn);
+    view.focusFor("drawer", true, () => document.querySelector(".drawer"));
+    view.focusFor("drawer", false, () => null);                       // closed before it was drawn
+    view.drawer.offsetParent = {};
+    while (waiting.length) waiting.shift()();
+    assert.notEqual(document.activeElement.name, "drawer");
+    """
+    )
+
+
+def test_a_box_that_replaces_another_keeps_the_first_opener():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const opener = el("disconnect-button");
+    document.activeElement = opener;
+    view.shownBox = el("first");
+    view.focusFor("confirm", true, () => view.visibleConfirm(), false);
+    view.shownBox = el("second");
+    document.activeElement = el("first-button-inside");              // focus moved within the boxes
+    view.focusFor("confirm", true, () => view.visibleConfirm(), true);
+    assert.equal(view.focusBack.confirm.el.name, "disconnect-button");
+    """
+    )
+
+
+def test_a_confirm_box_is_named_by_its_question_and_the_transfer_review_counts():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    document.activeElement = el("button");
+    const question = { textContent: "Disconnect now?" };
+    view.shownBox = el("confirm", {
+      classList: { contains: (c) => c === "confirm" },
+      querySelector: () => question,
+    });
+    view.focusFor("confirm", true, () => view.visibleConfirm());
+    assert.equal(view.shownBox.role, "group");
+    assert.equal(view["shownBox"]["aria-label"], "Disconnect now?");
+    view.transferReview = { plan: {} };
+    assert.equal(view.confirmKey(), "transfer");
+    assert.equal(view.anyConfirmOpen(), true);
+    view.closeConfirms();                                             // Esc cancels the review
+    assert.equal(view.transferReview, null);
+    assert.equal(view.anyConfirmOpen(), false);
+    """
+    )

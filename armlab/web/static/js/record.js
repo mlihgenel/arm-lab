@@ -95,8 +95,19 @@ const recordMixin = {
     },
     recordStop() { this.cmd("record_stop"); },
     anyConfirmOpen() {
-      return this.confirming || this.restSaveConfirming || Boolean(this.calibConfirmArm) ||
-        this.rerecordConfirming || this.stopConfirming || Boolean(this.deleteConfirm);
+      return this.confirmKey() !== "";
+    },
+    // Which confirm box is open ("" for none). A change from one box to another is a different
+    // question, which the focus handling must notice (anyConfirmOpen stays true).
+    confirmKey() {
+      if (this.confirming) return "disconnect";
+      if (this.restSaveConfirming) return "rest-save";
+      if (this.calibConfirmArm) return `calib:${this.calibConfirmArm}`;
+      if (this.rerecordConfirming) return "rerecord";
+      if (this.stopConfirming) return "stop";
+      if (this.deleteConfirm) return `delete:${this.deleteConfirm}`;
+      if (this.transferReview) return "transfer"; // the list of files to send or delete
+      return "";
     },
     closeConfirms() {
       this.confirming = false;
@@ -105,6 +116,7 @@ const recordMixin = {
       this.rerecordConfirming = false;
       this.stopConfirming = false;
       this.deleteConfirm = null;
+      this.transferReview = null;
     },
     toggleAudio() {
       audioEnabled = !audioEnabled;
