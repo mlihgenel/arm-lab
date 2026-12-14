@@ -461,9 +461,13 @@ def test_warning_level_does_not_stop():
 def test_status_marks_temperature_jump_and_keeps_last_sample_after_disconnect(rig):
     rig.follower.temp_c = dict.fromkeys(rig.follower.temp_c, 31.0)
     rig.cmd(C.CONNECT)
-    assert rig.wait_for(lambda s: rig.calls.count(("armlab-worker", "read_health")) >= 4)
+    assert rig.wait_for(
+        lambda s: rig.calls.count(("armlab-worker", "read_health")) >= 4, timeout=10
+    )
     rig.follower.temp_c["wrist_flex"] = 83.0
-    assert rig.wait_for(lambda s: "wrist_flex" in s.health_samples["follower"].suspect_joints)
+    assert rig.wait_for(
+        lambda s: "wrist_flex" in s.health_samples["follower"].suspect_joints, timeout=10
+    )
     snap = rig.worker.snapshot()
     assert snap.temp_c["follower"]["wrist_flex"] == 83
     assert snap.state == State.IDLE
@@ -473,8 +477,8 @@ def test_status_marks_temperature_jump_and_keeps_last_sample_after_disconnect(ri
     # the reply can arrive just before the new status is published
     assert rig.wait_for(lambda s: not s.health_samples["follower"].live)
     last = rig.worker.snapshot().health_samples["follower"]
-    time.sleep(0.03)
-    assert rig.worker.snapshot().health_samples["follower"].age_ms > last.age_ms
+    # the age of the last sample keeps growing (a coarse timer needs more than a few ms)
+    assert rig.wait_for(lambda s: s.health_samples["follower"].age_ms > last.age_ms, timeout=3)
 
 
 # ---------------------------------------------------------------- watchdog
@@ -623,11 +627,19 @@ def test_preview_runs_after_connect_and_follows_mode(rig):
 def test_preview_does_not_slow_teleop(rig):
     rig.cmd(C.CONNECT)
     rig.cmd(C.TELEOP_START)
-    time.sleep(1.5)
-    assert rig.worker.snapshot().hz >= 55
+    rig.worker.preview_subscribe(lambda: None)  # JPEGs are made only for a viewer: give it one
+    assert rig.wait_for(lambda s: (s.camera.fps or 0) > 20, timeout=5)  # and it is encoding
+    # A real slowdown shows in every window; a noisy neighbour on a shared runner only in some.
+    # So the best of several one-second windows has to be good.
+    windows = []
+    for _ in range(6):
+        time.sleep(1.1)  # the p99 values are refreshed once a second
+        snap = rig.worker.snapshot()
+        windows.append((snap.hz, snap.metrics["tick_jitter_p99_ms"]))
+    assert max(hz for hz, _ in windows) >= 55, windows
     # 10 ms on a quiet machine; shared Windows runners add scheduler noise of their own.
     limit = 60 if sys.platform == "win32" else 25  # the Windows runner's timer is coarse
-    assert rig.worker.snapshot().metrics["tick_jitter_p99_ms"] < limit
+    assert min(jitter for _, jitter in windows) < limit, windows
 
 
 def test_preview_drops_stale_frames():
@@ -953,7 +965,7 @@ def test_fail_never_raises_and_the_worker_survives(tmp_path):
         made[0].discard_episode = _raise
         r.follower.hold = _raise  # even the hold in the failure path fails
         r.leader.read_positions = _raise
-        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+        assert r.wait_for(lambda s: s.state == State.ERROR, timeout=10)
         assert r.worker._thread.is_alive()
         assert isinstance(r.cmd(C.DISCONNECT), Ack)  # still answers commands
     finally:

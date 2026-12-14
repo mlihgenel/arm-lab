@@ -272,19 +272,30 @@ def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
     monkeypatch.setattr(webapp, "MJPEG_POLL_S", 5.0)
     monkeypatch.setattr(webapp, "MJPEG_IDLE_TIMEOUT_S", 0.0)
     seq = 0
+    consumed: set[int] = set()
+    finished = threading.Event()
 
     def latest():
+        consumed.add(seq)
         return (seq, b"\xff\xd8" + bytes([65 + seq]) + b"\xff\xd9")
 
     def announce():
         nonlocal seq
-        for _ in range(3):
+        for i in range(1, 4):
             time.sleep(0.05)
-            seq += 1
+            seq = i
             for cb in list(worker.preview_listeners):
                 cb()
+            # The next frame is announced only once the stream has read this one: the stream must
+            # not end (preview_active) before it has sent the last frame, however slow it is.
+            deadline = time.monotonic() + 3
+            while i not in consumed and time.monotonic() < deadline:
+                time.sleep(0.005)
+        finished.set()
+        for cb in list(worker.preview_listeners):  # wake the stream so that it sees the end
+            cb()
 
-    worker.preview_active = lambda: seq < 3
+    worker.preview_active = lambda: not finished.is_set()
     worker.preview_latest = latest
     with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
         t = threading.Thread(target=announce)

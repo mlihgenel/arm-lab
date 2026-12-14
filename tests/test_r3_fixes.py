@@ -519,3 +519,16 @@ def test_windows_only_a_missing_pid_is_proof_that_a_process_is_gone(monkeypatch,
     monkeypatch.setattr(ctypes, "get_last_error", lambda: error, raising=False)
     assert oscompat._process_record(1234) is expected
     assert oscompat.pid_alive(1234) is expected
+
+
+def test_the_command_line_busy_check_also_counts_an_unreadable_runner_as_alive(
+    manager, monkeypatch
+):
+    """`busy_dataset` (used by the CLI and by foreground commands) asks `runner_alive`, not poll."""
+    from armlab.jobs import busy_dataset
+
+    record, _ = _running(manager, monkeypatch)
+    monkeypatch.setattr(oscompat, "_process_record", lambda pid: True)  # the process list failed
+    assert busy_dataset("demo", manager.store)
+    monkeypatch.setattr(oscompat, "_process_record", lambda pid: False)  # really gone
+    assert not busy_dataset("demo", manager.store)
