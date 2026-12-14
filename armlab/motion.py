@@ -5,6 +5,7 @@ Pure functions + a tiny file helper, so the interpolation and clipping rules are
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -32,6 +33,8 @@ def clip(goal: Positions, limits: Limits) -> tuple[Positions, list[str]]:
     out: Positions = {}
     hit: list[str] = []
     for j, v in goal.items():
+        if not math.isfinite(v):  # min/max would turn NaN into the lower limit
+            raise ValueError(f"joint {j} is not a number ({v})")
         lo, hi = limits.get(j, (float("-inf"), float("inf")))
         c = min(hi, max(lo, v))
         if c != v:
@@ -79,11 +82,14 @@ def load_rest(path: Path | None) -> RestPose | None:
         return None
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     try:
-        return RestPose(
+        pose = RestPose(
             positions={k: float(v) for k, v in data["positions"].items()},
             calibration_sha256=data.get("calibration_sha256"),
             saved_at=str(data.get("saved_at", "")),
         )
+        if not all(math.isfinite(v) for v in pose.positions.values()):
+            return None
+        return pose
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
 

@@ -70,7 +70,7 @@ from armlab.recording import (
     verify_dataset,
     write_sidecar,
 )
-from armlab.safety import HealthFilter, SafetyEvent
+from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.sysload import CpuSampler, TempSampler
 from armlab.targets import target as find_target
@@ -94,6 +94,9 @@ FAST_STATES = frozenset(
     {State.TELEOP, State.PARKING, State.RECORDING, State.RESETTING, State.SAVING}
 )
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
+HOLD_FAILED = (
+    "STOP: the arm could not be held, so the panel is locked like E-STOP (torque is still on)"
+)
 CAMERA_WAIT_LOG_MS = 150
 CAMERA_SILENT_S = 3.0  # no new frame for this long outside a recording -> camera warning
 CAMERA_VERIFY_S = 2.0  # a reopened camera must deliver a second, newer frame within this
@@ -241,6 +244,7 @@ class Worker:
         self._camera_retry_at = 0.0
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
+        self._hold_failed = False  # the last hold did not reach the arm
         self._warning: str | None = None
         # about a recording, kept until the next episode: health checks rebuild the warnings
         self._record_note: str | None = None
@@ -528,8 +532,14 @@ class Worker:
         for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] != "estop"):
             try:
                 if kind == "estop":
-                    self._do_estop(t0)
-                    _resolve(fut, Ack(id=cmd_id, cmd=CommandType.ESTOP.value))
+                    problem = self._do_estop(t0)
+                    if problem is None:
+                        _resolve(fut, Ack(id=cmd_id, cmd=CommandType.ESTOP.value))
+                    else:  # latched, but the arm did not confirm: never say "confirmed"
+                        _resolve(
+                            fut,
+                            ErrorMsg(id=cmd_id, cmd=kind, code=ErrorCode.INTERNAL, message=problem),
+                        )
                 else:
                     self._do_stop()
                     _resolve(fut, Ack(id=cmd_id, cmd=CommandType.STOP.value))
@@ -554,6 +564,8 @@ class Worker:
                     self._trip_control_timeout(time.perf_counter())
                     self._drain()
                     now = time.perf_counter()
+                    if self._trip_control_timeout(now):  # a slow command can be the gap
+                        continue
                     if now >= self._next_t:
                         self._tick(now)
                 except Exception as exc:  # noqa: BLE001
@@ -681,6 +693,7 @@ class Worker:
                 continue
             if cmd.type not in MOTION_COMMANDS:
                 self._command_since = t_cmd
+            moving = self._state in MOTION_STATES  # the arm is being driven while this runs
             try:
                 result = self._handle(cmd)
                 if self._expired_motion_start(cmd, t_cmd):
@@ -696,6 +709,9 @@ class Worker:
                 if took_ms > STALL_LOG_MS:
                     # slow by design (e.g. connect: camera warm-up ~1.3 s); not a stall
                     log.info("command %s took %.0f ms", cmd.type.value, took_ms)
+                if not moving:
+                    # Idle ticks are slower, so a command that starts the motion begins with a fresh
+                    # control clock. While the arm moved, a gap is a real control gap.
                     self._last_tick = time.perf_counter() - self._period()
                 self._command_since = None  # only after the tick clock is current again
             _resolve(fut, result)
@@ -744,8 +760,8 @@ class Worker:
         if t == CommandType.PARK:
             return self._start_rest_move(cmd, then="disconnect")
         if t == CommandType.ESTOP_RESET:
-            self._do_estop_reset()
-            return self._ack(cmd)
+            problem = self._do_estop_reset()
+            return self._err(cmd, ErrorCode.BUSY, problem) if problem else self._ack(cmd)
         if t == CommandType.CALIB_WRITE:
             which = cmd.args.get("arm", "both")
             if which not in ("follower", "leader", "both"):
@@ -822,6 +838,7 @@ class Worker:
         self._failure_hint = None
         self._error_msg = None
         self._warning = None
+        self._hold_failed = False
         self._record_note = None
         self._calib = {}
         try:
@@ -891,7 +908,39 @@ class Worker:
             self._cleanup_hw()
             self._to_error(hint, msg)
             return False
+        ev = self._confirmed_stop_event()
+        if ev is not None:  # still too hot (or too weak) as the arm comes back: torque stays off
+            cut = True
+            try:
+                self.follower.torque(False)  # not left to the disconnect setting
+            except Exception:  # noqa: BLE001
+                log.exception("connect: torque off failed")
+                cut = False
+            self._torque = False if cut else None
+            self._cleanup_hw()
+            note = "" if cut else " Torque could not be cut: cut the power."
+            self._to_error(ev.hint, ev.message + note)
+            return False
         return True
+
+    def _confirmed_stop_event(self) -> SafetyEvent | None:
+        """A stop-level health event that a second reading repeats (one corrupted reading must
+        not block a connect, see HealthFilter), or None. The same cause has to repeat."""
+        for role, arm, _ in self._arms():
+            first: dict[FailureHint, SafetyEvent] = {}
+            for attempt in range(2):
+                h = arm.read_health()
+                self._temp[role] = h.temperature_c
+                stops = {e.hint: e for e in evaluate(role, h, self.safety) if e.level == "stop"}
+                if not stops:
+                    break
+                if attempt == 0:
+                    first = stops
+                else:
+                    for hint, ev in stops.items():
+                        if hint in first:
+                            return ev
+        return None
 
     def _check_calibration(self) -> bool:
         ok = True
@@ -981,16 +1030,36 @@ class Worker:
         self._torque = None
 
     def _do_stop(self) -> None:
-        """Hold position, keep torque on, leave the current job."""
-        if self._state in REC_STATES:
-            if self._hw_connected:
-                self.follower.hold()
-            self._abort_recording("stop")
+        """Hold position, keep torque on, leave the current job.
+
+        If the arm cannot be held, the panel is locked the way E-STOP does it (torque stays on),
+        so a failed hold can never leave the follower chasing the leader."""
+        if self._state not in FAST_STATES:
             return
-        if self._state in FAST_STATES:
-            if self._hw_connected:
-                self.follower.hold()
+        if self._hw_connected and not self._hold_follower("stop"):
+            recording = self._state == State.RECORDING
+            self._latch_estop()
+            self._abort_recording_safely("stop", recording)
+            raise RuntimeError(HOLD_FAILED)
+        if self._state in REC_STATES:
+            self._abort_recording("stop")
+        else:
             self._set_state(State.IDLE)
+
+    def _hold_follower(self, why: str) -> bool:
+        """Hold the follower where it is; False if the hardware did not confirm it."""
+        try:
+            self.follower.hold()
+        except Exception:  # noqa: BLE001
+            log.exception("%s: hardware hold failed", why)
+            self._hold_failed = True
+            return False
+        self._hold_failed = False
+        return True
+
+    def _latch_estop(self) -> None:
+        if self._state != State.ESTOP and is_valid_transition(self._state, State.ESTOP):
+            self._set_state(State.ESTOP)
 
     def _latched(self) -> bool:
         """ESTOP / ERROR: the arm was held on the way in and no goal is written any more."""
@@ -1006,47 +1075,59 @@ class Worker:
         except Exception:  # noqa: BLE001
             log.exception("aborting the recording (%s) failed", why)
 
-    def _do_estop(self, t0: float) -> None:
+    def _do_estop(self, t0: float) -> str | None:
         """Hold + latch ESTOP. Torque stays on unless safety.estop_mode == torque_off.
 
         Once latched (ESTOP, or ERROR, which held the arm on the way in) nothing writes a new
         goal, so the follower keeps holding. Holding again would take a position that sagged a
         little under gravity as the new goal: pressing the emergency stop repeatedly lowered
-        the arm step by step. A repeated press therefore leaves the goal alone."""
+        the arm step by step. A repeated press therefore leaves the goal alone, unless the
+        earlier hold did not reach the arm: then it is tried again.
+
+        Returns what the hardware did not confirm, or None."""
         latched = self._latched()
         recording = self._state == State.RECORDING
+        problems: list[str] = []
         # Hold, cut torque and latch first; the recording is cleaned up last, in its own guard,
         # so a failing dataset call can never leave the state RECORDING with goals still written.
         if self._hw_connected:
-            if not latched:
-                try:
-                    self.follower.hold()
-                except Exception:  # noqa: BLE001
-                    log.exception("estop: hardware hold failed")
+            if (not latched or self._hold_failed) and not self._hold_follower("estop"):
+                problems.append("the arm could not be held")
             if self.safety.estop_mode == "torque_off":
                 try:  # even when the hold failed: this is the strongest stop there is
                     self.follower.torque(False)
                     self._torque = False
                 except Exception:  # noqa: BLE001
                     log.exception("estop: torque off failed")
-        if self._state != State.ESTOP and is_valid_transition(self._state, State.ESTOP):
-            self._set_state(State.ESTOP)
+                    problems.append("torque could not be cut")
+        self._latch_estop()
         self._abort_recording_safely("estop", recording)
         latency_ms = (time.perf_counter() - t0) * 1000
         self._metrics["estop_latency_ms"] = latency_ms
         log.warning("estop handled in %.1f ms (state=%s)", latency_ms, self._state.value)
+        if problems:
+            return "E-STOP is latched, but " + " and ".join(problems) + ". Cut the power."
+        return None
 
-    def _do_estop_reset(self) -> None:
+    def _do_estop_reset(self) -> str | None:
+        """Unlock; returns why it did not (the arm is still too hot or too weak)."""
+        if self._hw_connected and (ev := self._confirmed_stop_event()) is not None:
+            return f"cannot unlock yet: {ev.message}"  # torque stays as it is
+        if not self._hw_connected:  # e.g. the cable was pulled while latched
+            self._hold_failed = False
+            self._failure_hint = None
+            self._error_msg = None
+            self._set_state(State.DISCONNECTED)
+            return None
+        if not self._hold_follower("estop reset"):
+            return "cannot unlock: the arm could not be held"  # stays latched
+        self.follower.torque(True)
+        self._torque = True
+        self._hold_failed = False
         self._failure_hint = None
         self._error_msg = None
-        if not self._hw_connected:  # e.g. the cable was pulled while latched
-            self._set_state(State.DISCONNECTED)
-            return
-        if self._hw_connected:
-            self.follower.hold()
-            self.follower.torque(True)
-            self._torque = True
         self._set_state(State.IDLE)
+        return None
 
     # ------------------------------------------------------------------ safety
 
@@ -1239,11 +1320,8 @@ class Worker:
         recording = self._state == State.RECORDING
         # A persistent fault re-trips at every health check; once latched the arm is already held
         # (holding again would take a sagged position as the new goal).
-        if not latched:
-            try:
-                self.follower.hold()
-            except Exception:  # noqa: BLE001
-                log.exception("safety trip: hardware hold failed")
+        if not latched or self._hold_failed:  # a hold that never reached the arm is retried
+            self._hold_follower("safety trip")
         if ev.hint == FailureHint.OVERTEMP and self._torque is not False:
             try:
                 self.follower.torque(False)
@@ -1287,18 +1365,12 @@ class Worker:
         if comm and not self._bus_lost():
             log.warning("bus error, holding and retrying: %r", exc)
             if self._hw_connected and not latched:
-                try:
-                    self.follower.hold()
-                except Exception as hold_exc:  # noqa: BLE001
-                    log.warning("hold after bus error also failed: %s", hold_exc)
+                self._hold_follower("bus error")
             return
         log.error("worker error: %r", exc)
         if self._hw_connected:
             if not latched:
-                try:
-                    self.follower.hold()
-                except Exception as hold_exc:  # noqa: BLE001
-                    log.warning("hold after failure also failed: %s", hold_exc)
+                self._hold_follower("worker failure")
             if comm:
                 # The bus is gone (cable pulled / power cut): release everything so the ERROR
                 # state does not retry a dead port every tick and "Connect" can start clean.
@@ -1434,7 +1506,10 @@ class Worker:
         pos = self.follower.read_positions()
         if not pos:
             return self._err(cmd, ErrorCode.BUSY, "follower positions unavailable")
-        safe, hit = clip(pos, self._limits)
+        try:
+            safe, hit = clip(pos, self._limits)
+        except ValueError as exc:  # a joint was not read as a number
+            return self._err(cmd, ErrorCode.BUSY, f"follower positions unusable: {exc}")
         pose = RestPose(positions=safe, calibration_sha256=self._rest_sha())
         try:
             save_rest(self._rest_path, pose)
@@ -1538,6 +1613,7 @@ class Worker:
             return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
         sidecar = new_sidecar(clean["task"], self.device.name, calib, dict(self._versions))
         base = 0
+        old: dict | None = None
         if append:
             old = read_sidecar(path)
             base = episodes_in(path) or 0  # meta/info.json is what LeRobot itself continues from
@@ -1580,9 +1656,23 @@ class Worker:
         self._record_note = None
         self._dup_base = getattr(self.follower, "dup_frames", 0)
         # Ramp to the leader first (nothing recorded), then wait for the user in "ready".
-        self.follower.torque(True)
-        self._torque = True
-        self._start_approach()
+        try:
+            self.follower.torque(True)
+            self._torque = True
+            self._start_approach()
+        except Exception:
+            # A bus error here is handled as a transient one (hold, stay IDLE); the session must
+            # not stay open behind it, or no recording could be started again.
+            self._rec = None
+            with contextlib.suppress(Exception):
+                ds.close()
+            with contextlib.suppress(Exception):
+                if append and old is not None:
+                    write_sidecar(path, old)
+                elif not append:
+                    shutil.rmtree(path, ignore_errors=True)
+            self._set_idle_after_failed_start()
+            raise
         log.info(
             "recording %s: %d x %.0f s, countdown %.0f s, user-paced",
             path,
@@ -1591,6 +1681,10 @@ class Worker:
             clean["countdown_s"],
         )
         return self._ack(cmd)
+
+    def _set_idle_after_failed_start(self) -> None:
+        if self._state == State.RECORDING:  # _start_approach got as far as the state change
+            self._set_state(State.IDLE)
 
     def _start_approach(self) -> None:
         """Ramp the follower to the leader (nothing recorded), then wait in "ready". Used at the

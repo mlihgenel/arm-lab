@@ -142,13 +142,25 @@ class DeviceConfig(_Strict):
 
 
 class TempThresholds(_Strict):
-    warn: float = 65
-    stop: float = 70
+    warn: float = Field(65, allow_inf_nan=False)
+    stop: float = Field(70, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _warn_comes_first(self) -> TempThresholds:
+        if self.warn >= self.stop:
+            raise ValueError("temperature warn must be below stop")
+        return self
 
 
 class VoltageThresholds(_Strict):
-    warn: float
-    stop: float
+    warn: float = Field(allow_inf_nan=False)
+    stop: float = Field(allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _warn_comes_first(self) -> VoltageThresholds:
+        if self.warn <= self.stop:  # the voltage falls: warn is the higher value
+            raise ValueError("voltage warn must be above stop")
+        return self
 
 
 class VoltageSafety(_Strict):
@@ -158,22 +170,28 @@ class VoltageSafety(_Strict):
 
 class SafetyConfig(_Strict):
     estop_mode: Literal["hold", "torque_off"] = "hold"
-    joint_margin_deg: float = 3
+    joint_margin_deg: float = Field(3, ge=0, le=45)  # a negative margin would widen the limits
     temperature_c: TempThresholds = TempThresholds()
     voltage_v: VoltageSafety = VoltageSafety(
         follower=VoltageThresholds(warn=11.0, stop=10.5),
         leader=VoltageThresholds(warn=4.6, stop=4.3),
     )
     # A stop-level reading must repeat this many times in a row (health is read every ~0.5 s)
-    confirm_readings: int = 3
-    max_temp_rate_c_per_s: float = 15  # faster changes are logged as suspicious readings
-    worker_tick_timeout_ms: float = 500
-    client_ping_timeout_s: float = 5  # browsers throttle timers in background tabs
+    confirm_readings: int = Field(3, ge=1, le=20)
+    # faster changes are logged as suspicious readings
+    max_temp_rate_c_per_s: float = Field(15, gt=0, allow_inf_nan=False)
+    # An upper bound too: a huge value would switch the control-loss E-STOP off.
+    worker_tick_timeout_ms: float = Field(500, gt=0, le=10_000)
+    client_ping_timeout_s: float = Field(
+        5, gt=0, le=600
+    )  # browsers throttle timers in background tabs
     # Smooth moves (normalised units per second; -100..100 is the full joint range)
-    approach_speed: float = 40  # teleop start: follower ramps to the leader pose
-    approach_max_s: float = 3.0
-    rest_speed: float = 30  # rest_go / park
-    rest_max_s: float = 4.0
+    approach_speed: float = Field(
+        40, gt=0, allow_inf_nan=False
+    )  # teleop start: follower ramps to the leader pose
+    approach_max_s: float = Field(3.0, gt=0, le=60)
+    rest_speed: float = Field(30, gt=0, allow_inf_nan=False)  # rest_go / park
+    rest_max_s: float = Field(4.0, gt=0, le=60)
 
 
 def port_number(text: str) -> int:
