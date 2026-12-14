@@ -448,3 +448,29 @@ def test_delete_dataset_is_refused_from_another_origin(client):
 def test_hub_identity_never_includes_a_token(client, monkeypatch):
     monkeypatch.setattr(webapp.hub, "identity", lambda: {"user": "me", "orgs": []})
     assert client.get("/api/hub").json() == {"user": "me", "orgs": []}
+
+
+def test_oversized_bodies_are_refused_before_reading(client, worker):
+    """One unauthenticated 400 MiB body grew the agent by 290 MB and stalled the control loop."""
+    big = b'{"type": "connect", "pad": "' + b"a" * (1024 * 1024) + b'"}'
+    for path in ("/api/cmd", "/api/jobs", "/api/session", "/api/pairing"):
+        r = client.post(path, content=big, headers={"Content-Type": "application/json"})
+        assert r.status_code == 413, path
+    assert not worker.calls
+
+    def chunks():  # no Content-Length: the limit counts what arrives
+        for _ in range(100):
+            yield b"a" * 4096
+
+    r = client.post("/api/cmd", content=chunks(), headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
+    assert not worker.calls
+    ok = client.post("/api/cmd", json={"type": "connect"})
+    assert ok.json()["type"] == "ack"
+
+
+def test_deeply_nested_json_is_a_clean_schema_error(client, worker):
+    body = "[" * 20000 + "]" * 20000
+    r = client.post("/api/cmd", content=body, headers={"Content-Type": "application/json"})
+    assert r.status_code == 200 and r.json()["code"] == "schema"
+    assert not worker.calls

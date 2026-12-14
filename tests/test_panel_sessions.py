@@ -206,3 +206,28 @@ def test_pairing_a_second_forwarded_port_preserves_the_first_browser_session(pan
     assert client.get(other_origin + "/api/status", headers=second).status_code == 200
     assert client.get("/api/status", headers=first).status_code == 200
     assert client.get(other_origin + "/api/status", headers=first).status_code == 403
+
+
+def test_reloads_never_lock_the_panel_or_its_estop_out(panel):
+    """Every page load opens a tab; closed pages never say goodbye. 500 reloads once filled the
+    table, after which no browser (and no E-STOP button) could open the panel for 12 hours."""
+    client, _, sessions = panel
+    credentials = tab(client, issue(client, sessions))
+    with socket_for(client, credentials):
+        assert client.post("/api/session/take", headers=credentials).status_code == 200
+        for _ in range(500):
+            latest = tab(client)  # asserts 200
+        assert len(sessions.tabs) <= 128
+        assert client.post("/api/estop", headers=latest).json()["type"] == "ack"
+        # the operator's live tab was never evicted
+        assert sessions.controls(sessions.tabs[credentials[TAB_HEADER]])
+
+
+def test_many_fresh_browsers_evict_the_oldest_idle_one(panel):
+    client, _, sessions = panel
+    for _ in range(40):
+        client.cookies.clear()
+        client.panel_proof = ""
+        credentials = tab(client, issue(client, sessions))  # asserts 200
+    assert len(sessions.browsers) <= 32
+    assert client.post("/api/estop", headers=credentials).json()["type"] == "ack"

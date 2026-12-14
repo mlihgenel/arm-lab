@@ -15,6 +15,8 @@ SUBPROTOCOL = "armlab.v1"
 PANEL_PROTOCOL = 1
 PAIR_TTL_S = 90
 SESSION_IDLE_S = 12 * 60 * 60
+MAX_BROWSERS = 32
+MAX_TABS = 128
 LOOPBACK_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?")
 
 
@@ -78,7 +80,7 @@ class PanelSessions:
             for key, browser in self.browsers.items()
             if now - browser.touched < SESSION_IDLE_S
         }
-        if len(self.browsers) >= 32:
+        if len(self.browsers) >= MAX_BROWSERS and not self._evict_browser():
             return None
         del self.tickets[code]
         cookie = secrets.token_urlsafe(32)
@@ -100,11 +102,42 @@ class PanelSessions:
             for token, tab in self.tabs.items()
             if tab.sockets or now - tab.touched < SESSION_IDLE_S
         }
-        if len(self.tabs) >= 128:
+        if len(self.tabs) >= MAX_TABS and not self._evict_tab():
             return None
         token = secrets.token_urlsafe(32)
         self.tabs[token] = Tab(browser, now)
+        browser.touched = now  # a browser that just opened a tab is not the one to evict
         return token
+
+    # Every page load opens a tab and a closed page never says goodbye, so without eviction
+    # reloads alone filled the table and locked every browser out of the panel (E-STOP included).
+    def _evict_tab(self) -> bool:
+        """Forget the least recently used tab without a live socket (never the operator's)."""
+        idle = [
+            (tab.touched, token)
+            for token, tab in self.tabs.items()
+            if not tab.sockets and tab is not self.operator
+        ]
+        if not idle:
+            return False
+        del self.tabs[min(idle)[1]]
+        return True
+
+    def _evict_browser(self) -> bool:
+        """Forget the least recently used browser that has no live tab and is not the operator's."""
+        busy = {id(tab.browser) for tab in self.tabs.values() if tab.sockets}
+        if self.operator is not None:
+            busy.add(id(self.operator.browser))
+        idle = [
+            (browser.touched, cookie)
+            for cookie, browser in self.browsers.items()
+            if id(browser) not in busy
+        ]
+        if not idle:
+            return False
+        gone = self.browsers.pop(min(idle)[1])
+        self.tabs = {token: tab for token, tab in self.tabs.items() if tab.browser is not gone}
+        return True
 
     def tab(self, token: str, browser: Browser | None) -> Tab | None:
         tab = self.tabs.get(token)

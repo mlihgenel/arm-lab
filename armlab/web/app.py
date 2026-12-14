@@ -55,6 +55,79 @@ from armlab.web.sessions import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+# Requests carry small JSON. Without a limit, one unauthenticated 400 MiB body grew the agent by
+# 290 MB and stalled the control loop for 290 ms; pairing needs far less than the rest.
+MAX_BODY_BYTES = 64 * 1024
+SMALL_BODY_BYTES = 4 * 1024
+SMALL_BODY_PATHS = frozenset({"/api/session", "/api/pairing"})
+
+
+class BodyLimit:
+    """Refuse a request body above its limit (413) before the application sees any of it.
+
+    Bodies are small JSON, so the whole body is read here (counting chunked bodies too) and
+    handed to the application unchanged."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = SMALL_BODY_BYTES if scope["path"] in SMALL_BODY_PATHS else MAX_BODY_BYTES
+        for name, value in scope["headers"]:
+            if name == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    declared = limit + 1
+                if declared > limit:
+                    await _too_large(send)
+                    return
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":  # the client went away
+                return
+            body += message.get("body", b"")
+            if len(body) > limit:
+                await _too_large(send)
+                return
+            if not message.get("more_body", False):
+                break
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()  # later calls wait for the disconnect, as before
+
+        await self.app(scope, replay, send)
+
+
+async def _too_large(send) -> None:
+    body = json.dumps({"ok": False, "error": "request body too large"}).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 413,
+            "headers": [(b"content-type", b"application/json"), (b"connection", b"close")],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+def _parse_json(raw: bytes) -> Any:
+    """``json.loads`` whose only failure is ValueError (deep nesting raised RecursionError: 500)."""
+    try:
+        return json.loads(raw)
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None
+
+
 # Windows reads MIME types from the registry, where .js is sometimes text/plain; with nosniff
 # (below) the browser would then refuse to run the panel's scripts. Python also lacks some of
 # these on its own (.mjs, .glb, .woff2 depend on the version and the OS).
@@ -262,7 +335,7 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
 
     async def job_request(request: Request) -> tuple[str, str | None, dict]:
         try:
-            body = json.loads(await request.body())
+            body = _parse_json(await request.body())
             if not isinstance(body, dict) or body.keys() - {
                 "kind",
                 "dataset",
@@ -376,7 +449,7 @@ def create_app(
         ):
             return _json({"error": "local panel key required"}, 403)
         try:
-            host = (await request.json())["host"]
+            host = _parse_json(await request.body())["host"]
         except (ValueError, TypeError, KeyError):
             host = None
         if not isinstance(host, str) or not loopback_host(host):
@@ -391,7 +464,7 @@ def create_app(
         cookie_name = sessions.cookie_name(host)
         cookie = request.cookies.get(cookie_name, "")
         try:
-            code = (await request.json()).get("ticket")
+            code = _parse_json(await request.body()).get("ticket")
         except (ValueError, AttributeError):
             return _json({"error": "invalid pairing request"}, 400)
         if code is not None:
@@ -455,7 +528,7 @@ def create_app(
     async def cmd(request: Request) -> JSONResponse:
         cmd_id = uuid.uuid4().hex
         try:
-            body = json.loads(await request.body())
+            body = _parse_json(await request.body())
         except ValueError:
             return _json(_error(cmd_id, "", ErrorCode.SCHEMA, "body is not valid JSON"))
         if not isinstance(body, dict):
@@ -779,4 +852,5 @@ def create_app(
         return response
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.add_middleware(BodyLimit)
     return app
