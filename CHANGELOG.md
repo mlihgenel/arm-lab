@@ -4,6 +4,15 @@
 
 First release as arm-lab.
 
+- SSH install hardening: a file approved for removal is compared by content again at install time,
+  an archive that ends early is refused (file list with sizes as its last member), a failed cleanup
+  after the new copy is live no longer reports a failed transfer, and a signal while the local-only
+  folders move can no longer delete one of them. A slow destination is a clear error, not a crash.
+- Camera frame lock waits are bounded (10 ms), so a stuck capture cannot delay an emergency stop.
+- Panel: every error code and failure hint has a user message, repeated errors are counted, and a
+  failed Stop or E-STOP stays on screen until dismissed.
+- `host.temp_c` in the status snapshot: the hottest processor sensor (CPU/SoC/GPU, Linux sysfs, `null`
+  elsewhere), read at most every 5 s outside the control tick.
 - `armlab setup` takes several named cameras (`--camera front=PATH --camera wrist=1`, `--camera-size`,
   `--camera-fps`), refuses duplicates, prefers stable Linux paths and never opens a camera.
   Continuing a dataset checks its cameras and their size before the session opens.
