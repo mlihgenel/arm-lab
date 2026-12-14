@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -135,6 +136,7 @@ def test_float_camera_shape_is_unreadable():
     assert "unreadable shape" in recording.camera_schema_problem(info, {"front": (480, 640)})
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the install script needs a POSIX shell")
 def test_successful_tar_swap_does_not_try_undo(tmp_path):
     arrived = tmp_path / "demo"
     (arrived / "images").mkdir(parents=True)
