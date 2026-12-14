@@ -18,6 +18,17 @@ from armlab.cli.daemon import STOP_TOKEN_ENV
 from armlab.config import load_device, load_safety, port_number
 
 
+def _once_per_record(record: logging.LogRecord, attr: str, decide) -> bool:
+    """One verdict per record, however many handlers ask. The console and the file share a
+    filter: asked twice, the second handler saw "the same message again" and the log file lost the
+    first of every warning and error, keeping only the later repeat summaries."""
+    verdict = getattr(record, attr, None)
+    if verdict is None:
+        verdict = decide(record)
+        setattr(record, attr, verdict)
+    return verdict
+
+
 class _RateLimitFilter(logging.Filter):
     """Collapse LeRobot's per-tick "had to be clamped" warning (60/s during fast moves, each one a
     multi-line dict) into one summary line every ``interval_s``."""
@@ -31,6 +42,9 @@ class _RateLimitFilter(logging.Filter):
         self._suppressed = 0
 
     def filter(self, record: logging.LogRecord) -> bool:
+        return _once_per_record(record, "_armlab_rate", self._decide)
+
+    def _decide(self, record: logging.LogRecord) -> bool:
         if not str(record.msg).startswith(self.PREFIX):
             return True
         now = time.monotonic()
@@ -59,6 +73,9 @@ class _RepeatFilter(logging.Filter):
         self._seen: dict[tuple[str, str], tuple[float, int]] = {}
 
     def filter(self, record: logging.LogRecord) -> bool:
+        return _once_per_record(record, "_armlab_repeat", self._decide)
+
+    def _decide(self, record: logging.LogRecord) -> bool:
         if record.levelno < logging.WARNING:
             return True
         key = (record.name, str(record.msg))
