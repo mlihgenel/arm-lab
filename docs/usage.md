@@ -29,7 +29,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Control | Workflow steps, camera, arm view, robot controls, joints, a health summary |
 | Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
 | Datasets | The dataset list; click a name for its details |
-| Jobs | Reserved for uploads and training runs (not available yet) |
+| Jobs | Background jobs (uploads, copies, episode edits): state, progress, output and cancel |
 | Health | Loop timing, voltage and temperature, calibration, the log |
 | Settings | Colour theme, sound, the device configuration and versions |
 
@@ -157,7 +157,7 @@ repeatedly usually has a bad cable.
 ### Datasets
 
 Lists datasets under `datasets.write_root` (writable) and `datasets.read_roots` (read-only), with
-episodes, frames, fps, cameras, task, date and folder. Two labels matter:
+episodes, frames, fps, cameras, task, date and folder. Four labels matter:
 
 - **Open session**: a recording session is open.
 - **Not completed**: the session ended without closing the dataset, or the episode counters do
@@ -211,7 +211,7 @@ armlab send <name> --hub --repo-id org/name
 
 Datasets from older versions or other tools, also in read-only folders, can be sent too; an
 unfinished recording cannot. Only a dataset that passes its check is uploaded: `meta/` (including `armlab.json` with
-the task, device name, versions and calibration hashes), `data/` and `videos/`. An existing
+the task, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
 ### Copy to another computer over SSH
@@ -223,6 +223,10 @@ with the original; missing, cut-short and extra files are reported. Sending a da
 makes the copy match it, so files of deleted episodes do not stay behind (the same holds for a
 Hub upload). The temporary frames and the repair trash stay behind. Windows always copies with
 tar over ssh.
+
+When the copy on the target holds files the dataset does not, replacing it removes them, and that
+needs your approval: the panel shows the list and asks. `armlab send` on its own cannot ask, so it
+stops and tells you to approve the transfer in the panel.
 
 ### Delete episodes
 

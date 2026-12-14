@@ -369,10 +369,10 @@ def test_dataset_command_reports_a_busy_dataset(cfg, capsys, monkeypatch, action
     args = ["dataset", action, "demo", "--device", "mock"]
     if owner == "command":
         with lock_dataset(path):
-            assert main(args) == 1
+            assert main(args) == 2
     else:
         Store().new("ssh_send", "demo", {})
-        assert main(args) == 1
+        assert main(args) == 2
     assert "another job or command is working on 'demo'" in capsys.readouterr().err
 
 

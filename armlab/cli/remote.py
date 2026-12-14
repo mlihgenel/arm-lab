@@ -27,14 +27,14 @@ import threading
 import time
 import urllib.error
 import webbrowser
-from pathlib import Path
+from pathlib import PurePosixPath
 
 import yaml
 
 from armlab import oscompat, paths
 from armlab.cli.panel import local_opener
-from armlab.config import port_number
-from armlab.web.sessions import PANEL_PROTOCOL
+from armlab.config import DEFAULT_PORT, port_number
+from armlab.web.sessions import PAIR_TTL_S, PANEL_PROTOCOL
 
 # Every ssh call here: a host key must already be known and unchanged.
 SSH_OPTIONS = ("-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes")
@@ -52,7 +52,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--device", default=None, help="device on the remote computer")
     p.add_argument(
-        "--port", type=port_number, default=None, help="agent port on the remote (default 8000)"
+        "--port",
+        type=port_number,
+        default=None,
+        help=f"agent port on the remote (default {DEFAULT_PORT})",
     )
     p.add_argument(
         "--local-port", type=port_number, default=None, help="local port (default: --port)"
@@ -119,8 +122,16 @@ def _settings(args: argparse.Namespace) -> dict:
         "ssh": s.get("ssh") or args.host,
         "activate": args.remote_env if args.remote_env is not None else s.get("activate"),
         "device": args.device or s.get("device"),
-        "port": int(args.port or s.get("port") or 8000),
+        "port": int(args.port or s.get("port") or DEFAULT_PORT),
     }
+
+
+def device_name(device: str) -> str:
+    """The name an agent reports for ``--device``: the file's stem, however the file was given.
+    The remote computer is POSIX, whatever this one is."""
+    if device.endswith((".yaml", ".yml")) or "/" in device:
+        return PurePosixPath(device).stem
+    return device
 
 
 def _remote_device(target: str, activate: str | None) -> str | None:
@@ -255,7 +266,7 @@ def run(args: argparse.Namespace) -> int:
 
     if cfg["device"] and not args.no_start:
         running = _remote_device(target, cfg["activate"])
-        wanted = Path(cfg["device"]).stem if cfg["device"].endswith(".yaml") else cfg["device"]
+        wanted = device_name(cfg["device"])
         if running is not None and running != wanted:
             print(
                 f"error: {target} already runs an agent for the device {running!r}, not "
@@ -296,7 +307,7 @@ def run(args: argparse.Namespace) -> int:
             return 1
         print(f"Panel: {url.partition('#')[0]}  (Ctrl-C closes the tunnel)", flush=True)
         if args.no_browser:
-            print(f"One-time link (expires in 90 seconds): {url}", flush=True)
+            print(f"One-time link (expires in {PAIR_TTL_S} seconds): {url}", flush=True)
         else:
             threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         tunnel.wait()

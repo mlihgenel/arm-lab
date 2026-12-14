@@ -240,7 +240,6 @@
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     min-height: var(--h-sm); margin: -2px 0 14px;
   }
-  .panel-head.sub { margin-top: 22px; padding-top: 14px; border-top: var(--bw) solid var(--border); }
 
   /* status lamp --------------------------------------------------------------------------- */
   .lamp {

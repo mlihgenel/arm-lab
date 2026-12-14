@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from armlab import paths
+from armlab import camerasetup, paths
 from armlab.config import port_number
 
 LOCAL, REMOTE, DEMO, SETUP = "local", "remote", "demo", "setup"
@@ -193,7 +193,7 @@ def _name(ch: str, rest: str) -> Key:
         return DOWN
     if ch in ("q", "Q", "\x03", "\x04"):  # q, Ctrl-C, Ctrl-D
         return CANCEL
-    return ch if ch.isdigit() else None
+    return ch if camerasetup.is_index(ch) else None
 
 
 def _arrow_pick(items: list[Choice], read: Callable[[], Key], out=None) -> Choice | None:
@@ -224,7 +224,7 @@ def _arrow_pick(items: list[Choice], read: Callable[[], Key], out=None) -> Choic
                 return items[index]
             elif key == CANCEL:
                 return None
-            elif key and key.isdigit() and 1 <= int(key) <= len(items):
+            elif key and camerasetup.is_index(key) and 1 <= int(key) <= len(items):
                 index = int(key) - 1
             else:
                 continue
@@ -248,7 +248,7 @@ def _pick(items: list[Choice], ask: Ask | None) -> Choice | None:
     answer = (ask or input)("Number (empty to cancel): ").strip()
     if not answer:
         return None
-    if answer.isdigit() and 1 <= int(answer) <= len(items):
+    if camerasetup.is_index(answer) and 1 <= int(answer) <= len(items):
         return items[int(answer) - 1]
     print(f"error: {answer!r} is not one of the numbers above", file=sys.stderr)
     return None

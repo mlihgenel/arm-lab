@@ -34,7 +34,9 @@ uv run armlab serve --device mock --mock-fault overtemp,slow_save
 | `overtemp` | A servo that overheats |
 | `undervolt` | A low supply voltage |
 | `calib_mismatch` | A calibration file that differs from the motors |
-| `camera_stall` | A camera that stops delivering frames |
+| `camera_stall` | A camera that stops delivering frames (`camera_stall:NAME` stops only the camera with that name) |
+| `camera2_stall` | Every camera but the first stops delivering frames |
+| `camera_open_fails` | The cameras after the first cannot be opened |
 | `port_swap` | Follower and leader ports swapped (voltages out of range) |
 | `slow_save` | A slow episode save |
 
@@ -56,11 +58,13 @@ backend covers the worker, the state machine and the web layer.
 
 | Path | Contents |
 |---|---|
-| `armlab/cli/` | The `armlab` command: setup, doctor, daemon, remote, service |
+| `armlab/cli/` | The `armlab` command: setup, doctor, daemon, remote, service, dataset, jobs, send, targets, panel, launcher |
 | `armlab/agent/` | The `serve` entry point |
 | `armlab/worker.py`, `state.py`, `motion.py`, `safety.py` | The hardware worker, state machine, smooth moves, safety rules |
 | `armlab/hw/` | Hardware backends: `mock.py`, `lerobot_backend.py` |
-| `armlab/recording.py` | Dataset writing and listing |
+| `armlab/recording.py`, `datasets_tools.py` | Dataset writing, listing, validation and repair |
+| `armlab/jobs/` | Background jobs: the queue, the runner process and the job kinds |
+| `armlab/hub.py`, `targets.py`, `transfer_files.py` | Sending a dataset to the Hugging Face Hub or over SSH |
 | `armlab/web/` | FastAPI app and the static panel |
 | `armlab/paths.py`, `config.py` | Folders, device and safety configuration |
 | `tests/` | pytest tests |

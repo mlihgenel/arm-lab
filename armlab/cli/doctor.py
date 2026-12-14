@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from armlab import __version__, oscompat, paths, serialports
+from armlab import __version__, camerasetup, oscompat, paths, serialports
 from armlab.hw import lerobot_compat
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -52,8 +52,8 @@ class Check:
 def _folder_check(name: str, folder: Path) -> Check:
     """Writable now, or creatable: the nearest folder that exists must accept files."""
     probe = folder if folder.exists() else next((p for p in folder.parents if p.exists()), folder)
-    if folder.exists() and not folder.is_dir():
-        return Check(FAIL, name, f"{folder} is not a folder", f"move {folder} out of the way")
+    if probe.exists() and not probe.is_dir():  # the folder itself, or what it would be made in
+        return Check(FAIL, name, f"{probe} is not a folder", f"move {probe} out of the way")
     if os.access(probe, os.W_OK):
         return Check(OK, name, str(folder))
     return Check(FAIL, name, f"{folder}: no write permission", f"make {probe} writable")
@@ -137,17 +137,7 @@ def collect(device_spec: str | None) -> list[Check]:
     else:
         out.append(Check(OK, "Server port", f"{port} is free"))
 
-    root = Path(device.datasets.write_root)
-    probe = root if root.exists() else next((p for p in root.parents if p.exists()), root)
-    writable = os.access(probe, os.W_OK)
-    out.append(
-        Check(
-            OK if writable else FAIL,
-            "Dataset folder",
-            str(root),
-            "" if writable else f"make {probe} writable or set datasets.write_root",
-        )
-    )
+    out.append(_folder_check("Dataset folder", Path(device.datasets.write_root)))
     return out
 
 
@@ -226,7 +216,9 @@ def _hardware_checks(device) -> list[Check]:
     for key, cam in device.cameras.items():
         if cam.path.startswith("/dev/") and not Path(cam.path).exists():
             out.append(Check(FAIL, f"camera {key}", f"{cam.path} not found", "plug in the camera"))
-        elif cam.path.isdigit():  # macOS and Windows: an index, which only opening can check
+        elif camerasetup.is_index(
+            cam.path
+        ):  # macOS and Windows: an index, which only opening can check
             out.append(Check(OK, f"camera {key}", f"index {cam.path} (not opened; see the panel)"))
         else:
             out.append(Check(OK, f"camera {key}", cam.path))

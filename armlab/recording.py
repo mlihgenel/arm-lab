@@ -685,7 +685,7 @@ def _configure_lerobot_writer(dataset: Any, patch_encoder: bool) -> None:
     writer = lerobot_compat.episode_writer(dataset)
     original_save_image = writer._save_image
 
-    def save_image(image, fpath, compress_level=1):
+    def save_image(image, fpath, compress_level=1):  # LeRobot's signature; its level is ignored
         original_save_image(image, fpath, PNG_COMPRESS_LEVEL)
 
     writer._save_image = save_image

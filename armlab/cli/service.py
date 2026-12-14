@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from armlab.cli.daemon import STOP_TIMEOUT_S
 from armlab.config import port_number
 
 UNIT = "armlab.service"
@@ -51,7 +52,7 @@ ExecStart={shlex.join(cmd)}
 RestartSec=5
 # SIGTERM makes the agent park the arm and close any dataset; give it time
 KillSignal=SIGTERM
-TimeoutStopSec=330
+TimeoutStopSec={STOP_TIMEOUT_S:.0f}
 
 [Install]
 WantedBy=default.target
@@ -79,6 +80,7 @@ def run(args: argparse.Namespace) -> int:
             print(
                 "The agent now starts when you log in. To start it at boot without a login, run:"
                 f"\n  loginctl enable-linger {os.environ.get('USER', '$USER')}"
+                "  (add sudo if it is refused)"
                 f"\nStatus: systemctl --user status {UNIT}   Logs: journalctl --user -u {UNIT}"
             )
         return code

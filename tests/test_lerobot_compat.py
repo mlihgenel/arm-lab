@@ -27,14 +27,6 @@ def test_line_for(version, line):
     assert (found.name if found else None) == line
 
 
-def test_expected_line_follows_python():
-    assert compat.expected_line((3, 10)).name == "0.4"
-    assert compat.expected_line((3, 11)).name == "0.4"
-    assert compat.expected_line((3, 12)).name == "0.7"
-    assert compat.expected_line((3, 13)).name == "0.7"
-    assert compat.expected_line((3, 14)) is None
-
-
 def test_problem_explains_each_case():
     assert compat.problem("0.4.4", (3, 10)) is None
     assert compat.problem("0.4.4", (3, 12)) is None  # an existing 0.4 env on 3.12 still works

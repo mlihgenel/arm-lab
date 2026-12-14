@@ -22,7 +22,7 @@ const controlMixin = {
     },
     portRows() {
       const ports = this.status.ports || {};
-      return ["follower", "leader"].filter((r) => r in ports).map((role) => ({
+      return ARMS.filter((r) => r in ports).map((role) => ({
         role,
         present: ports[role],
         text: `${T.portRole[role]}: ${ports[role] ? T.portPresent : T.portMissing}`,

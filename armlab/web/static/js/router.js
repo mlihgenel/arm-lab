@@ -61,7 +61,7 @@ const routerMixin = {
     // 01 connect .. 05 train: where the user is in the workflow.
     flowSteps() {
       const state = this.status.state;
-      const connected = !["DISCONNECTED", "CONNECTING", "ERROR"].includes(state);
+      const connected = !NOT_CONNECTED.includes(state);
       const recording = RECORD_STATES.includes(state);
       const current = !connected ? 0 : recording ? 2 : 1;
       return T.flow.map((label, i) => ({
@@ -80,7 +80,7 @@ const routerMixin = {
       const silent = Object.entries(this.status.cameras || {})
         .filter(([, c]) => c.problem || c.ready === false).map(([key]) => key);
       return [
-        { label: T.checkArms, ok: !["DISCONNECTED", "CONNECTING", "ERROR"].includes(this.status.state) },
+        { label: T.checkArms, ok: !NOT_CONNECTED.includes(this.status.state) },
         { label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
         {
           label: silent.length ? T.checkCameraNamed(silent) : T.checkCamera,

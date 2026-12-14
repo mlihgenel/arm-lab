@@ -210,7 +210,6 @@ const T = {
   recDot: "● REC",
   episodeProgress: (n, total, saved) => `Episode ${n}/${total} · saved ${saved}`,
   frames: "recorded frames",
-  seconds: "s",
   recPhases: {
     approach: "Approaching",
     ready: "Ready",
@@ -265,9 +264,6 @@ const T = {
     undervolt: "Supply voltage is low: check the power adapter.",
     overtemp: "A servo overheated. Let the arm cool down before moving it again.",
     link_lost: "Hardware/worker not responding.",
-    camera_lost: "A camera stopped delivering frames. Check its cable, then reconnect the camera.",
-    joint_limit: "A joint reached its limit. Move it back inside its range.",
-    overcurrent: "A servo reported too much current. Check that nothing blocks the arm.",
     save_failed: "Writing the dataset failed. Check the free disk space and the data folder; the message shows what was saved.",
   },
   // ErrorMsg.code -> user-facing explanation
@@ -293,7 +289,6 @@ const T = {
   delta: "diff",
   pan: "Base",
   roll: "Wrist roll",
-  gripperOpen: "Gripper",
   jointLabels: {
     shoulder_pan: "Base rotation", shoulder_lift: "Shoulder", elbow_flex: "Elbow",
     wrist_flex: "Wrist", wrist_roll: "Wrist roll", gripper: "Gripper",

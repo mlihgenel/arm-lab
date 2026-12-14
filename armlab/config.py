@@ -13,6 +13,7 @@ from armlab import paths
 
 # IPv4 loopback only: `armlab stop`, the panel link and the SSH tunnel all reach the agent at
 # 127.0.0.1, so an agent on "::1" could not be stopped cleanly (it was killed without parking).
+DEFAULT_PORT = 8000  # the agent's port unless the device file or --port says otherwise
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 BY_ID_PREFIX = "/dev/serial/by-id/"
 # Linux names that change with plug order (two arms can swap): require /dev/serial/by-id/.
@@ -84,7 +85,7 @@ class DatasetsConfig(_Strict):
 
 class ServerConfig(_Strict):
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = DEFAULT_PORT
 
     @field_validator("host")
     @classmethod
@@ -185,7 +186,7 @@ class SafetyConfig(_Strict):
     client_ping_timeout_s: float = Field(
         5, gt=0, le=600
     )  # browsers throttle timers in background tabs
-    # Smooth moves (normalised units per second; -100..100 is the full joint range)
+    # Smooth moves (degrees per second; the gripper runs 0..100)
     approach_speed: float = Field(
         40, gt=0, allow_inf_nan=False
     )  # teleop start: follower ramps to the leader pose
@@ -212,7 +213,10 @@ def _expand(p: str | None) -> str | None:
 
 
 def load_device(path: str | Path) -> DeviceConfig:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path} is not valid YAML: {exc}") from exc
     cfg = DeviceConfig.model_validate(data)
     cfg.calibration_dir = _expand(cfg.calibration_dir)
     cfg.datasets.write_root = _expand(cfg.datasets.write_root) or cfg.datasets.write_root

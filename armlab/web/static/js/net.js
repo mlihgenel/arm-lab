@@ -7,6 +7,7 @@ const RECONNECT_S = [1, 2, 5];
 // setInterval ping then went quiet long enough for the agent to drop the socket every ~13 s.
 // A failed stop must stay on screen until it is dismissed; E-STOP outranks Stop.
 const CRITICAL_COMMANDS = ["estop", "stop"];
+const LOG_LIMIT = 50; // entries kept in the activity log
 function toastRank(source) { return { estop: 2, stop: 1 }[source] || 0; }
 const PING_MS = 500;
 // Must not be shorter than the agent's client ping timeout (safety.client_ping_timeout_s, 5 s):
@@ -301,12 +302,12 @@ const netMixin = {
       } else {
         this.log.unshift({ id: ++logId, kind: "ack", time, text: `${cmd} ${T.ok}` });
       }
-      if (this.log.length > 50) this.log.pop();
+      if (this.log.length > LOG_LIMIT) this.log.pop();
     },
 
     addNote(text) {
       this.log.unshift({ id: ++logId, kind: "info", time: new Date().toLocaleTimeString("en-GB"), text });
-      if (this.log.length > 50) this.log.pop();
+      if (this.log.length > LOG_LIMIT) this.log.pop();
     },
 
     showToast(text, { sticky = false, source = "", logged = false } = {}) {
@@ -330,7 +331,7 @@ const netMixin = {
     },
     // A command that now succeeded clears its own earlier failure (a stop that finally worked).
     dismissToastFrom(source) {
-      if (this.toastSticky && ["estop", "stop"].includes(this.toastSource) &&
+      if (this.toastSticky && CRITICAL_COMMANDS.includes(this.toastSource) &&
           toastRank(source) >= toastRank(this.toastSource)) this.dismissToast();
     },
 };

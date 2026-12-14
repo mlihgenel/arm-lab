@@ -7,13 +7,15 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab devices           list device files
     armlab serve             run the agent in the foreground (opens the panel)
     armlab start|stop|restart|status|logs   run the agent in the background
-    armlab dataset list|validate|repair     recorded datasets; check, repair after a crash
+    armlab dataset list|validate|repair|delete|restore|empty-trash
+                             recorded datasets; check, repair after a crash, trash
     armlab jobs list|logs|cancel            background tasks
     armlab send NAME --hub|--to TARGET      upload or copy a dataset
     armlab targets list|check               computers to copy to over SSH
+    armlab panel             print or open a one-time link to the running panel
     armlab open              choose: this computer, a remote device or the demo
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
-    armlab service install|uninstall        optional: start the agent at boot (systemd, Linux)
+    armlab service install|uninstall|show   optional: start the agent at boot (systemd, Linux)
 
 Heavy modules are imported inside each command, so ``armlab --help`` stays instant.
 """

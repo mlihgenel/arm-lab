@@ -206,7 +206,10 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             p.error("--mock-fault only works with mock devices")
         from armlab.hw.mock import parse_faults
 
-        faults = parse_faults(args.mock_fault)
+        try:
+            faults = parse_faults(args.mock_fault)
+        except ValueError as exc:
+            p.error(str(exc))
 
     from armlab.cli import panel
     from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory

@@ -50,8 +50,6 @@ function dialAngle(value) {
   return Number.isFinite(value) ? value * POSE_DEG_PER_UNIT : 0;
 }
 
-// Mirror of armlab/state.py ALLOWED (+ ALWAYS_ALLOWED stop/estop).
-
 // --- smoothed recording clock (non-reactive; rendered by one requestAnimationFrame loop) -------
 // Updated on every status message; the rAF loop extrapolates elapsed_s between messages while
 // job.timer_running, so the countdown / progress bar / saving timer move smoothly.

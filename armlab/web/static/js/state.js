@@ -22,6 +22,9 @@ const BADGE = {
   SAVING: "yellow", RESETTING: "yellow", PARKING: "yellow", ERROR: "red", ESTOP: "red",
 };
 const ARMS = ["follower", "leader"];
+const NOT_CONNECTED = ["DISCONNECTED", "CONNECTING", "ERROR"]; // states without working arms
+// "2026-12-14T19:35:02" -> "2026-12-14 19:35"
+const shortDate = (iso) => String(iso || "").slice(0, 16).replace("T", " ");
 const DIAL_JOINTS = ["shoulder_pan", "wrist_roll"];
 const SNAPSHOT_URL = "/api/camera/snapshot.jpg";
 const STREAM_URL = "/api/camera.mjpg";

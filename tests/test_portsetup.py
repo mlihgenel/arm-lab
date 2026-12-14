@@ -118,7 +118,8 @@ def test_interactive_setup_checks_serials_when_the_ports_move(monkeypatch):
     monkeypatch.setattr(serialports, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(serialports, "list_ports", lambda: next(scans))
     prompts = []
-    assert setup.find_arm_ports(lambda prompt: prompts.append(prompt) or "") == ("COM7", "COM4")
+    found = setup._identify_arm_ports(lambda prompt: prompts.append(prompt) or "")
+    assert tuple(port.device for port in found) == ("COM7", "COM4")
     assert len(prompts) == 2 and "FOLLOWER" in prompts[0]
 
 
@@ -133,7 +134,7 @@ def test_interactive_setup_does_not_take_a_new_device_as_the_leader(monkeypatch)
     monkeypatch.setattr(serialports, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(serialports, "list_ports", lambda: next(scans))
     with pytest.raises(setup.SetupError, match="leader USB adapter could not be verified"):
-        setup.find_arm_ports(lambda _: "")
+        setup._identify_arm_ports(lambda _: "")
 
 
 def test_interactive_setup_rechecks_that_the_leader_came_back(monkeypatch):
@@ -142,7 +143,7 @@ def test_interactive_setup_rechecks_that_the_leader_came_back(monkeypatch):
     monkeypatch.setattr(serialports, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(serialports, "list_ports", lambda: next(scans))
     with pytest.raises(setup.SetupError, match="the leader port did not come back"):
-        setup.find_arm_ports(lambda _: "")
+        setup._identify_arm_ports(lambda _: "")
 
 
 def test_noninteractive_setup_refuses_an_identity_swap_before_writing(

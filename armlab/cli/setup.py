@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -19,6 +20,7 @@ import yaml
 
 from armlab import camerasetup, oscompat, paths, portsetup, serialports
 from armlab.camerasetup import CameraDraft
+from armlab.config import DEFAULT_PORT, DeviceConfig
 from armlab.serialports import SerialPort
 
 Ask = Callable[[str], str]
@@ -60,12 +62,16 @@ def usb_serial(port: str) -> str | None:
     return found.serial_number if found else None
 
 
+def _v4l_links(folder: str) -> list[str]:
+    """The first video node of every camera under /dev/v4l/by-id or /dev/v4l/by-path."""
+    return sorted(glob.glob(f"/dev/v4l/{folder}/*-video-index0"))
+
+
 def cameras() -> list[str]:
     """Linux cameras by stable path. macOS and Windows have no such list: use an index."""
     if not sys.platform.startswith("linux"):
         return []
-    found = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
-    return found or sorted(glob.glob("/dev/v4l/by-path/*-video-index0"))
+    return _v4l_links("by-id") or _v4l_links("by-path")
 
 
 def default_calibration_dir() -> Path:
@@ -81,6 +87,9 @@ def calibration_ids(calib_dir: Path, kind: str, name: str) -> list[str]:
 
 
 # ------------------------------------------------------------------------------ prompts
+
+
+DEVICE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
 class SetupError(Exception):
@@ -101,7 +110,7 @@ def _choose(ask: Ask | None, label: str, options: list[str], default: str | None
         if default is None:
             raise SetupError(f"{label}: a value is required")
         return default
-    if answer.isdigit() and options and 1 <= int(answer) <= len(options):
+    if camerasetup.is_index(answer) and options and 1 <= int(answer) <= len(options):
         return options[int(answer) - 1]
     return answer
 
@@ -194,7 +203,7 @@ def _camera_links() -> dict[str, str]:
     if not sys.platform.startswith("linux"):
         return links  # no such links: a camera is an index
     for folder in ("by-id", "by-path"):
-        for link in glob.glob(f"/dev/v4l/{folder}/*-video-index0"):
+        for link in _v4l_links(folder):
             links[link] = os.path.realpath(link)
     return links
 
@@ -262,12 +271,6 @@ def _ask_cameras(ask: Ask | None) -> list[str]:
     return chosen
 
 
-def find_arm_ports(ask: Ask) -> tuple[str, str]:
-    """Identify the ports by unplugging and reconnecting the selected arms."""
-    follower, leader = _identify_arm_ports(ask)
-    return follower.device, leader.device
-
-
 # ------------------------------------------------------------------------------ output
 
 
@@ -309,7 +312,7 @@ robot: # follower arm
   id: {q(follower[1])} # calibration: <calibration_dir>/robots/so_follower/<id>.json
   port: {q(follower[0])}
   expected_voltage: [11.0, 13.5] # 12 V supply; outside this range the ports may be swapped
-  max_relative_target: 10 # max change per control tick (normalised units)
+  max_relative_target: 10 # max change per control tick (degrees)
   disable_torque_on_disconnect: true
 {serial(serials[0])}
 teleop: # leader arm
@@ -333,7 +336,7 @@ datasets:
 
 server:
   host: 127.0.0.1 # loopback only; use `armlab connect` from another computer
-  port: 8000
+  port: {DEFAULT_PORT}
 """
 
 
@@ -357,9 +360,12 @@ def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
 
 
 def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
-    from armlab.config import load_device
-
     name = args.name or _choose(ask, "Device name", [], "so101")
+    if not DEVICE_NAME_RE.fullmatch(name) or name.lower().endswith((".yaml", ".yml", ".rest")):
+        # A name with a slash would be read as a path, and no command could find the device.
+        raise SetupError(
+            f"{name!r} is not a device name: use letters, digits, - and _ (no slash, no .yaml)"
+        )
     path = paths.devices_dir() / f"{name}.yaml"
     if path.exists() and not args.force:
         raise SetupError(f"{path} exists; pass --force to overwrite or choose another --name")
@@ -409,22 +415,30 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
         drafts,
         serials,
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".yaml.tmp")
-    tmp.write_text(text, encoding="utf-8")
     try:
-        load_device(tmp)  # validate before it replaces anything
+        # Check it in memory first, so nothing is written (or replaced) when it is not valid.
+        DeviceConfig.model_validate(yaml.safe_load(text))
     except Exception as exc:
-        tmp.unlink(missing_ok=True)
         raise SetupError(f"the generated file is not valid: {exc}") from exc
-    oscompat.replace(tmp, path)
 
+    # Read the global settings before anything is written: a broken config.yaml must not leave a
+    # replaced device file behind.
     config_file = paths.config_dir() / "config.yaml"
-    current = {}
+    current: dict = {}
     if config_file.is_file():
-        current = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
+        try:
+            loaded = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+        except (yaml.YAMLError, UnicodeError, OSError) as exc:
+            raise SetupError(
+                f"{config_file} cannot be read ({exc}); fix it, then run again"
+            ) from exc
+        if loaded is not None and not isinstance(loaded, dict):
+            raise SetupError(f"{config_file} must hold a mapping; fix it, then run again")
+        current = loaded or {}
+
+    oscompat.atomic_write_text(path, text)
     if not current.get("default_device"):
         current["default_device"] = name
-        config_file.write_text(yaml.safe_dump(current, sort_keys=False), encoding="utf-8")
+        oscompat.atomic_write_text(config_file, yaml.safe_dump(current, sort_keys=False))
         print(f"Default device: {name} ({config_file})")
     return path

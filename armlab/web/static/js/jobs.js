@@ -61,7 +61,7 @@ const jobsMixin = {
         bad: j.state === "failed" || j.state === "lost",
         active: JOB_ACTIVE.includes(j.state),
         note: j.state === "running" ? j.phase || "" : j.message || "",
-        date: String(j.created_at || "").slice(0, 16).replace("T", " "),
+        date: shortDate(j.created_at),
       }));
     },
     async loadJobLog(id) {

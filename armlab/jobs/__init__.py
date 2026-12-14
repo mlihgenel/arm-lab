@@ -26,7 +26,6 @@ from typing import Any
 from armlab import oscompat, paths
 
 ACTIVE = ("queued", "running")
-FINISHED = ("done", "failed", "cancelled", "lost")
 READ_ATTEMPTS = 10
 # kind -> module with ``run(params, ctx) -> dict``
 KINDS = {

@@ -131,7 +131,7 @@ COMM_CONFIRM_S = 0.5
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
 BG_SHUTDOWN_TIMEOUT_S = 300.0  # longest a background save/finalize may take at shutdown
 EXIT_PARK_TIMEOUT_S = 6.0
-SETTLE_TOLERANCE = 1.5  # normalised units: "arrived" at the rest pose
+SETTLE_TOLERANCE = 1.5  # degrees: "arrived" at the rest pose
 SETTLE_MAX_S = 1.5  # extra time after the ramp to let the follower catch up
 STALL_LOG_MS = 150  # log worker tick gaps longer than this (beyond the expected period)
 # A command outside the motion states (connect with camera warm-up and retries, calibration

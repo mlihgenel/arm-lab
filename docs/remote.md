@@ -134,7 +134,7 @@ On Linux with systemd you can run the agent as a user service:
 
 ```bash
 armlab service install --device so101     # writes ~/.config/systemd/user/armlab.service
-sudo loginctl enable-linger $USER           # start at boot without a login
+loginctl enable-linger $USER                # start at boot without a login (add sudo if it is refused)
 armlab service show                       # print the unit without installing
 armlab service uninstall
 ```

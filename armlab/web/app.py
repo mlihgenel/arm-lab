@@ -31,6 +31,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from armlab import hub, targets
 from armlab.cli.daemon import STOP_TOKEN_HEADER
+from armlab.config import SafetyConfig
 from armlab.jobs import mask, mask_job
 from armlab.jobs.manager import JobManager, Refused
 from armlab.protocol import (
@@ -409,7 +410,7 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
 def create_app(
     worker: WorkerLike,
     *,
-    ping_timeout_s: float = 2.0,
+    ping_timeout_s: float = SafetyConfig().client_ping_timeout_s,  # browsers throttle timers
     stop_token: str | None = None,
     jobs: JobManager | None = None,
     sessions: PanelSessions | None,

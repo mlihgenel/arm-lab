@@ -175,8 +175,9 @@ field.
 
 ## `failure_hint`
 
-`camera_lost`, `link_lost`, `joint_limit`, `overcurrent`, `overtemp`, `undervolt`,
-`calib_mismatch`, `port_swap`, `save_failed`.
+`link_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
+
+A lost camera is not a failure: it is reported in `camera.problem` and the arm keeps working.
 
 ## Requests from browsers
 

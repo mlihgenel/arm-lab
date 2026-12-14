@@ -62,10 +62,7 @@ class ErrorCode(str, Enum):
 
 
 class FailureHint(str, Enum):
-    CAMERA_LOST = "camera_lost"
     LINK_LOST = "link_lost"
-    JOINT_LIMIT = "joint_limit"
-    OVERCURRENT = "overcurrent"
     OVERTEMP = "overtemp"
     UNDERVOLT = "undervolt"
     CALIB_MISMATCH = "calib_mismatch"

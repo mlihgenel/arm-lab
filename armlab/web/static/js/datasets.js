@@ -35,7 +35,7 @@ const datasetsMixin = {
       let why = "";
       try {
         const r = await panelFetch(`${DATASETS_URL}/${encodeURIComponent(row.name)}/delete?dataset_id=${encodeURIComponent(row.id)}`, { method: "POST" });
-        if (!r.ok) why = (await r.json()).error || String(r.status);
+        if (!r.ok) why = await refusalReason(r);
       } catch (e) {
         why = e.message;
       }
@@ -73,7 +73,7 @@ const datasetsMixin = {
         calib: d.calibration_ok === true ? T.calibSame
           : d.calibration_ok === false ? T.calibOther : T.none,
         calibBad: d.calibration_ok === false,
-        date: d.created_at ? String(d.created_at).slice(0, 16).replace("T", " ") : T.none,
+        date: d.created_at ? shortDate(d.created_at) : T.none,
         root: T.rootKinds[d.root_kind] || d.root_kind || T.none,
       })));
     },

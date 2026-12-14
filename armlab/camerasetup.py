@@ -37,7 +37,14 @@ class CameraDraft:
     fps: int = 30
 
 
-INDEX_RE = re.compile(r"[0-9]+")  # ASCII digits only: "²" passes str.isdigit() but not int()
+INDEX_RE = re.compile(
+    r"[0-9]{1,6}"
+)  # ASCII digits only ("²" passes str.isdigit(), not int()); short
+
+
+def is_index(text: str) -> bool:
+    """A menu number or a camera index. Never ``str.isdigit()``: it accepts "²", int() does not."""
+    return INDEX_RE.fullmatch(text) is not None
 
 
 def parse_size(text: str) -> tuple[int, int]:

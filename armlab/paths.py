@@ -96,7 +96,14 @@ def _default_device_name() -> str | None:
     path = config_dir() / "config.yaml"
     if not path.is_file():
         return None
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeError, OSError) as exc:
+        raise DeviceNotFound(f"{path} cannot be read ({exc}); fix or remove it") from exc
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise DeviceNotFound(f"{path} must hold a mapping such as `default_device: so101`")
     name = data.get("default_device")
     return str(name) if name else None
 

@@ -69,14 +69,6 @@ def line_for(version: str | None) -> Line | None:
     return None
 
 
-def expected_line(python: tuple[int, int] | None = None) -> Line | None:
-    """The line ``arm-lab[lerobot]`` installs on this Python, or None if LeRobot cannot run."""
-    py = python or sys.version_info[:2]
-    if py > MAX_PYTHON:
-        return None
-    return LINES[1] if py >= LINES[1].min_python else LINES[0]
-
-
 def installed_version() -> str | None:
     try:
         return importlib.metadata.version("lerobot")

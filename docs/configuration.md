@@ -8,9 +8,9 @@ Linux.
 
 | Folder | Environment variable | XDG fallback | Default (Linux, macOS) | Default (Windows) | Contents |
 |---|---|---|---|---|---|
-| Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `%APPDATA%\armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `devices/` |
+| Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `%APPDATA%\armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `targets.yaml`, `devices/` |
 | Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `%LOCALAPPDATA%\armlab` | `datasets/` |
-| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `%LOCALAPPDATA%\armlab` | `logs/`, the pid file of a background agent |
+| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `%LOCALAPPDATA%\armlab` | `logs/`, `jobs/` (background job records), the pid file of a background agent, `panel-<port>.key` (the local key `armlab panel` uses) |
 
 `armlab doctor` prints the folders in use.
 
@@ -19,6 +19,7 @@ Linux.
 | `<config>/config.yaml` | Global settings (`default_device`) |
 | `<config>/safety.yaml` | Safety limits; overrides the built-in defaults field by field |
 | `<config>/remotes.yaml` | Per-host settings for `armlab connect` |
+| `<config>/targets.yaml` | Computers `armlab send --to` copies to over SSH |
 | `<config>/devices/<name>.yaml` | One device file per arm pair |
 | `<config>/devices/<name>.rest.yaml` | The saved rest pose of that device |
 | `<data>/datasets/<name>/` | Recorded datasets (default `datasets.write_root`) |
@@ -57,7 +58,7 @@ is expanded.
 | `robot` | arm | required | The follower arm |
 | `teleop` | arm | required | The leader arm |
 | `calibration_dir` | path | LeRobot's default | Folder with LeRobot calibration files |
-| `cameras` | map name to camera | none | Cameras; the first is previewed and recorded |
+| `cameras` | map name to camera | none | Cameras; the first is previewed, all of them are recorded |
 | `loop`, `preview`, `record`, `datasets`, `server` | sections | see below | |
 
 ### `robot` and `teleop` (arm)
@@ -168,7 +169,7 @@ Used from `<config>/safety.yaml` if present, else the built-in defaults; overrid
 | `max_temp_rate_c_per_s` | 15 | Faster temperature changes are logged as suspicious readings |
 | `worker_tick_timeout_ms` | 500 | Control loop silent for this long counts as a lost link |
 | `client_ping_timeout_s` | 5 | No browser ping for this long counts as a gone client |
-| `approach_speed` | 40 | Normalised units per second when the follower moves to the leader's pose (full joint range is 200 units) |
+| `approach_speed` | 40 | Degrees per second when the follower moves to the leader's pose |
 | `approach_max_s` | 3.0 | Longest approach move |
 | `rest_speed` | 30 | Speed of rest-pose and park moves |
 | `rest_max_s` | 4.0 | Longest rest-pose or park move |

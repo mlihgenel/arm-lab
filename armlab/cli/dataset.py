@@ -35,10 +35,16 @@ def _add_trash_actions(sub) -> None:
 
 
 def _device(name: str | None):
+    from pydantic import ValidationError
+
     from armlab import paths
     from armlab.config import load_device
 
-    return load_device(paths.resolve_device(name).path)
+    entry = paths.resolve_device(name)
+    try:
+        return load_device(entry.path)
+    except (ValidationError, ValueError, OSError) as exc:  # yaml errors are ValueErrors
+        raise paths.DeviceNotFound(f"device file {entry.path} is not usable: {exc}") from exc
 
 
 def _list(args: argparse.Namespace) -> int:
@@ -129,7 +135,7 @@ def _validate(args: argparse.Namespace) -> int:
             report = validate(path)
     except DatasetBusy as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return 2  # "busy" is not "problems found" (1): scripts must tell them apart
     except ImportError as exc:
         print(f"error: checking needs LeRobot's packages ({exc})", file=sys.stderr)
         return 2
@@ -150,7 +156,7 @@ def _repair(args: argparse.Namespace) -> int:
             report = repair(path, dry_run=args.dry_run)
     except DatasetBusy as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return 2  # "busy" is not "problems found" (1): scripts must tell them apart
     except ImportError as exc:
         print(f"error: repairing needs LeRobot's packages ({exc})", file=sys.stderr)
         return 2
@@ -238,6 +244,8 @@ def _empty_trash(args: argparse.Namespace) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
+    from armlab import paths
+
     actions = {
         "list": _list,
         "validate": _validate,
@@ -246,4 +254,8 @@ def run(args: argparse.Namespace) -> int:
         "restore": _restore,
         "empty-trash": _empty_trash,
     }
-    return actions[args.action](args)
+    try:
+        return actions[args.action](args)
+    except paths.DeviceNotFound as exc:  # no device, or a device file that cannot be used
+        print(f"error: {exc}", file=sys.stderr)  # the same as every other command
+        return 2
