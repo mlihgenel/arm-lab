@@ -484,3 +484,154 @@ def test_the_camera_card_lists_every_camera_by_name():
 def test_the_recording_checklist_names_a_silent_camera():
     js = panel_js()
     assert "T.checkCameraNamed(silent)" in js and "!silent.length" in js
+
+
+def _run_panel_script(body: str) -> None:
+    """Run ``body`` against the real panel scripts in Node with a fake fetch and fake timers."""
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+    script = (
+        r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const timers = [];
+const replies = [];  // what the next POSTs answer: "ack", "down" (network failure) or an error code
+const context = vm.createContext({
+  crypto: require("node:crypto").webcrypto,
+  performance, AbortSignal,
+  setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+  clearTimeout: () => {},
+  fetch: async () => {
+    const next = replies.shift() || "ack";
+    if (next === "down") throw new Error("offline");
+    const body = next === "ack" ? { type: "ack" } : next === "status" ? { type: "status" }
+      : { type: "error", code: next, message: "m" };
+    return { ok: true, json: async () => body };
+  },
+});
+for (const file of process.argv.slice(1)) {
+  vm.runInContext(fs.readFileSync(file, "utf8"), context);
+}
+context.assert = assert; context.replies = replies; context.timers = timers;
+vm.runInContext(`globalThis.run = async () => { const view = panel(); view.statusReady = true;
+"""
+        + body
+        + r"""
+}`, context);
+context.run().catch((err) => { console.error(err); process.exitCode = 1; });
+"""
+    )
+    out = subprocess.run(
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
+    )
+    assert out.returncode == 0, out.stderr
+
+
+def test_an_answer_that_is_not_an_ack_never_confirms_a_stop():
+    _run_panel_script(
+        """
+    replies.push("status", "status", "status");
+    await view.estop();
+    assert.equal(view.estopState, "failed");
+    assert(!view.log.some((e) => e.kind === "ack"), "no ok entry for an unconfirmed E-STOP");
+    assert(view.toast.includes("estop"), "the failure is shown");
+    const errors = view.log.filter((e) => e.kind === "error");
+    assert.equal(errors.length, 1, "all three attempts are one line");
+    assert.equal(view.log[0].count, 3);
+    """
+    )
+
+
+def test_a_hidden_message_is_logged_once():
+    _run_panel_script(
+        """
+    replies.push("down");
+    await view.stop();
+    view.addLog({ type: "error", cmd: "connect", code: "busy", message: "x" }, "connect");
+    const lines = view.log.filter((e) => e.text.includes("connect"));
+    assert.equal(lines.length, 1, "an error hidden behind a failed stop is logged once");
+    """
+    )
+
+
+def test_every_error_code_and_failure_hint_has_a_user_message():
+    """The panel must not print a raw code for anything the agent can send."""
+    from armlab.protocol import ErrorCode, FailureHint
+
+    codes = [c.value for c in ErrorCode]
+    hints = [h.value for h in FailureHint]
+    _run_panel_script(
+        f"""
+    for (const code of {codes!r}) assert(T.errors[code], "no text for error code " + code);
+    for (const hint of {hints!r}) assert(T.hints[hint], "no text for failure hint " + hint);
+    """
+    )
+
+
+def test_repeated_errors_are_counted():
+    _run_panel_script(
+        """
+    const err = { type: "error", cmd: "connect", code: "busy", message: "state=ESTOP" };
+    for (let i = 0; i < 3; i++) view.addLog(err, "connect");
+    assert.equal(view.log.length, 1);
+    assert.equal(view.log[0].count, 3);
+    assert.equal(view.toastCount, 3);
+    assert(timers.some((t) => t.ms === 5000), "a passing error clears itself");
+    """
+    )
+
+
+def test_a_failed_stop_stays_and_nothing_hides_it():
+    _run_panel_script(
+        """
+    replies.push("down");
+    assert.equal(await view.stop(), false);
+    const failed = view.toast;
+    assert(failed);
+    assert(!timers.some((t) => t.ms === 5000), "a failed stop must not expire by itself");
+    view.showToast("passing", {});
+    assert.equal(view.toast, failed, "a passing message must not replace a failed stop");
+    assert(view.log.some((e) => e.text === "passing"), "the hidden message goes to the log");
+    replies.push("ack");
+    assert.equal(await view.stop(), true);
+    assert.equal(view.toast, "", "a stop that worked clears its own failure");
+    """
+    )
+
+
+def test_estop_shows_only_how_the_attempts_ended():
+    _run_panel_script(
+        """
+    replies.push("down", "ack");
+    await view.estop();
+    assert.equal(view.estopState, "confirmed");
+    assert.equal(view.toast, "", "a retry that worked leaves no error behind");
+    const errors = view.log.filter((e) => e.kind === "error");
+    assert.equal(errors.length, 1, "the failed attempt is logged");
+    assert(view.log.some((e) => e.kind === "ack"));
+
+    view.estopState = "";
+    replies.push("down", "down", "down", "down", "down", "down");
+    await view.estop();
+    assert.equal(view.estopState, "failed");
+    const estopFailed = view.toast;
+    assert(estopFailed.includes("estop"));
+    replies.push("down");
+    await view.stop();
+    assert.equal(view.toast, estopFailed, "a stop failure must not replace an unconfirmed E-STOP");
+    replies.push("ack");
+    await view.stop();
+    assert.equal(view.toast, estopFailed, "a stop that worked must not clear an E-STOP failure");
+    """
+    )
+
+
+def test_hardware_alerts_are_announced_to_screen_readers():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    estop_banner = 'role="alert" x-show="status.state === \'ESTOP\'"'
+    assert estop_banner in html
+    assert ":role=\"bannerClass() === 'danger' ? 'alert' : 'status'\"" in html

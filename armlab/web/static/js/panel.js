@@ -27,6 +27,8 @@ function panel() {
     estopState: "", // "" | sending | confirmed | failed
     estopTimer: null,
     toast: "",
+    toastCount: 0,
+    lastErrors: {},
     confirming: false,
     restSaveConfirming: false,
     calibConfirmArm: null, // "both" | "follower" | "leader" while the confirm box is open

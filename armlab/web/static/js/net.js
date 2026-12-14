@@ -5,6 +5,9 @@ const RECONNECT_S = [1, 2, 5];
 // The heartbeat answers the agent's ~10 Hz status pushes instead of running on its own timer:
 // browsers throttle timers in background tabs (Chrome to once a minute after a while), and a
 // setInterval ping then went quiet long enough for the agent to drop the socket every ~13 s.
+// A failed stop must stay on screen until it is dismissed; E-STOP outranks Stop.
+const CRITICAL_COMMANDS = ["estop", "stop"];
+function toastRank(source) { return { estop: 2, stop: 1 }[source] || 0; }
 const PING_MS = 500;
 // Must not be shorter than the agent's client ping timeout (safety.client_ping_timeout_s, 5 s):
 // the agent keeps a quiet socket that long, so a shorter client limit only makes the page
@@ -175,7 +178,7 @@ const netMixin = {
     },
 
     // POST a fast-path command; true when the agent acknowledged it.
-    async post(url, body, label) {
+    async post(url, body, label, { quiet = false } = {}) {
       let m;
       try {
         const r = await panelFetch(url, {
@@ -185,10 +188,14 @@ const netMixin = {
           signal: AbortSignal.timeout(POST_TIMEOUT_MS),
         });
         m = await protocolReply(r, label);
+        // Anything but a plain ack or error is no confirmation: never show it as one.
+        if (m.type !== "ack" && m.type !== "error") {
+          m = { type: "error", cmd: label, code: "unknown", message: T.cmdUnknown };
+        }
       } catch (e) {
         m = { type: "error", cmd: label, code: "net", message: T.netError };
       }
-      this.addLog(m, label);
+      this.addLog(m, label, { quiet });
       return m.type === "ack";
     },
 
@@ -245,7 +252,14 @@ const netMixin = {
       this.estopState = "sending";
       clearTimeout(this.estopTimer);
       let done = false;
-      for (let i = 0; i < ESTOP_TRIES && !done; i++) done = await this.post("/api/estop", undefined, "estop");
+      // Every attempt is logged; the screen shows only how the whole sequence ended.
+      for (let i = 0; i < ESTOP_TRIES && !done; i++) {
+        done = await this.post("/api/estop", undefined, "estop", { quiet: true });
+      }
+      if (done) this.dismissToastFrom("estop");
+      else if (this.lastErrors.estop) {
+        this.showToast(this.lastErrors.estop, { sticky: true, source: "estop", logged: true });
+      }
       this.estopState = done ? "confirmed" : "failed";
       if (done) this.estopTimer = setTimeout(() => { this.estopState = ""; }, ESTOP_CONFIRM_SHOWN_MS);
     },
@@ -255,8 +269,10 @@ const netMixin = {
 
     // Fast-path stop: hold in place (torque stays on) -> IDLE; also aborts PARKING. During a
     // recording it discards the episode in progress and finalizes the dataset.
-    stop() {
-      return this.post("/api/stop", undefined, "stop");
+    async stop() {
+      const ok = await this.post("/api/stop", undefined, "stop");
+      if (ok) this.dismissToastFrom("stop");
+      return ok;
     },
     stopEnabled() {
       return ["TELEOP", "PARKING", ...RECORD_STATES].includes(this.status.state);
@@ -264,17 +280,26 @@ const netMixin = {
     stopTitle() { return RECORD_STATES.includes(this.status.state) ? T.stopRecordingTitle : ""; },
     stopLabel() { return this.phase() === "recording" ? T.stopDiscard : T.stop; },
 
-    addLog(m, label) {
-      const id = ++logId;
+    addLog(m, label, { quiet = false } = {}) {
       const time = new Date().toLocaleTimeString("en-GB");
       const cmd = m.cmd || label;
       if (m.type === "error") {
-        const why = T.errors[m.code] ? ` — ${T.errors[m.code]}` : "";
+        const why = T.errors[m.code] ? ` — ${T.errors[m.code]}${m.message ? "." : ""}` : "";
         const text = `${T.errorPrefix}: ${cmd} (${m.code})${why} ${m.message || ""}`.trim();
-        this.log.unshift({ id, kind: "error", time, text });
-        this.showToast(text);
+        const top = this.log[0];
+        if (top && top.kind === "error" && top.text === text) {
+          top.count = (top.count || 1) + 1;  // the same error again: one line with a counter
+          top.time = time;
+        } else {
+          this.log.unshift({ id: ++logId, kind: "error", time, text, count: 1 });
+        }
+        this.lastErrors[cmd] = text;
+        // A failed stop is the one command error that must stay until the operator has seen it.
+        if (!quiet) {
+          this.showToast(text, { sticky: CRITICAL_COMMANDS.includes(cmd), source: cmd, logged: true });
+        }
       } else {
-        this.log.unshift({ id, kind: "ack", time, text: `${cmd} ${T.ok}` });
+        this.log.unshift({ id: ++logId, kind: "ack", time, text: `${cmd} ${T.ok}` });
       }
       if (this.log.length > 50) this.log.pop();
     },
@@ -284,9 +309,28 @@ const netMixin = {
       if (this.log.length > 50) this.log.pop();
     },
 
-    showToast(text) {
+    showToast(text, { sticky = false, source = "", logged = false } = {}) {
+      // A passing message, or a less urgent stop result, must not hide a critical one: it goes to
+      // the log instead, so nothing is lost.
+      if (this.toastSticky && !(sticky && toastRank(source) >= toastRank(this.toastSource))) {
+        if (!logged) this.addNote(text);
+        return;
+      }
+      this.toastSticky = sticky;
+      const again = this.toast === text;
+      this.toastCount = again ? (this.toastCount || 1) + 1 : 1;
       this.toast = text;
+      this.toastSource = source;
       clearTimeout(this.toastTimer);
-      this.toastTimer = setTimeout(() => { this.toast = ""; }, 5000);
+      if (!sticky) this.toastTimer = setTimeout(() => { this.dismissToast(); }, 5000);
+    },
+    dismissToast() {
+      this.toast = ""; this.toastCount = 0; this.toastSticky = false; this.toastSource = "";
+      clearTimeout(this.toastTimer);
+    },
+    // A command that now succeeded clears its own earlier failure (a stop that finally worked).
+    dismissToastFrom(source) {
+      if (this.toastSticky && ["estop", "stop"].includes(this.toastSource) &&
+          toastRank(source) >= toastRank(this.toastSource)) this.dismissToast();
     },
 };

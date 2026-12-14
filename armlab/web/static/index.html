@@ -93,11 +93,11 @@
   <div class="banner warn" role="status" aria-live="polite" x-show="status.worker_stale || status.seq && !statusReady"
     x-text="status.worker_stale ? T.workerOffline : T.lastStatus"></div>
   <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
-  <div class="banner danger" x-show="status.state === 'ESTOP'">
+  <div class="banner danger" role="alert" x-show="status.state === 'ESTOP'">
     <span x-text="T.estopActive"></span>
     <button class="btn small" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
   </div>
-  <div class="banner" :class="bannerClass()" x-show="bannerShown()">
+  <div class="banner" :class="bannerClass()" :role="bannerClass() === 'danger' ? 'alert' : 'status'" x-show="bannerShown()">
     <span x-text="errorText()"></span>
     <a class="btn small" href="#/health" x-show="status.failure_hint === 'calib_mismatch' && page !== 'health'"
       x-text="T.openHealth"></a>
@@ -105,7 +105,11 @@
       :disabled="!allowed('camera_reconnect')" x-text="T.cameraReconnect"></button>
   </div>
   <div class="banner info" x-show="phaseBanner()" x-text="phaseBanner()"></div>
-  <div class="banner danger" role="alert" x-show="toast" x-text="toast"></div>
+  <div class="banner danger" role="alert" x-show="toast">
+    <span x-text="toast"></span>
+    <span class="dim" x-show="toastCount > 1" x-text="T.repeated(toastCount)"></span>
+    <button class="btn small" @click="dismissToast()" x-text="T.dismiss"></button>
+  </div>
 </div>
 </div>
 
@@ -650,7 +654,7 @@
       <div class="panel-head"><h2 x-text="T.log"></h2></div>
       <ul class="log">
         <template x-for="e in log" :key="e.id">
-          <li :class="e.kind"><span class="mono time" x-text="e.time"></span> <span x-text="e.text"></span></li>
+          <li :class="e.kind"><span class="mono time" x-text="e.time"></span> <span x-text="e.text"></span> <span class="dim" x-show="e.count > 1" x-text="T.repeated(e.count)"></span></li>
         </template>
       </ul>
       <p class="dim" x-show="log.length === 0" x-text="T.none"></p>
