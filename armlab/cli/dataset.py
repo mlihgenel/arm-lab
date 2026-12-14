@@ -204,7 +204,7 @@ def _empty_trash(args: argparse.Namespace) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             print("Nothing deleted.")
             return 1
-    print(f"Deleted {recording.empty_trash(root)} dataset(s).")
+    print(f"Deleted {recording.empty_trash(root, entries)} dataset(s).")
     return 0
 
 

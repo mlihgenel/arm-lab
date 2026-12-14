@@ -74,7 +74,7 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
     """Check record_start args. Returns (clean args, None) or (None, error message)."""
     name = str(args.get("dataset", "")).strip()
     task = str(args.get("task", "")).strip()
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         return None, "dataset name: lowercase letters, digits, _ and - only (max 64 characters)"
     if not 1 <= len(task) <= 200:
         return None, "task description must be 1-200 characters"
@@ -250,15 +250,23 @@ def append_problem(
 TRASH_DIR = ".trash"  # inside the write root; hidden from the dataset list
 
 
+def _trash_folder(root: Path) -> Path:
+    """The trash folder, refused if it is a link: emptying it deleted folders outside the root."""
+    folder = root / TRASH_DIR
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise ValueError(f"{folder} is not a plain folder; move it away first")
+    return folder
+
+
 def trash_dataset(write_root: str | Path, name: str) -> Path:
     """Move a dataset of the write root into its trash folder; nothing is deleted."""
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         raise ValueError("not a dataset name")
     root = Path(write_root).expanduser()
     source = root / name
     if source.is_symlink() or not (source / "meta" / "info.json").is_file():
         raise FileNotFoundError(name)
-    target = root / TRASH_DIR / f"{name}-{datetime.now():%Y%m%d-%H%M%S}"
+    target = _trash_folder(root) / f"{name}-{datetime.now():%Y%m%d-%H%M%S}"
     if target.exists():
         target = target.with_name(f"{target.name}-{time.monotonic_ns() % 10000}")
     target.parent.mkdir(exist_ok=True)
@@ -267,8 +275,10 @@ def trash_dataset(write_root: str | Path, name: str) -> Path:
 
 
 def trashed(write_root: str | Path) -> list[str]:
-    folder = Path(write_root).expanduser() / TRASH_DIR
-    return sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+    folder = _trash_folder(Path(write_root).expanduser())
+    if not folder.is_dir():
+        return []
+    return sorted(p.name for p in folder.iterdir() if p.is_dir() and not p.is_symlink())
 
 
 def restore_dataset(write_root: str | Path, entry: str) -> Path:
@@ -279,17 +289,21 @@ def restore_dataset(write_root: str | Path, entry: str) -> Path:
     name = re.sub(r"-\d{8}-\d{6}(-\d+)?$", "", entry)
     if (root / name).exists():
         raise FileExistsError(name)
-    (root / TRASH_DIR / entry).rename(root / name)
+    (_trash_folder(root) / entry).rename(root / name)
     return root / name
 
 
-def empty_trash(write_root: str | Path) -> int:
-    """Delete the trashed datasets for good. Returns how many."""
+def empty_trash(write_root: str | Path, entries: list[str] | None = None) -> int:
+    """Delete trashed datasets for good: ``entries`` (the list the user confirmed) or all.
+
+    Entries that arrived after the list was shown are kept. Returns how many were deleted."""
     root = Path(write_root).expanduser()
-    entries = trashed(root)
-    for entry in entries:
-        shutil.rmtree(root / TRASH_DIR / entry)
-    return len(entries)
+    present = trashed(root)
+    chosen = present if entries is None else [e for e in entries if e in present]
+    folder = _trash_folder(root)
+    for entry in chosen:
+        shutil.rmtree(folder / entry)
+    return len(chosen)
 
 
 def update_sidecar(path: Path, change) -> None:

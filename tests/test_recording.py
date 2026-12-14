@@ -1573,3 +1573,14 @@ def test_a_single_camera_with_another_name_is_written_and_checked_by_that_name(t
     info = json.loads((ds.path / "meta" / "info.json").read_text())
     assert list(info["features"]) == ["observation.images.wrist"]
     assert info["features"]["observation.images.wrist"]["shape"] == [480, 640, 3]
+
+
+def test_a_bad_name_is_refused_before_any_lock_file_is_made(setup):
+    """The busy check creates a lock file per name: invalid names left files that never went."""
+    rig, _, _ = setup
+    asked = []
+    rig.worker._dataset_busy = lambda name: asked.append(name) or False
+    for name in ("..", ".trash", "GOOD", "good\n", "a/b"):
+        with pytest.raises(ValueError):
+            rig.worker.delete_dataset(name)
+    assert asked == []

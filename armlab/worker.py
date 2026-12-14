@@ -427,6 +427,8 @@ class Worker:
 
     def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
         """Move a dataset to the trash. Any thread; RuntimeError while it is being recorded."""
+        if not NAME_RE.fullmatch(name):  # before the busy check, which creates a lock file
+            raise ValueError("not a writable dataset name")
         if self.snapshot().job.dataset == name:
             raise RuntimeError("this dataset is being recorded")
         if self._dataset_busy(name):
