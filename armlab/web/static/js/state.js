@@ -55,7 +55,10 @@ function defaultDatasetName() {
 
 function loadForm() {
   // Only these keys are read back, so fields of older saved forms (e.g. the removed reset_s) drop out.
-  const form = { dataset: defaultDatasetName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3 };
+  // ``append`` must exist from the start: Alpine writes an attribute such as readonly for an
+  // *undefined* value bound with a dot in it, which locked the dataset name on every fresh page.
+  const form = { dataset: defaultDatasetName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3,
+    append: false };
   try {
     const saved = JSON.parse(localStorage.getItem(FORM_KEY) || "null");
     if (saved && typeof saved === "object") {
@@ -64,5 +67,6 @@ function loadForm() {
       }
     }
   } catch (e) { /* ignore broken storage */ }
+  form.append = false; // chosen on the Datasets page only, never restored
   return form;
 }

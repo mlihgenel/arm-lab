@@ -866,3 +866,17 @@ def test_a_confirm_box_is_named_by_its_question_and_the_transfer_review_counts()
     assert.equal(view.anyConfirmOpen(), false);
     """
     )
+
+
+def test_a_fresh_form_is_not_in_append_mode():
+    """``:readonly="form.append"`` locks the dataset name when the key is missing (Alpine treats
+    an undefined dotted value as present), so the form must carry an explicit ``false``."""
+    _run_panel_script(
+        """
+    assert.equal(loadForm().append, false);
+    assert.equal(view.form.append, false);
+    globalThis.localStorage = { getItem: () => JSON.stringify({ dataset: "x", append: true }) };
+    assert.equal(loadForm().append, false);
+    assert.equal(loadForm().dataset, "x");
+    """
+    )
