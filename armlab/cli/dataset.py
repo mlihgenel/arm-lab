@@ -73,6 +73,11 @@ def _recording_path(args: argparse.Namespace) -> Path | None:
     return (Path(cfg.datasets.write_root).expanduser() / name).resolve() if name else None
 
 
+def _same_path(a: Path | None, b: Path) -> bool:
+    """Folders on macOS and Windows ignore case, so DEMO and demo are one dataset."""
+    return a is not None and str(a).casefold() == str(b).casefold()
+
+
 def _closed_dataset(args: argparse.Namespace) -> Path | None:
     """The dataset named on the command line, unless it is missing or being recorded."""
     from armlab import paths
@@ -87,7 +92,7 @@ def _closed_dataset(args: argparse.Namespace) -> Path | None:
     if not (path / "meta").is_dir():
         print(f"error: no dataset at {path}", file=sys.stderr)
         return None
-    if _recording_path(args) == path.resolve():
+    if _same_path(_recording_path(args), path.resolve()):
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
         return None
     return path
@@ -152,7 +157,7 @@ def _delete(args: argparse.Namespace) -> int:
 
     root = Path(_device(args.device).datasets.write_root).expanduser()
     recorded = _recording_path(args)
-    if recorded is not None and recorded == (root / args.dataset).resolve():
+    if _same_path(recorded, (root / args.dataset).resolve()):
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
         return 2
     if busy_dataset(args.dataset):

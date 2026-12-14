@@ -157,3 +157,56 @@ def test_without_the_resource_module_nothing_is_lifted(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "resource", None)
     assert oscompat.raise_open_file_limit() is None
+
+
+def test_dataset_names_that_differ_only_in_case_share_one_lock(tmp_path):
+    from armlab.jobs import Store
+
+    store = Store(tmp_path)
+    with store.foreground_lock("DEMO") as first:
+        assert first
+        with store.foreground_lock("demo") as second:
+            assert not second
+
+
+def test_a_job_on_demo_makes_DEMO_busy(tmp_path, monkeypatch):
+    from armlab import jobs
+
+    store = jobs.Store(tmp_path)
+    record = store.new("validate", "demo", {})
+    record["state"] = "queued"
+    store.write(record)
+    assert jobs.busy_dataset("DEMO", store)
+
+
+def test_repair_refuses_a_dataset_whose_folders_are_links(tmp_path):
+    from armlab.datasets_tools import repair
+
+    outside = tmp_path / "outside"
+    (outside / "x").mkdir(parents=True)
+    ds = tmp_path / "ds"
+    (ds / "meta").mkdir(parents=True)
+    try:
+        (ds / "videos").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not available here")
+    report = repair(ds)
+    assert report.status == "manual"
+    assert "symbolic link" in " ".join(report.notes)
+    assert (outside / "x").is_dir()
+
+
+def test_a_link_deeper_in_the_dataset_is_not_followed(tmp_path):
+    from armlab.datasets_tools import _behind_link
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.mp4").write_bytes(b"x")
+    ds = tmp_path / "ds"
+    (ds / "videos" / "cam").mkdir(parents=True)
+    try:
+        (ds / "videos" / "cam" / "chunk-000").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not available here")
+    assert _behind_link(ds, ds / "videos" / "cam" / "chunk-000" / "a.mp4")
+    assert not _behind_link(ds, ds / "videos" / "cam" / "plain.mp4")

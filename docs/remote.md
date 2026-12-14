@@ -109,6 +109,10 @@ my-jetson:
 
 Then `armlab connect my-jetson` is enough. Command-line options override the file.
 
+`activate` and `--remote-env` are shell commands that run on the device as your user, so
+`remotes.yaml` is trusted like a startup script: anyone who can edit it can run commands on the
+device. armlab does not sanitise these values.
+
 ## Managing the agent on the device
 
 These commands run on the device (or over `ssh my-jetson '...'`):
@@ -154,6 +158,8 @@ parks the arm. Logs: `journalctl --user -u armlab`.
 ## Send datasets to a GPU machine
 
 This is the other direction: the computer with the robot copies a dataset to another one.
+
+Sending refuses an unknown or changed host key. Connect once with `ssh` first and check the fingerprint, so the key is in `known_hosts`.
 
 1. On the robot computer, make a key and put it on the GPU machine, so that no password is asked:
 

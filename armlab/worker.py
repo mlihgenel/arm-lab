@@ -429,7 +429,7 @@ class Worker:
         """Move a dataset to the trash. Any thread; RuntimeError while it is being recorded."""
         if not NAME_RE.fullmatch(name):  # before the busy check, which creates a lock file
             raise ValueError("not a writable dataset name")
-        if self.snapshot().job.dataset == name:
+        if (self.snapshot().job.dataset or "").casefold() == name.casefold():
             raise RuntimeError("this dataset is being recorded")
         if self._dataset_busy(name):
             raise RuntimeError("a job is working on this dataset")

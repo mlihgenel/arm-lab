@@ -151,7 +151,7 @@ class Store:
         return _file_lock(self.folder / ".queue.lock")
 
     def foreground_lock(self, name: str):
-        key = hashlib.sha256(os.fsencode(os.path.normcase(name))).hexdigest()
+        key = hashlib.sha256(os.fsencode(same_name(name))).hexdigest()
         return _file_lock(self.folder / f".foreground-{key}.lock", blocking=False)
 
     def new(self, kind: str, dataset: str | None, params: dict[str, Any]) -> dict[str, Any]:
@@ -230,6 +230,11 @@ class Store:
         return self._file(job_id, ".cancel").exists()
 
 
+def same_name(name: str) -> str:
+    """A dataset name as the lock and busy checks compare it (macOS and Windows ignore case)."""
+    return os.path.normcase(name).casefold()
+
+
 def busy_dataset(name: str, store: Store | None = None) -> bool:
     """Whether a foreground command or a queued or live job works on this dataset."""
     store = store or Store()
@@ -241,7 +246,7 @@ def busy_dataset(name: str, store: Store | None = None) -> bool:
 def _dataset_has_job(name: str, store: Store) -> bool:
     return any(
         r["dataset"]
-        and os.path.normcase(Path(r["dataset"]).name) == os.path.normcase(name)
+        and same_name(Path(r["dataset"]).name) == same_name(name)
         and (r["state"] == "queued" or (r["state"] == "running" and runner_alive(r)))
         for r in store.list()
     )

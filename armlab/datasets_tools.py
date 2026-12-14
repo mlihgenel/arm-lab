@@ -166,9 +166,19 @@ def _aggregate_stats(rows: list[dict]) -> Any:
     }
 
 
+def _behind_link(root: Path, file: Path) -> bool:
+    """Whether the file, or a folder between it and the dataset, is a symbolic link."""
+    return any(p.is_symlink() for p in (file, *file.parents) if p != root and root in p.parents)
+
+
 def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
     """Make a dataset left by a crash loadable again. Never run it on a dataset being recorded."""
     path = Path(path)
+    linked = [d for d in ("meta", "data", "videos", "images", TRASH) if (path / d).is_symlink()]
+    if linked:  # repair moves and rewrites files; never follow a link out of the dataset
+        return RepairReport(
+            path, "manual", notes=[f"{', '.join(linked)} is a symbolic link; nothing was changed"]
+        )
     info = _read_json(path / INFO)
     notes: list[str] = []
     if info is None:
@@ -232,6 +242,14 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
         for folder in sorted(path.glob("images")) + sorted(path.glob("tmp*"))
         if any(f.is_file() for f in folder.rglob("*"))  # LeRobot leaves empty ones behind
     ]
+
+    for file in [*unused, *leftovers, *(f for f, _ in rewrite)]:
+        if _behind_link(path, file):
+            return RepairReport(
+                path,
+                "manual",
+                notes=[f"{file.relative_to(path)} is behind a symbolic link; nothing was changed"],
+            )
 
     changed = bool(unused or leftovers or rewrite or info_damaged or total != len(kept))
     sidecar = _read_json(path / SIDECAR)
