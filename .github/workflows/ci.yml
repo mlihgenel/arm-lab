@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**.md", "LICENSE"]
   pull_request:
+    paths-ignore: ["docs/**", "**.md", "LICENSE"]
   schedule:
     - cron: "0 4 * * 1" # weekly: also runs the macOS job
   workflow_dispatch:
@@ -32,15 +34,10 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        python: ["3.10", "3.11", "3.12", "3.13"]
-        include:
-          # Two Windows jobs: their runner minutes count double in a private repo.
-          - os: windows-latest
-            python: "3.10"
-          - os: windows-latest
-            python: "3.12"
+      # Private-repo minutes are limited (Windows counts double), so a push runs the two lines that
+      # matter most: Python 3.10 (the Jetson) and 3.12, plus one Windows job. The weekly run and
+      # "Run workflow" (Actions -> CI) run every version and both Windows jobs.
+      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"include":[{"os":"ubuntu-latest","python":"3.10"},{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"},{"os":"ubuntu-latest","python":"3.13"},{"os":"windows-latest","python":"3.10"},{"os":"windows-latest","python":"3.12"}]}') || '{"include":[{"os":"ubuntu-latest","python":"3.10"},{"os":"ubuntu-latest","python":"3.12"},{"os":"windows-latest","python":"3.12"}]}') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
