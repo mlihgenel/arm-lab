@@ -406,7 +406,7 @@ def test_estop_while_recording_latches_and_closes_the_dataset(setup):
     rig.cmd(C.RECORD_NEXT)
     assert rig.wait_for(lambda s: (s.job.frame or 0) > 10, timeout=4)
     rig.worker.request_estop("e").result(timeout=2)
-    assert rig.worker.snapshot().state == State.ESTOP
+    assert rig.wait_for(lambda s: s.state == State.ESTOP, timeout=3)  # the reply can come first
     assert rig.wait_for(lambda s: s.job.dataset is None, timeout=3)
     assert factory.made[0].closed and factory.made[0].episode_lengths == []
     assert rig.worker.snapshot().state == State.ESTOP
@@ -429,7 +429,7 @@ def test_follower_keeps_following_and_estop_works_during_a_slow_save(tmp_path):
         t = time.monotonic()
         rig.worker.request_estop("e").result(timeout=2)
         assert time.monotonic() - t < 0.2  # not blocked by the save
-        assert rig.worker.snapshot().state == State.ESTOP
+        assert rig.wait_for(lambda s: s.state == State.ESTOP, timeout=3)
         assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
         assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
     finally:

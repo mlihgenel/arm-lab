@@ -283,7 +283,7 @@ def test_teleop_follows_leader_and_stop_holds(rig):
     assert 45 <= hz <= 65, f"teleop_hz is 60, measured {hz}"  # window must not blend idle ticks
     res = rig.worker.request_stop("s1").result(timeout=2)
     assert isinstance(res, Ack)
-    assert rig.state == State.IDLE
+    assert rig.wait_for(lambda s: s.state == State.IDLE, timeout=3)  # the reply can come first
     assert rig.follower.torque_on  # stop holds, it does not let go
 
 
@@ -292,7 +292,7 @@ def test_estop_latches_until_reset(rig):
     rig.cmd(C.TELEOP_START)
     res = rig.worker.request_estop("e1").result(timeout=2)
     assert isinstance(res, Ack)
-    assert rig.state == State.ESTOP
+    assert rig.wait_for(lambda s: s.state == State.ESTOP, timeout=3)  # the reply can come first
     assert rig.follower.torque_on  # estop_mode=hold by default
     blocked = rig.cmd(C.TELEOP_START)
     assert isinstance(blocked, ErrorMsg) and blocked.code == ErrorCode.BUSY
@@ -314,7 +314,7 @@ def test_estop_torque_off_mode():
     try:
         r.cmd(C.CONNECT)
         r.worker.request_estop("e1").result(timeout=2)
-        assert r.state == State.ESTOP
+        assert r.wait_for(lambda s: s.state == State.ESTOP, timeout=3)  # the reply can come first
         assert not r.follower.torque_on
         r.cmd(C.ESTOP_RESET)
         assert r.follower.torque_on  # reset re-enables torque after holding position
@@ -341,7 +341,7 @@ def test_repeated_estop_does_not_creep_the_arm_down(rig):
     held = _count_holds(rig)
     for i in range(6):
         rig.worker.request_estop(f"e{i}").result(timeout=2)
-    assert rig.state == State.ESTOP and len(held) == 1
+    assert rig.wait_for(lambda s: s.state == State.ESTOP, timeout=3) and len(held) == 1
     rig.cmd(C.ESTOP_RESET)  # leaving the latch holds once more, then a new estop holds again
     rig.worker.request_estop("again").result(timeout=2)
     assert len(held) == 3
@@ -363,7 +363,9 @@ def test_estop_after_a_safety_trip_leaves_the_goal_alone():
 def test_estop_while_disconnected_is_harmless(rig):
     res = rig.worker.request_estop("e1").result(timeout=2)
     assert isinstance(res, Ack)
-    assert rig.state == State.DISCONNECTED
+    assert rig.wait_for(
+        lambda s: s.state == State.DISCONNECTED, timeout=3
+    )  # the reply can come first
 
 
 # ---------------------------------------------------------------- connect-time checks
@@ -935,7 +937,7 @@ def test_estop_latches_even_if_discarding_the_episode_raises(tmp_path):
     try:
         made[0].discard_episode = _raise
         r.worker.request_estop("e").result(timeout=2)
-        assert r.state == State.ESTOP
+        assert r.wait_for(lambda s: s.state == State.ESTOP, timeout=3)  # the reply can come first
         writes = _goal_writes(r)
         time.sleep(0.3)
         assert r.state == State.ESTOP and _goal_writes(r) == writes  # no goals after the latch
