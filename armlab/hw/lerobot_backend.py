@@ -358,14 +358,24 @@ class LeRobotArm:
             self.bus.disable_torque()
 
 
+# A capture thread holds the lock only while it swaps two fields. If it is held longer, something
+# is wrong with that camera: the control loop must not wait for it (a wait past the control-tick
+# limit latches an emergency stop and delays handling a real one).
+FRAME_LOCK_WAIT_S = 0.01
+
+
 def _read_camera_frame(cam: Any, max_age_ms: float, key: str | None = None):
     # LeRobot OpenCVCamera publishes both fields together under this lock. Its public
     # read_latest returns only the image, so a second timestamp read can race capture.
     name = f"camera {key!r}" if key else str(cam)
     if not cam.is_connected:
         raise CameraFrameError(f"{name} is not connected", key)
-    with cam.frame_lock:
+    if not cam.frame_lock.acquire(timeout=FRAME_LOCK_WAIT_S):
+        raise CameraFrameError(f"{name}: frame lock busy", key)
+    try:
         frame, stamp = cam.latest_frame, cam.latest_timestamp
+    finally:
+        cam.frame_lock.release()
     if frame is None or stamp is None:
         raise CameraFrameError(f"{name}: no camera frame", key)
     age_ms = (time.perf_counter() - stamp) * 1000
@@ -380,6 +390,7 @@ class LeRobotCamera:
     def __init__(self, arm: LeRobotArm, key: str) -> None:
         self.arm = arm
         self.key = key
+        self._last_stamp: float | None = None  # used while the capture thread holds the lock
 
     @property
     def cam(self) -> Any:  # the arm builds its LeRobot object (and cameras) on first connect
@@ -390,12 +401,16 @@ class LeRobotCamera:
             self.cam.connect()
 
     def read_latest(self, max_age_ms: float):
-        return _read_camera_frame(self.cam, max_age_ms)
+        return _read_camera_frame(self.cam, max_age_ms, self.key)
 
     def latest_timestamp(self) -> float | None:
-        with self.cam.frame_lock:
-            stamp = self.cam.latest_timestamp
-        return stamp
+        cam = self.cam
+        if cam.frame_lock.acquire(timeout=FRAME_LOCK_WAIT_S):
+            try:
+                self._last_stamp = cam.latest_timestamp
+            finally:
+                cam.frame_lock.release()
+        return self._last_stamp
 
     def disconnect(self) -> None:
         if self.arm._dev is None:

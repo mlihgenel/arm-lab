@@ -99,3 +99,47 @@ def test_frame_errors_name_the_camera():
     with pytest.raises(CameraFrameError, match="'wrist': frame is") as raised:
         _read_camera_frame(cam, 200, "wrist")
     assert isinstance(raised.value, TimeoutError)  # still what the worker catches
+
+
+def test_a_camera_lock_held_by_a_stuck_capture_never_blocks_the_control_loop():
+    """A wait past the control-tick limit latches an emergency stop and delays a real one."""
+    from armlab.hw.lerobot_backend import LeRobotCamera
+
+    front = FakeCam()
+    arm = arm_with(front=front)
+    arm.connect_extra_cameras("none")
+    camera = LeRobotCamera(arm, "front")
+    first = camera.latest_timestamp()
+    assert first is not None
+
+    release = threading.Event()
+    holding = threading.Event()
+
+    def hold():
+        with front.frame_lock:
+            holding.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    assert holding.wait(2)
+    try:
+        started = time.perf_counter()
+        with pytest.raises(CameraFrameError, match="'front': frame lock busy") as raised:
+            camera.read_latest(1000)
+        assert raised.value.camera == "front"
+        assert camera.latest_timestamp() == first  # the last stamp it saw, without waiting
+        assert time.perf_counter() - started < 0.2
+    finally:
+        release.set()
+        thread.join(2)
+
+
+def test_the_preview_reader_names_its_camera():
+    from armlab.hw.lerobot_backend import LeRobotCamera
+
+    arm = arm_with(front=FakeCam())
+    camera = LeRobotCamera(arm, "front")
+    with pytest.raises(CameraFrameError, match="'front' is not connected") as raised:
+        camera.read_latest(200)
+    assert raised.value.camera == "front"
