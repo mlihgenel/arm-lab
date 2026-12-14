@@ -198,6 +198,7 @@ class HostStatus(BaseModel):
     cpu_agent_pct: float | None = None  # agent process, 100 = one core (like top)
     cpu_total_pct: float | None = None  # whole device, share of all cores; None off Linux
     cpu_cores: int | None = None
+    temp_c: float | None = None  # hottest processor sensor in deg C; None where unreadable
     disk_free_gb: float | None = None  # where recordings are written
 
 

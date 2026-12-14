@@ -72,7 +72,7 @@ from armlab.recording import (
 )
 from armlab.safety import HealthFilter, SafetyEvent
 from armlab.state import check_transition, is_allowed, is_valid_transition
-from armlab.sysload import CpuSampler
+from armlab.sysload import CpuSampler, TempSampler
 from armlab.targets import target as find_target
 
 log = logging.getLogger(__name__)
@@ -254,6 +254,7 @@ class Worker:
         self._effective_preview = "normal"
         pv = device.preview
         self._cpu = CpuSampler()
+        self._host_temp = TempSampler()
         self._ports: dict[str, bool] = {}
         self._ports_at = -PORT_CHECK_S
         self._port_list: list[serialports.SerialPort] | None = None  # cached OS port list
@@ -2105,7 +2106,11 @@ class Worker:
             free = free_bytes(Path(self.device.datasets.write_root).expanduser())
             self._disk_gb = None if free is None else round(free / 1e9, 1)
         return HostStatus(
-            cpu_agent_pct=agent, cpu_total_pct=total, cpu_cores=cores, disk_free_gb=self._disk_gb
+            cpu_agent_pct=agent,
+            cpu_total_pct=total,
+            cpu_cores=cores,
+            temp_c=self._host_temp.read(),
+            disk_free_gb=self._disk_gb,
         )
 
     def _cameras_status(self) -> dict[str, CameraKeyStatus]:

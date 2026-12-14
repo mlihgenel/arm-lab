@@ -60,3 +60,75 @@ class CpuSampler:
             self._value = (agent, total)
             self._t, self._proc, self._dev = now, proc, dev
         return (*self._value, self.cores)
+
+
+SYSFS_ROOT = Path("/sys")
+TEMP_INTERVAL_S = 5.0  # the temperature moves slowly; sysfs reads are cheap but not free
+TEMP_MIN_C, TEMP_MAX_C = -20.0, 150.0  # anything outside is a broken sensor, not a reading
+
+
+def _read_milli_c(path: Path) -> float | None:
+    try:
+        value = int(path.read_text().strip()) / 1000.0
+    except (OSError, ValueError):
+        return None
+    if value == 0 or not TEMP_MIN_C <= value <= TEMP_MAX_C:
+        return None
+    return value
+
+
+# Only sensors of the processor itself count. A disk, a Wi-Fi chip or a battery can be hotter
+# without telling anything about the computer running the control loop.
+CPU_SENSOR_WORDS = ("cpu", "soc", "tj", "gpu", "x86_pkg", "coretemp", "k10temp", "zen")
+
+
+def _is_cpu_sensor(label_file: Path) -> bool:
+    try:
+        label = label_file.read_text(errors="replace").strip().lower()
+    except (OSError, ValueError):
+        return False
+    return any(word in label for word in CPU_SENSOR_WORDS)
+
+
+def _processor_sensor_files(root: Path) -> list[Path]:
+    """The ``temp`` files of processor sensors; a sensor that cannot be read is left out alone."""
+    paths: list[Path] = []
+    for zone in (root / "class/thermal").glob("thermal_zone*"):
+        if _is_cpu_sensor(zone / "type"):
+            paths.append(zone / "temp")
+    for chip in (root / "class/hwmon").glob("hwmon*"):
+        if _is_cpu_sensor(chip / "name"):
+            paths += chip.glob("temp*_input")
+    return paths
+
+
+def hottest_temp_c(root: Path = SYSFS_ROOT) -> float | None:
+    """Hottest processor sensor in deg C under ``root`` (``/sys``), else None.
+
+    Thermal zones are chosen by their ``type`` and hwmon chips by their ``name`` (``cpu``, ``soc``,
+    ``tj``, ``gpu``, ``coretemp`` ...). Linux only (the Orin, a Raspberry Pi); elsewhere the files
+    do not exist. Never raises and never runs a subprocess.
+    """
+    try:
+        values = [
+            v for v in (_read_milli_c(p) for p in _processor_sensor_files(root)) if v is not None
+        ]
+    except Exception:  # noqa: BLE001  (a status field must not take the agent down)
+        return None
+    return round(max(values), 1) if values else None
+
+
+class TempSampler:
+    """``read()`` returns the hottest processor temperature in deg C or None; cached for 5 s."""
+
+    def __init__(self, root: Path = SYSFS_ROOT) -> None:
+        self._root = root
+        self._t: float | None = None
+        self._value: float | None = None
+
+    def read(self) -> float | None:
+        now = time.monotonic()
+        if self._t is None or now - self._t >= TEMP_INTERVAL_S:
+            self._t = now
+            self._value = hottest_temp_c(self._root)
+        return self._value

@@ -148,7 +148,9 @@ and the agent's refusal all follow it. `problem` means silent for seconds. The a
   drops the image.
 - `host` is the CPU load of the agent's computer, refreshed once per second.
   `cpu_agent_pct` is the agent process (100 = one core, like `top`); `cpu_total_pct` is the share
-  of all cores (Linux only, `null` elsewhere).
+  of all cores (Linux only, `null` elsewhere). `temp_c` is the hottest processor (CPU/SoC/GPU) sensor in
+  °C (Linux sysfs, refreshed every 5 s; `null` on macOS/Windows or when nothing is readable).
+  It is optional: older clients ignore it.
 - `ports` says whether each arm's USB device path exists. It is a filesystem check; motor power
   is only verified by `connect`.
 - Fields not measured yet are `null`.
