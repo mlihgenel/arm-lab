@@ -217,3 +217,14 @@ def test_the_device_template_names_the_default_port():
 
     text = setup.render("t", ("p1", "id1"), ("p2", "id2"), "/c", [])
     assert yaml.safe_load(text)["server"]["port"] == DEFAULT_PORT
+
+
+def test_a_bad_device_or_safety_file_is_a_usage_error_for_serve(cfg, capsys):
+    bad = cfg / "bad.yaml"
+    bad.write_text("bad: [")
+    for args in (["--device", str(bad)], ["--device", "mock", "--safety", str(bad)]):
+        with pytest.raises(SystemExit) as exc:
+            cli_main(["serve", *args])
+        assert exc.value.code == 2
+        err = capsys.readouterr().err
+        assert "cannot start" in err and "Traceback" not in err

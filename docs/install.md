@@ -204,6 +204,10 @@ a command as administrator for you. For scripts and the panel, `armlab doctor --
 same checks as data: `ok`, the counts, and a list of `{id, status, name, detail, fix}` with
 stable ids such as `follower_port`. The exit code is 1 when a check fails.
 
+`armlab dataset` and `armlab send` return 0 for success, 1 when `validate` or `repair` found a
+problem or a question was answered no, and 2 for a refused request such as a dataset that a job or
+another command is working on. Other commands have their own codes (for example 130 after Ctrl-C).
+
 ## Uninstall
 
 ```bash

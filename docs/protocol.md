@@ -70,8 +70,8 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | `connect` | — | |
 | `disconnect` | `{"park": bool}` | `park: true` goes to the rest pose first (IDLE only) |
 | `teleop_start` | — | |
-| `stop` | — | hold, torque on |
-| `estop` | — | hold and latch |
+| `stop` | — | hold, torque on (in `TELEOP`, `PARKING`, `RECORDING`, `RESETTING` and `SAVING`; elsewhere nothing moves and it is just acknowledged). If the arm cannot be held (a failed bus read), the state is latched as `ESTOP` (torque stays on) and the reply is an `internal` error, so a follower never keeps following the leader behind a failed stop |
+| `estop` | — | hold and latch. With no hardware connected (`DISCONNECTED`) or in `ERROR` there is nothing to latch: it is acknowledged and the state stays. If the hold or the torque-off did not reach the arm, the state is still latched but the reply is an `internal` error that says so (`… Cut the power.`). A press while latched does not write a new goal, unless the earlier hold or torque-off failed: then it is tried again. The panel tries up to three times per press and shows "NOT confirmed" only when every attempt failed |
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `rest_go` | — | interpolate to the rest pose |
@@ -82,6 +82,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
+| `replay_start` | — | reserved: no state accepts it, so a valid request always answers `busy` |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |
 | `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
 
@@ -101,6 +102,34 @@ queue within two seconds is answered `cancelled` if it could still be withdrawn;
 started may be answered `pending`, and the client then polls `GET /api/cmd/{request_id}`. The
 same id with the same body returns the stored result while it is kept in memory; after a restart
 or eviction the GET returns 404.
+
+## States
+
+`state` in a status message is one of:
+
+| State | Meaning | Commands accepted (besides `stop` and `estop`, which every state takes) |
+|---|---|---|
+| `DISCONNECTED` | No hardware connection | `connect` |
+| `CONNECTING` | `connect` is running | none |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `preview_set`, `camera_reconnect` |
+| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `preview_set`, `camera_reconnect` |
+| `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
+| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `camera_reconnect` |
+| `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
+| `REPLAY` | Reserved, never entered | `preview_set` |
+| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) | none |
+| `ERROR` | A fault, with `failure_hint` and `message` | `connect`, `disconnect`, `calib_write`, `preview_set` |
+| `ESTOP` | Emergency stop latched: no goal is written until `estop_reset` | `estop_reset`, `disconnect` |
+
+In `RECORDING` the first phase (`approach`) records nothing. Closing the session during it ends the
+following at once. `finalizing` (in `SAVING`) goes to `IDLE` after a successful close and to `ERROR`
+when the dataset could not be closed; an emergency stop during it latches `ESTOP` and the background
+write goes on.
+
+A command that the current state does not list is refused with `busy` (`camera_reconnect` in
+`RESETTING` is also refused outside the `ready` phase). Legal transitions follow
+`armlab/state.py` (`VALID_TRANSITIONS`). The panel keeps a copy of the command table
+(`js/state.js`); a test keeps the two equal, and the agent checks every command itself.
 
 ## Status (`/ws`, about 10 Hz)
 
@@ -133,8 +162,17 @@ or eviction the GET returns 404.
 
 - Joint values are LeRobot's: body joints in degrees from the middle of the calibrated range
   (LeRobot's SO-101 default), gripper 0…100. Voltage in volts, temperature in °C.
-- `health_samples` gives, per arm, the age of the last health reading, suspicious servos and
-  whether the reading is live.
+- `health_samples` gives, per arm, the age of the last health reading (`age_ms`), the joints whose
+  last temperature jumped faster than `max_temp_rate_c_per_s` allows (`suspect_joints`; such
+  readings are logged, and still count toward the thresholds like any other: a stop needs
+  `confirm_readings` readings in a row) and whether the reading is live (`live`).
+- `calibration[arm].diff` is empty while the file matches the motors. Otherwise it maps each joint
+  to the fields that differ, as `{field: [value_in_the_file, value_on_the_motor]}`. With no
+  calibration file at all, `match` is false and `diff` stays empty.
+- `message` is the text behind `failure_hint` (`ERROR`) or the current warning; `torque` is whether
+  the follower's torque is enabled (`null` when disconnected or when the worker is late);
+  `clients` is, with paired browser sessions, 1 while the operator tab has a live socket and 0
+  otherwise (viewers are not counted), and without sessions the number of connections.
 - `worker_stale` is true when the worker is late, independent of background saving.
 - `cameras` lists every configured camera by its name in the device file: `primary` (the one the
   preview and `camera` describe), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
@@ -145,7 +183,13 @@ and the agent's refusal all follow it. `problem` means silent for seconds. The a
 - `camera.age_ms` is the age of the newest captured frame. `preview_age_ms` is the age of the
   frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured
   on the agent (what reaches the browser depends on the network). With `preview_stale` the panel
-  drops the image.
+  drops the image. The live stream's JPEGs (`/api/camera.mjpg`) are made only while a stream is
+  open. With nobody watching, `fps` falls to 0 after its two-second window (`preview_age_ms` keeps
+  the age of the last JPEG) and `preview_stale` follows the camera's own frame age (`age_ms`, stale
+  above 500 ms or without a frame), which is what lets a panel decide to open the stream. When the
+  first viewer subscribes, the encoder is not reported stale for two seconds while the first JPEG
+  is made (a later viewer does not restart that). `/api/camera/snapshot.jpg` makes its own JPEG
+  and does not depend on a stream.
 - `host` is the CPU load of the agent's computer, refreshed once per second.
   `cpu_agent_pct` is the agent process (100 = one core, like `top`); `cpu_total_pct` is the share
   of all cores (Linux only, `null` elsewhere). `temp_c` is the hottest processor (CPU/SoC/GPU) sensor in
@@ -154,6 +198,37 @@ and the agent's refusal all follow it. `problem` means silent for seconds. The a
 - `ports` says whether each arm's USB device path exists. It is a filesystem check; motor power
   is only verified by `connect`.
 - Fields not measured yet are `null`.
+
+`job` describes a recording or a move: `dataset`, `task`, `episode` (0-based: the one being
+recorded, saved or next), `episodes_total`, `episodes_saved`, `frame` (frames of the current
+episode), `phase` (see below) and `phase_token` (identifies one visit to a recording phase; send
+it back as `expected_phase_token`), `elapsed_s` and `duration_s` (time in the phase and its planned
+length: filled for `countdown` and `recording` only, `null` otherwise), `timer_running` (the client may extrapolate `elapsed_s` between
+messages, measured at the message's `t`), `countdown_s`, `min_frames_to_save`, `save_elapsed_s` (also for the final close),
+`next_queued` ("next" pressed while saving: the countdown starts after the save, unless that was
+the last episode or the camera or disk is not ready, which returns to `ready`) and
+`stop_requested`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
+`parking`, `ready` (waits for `record_next`), `countdown`, `recording`, `saving` or `finalizing`
+(closing the dataset, then `IDLE`).
+
+`rest` describes the saved rest pose: `available` (a file exists), `valid` (it was saved with the
+current calibration; an invalid one is refused by `rest_go` and `park`), `saved_at` and
+`positions`. `available` means a pose was loaded; a file with missing or non-numeric positions is
+not loaded.
+
+`metrics` is a free-form map of measurements, all optional and `null` when not measured:
+
+| Key | Meaning |
+|---|---|
+| `estop_latency_ms` | From the emergency stop request being queued to the arm held, the state latched and an open recording closed (also set by an automatic stop). Not the bus latency alone |
+| `tick_p99_ms` | p99 of the time a control tick takes **including publishing the status** (not command handling), over the last 600 ticks, refreshed once a second and when the state changes. The status being published does not yet contain its own tick |
+| `tick_jitter_p99_ms` | p99 of how far the spacing of the last 20 to 120 control ticks is from the period (a state change resets it) |
+| `max_tick_late_ms` | The worst control-tick delay beyond the expected period seen so far (only delays over 150 ms are recorded; the per-episode value in `job.last_episode` has no such floor) |
+| `camera_wait_max_ms` | Longest observation call during the recording (mostly the wait for the camera frame, joint reading included) |
+| `camera_dup_frames` | Camera frames reused by a recording observation, summed over the cameras (while a recording is open) |
+| `camera_drops` | Times the primary camera, after it had worked, had to be reopened (a manual reconnect counts too) |
+| `suspicious_readings` | Temperature readings that jumped faster than `max_temp_rate_c_per_s` since the filter was last reset; the value stays until the next suspicious reading |
+| `connect_jump_raw` | Follower only: the largest difference (raw ticks) between a motor's position just before and just after connecting |
 
 `host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,

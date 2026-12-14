@@ -25,12 +25,14 @@ browser ──(SSH tunnel or local)──▶ agent: armlab serve          (one p
    one `GroupSyncRead`; two threads reading at once corrupt packets.
 2. **The web layer never touches hardware.** Requests become commands; status is read from the
    latest snapshot.
-3. **Health readings happen inside the worker** (voltage and temperature about once per second)
+3. **Health readings happen inside the worker** (voltage and temperature every `loop.health_every_n`
+   control ticks, twice a second by default)
    and are published in the snapshot.
 4. **The preview stays off the control path.** It only *peeks* at the newest frame
    (`read_latest`, non-blocking, never consumes a frame). Recording is the only consumer of
    camera frames, so the preview can never starve it. Frames are picked by capture timestamp,
-   so a rate limit decimates evenly instead of beating against the camera clock.
+   so a rate limit decimates evenly instead of beating against the camera clock. JPEGs are made
+   only while a viewer is subscribed to the stream; with nobody watching the thread sleeps.
 5. **Teleoperation does not read the camera**; it only reads and writes joint positions, which
    keeps the loop at 60 Hz.
 6. **All LeRobot imports are lazy** and live in `armlab/hw/lerobot_backend.py`,

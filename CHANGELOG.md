@@ -4,6 +4,30 @@
 
 First release as arm-lab.
 
+- Safety: a Stop that cannot hold the arm latches the emergency stop (torque stays on) and says so,
+  and an emergency stop that did not reach the arm no longer answers "confirmed". A slow command
+  while the arm moves counts as a control gap. Connecting or unlocking refuses an arm that is still
+  too hot. A NaN joint value is refused instead of driving the arm to its lower limit. Safety
+  settings are checked for sense (non-positive, non-finite or inconsistent values such as a
+  `warn` threshold past `stop` are rejected); temperature and voltage limits are not bounded
+  physically.
+- Security: the panel limits browsers, tabs and request bodies, `armlab stop` verifies the process
+  before it signals it, SSH calls refuse unknown or changed host keys, ports and Hub repository ids
+  are validated, and dataset names are compared ignoring case on every platform.
+- Data: the control thread no longer reads job files, a dataset being opened for recording is
+  refused to jobs, deletes and a second recording, a failed start removes a folder only when it
+  holds nothing but a new dataset's metadata, a runner whose process list
+  cannot be read is kept alive instead of being marked lost, repair rewrites files through a synced
+  temporary file, and an odd sidecar no longer empties the dataset list.
+- Performance: the camera preview is encoded only while somebody watches the stream (agent CPU on a
+  quiet panel 20-28 % to 2 % of one core: Apple M1, mock device, teleop, measured in-process), `tick_p99_ms` now includes publishing, and the two HTTP
+  middlewares are plain ASGI.
+- CLI: a busy dataset is exit code 2 everywhere, errors are `error:` messages instead of tracebacks,
+  `setup` refuses names no command could find, and `connect` accepts `.yml` device files.
+  The unused failure hints `camera_lost`, `joint_limit` and `overcurrent` are removed.
+- Panel: confirm boxes and the dataset drawer take the keyboard focus and give it back; recording
+  shortcuts do not fire while the focus is in them.
+
 - SSH install hardening: a file approved for removal is compared by content again at install time,
   an archive that ends early is refused (file list with sizes as its last member), a failed cleanup
   after the new copy is live no longer reports a failed transfer, and a signal while the local-only

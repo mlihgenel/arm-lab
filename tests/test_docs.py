@@ -1,0 +1,147 @@
+"""The protocol document names everything the protocol models carry (it drifted once)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from armlab import protocol
+
+DOC = (Path(__file__).resolve().parents[1] / "docs" / "protocol.md").read_text(encoding="utf-8")
+WORKER = (Path(__file__).resolve().parents[1] / "armlab" / "worker.py").read_text(encoding="utf-8")
+
+
+def mentioned(name: str) -> bool:
+    """In backticks (also as ``group.name``) or as a key of the JSON example."""
+    return re.search(rf'(`|"|\.){re.escape(name)}(`|")', DOC) is not None
+
+
+@pytest.mark.parametrize("state", [s.value for s in protocol.State])
+def test_every_state_is_described(state):
+    assert mentioned(state), f"state {state} is not in docs/protocol.md"
+
+
+@pytest.mark.parametrize("command", [c.value for c in protocol.CommandType])
+def test_every_command_is_described(command):
+    assert mentioned(command), f"command {command} is not in docs/protocol.md"
+
+
+@pytest.mark.parametrize("hint", [h.value for h in protocol.FailureHint])
+def test_every_failure_hint_is_listed(hint):
+    assert mentioned(hint), f"failure hint {hint} is not in docs/protocol.md"
+
+
+@pytest.mark.parametrize("code", [c.value for c in protocol.ErrorCode])
+def test_every_error_code_is_listed(code):
+    assert re.search(rf"`{code}`", DOC), f"error code {code} is not in docs/protocol.md"
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        protocol.JobStatus,
+        protocol.RestStatus,
+        protocol.CameraStatus,
+        protocol.CameraKeyStatus,
+        protocol.HostStatus,
+        protocol.HealthSampleStatus,
+        protocol.CalibrationStatus,
+        protocol.EpisodeStats,
+        protocol.StatusSnapshot,
+    ],
+)
+def test_every_status_field_is_described(model):
+    missing = [name for name in model.model_fields if not mentioned(name)]
+    assert not missing, f"{model.__name__}: not in docs/protocol.md: {missing}"
+
+
+def test_every_metric_is_described():
+    keys = set(re.findall(r'metrics\["([a-z_0-9]+)"\]', WORKER))
+    keys |= {"tick_p99_ms", "tick_jitter_p99_ms"}
+    assert keys, "no metric found in worker.py: the pattern is out of date"
+    missing = sorted(k for k in keys if not mentioned(k))
+    assert not missing, f"metrics not in docs/protocol.md: {missing}"
+
+
+# ---------------------------------------------------------------- tables, not just words
+
+
+def _table_rows(text: str, heading: str, *, header: bool = False) -> list[list[str]]:
+    """The cells of the table right after ``heading`` (a line of the document); with ``header``
+    the heading is the table's own header row."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == heading)
+    rows = []
+    for line in lines[start + (0 if header else 1) :]:
+        if line.startswith("|"):
+            rows.append([c.strip() for c in line.strip().strip("|").split("|")])
+        elif rows:
+            break
+    return rows[2:]  # without the header row and the separator
+
+
+def _names(cell: str) -> set[str]:
+    return set(re.findall(r"`([a-z_]+)`", cell))
+
+
+def test_the_state_table_is_the_command_table_of_state_py():
+    from armlab.state import ALLOWED, ALWAYS_ALLOWED
+
+    rows = _table_rows(DOC, "`state` in a status message is one of:")
+    documented = {re.sub(r"[^A-Z]", "", r[0]): _names(r[2]) for r in rows}
+    expected = {
+        s.value: {c.value for c in cmds} - {c.value for c in ALWAYS_ALLOWED}
+        for s, cmds in ALLOWED.items()
+    }
+    assert documented == expected
+
+
+def test_the_metrics_table_is_the_set_of_metrics_the_worker_publishes():
+    rows = _table_rows(
+        DOC,
+        "`metrics` is a free-form map of measurements, all optional and `null` when not measured:",
+    )
+    documented = {re.sub(r"[^a-z_0-9]", "", r[0]) for r in rows}
+    published = set(re.findall(r'metrics\["([a-z_0-9]+)"\]', WORKER))
+    published |= {"tick_p99_ms", "tick_jitter_p99_ms"}
+    assert published, "no metric found in worker.py: the pattern is out of date"
+    assert documented == published
+
+
+def test_the_safety_defaults_in_the_configuration_doc_are_the_models():
+    from armlab.config import SafetyConfig
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "configuration.md").read_text()
+    text = text[text.index("## `safety.yaml`") :]  # other sections reuse the same table header
+    rows = {
+        re.sub(r"[^a-z_]", "", r[0]): r[1]
+        for r in _table_rows(text, "| Key | Default | Meaning |", header=True)
+        if "/" not in r[0]  # the paired thresholds are written "warn / stop"
+    }
+    model = SafetyConfig().model_dump()
+    checked = 0
+    for key, shown in rows.items():
+        shown = shown.strip("`")
+        if key in model and isinstance(model[key], (int, float, str)):
+            assert (
+                float(shown) == float(model[key])
+                if shown.replace(".", "").isdigit()
+                else (shown == model[key])
+            ), key
+            checked += 1
+    assert checked >= 8, f"the table no longer parses: only {checked} defaults compared"
+
+
+def test_replay_start_is_reserved_and_answers_busy():
+    from armlab.protocol import Command, CommandType, ErrorCode, ErrorMsg
+    from tests.test_worker import C, Rig
+
+    rig = Rig()
+    try:
+        rig.cmd(C.CONNECT)
+        reply = rig.worker.submit(Command(type=CommandType.REPLAY_START)).result(3)
+        assert isinstance(reply, ErrorMsg) and reply.code == ErrorCode.BUSY
+    finally:
+        rig.close()

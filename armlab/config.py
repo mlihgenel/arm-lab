@@ -228,5 +228,8 @@ def load_safety(path: str | Path | None) -> SafetyConfig:
     """Built-in defaults, overridden field by field by ``path`` (if given)."""
     if path is None:
         return SafetyConfig()
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path} is not valid YAML: {exc}") from exc
     return SafetyConfig.model_validate(data)

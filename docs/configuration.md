@@ -156,23 +156,25 @@ from another computer ([remote.md](remote.md)).
 ## `safety.yaml`
 
 Used from `<config>/safety.yaml` if present, else the built-in defaults; override with
-`--safety <file>`. Only the keys you give change. See [examples/safety.yaml](../examples/safety.yaml).
+`--safety <file>`. Only the keys you give change, except that a `voltage_v` section has to name
+both arms and both thresholds. Values are checked for sense (positive, finite, `warn` on the right
+side of `stop`), not against a physical limit: the limits are yours to choose. See [examples/safety.yaml](../examples/safety.yaml).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `estop_mode` | `hold` | `hold`: keep torque on and hold position. `torque_off`: release the motors (the arm may fall) |
-| `joint_margin_deg` | 3 | Margin subtracted from the calibrated joint limits |
-| `temperature_c.warn` / `.stop` | 65 / 70 | Servo temperature warning and stop |
-| `voltage_v.follower.warn` / `.stop` | 11.0 / 10.5 | Follower supply voltage |
+| `joint_margin_deg` | 3 | Margin subtracted from the calibrated joint limits (0 to 45) |
+| `temperature_c.warn` / `.stop` | 65 / 70 | Servo temperature warning and stop (`warn` below `stop`) |
+| `voltage_v.follower.warn` / `.stop` | 11.0 / 10.5 | Follower supply voltage (`warn` above `stop`) |
 | `voltage_v.leader.warn` / `.stop` | 4.6 / 4.3 | Leader supply voltage |
-| `confirm_readings` | 3 | A stop-level reading must repeat this many times in a row (readings are about 0.5 s apart) |
+| `confirm_readings` | 3 | A stop-level reading must repeat this many times in a row (readings are about 0.5 s apart; 1 to 20) |
 | `max_temp_rate_c_per_s` | 15 | Faster temperature changes are logged as suspicious readings |
-| `worker_tick_timeout_ms` | 500 | Control loop silent for this long counts as a lost link |
-| `client_ping_timeout_s` | 5 | No browser ping for this long counts as a gone client |
+| `worker_tick_timeout_ms` | 500 | Control loop silent for this long counts as a lost link (more than 0 and at most 10000) |
+| `client_ping_timeout_s` | 5 | No browser ping for this long counts as a gone client (more than 0, at most 600) |
 | `approach_speed` | 40 | Degrees per second when the follower moves to the leader's pose |
-| `approach_max_s` | 3.0 | Longest approach move |
+| `approach_max_s` | 3.0 | Longest approach move (more than 0, at most 60) |
 | `rest_speed` | 30 | Speed of rest-pose and park moves |
-| `rest_max_s` | 4.0 | Longest rest-pose or park move |
+| `rest_max_s` | 4.0 | Longest rest-pose or park move (more than 0, at most 60) |
 
 ## `remotes.yaml`
 

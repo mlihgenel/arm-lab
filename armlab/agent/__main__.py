@@ -11,6 +11,8 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from armlab import oscompat, paths
 from armlab.cli.daemon import STOP_TOKEN_ENV
 from armlab.config import load_device, load_safety, port_number
@@ -189,9 +191,12 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     _setup_logging(log_dir)
     log = logging.getLogger("armlab.agent")
 
-    device = load_device(entry.path)
     safety_path = args.safety or paths.user_safety_file()
-    safety = load_safety(safety_path)
+    try:
+        device = load_device(entry.path)
+        safety = load_safety(safety_path)
+    except (ValidationError, ValueError, OSError) as exc:  # YAML errors are ValueErrors
+        p.error(f"cannot start: {exc}")  # a message, not a traceback
     log.info(
         "device file %s; safety %s; logs %s",
         entry.path,
