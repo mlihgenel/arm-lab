@@ -883,7 +883,8 @@ class Worker:
                 arm.connect()
             self._hw_connected = True
         except Exception as exc:  # noqa: BLE001
-            self._cleanup_hw()
+            # e.g. the leader is unplugged while the follower still holds from an earlier fault
+            self._cleanup_hw(keep_follower_torque=True)
             self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
             return
         self._open_extra_cameras()
@@ -1031,7 +1032,9 @@ class Worker:
         closing (or reopening) the camera now would race with it."""
         return self._camera_leaked is not None and self._camera_leaked.is_alive()
 
-    def _cleanup_hw(self) -> None:
+    def _cleanup_hw(self, *, keep_follower_torque: bool = False) -> None:
+        """Release the hardware. ``keep_follower_torque`` is for a connection that failed: the
+        follower, if it can still be reached, keeps holding where it is instead of falling."""
         if self._camera_job is not None:  # never close the camera while it is being opened
             self._camera_job.join(CAMERA_JOIN_TIMEOUT_S)
             if self._camera_job.is_alive():
@@ -1043,7 +1046,9 @@ class Worker:
         self._comm_errors.clear()
         for _, arm, cfg in self._arms():
             try:
-                torque_off = cfg.disable_torque_on_disconnect if arm is self.follower else True
+                torque_off = True
+                if arm is self.follower:
+                    torque_off = cfg.disable_torque_on_disconnect and not keep_follower_torque
                 arm.disconnect(torque_off=torque_off)
             except Exception as exc:  # noqa: BLE001
                 log.warning("disconnect failed: %s", exc)
@@ -1418,8 +1423,10 @@ class Worker:
             if comm:
                 # The bus is gone (cable pulled / power cut): release everything so the ERROR
                 # state does not retry a dead port every tick and "Connect" can start clean.
+                # The follower's torque is left as it is: pulling the leader's cable must not
+                # drop an arm in the air.
                 try:
-                    self._cleanup_hw()
+                    self._cleanup_hw(keep_follower_torque=True)
                 except Exception:  # noqa: BLE001
                     log.exception("releasing the hardware after failure failed")
         if comm:
@@ -1427,6 +1434,12 @@ class Worker:
                 "Lost communication with the arms (a USB cable may be unplugged or power cut). "
                 f"Check the cables, then press Connect. Details: {exc}"
             )
+            if not self._hold_failed:
+                msg = (
+                    "Lost communication with the arms. The follower keeps holding its position "
+                    "(torque on): support it, check the cables, then press Connect. "
+                    f"Details: {exc}"
+                )
         else:
             msg = f"Unexpected error: {exc}"
         try:
