@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from armlab import paths
+from armlab.config import port_number
 
 LOCAL, REMOTE, DEMO, SETUP = "local", "remote", "demo", "setup"
 Ask = Callable[[str], str]
@@ -110,8 +111,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     group.add_argument("--remote", metavar="NAME", help="a remotes.yaml name or an SSH host alias")
     group.add_argument("--list", action="store_true", help="only list the choices")
     p.add_argument("--json", action="store_true", help="with --list: print the choices as JSON")
-    p.add_argument("--port", type=int, default=None, help="agent port")
-    p.add_argument("--local-port", type=int, default=None, help="remote: browser-side port")
+    p.add_argument("--port", type=port_number, default=None, help="agent port")
+    p.add_argument("--local-port", type=port_number, default=None, help="remote: browser-side port")
     p.add_argument("--no-browser", action="store_true", help="remote: do not open a browser")
 
 

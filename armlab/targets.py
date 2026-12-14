@@ -31,7 +31,16 @@ from armlab.transfer_files import (
     transfer_plan,
 )
 
-SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+# Unknown or changed host keys are refused even if ~/.ssh/config relaxes it: the transfer can
+# delete files at the destination, so it must reach the machine the operator approved.
+SSH_OPTIONS = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "StrictHostKeyChecking=yes",
+]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
 CHECK_TIMEOUT_S = 30
 FINGERPRINT_TIMEOUT_S = 900  # cksum reads every file that would be removed, videos included
@@ -85,7 +94,7 @@ def target(name: str) -> Target:
 def _ssh(t: Target, command: str, timeout: float = CHECK_TIMEOUT_S) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
-            ["ssh", *SSH_OPTIONS, t.ssh, command],
+            ["ssh", *SSH_OPTIONS, "--", t.ssh, command],
             capture_output=True,
             text=True,
             errors="replace",
@@ -241,7 +250,7 @@ def _tar_command(
         "done; fi; "
         'mv "$stage/new" "$dest"; installed=1'
     )
-    return ["ssh", *SSH_OPTIONS, t.ssh, script]
+    return ["ssh", *SSH_OPTIONS, "--", t.ssh, script]
 
 
 def _complete_archive() -> str:

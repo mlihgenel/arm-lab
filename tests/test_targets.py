@@ -33,7 +33,7 @@ def remote(tmp_path, monkeypatch):
     script = bin_ / "ssh"
     script.write_text(
         '#!/bin/sh\nwhile [ "$1" = "-o" ]; do shift 2; done\n'
-        '[ "$1" = "-l" ] && shift 2\nshift\n'
+        '[ "$1" = "-l" ] && shift 2\n[ "$1" = "--" ] && shift\nshift\n'
         f'cd "{home}" && HOME="{home}" exec sh -c "$*"\n'
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
@@ -391,7 +391,7 @@ def test_windows_builds_the_tar_command_even_when_rsync_is_available(tmp_path, m
     monkeypatch.setattr(targets, "remote_files", lambda *args: copied)
     targets.send(dataset(tmp_path), "gpu", Ctx())
     (command,) = commands
-    assert command[:-1] == ["ssh", *targets.SSH_OPTIONS, "gpu"]
+    assert command[:-1] == ["ssh", *targets.SSH_OPTIONS, "--", "gpu"]
     assert "dest=~/in/demo;" in command[-1] and 'tar -xf - -C "$stage/new"' in command[-1]
     assert targets._remote_path("~/in/a b") == "~/'in/a b'"
     assert targets._rsync_command(target, tmp_path, "~/in/demo")[-1] == "gpu:~/in/demo/"
@@ -661,3 +661,13 @@ def test_rollback_returns_the_first_folder_after_a_partial_move(
     assert (arrived / "meta/info.json").read_text() == "{}"  # the previous copy is back
     assert (arrived / "images/cam/frame-000000.png").read_text() == "made on the destination"
     assert (arrived / ".repair-trash/old/file.parquet").is_file()
+
+
+def test_transfers_never_accept_an_unknown_or_changed_host_key():
+    """A send can delete files at the destination: it must reach the approved machine, even if
+    ~/.ssh/config relaxes host key checking for that host."""
+    options = targets.SSH_OPTIONS
+    assert "StrictHostKeyChecking=yes" in options and "BatchMode=yes" in options
+    t = targets.Target(ssh="gpu", datasets_dir="~/in")
+    command = targets._tar_command(t, "~/in/demo")
+    assert command[command.index("gpu") - 1] == "--"

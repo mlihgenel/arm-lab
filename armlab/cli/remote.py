@@ -33,7 +33,11 @@ import yaml
 
 from armlab import oscompat, paths
 from armlab.cli.panel import local_opener
+from armlab.config import port_number
 from armlab.web.sessions import PANEL_PROTOCOL
+
+# Every ssh call here: a host key must already be known and unchanged.
+SSH_OPTIONS = ("-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes")
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -47,8 +51,12 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         "e.g. 'source ~/venv/bin/activate' or 'conda activate lerobot'",
     )
     p.add_argument("--device", default=None, help="device on the remote computer")
-    p.add_argument("--port", type=int, default=None, help="agent port on the remote (default 8000)")
-    p.add_argument("--local-port", type=int, default=None, help="local port (default: --port)")
+    p.add_argument(
+        "--port", type=port_number, default=None, help="agent port on the remote (default 8000)"
+    )
+    p.add_argument(
+        "--local-port", type=port_number, default=None, help="local port (default: --port)"
+    )
     p.add_argument("--no-start", action="store_true", help="only tunnel; do not start the agent")
     p.add_argument(
         "--stop-on-exit", action="store_true", help="stop the remote agent (parks the arm) on exit"
@@ -121,10 +129,7 @@ def _remote_device(target: str, activate: str | None) -> str | None:
         result = subprocess.run(
             [
                 "ssh",
-                "-o",
-                "ConnectTimeout=10",
-                "-o",
-                "StrictHostKeyChecking=yes",
+                *SSH_OPTIONS,
                 "--",
                 target,
                 remote_command(activate, "status"),
@@ -151,10 +156,7 @@ def _ssh(target: str, command: str) -> int:
     return subprocess.call(
         [
             "ssh",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "StrictHostKeyChecking=yes",
+            *SSH_OPTIONS,
             "--",
             target,
             command,
@@ -169,10 +171,7 @@ def _panel_link(target: str, activate: str | None, port: int, local: int) -> str
     result = subprocess.run(
         [
             "ssh",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "StrictHostKeyChecking=yes",
+            *SSH_OPTIONS,
             "--",
             target,
             command,
@@ -275,7 +274,7 @@ def run(args: argparse.Namespace) -> int:
             "-o",
             "ServerAliveInterval=15",
             "-o",
-            "StrictHostKeyChecking=yes",
+            "StrictHostKeyChecking=yes",  # same as SSH_OPTIONS, without the connect timeout
             "-L",
             f"127.0.0.1:{local}:127.0.0.1:{port}",
             "--",

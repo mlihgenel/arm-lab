@@ -53,7 +53,7 @@ def identity() -> dict[str, Any]:
 
 
 def check_request(repo_id: Any, private: Any, license_: Any) -> tuple[str, bool, str]:
-    if not isinstance(repo_id, str) or not REPO_ID.match(repo_id) or ".." in repo_id:
+    if not isinstance(repo_id, str) or not REPO_ID.fullmatch(repo_id) or ".." in repo_id:
         raise ValueError("repo id must look like user-or-organisation/name")
     if not isinstance(private, bool):
         raise ValueError("private must be true or false")

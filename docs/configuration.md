@@ -146,7 +146,7 @@ frame is taken every `teleop_hz / record_hz`th tick.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `host` | `127.0.0.1` | Must be `127.0.0.1`, `localhost` or `::1`. Anything else is rejected |
+| `host` | `127.0.0.1` | Must be `127.0.0.1` or `localhost` (IPv4 loopback: `armlab stop` and tunnels use it). Anything else is rejected |
 | `port` | 8000 | Overridden by `--port` |
 
 The panel is loopback-only and opens through a paired browser session. Use an SSH tunnel to reach it

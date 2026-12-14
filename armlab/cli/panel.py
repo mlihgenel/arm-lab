@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from armlab import paths
+from armlab.config import port_number
 from armlab.web.sessions import PANEL_HEADER, PANEL_PROTOCOL
 
 
@@ -67,8 +68,8 @@ def panel_url(port: int, local_port: int | None = None) -> str:
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--port", type=int, help="agent port")
-    parser.add_argument("--local-port", type=int, help="browser port for an SSH tunnel")
+    parser.add_argument("--port", type=port_number, help="agent port")
+    parser.add_argument("--local-port", type=port_number, help="browser port for an SSH tunnel")
     parser.add_argument(
         "--url", action="store_true", help="print a one-time link instead of opening it"
     )

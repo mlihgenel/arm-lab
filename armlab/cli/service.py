@@ -14,13 +14,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from armlab.config import port_number
+
 UNIT = "armlab.service"
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("action", choices=["install", "uninstall", "show"])
     p.add_argument("--device", default=None, help="device name or YAML path")
-    p.add_argument("--port", type=int, default=None)
+    p.add_argument("--port", type=port_number, default=None)
 
 
 def unit_path() -> Path:

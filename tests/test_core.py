@@ -87,10 +87,19 @@ def _mock_dict() -> dict:
     return yaml.safe_load((BUILTIN_DEVICES / "mock.yaml").read_text())
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::"])
+# "::1" too: `armlab stop` reaches the agent at 127.0.0.1, so one on ::1 was killed unparked.
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "::1"])
 def test_non_loopback_host_rejected(host):
     d = _mock_dict()
     d["server"]["host"] = host
+    with pytest.raises(ValidationError):
+        DeviceConfig.model_validate(d)
+
+
+@pytest.mark.parametrize("port", [0, -1, 65536, 99999])
+def test_out_of_range_port_rejected(port):
+    d = _mock_dict()
+    d["server"]["port"] = port
     with pytest.raises(ValidationError):
         DeviceConfig.model_validate(d)
 

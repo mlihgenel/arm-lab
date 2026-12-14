@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from armlab import paths
 
-ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# IPv4 loopback only: `armlab stop`, the panel link and the SSH tunnel all reach the agent at
+# 127.0.0.1, so an agent on "::1" could not be stopped cleanly (it was killed without parking).
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 BY_ID_PREFIX = "/dev/serial/by-id/"
 # Linux names that change with plug order (two arms can swap): require /dev/serial/by-id/.
 UNSTABLE_PORT = re.compile(r"^/dev/tty(ACM|USB)\d+$")
@@ -93,6 +95,15 @@ class ServerConfig(_Strict):
             )
         return v
 
+    @field_validator("port", mode="before")
+    @classmethod
+    def _valid_port(cls, v: object) -> object:
+        if isinstance(v, bool):  # YAML `yes` is not port 1
+            raise ValueError("server.port must be a number")
+        if isinstance(v, int) and not 1 <= v <= 65535:
+            raise ValueError(f"server.port must be 1..65535, got {v}")
+        return v
+
 
 class DeviceConfig(_Strict):
     name: str
@@ -163,6 +174,19 @@ class SafetyConfig(_Strict):
     approach_max_s: float = 3.0
     rest_speed: float = 30  # rest_go / park
     rest_max_s: float = 4.0
+
+
+def port_number(text: str) -> int:
+    """argparse type for every --port option: a TCP port, 1..65535."""
+    import argparse
+
+    try:
+        port = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a port number: {text!r}") from None
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"a port is 1..65535, got {port}")
+    return port
 
 
 def _expand(p: str | None) -> str | None:
