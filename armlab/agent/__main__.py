@@ -237,6 +237,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         rest_path=rest_path,
         dataset_factory=build_dataset_factory(device, follower, faults),
         dataset_busy=lambda name: jobs.dataset_busy(name),  # no file reads on the control thread
+        dataset_guard=lambda name: jobs.exclusive(name),
     )
     jobs = JobManager(store, recording=worker.recording_dataset)
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.

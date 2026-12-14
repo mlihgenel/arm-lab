@@ -85,7 +85,7 @@ class DatasetsConfig(_Strict):
 
 class ServerConfig(_Strict):
     host: str = "127.0.0.1"
-    port: int = DEFAULT_PORT
+    port: int = Field(DEFAULT_PORT, ge=1, le=65535)  # "0" or 65536.0 are converted, then refused
 
     @field_validator("host")
     @classmethod
@@ -214,10 +214,10 @@ def _expand(p: str | None) -> str | None:
 
 def load_device(path: str | Path) -> DeviceConfig:
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ValueError(f"{path} is not valid YAML: {exc}") from exc
-    cfg = DeviceConfig.model_validate(data)
+    cfg = DeviceConfig.model_validate({} if data is None else data)
     cfg.calibration_dir = _expand(cfg.calibration_dir)
     cfg.datasets.write_root = _expand(cfg.datasets.write_root) or cfg.datasets.write_root
     cfg.datasets.read_roots = [str(Path(p).expanduser()) for p in cfg.datasets.read_roots]
@@ -229,7 +229,7 @@ def load_safety(path: str | Path | None) -> SafetyConfig:
     if path is None:
         return SafetyConfig()
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ValueError(f"{path} is not valid YAML: {exc}") from exc
-    return SafetyConfig.model_validate(data)
+    return SafetyConfig.model_validate({} if data is None else data)  # [] or false is an error

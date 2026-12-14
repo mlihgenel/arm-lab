@@ -17,6 +17,7 @@ from armlab.jobs import (
     ACTIVE,
     KINDS,
     Store,
+    _dataset_has_job,
     busy_dataset,
     now,
     runner_identity,
@@ -89,6 +90,13 @@ class JobManager:
                 record.update(state="cancelled", finished_at=now(), message="a recording began")
                 self.store.write(record)
                 raise Refused("finish the recording first")
+            if dataset:
+                with self.store.foreground_lock(Path(dataset).name) as free:
+                    if not free:  # a delete or a recording start took the name meanwhile
+                        record.update(state="cancelled", finished_at=now(), message="busy")
+                        self.store.write(record)
+                        self._busy_jobs.pop(record["id"], None)
+                        raise Refused(f"another job or command is working on {dataset!r}")
             log.info("job %s queued: %s %s", record["id"], kind, dataset or "")
             self._start_next()
         return record
@@ -99,6 +107,17 @@ class JobManager:
         name = Path(name).name
         with self.store.foreground_lock(name) as available:
             return not available or self._known_busy(name)
+
+    @contextlib.contextmanager
+    def exclusive(self, name: str, *, thorough: bool = False):
+        """Hold a dataset's name for the caller (a recording opening, a delete): yields False when
+        a foreground command or a job has it. Other jobs and commands see the lock and refuse.
+        ``thorough`` also reads the job records (another manager may have queued a job): only for
+        callers that are not the control thread."""
+        name = Path(name).name
+        with self.store.foreground_lock(name) as available:
+            free = available and not self._known_busy(name)
+            yield free and not (thorough and _dataset_has_job(name, self.store))
 
     def _known_busy(self, name: str) -> bool:
         return same_name(Path(name).name) in set(self._busy_jobs.values())
@@ -156,6 +175,8 @@ class JobManager:
             for job_id in unreadable:  # not readable just now: keep what it held before
                 if job_id in self._busy_jobs:
                     busy.setdefault(job_id, self._busy_jobs[job_id])
+                elif guessed := self.store.guess_dataset(job_id):  # never read: ask the raw text
+                    busy.setdefault(job_id, same_name(Path(guessed).name))
             self._busy_jobs = {job_id: name for job_id, name in busy.items() if name}
             self._prune(records)
             if not unreadable:  # with a record missing, the queue is not known: start nothing

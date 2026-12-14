@@ -7,14 +7,18 @@ First release as arm-lab.
 - Safety: a Stop that cannot hold the arm latches the emergency stop (torque stays on) and says so,
   and an emergency stop that did not reach the arm no longer answers "confirmed". A slow command
   while the arm moves counts as a control gap. Connecting or unlocking refuses an arm that is still
-  too hot. A NaN joint value is refused instead of driving the arm to its lower limit. Safety
+  too hot. A bus hiccup whose hold also fails latches the emergency stop (torque on) instead of
+  following on. A NaN joint value is refused instead of driving the arm to its lower limit. Safety
   settings are checked for sense (non-positive, non-finite or inconsistent values such as a
   `warn` threshold past `stop` are rejected); temperature and voltage limits are not bounded
   physically.
 - Security: the panel limits browsers, tabs and request bodies, `armlab stop` verifies the process
   before it signals it, SSH calls refuse unknown or changed host keys, ports and Hub repository ids
   are validated, and dataset names are compared ignoring case on every platform.
-- Data: the control thread no longer reads job files, a dataset being opened for recording is
+- Data: deleting a dataset and opening it for recording hold the same name lock, so neither can
+  slip in while the other runs (also `armlab dataset delete`, `repair` and `validate`, which ask the
+  agent again with the lock held), a job record that cannot be parsed still keeps its dataset busy,
+  a slow dataset preparation no longer counts as a late motion start, and the control thread no longer reads job files, a dataset being opened for recording is
   refused to jobs, deletes and a second recording, a failed start removes a folder only when it
   holds nothing but a new dataset's metadata, a runner whose process list
   cannot be read is kept alive instead of being marked lost, repair rewrites files through a synced

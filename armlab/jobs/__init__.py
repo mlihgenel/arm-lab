@@ -227,6 +227,16 @@ class Store:
         """All jobs, newest first."""
         return self.scan()[0]
 
+    def guess_dataset(self, job_id: str) -> str | None:
+        """The dataset a record that cannot be parsed names, read from its raw text. A damaged
+        record of a live job must still keep its dataset busy."""
+        try:
+            text = self._file(job_id, ".json").read_text(encoding="utf-8", errors="replace")
+        except (OSError, KeyError):
+            return None
+        found = re.search(r'"dataset"\s*:\s*"([^"\\]+)"', text)
+        return found.group(1) if found else None
+
     def log_tail(self, job_id: str, lines: int = 200) -> str:
         record = self.get(job_id)
         try:
@@ -266,11 +276,19 @@ def busy_dataset(name: str, store: Store | None = None) -> bool:
 
 
 def _dataset_has_job(name: str, store: Store) -> bool:
-    return any(
+    records, unreadable = store.scan()
+    if any(
         r["dataset"]
         and same_name(Path(r["dataset"]).name) == same_name(name)
         and (r["state"] == "queued" or (r["state"] == "running" and runner_alive(r)))
-        for r in store.list()
+        for r in records
+    ):
+        return True
+    # A record that cannot be parsed may still name its dataset in its raw text: stay away from
+    # it (remove the damaged file from the jobs folder to release the dataset).
+    return any(
+        (guess := store.guess_dataset(job_id)) and same_name(Path(guess).name) == same_name(name)
+        for job_id in unreadable
     )
 
 

@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from armlab.jobs import DatasetBusy, busy_dataset, lock_dataset
+from armlab.jobs import DatasetBusy, lock_dataset
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -82,11 +82,15 @@ def _recording_path(args: argparse.Namespace) -> Path | None:
     from armlab import paths
     from armlab.cli import daemon
 
+    info = daemon._read_pid()
     try:
         cfg = _device(args.device)
     except (paths.DeviceNotFound, ValueError):
+        if info:
+            # A device file that cannot be read says nothing about whether the agent that is
+            # running records this dataset.
+            raise AgentSilent from None
         return None
-    info = daemon._read_pid()
     snap = daemon.status_json(int(info["port"]) if info else cfg.server.port, timeout=1.0)
     if snap is None and info:
         raise AgentSilent
@@ -124,6 +128,18 @@ def _closed_dataset(args: argparse.Namespace) -> Path | None:
     return path
 
 
+def _recording_in_lock(args: argparse.Namespace, path: Path) -> bool:
+    """Asked again with the dataset's lock held: a recording that was just being opened when
+    ``_closed_dataset`` looked is in the status by now (and holds the lock itself until then)."""
+    try:
+        recording_now = _same_path(_recording_path(args), path.resolve())
+    except AgentSilent:
+        recording_now = _unfinished(path)
+    if recording_now:
+        print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
+    return recording_now
+
+
 def _validate(args: argparse.Namespace) -> int:
     from armlab.datasets_tools import validate
 
@@ -132,6 +148,8 @@ def _validate(args: argparse.Namespace) -> int:
         return 2
     try:
         with lock_dataset(path):
+            if _recording_in_lock(args, path):
+                return 2
             report = validate(path)
     except DatasetBusy as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -153,6 +171,8 @@ def _repair(args: argparse.Namespace) -> int:
         return 2
     try:
         with lock_dataset(path):
+            if _recording_in_lock(args, path):
+                return 2
             report = repair(path, dry_run=args.dry_run)
     except DatasetBusy as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -184,19 +204,17 @@ def _delete(args: argparse.Namespace) -> int:
     root = Path(_device(args.device).datasets.write_root).expanduser()
     target = (root / args.dataset).resolve()
     try:
-        recorded = _same_path(_recording_path(args), target)
-    except AgentSilent:
-        recorded = _unfinished(target)
-    if recorded:
-        print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
-        return 2
-    if busy_dataset(args.dataset):
+        # Held while it moves: a recording the agent is just opening takes the same name.
+        with lock_dataset(target):
+            if _recording_in_lock(args, target):
+                return 2
+            try:
+                moved = recording.trash_dataset(root, args.dataset)
+            except (ValueError, FileNotFoundError):
+                print(f"error: no dataset named {args.dataset!r} in {root}", file=sys.stderr)
+                return 2
+    except DatasetBusy:
         print("error: a job is working on this dataset (see `armlab jobs list`)", file=sys.stderr)
-        return 2
-    try:
-        moved = recording.trash_dataset(root, args.dataset)
-    except (ValueError, FileNotFoundError):
-        print(f"error: no dataset named {args.dataset!r} in {root}", file=sys.stderr)
         return 2
     print(f"Moved to {moved}\nUndo: armlab dataset restore {moved.name}")
     return 0

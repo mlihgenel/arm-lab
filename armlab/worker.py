@@ -209,6 +209,16 @@ class RecSession:
     pending: EpisodeStats | None = None  # the episode being saved
 
 
+def _guard_from(busy: Callable[[str], bool]):
+    """A dataset guard for callers that only have a busy check (tests, no job manager)."""
+
+    @contextlib.contextmanager
+    def guard(name: str, *, thorough: bool = False):
+        yield not busy(name)
+
+    return guard
+
+
 class Worker:
     def __init__(
         self,
@@ -221,6 +231,7 @@ class Worker:
         rest_path: Path | None = None,
         dataset_factory: DatasetFactory | None = None,
         dataset_busy: Callable[[str], bool] = lambda name: False,
+        dataset_guard: Callable[..., contextlib.AbstractContextManager[bool]] | None = None,
     ) -> None:
         self.device = device
         self.safety = safety
@@ -297,6 +308,11 @@ class Worker:
         self._health_filter = HealthFilter(safety)
         self._dataset_factory = dataset_factory
         self._dataset_busy = dataset_busy  # a background job is working on it
+        # Holds a dataset's name for the caller (yields False if somebody else has it): recording
+        # start and delete both use it, so they cannot take one dataset at the same time.
+        self._dataset_guard = dataset_guard or _guard_from(dataset_busy)
+        self._opening_guard: contextlib.ExitStack | None = None
+        self._motion_from: float | None = None  # when a slow command's motion really began
         self._rec: RecSession | None = None
         self._client_gone_at: float | None = None
         self._dup_base = 0
@@ -444,10 +460,14 @@ class Worker:
             raise ValueError("not a writable dataset name")
         if (self.recording_dataset() or "").casefold() == name.casefold():
             raise RuntimeError("this dataset is being recorded")
-        if self._dataset_busy(name):
-            raise RuntimeError("a job is working on this dataset")
-        self._check_writable_dataset(name, dataset_id)
-        return trash_dataset(self.device.datasets.write_root, name)
+        with self._dataset_guard(name, thorough=True) as free:  # not the control thread
+            if not free:
+                raise RuntimeError("a job or command is working on this dataset")
+            # Looked at again with the name held: a recording that began since is seen now.
+            if (self.recording_dataset() or "").casefold() == name.casefold():
+                raise RuntimeError("this dataset is being recorded")
+            self._check_writable_dataset(name, dataset_id)
+            return trash_dataset(self.device.datasets.write_root, name)
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
@@ -704,9 +724,11 @@ class Worker:
             if cmd.type not in MOTION_COMMANDS:
                 self._command_since = t_cmd
             moving = self._state in MOTION_STATES  # the arm is being driven while this runs
+            self._motion_from = None
             try:
                 result = self._handle(cmd)
-                if self._expired_motion_start(cmd, t_cmd):
+                started, self._motion_from = self._motion_from or t_cmd, None
+                if self._expired_motion_start(cmd, started):
                     result = self._err(cmd, ErrorCode.BUSY, "The control worker was unresponsive.")
             except Exception as exc:  # noqa: BLE001
                 log.exception("command %s failed", cmd.type.value)
@@ -715,6 +737,7 @@ class Worker:
                 )
                 self._fail_guarded(exc)
             finally:
+                self._motion_from = None  # never carried over to the next command
                 took_ms = (time.perf_counter() - t_cmd) * 1000
                 if took_ms > STALL_LOG_MS:
                     # slow by design (e.g. connect: camera warm-up ~1.3 s); not a stall
@@ -725,7 +748,10 @@ class Worker:
                     self._last_tick = time.perf_counter() - self._period()
                 self._command_since = None  # only after the tick clock is current again
             _resolve(fut, result)
-            self._publish(force=True)
+            try:
+                self._publish(force=True)
+            finally:
+                self._release_opening()  # a dataset being opened is now in the published status
 
     def _ack(self, cmd: Command) -> Ack:
         return Ack(id=cmd.id, cmd=cmd.type.value)
@@ -1375,8 +1401,15 @@ class Worker:
         recording = self._state == State.RECORDING
         if comm and not self._bus_lost():
             log.warning("bus error, holding and retrying: %r", exc)
-            if self._hw_connected and not latched:
-                self._hold_follower("bus error")
+            if self._hw_connected and not latched and not self._hold_follower("bus error"):
+                # A hold that did not reach the arm must not leave the follower following: lock it
+                # like a failed STOP (torque stays on) and say so.
+                self._latch_estop()
+                self._error_msg = (
+                    "A bus error left the arm without a confirmed hold: emergency stop is "
+                    "latched (torque is on). Check the cable, then unlock."
+                )
+                self._abort_recording_safely("bus error", recording)
             return
         log.error("worker error: %r", exc)
         if self._hw_connected:
@@ -1592,15 +1625,31 @@ class Worker:
         # (LeRobot loads the dataset). Until then no job or delete may take this dataset.
         clean, error = validate_request(cmd.args)
         self._opening = clean["dataset"] if clean else None  # the name the others compare
+        stack = contextlib.ExitStack()
+        self._opening_guard = stack
         try:
-            result = self._record_start_now(cmd, clean, error)
-            if self._rec is not None:
-                self._publish(force=True)  # the snapshot now names the dataset
-            return result
-        finally:
-            self._opening = None
+            free = True
+            if clean:
+                # Also held as a lock, so that a command-line delete cannot slip in either. It is
+                # released after the status naming the dataset has been published (see _drain).
+                free = stack.enter_context(self._dataset_guard(clean["dataset"]))
+            result = self._record_start_now(cmd, clean, error, free)
+        except BaseException:
+            self._release_opening()
+            raise
+        if self._rec is None:  # it did not open: nothing will be published to wait for
+            self._release_opening()
+        return result
 
-    def _record_start_now(self, cmd: Command, clean: dict | None, error: str | None) -> Result:
+    def _release_opening(self) -> None:
+        self._opening = None
+        stack, self._opening_guard = self._opening_guard, None
+        if stack is not None:
+            stack.close()
+
+    def _record_start_now(
+        self, cmd: Command, clean: dict | None, error: str | None, free: bool
+    ) -> Result:
         if error:
             return self._err(cmd, ErrorCode.RANGE, error)
         assert clean is not None
@@ -1617,8 +1666,8 @@ class Worker:
         fps = self.device.loop.record_hz
         calib = {r: c.sha256 for r, c in self._calib.items()}
         append = clean["append"]
-        if self._dataset_busy(clean["dataset"]):
-            return self._err(cmd, ErrorCode.BUSY, "a job is working on this dataset")
+        if not free:
+            return self._err(cmd, ErrorCode.BUSY, "a job or command is working on this dataset")
         if append:
             try:
                 self._check_writable_dataset(clean["dataset"], cmd.args.get("dataset_id"))
@@ -1679,6 +1728,7 @@ class Worker:
         self._record_note = None
         self._dup_base = getattr(self.follower, "dup_frames", 0)
         # Ramp to the leader first (nothing recorded), then wait for the user in "ready".
+        self._motion_from = time.perf_counter()  # the preparation above is not the motion
         try:
             self.follower.torque(True)
             self._torque = True
