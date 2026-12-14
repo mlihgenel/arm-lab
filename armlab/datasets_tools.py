@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -29,6 +31,7 @@ INFO = "meta/info.json"
 INFO_COPY = "meta/armlab-info.json"  # LeRobot rewrites info.json in place: keep a whole one
 STATS = "meta/stats.json"
 SIDECAR = "meta/armlab.json"
+OLD_SIDECARS = ("meta/robotlab.json",)  # recorded before the project was renamed
 TRASH = ".repair-trash"
 
 
@@ -147,6 +150,16 @@ class _Files:
         return True
 
 
+def _read_sidecar(path: Path) -> dict | None:
+    """Our metadata: the current file, else the one an older version wrote (written back as the
+    current one, so a repaired dataset is complete for every reader)."""
+    for name in (SIDECAR, *OLD_SIDECARS):
+        data = _read_json(path / name)
+        if data is not None:
+            return data
+    return None
+
+
 def _aggregate_stats(rows: list[dict]) -> Any:
     """meta/stats.json for these episodes, computed from the statistics stored per episode."""
     import numpy as np
@@ -252,7 +265,7 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
             )
 
     changed = bool(unused or leftovers or rewrite or info_damaged or total != len(kept))
-    sidecar = _read_json(path / SIDECAR)
+    sidecar = _read_sidecar(path)
     unfinished = sidecar is not None and sidecar.get("recording_status") != "complete"
     if sidecar is not None and sidecar.get("recording_status") == "repaired" and not changed:
         unfinished = False
@@ -274,6 +287,8 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
         target.parent.mkdir(parents=True, exist_ok=True)
         if copy:
             shutil.copy2(file, target)
+            oscompat.flush_to_disk(target)  # the only other copy of what is rewritten next
+            oscompat.flush_to_disk(target.parent)  # and where it is listed
         else:
             shutil.move(str(file), str(target))
 
@@ -287,8 +302,16 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
         import pyarrow.parquet as pq
 
         to_trash(file, copy=True)
-        pq.write_table(table, file, compression="snappy")
-        oscompat.flush_to_disk(file)
+        # Never rewrite in place: a power cut or a full disk in the middle would leave a half
+        # file where the episodes of the other rows were.
+        temporary = file.with_name(f".{file.name}.{os.getpid()}.{threading.get_ident()}.repair-tmp")
+        try:
+            pq.write_table(table, temporary, compression="snappy")
+            oscompat.flush_to_disk(temporary)
+            oscompat.replace(temporary, file)
+        finally:
+            temporary.unlink(missing_ok=True)
+        oscompat.flush_to_disk(file.parent)
 
     if changed:
         info["total_episodes"] = len(kept)
@@ -315,6 +338,9 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
         if "episodes" in sidecar:
             sidecar["episodes"] = [e for e in sidecar["episodes"] if e["index"] < len(kept)]
         sidecar.pop("validation", None)  # described the files before the repair
+        if lost or rewrite:  # the content changed: earlier uploads describe another dataset
+            for stale in ("hub", "transfers"):
+                sidecar.pop(stale, None)
         sidecar["repair"] = {
             "at": datetime.now().isoformat(timespec="seconds"),
             "kept": len(kept),
@@ -360,7 +386,7 @@ def validate(path: Path, *, save: bool = True) -> ValidationReport:
         else:
             rows += table.to_pylist()
     report.episodes = len(rows)
-    sidecar = _read_json(path / SIDECAR)
+    sidecar = _read_sidecar(path)
 
     if [r.get("episode_index") for r in rows] != list(range(len(rows))):
         report.problems.append("episode numbers are not consecutive")

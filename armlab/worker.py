@@ -65,6 +65,7 @@ from armlab.recording import (
     list_datasets,
     new_sidecar,
     read_sidecar,
+    remove_new_dataset,
     trash_dataset,
     validate_request,
     verify_dataset,
@@ -245,6 +246,7 @@ class Worker:
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
         self._hold_failed = False  # the last hold did not reach the arm
+        self._opening: str | None = None  # dataset a record_start is opening right now
         self._warning: str | None = None
         # about a recording, kept until the next episode: health checks rebuild the warnings
         self._record_note: str | None = None
@@ -429,11 +431,15 @@ class Worker:
         ):
             raise DatasetConflict("select the writable dataset explicitly")
 
+    def recording_dataset(self) -> str | None:
+        """The dataset being recorded, or just being opened for recording. Any thread."""
+        return self._opening or self.snapshot().job.dataset
+
     def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
         """Move a dataset to the trash. Any thread; RuntimeError while it is being recorded."""
         if not NAME_RE.fullmatch(name):  # before the busy check, which creates a lock file
             raise ValueError("not a writable dataset name")
-        if (self.snapshot().job.dataset or "").casefold() == name.casefold():
+        if (self.recording_dataset() or "").casefold() == name.casefold():
             raise RuntimeError("this dataset is being recorded")
         if self._dataset_busy(name):
             raise RuntimeError("a job is working on this dataset")
@@ -1577,7 +1583,19 @@ class Worker:
         self._effective_preview = mode
 
     def _record_start(self, cmd: Command) -> Result:
+        # The snapshot shows the session only after it is open, and opening can take seconds
+        # (LeRobot loads the dataset). Until then no job or delete may take this dataset.
         clean, error = validate_request(cmd.args)
+        self._opening = clean["dataset"] if clean else None  # the name the others compare
+        try:
+            result = self._record_start_now(cmd, clean, error)
+            if self._rec is not None:
+                self._publish(force=True)  # the snapshot now names the dataset
+            return result
+        finally:
+            self._opening = None
+
+    def _record_start_now(self, cmd: Command, clean: dict | None, error: str | None) -> Result:
         if error:
             return self._err(cmd, ErrorCode.RANGE, error)
         assert clean is not None
@@ -1635,8 +1653,8 @@ class Worker:
             if ds is not None:
                 with contextlib.suppress(Exception):
                     ds.close()
-            if not append:
-                shutil.rmtree(path, ignore_errors=True)  # just created and empty
+            if not append and not isinstance(exc, FileExistsError):
+                remove_new_dataset(path)  # a folder that already existed is never ours to remove
             what = "open" if append else "create"
             return self._err(cmd, ErrorCode.INTERNAL, f"could not {what} dataset: {exc}")
         self._rec = RecSession(
@@ -1670,7 +1688,7 @@ class Worker:
                 if append and old is not None:
                     write_sidecar(path, old)
                 elif not append:
-                    shutil.rmtree(path, ignore_errors=True)
+                    remove_new_dataset(path)
             self._set_idle_after_failed_start()
             raise
         log.info(

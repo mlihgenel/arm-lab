@@ -210,7 +210,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
     from armlab.cli import panel
     from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
-    from armlab.jobs import Store, busy_dataset
+    from armlab.jobs import Store
     from armlab.jobs.manager import JobManager
     from armlab.web.app import create_app
     from armlab.web.sessions import PanelSessions
@@ -228,9 +228,9 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         versions=backend_versions(device),
         rest_path=rest_path,
         dataset_factory=build_dataset_factory(device, follower, faults),
-        dataset_busy=lambda name: busy_dataset(name, store),
+        dataset_busy=lambda name: jobs.dataset_busy(name),  # no file reads on the control thread
     )
-    jobs = JobManager(store, recording=lambda: worker.snapshot().job.dataset)
+    jobs = JobManager(store, recording=worker.recording_dataset)
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
     sessions = PanelSessions()

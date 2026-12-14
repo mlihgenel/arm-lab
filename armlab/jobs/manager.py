@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import shutil
 import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from armlab import oscompat
-from armlab.jobs import ACTIVE, KINDS, Store, busy_dataset, now, runner_alive, runner_identity
+from armlab.jobs import (
+    ACTIVE,
+    KINDS,
+    Store,
+    busy_dataset,
+    now,
+    runner_identity,
+    runner_state,
+    same_name,
+)
 
 log = logging.getLogger(__name__)
 
 POLL_S = 1.0
+KEEP_FINISHED = 200  # finished jobs kept in the history (json, log and cancel files)
+FINISHED = ("done", "failed", "cancelled", "lost")  # states that may be pruned
 
 
 class Refused(Exception):
@@ -35,10 +48,14 @@ class JobManager:
         self._recording = recording
         self._lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
+        # dataset of every queued or live job (job id -> name), for the worker thread
+        self._busy_jobs: dict[str, str] = {}
         self._quit = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        with contextlib.suppress(Exception):
+            self.poll()  # fills the busy set before the first recording can ask
         self._thread = threading.Thread(target=self._loop, name="armlab-jobs", daemon=True)
         self._thread.start()
 
@@ -61,12 +78,30 @@ class JobManager:
         with self._lock, self.store.transaction():
             if self._recording() is not None:
                 raise Refused("finish the recording first")
-            if dataset and busy_dataset(dataset, self.store):
+            if dataset and (busy_dataset(dataset, self.store) or self._known_busy(dataset)):
                 raise Refused(f"another job or command is working on {dataset!r}")
             record = self.store.new(kind, dataset, params)
+            if dataset:
+                self._busy_jobs[record["id"]] = same_name(Path(dataset).name)
+            if self._recording() is not None:
+                # A recording began while this was being queued. Whichever of the two looks
+                # second sees the other: the recording sets its name before it reads this set.
+                record.update(state="cancelled", finished_at=now(), message="a recording began")
+                self.store.write(record)
+                raise Refused("finish the recording first")
             log.info("job %s queued: %s %s", record["id"], kind, dataset or "")
             self._start_next()
         return record
+
+    def dataset_busy(self, name: str) -> bool:
+        """Like ``busy_dataset``, but cheap enough for the control thread: it reads no job file
+        and runs no process (the list is refreshed by ``submit`` and every poll)."""
+        name = Path(name).name
+        with self.store.foreground_lock(name) as available:
+            return not available or self._known_busy(name)
+
+    def _known_busy(self, name: str) -> bool:
+        return same_name(Path(name).name) in set(self._busy_jobs.values())
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         record = self.store.request_cancel(job_id)
@@ -77,7 +112,9 @@ class JobManager:
     def poll(self) -> None:
         """Mark jobs whose process died, then start the next waiting one."""
         with self._lock, self.store.transaction():
-            for record in self.store.list():
+            busy: dict[str, str] = {}
+            records, unreadable = self.store.scan()
+            for record in records:
                 job_id = record["id"]
                 proc = self._procs.get(job_id)
                 exited = proc is not None and proc.poll() is not None
@@ -85,14 +122,23 @@ class JobManager:
                     self._procs.pop(job_id, None)
                 pid = record.get("pid")
                 if record["state"] == "queued" and pid is None:
+                    busy[job_id] = self._name(record)
                     continue
                 transfer = self.store.transfer_path(job_id)
                 active = record["state"] in ACTIVE
                 if not active and not transfer.is_dir():
                     continue
                 # After handoff from a launcher, the record identifies the interpreter.
-                alive = not exited if proc is not None and proc.pid == pid else runner_alive(record)
-                if alive:
+                if proc is not None and proc.pid == pid:
+                    state: bool | None = not exited
+                else:
+                    state = runner_state(record)
+                if state is None:
+                    # The process list could not be read. Only a process that no longer exists
+                    # proves the job is over; otherwise keep the dataset and the staging copy.
+                    state = isinstance(pid, int) and oscompat.pid_alive(pid)
+                if state:
+                    busy[job_id] = self._name(record)
                     continue
                 if transfer.is_dir() and not transfer.is_symlink():
                     try:
@@ -107,13 +153,36 @@ class JobManager:
                     )
                     self.store.write(record)
                     log.warning("job %s lost", job_id)
-            self._start_next()
+            for job_id in unreadable:  # not readable just now: keep what it held before
+                if job_id in self._busy_jobs:
+                    busy.setdefault(job_id, self._busy_jobs[job_id])
+            self._busy_jobs = {job_id: name for job_id, name in busy.items() if name}
+            self._prune(records)
+            if not unreadable:  # with a record missing, the queue is not known: start nothing
+                self._start_next(records)
 
-    def _start_next(self) -> None:
-        """Start at most one job while idle. Caller holds the manager and store locks."""
+    @staticmethod
+    def _name(record: dict[str, Any]) -> str:
+        return same_name(Path(record["dataset"]).name) if record.get("dataset") else ""
+
+    def _prune(self, records: list[dict[str, Any]]) -> None:
+        """Keep the newest finished jobs; the history would otherwise grow for ever."""
+        finished = [r for r in records if r["state"] in FINISHED]  # newest first
+        for record in finished[KEEP_FINISHED:]:
+            for suffix in (".json", ".log", ".cancel"):
+                with contextlib.suppress(OSError, KeyError):
+                    self.store._file(record["id"], suffix).unlink()
+
+    def _start_next(self, records: list[dict[str, Any]] | None = None) -> None:
+        """Start at most one job while idle. Caller holds the manager and store locks.
+        ``records`` is the list the caller just worked from, newest first."""
         if self._recording() is not None:
             return
-        records = self.store.list()[::-1]  # oldest first
+        if records is None:
+            records, unreadable = self.store.scan()
+            if unreadable:  # a record is missing from the view: the queue is not known
+                return
+        records = records[::-1]  # oldest first
         for record in records:
             if record["state"] == "running" or (
                 record["state"] == "queued" and record.get("pid") is not None

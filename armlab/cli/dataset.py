@@ -58,8 +58,21 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+class AgentSilent(Exception):
+    """An agent is running but did not say whether it is recording."""
+
+
+def _unfinished(path: Path) -> bool:
+    """Not known to be closed: only a dataset that says it is complete is safe to touch while the
+    agent does not answer (an unreadable or missing sidecar does not say so)."""
+    from armlab.recording import read_sidecar
+
+    return read_sidecar(path).get("recording_status") not in ("complete", "repaired")
+
+
 def _recording_path(args: argparse.Namespace) -> Path | None:
-    """The dataset a running agent is recording right now, if any."""
+    """The dataset a running agent is recording right now, if any. AgentSilent if the agent
+    runs but does not answer, so that "no answer" is never taken for "not recording"."""
     from armlab import paths
     from armlab.cli import daemon
 
@@ -68,8 +81,10 @@ def _recording_path(args: argparse.Namespace) -> Path | None:
     except (paths.DeviceNotFound, ValueError):
         return None
     info = daemon._read_pid()
-    snap = daemon.status_json(int(info["port"]) if info else cfg.server.port, timeout=1.0) or {}
-    name = (snap.get("job") or {}).get("dataset")
+    snap = daemon.status_json(int(info["port"]) if info else cfg.server.port, timeout=1.0)
+    if snap is None and info:
+        raise AgentSilent
+    name = ((snap or {}).get("job") or {}).get("dataset")
     return (Path(cfg.datasets.write_root).expanduser() / name).resolve() if name else None
 
 
@@ -92,7 +107,12 @@ def _closed_dataset(args: argparse.Namespace) -> Path | None:
     if not (path / "meta").is_dir():
         print(f"error: no dataset at {path}", file=sys.stderr)
         return None
-    if _same_path(_recording_path(args), path.resolve()):
+    try:
+        recording_now = _same_path(_recording_path(args), path.resolve())
+    except AgentSilent:
+        # No answer is not "not recording": an unfinished dataset may be the one being written.
+        recording_now = _unfinished(path)
+    if recording_now:
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
         return None
     return path
@@ -156,8 +176,12 @@ def _delete(args: argparse.Namespace) -> int:
     from armlab import recording
 
     root = Path(_device(args.device).datasets.write_root).expanduser()
-    recorded = _recording_path(args)
-    if _same_path(recorded, (root / args.dataset).resolve()):
+    target = (root / args.dataset).resolve()
+    try:
+        recorded = _same_path(_recording_path(args), target)
+    except AgentSilent:
+        recorded = _unfinished(target)
+    if recorded:
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
         return 2
     if busy_dataset(args.dataset):

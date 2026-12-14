@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -108,6 +109,55 @@ def write_sidecar(path: Path, data: dict[str, Any]) -> None:
     oscompat.atomic_write_text(
         path / "meta" / SIDECAR, json.dumps(data, indent=2, ensure_ascii=False)
     )
+
+
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _number(value: Any, *, count: bool = False) -> int | float | None:
+    """A finite number from a file of unknown origin (a count: a whole number, not negative)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    if count:
+        return int(value) if value >= 0 and value == int(value) else None
+    return value if value > 0 else None
+
+
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+NEW_META = ("info.json", "stats.json", SIDECAR, "tasks.parquet", "tasks.jsonl")
+
+
+def remove_new_dataset(path: Path) -> bool:
+    """Delete the folder a failed start made, if it can only be that: nothing but the metadata a
+    new dataset starts with, and no episode. Anything else (a restored or copied dataset, an
+    older sidecar, an unknown file) may be somebody else's, and is left alone."""
+    try:
+        for file in path.rglob("*"):
+            if not file.is_file() and not file.is_symlink():
+                continue
+            parts = file.relative_to(path).parts
+            if len(parts) != 2 or parts[0] != "meta" or parts[1] not in NEW_META:
+                log.warning("%s holds %s; not removing the folder", path, "/".join(parts))
+                return False
+        for name, key in (("info.json", "total_episodes"), (SIDECAR, "episodes_saved")):
+            try:
+                data = json.loads((path / "meta" / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get(key):
+                log.warning("%s already holds episodes; not removing the folder", path)
+                return False
+    except OSError:
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    if path.exists():
+        log.warning("could not remove %s", path)
+        return False
+    return True
 
 
 def read_sidecar(path: Path) -> dict[str, Any]:
@@ -382,22 +432,28 @@ def list_datasets(
                 meta = json.loads(info.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            side = read_sidecar(ds)
+            if not isinstance(meta, dict):
+                continue
+            side = read_sidecar(ds)  # edited by hand or by another tool: trust no field's type
             cams = [
                 k.removeprefix("observation.images.")
-                for k, v in meta.get("features", {}).items()
+                for k, v in _dict(meta.get("features")).items()
                 if isinstance(v, dict) and v.get("dtype") in ("video", "image")
             ]
-            side_sha = (side.get("calibration") or {}).get("follower")
-            problems = sum(1 for e in side.get("episodes") or [] if e.get("timing_ok") is False)
+            side_sha = _dict(side.get("calibration")).get("follower")
+            problems = sum(
+                1
+                for e in _list(side.get("episodes"))
+                if isinstance(e, dict) and e.get("timing_ok") is False
+            )
             recording_status = side.get("recording_status")
             if recording_status == "in_progress" and ds != active_path:
                 recording_status = "incomplete"
-            if recording_status == "complete" and side.get("episodes_saved") != meta.get(
-                "total_episodes"
+            if recording_status == "complete" and side.get("episodes_saved") != _number(
+                meta.get("total_episodes"), count=True
             ):
                 recording_status = "incomplete"
-            check = side.get("validation") or {}
+            check = _dict(side.get("validation"))
             if recording_status in ("complete", "repaired") and check.get("ok") is False:
                 recording_status = "invalid"
             out.append(
@@ -407,9 +463,9 @@ def list_datasets(
                     "dataset_id": identity,
                     "linked": linked,
                     "path": str(ds),
-                    "episodes": meta.get("total_episodes"),
-                    "frames": meta.get("total_frames"),
-                    "fps": meta.get("fps"),
+                    "episodes": _number(meta.get("total_episodes"), count=True),
+                    "frames": _number(meta.get("total_frames"), count=True),
+                    "fps": _number(meta.get("fps")),
                     "cameras": cams,
                     "task": side.get("task"),
                     "created_at": side.get("created_at"),
@@ -419,9 +475,9 @@ def list_datasets(
                         if linked
                         else []
                     )
-                    + (check.get("problems") or []),
+                    + [p for p in _list(check.get("problems")) if isinstance(p, str)],
                     "timing_problems": problems,
-                    "hub": (side.get("hub") or {}).get("url"),
+                    "hub": _dict(side.get("hub")).get("url"),
                     "calibration_ok": None
                     if not side_sha or not calib_sha
                     else side_sha == calib_sha,

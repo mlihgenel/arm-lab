@@ -61,7 +61,14 @@ def test_launcher_hands_the_job_to_its_child(jobs, monkeypatch):
     launcher.poll = lambda: launcher.returncode
     identities = {launcher.pid: "launcher creation time", runner_pid: "runner creation time"}
     monkeypatch.setattr(oscompat, "detached_popen", lambda *args, **kwargs: launcher)
-    monkeypatch.setattr(oscompat, "process_identity", lambda pid, command: identities.get(pid))
+
+    def process_record(pid):
+        if pid not in identities:
+            return False  # gone
+        job_id = jobs.store.list()[0]["id"]
+        return identities[pid], f"python -m armlab.jobs.runner {job_id} {jobs.store.folder}"
+
+    monkeypatch.setattr(oscompat, "_process_record", process_record)
     monkeypatch.setattr(oscompat, "lower_process_priority", lambda: None)
     record = jobs.submit("sleep", "demo", {})
     job_id = record["id"]

@@ -28,6 +28,7 @@ _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _STILL_ACTIVE = 259
+_ERROR_INVALID_PARAMETER = 87  # OpenProcess for a pid that does not exist
 
 
 def pid_alive(pid: int) -> bool:
@@ -61,11 +62,12 @@ def _windows_pid_alive(pid: int) -> bool:
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
-        return False
+        # Only "no such pid" says it is gone; access denied means it exists (another user).
+        return ctypes.get_last_error() != _ERROR_INVALID_PARAMETER
     try:
         code = wintypes.DWORD()
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return False
+            return True  # could not ask: treat it as running
         return code.value == _STILL_ACTIVE
     finally:
         kernel32.CloseHandle(handle)
@@ -91,13 +93,13 @@ def _process_record(pid: int) -> tuple[str, str] | bool:
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
-            return False
+            # "No such pid" is the only proof it is gone; any other failure is "cannot tell".
+            return ctypes.get_last_error() != _ERROR_INVALID_PARAMETER
         try:
             code = wintypes.DWORD()
-            if (
-                not kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-                or code.value != _STILL_ACTIVE
-            ):
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True  # could not ask
+            if code.value != _STILL_ACTIVE:
                 return False
             created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
             if kernel32.GetProcessTimes(
@@ -374,6 +376,9 @@ def atomic_write_text(path: Path, text: str, *, durable: bool = True) -> None:
             if durable:
                 os.fsync(stream.fileno())
         replace(temporary, path)
+        if durable:  # the rename itself must survive a power cut too
+            with contextlib.suppress(OSError):
+                flush_to_disk(path.parent)
     finally:
         if temporary is not None:
             with contextlib.suppress(FileNotFoundError):

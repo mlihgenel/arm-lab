@@ -120,16 +120,21 @@ def runner_identity(pid: int, job_id: str) -> str | None:
     return oscompat.process_identity(pid, f" -m armlab.jobs.runner {job_id} ")
 
 
-def runner_alive(record: dict[str, Any]) -> bool:
+def runner_state(record: dict[str, Any]) -> bool | None:
+    """Is the job's process still the recorded runner? None when that cannot be told now
+    (the process list could not be read): that is not the same as gone."""
     pid = record.get("pid")
     if not isinstance(pid, int):
         return False
-    current = runner_identity(pid, record["id"])
-    if current is None:
-        return False
-    expected = record.get("process_started")
-    # Older POSIX records can be verified by their command line alone.
-    return current == expected or (expected is None and not oscompat.WINDOWS)
+    return oscompat.same_process(
+        pid, f" -m armlab.jobs.runner {record['id']} ", record.get("process_started")
+    )
+
+
+def runner_alive(record: dict[str, Any]) -> bool:
+    """Whether the runner may still be running: an unreadable process list counts as alive, so
+    one failed query cannot free the dataset of a job that is still working on it."""
+    return runner_state(record) is not False
 
 
 class Store:
@@ -185,25 +190,43 @@ class Store:
         file = self._file(job_id, ".json")
         for attempt in range(READ_ATTEMPTS):
             try:
-                return json.loads(file.read_text(encoding="utf-8"))
+                record = json.loads(file.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 break
             except (OSError, ValueError):
                 # Windows refuses a read while the other process replaces the file. A record
                 # must not seem to vanish: the manager would start a second job.
                 time.sleep(0.01 * (attempt + 1))
+            else:
+                # Whatever is in the file, it must be this job's record: a copy or a stray file
+                # holding another job's id would be taken for that job (and pruned as it).
+                if (
+                    isinstance(record, dict)
+                    and record.get("id") == job_id
+                    and isinstance(record.get("state"), str)
+                    and isinstance(record.get("dataset"), (str, type(None)))
+                    and isinstance(record.get("created_at") or "", str)
+                    and isinstance(record.get("pid"), (int, type(None)))
+                ):
+                    return record
+                break
         raise KeyError(job_id)
 
-    def list(self) -> list[dict[str, Any]]:
-        """All jobs, newest first."""
-        records = []
+    def scan(self) -> tuple[list[dict[str, Any]], list[str]]:
+        """All jobs, newest first, and the ids of records that are there but cannot be read."""
+        records: list[dict[str, Any]] = []
+        unreadable: list[str] = []
         for file in self.folder.glob("*.json") if self.folder.is_dir() else []:
             try:
                 records.append(self.get(file.stem))
             except KeyError:
-                continue
+                unreadable.append(file.stem)
         records.sort(key=lambda r: (r.get("created_at") or "", r["id"]), reverse=True)
-        return records
+        return records, unreadable
+
+    def list(self) -> list[dict[str, Any]]:
+        """All jobs, newest first."""
+        return self.scan()[0]
 
     def log_tail(self, job_id: str, lines: int = 200) -> str:
         record = self.get(job_id)

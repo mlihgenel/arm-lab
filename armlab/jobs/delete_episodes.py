@@ -40,6 +40,8 @@ def run(params: dict, ctx) -> dict:
         side["episodes"] = [{**old[i], "index": new} for new, i in enumerate(kept) if i in old]
         side["episodes_saved"] = len(kept)
         side.pop("validation", None)
+        for stale in ("hub", "transfers"):  # they describe the dataset before the edit
+            side.pop(stale, None)
         edit = {"op": "delete_episodes", "episodes": episodes}
         side["edits"] = [*side.get("edits", []), edit]
         write_sidecar(target, side)
@@ -54,7 +56,11 @@ def run(params: dict, ctx) -> dict:
     begin_commit = getattr(ctx, "begin_commit", None)
     if begin_commit is not None:
         begin_commit()
-    original = trash_dataset(path.parent, path.name)
+    try:
+        original = trash_dataset(path.parent, path.name)
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)  # the original did not move; drop the copy
+        raise
     try:
         target.rename(path)
     except OSError:
