@@ -63,10 +63,11 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
         )
     from armlab.recording import lerobot_dataset_factory
 
-    def make(path, repo_id, task, fps):
+    def make(path, repo_id, task, fps, *, append=False):
         # follower.dev exists once connected; recording needs a connected arm anyway
         robot = follower.dev  # type: ignore[attr-defined]
-        return lerobot_dataset_factory(robot, device.record)(path, repo_id, task, fps)
+        build = lerobot_dataset_factory(robot, device.record)
+        return build(path, repo_id, task, fps, append=append)
 
     return make
 

@@ -113,3 +113,36 @@ def test_discarded_take_leaves_no_frames_in_the_retake(tmp_path):
             frames += [f.to_ndarray(format="rgb24").mean() for f in container.decode(stream)]
     assert len(frames) == 2 and min(frames) > 150
     assert not list(path.glob("images/**/*.png"))
+
+
+def test_the_factory_of_a_real_device_records_and_continues_a_dataset(tmp_path):
+    """The path the worker takes on a real arm, down to LeRobot's writer: the factory from
+    ``build_dataset_factory``, a new dataset, then the same one with ``append``."""
+    pytest.importorskip("lerobot")
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    from armlab.hw.factory import build_dataset_factory
+    from armlab.recording import new_sidecar, write_sidecar
+    from tests.test_dataset_factory import real_device
+
+    shape = (32, 48, 3)
+    robot = SimpleNamespace(
+        name="so101_follower",
+        action_features={"joint.pos": float},
+        observation_features={"joint.pos": float, "front": shape},
+        cameras={"front": object()},
+    )
+    factory = build_dataset_factory(real_device(), SimpleNamespace(dev=robot))
+    path = tmp_path / "factory"
+    for episode, append in enumerate((False, True)):
+        backend = factory(path, "local/factory", "synthetic frames", 30, append=append)
+        if not append:
+            write_sidecar(path, new_sidecar("synthetic frames", "mock", {}, {}))
+        for frame in range(4):
+            image = np.full(shape, 40 + 100 * episode, dtype=np.uint8)
+            backend.add_frame({"joint.pos": float(frame), "front": image}, {"joint": episode})
+        backend.save_episode()
+        backend.close()
+
+    dataset = LeRobotDataset("local/factory", root=path, video_backend="pyav")
+    assert dataset.num_episodes == 2 and len(dataset) == 8
