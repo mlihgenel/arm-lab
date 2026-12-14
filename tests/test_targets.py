@@ -458,3 +458,206 @@ def test_targets_api(tmp_path, monkeypatch):
         assert "error" in client.get("/api/targets").json()
         (tmp_path / "targets.yaml").write_text("box: {ssh: [\n")
         assert client.get("/api/targets").json()["error"] == "targets.yaml contains invalid YAML"
+
+
+# --- the install script against hostile or damaged input (it runs locally, in a temp "home") ---
+
+
+def _tar_bytes(
+    members: dict[str, bytes], *, manifest: bool = True, cut: int | None = None
+) -> bytes:
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        if manifest:
+            listing = "".join(f"{len(data)} {name}\n" for name, data in members.items()).encode()
+            info = tarfile.TarInfo(targets.MANIFEST)
+            info.size = len(listing)
+            archive.addfile(info, io.BytesIO(listing))
+    data = buffer.getvalue()
+    if cut is not None:  # end the stream right after the first ``cut`` members: no end blocks
+        end = 0
+        for index, member in enumerate(members.values()):
+            if index == cut:
+                break
+            end += 512 + ((len(member) + 511) // 512) * 512
+        return data[:end]
+    return data
+
+
+def _install(home, archive: bytes, remove=(), fingerprints=None, extra_env=None):
+    t = targets.Target(ssh="me@gpu", datasets_dir="~/in")
+    (home / "in").mkdir(exist_ok=True)  # send() creates it before the script runs
+    script = targets._tar_command(t, "~/in/demo", tuple(remove), fingerprints)[-1]
+    env = {**os.environ, "HOME": str(home), **(extra_env or {})}
+    return subprocess.run(
+        ["sh", "-c", script], input=archive, capture_output=True, env=env, cwd=home, timeout=30
+    )
+
+
+def _cksum(path) -> str:
+    out = subprocess.run(["cksum", str(path)], capture_output=True, text=True).stdout.split()
+    return f"{out[0]}:{out[1]}"
+
+
+NEW_COPY = {"meta/info.json": b"{}", "data/a.parquet": b"rows"}
+
+
+@posix
+def test_install_refuses_a_removal_whose_content_changed_after_approval(tmp_path, remote):
+    dest = remote / "in/demo"
+    (dest / "meta").mkdir(parents=True)
+    (dest / "notes.txt").write_text("old!")
+    fingerprint = _cksum(dest / "notes.txt")
+    (dest / "notes.txt").write_text("NEW!")  # same size, other content: the approval is stale
+    done = _install(remote, _tar_bytes(NEW_COPY), ["notes.txt"], {"notes.txt": fingerprint})
+    assert done.returncode != 0
+    assert (dest / "notes.txt").read_text() == "NEW!"
+    assert not (dest / "data").exists()  # the old copy is untouched
+
+
+@posix
+def test_install_removes_the_file_that_was_approved(tmp_path, remote):
+    dest = remote / "in/demo"
+    dest.mkdir(parents=True)
+    (dest / "notes.txt").write_text("old!")
+    done = _install(
+        remote, _tar_bytes(NEW_COPY), ["notes.txt"], {"notes.txt": _cksum(dest / "notes.txt")}
+    )
+    assert done.returncode == 0, done.stderr
+    assert not (dest / "notes.txt").exists() and (dest / "data/a.parquet").read_bytes() == b"rows"
+
+
+@posix
+def test_a_line_break_in_a_name_cannot_smuggle_a_file_past_the_approval(tmp_path, remote):
+    dest = remote / "in/demo"
+    (dest / "meta").mkdir(parents=True)
+    (dest / "meta/x.txt").write_text("approved")
+    hidden = dest / "zz\n." / "meta"
+    hidden.mkdir(parents=True)
+    (hidden / "x.txt").write_text("never approved")
+    done = _install(
+        remote, _tar_bytes(NEW_COPY), ["meta/x.txt"], {"meta/x.txt": _cksum(dest / "meta/x.txt")}
+    )
+    assert done.returncode != 0
+    assert (hidden / "x.txt").read_text() == "never approved"
+
+
+@posix
+@pytest.mark.parametrize("cut", [0, 1])
+def test_a_transfer_that_ended_early_never_goes_live(tmp_path, remote, cut):
+    dest = remote / "in/demo"
+    done = _install(remote, _tar_bytes(NEW_COPY, manifest=False, cut=cut))
+    assert done.returncode != 0
+    assert not dest.exists()  # a first send leaves nothing half-written
+    assert not list((remote / "in").glob("demo.incoming.*"))
+
+
+@posix
+def test_a_transfer_that_ended_early_keeps_the_previous_copy(tmp_path, remote):
+    dest = remote / "in/demo"
+    dest.mkdir(parents=True)
+    (dest / "old.txt").write_text("previous")
+    fingerprint = {"old.txt": _cksum(dest / "old.txt")}
+    done = _install(remote, _tar_bytes(NEW_COPY, manifest=False, cut=1), ["old.txt"], fingerprint)
+    assert done.returncode != 0
+    assert (dest / "old.txt").read_text() == "previous"
+
+
+@posix
+def test_a_file_that_is_shorter_than_its_listing_is_refused(tmp_path, remote):
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        info = tarfile.TarInfo("data/a.parquet")
+        info.size = 4
+        archive.addfile(info, io.BytesIO(b"rows"))
+        listing = b"9 data/a.parquet\n"
+        info = tarfile.TarInfo(targets.MANIFEST)
+        info.size = len(listing)
+        archive.addfile(info, io.BytesIO(listing))
+    done = _install(remote, buffer.getvalue())
+    assert done.returncode != 0 and not (remote / "in/demo").exists()
+
+
+@posix
+def test_a_complete_transfer_installs_without_the_listing(tmp_path, remote):
+    done = _install(remote, _tar_bytes(NEW_COPY))
+    assert done.returncode == 0, done.stderr
+    dest = remote / "in/demo"
+    assert sorted(p.name for p in dest.rglob("*") if p.is_file()) == ["a.parquet", "info.json"]
+
+
+@posix
+def test_a_cleanup_failure_after_the_copy_is_live_is_not_a_failed_transfer(tmp_path, remote):
+    dest = remote / "in/demo"
+    (dest / "keep").mkdir(parents=True)
+    (dest / "keep/old.txt").write_text("previous")
+    fingerprints = {"keep/old.txt": _cksum(dest / "keep/old.txt")}
+    bin_ = tmp_path / "shim"
+    bin_.mkdir()
+    rm = bin_ / "rm"
+    rm.write_text('#!/bin/sh\ncase "$*" in "-rf "*incoming*) exit 1;; esac\nexec /bin/rm "$@"\n')
+    rm.chmod(rm.stat().st_mode | stat.S_IXUSR)
+    env = {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+    done = _install(remote, _tar_bytes(NEW_COPY), ["keep/old.txt"], fingerprints, env)
+    assert done.returncode == 0, done.stderr
+    assert (dest / "data/a.parquet").exists()
+
+
+def test_a_removal_without_its_approved_fingerprint_is_refused_before_anything_runs():
+    t = targets.Target(ssh="me@gpu", datasets_dir="~/in")
+    with pytest.raises(ValueError, match="fingerprint"):
+        targets._tar_command(t, "~/in/demo", ("old.txt",), {})
+
+
+def test_a_slow_destination_is_a_clear_error_not_a_crash(monkeypatch):
+    def hang(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(targets.subprocess, "run", hang)
+    t = targets.Target(ssh="me@gpu", datasets_dir="~/in")
+    with pytest.raises(RuntimeError, match="no answer from me@gpu"):
+        targets._ssh(t, "true", timeout=1)
+    results = targets.check(t)
+    assert results[0][1] is False and "no answer" in results[0][2]
+
+
+@posix
+@pytest.mark.parametrize(
+    "mode", ["second-move-error", "term-before-second-move", "term-after-first-move"]
+)
+def test_rollback_returns_the_first_folder_after_a_partial_move(
+    tmp_path, remote, monkeypatch, mode
+):
+    """Found by the mutation audit: a TERM right after the first protected folder moved made the
+    cleanup delete it, because the install had not yet noted that it was moved."""
+    monkeypatch.setattr(targets.shutil, "which", lambda _: None)
+    source = dataset(tmp_path)
+    targets.send(source, "gpu", Ctx())
+    arrived = remote / "in/demo"
+    _protected(arrived)
+    (source / "meta/info.json").write_text("new")
+    shims = {
+        "second-move-error": 'case "$2" in */new/.repair-trash) exit 1;; esac',
+        "term-before-second-move": (
+            'case "$2" in */new/.repair-trash) kill -TERM "$PPID"; exit 0;; esac'
+        ),
+        "term-after-first-move": (
+            'case "$2" in */new/images) /bin/mv "$@" || exit 1; kill -TERM "$PPID"; exit 0;; esac'
+        ),
+    }
+    _fake_mv(tmp_path, shims[mode])
+    with pytest.raises(RuntimeError, match="tar over ssh failed"):
+        targets.send(source, "gpu", Ctx())
+    assert (arrived / "meta/info.json").read_text() == "{}"  # the previous copy is back
+    assert (arrived / "images/cam/frame-000000.png").read_text() == "made on the destination"
+    assert (arrived / ".repair-trash/old/file.parquet").is_file()

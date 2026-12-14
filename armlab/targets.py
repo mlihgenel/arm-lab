@@ -7,6 +7,7 @@ no password prompts; rsync when both sides have it (it resumes), otherwise tar o
 
 from __future__ import annotations
 
+import io
 import re
 import shlex
 import shutil
@@ -33,6 +34,8 @@ from armlab.transfer_files import (
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 SKIP = ("images", TRASH)  # temporary frames and the repair trash stay here
 CHECK_TIMEOUT_S = 30
+FINGERPRINT_TIMEOUT_S = 900  # cksum reads every file that would be removed, videos included
+MANIFEST = ".armlab-manifest"  # last member of the archive: what a complete transfer contains
 
 
 class Target(_Strict):
@@ -79,14 +82,17 @@ def target(name: str) -> Target:
     return targets[name]
 
 
-def _ssh(t: Target, command: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["ssh", *SSH_OPTIONS, t.ssh, command],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=CHECK_TIMEOUT_S,
-    )
+def _ssh(t: Target, command: str, timeout: float = CHECK_TIMEOUT_S) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            ["ssh", *SSH_OPTIONS, t.ssh, command],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"no answer from {t.ssh} within {timeout:.0f} s") from None
 
 
 def _remote_path(path: str) -> str:
@@ -100,7 +106,7 @@ def check(t: Target) -> list[tuple[str, bool, str]]:
     def remote(what: str, command: str) -> bool:
         try:
             done = _ssh(t, command)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, RuntimeError) as exc:
             results.append((what, False, str(exc)))
             return False
         text = (done.stdout.strip() or done.stderr.strip()).splitlines()
@@ -143,7 +149,7 @@ def remote_fingerprints(t: Target, folder: str, names: list[str]) -> dict[str, s
     if not names:
         return {}
     quoted = " ".join(shlex.quote(name) for name in names)
-    done = _ssh(t, f"cd {_remote_path(folder)} && cksum -- {quoted}")
+    done = _ssh(t, f"cd {_remote_path(folder)} && cksum -- {quoted}", timeout=FINGERPRINT_TIMEOUT_S)
     if done.returncode != 0:
         raise RuntimeError(f"cannot read the files to be removed: {done.stderr.strip()}")
     result = {}
@@ -174,9 +180,21 @@ def _prune_protected() -> str:
     return f"\\( {roots} \\) -prune -o"
 
 
-def _tar_command(t: Target, folder: str, remove: tuple[str, ...] = ()) -> list[str]:
+def _tar_command(
+    t: Target,
+    folder: str,
+    remove: tuple[str, ...] = (),
+    fingerprints: dict[str, str] | None = None,
+) -> list[str]:
     dest = _remote_path(folder)
-    approved = shlex.quote("\n".join(f"./{name}" for name in remove))
+    fingerprints = fingerprints or {}
+    if any(name not in fingerprints for name in remove):
+        raise ValueError("every file to be removed needs the fingerprint that was approved")
+    # "crc size ./name": exactly what `cksum` prints, so the install can compare the file as it is
+    # now with the one the operator approved, not only its name.
+    approved = shlex.quote(
+        "\n".join(f"{fingerprints[name].replace(':', ' ')} ./{name}" for name in remove)
+    )
     roots = " -o ".join(f"-path {shlex.quote('./' + name)}" for name in SKIP)
     keep = " ".join(shlex.quote(name) for name in SKIP)
     # The destination is replaced in one rename. Local-only folders (temporary frames, the
@@ -193,41 +211,78 @@ def _tar_command(t: Target, folder: str, remove: tuple[str, ...] = ()) -> list[s
         'if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then '
         'mv "$stage/old" "$dest" || { echo "previous copy kept in $stage/old" >&2; '
         "return 1; }; fi; fi; fi; "
-        'rm -rf "$stage"; }; '
+        # once the new copy is live a failed cleanup must not turn the transfer into a failure
+        'rm -rf "$stage" || [ -n "$installed" ]; }; '
         "trap 'undo || exit 1' EXIT; "
         "trap 'exit 1' HUP INT TERM; "
         'mkdir "$stage/new"; tar -xf - -C "$stage/new"; '
+        f"{_complete_archive()}"
         'if [ -e "$dest" ] || [ -L "$dest" ]; then '
         '{ [ -d "$dest" ] && [ ! -L "$dest" ]; } || '
         '{ echo "Destination is not a plain folder" >&2; exit 1; }; '
         f"{_protected_guard()}"
         'stage_root=$(cd "$stage/new" && pwd); '
         f'(cd "$dest"; find . \\( {roots} \\) -prune -o ! -type d -exec sh -c '
-        """'root=$1; allowed=$2; shift 2; for f do [ -f "$f" ] && [ ! -L "$f" ] """
-        """&& { [ -f "$root/$f" ] || printf "%s\\n" "$allowed" | grep -Fxq -e "$f"; } """
-        """|| { echo "Destination contains extra files: $f" >&2; exit 1; }; """
+        """'root=$1; allowed=$2; shift 2; nl=$(printf "\\nx"); nl=${nl%x}; """
+        """for f do case $f in *"$nl"*) echo "A destination file name has a line break" >&2; """
+        """exit 1;; esac; """
+        """[ -f "$f" ] && [ ! -L "$f" ] """
+        """&& { [ -f "$root/$f" ] || { now=$(cksum -- "$f") """
+        """&& printf "%s\\n" "$allowed" | grep -Fxq -e "$now"; }; } """
+        """|| { echo "Destination contains extra files, or one changed after approval: $f" >&2; """
+        """exit 1; }; """
         f"""done' sh "$stage_root" {approved} {{}} +); """
         'mv "$dest" "$stage/old"; '
         f"for n in {keep}; do "
+        # Note the folder BEFORE moving it: a signal between the move and the note would
+        # otherwise leave `undo` unaware of it, and cleaning up would delete the folder.
         'if [ -d "$stage/old/$n" ]; then '
-        'mv "$stage/old/$n" "$stage/new/$n"; moved="$moved $n"; fi; '
+        'moved="$moved $n"; mv "$stage/old/$n" "$stage/new/$n"; fi; '
         "done; fi; "
         'mv "$stage/new" "$dest"; installed=1'
     )
     return ["ssh", *SSH_OPTIONS, t.ssh, script]
 
 
+def _complete_archive() -> str:
+    """Shell: refuse an archive that ended early.
+
+    ``tar`` treats a stream cut between two members as finished, so the sender ends with a list
+    of every file and its size and the install checks it before anything is replaced."""
+    return (
+        f'[ -f "$stage/new/{MANIFEST}" ] || '
+        '{ echo "The transfer ended early (no file list)" >&2; exit 1; }; '
+        "while IFS=' ' read -r size name; do "
+        '[ -n "$name" ] && [ -f "$stage/new/$name" ] && [ ! -L "$stage/new/$name" ] || '
+        '{ echo "The transfer ended early: $name is missing" >&2; exit 1; }; '
+        'set -- $(wc -c < "$stage/new/$name"); '
+        '[ "$1" = "$size" ] || '
+        '{ echo "The transfer ended early: $name has $1 of $size bytes" >&2; exit 1; }; '
+        f'done < "$stage/new/{MANIFEST}"; rm -f "$stage/new/{MANIFEST}"; '
+    )
+
+
 def _copy_with_tar(
-    t: Target, path: Path, folder: str, files: dict[str, int], ctx, remove: tuple[str, ...] = ()
+    t: Target,
+    path: Path,
+    folder: str,
+    files: dict[str, int],
+    ctx,
+    remove: tuple[str, ...] = (),
+    fingerprints: dict[str, str] | None = None,
 ) -> None:
     total, sent = max(1, sum(files.values())), 0
-    with ctx.child(_tar_command(t, folder, remove), stdin=subprocess.PIPE) as proc:
+    with ctx.child(_tar_command(t, folder, remove, fingerprints), stdin=subprocess.PIPE) as proc:
         assert proc.stdin is not None
         with tarfile.open(fileobj=proc.stdin, mode="w|") as archive:
             for name, size in files.items():
                 archive.add(path / name, arcname=name, recursive=False)
                 sent += size
                 ctx.progress(sent / total, "copying")
+            listing = "".join(f"{size} {name}\n" for name, size in files.items()).encode()
+            info = tarfile.TarInfo(MANIFEST)
+            info.size = len(listing)
+            archive.addfile(info, io.BytesIO(listing))
         proc.stdin.close()
         if proc.wait() != 0:
             raise RuntimeError("tar over ssh failed (see the log)")
@@ -247,7 +302,7 @@ def _destination(path: Path, name: str) -> tuple[Target, str]:
     return t, f"{t.datasets_dir.rstrip('/')}/{path.name}"
 
 
-def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict]:
+def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict, dict[str, str]]:
     probe = _ssh(
         t,
         f"dest={_remote_path(folder)}"
@@ -268,7 +323,8 @@ def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict]:
     existing = remote_files(t, folder) if flags == "existing" else {}
     doomed = sorted(existing.keys() - files.keys())
     fingerprints = remote_fingerprints(t, folder, doomed)
-    return mode, transfer_plan(f"{t.ssh}:{folder}", files, existing, fingerprints=fingerprints)
+    plan = transfer_plan(f"{t.ssh}:{folder}", files, existing, fingerprints=fingerprints)
+    return mode, plan, fingerprints
 
 
 def preview(params: dict) -> dict:
@@ -285,7 +341,7 @@ def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, A
     ctx.progress(None, "checking")
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
-        mode, plan = _inspect(t, folder, files)
+        mode, plan, fingerprints = _inspect(t, folder, files)
         require_approval(plan, approval)
         created = _ssh(t, f"mkdir -p {_remote_path(t.datasets_dir)}")
         if created.returncode:
@@ -293,7 +349,7 @@ def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, A
         ctx.progress(None, "copying")
         if plan["remove"]:
             # A staged replacement checks the deletion list just before installing the copy.
-            _copy_with_tar(t, staged, folder, files, ctx, tuple(plan["remove"]))
+            _copy_with_tar(t, staged, folder, files, ctx, tuple(plan["remove"]), fingerprints)
         elif not oscompat.WINDOWS and mode == "rsync" and shutil.which("rsync"):
             if ctx.run(_rsync_command(t, staged, folder)) != 0:
                 raise RuntimeError("rsync failed (see the log)")
