@@ -388,6 +388,10 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             return _json({"ok": False, "error": str(exc)}, 400)
         return await answer(wizard.check_calibration, str(body.get("role", "")))
 
+    @app.get("/api/setup/devices")
+    async def setup_devices() -> JSONResponse:
+        return await answer(wizard.devices)
+
     @app.post("/api/setup/save")
     async def setup_save(request: Request) -> JSONResponse:
         try:

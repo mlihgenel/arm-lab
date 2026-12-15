@@ -92,6 +92,14 @@ def list_devices() -> list[DeviceEntry]:
     return list(entries.values())
 
 
+def default_device_name_or_none() -> str | None:
+    """``default_device`` of config.yaml, or None when it is unset or cannot be read."""
+    try:
+        return _default_device_name()
+    except DeviceNotFound:
+        return None
+
+
 def _default_device_name() -> str | None:
     path = config_dir() / "config.yaml"
     if not path.is_file():

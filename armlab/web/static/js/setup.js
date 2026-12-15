@@ -20,7 +20,7 @@ const setupMixin = {
       calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
       check: { follower: null, leader: null }, checking: { follower: false, leader: false },
       checkError: { follower: "", leader: "" },
-      name: "so101", saved: null,
+      name: "so101", saved: null, devices: [], mode: "new", updateName: "",
     },
 
     setupMode() { return Boolean(this.cfg && this.cfg.setup); },
@@ -51,7 +51,22 @@ const setupMixin = {
     },
 
     setupStepNo() { return SETUP_STEPS.indexOf(this.setup.step); },
-    setupGo(step) { this.setup.error = ""; this.setup.step = step; },
+    setupGo(step) {
+      this.setup.error = "";
+      this.setup.step = step;
+      if (step === "save") this.setupLoadDevices();
+    },
+    // Device files of this computer. The one already using these arms is offered for update, so
+    // its other settings (dataset folders, loop rates, camera fourcc) are kept.
+    async setupLoadDevices() {
+      const r = await this.setupApi("GET", "/api/setup/devices");
+      if (!r.ok) return;
+      const s = this.setup;
+      s.devices = r.devices.filter((d) => d.valid);
+      const same = s.devices.find((d) => d.same_arms);
+      if (!s.updateName) s.updateName = (same || s.devices.find((d) => d.name === r.default) || s.devices[0] || {}).name || "";
+      if (same && s.mode === "new" && !s.saved) s.mode = "update";
+    },
 
     setupApply(data) {
       this.setup.ports = data.ports || [];
@@ -190,7 +205,8 @@ const setupMixin = {
 
     setupCanSave() {
       const s = this.setup;
-      return this.setupPortsDone() && s.name.trim() && s.followerId.trim() && s.leaderId.trim() && !s.busy;
+      const name = s.mode === "update" ? s.updateName : s.name.trim();
+      return this.setupPortsDone() && name && s.followerId.trim() && s.leaderId.trim() && !s.busy;
     },
     async setupSave() {
       const s = this.setup;
@@ -199,8 +215,10 @@ const setupMixin = {
       const cameras = s.drafts.filter((d) => String(d.path).trim()).map((d) => ({
         name: d.name, path: String(d.path).trim(), width: Number(d.width), height: Number(d.height), fps: Number(d.fps),
       }));
+      const update = s.mode === "update";
       const r = await this.setupApi("POST", "/api/setup/save", {
-        name: s.name.trim(), follower_id: s.followerId.trim(), leader_id: s.leaderId.trim(), cameras,
+        name: update ? s.updateName : s.name.trim(), update,
+        follower_id: s.followerId.trim(), leader_id: s.leaderId.trim(), cameras,
       });
       s.busy = false;
       if (r.ok) { s.saved = r; s.step = "done"; }

@@ -523,6 +523,44 @@ class Wizard:
         matches = [f["id"] for f in files if f["match"]]
         return {"role": role, "files": files, "matches": matches, "joints": len(motors)}
 
+    def devices(self) -> dict[str, Any]:
+        """This computer's device files, for "update an existing device". One with an arm on a port
+        (or USB serial) found here is marked: it is most likely the one to update."""
+        import yaml
+
+        with self._lock:
+            roles = dict(self._roles)
+        found_keys = {serialports.port_key(p.device) for p in roles.values()}
+        found_serials = {p.serial_number for p in roles.values() if p.serial_number}
+        out = []
+        for entry in paths.list_devices():
+            if entry.builtin:
+                continue
+            try:
+                data = yaml.safe_load(entry.path.read_text(encoding="utf-8")) or {}
+                arms = [data.get("robot") or {}, data.get("teleop") or {}]
+                ports = [str(a.get("port", "")) for a in arms]
+                serials = [str(a.get("usb_serial")) for a in arms if a.get("usb_serial")]
+                mock = any(a.get("type") == "mock" for a in arms)
+            except Exception:  # an unreadable file is listed, but not offered for update
+                out.append({"name": entry.name, "valid": False, "same_arms": False})
+                continue
+            # One arm in common is enough: a replugged or replaced cable changes only one.
+            same = bool(found_keys & {serialports.port_key(p) for p in ports}) or bool(
+                found_serials & set(serials)
+            )
+            out.append(
+                {
+                    "name": entry.name,
+                    "valid": not mock,
+                    "same_arms": same,
+                    "ids": [str(a.get("id", "")) for a in arms],
+                    "cameras": sorted((data.get("cameras") or {}).keys()),
+                }
+            )
+        out.sort(key=lambda d: (not d["same_arms"], d["name"]))
+        return {"devices": out, "default": paths.default_device_name_or_none()}
+
     def save(self, body: dict[str, Any]) -> dict[str, Any]:
         """Write the device file from what was found. An existing device is never replaced."""
         with self._lock:
@@ -548,15 +586,30 @@ class Wizard:
                 if body.get("calibration_dir")
                 else cli_setup.default_calibration_dir()
             )
+            follower = (roles["follower"].device, f_id.strip())
+            leader = (roles["leader"].device, l_id.strip())
+            if body.get("update"):
+                # Update an existing device: only ports, ids and cameras change, a backup stays.
+                path, backup, changed = cli_setup.update_device_file(
+                    name, follower, leader, folder, drafts, scan=self._scan
+                )
+                log.info("device file updated: %s (%s)", path, ", ".join(changed) or "no change")
+                return {
+                    "ok": True,
+                    "name": name,
+                    "path": str(path),
+                    "backup": str(backup) if backup else None,
+                    "changed": changed,
+                    "next": f"armlab open --local {name}",
+                }
             if (paths.devices_dir() / f"{name}.yaml").exists():
                 raise WizardError(
-                    f"A device called {name!r} already exists. Choose another name; "
-                    "this page never replaces a device file."
+                    f"A device called {name!r} already exists. Update it, or choose another name."
                 )
             path = cli_setup.write_device_file(
                 name,
-                (roles["follower"].device, f_id.strip()),
-                (roles["leader"].device, l_id.strip()),
+                follower,
+                leader,
                 folder,
                 drafts,
                 force=False,
@@ -565,7 +618,14 @@ class Wizard:
         except cli_setup.SetupError as exc:
             raise WizardError(str(exc)) from exc
         log.info("device file written: %s", path)
-        return {"ok": True, "name": name, "path": str(path), "next": f"armlab open --local {name}"}
+        return {
+            "ok": True,
+            "name": name,
+            "path": str(path),
+            "backup": None,
+            "changed": None,
+            "next": f"armlab open --local {name}",
+        }
 
 
 class MockBench:

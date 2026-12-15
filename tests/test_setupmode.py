@@ -5,6 +5,8 @@ Nothing here touches a real serial port or camera: the wizard gets a pretend ben
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import yaml
 from fastapi.testclient import TestClient
@@ -465,3 +467,172 @@ def test_check_calibration_needs_the_port_and_a_live_arm(wizard, bench):
 def test_check_calibration_over_http_needs_a_role(client):
     r = client.post("/api/setup/calibration/check", json={"role": "leader"})
     assert r.status_code == 400 and "port first" in r.json()["error"]
+
+
+# ------------------------------------------------------------------------------ update a device
+
+ORIN_LIKE = """# hand-written device file
+name: orin-so101
+robot: # follower
+  type: so101_follower
+  id: my_follower
+  port: /dev/old-follower
+  usb_serial: "OLD-F"
+  expected_voltage: [11.0, 13.5]
+  max_relative_target: 10
+teleop:
+  type: so101_leader
+  id: leader
+  port: /dev/old-leader
+  usb_serial: "OLD-L"
+  expected_voltage: [4.5, 6.0]
+calibration_dir: ~/somewhere/calibration
+cameras:
+  front:
+    type: opencv
+    path: /dev/v4l/by-id/mock-front-video-index0
+    width: 640
+    height: 480
+    fps: 30
+    fourcc: YUYV
+loop: {teleop_hz: 60, record_hz: 30, idle_hz: 10, health_every_n: 30}
+record: {vcodec: h264, batch_encoding_size: 1, image_writer_threads_per_camera: 4}
+datasets:
+  write_root: ~/robot-lab/data/datasets
+  read_roots: [~/elsewhere/lerobot-data]
+server: {host: 127.0.0.1, port: 8000}
+"""
+
+
+@pytest.fixture
+def orin_like(dirs):
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    path = paths.devices_dir() / "orin-so101.yaml"
+    path.write_text(ORIN_LIKE)
+    return path
+
+
+def update(wizard, **extra):
+    body = {"name": "orin-so101", "update": True, "follower_id": "my_follower",
+            "leader_id": "my_leader", "cameras": []} | extra  # fmt: skip
+    return wizard.save(body)
+
+
+def test_updating_changes_ports_ids_and_keeps_every_other_setting(wizard, orin_like):
+    find_both(wizard)
+    out = update(wizard)
+    data = yaml.safe_load(orin_like.read_text())
+    assert data["robot"]["port"] == "/dev/mock-follower"
+    assert data["robot"]["usb_serial"] == "MOCK-F-0001"
+    assert data["teleop"]["id"] == "my_leader"
+    # untouched: what setup does not know
+    assert data["datasets"]["write_root"] == "~/robot-lab/data/datasets"
+    assert data["datasets"]["read_roots"] == ["~/elsewhere/lerobot-data"]
+    assert data["loop"]["teleop_hz"] == 60 and data["record"]["vcodec"] == "h264"
+    assert data["cameras"]["front"]["fourcc"] == "YUYV"  # no camera chosen: cameras untouched
+    assert data["robot"]["max_relative_target"] == 10
+    # a backup with the comments, and what changed
+    backup = Path(out["backup"])
+    assert backup.read_text() == ORIN_LIKE and backup.name.startswith("orin-so101.yaml.bak-")
+    assert "teleop.id" in out["changed"] and "loop.teleop_hz" not in out["changed"]
+    from armlab.config import load_device
+
+    load_device(orin_like)  # still a working device file
+
+
+def test_a_camera_with_the_same_path_keeps_its_fourcc(wizard, orin_like):
+    find_both(wizard)
+    cams = [{"name": "front", "path": "/dev/v4l/by-id/mock-front-video-index0", "fps": 15},
+            {"name": "wrist", "path": "/dev/v4l/by-id/mock-wrist-video-index0"}]  # fmt: skip
+    update(wizard, cameras=cams)
+    data = yaml.safe_load(orin_like.read_text())
+    assert data["cameras"]["front"] == {
+        "type": "opencv", "path": "/dev/v4l/by-id/mock-front-video-index0",
+        "width": 640, "height": 480, "fps": 15, "fourcc": "YUYV",
+    }  # fmt: skip
+    assert "fourcc" not in data["cameras"]["wrist"]
+
+
+def test_nothing_changed_writes_nothing(wizard, orin_like, monkeypatch):
+    find_both(wizard)
+    update(wizard)
+    before = orin_like.read_text()
+    backups = list(paths.devices_dir().glob("*.bak-*"))
+    import datetime as dt
+
+    from armlab.cli import setup as cli_setup
+
+    class Later(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2030, 1, 1)
+
+    monkeypatch.setattr(cli_setup.datetime, "datetime", Later)
+    out = update(wizard)
+    assert out["changed"] == [] and out["backup"] is None
+    assert orin_like.read_text() == before
+    assert list(paths.devices_dir().glob("*.bak-*")) == backups
+
+
+def test_updating_refuses_a_missing_broken_or_mock_device(wizard, dirs):
+    find_both(wizard)
+    with pytest.raises(WizardError, match="no device called"):
+        update(wizard, name="nope")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "broken.yaml").write_text("robot: [not, a, mapping]\n")
+    with pytest.raises(WizardError, match="not a valid device file"):
+        update(wizard, name="broken")
+    assert (paths.devices_dir() / "broken.yaml").read_text() == "robot: [not, a, mapping]\n"
+    import shutil
+
+    from armlab import paths as p
+
+    shutil.copy(p.BUILTIN_DEVICES / "mock.yaml", paths.devices_dir() / "mymock.yaml")
+    with pytest.raises(WizardError, match="mock device"):
+        update(wizard, name="mymock")
+
+
+def test_an_update_that_does_not_load_puts_the_old_file_back(wizard, orin_like, monkeypatch):
+    find_both(wizard)
+    import armlab.config
+
+    def broken(path):
+        raise ValueError("pretend the new file does not load")
+
+    monkeypatch.setattr(armlab.config, "load_device", broken)
+    with pytest.raises(WizardError, match="old one is back"):
+        update(wizard)
+    assert orin_like.read_text() == ORIN_LIKE
+
+
+def test_devices_lists_the_device_of_these_arms_first(wizard, orin_like, dirs):
+    find_both(wizard)
+    (paths.devices_dir() / "other.yaml").write_text(
+        ORIN_LIKE.replace("orin-so101", "other")
+        .replace("/dev/old-follower", "/dev/mock-follower")
+        .replace("/dev/old-leader", "/dev/mock-leader")
+    )
+    out = wizard.devices()
+    names = [(d["name"], d["same_arms"]) for d in out["devices"]]
+    assert names == [("other", True), ("orin-so101", False)]
+    # one arm in common (a replugged follower kept its serial) is enough
+    orin_like.write_text(ORIN_LIKE.replace('"OLD-F"', '"MOCK-F-0001"'))
+    assert [d["same_arms"] for d in wizard.devices()["devices"]] == [True, True]
+    assert out["devices"][1]["ids"] == ["my_follower", "leader"]
+
+
+def test_updating_keeps_a_calibration_folder_that_holds_the_chosen_files(wizard, orin_like, dirs):
+    from tests.test_calibcheck import MOTORS, write
+
+    own = dirs / "somewhere" / "calibration"
+    write(own, "follower", "my_follower", MOTORS)
+    write(own, "leader", "my_leader", MOTORS)
+    orin_like.write_text(ORIN_LIKE.replace("~/somewhere/calibration", str(own)))
+    find_both(wizard)
+    out = update(wizard)
+    assert "calibration_dir" not in out["changed"]
+    assert yaml.safe_load(orin_like.read_text())["calibration_dir"] == str(own)
+    # without the files there, the folder setup read from is written (Connect needs the file)
+    (own / "teleoperators" / "so_leader" / "my_leader.json").unlink()
+    out = update(wizard)
+    assert "calibration_dir" in out["changed"]

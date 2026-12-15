@@ -9,9 +9,12 @@ Nothing here opens a serial port or moves an arm.
 from __future__ import annotations
 
 import argparse
+import copy
+import datetime
 import glob
 import os
 import re
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -492,3 +495,117 @@ def write_device_file(
         oscompat.atomic_write_text(config_file, yaml.safe_dump(current, sort_keys=False))
         print(f"Default device: {name} ({config_file})")
     return path
+
+
+ARM_KEYS = (("robot", "follower"), ("teleop", "leader"))
+
+
+def update_device_file(
+    name: str,
+    follower: tuple[str, str],
+    leader: tuple[str, str],
+    calib_dir: Path,
+    drafts: list[CameraDraft],
+    *,
+    scan: Callable[[], tuple[SerialPort, ...]] | None = None,
+    now: datetime.datetime | None = None,
+) -> tuple[Path, Path | None, list[str]]:
+    """Change only what setup knows in an existing device file; keep everything else.
+
+    The ports, USB serials and calibration ids of both arms, the calibration folder and (when
+    ``drafts`` is not empty) the cameras are replaced. ``loop``, ``record``, ``datasets``,
+    ``preview``, ``server`` and any other key stay as they are, and a camera that keeps its path
+    keeps its own extra settings (``fourcc``). Comments are lost: the old file is copied to
+    ``<name>.yaml.bak-<time>`` first. Returns ``(path, backup, changed keys)``; nothing is written
+    (and ``backup`` is None) when nothing changes.
+    """
+    path = paths.devices_dir() / f"{name}.yaml"
+    if not DEVICE_NAME_RE.fullmatch(name) or not path.is_file():
+        raise SetupError(f"there is no device called {name!r} to update")
+    try:
+        old = yaml.safe_load(path.read_text(encoding="utf-8"))
+        DeviceConfig.model_validate(old)
+    except Exception as exc:
+        raise SetupError(f"{path} is not a valid device file ({exc}); fix it first") from exc
+    if any(old[key].get("type") == "mock" for key, _ in ARM_KEYS):
+        raise SetupError(f"{name!r} is a mock device; it has no ports to set up")
+    try:
+        drafts = camerasetup.validate(list(drafts))
+    except camerasetup.CameraSetupError as exc:
+        raise SetupError(str(exc)) from exc
+    serials = _validate_roles(follower[0], leader[0], (scan or _scan_ports)())
+
+    new = copy.deepcopy(old)
+    for (key, _role), (port, calib_id), serial in zip(
+        ARM_KEYS, (follower, leader), serials, strict=True
+    ):
+        arm = new[key]
+        moved = serialports.port_key(str(arm.get("port", ""))) != serialports.port_key(port)
+        arm["port"], arm["id"] = port, calib_id
+        if serial:
+            arm["usb_serial"] = serial
+        elif moved:
+            arm.pop("usb_serial", None)  # a serial of the old port would refuse the new one
+    # Keep the device's own calibration folder when it holds both chosen files; point it at the
+    # folder setup read from only when it does not (else Connect would find no file).
+    old_dir = new.get("calibration_dir")
+    kept = old_dir is not None and all(
+        (Path(str(old_dir)).expanduser() / kind / sub / f"{calib_id}.json").is_file()
+        for (kind, sub), (_port, calib_id) in zip(
+            (("robots", "so_follower"), ("teleoperators", "so_leader")),
+            (follower, leader),
+            strict=True,
+        )
+    )
+    if not kept and (
+        old_dir is None or Path(str(old_dir)).expanduser() != Path(calib_dir).expanduser()
+    ):
+        new["calibration_dir"] = str(calib_dir)
+    if drafts:
+        cameras: dict[str, dict] = {}
+        previous = {
+            camerasetup.path_key(str(c.get("path", ""))): c
+            for c in (new.get("cameras") or {}).values()
+            if isinstance(c, dict)
+        }
+        for d in drafts:
+            base = dict(previous.get(camerasetup.path_key(d.path), {}))
+            base.update(type="opencv", path=d.path, width=d.width, height=d.height, fps=d.fps)
+            cameras[d.name] = base
+        new["cameras"] = cameras
+
+    changed = _changed_keys(old, new)
+    if not changed:
+        return path, None, []
+    try:
+        DeviceConfig.model_validate(new)
+    except Exception as exc:
+        raise SetupError(f"the updated file would not be valid: {exc}") from exc
+    stamp = (now or datetime.datetime.now()).strftime("%Y%m%d-%H%M%S")
+    backup = path.with_name(f"{path.name}.bak-{stamp}")
+    shutil.copy2(path, backup)
+    header = (
+        f"# Updated by `armlab setup` ({stamp}): ports, calibration ids and cameras.\n"
+        f"# The previous version, with its comments, is {backup.name}.\n"
+    )
+    oscompat.atomic_write_text(
+        path, header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
+    )
+    try:
+        from armlab.config import load_device
+
+        load_device(path)
+    except Exception as exc:  # never leave a device that does not load
+        shutil.copy2(backup, path)
+        raise SetupError(f"the updated file did not load ({exc}); the old one is back") from exc
+    return path, backup, changed
+
+
+def _changed_keys(old, new, prefix: str = "") -> list[str]:
+    """Dotted keys whose value differs (``robot.port``, ``cameras.front.fps``)."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        out: list[str] = []
+        for key in list(old) + [k for k in new if k not in old]:
+            out += _changed_keys(old.get(key), new.get(key), f"{prefix}{key}.")
+        return out
+    return [] if old == new else [prefix.rstrip(".")]
