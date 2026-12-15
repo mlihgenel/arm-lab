@@ -210,8 +210,18 @@ def _hardware_checks(device) -> list[Check]:
         if f.is_file():
             out.append(Check(OK, f"{role} calibration", str(f)))
         else:
-            flag = "robot" if role == "follower" else "teleop"
-            fix = f"calibrate with `lerobot-calibrate --{flag}.id={arm.id} ...` (LeRobot docs)"
+            from armlab.calibfiles import LEGACY
+
+            kind, old_sub = LEGACY[role]
+            old = calib / kind / old_sub / f"{arm.id}.json"
+            if old.is_file():  # calibrated with LeRobot 0.3 or older: 0.4+ looks elsewhere
+                fix = (
+                    f"copy {old} to {f} (LeRobot 0.4 and later read the new folder), or run "
+                    "`armlab setup --web`, which copies it for you"
+                )
+            else:
+                flag = "robot" if role == "follower" else "teleop"
+                fix = f"calibrate with `lerobot-calibrate --{flag}.id={arm.id} ...` (LeRobot docs)"
             out.append(Check(FAIL, f"{role} calibration", f"{f} not found", fix))
     for key, cam in device.cameras.items():
         if cam.path.startswith("/dev/") and not Path(cam.path).exists():

@@ -113,15 +113,30 @@ def load_file(path: Path) -> Calibration:
 
 
 def compare(motors: Calibration, folder: Path, role: str) -> list[dict[str, Any]]:
-    """Every calibration file of ``role`` in ``folder``, matching ones first.
-
-    Each entry: ``id``, ``match`` (the motors hold exactly this file's values, as Connect
-    requires), ``differs`` (how many joints differ) and ``error`` for a file that cannot be read.
-    """
+    """:func:`compare_files` for the files of ``role`` in one calibration root."""
     kind, name = FOLDERS[role]
+    return compare_files(motors, [(p, {}) for p in sorted((folder / kind / name).glob("*.json"))])
+
+
+def compare_files(
+    motors: Calibration, files: list[tuple[Path, dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Each calibration file against the motors, matching ones first.
+
+    Each entry: ``id``, ``path``, ``match`` (the motors hold exactly this file's values, as
+    Connect requires), ``differs`` (how many joints differ), ``error`` for a file that cannot be
+    read, plus the caller's facts about the file (where it was found).
+    """
     results = []
-    for path in sorted((folder / kind / name).glob("*.json")):
-        entry: dict[str, Any] = {"id": path.stem, "match": False, "differs": None, "error": None}
+    for path, facts in files:
+        entry: dict[str, Any] = {
+            "id": path.stem,
+            "path": str(path),
+            "match": False,
+            "differs": None,
+            "error": None,
+            **facts,
+        }
         try:
             data = load_file(path)
         except (OSError, UnicodeError, ValueError) as exc:
@@ -136,7 +151,7 @@ def compare(motors: Calibration, folder: Path, role: str) -> list[dict[str, Any]
             entry["differs"] = differs
             entry["match"] = differs == 0
         results.append(entry)
-    results.sort(key=lambda e: (not e["match"], e["error"] is not None, e["id"]))
+    results.sort(key=lambda e: (not e["match"], e["error"] is not None, e["id"], e["path"]))
     return results
 
 

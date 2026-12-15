@@ -777,7 +777,8 @@
           <ul class="setup-list mono" x-show="setup.check.follower">
             <template x-for="f in (setup.check.follower || {}).files || []" :key="f.id">
               <li><button class="btn small" :aria-pressed="setup.followerId === f.id" @click="setup.followerId = f.id" x-text="f.id"></button>
-                <span class="hint" x-text="f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))"></span></li>
+                <span class="hint" x-text="f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))"></span>
+                <span class="hint" x-show="setupFileWhere(f)" x-text="' · ' + setupFileWhere(f)" :title="f.path"></span></li>
             </template>
           </ul>
           <div class="setup-fields">
@@ -799,7 +800,8 @@
           <ul class="setup-list mono" x-show="setup.check.leader">
             <template x-for="f in (setup.check.leader || {}).files || []" :key="f.id">
               <li><button class="btn small" :aria-pressed="setup.leaderId === f.id" @click="setup.leaderId = f.id" x-text="f.id"></button>
-                <span class="hint" x-text="f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))"></span></li>
+                <span class="hint" x-text="f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))"></span>
+                <span class="hint" x-show="setupFileWhere(f)" x-text="' · ' + setupFileWhere(f)" :title="f.path"></span></li>
             </template>
           </ul>
           <div class="setup-fields">
@@ -810,6 +812,15 @@
           <p class="hint" x-show="!setup.check.leader" x-text="setupCalibrationMissing('leader') ? T.setup.calibMissing : T.setup.calibFound"></p>
           <p class="hint" x-show="!setup.check.leader && setup.calib.leader.length > 1" x-text="T.setup.severalCalib((setup.calib.leader_in_use || [])[0])"></p>
         </div>
+        <details class="setup-advanced">
+          <summary x-text="T.setup.extraTitle"></summary>
+          <p class="hint" x-text="T.setup.extraHelp"></p>
+          <div class="setup-fields"><label><span x-text="T.setup.calibDir"></span>
+            <input type="text" x-model="setup.extraDir" autocomplete="off" spellcheck="false" placeholder="~/old-lerobot/calibration"></label></div>
+          <button class="btn small" :disabled="!setup.extraDir.trim()" @click="setupAddCalibrationDir()" x-text="T.setup.extraAdd"></button>
+          <p class="hint" role="alert" x-show="setup.extraError" x-text="setup.extraError"></p>
+          <p class="hint mono" x-show="(setup.calib.extra || []).length" x-text="T.setup.extraList(setup.calib.extra || [])"></p>
+        </details>
         <div class="btnrow">
           <button class="btn" @click="setupGo('cameras')" x-text="T.setup.back"></button>
           <button class="btn primary" @click="setupGo('save')" x-text="T.setup.next"></button>
@@ -856,6 +867,10 @@
         <div x-show="setup.saved && setup.saved.changed && setup.saved.changed.length">
           <h3 x-text="T.setup.changedTitle"></h3>
           <ul class="setup-list mono"><template x-for="k in (setup.saved && setup.saved.changed) || []" :key="k"><li x-text="k"></li></template></ul>
+        </div>
+        <div x-show="setup.saved && setup.saved.copied && setup.saved.copied.length">
+          <h3 x-text="T.setup.copiedTitle"></h3>
+          <ul class="setup-list mono"><template x-for="c in (setup.saved && setup.saved.copied) || []" :key="c"><li x-text="c"></li></template></ul>
         </div>
         <p class="hint" x-show="setup.saved && setup.saved.backup" x-text="setup.saved && setup.saved.backup ? T.setup.backupAt(setup.saved.backup) : ''"></p>
         <p class="mono" x-text="setup.saved ? setup.saved.next : ''"></p>

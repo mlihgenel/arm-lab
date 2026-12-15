@@ -88,11 +88,10 @@ def cameras() -> list[str]:
 
 
 def default_calibration_dir() -> Path:
-    """LeRobot's default (HF_LEROBOT_CALIBRATION, else <HF_HOME>/lerobot/calibration)."""
-    if os.environ.get("HF_LEROBOT_CALIBRATION"):
-        return Path(os.environ["HF_LEROBOT_CALIBRATION"]).expanduser()
-    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
-    return hf_home.expanduser() / "lerobot" / "calibration"
+    """LeRobot's calibration root, by LeRobot's own rules (armlab/calibfiles.py)."""
+    from armlab.calibfiles import lerobot_root
+
+    return lerobot_root()
 
 
 def calibration_ids(calib_dir: Path, kind: str, name: str) -> list[str]:

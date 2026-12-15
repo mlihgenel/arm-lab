@@ -115,6 +115,24 @@ def test_doctor_reports_missing_ports_with_a_fix(cfg):
     assert port.status == doctor.FAIL and "setup" in port.fix
 
 
+def test_doctor_points_to_a_calibration_left_in_lerobot_0_3s_folder(cfg, tmp_path):
+    import yaml
+
+    from armlab import paths
+
+    data = yaml.safe_load(open("examples/devices/so101.yaml"))
+    data["calibration_dir"] = str(tmp_path / "calib")
+    old = tmp_path / "calib" / "teleoperators" / "so101_leader" / "leader_arm.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "old.yaml").write_text(yaml.safe_dump(data))
+    checks = {c.name: c for c in doctor.collect("old")}
+    leader = checks["leader calibration"]
+    assert leader.status == doctor.FAIL and str(old) in leader.fix and "copies it" in leader.fix
+    assert "lerobot-calibrate" in checks["follower calibration"].fix  # nothing anywhere: calibrate
+
+
 @pytest.mark.parametrize(
     ("installed", "sdk_found", "status", "text"),
     [

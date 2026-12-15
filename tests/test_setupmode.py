@@ -666,3 +666,68 @@ def test_updating_writes_a_measured_format_and_keeps_an_unmeasured_one(wizard, o
     assert yaml.safe_load(orin_like.read_text())["cameras"]["front"]["fourcc"] == "YUYV"
     update(wizard, cameras=[front | {"fourcc": "MJPG"}])
     assert yaml.safe_load(orin_like.read_text())["cameras"]["front"]["fourcc"] == "MJPG"
+
+
+# ---------------------------------------------------------------------- calibration anywhere
+
+
+def legacy_write(root, role, name, values):
+    from armlab import calibfiles
+    from tests.test_calibcheck import write
+
+    path = write(root, role, name, values)
+    kind, sub = calibfiles.LEGACY[role]
+    target = root / kind / sub / path.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(target)
+    return target
+
+
+def test_a_match_in_an_old_lerobot_folder_is_copied_where_lerobot_reads_it(wizard, bench, dirs):
+    from armlab import calibfiles
+
+    find_both(wizard)
+    motors = bench.read_motors("leader", "/dev/mock-leader", None)
+    old = legacy_write(dirs / "calib", "leader", "my_leader", motors)
+    out = wizard.check_calibration("leader")
+    (entry,) = out["files"]
+    assert entry["match"] and entry["legacy"] and not entry["in_place"]
+    saved = wizard.save({"name": "bench", "follower_id": "f", "leader_id": "my_leader"})
+    target = calibfiles.current_path(dirs / "calib", "leader", "my_leader")
+    assert saved["copied"] == [str(target)]
+    assert target.read_text() == old.read_text() and old.is_file()
+
+
+def test_an_added_folder_is_searched_and_its_match_copied(wizard, bench, dirs):
+    from tests.test_calibcheck import write
+
+    find_both(wizard)
+    usb = dirs / "usb-stick"
+    write(usb, "leader", "travel", bench.read_motors("leader", "/dev/mock-leader", None))
+    with pytest.raises(WizardError, match="not a folder"):
+        wizard.add_calibration_dir(str(dirs / "nope"))
+    # the folder holding the json files is accepted too: its calibration root is used
+    out = wizard.add_calibration_dir(str(usb / "teleoperators" / "so_leader"))
+    assert out["leader"] == ["travel"] and out["extra"] == [str(usb)]
+    assert wizard.check_calibration("leader")["matches"] == ["travel"]
+    saved = wizard.save({"name": "bench", "follower_id": "f", "leader_id": "travel"})
+    assert (
+        saved["copied"]
+        and (dirs / "calib" / "teleoperators" / "so_leader" / "travel.json").is_file()
+    )
+
+
+def test_a_match_in_the_updated_devices_own_folder_is_not_copied(wizard, bench, orin_like, dirs):
+    from tests.test_calibcheck import write
+
+    own = dirs / "own"
+    write(own, "follower", "my_follower", bench.read_motors("follower", "/dev/mock-follower", None))
+    write(own, "leader", "my_leader", bench.read_motors("leader", "/dev/mock-leader", None))
+    orin_like.write_text(ORIN_LIKE.replace("~/somewhere/calibration", str(own)))
+    find_both(wizard)
+    for role in ("follower", "leader"):
+        assert wizard.check_calibration(role)["files"][0]["source"] == "device orin-so101"
+    out = update(wizard)
+    assert out["copied"] == []
+    assert yaml.safe_load(orin_like.read_text())["calibration_dir"] == str(own)
+    assert not (dirs / "calib" / "teleoperators" / "so_leader" / "my_leader.json").exists()

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from armlab import calibcheck, cameradetect, camerasetup, paths, portsetup, serialports
+from armlab import calibcheck, calibfiles, cameradetect, camerasetup, paths, portsetup, serialports
 from armlab.cli import setup as cli_setup
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
@@ -267,6 +267,8 @@ class Wizard:
             lambda role, port, serial: calibcheck.read(role, port, serial, CALIB_READ_TIMEOUT_S)
         )
         self._bus_lock = threading.Lock()  # one serial port open at a time
+        self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
+        self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
         self._lock = threading.Lock()
         self._probe_lock = threading.Lock()
         self._before: tuple[SerialPort, ...] | None = None
@@ -479,38 +481,59 @@ class Wizard:
     # ------------------------------------------------------------------ calibration, save
 
     def calibration(self, calib_dir: str | None = None) -> dict[str, Any]:
-        """The calibration ids LeRobot already has, the likeliest first. Calibrating itself stays
-        in the terminal.
+        """The calibration files on this computer, the likeliest first (see
+        :mod:`armlab.calibfiles` for where they are looked for). Calibrating itself stays in
+        the terminal.
 
         Alphabetical order once offered an old ``leader`` file before the ``my_leader`` one the
         arm really used. So an id another device file of this computer already uses comes first,
-        then the newest file."""
-        folder = Path(calib_dir).expanduser() if calib_dir else cli_setup.default_calibration_dir()
+        then the newest file. Reading the arm (:meth:`check_calibration`) settles it."""
         used = _ids_in_device_files()
-        out: dict[str, Any] = {"dir": str(folder)}
-        for role, kind, name in (
-            ("follower", "robots", "so_follower"),
-            ("leader", "teleoperators", "so_leader"),
-        ):
-            files = list((folder / kind / name).glob("*.json"))
+        out: dict[str, Any] = {"dir": str(calibfiles.lerobot_root()), "extra": []}
+        out["extra"] = [str(p) for p in self._extra_dirs]
+        for role in ROLES:
+            files = calibfiles.find(role, self._extra_dirs)
 
-            def rank(p: Path, role=role) -> tuple[bool, float]:
+            def rank(f: calibfiles.Found, role=role) -> tuple[bool, bool, float]:
                 try:
-                    mtime = p.stat().st_mtime
+                    mtime = f.path.stat().st_mtime
                 except OSError:
                     mtime = 0.0
-                return (p.stem not in used[role], -mtime)
+                return (f.id not in used[role], f.legacy, -mtime)
 
-            out[role] = [p.stem for p in sorted(files, key=rank)]
-            out[f"{role}_in_use"] = [i for i in out[role] if i in used[role]]
+            ids: list[str] = []
+            for f in sorted(files, key=rank):
+                if f.id not in ids:
+                    ids.append(f.id)
+            out[role] = ids
+            out[f"{role}_in_use"] = [i for i in ids if i in used[role]]
         return out
+
+    def add_calibration_dir(self, folder: str) -> dict[str, Any]:
+        """Also look for calibration files under ``folder`` (a calibration root, the folder that
+        holds ``robots/`` and ``teleoperators/``, or one of those sub-folders' parents)."""
+        if not isinstance(folder, str) or not folder.strip():
+            raise WizardError("type a folder")
+        path = Path(folder.strip()).expanduser()
+        if not path.is_dir():
+            raise WizardError(f"{path} is not a folder on this computer")
+        # Accept the folder that holds the json files too: climb to its calibration root.
+        for kind, sub in (*calibfiles.CURRENT.values(), *calibfiles.LEGACY.values()):
+            if path.name == sub and path.parent.name == kind:
+                path = path.parent.parent
+                break
+        if path not in self._extra_dirs:
+            self._extra_dirs.append(path)
+        return self.calibration()
 
     def check_calibration(self, role: str, calib_dir: str | None = None) -> dict[str, Any]:
         """Read ``role``'s calibration from its motors and say which file holds the same values.
 
-        Opens the arm's serial port and only reads (see :mod:`armlab.calibcheck`). The matching
-        file is the one Connect will accept; no file matching means the arm was calibrated with a
-        file that is not here, or never."""
+        Opens the arm's serial port and only reads (see :mod:`armlab.calibcheck`). Every file on
+        this computer is compared, wherever it is (:mod:`armlab.calibfiles`). The matching file is
+        the one Connect will accept; one outside LeRobot's current folder is copied there on
+        save. No file matching means the arm was calibrated with a file that is not here, or
+        never."""
         if role not in ROLES:
             raise WizardError(f"unknown arm {role!r}")
         with self._lock:
@@ -525,10 +548,67 @@ class Wizard:
             raise WizardError(str(exc)) from exc
         finally:
             self._bus_lock.release()
-        folder = Path(calib_dir).expanduser() if calib_dir else cli_setup.default_calibration_dir()
-        files = calibcheck.compare(motors, folder, role)
-        matches = [f["id"] for f in files if f["match"]]
-        return {"role": role, "files": files, "matches": matches, "joints": len(motors)}
+        extra = [Path(calib_dir).expanduser()] if calib_dir else []
+        root = calibfiles.lerobot_root()
+        found = calibfiles.find(role, self._extra_dirs + extra)
+        files = calibcheck.compare_files(
+            motors,
+            [
+                (
+                    f.path,
+                    {
+                        "where": str(f.path.parent),
+                        "source": f.source,
+                        "legacy": f.legacy,
+                        # LeRobot will read it from there as it is (else it is copied on save)
+                        "in_place": f.path == calibfiles.current_path(root, role, f.id),
+                    },
+                )
+                for f in found
+            ],
+        )
+        matched: dict[str, Path] = {}
+        for f in files:
+            if f["match"] and f["id"] not in matched:
+                matched[f["id"]] = Path(f["path"])
+        self._matched[role] = matched
+        return {"role": role, "files": files, "matches": list(matched), "joints": len(motors)}
+
+    @staticmethod
+    def _device_calibration_root(name: str) -> Path | None:
+        """The ``calibration_dir`` of an existing device file, or None."""
+        import yaml
+
+        try:
+            data = yaml.safe_load((paths.devices_dir() / f"{name}.yaml").read_text("utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError):
+            return None
+        own = data.get("calibration_dir") if isinstance(data, dict) else None
+        return Path(own).expanduser() if isinstance(own, str) and own.strip() else None
+
+    def _bring_calibration(
+        self, role: str, calib_id: str, root: Path, device_root: Path | None = None
+    ) -> str | None:
+        """Copy the file the motors matched to where LeRobot 0.4+ reads it, if it is not there.
+
+        ``device_root``: the calibration folder of the device being updated. A match already in
+        place there needs no copy (the update keeps that folder)."""
+        source = self._matched[role].get(calib_id)
+        if source is None:
+            return None
+        if device_root is not None and source == calibfiles.current_path(
+            device_root, role, calib_id
+        ):
+            return None
+        try:
+            copied = calibfiles.bring_to(source, root, role, calib_id)
+        except calibfiles.CopyConflict as exc:
+            raise WizardError(str(exc)) from exc
+        except OSError as exc:
+            raise WizardError(f"could not copy {source}: {exc}") from exc
+        if copied:
+            log.info("calibration %s copied from %s to %s", calib_id, source, copied)
+        return str(copied) if copied else None
 
     def devices(self) -> dict[str, Any]:
         """This computer's device files, for "update an existing device". One with an arm on a port
@@ -595,6 +675,14 @@ class Wizard:
             )
             follower = (roles["follower"].device, f_id.strip())
             leader = (roles["leader"].device, l_id.strip())
+            # A matched file found elsewhere (an old LeRobot folder, another device's folder)
+            # is copied to where LeRobot reads it; nothing else in the folder changes.
+            device_root = self._device_calibration_root(name) if body.get("update") else None
+            copied = [
+                c
+                for role, calib_id in (("follower", follower[1]), ("leader", leader[1]))
+                if (c := self._bring_calibration(role, calib_id, folder, device_root))
+            ]
             if body.get("update"):
                 # Update an existing device: only ports, ids and cameras change, a backup stays.
                 path, backup, changed = cli_setup.update_device_file(
@@ -607,6 +695,7 @@ class Wizard:
                     "path": str(path),
                     "backup": str(backup) if backup else None,
                     "changed": changed,
+                    "copied": copied,
                     "next": f"armlab open --local {name}",
                 }
             if (paths.devices_dir() / f"{name}.yaml").exists():
@@ -631,6 +720,7 @@ class Wizard:
             "path": str(path),
             "backup": None,
             "changed": None,
+            "copied": copied,
             "next": f"armlab open --local {name}",
         }
 

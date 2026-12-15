@@ -19,7 +19,7 @@ const setupMixin = {
       cameras: { found: [], listed: false, hint: "" }, drafts: [], finding: false, findDone: false, findErrors: [],
       calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
       check: { follower: null, leader: null }, checking: { follower: false, leader: false },
-      checkError: { follower: "", leader: "" },
+      checkError: { follower: "", leader: "" }, extraDir: "", extraError: "",
       name: "so101", saved: null, devices: [], mode: "new", updateName: "",
     },
 
@@ -197,6 +197,22 @@ const setupMixin = {
         if (role === "follower") s.followerId = r.matches[0];
         else s.leaderId = r.matches[0];
       }
+    },
+    // Where a calibration file was found, when that is not LeRobot's own current folder.
+    setupFileWhere(f) {
+      const parts = [];
+      if (f.legacy) parts.push(T.setup.whereLegacy);
+      if (f.source && f.source !== "lerobot") parts.push(f.source === "added" ? T.setup.whereAdded : f.source);
+      if (f.match && !f.in_place) parts.push(T.setup.willCopy);
+      return parts.join(" · ");
+    },
+    async setupAddCalibrationDir() {
+      const s = this.setup;
+      s.extraError = "";
+      const r = await this.setupApi("POST", "/api/setup/calibration/dirs", { path: s.extraDir });
+      if (!r.ok) { s.extraError = r.error; return; }
+      s.calib = r;
+      s.extraDir = "";
     },
     setupCheckText(role) {
       const c = this.setup.check[role];
