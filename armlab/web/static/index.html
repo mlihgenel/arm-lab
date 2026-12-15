@@ -764,15 +764,49 @@
         <div class="panel-head"><h2 x-text="T.setup.calibrationTitle"></h2></div>
         <p class="hint" x-text="T.setup.calibrationHelp"></p>
         <dl class="facts"><div class="fact"><dt x-text="T.setup.calibDir"></dt><dd class="mono path" x-text="setup.calib.dir"></dd></div></dl>
-        <div class="setup-fields">
-          <label><span x-text="T.setup.followerId"></span><input type="text" x-model="setup.followerId" list="setup-f-ids" autocomplete="off" spellcheck="false"></label>
+        <div class="setup-role">
+          <h3 x-text="T.setup.follower"></h3>
+          <div class="btnrow">
+            <button class="btn primary small" :disabled="setup.checking.follower || !setup.roles.follower" @click="setupCheckCalibration('follower')"
+              x-text="setup.checking.follower ? T.setup.reading : T.setup.readArm"></button>
+            <span class="hint" x-show="setup.check.follower" x-text="setupCheckText('follower')"></span>
+          </div>
+          <p class="hint" role="alert" x-show="setup.checkError.follower" x-text="setup.checkError.follower"></p>
+          <ul class="setup-list mono" x-show="setup.check.follower">
+            <template x-for="f in (setup.check.follower || {}).files || []" :key="f.id">
+              <li><button class="btn small" :aria-pressed="setup.followerId === f.id" @click="setup.followerId = f.id" x-text="f.id"></button>
+                <span class="hint" x-text="f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))"></span></li>
+            </template>
+          </ul>
+          <div class="setup-fields">
+            <label><span x-text="T.setup.followerId"></span><input type="text" x-model="setup.followerId" list="setup-f-ids" autocomplete="off" spellcheck="false"></label>
+          </div>
           <datalist id="setup-f-ids"><template x-for="c in setup.calib.follower" :key="c"><option :value="c"></option></template></datalist>
-          <p class="hint" x-text="setupCalibrationMissing('follower') ? T.setup.calibMissing : T.setup.calibFound"></p>
-          <p class="hint" x-show="setup.calib.follower.length > 1" x-text="T.setup.severalCalib((setup.calib.follower_in_use || [])[0])"></p>
-          <label><span x-text="T.setup.leaderId"></span><input type="text" x-model="setup.leaderId" list="setup-l-ids" autocomplete="off" spellcheck="false"></label>
+          <p class="hint" role="alert" x-show="setupCheckWarning('follower')" x-text="setupCheckWarning('follower')"></p>
+          <p class="hint" x-show="!setup.check.follower" x-text="setupCalibrationMissing('follower') ? T.setup.calibMissing : T.setup.calibFound"></p>
+          <p class="hint" x-show="!setup.check.follower && setup.calib.follower.length > 1" x-text="T.setup.severalCalib((setup.calib.follower_in_use || [])[0])"></p>
+        </div>
+        <div class="setup-role">
+          <h3 x-text="T.setup.leader"></h3>
+          <div class="btnrow">
+            <button class="btn primary small" :disabled="setup.checking.leader || !setup.roles.leader" @click="setupCheckCalibration('leader')"
+              x-text="setup.checking.leader ? T.setup.reading : T.setup.readArm"></button>
+            <span class="hint" x-show="setup.check.leader" x-text="setupCheckText('leader')"></span>
+          </div>
+          <p class="hint" role="alert" x-show="setup.checkError.leader" x-text="setup.checkError.leader"></p>
+          <ul class="setup-list mono" x-show="setup.check.leader">
+            <template x-for="f in (setup.check.leader || {}).files || []" :key="f.id">
+              <li><button class="btn small" :aria-pressed="setup.leaderId === f.id" @click="setup.leaderId = f.id" x-text="f.id"></button>
+                <span class="hint" x-text="f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))"></span></li>
+            </template>
+          </ul>
+          <div class="setup-fields">
+            <label><span x-text="T.setup.leaderId"></span><input type="text" x-model="setup.leaderId" list="setup-l-ids" autocomplete="off" spellcheck="false"></label>
+          </div>
           <datalist id="setup-l-ids"><template x-for="c in setup.calib.leader" :key="c"><option :value="c"></option></template></datalist>
-          <p class="hint" x-text="setupCalibrationMissing('leader') ? T.setup.calibMissing : T.setup.calibFound"></p>
-          <p class="hint" x-show="setup.calib.leader.length > 1" x-text="T.setup.severalCalib((setup.calib.leader_in_use || [])[0])"></p>
+          <p class="hint" role="alert" x-show="setupCheckWarning('leader')" x-text="setupCheckWarning('leader')"></p>
+          <p class="hint" x-show="!setup.check.leader" x-text="setupCalibrationMissing('leader') ? T.setup.calibMissing : T.setup.calibFound"></p>
+          <p class="hint" x-show="!setup.check.leader && setup.calib.leader.length > 1" x-text="T.setup.severalCalib((setup.calib.leader_in_use || [])[0])"></p>
         </div>
         <div class="btnrow">
           <button class="btn" @click="setupGo('cameras')" x-text="T.setup.back"></button>

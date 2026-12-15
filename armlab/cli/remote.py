@@ -237,6 +237,8 @@ def _wait_for_tunnel(tunnel: subprocess.Popen, port: int, seconds: float = 10) -
 
 
 def run(args: argparse.Namespace) -> int:
+    # Other commands (`armlab open`) build their own Namespace and know nothing of --setup.
+    setup = getattr(args, "setup", False)
     if shutil.which("ssh") is None:
         print("error: ssh is not installed or not on PATH", file=sys.stderr)
         return 2
@@ -259,12 +261,12 @@ def run(args: argparse.Namespace) -> int:
         )
         return 1
 
-    if args.setup and (args.no_start or args.stop_on_exit):
+    if setup and (args.no_start or args.stop_on_exit):
         print(
             "error: --setup cannot be combined with --no-start or --stop-on-exit", file=sys.stderr
         )
         return 2
-    if not args.no_start and not args.setup:
+    if not args.no_start and not setup:
         words = ["start", "--port", str(port)]
         if cfg["device"]:
             words += ["--device", cfg["device"]]
@@ -281,7 +283,7 @@ def run(args: argparse.Namespace) -> int:
             print(f"error: starting the remote agent failed (exit {code})", file=sys.stderr)
             return code
 
-    if cfg["device"] and not args.no_start and not args.setup:
+    if cfg["device"] and not args.no_start and not setup:
         running = _remote_device(target, cfg["activate"])
         wanted = device_name(cfg["device"])
         if running is not None and running != wanted:
@@ -301,7 +303,7 @@ def run(args: argparse.Namespace) -> int:
     tunnel = subprocess.Popen(
         [
             "ssh",
-            "-tt" if args.setup else "-N",
+            "-tt" if setup else "-N",
             "-o",
             "ExitOnForwardFailure=yes",
             "-o",
@@ -312,7 +314,7 @@ def run(args: argparse.Namespace) -> int:
             f"127.0.0.1:{local}:127.0.0.1:{port}",
             "--",
             target,
-            *([setup_command] if args.setup else []),
+            *([setup_command] if setup else []),
         ]
     )
     try:
@@ -320,20 +322,20 @@ def run(args: argparse.Namespace) -> int:
             _panel_link(target, cfg["activate"], port, local)
             if (
                 _wait_for_tunnel(tunnel, local, SETUP_WAIT_S)
-                if args.setup
+                if setup
                 else _wait_for_tunnel(tunnel, local)
             )
             else None
         )
         if url is None or tunnel.poll() is not None:
-            if args.setup and tunnel.poll() == 127:
+            if setup and tunnel.poll() == 127:
                 print(_not_found_message(), file=sys.stderr)
                 return 127
             print(
                 "error: could not pair with the remote "
                 + (
                     "setup page; is an agent already running there? (`armlab stop` there first)"
-                    if args.setup
+                    if setup
                     else "agent; check the SSH host, agent port and matching arm-lab versions"
                 ),
                 file=sys.stderr,

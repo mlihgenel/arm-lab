@@ -334,6 +334,7 @@ def _open_remote(name: str, args: argparse.Namespace) -> int:
             no_start=False,
             stop_on_exit=False,
             no_browser=args.no_browser,
+            setup=False,
         )
     )
 

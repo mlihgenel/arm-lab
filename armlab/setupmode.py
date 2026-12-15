@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from armlab import cameradetect, camerasetup, paths, portsetup, serialports
+from armlab import calibcheck, cameradetect, camerasetup, paths, portsetup, serialports
 from armlab.cli import setup as cli_setup
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
@@ -35,6 +35,7 @@ log = logging.getLogger("armlab.setup")
 ROLES = ("follower", "leader")
 # macOS shows its camera-permission box during the first open and waits for the user.
 PROBE_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 8.0
+CALIB_READ_TIMEOUT_S = 45.0  # LeRobot's import alone takes ~10 s on the Orin
 DETECT_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 20.0  # one camera, all its modes
 INDEX_SCAN = 6  # macOS and Windows have no camera list: indexes 0..5 are tried
 MAX_MISSES = 3  # this many unopenable indexes in a row end the search
@@ -254,6 +255,7 @@ class Wizard:
         camera_list: Callable[[], list[str]] | None = None,
         on_step: Callable[[str, str], None] | None = None,
         detect: Callable[[str], dict[str, Any]] | None = None,
+        read_motors: Callable[[str, str, str | None], calibcheck.Calibration] | None = None,
     ) -> None:
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
@@ -261,6 +263,10 @@ class Wizard:
         self._on_step = on_step  # the mock bench moves its pretend cables here
         self._detect = detect or (lambda path: cameradetect.detect(path, DETECT_TIMEOUT_S))
         self._find_lock = threading.Lock()
+        self._read_motors = read_motors or (
+            lambda role, port, serial: calibcheck.read(role, port, serial, CALIB_READ_TIMEOUT_S)
+        )
+        self._bus_lock = threading.Lock()  # one serial port open at a time
         self._lock = threading.Lock()
         self._probe_lock = threading.Lock()
         self._before: tuple[SerialPort, ...] | None = None
@@ -492,6 +498,31 @@ class Wizard:
             out[f"{role}_in_use"] = [i for i in out[role] if i in used[role]]
         return out
 
+    def check_calibration(self, role: str, calib_dir: str | None = None) -> dict[str, Any]:
+        """Read ``role``'s calibration from its motors and say which file holds the same values.
+
+        Opens the arm's serial port and only reads (see :mod:`armlab.calibcheck`). The matching
+        file is the one Connect will accept; no file matching means the arm was calibrated with a
+        file that is not here, or never."""
+        if role not in ROLES:
+            raise WizardError(f"unknown arm {role!r}")
+        with self._lock:
+            port = self._roles.get(role)
+        if port is None:
+            raise WizardError(f"find the {role}'s port first")
+        if not self._bus_lock.acquire(blocking=False):
+            raise WizardError("an arm is being read already. Wait a moment.")
+        try:
+            motors = self._read_motors(role, port.device, port.serial_number)
+        except calibcheck.CalibCheckError as exc:
+            raise WizardError(str(exc)) from exc
+        finally:
+            self._bus_lock.release()
+        folder = Path(calib_dir).expanduser() if calib_dir else cli_setup.default_calibration_dir()
+        files = calibcheck.compare(motors, folder, role)
+        matches = [f["id"] for f in files if f["match"]]
+        return {"role": role, "files": files, "matches": matches, "joints": len(motors)}
+
     def save(self, body: dict[str, Any]) -> dict[str, Any]:
         """Write the device file from what was found. An existing device is never replaced."""
         with self._lock:
@@ -600,6 +631,22 @@ class MockBench:
             "requested": {"width": draft.width, "height": draft.height, "fps": draft.fps},
         }
 
+    MOTORS = {
+        joint: {"homing_offset": 10 * i, "range_min": 800 + i, "range_max": 3200 + i}
+        for i, joint in enumerate(
+            ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+        )
+    }
+
+    def read_motors(self, role: str, port: str, serial: str | None) -> calibcheck.Calibration:
+        """The pretend motors' calibration (the leader's offsets differ from the follower's)."""
+        if port == self.unplugged:
+            raise calibcheck.CalibCheckError(f"the {role} arm did not answer on {port} (mock)")
+        shift = 0 if role == "follower" else 1
+        return {
+            j: {**v, "homing_offset": v["homing_offset"] + shift} for j, v in self.MOTORS.items()
+        }
+
     def wizard(self) -> Wizard:
         return Wizard(
             scan=self.scan,
@@ -607,6 +654,7 @@ class MockBench:
             camera_list=self.camera_list,
             on_step=self.on_step,
             detect=self.detect,
+            read_motors=self.read_motors,
         )
 
 

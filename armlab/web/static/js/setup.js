@@ -18,6 +18,8 @@ const setupMixin = {
       step: "ports", ports: [], roles: {}, pending: null, removed: {}, error: "", busy: false,
       cameras: { found: [], listed: false, hint: "" }, drafts: [], finding: false, findDone: false, findErrors: [],
       calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
+      check: { follower: null, leader: null }, checking: { follower: false, leader: false },
+      checkError: { follower: "", leader: "" },
       name: "so101", saved: null,
     },
 
@@ -152,6 +154,34 @@ const setupMixin = {
       this.setup.calib = r;
       if (!this.setup.followerId) this.setup.followerId = r.follower[0] || "follower_arm";
       if (!this.setup.leaderId) this.setup.leaderId = r.leader[0] || "leader_arm";
+    },
+    // Read the arm's calibration from its motors (read only) and pick the file that holds the same
+    // values: the one Connect will accept. No guessing by name or date.
+    async setupCheckCalibration(role) {
+      const s = this.setup;
+      s.checking[role] = true;
+      s.checkError[role] = "";
+      const r = await this.setupApi("POST", "/api/setup/calibration/check", { role }, 120000);
+      s.checking[role] = false;
+      if (!r.ok) { s.checkError[role] = r.error; s.check[role] = null; return; }
+      s.check[role] = r;
+      if (r.matches.length === 1) {
+        if (role === "follower") s.followerId = r.matches[0];
+        else s.leaderId = r.matches[0];
+      }
+    },
+    setupCheckText(role) {
+      const c = this.setup.check[role];
+      if (!c) return "";
+      if (c.matches.length === 1) return T.setup.calibMatch(c.matches[0]);
+      if (c.matches.length > 1) return T.setup.calibSeveralMatch(c.matches.join(", "));
+      return T.setup.calibNoMatch;
+    },
+    // The chosen id is not the one the motors hold: Connect would refuse it.
+    setupCheckWarning(role) {
+      const c = this.setup.check[role];
+      const id = (role === "follower" ? this.setup.followerId : this.setup.leaderId).trim();
+      return c && c.matches.length && !c.matches.includes(id) ? T.setup.calibNotThis(id) : "";
     },
     setupCalibrationMissing(role) {
       const id = role === "follower" ? this.setup.followerId : this.setup.leaderId;

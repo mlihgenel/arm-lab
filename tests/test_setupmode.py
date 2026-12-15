@@ -431,3 +431,37 @@ def test_calibration_offers_the_id_another_device_uses_then_the_newest(wizard, d
     assert out["leader_in_use"] == ["my_leader"]
     (paths.devices_dir() / "broken.yaml").write_text(": not yaml : [")
     assert wizard.calibration()["leader"][0] == "my_leader"  # a broken file is skipped
+
+
+# ------------------------------------------------------------------------------ calibration check
+
+
+def test_check_calibration_picks_the_file_the_motors_hold(wizard, bench, dirs):
+    from tests.test_calibcheck import write
+
+    find_both(wizard)
+    leader_motors = bench.read_motors("leader", "/dev/mock-leader", None)
+    stale = {j: {**v, "range_max": v["range_max"] - 50} for j, v in leader_motors.items()}
+    write(dirs / "calib", "leader", "leader", stale)
+    write(dirs / "calib", "leader", "my_leader", leader_motors)
+    out = wizard.check_calibration("leader")
+    assert out["matches"] == ["my_leader"]
+    assert [f["id"] for f in out["files"]] == ["my_leader", "leader"]
+    # the follower's motors hold other values: none of the leader's files is the follower's
+    assert wizard.check_calibration("follower")["matches"] == []
+
+
+def test_check_calibration_needs_the_port_and_a_live_arm(wizard, bench):
+    with pytest.raises(WizardError, match="find the leader's port first"):
+        wizard.check_calibration("leader")
+    find_both(wizard)
+    bench.unplugged = "/dev/mock-leader"
+    with pytest.raises(WizardError, match="did not answer"):
+        wizard.check_calibration("leader")
+    with pytest.raises(WizardError, match="unknown arm"):
+        wizard.check_calibration("camera")
+
+
+def test_check_calibration_over_http_needs_a_role(client):
+    r = client.post("/api/setup/calibration/check", json={"role": "leader"})
+    assert r.status_code == 400 and "port first" in r.json()["error"]
