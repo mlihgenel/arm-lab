@@ -5,9 +5,10 @@
 
 const SETUP_STEPS = ["ports", "cameras", "calibration", "save"];
 
+// A camera typed by hand (the Advanced part). Found cameras come ready from the agent.
 function blankCamera(index) {
   return {
-    name: index === 0 ? "front" : `camera${index + 1}`, path: "", width: 640, height: 480, fps: 30,
+    auto: false, name: index === 0 ? "front" : `camera${index + 1}`, path: "", width: 640, height: 480, fps: 30,
     image: "", facts: null, error: "", busy: false,
   };
 }
@@ -15,7 +16,7 @@ function blankCamera(index) {
 const setupMixin = {
     setup: {
       step: "ports", ports: [], roles: {}, pending: null, removed: {}, error: "", busy: false,
-      cameras: { found: [], listed: false, hint: "" }, drafts: [blankCamera(0)],
+      cameras: { found: [], listed: false, hint: "" }, drafts: [], finding: false, findDone: false, findErrors: [],
       calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
       name: "so101", saved: null,
     },
@@ -23,14 +24,14 @@ const setupMixin = {
     setupMode() { return Boolean(this.cfg && this.cfg.setup); },
 
     // Always POST/GET with the tab credential. A POST needs the operator tab: take control first.
-    async setupApi(method, path, body) {
+    async setupApi(method, path, body, timeoutMs = 20000) {
       if (method === "POST" && !this.operator) await this.changeControl("take");
       try {
         const r = await panelFetch(path, {
           method,
           headers: body === undefined ? {} : { "Content-Type": "application/json" },
           body: body === undefined ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         let data = null;
         try { data = await r.json(); } catch (e) { /* not JSON */ }
@@ -94,7 +95,22 @@ const setupMixin = {
       const r = await this.setupApi("GET", "/api/setup/cameras");
       if (!r.ok) return;
       this.setup.cameras = r;
-      if (r.found.length && !this.setup.drafts[0].path) this.setup.drafts[0].path = r.found[0];
+    },
+    // Open every camera and measure what it really gives; the user does not type a size or a rate.
+    async setupFindCameras() {
+      const s = this.setup;
+      s.finding = true;
+      s.error = "";
+      const r = await this.setupApi("POST", "/api/setup/cameras/find", undefined, 300000);
+      s.finding = false;
+      if (!r.ok) { s.error = r.error; return; }
+      const found = r.found.map((c) => ({
+        auto: true, name: c.name, path: c.path, width: c.width, height: c.height, fps: c.fps,
+        image: c.image, facts: { width: c.width, height: c.height, fps: c.fps, measured: true }, error: "", busy: false,
+      }));
+      s.drafts = [...found, ...s.drafts.filter((d) => !d.auto)];
+      s.findErrors = r.errors || [];
+      s.findDone = true;
     },
     setupAddCamera() {
       if (this.setup.drafts.length < (this.setup.cameras.max || 6)) {
@@ -112,10 +128,22 @@ const setupMixin = {
       d.busy = false;
       if (!r.ok) { d.error = r.error; d.image = ""; d.facts = null; return; }
       d.image = r.image;
-      d.facts = { width: r.width, height: r.height, fps: r.fps };
+      d.facts = { width: r.width, height: r.height, fps: r.fps, requested: r.requested };
     },
     setupCameraFacts(d) {
-      return d.facts ? T.setup.cameraFacts(d.facts.width, d.facts.height, d.facts.fps) : "";
+      if (!d.facts) return "";
+      return d.facts.measured
+        ? T.setup.measuredFacts(d.facts.width, d.facts.height, d.facts.fps)
+        : T.setup.cameraFacts(d.facts.width, d.facts.height, d.facts.fps);
+    },
+    // A hand-typed mode the camera did not deliver: the page says so, and what to use instead.
+    setupCameraMismatch(d) {
+      const f = d.facts;
+      if (!f || f.measured || !f.requested) return "";
+      const r = f.requested;
+      const sizeOff = f.width !== r.width || f.height !== r.height;
+      const fpsOff = f.fps !== null && f.fps < 0.8 * r.fps;
+      return sizeOff || fpsOff ? T.setup.mismatch(r.width, r.height, r.fps, f.width, f.height, f.fps) : "";
     },
 
     async setupLoadCalibration() {

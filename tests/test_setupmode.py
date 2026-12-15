@@ -322,3 +322,75 @@ def test_the_child_prints_one_json_line_even_when_the_camera_is_bad(capsys):
     assert "error" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert setupmode._probe_main(['{"path": "-x", "width": 1, "height": 1, "fps": 1}']) == 0
     assert "error" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+# ------------------------------------------------------------------------------ find cameras
+
+
+def test_finding_cameras_measures_each_one_and_picks_a_mode_that_is_real(wizard):
+    out = wizard.find_cameras()
+    front, wrist = out["found"]
+    assert (front["name"], front["width"], front["height"], front["fps"]) == ("front", 640, 480, 30)
+    # the wrist camera drops frames at 30, so the search settles on 15
+    assert (wrist["name"], wrist["fps"]) == ("camera2", 15)
+    assert front["image"].startswith("data:image/jpeg;base64,")
+    assert out["errors"] == []
+
+
+def test_a_camera_that_does_not_open_is_reported_and_does_not_stop_the_others(bench):
+    bench.camera_list = lambda: ["/dev/missing-0", "/dev/v4l/by-id/mock-front-video-index0"]
+    wizard = bench.wizard()
+    wizard._camera_list = bench.camera_list
+    out = wizard.find_cameras()
+    assert [c["path"] for c in out["found"]] == ["/dev/v4l/by-id/mock-front-video-index0"]
+    assert "did not open" in out["errors"][0]
+
+
+def test_the_search_gives_up_after_a_few_failures_in_a_row(bench, monkeypatch):
+    from armlab import setupmode
+
+    seen = []
+
+    def detect(path):
+        seen.append(path)
+        raise setupmode.cameradetect.DetectError("not authorized")
+
+    wizard = Wizard(
+        scan=bench.scan,
+        probe=bench.probe,
+        camera_list=lambda: [str(i) for i in range(10)],
+        detect=detect,
+    )
+    out = wizard.find_cameras()
+    assert out["found"] == [] and len(seen) == setupmode.MAX_MISSES
+    assert out["errors"] == ["not authorized"] * setupmode.MAX_MISSES
+
+
+def test_two_searches_at_once_are_refused(bench):
+    import threading
+
+    gate, started = threading.Event(), threading.Event()
+
+    def slow(path):
+        started.set()
+        gate.wait(5)
+        return bench.detect(path)
+
+    wizard = Wizard(
+        scan=bench.scan,
+        probe=bench.probe,
+        camera_list=lambda: ["/dev/v4l/by-id/mock-front"],
+        detect=slow,
+    )
+    first = threading.Thread(target=wizard.find_cameras)
+    first.start()
+    started.wait(5)
+    with pytest.raises(WizardError, match="already running"):
+        wizard.find_cameras()
+    gate.set()
+    first.join(5)
+
+
+def test_find_cameras_over_http(client):
+    body = client.post("/api/setup/cameras/find").json()
+    assert body["ok"] and len(body["found"]) == 2

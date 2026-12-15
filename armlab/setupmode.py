@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from armlab import camerasetup, paths, portsetup, serialports
+from armlab import cameradetect, camerasetup, paths, portsetup, serialports
 from armlab.cli import setup as cli_setup
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
@@ -35,6 +35,9 @@ log = logging.getLogger("armlab.setup")
 ROLES = ("follower", "leader")
 # macOS shows its camera-permission box during the first open and waits for the user.
 PROBE_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 8.0
+DETECT_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 20.0  # one camera, all its modes
+INDEX_SCAN = 6  # macOS and Windows have no camera list: indexes 0..5 are tried
+MAX_MISSES = 3  # this many unopenable indexes in a row end the search
 PROBE_FRAMES = 8  # let auto exposure settle; the last frame is shown
 SETUP_MESSAGE = "Setup mode: no arm is connected. Finish the setup, then run `armlab open`."
 
@@ -231,11 +234,14 @@ class Wizard:
         probe: Callable[[camerasetup.CameraDraft], tuple[bytes, dict[str, Any]]] = probe_camera,
         camera_list: Callable[[], list[str]] | None = None,
         on_step: Callable[[str, str], None] | None = None,
+        detect: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
         self._camera_list = camera_list or cli_setup.cameras
         self._on_step = on_step  # the mock bench moves its pretend cables here
+        self._detect = detect or (lambda path: cameradetect.detect(path, DETECT_TIMEOUT_S))
+        self._find_lock = threading.Lock()
         self._lock = threading.Lock()
         self._probe_lock = threading.Lock()
         self._before: tuple[SerialPort, ...] | None = None
@@ -343,6 +349,49 @@ class Wizard:
             "defaults": {"width": 640, "height": 480, "fps": 30},
             "max": camerasetup.MAX_CAMERAS,
         }
+
+    def find_cameras(self) -> dict[str, Any]:
+        """Open every camera this computer has, one after the other, and measure what each one
+        really delivers. The answer is ready to save: a name, a path, a size and a rate that were
+        seen, not typed. This opens cameras, so it runs only when the user asks."""
+        if not self._find_lock.acquire(blocking=False):
+            raise WizardError("a camera search is already running. Wait a moment.")
+        try:
+            candidates = self._camera_list() or (
+                [] if sys.platform.startswith("linux") else [str(i) for i in range(INDEX_SCAN)]
+            )
+            found: list[dict[str, Any]] = []
+            errors: list[str] = []
+            misses = 0
+            for path in candidates:
+                if len(found) >= camerasetup.MAX_CAMERAS:
+                    break
+                try:
+                    reply = self._detect(path)
+                    mode = cameradetect.choose_mode(reply["modes"])
+                    if mode is None:
+                        raise cameradetect.DetectError(f"camera {path!r} gave no picture")
+                except (cameradetect.DetectError, WizardError) as exc:
+                    errors.append(str(exc))
+                    misses += 1
+                    if misses >= MAX_MISSES:
+                        break
+                    continue
+                misses = 0
+                found.append(
+                    {
+                        "path": path,
+                        "name": camerasetup.DEFAULT_NAME
+                        if not found
+                        else f"camera{len(found) + 1}",
+                        "image": "data:image/jpeg;base64," + reply["jpeg"],
+                        **mode,
+                        "modes": reply["modes"],
+                    }
+                )
+            return {"found": found, "errors": errors[:3], "searched": len(candidates)}
+        finally:
+            self._find_lock.release()
 
     def preview(self, body: dict[str, Any]) -> dict[str, Any]:
         """One frame from one camera, as a data URL, plus what the camera really gave."""
@@ -480,6 +529,22 @@ class MockBench:
     def camera_list(self) -> list[str]:
         return list(self.CAMERAS)
 
+    def detect(self, path: str) -> dict[str, Any]:
+        """What the pretend cameras deliver: the front one as asked, the wrist one dropping
+        frames, so the search has to look for a mode it really does."""
+        if "missing" in path:
+            raise cameradetect.DetectError(f"camera {path!r} did not open (mock).")
+        jpeg, _ = self.probe(camerasetup.CameraDraft("probe", path, 640, 480, 30))
+        if "wrist" in path:
+            modes = [
+                {"asked": [640, 480, 30], "width": 640, "height": 480, "fps": 14.8},
+                {"asked": [1280, 720, 30], "width": 1280, "height": 720, "fps": 9.1},
+                {"asked": [640, 480, 15], "width": 640, "height": 480, "fps": 15.0},
+            ]
+        else:
+            modes = [{"asked": [640, 480, 30], "width": 640, "height": 480, "fps": 29.9}]
+        return {"jpeg": base64.b64encode(jpeg).decode(), "modes": modes}
+
     def probe(self, draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]:
         import numpy as np
 
@@ -504,6 +569,7 @@ class MockBench:
             probe=self.probe,
             camera_list=self.camera_list,
             on_step=self.on_step,
+            detect=self.detect,
         )
 
 

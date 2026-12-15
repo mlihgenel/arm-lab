@@ -364,6 +364,10 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
     async def setup_cameras() -> JSONResponse:
         return await answer(wizard.cameras)
 
+    @app.post("/api/setup/cameras/find")
+    async def setup_find_cameras() -> JSONResponse:
+        return await answer(wizard.find_cameras)
+
     @app.post("/api/setup/camera/preview")
     async def setup_preview(request: Request) -> JSONResponse:
         try:
