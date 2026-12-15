@@ -45,6 +45,14 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--camera-fps", type=int, default=30, help="frames per second (default 30)")
     p.add_argument("--force", action="store_true", help="overwrite an existing device file")
     p.add_argument(
+        "--web",
+        action="store_true",
+        help="set up in the browser (a panel without an arm) instead of the terminal",
+    )
+    p.add_argument("--port", type=int, default=None, help="with --web: panel port (default 8000)")
+    p.add_argument("--no-open", action="store_true", help="with --web: do not open the browser")
+    p.add_argument("--mock", action="store_true", help="with --web: pretend ports and cameras")
+    p.add_argument(
         "--yes", action="store_true", help="never ask; fail if a required value is missing"
     )
 
@@ -124,8 +132,12 @@ def _scan_ports() -> tuple[SerialPort, ...]:
     return portsetup.candidate_ports(ports, key=serialports.port_key)
 
 
-def _unplugged(before: tuple[SerialPort, ...], role: str) -> SerialPort:
-    delta = portsetup.unplug_delta(before, _scan_ports(), key=serialports.port_key)
+def _unplugged(
+    before: tuple[SerialPort, ...], role: str, after: tuple[SerialPort, ...] | None = None
+) -> SerialPort:
+    delta = portsetup.unplug_delta(
+        before, _scan_ports() if after is None else after, key=serialports.port_key
+    )
     if len(delta.removed) != 1:
         raise SetupError(f"expected one port to disappear, saw {len(delta.removed)}; try again")
     if delta.added:
@@ -341,6 +353,13 @@ server:
 
 
 def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
+    if getattr(args, "web", False):
+        from armlab.setupserver import serve
+
+        return serve(args)
+    if getattr(args, "mock", False) or getattr(args, "no_open", False):
+        print("error: --mock and --no-open only work with --web", file=sys.stderr)
+        return 2
     interactive = not args.yes and sys.stdin.isatty()
     if ask is None and interactive:
         ask = input
@@ -406,15 +425,45 @@ def _run(args: argparse.Namespace, ask: Ask | None) -> Path:
             match = portsetup.compare_identity(port, current, key=serialports.port_key)
             if match.status != "match":
                 raise SetupError(f"the {role} serial port changed during setup; try again")
-    serials = _validate_roles(follower_port, leader_port, current)
-    text = render(
+    return write_device_file(
         name,
         (follower_port, follower_id),
         (leader_port, leader_id),
-        str(calib_dir),
+        calib_dir,
         drafts,
-        serials,
+        force=args.force,
     )
+
+
+def write_device_file(
+    name: str,
+    follower: tuple[str, str],
+    leader: tuple[str, str],
+    calib_dir: Path,
+    drafts: list[CameraDraft],
+    *,
+    force: bool = False,
+    scan: Callable[[], tuple[SerialPort, ...]] | None = None,
+) -> Path:
+    """Check, render and write one device file (and make it the default if there is none yet).
+
+    The terminal and the panel's setup page both end here, so they accept and refuse the same
+    things. Nothing is written when anything is wrong.
+    """
+    if not DEVICE_NAME_RE.fullmatch(name) or name.lower().endswith((".yaml", ".yml", ".rest")):
+        # A name with a slash would be read as a path, and no command could find the device.
+        raise SetupError(
+            f"{name!r} is not a device name: use letters, digits, - and _ (no slash, no .yaml)"
+        )
+    path = paths.devices_dir() / f"{name}.yaml"
+    if path.exists() and not force:
+        raise SetupError(f"{path} exists; pass --force to overwrite or choose another --name")
+    try:
+        drafts = camerasetup.validate(list(drafts))
+    except camerasetup.CameraSetupError as exc:
+        raise SetupError(str(exc)) from exc
+    serials = _validate_roles(follower[0], leader[0], (scan or _scan_ports)())
+    text = render(name, follower, leader, str(calib_dir), drafts, serials)
     try:
         # Check it in memory first, so nothing is written (or replaced) when it is not valid.
         DeviceConfig.model_validate(yaml.safe_load(text))

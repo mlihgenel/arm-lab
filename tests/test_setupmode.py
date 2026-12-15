@@ -1,0 +1,324 @@
+"""The panel's setup wizard: ports by unplugging, camera preview, saving a device file.
+
+Nothing here touches a real serial port or camera: the wizard gets a pretend bench.
+"""
+
+from __future__ import annotations
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from armlab import paths
+from armlab.protocol import CommandType
+from armlab.setupmode import MockBench, SetupWorker, Wizard, WizardError
+from armlab.web import app as webapp
+
+
+@pytest.fixture
+def dirs(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("HF_LEROBOT_CALIBRATION", str(tmp_path / "calib"))
+    return tmp_path
+
+
+@pytest.fixture
+def bench():
+    return MockBench()
+
+
+@pytest.fixture
+def wizard(bench):
+    return bench.wizard()
+
+
+@pytest.fixture
+def client(wizard, dirs):
+    app = webapp.create_app(SetupWorker(), sessions=None, setup=wizard)
+    with TestClient(app, base_url="http://localhost") as c:
+        yield c
+
+
+def find_both(wizard):
+    for role in ("follower", "leader"):
+        wizard.identify(role, "start")
+        wizard.identify(role, "removed")
+        wizard.identify(role, "returned")
+
+
+def test_cable_pull_finds_the_right_port_for_each_arm(wizard):
+    wizard.identify("follower", "start")
+    removed = wizard.identify("follower", "removed")
+    assert removed["removed"]["follower"]["device"] == "/dev/mock-follower"
+    state = wizard.identify("follower", "returned")
+    assert state["roles"]["follower"]["device"] == "/dev/mock-follower"
+    find_both(wizard)
+    roles = wizard.state()["roles"]
+    assert roles["follower"]["device"] == "/dev/mock-follower"
+    assert roles["leader"]["device"] == "/dev/mock-leader"
+
+
+def test_a_cable_that_does_not_come_back_is_refused(wizard, bench):
+    wizard.identify("follower", "start")
+    wizard.identify("follower", "removed")
+    wizard._on_step = lambda *_: None  # the cable stays out
+    with pytest.raises(WizardError, match="did not come back"):
+        wizard.identify("follower", "returned")
+    assert "follower" not in wizard.state()["roles"]
+
+
+def test_two_ports_missing_at_start_ask_to_plug_in(bench):
+    bench.PORTS = bench.PORTS[:1]
+    with pytest.raises(WizardError, match="found 1 serial port"):
+        bench.wizard().identify("follower", "start")
+
+
+def test_steps_out_of_order_are_refused(wizard):
+    with pytest.raises(WizardError, match="start finding"):
+        wizard.identify("follower", "removed")
+    with pytest.raises(WizardError, match="unplug the cable first"):
+        wizard.identify("follower", "returned")
+    with pytest.raises(WizardError, match="unknown role"):
+        wizard.identify("camera", "start")
+    with pytest.raises(WizardError, match="unknown step"):
+        wizard.identify("follower", "dance")
+
+
+def test_one_adapter_cannot_be_both_arms(wizard):
+    with pytest.raises(WizardError, match="same serial port"):
+        wizard.choose("/dev/mock-follower", "/dev/mock-follower")
+    with pytest.raises(WizardError, match="not listed"):
+        wizard.choose("/dev/mock-follower", "/dev/not-there")
+
+
+def test_choose_from_the_list(wizard):
+    state = wizard.choose("/dev/mock-follower", "/dev/mock-leader")
+    assert state["roles"]["leader"]["serial"] == "MOCK-L-0002"
+
+
+def test_preview_returns_a_picture_and_what_the_camera_gave(wizard):
+    out = wizard.preview({"path": "/dev/v4l/by-id/mock-front-video-index0", "fps": 30})
+    assert out["image"].startswith("data:image/jpeg;base64,")
+    assert out["requested"] == {"width": 640, "height": 480, "fps": 30}
+
+
+def test_preview_refuses_bad_cameras_before_opening_anything(wizard):
+    for body in (
+        {"path": ""},
+        {"path": "-x"},
+        {"path": "0", "fps": 0},
+        {"path": "0", "fps": True},
+        {"path": "0", "width": "wide"},
+        {"path": "0", "width": 6.5},
+        {"path": 0},
+        {"path": "0", "name": ["x"]},
+        {"path": "none"},
+    ):
+        with pytest.raises(WizardError):
+            wizard.preview(body)
+
+
+def test_a_camera_that_hangs_times_out_and_frees_the_slot(bench, monkeypatch):
+    import threading
+
+    from armlab import setupmode
+
+    monkeypatch.setattr(setupmode, "PROBE_TIMEOUT_S", 0.2)
+    release = threading.Event()
+
+    def hang(draft):
+        release.wait(5)
+        return b"", {}
+
+    wizard = Wizard(scan=bench.scan, probe=hang, camera_list=bench.camera_list)
+    with pytest.raises(WizardError, match="did not answer"):
+        wizard.preview({"path": "0"})
+    release.set()
+    # The slot is free again for the next preview.
+    wizard._probe = bench.probe
+    assert wizard.preview({"path": "/dev/v4l/by-id/mock-front-video-index0"})["image"]
+
+
+def test_save_writes_the_same_file_the_terminal_would(wizard, dirs):
+    find_both(wizard)
+    out = wizard.save(
+        {
+            "name": "bench",
+            "follower_id": "f1",
+            "leader_id": "l1",
+            "cameras": [
+                {"name": "front", "path": "/dev/v4l/by-id/mock-front-video-index0"},
+                {"name": "wrist", "path": "/dev/v4l/by-id/mock-wrist-video-index0", "fps": 15},
+            ],
+        }
+    )
+    assert out["next"] == "armlab open --local bench"
+    text = (paths.devices_dir() / "bench.yaml").read_text()
+    data = yaml.safe_load(text)
+    assert data["robot"]["port"] == "/dev/mock-follower"
+    assert data["robot"]["usb_serial"] == "MOCK-F-0001"
+    assert data["teleop"]["id"] == "l1"
+    assert list(data["cameras"]) == ["front", "wrist"] and data["cameras"]["wrist"]["fps"] == 15
+    assert yaml.safe_load((paths.config_dir() / "config.yaml").read_text())["default_device"] == (
+        "bench"
+    )
+
+
+def test_save_never_replaces_an_existing_device(wizard, dirs):
+    find_both(wizard)
+    body = {"name": "bench", "follower_id": "f", "leader_id": "l", "cameras": []}
+    wizard.save(body)
+    before = (paths.devices_dir() / "bench.yaml").read_text()
+    with pytest.raises(WizardError, match="already exists"):
+        wizard.save({**body, "follower_id": "other"})
+    assert (paths.devices_dir() / "bench.yaml").read_text() == before
+
+
+@pytest.mark.parametrize(
+    "patch, message",
+    [
+        ({"name": "../evil"}, "not a device name"),
+        ({"name": "x.yaml"}, "not a device name"),
+        ({"follower_id": " "}, "calibration id"),
+        ({"cameras": "front"}, "list of objects"),
+        ({"cameras": [{"name": "a", "path": "0"}, {"name": "a", "path": "1"}]}, "two cameras"),
+        ({"cameras": [{"name": "a", "path": "0"}, {"name": "b", "path": "00"}]}, "same camera"),
+    ],
+)
+def test_save_refuses_bad_input_and_writes_nothing(wizard, dirs, patch, message):
+    find_both(wizard)
+    body = {"name": "bench", "follower_id": "f", "leader_id": "l", "cameras": []} | patch
+    with pytest.raises(WizardError, match=message):
+        wizard.save(body)
+    assert not list(paths.devices_dir().glob("*.yaml"))
+    assert not (paths.config_dir() / "config.yaml").exists()
+
+
+def test_save_needs_both_ports_found_first(wizard, dirs):
+    wizard.identify("follower", "start")
+    wizard.identify("follower", "removed")
+    wizard.identify("follower", "returned")
+    with pytest.raises(WizardError, match="both arm ports"):
+        wizard.save({"name": "bench", "follower_id": "f", "leader_id": "l"})
+
+
+def test_save_notices_a_port_that_vanished_after_it_was_found(wizard, bench, dirs):
+    find_both(wizard)
+    bench.unplugged = "/dev/mock-leader"
+    with pytest.raises(WizardError, match="leader port changed"):
+        wizard.save({"name": "bench", "follower_id": "f", "leader_id": "l"})
+    assert not list(paths.devices_dir().glob("*.yaml"))
+
+
+def test_calibration_lists_the_ids_that_exist(wizard, dirs):
+    folder = dirs / "calib"
+    (folder / "robots" / "so_follower").mkdir(parents=True)
+    (folder / "robots" / "so_follower" / "my_f.json").write_text("{}")
+    out = wizard.calibration()
+    assert out["follower"] == ["my_f"] and out["leader"] == []
+
+
+# ------------------------------------------------------------------------------ the HTTP side
+
+
+def test_the_wizard_is_reachable_over_http(client):
+    assert client.get("/api/setup/ports").json()["ports"]
+    r = client.post("/api/setup/ports/identify", json={"role": "follower", "step": "start"})
+    assert r.status_code == 200 and r.json()["pending"] == "follower"
+    r = client.post("/api/setup/ports/identify", json={"role": "follower", "step": "returned"})
+    assert r.status_code == 400 and "unplug the cable first" in r.json()["error"]
+    assert client.get("/api/setup/cameras").json()["listed"] is True
+    assert client.get("/api/setup/calibration").json()["follower"] == []
+
+
+def test_bad_bodies_are_400_not_500(client):
+    for path in ("/api/setup/ports/identify", "/api/setup/camera/preview", "/api/setup/save"):
+        assert client.post(path, content=b"not json").status_code == 400
+        assert client.post(path, json=["a list"]).status_code == 400
+    assert client.post("/api/setup/camera/preview", json={"path": []}).status_code == 400
+
+
+def test_setup_routes_exist_only_in_setup_mode(dirs):
+    class Plain(SetupWorker):
+        pass
+
+    app = webapp.create_app(Plain(), sessions=None)
+    with TestClient(app, base_url="http://localhost") as c:
+        assert c.get("/api/setup/ports").status_code == 404
+
+
+def test_setup_mode_has_no_arm_to_command_but_estop_still_answers(client):
+    refused = client.post("/api/cmd", json={"type": CommandType.TELEOP_START.value, "v": 1}).json()
+    assert refused["code"] == "unsupported"
+    assert client.post("/api/estop").json()["type"] == "ack"
+    assert client.post("/api/stop").json()["type"] == "ack"
+    assert client.get("/api/config").json()["setup"] is True
+    assert client.get("/api/status").json()["state"] == "DISCONNECTED"
+
+
+# ------------------------------------------------------------------------------ the child process
+
+
+def _fake_run(monkeypatch, stdout="", stderr="", timeout=False):
+    import subprocess
+
+    from armlab import setupmode
+
+    def run(cmd, **kw):
+        assert cmd[1:4] == ["-m", "armlab.setupmode", "--probe"]
+        # the child must die before the wizard gives up
+        assert kw["timeout"] < setupmode.PROBE_TIMEOUT_S
+        if timeout:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def _draft():
+    from armlab.camerasetup import CameraDraft
+
+    return CameraDraft("front", "0")
+
+
+def test_the_real_probe_reads_the_childs_last_line_after_opencv_noise(monkeypatch):
+    import base64
+    import json
+
+    from armlab import setupmode
+
+    reply = {"jpeg": base64.b64encode(b"jpeg!").decode(), "facts": {"width": 1, "height": 2}}
+    _fake_run(monkeypatch, stdout="OpenCV: some note\n" + json.dumps(reply) + "\n")
+    assert setupmode.probe_camera(_draft()) == (b"jpeg!", {"width": 1, "height": 2})
+
+
+def test_the_real_probe_passes_the_childs_error_on(monkeypatch):
+    from armlab import setupmode
+
+    _fake_run(monkeypatch, stdout='{"error": "camera \'0\' did not open."}\n')
+    with pytest.raises(WizardError, match="did not open"):
+        setupmode.probe_camera(_draft())
+
+
+def test_the_real_probe_survives_a_child_that_crashes_or_hangs(monkeypatch):
+    from armlab import setupmode
+
+    _fake_run(monkeypatch, stdout="", stderr="Traceback...\nSegmentation fault")
+    with pytest.raises(WizardError, match="Segmentation fault"):
+        setupmode.probe_camera(_draft())
+    _fake_run(monkeypatch, timeout=True)
+    with pytest.raises(WizardError, match="did not answer"):
+        setupmode.probe_camera(_draft())
+
+
+def test_the_child_prints_one_json_line_even_when_the_camera_is_bad(capsys):
+    import json
+
+    from armlab import setupmode
+
+    assert setupmode._probe_main(["not json"]) == 0
+    assert "error" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert setupmode._probe_main(['{"path": "-x", "width": 1, "height": 1, "fps": 1}']) == 0
+    assert "error" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])

@@ -22,6 +22,7 @@
 <script defer src="/static/js/jobs.js"></script>
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
+<script defer src="/static/js/setup.js"></script>
 <script defer src="/static/js/router.js"></script>
 <script defer src="/static/js/panel.js"></script>
 <script defer src="/static/alpine.min.js"></script>
@@ -36,17 +37,19 @@
     <span class="title logo" role="img" :aria-label="T.title"><span class="logo-a">ARM</span><span class="logo-b">LAB<img class="logo-arm for-light" src="/static/assets/brand/arm-light.png" alt="" width="139" height="128"><img class="logo-arm for-dark" src="/static/assets/brand/arm-dark.png" alt="" width="139" height="128"></span></span>
     <span class="device mono" x-show="deviceName()" x-text="deviceName() + (machineName() ? ' @ ' + machineName() : '')" :title="deviceName() + (machineName() ? ' · ' + T.machine + ' ' + machineName() : '')"></span>
   </div>
-  <a class="navlink" href="#/control" :class="{ active: page === 'control' }" :aria-current="page === 'control' ? 'page' : false"
+  <a class="navlink" href="#/setup" x-show="setupMode()" :class="{ active: page === 'setup' }" aria-current="page"
+    :title="T.pages.setup"><span class="icon" aria-hidden="true">✦</span><span class="label" x-text="T.pages.setup"></span></a>
+  <a class="navlink" href="#/control" x-show="!setupMode()" :class="{ active: page === 'control' }" :aria-current="page === 'control' ? 'page' : false"
     :title="T.pages.control"><span class="icon" aria-hidden="true">▣</span><span class="label" x-text="T.pages.control"></span></a>
-  <a class="navlink" href="#/record" :class="{ active: page === 'record' }" :aria-current="page === 'record' ? 'page' : false"
+  <a class="navlink" href="#/record" x-show="!setupMode()" :class="{ active: page === 'record' }" :aria-current="page === 'record' ? 'page' : false"
     :title="T.pages.record"><span class="icon" aria-hidden="true">●</span><span class="label" x-text="T.pages.record"></span></a>
-  <a class="navlink" href="#/datasets" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
+  <a class="navlink" href="#/datasets" x-show="!setupMode()" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
     :title="T.pages.datasets"><span class="icon" aria-hidden="true">▤</span><span class="label" x-text="T.pages.datasets"></span></a>
-  <a class="navlink" href="#/jobs" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
+  <a class="navlink" href="#/jobs" x-show="!setupMode()" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
     :title="T.pages.jobs"><span class="icon" aria-hidden="true">⟳</span><span class="label" x-text="T.pages.jobs"></span></a>
-  <a class="navlink" href="#/health" :class="{ active: page === 'health' }" :aria-current="page === 'health' ? 'page' : false"
+  <a class="navlink" href="#/health" x-show="!setupMode()" :class="{ active: page === 'health' }" :aria-current="page === 'health' ? 'page' : false"
     :title="T.pages.health"><span class="icon" aria-hidden="true">✚</span><span class="label" x-text="T.pages.health"></span></a>
-  <a class="navlink" href="#/settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
+  <a class="navlink" href="#/settings" x-show="!setupMode()" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
     :title="T.pages.settings"><span class="icon" aria-hidden="true">⚙</span><span class="label" x-text="T.pages.settings"></span></a>
   <footer class="versions mono" x-text="versionText()"></footer>
 </nav>
@@ -659,6 +662,129 @@
       </ul>
       <p class="dim" x-show="log.length === 0" x-text="T.none"></p>
     </section>
+    </div>
+  </template>
+
+
+  <template x-if="page === 'setup'">
+    <div class="pagebody setup-page">
+      <section class="panel">
+        <div class="panel-head"><h2 x-text="T.pages.setup"></h2></div>
+        <p class="hint" x-text="T.setup.intro"></p>
+        <ol class="flow" aria-label="Setup steps">
+          <template x-for="(s, i) in SETUP_STEPS" :key="s">
+            <li :class="setupStepNo() === i ? 'current' : (setupStepNo() > i || setup.step === 'done' ? 'done' : 'todo')">
+              <a href="javascript:void(0)" @click="setupGo(s)"><span class="mono n" x-text="i + 1"></span> <span x-text="T.setup.steps[s]"></span></a>
+            </li>
+          </template>
+        </ol>
+        <div class="banner danger" role="alert" x-show="setup.error"><span x-text="setup.error"></span></div>
+      </section>
+
+      <section class="panel" x-show="setup.step === 'ports'">
+        <div class="panel-head"><h2 x-text="T.setup.portsTitle"></h2></div>
+        <p class="hint" x-text="T.setup.portsHelp"></p>
+        <template x-for="role in ['follower', 'leader']" :key="role">
+          <div class="setup-role">
+            <h3 x-text="T.setup[role]"></h3>
+            <p class="mono" x-text="setup.roles[role] ? setupPortLabel(setup.roles[role]) : setupPortPrompt(role)"></p>
+            <div class="btnrow">
+              <button class="btn" :disabled="setup.busy || (setup.pending && setup.pending !== role)"
+                x-show="setup.pending !== role && !setup.roles[role]" @click="setupIdentify(role, 'start')" x-text="T.setup.startFind"></button>
+              <button class="btn primary" :disabled="setup.busy" x-show="setup.pending === role && !setup.removed[role]"
+                @click="setupIdentify(role, 'removed')" x-text="T.setup.cableOut"></button>
+              <button class="btn primary" :disabled="setup.busy" x-show="setup.pending === role && setup.removed[role]"
+                @click="setupIdentify(role, 'returned')" x-text="T.setup.cableBack"></button>
+              <button class="btn" :disabled="setup.busy" x-show="setup.roles[role]" @click="setupIdentify(role, 'start')" x-text="T.setup.again"></button>
+            </div>
+          </div>
+        </template>
+        <h3 x-text="T.setup.allPorts"></h3>
+        <p class="dim" x-show="!setup.ports.length" x-text="T.setup.noPorts"></p>
+        <ul class="setup-list mono">
+          <template x-for="p in setup.ports" :key="p.device">
+            <li><span x-text="setupPortLabel(p)"></span> <span class="dim" x-text="p.description"></span></li>
+          </template>
+        </ul>
+        <div class="btnrow">
+          <button class="btn small" @click="setupRefreshPorts()" x-text="T.setup.refresh"></button>
+          <button class="btn small" @click="setupResetPorts()" x-text="T.setup.resetPorts"></button>
+          <button class="btn primary" :disabled="!setupPortsDone()" @click="setupGo('cameras')" x-text="T.setup.next"></button>
+        </div>
+      </section>
+
+      <section class="panel" x-show="setup.step === 'cameras'">
+        <div class="panel-head"><h2 x-text="T.setup.camerasTitle"></h2></div>
+        <p class="hint" x-text="T.setup.camerasHelp"></p>
+        <p class="hint" x-show="setup.cameras.hint" x-text="setup.cameras.hint"></p>
+        <datalist id="setup-cameras"><template x-for="c in setup.cameras.found" :key="c"><option :value="c"></option></template></datalist>
+        <p class="dim" x-show="!setup.drafts.length" x-text="T.setup.noCamera"></p>
+        <template x-for="(d, i) in setup.drafts" :key="i">
+          <div class="setup-camera">
+            <div class="setup-fields">
+              <label><span x-text="T.setup.cameraName"></span><input type="text" x-model="d.name" maxlength="32" autocomplete="off"></label>
+              <label><span x-text="T.setup.cameraPath"></span><input type="text" x-model="d.path" list="setup-cameras" autocomplete="off" spellcheck="false"></label>
+              <label><span x-text="T.setup.cameraSize"></span>
+                <span class="inline"><input type="number" x-model.number="d.width" min="16" max="4096"> × <input type="number" x-model.number="d.height" min="16" max="4096"></span></label>
+              <label><span x-text="T.setup.cameraFps"></span><input type="number" x-model.number="d.fps" min="1" max="120"></label>
+            </div>
+            <div class="btnrow">
+              <span class="mono dim" x-show="i === 0" x-text="T.setup.primary"></span>
+              <button class="btn small" :disabled="d.busy || !String(d.path).trim()" @click="setupPreview(i)" x-text="d.busy ? T.setup.previewing : T.setup.preview"></button>
+              <button class="btn small" @click="setupRemoveCamera(i)" x-text="T.setup.removeCamera"></button>
+            </div>
+            <p class="hint" role="alert" x-show="d.error" x-text="d.error"></p>
+            <figure class="setup-shot" x-show="d.image"><img x-effect="d.image && ($el.src = d.image)" :alt="d.name"><figcaption class="mono dim" x-text="setupCameraFacts(d)"></figcaption></figure>
+          </div>
+        </template>
+        <div class="btnrow">
+          <button class="btn small" :disabled="setup.drafts.length >= (setup.cameras.max || 6)" @click="setupAddCamera()" x-text="T.setup.addCamera"></button>
+          <button class="btn" @click="setupGo('ports')" x-text="T.setup.back"></button>
+          <button class="btn primary" @click="setupGo('calibration')" x-text="T.setup.next"></button>
+        </div>
+      </section>
+
+      <section class="panel" x-show="setup.step === 'calibration'">
+        <div class="panel-head"><h2 x-text="T.setup.calibrationTitle"></h2></div>
+        <p class="hint" x-text="T.setup.calibrationHelp"></p>
+        <dl class="facts"><div class="fact"><dt x-text="T.setup.calibDir"></dt><dd class="mono path" x-text="setup.calib.dir"></dd></div></dl>
+        <div class="setup-fields">
+          <label><span x-text="T.setup.followerId"></span><input type="text" x-model="setup.followerId" list="setup-f-ids" autocomplete="off" spellcheck="false"></label>
+          <datalist id="setup-f-ids"><template x-for="c in setup.calib.follower" :key="c"><option :value="c"></option></template></datalist>
+          <p class="hint" x-text="setupCalibrationMissing('follower') ? T.setup.calibMissing : T.setup.calibFound"></p>
+          <label><span x-text="T.setup.leaderId"></span><input type="text" x-model="setup.leaderId" list="setup-l-ids" autocomplete="off" spellcheck="false"></label>
+          <datalist id="setup-l-ids"><template x-for="c in setup.calib.leader" :key="c"><option :value="c"></option></template></datalist>
+          <p class="hint" x-text="setupCalibrationMissing('leader') ? T.setup.calibMissing : T.setup.calibFound"></p>
+        </div>
+        <div class="btnrow">
+          <button class="btn" @click="setupGo('cameras')" x-text="T.setup.back"></button>
+          <button class="btn primary" @click="setupGo('save')" x-text="T.setup.next"></button>
+        </div>
+      </section>
+
+      <section class="panel" x-show="setup.step === 'save'">
+        <div class="panel-head"><h2 x-text="T.setup.saveTitle"></h2></div>
+        <div class="setup-fields"><label><span x-text="T.setup.deviceName"></span><input type="text" x-model="setup.name" maxlength="64" autocomplete="off" spellcheck="false"></label></div>
+        <h3 x-text="T.setup.summary"></h3>
+        <dl class="facts">
+          <div class="fact"><dt>follower</dt><dd class="mono path" x-text="setupPortLabel(setup.roles.follower) + ' · ' + setup.followerId"></dd></div>
+          <div class="fact"><dt>leader</dt><dd class="mono path" x-text="setupPortLabel(setup.roles.leader) + ' · ' + setup.leaderId"></dd></div>
+          <template x-for="d in setup.drafts.filter((c) => String(c.path).trim())" :key="d.name + d.path">
+            <div class="fact"><dt x-text="d.name"></dt><dd class="mono path" x-text="d.path + ' · ' + d.width + '×' + d.height + ' @ ' + d.fps"></dd></div>
+          </template>
+        </dl>
+        <p class="hint" x-show="!setupPortsDone()" x-text="T.setup.notFoundPorts"></p>
+        <div class="btnrow">
+          <button class="btn" @click="setupGo('calibration')" x-text="T.setup.back"></button>
+          <button class="btn primary" :disabled="!setupCanSave()" @click="setupSave()" x-text="setup.busy ? T.setup.saving : T.setup.save"></button>
+        </div>
+      </section>
+
+      <section class="panel" x-show="setup.step === 'done'">
+        <div class="panel-head"><h2 x-text="T.setup.doneTitle"></h2></div>
+        <p x-text="setup.saved ? T.setup.doneText(setup.saved.path) : ''"></p>
+        <p class="mono" x-text="setup.saved ? setup.saved.next : ''"></p>
+      </section>
     </div>
   </template>
 

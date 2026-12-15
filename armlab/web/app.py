@@ -45,6 +45,7 @@ from armlab.protocol import (
     StatusSnapshot,
 )
 from armlab.recording import DatasetConflict
+from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
 from armlab.web.sessions import (
     BROWSER_HEADER,
@@ -315,6 +316,75 @@ def content_security_policy(html: str) -> str:
     )
 
 
+def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
+    """The first-run wizard (setup mode only). Reads need a paired tab; every POST needs the
+    operator's tab, like any other change (see ``refusal``)."""
+
+    async def body_of(request: Request) -> dict:
+        try:
+            body = _parse_json(await request.body())
+        except ValueError:
+            raise WizardError("the request is not valid JSON") from None
+        if not isinstance(body, dict):
+            raise WizardError("the request must be a JSON object")
+        return body
+
+    async def answer(call, *args) -> JSONResponse:
+        try:
+            return _json({"ok": True, **(await run_in_threadpool(call, *args))})
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+
+    @app.get("/api/setup/ports")
+    async def setup_ports() -> JSONResponse:
+        return await answer(wizard.state)
+
+    @app.post("/api/setup/ports/identify")
+    async def setup_identify(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        return await answer(wizard.identify, str(body.get("role", "")), str(body.get("step", "")))
+
+    @app.post("/api/setup/ports/choose")
+    async def setup_choose(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        follower, leader = str(body.get("follower", "")), str(body.get("leader", ""))
+        return await answer(wizard.choose, follower, leader)
+
+    @app.post("/api/setup/ports/reset")
+    async def setup_reset() -> JSONResponse:
+        return await answer(wizard.reset_ports)
+
+    @app.get("/api/setup/cameras")
+    async def setup_cameras() -> JSONResponse:
+        return await answer(wizard.cameras)
+
+    @app.post("/api/setup/camera/preview")
+    async def setup_preview(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        return await answer(wizard.preview, body)
+
+    @app.get("/api/setup/calibration")
+    async def setup_calibration() -> JSONResponse:
+        return await answer(wizard.calibration)
+
+    @app.post("/api/setup/save")
+    async def setup_save(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        return await answer(wizard.save, body)
+
+
 def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
     def reply(status: int, **body) -> JSONResponse:
         if "error" in body:
@@ -414,6 +484,7 @@ def create_app(
     stop_token: str | None = None,
     jobs: JobManager | None = None,
     sessions: PanelSessions | None,
+    setup: Wizard | None = None,
 ) -> FastAPI:
     """Build the local API. The agent supplies sessions; isolated route tests can use None.
 
@@ -631,6 +702,8 @@ def create_app(
 
     if jobs is not None:
         _add_job_routes(app, worker, jobs)
+    if setup is not None:
+        _add_setup_routes(app, setup)
 
     @app.get("/api/hub")
     async def hub_identity() -> JSONResponse:

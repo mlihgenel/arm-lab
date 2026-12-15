@@ -2,7 +2,7 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["control", "record", "datasets", "jobs", "health", "settings"];
+const PAGES = ["setup", "control", "record", "datasets", "jobs", "health", "settings"];
 const CAMERA_PAGES = ["control", "record"];
 
 function parseHash(hash) {
@@ -16,6 +16,9 @@ function parseHash(hash) {
 const routerMixin = {
     route() {
       const { page, item } = parseHash(location.hash);
+      // Setup mode has the wizard only; a normal agent has no wizard (its routes do not exist).
+      if (this.cfg && page !== "setup" && this.setupMode()) { location.hash = "#/setup"; return; }
+      if (this.cfg && page === "setup" && !this.setupMode()) { location.hash = "#/control"; return; }
       const changed = page !== this.page;
       this.page = page;
       this.selected = page === "datasets" ? item : null;

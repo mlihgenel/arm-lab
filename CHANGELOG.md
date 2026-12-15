@@ -4,6 +4,11 @@
 
 First release as arm-lab.
 
+- Setup in the browser: `armlab setup --web` serves a panel with no arm (Ports → Cameras → Calibration →
+  Save). A port is found by pulling its USB cable, a camera is opened only when you press Preview, and
+  the page writes the same device file as the terminal setup. It never replaces an existing device.
+  `--mock` pretends ports and cameras.
+
 - Safety: a Stop that cannot hold the arm latches the emergency stop (torque stays on) and says so,
   and an emergency stop that did not reach the arm no longer answers "confirmed". A slow command
   while the arm moves counts as a control gap. Connecting or unlocking refuses an arm that is still

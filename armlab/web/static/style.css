@@ -641,6 +641,21 @@
   .tile { padding: 10px 12px; background: var(--raised); border: var(--bw) solid var(--border); }
   .tile .label { font: 700 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
   a.btn { text-decoration: none; }
+
+  /* Setup mode: the first-run wizard */
+  .setup-page { display: grid; gap: 20px; max-width: 880px; }
+  .setup-role { padding: 10px 0; border-top: 1px solid var(--line); }
+  .setup-role h3 { margin: 0 0 4px; }
+  .setup-list { list-style: none; padding: 0; margin: 6px 0 12px; display: grid; gap: 4px; }
+  .setup-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin: 10px 0; }
+  .setup-fields label { display: grid; gap: 4px; font-size: 12px; }
+  .setup-fields .inline { display: flex; align-items: center; gap: 6px; }
+  .setup-fields input { min-width: 0; width: 100%; }
+  .setup-fields .hint { grid-column: 1 / -1; margin: 0; }
+  .setup-camera { padding: 12px 0; border-top: 1px solid var(--line); }
+  .setup-shot { margin: 8px 0 0; }
+  .setup-shot img { max-width: 320px; width: 100%; display: block; border: 2px solid currentColor; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
 }
 
 /* ---------------------------------------------------------------------------------------- */

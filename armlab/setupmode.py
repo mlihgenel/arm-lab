@@ -1,0 +1,511 @@
+"""Setup mode: the panel's first-run wizard (Ports → Cameras → Calibration).
+
+``armlab setup --web`` starts the same panel server as the agent, but with no arm and no worker
+thread. Nothing here opens a serial port or moves an arm: ports are only *listed* (the user
+unplugs a cable, the list changes), and a camera is opened only when the user presses *Preview*,
+once, for one frame. The wizard ends in :func:`armlab.cli.setup.write_device_file`, the same
+function the terminal uses, so both accept and refuse the same things.
+
+The panel's pairing, origin and one-operator rules are unchanged: they live in
+``armlab.web.app.create_app``, which this module plugs into through :class:`SetupWorker`.
+"""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import json
+import logging
+import platform
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from armlab import camerasetup, paths, portsetup, serialports
+from armlab.cli import setup as cli_setup
+from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
+from armlab.serialports import SerialPort
+
+log = logging.getLogger("armlab.setup")
+
+ROLES = ("follower", "leader")
+# macOS shows its camera-permission box during the first open and waits for the user.
+PROBE_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 8.0
+PROBE_FRAMES = 8  # let auto exposure settle; the last frame is shown
+SETUP_MESSAGE = "Setup mode: no arm is connected. Finish the setup, then run `armlab open`."
+
+
+class WizardError(Exception):
+    """A refusal the user can act on. Its text is shown in the panel."""
+
+
+def _port_json(port: SerialPort) -> dict[str, Any]:
+    return {
+        "device": port.device,
+        "serial": port.serial_number,
+        "description": port.description,
+    }
+
+
+def _open_and_read(draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]:
+    """Open one camera, read a frame, close it. Returns ``(jpeg, facts)``.
+
+    Runs on the main thread of a child process (see :func:`probe_camera`): OpenCV can only ask
+    macOS for camera permission from a process's main thread, and a camera that hangs can then
+    be killed instead of leaking a thread.
+    """
+    import cv2  # a missing OpenCV is reported to the user, not a crash
+
+    from armlab.preview import encode_jpeg
+
+    source: int | str = int(draft.path) if camerasetup.is_index(draft.path) else draft.path
+    cap = cv2.VideoCapture(source)
+    try:
+        if not cap.isOpened():
+            raise WizardError(
+                f"camera {draft.path!r} did not open. Is it plugged in, and not used by another "
+                "program? If macOS or Windows showed a camera permission box, allow it and press "
+                "Preview again (the first press only asks for permission)."
+            )
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, draft.width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, draft.height)
+        cap.set(cv2.CAP_PROP_FPS, draft.fps)
+        frame = None
+        started = time.perf_counter()
+        count = 0
+        for _ in range(PROBE_FRAMES):
+            ok, got = cap.read()
+            if ok and got is not None:
+                frame, count = got, count + 1
+        elapsed = time.perf_counter() - started
+        if frame is None:
+            raise WizardError(f"camera {draft.path!r} opened but gave no picture")
+        height, width = frame.shape[:2]
+        jpeg = encode_jpeg(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), width=640, quality=70)
+        return jpeg, {
+            "width": int(width),
+            "height": int(height),
+            "fps": round(count / elapsed, 1) if elapsed > 0 else None,
+            "requested": {"width": draft.width, "height": draft.height, "fps": draft.fps},
+        }
+    finally:
+        cap.release()
+
+
+def probe_camera(draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]:
+    """The only place setup mode opens a camera: one frame, in a child process."""
+    request = json.dumps(
+        {"path": draft.path, "width": draft.width, "height": draft.height, "fps": draft.fps}
+    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "armlab.setupmode", "--probe", request],
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_S - 1,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        raise WizardError(
+            f"camera {draft.path!r} did not answer in {PROBE_TIMEOUT_S - 1:.0f} s. "
+            "If a permission box is waiting for you, allow it and press Preview again."
+        ) from None
+    # The answer is the last line: OpenCV may print its own notes before it.
+    last = done.stdout.strip().splitlines()[-1:] or [""]
+    try:
+        reply = json.loads(last[0])
+    except ValueError:
+        detail = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["no answer"]
+        raise WizardError(f"camera {draft.path!r} failed: {detail[0][:200]}") from None
+    if "error" in reply:
+        raise WizardError(str(reply["error"]))
+    return base64.b64decode(reply["jpeg"]), reply["facts"]
+
+
+def _probe_main(argv: list[str]) -> int:
+    """``python -m armlab.setupmode --probe '{json}'``: print one JSON line, never a traceback."""
+    try:
+        body = json.loads(argv[0])
+        draft = camerasetup.check_draft(
+            camerasetup.CameraDraft(
+                "probe", body["path"], body["width"], body["height"], body["fps"]
+            )
+        )
+        jpeg, facts = _open_and_read(draft)
+        out: dict[str, Any] = {"jpeg": base64.b64encode(jpeg).decode(), "facts": facts}
+    except WizardError as exc:
+        out = {"error": str(exc)}
+    except ImportError:
+        out = {"error": "OpenCV is not installed, so a camera cannot be previewed"}
+    except Exception as exc:
+        out = {"error": f"camera failed: {type(exc).__name__}: {exc}"}
+    print(json.dumps(out))
+    return 0
+
+
+class SetupWorker:
+    """The panel's view of a computer with no arm. It satisfies ``WorkerLike`` and does nothing.
+
+    Every command is refused (there is nothing to move), and a stop or E-STOP is acknowledged
+    because nothing is moving: the panel's safety buttons never see an error here.
+    """
+
+    def __init__(self) -> None:
+        self._host = platform.node()
+
+    def _done(self, result: Ack | ErrorMsg) -> concurrent.futures.Future[Ack | ErrorMsg]:
+        fut: concurrent.futures.Future[Ack | ErrorMsg] = concurrent.futures.Future()
+        fut.set_result(result)
+        return fut
+
+    def submit(self, cmd: Command) -> concurrent.futures.Future[Ack | ErrorMsg]:
+        return self._done(
+            ErrorMsg(
+                id=cmd.id,
+                cmd=cmd.type.value,
+                code=ErrorCode.UNSUPPORTED,
+                message="Setup mode has no arm. Finish the setup, then run `armlab open`.",
+            )
+        )
+
+    def request_stop(self, cmd_id: str) -> concurrent.futures.Future[Ack | ErrorMsg]:
+        return self._done(Ack(id=cmd_id, cmd="stop"))
+
+    def request_estop(self, cmd_id: str) -> concurrent.futures.Future[Ack | ErrorMsg]:
+        return self._done(Ack(id=cmd_id, cmd="estop"))
+
+    def snapshot(self) -> StatusSnapshot:
+        return StatusSnapshot(state=State.DISCONNECTED, message=SETUP_MESSAGE)
+
+    def set_clients(self, n: int) -> None:
+        pass
+
+    def client_gone(self) -> None:
+        pass
+
+    def datasets(self) -> list[dict]:
+        return []
+
+    def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
+        raise FileNotFoundError(name)
+
+    def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
+        raise ValueError("setup mode has no datasets")
+
+    def public_config(self) -> dict:
+        return {
+            "setup": True,
+            "name": None,
+            "host": self._host,
+            "mock": False,
+            "robot": {},
+            "teleop": {},
+            "cameras": {},
+            "loop": {},
+        }
+
+    def camera_jpeg(self) -> bytes | None:
+        return None
+
+    def preview_latest(self) -> tuple[int, bytes] | None:
+        return None
+
+    def preview_active(self) -> bool:
+        return False
+
+    def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
+        return lambda: None
+
+
+class Wizard:
+    """The state of one setup: which port is which arm, found by unplugging a cable."""
+
+    def __init__(
+        self,
+        *,
+        scan: Callable[[], tuple[SerialPort, ...]] | None = None,
+        probe: Callable[[camerasetup.CameraDraft], tuple[bytes, dict[str, Any]]] = probe_camera,
+        camera_list: Callable[[], list[str]] | None = None,
+        on_step: Callable[[str, str], None] | None = None,
+    ) -> None:
+        self._scan = scan or cli_setup._scan_ports
+        self._probe = probe
+        self._camera_list = camera_list or cli_setup.cameras
+        self._on_step = on_step  # the mock bench moves its pretend cables here
+        self._lock = threading.Lock()
+        self._probe_lock = threading.Lock()
+        self._before: tuple[SerialPort, ...] | None = None
+        self._pending: str | None = None
+        self._removed: dict[str, SerialPort] = {}
+        self._roles: dict[str, SerialPort] = {}
+
+    # ------------------------------------------------------------------ ports
+
+    def state(self) -> dict[str, Any]:
+        """What the page needs to draw itself: the ports, and which role has which."""
+        with self._lock:
+            return self._state_locked()
+
+    def _state_locked(self) -> dict[str, Any]:
+        ports = self._scan()
+        return {
+            "ports": [_port_json(p) for p in ports],
+            "roles": {role: _port_json(p) for role, p in self._roles.items()},
+            "pending": self._pending,
+            "removed": {role: _port_json(p) for role, p in self._removed.items()},
+        }
+
+    def identify(self, role: str, step: str) -> dict[str, Any]:
+        """One step of finding an arm's port: ``start``, ``removed`` (cable out), ``returned``.
+
+        The page asks the user to pull one USB cable and plug it back; the port that vanished is
+        that arm's. Nothing is opened.
+        """
+        if role not in ROLES:
+            raise WizardError(f"unknown role {role!r}")
+        with self._lock:
+            if self._on_step is not None:
+                self._on_step(role, step)
+            try:
+                if step == "start":
+                    before = self._scan()
+                    if len(before) < 2:
+                        raise WizardError(
+                            f"found {len(before)} serial port(s). Plug in both arms' USB cables "
+                            "(and power), then try again."
+                        )
+                    self._before, self._pending = before, role
+                    self._removed.pop(role, None)
+                    self._roles.pop(role, None)
+                elif step == "removed":
+                    if self._before is None or self._pending != role:
+                        raise WizardError("start finding this arm first")
+                    self._removed[role] = cli_setup._unplugged(self._before, role, self._scan())
+                elif step == "returned":
+                    if role not in self._removed:
+                        raise WizardError("unplug the cable first")
+                    port = cli_setup._returned_port(self._removed[role], self._scan(), role)
+                    other = self._roles.get(ROLES[1 - ROLES.index(role)])
+                    if other is not None and serialports.port_key(
+                        other.device
+                    ) == serialports.port_key(port.device):
+                        raise WizardError("the follower and the leader cannot share a port")
+                    self._roles[role] = port
+                    self._removed.pop(role)
+                    self._before = self._pending = None
+                else:
+                    raise WizardError(f"unknown step {step!r}")
+            except cli_setup.SetupError as exc:
+                raise WizardError(str(exc)) from exc
+            return self._state_locked()
+
+    def choose(self, follower: str, leader: str) -> dict[str, Any]:
+        """Pick both ports from the list (no cable pulling). They must be listed right now."""
+        with self._lock:
+            ports = self._scan()
+            try:
+                f_serial, l_serial = cli_setup._validate_roles(follower, leader, ports)
+            except cli_setup.SetupError as exc:
+                raise WizardError(str(exc)) from exc
+            by_key = {serialports.port_key(p.device): p for p in ports}
+            for device in (follower, leader):
+                if serialports.port_key(device) not in by_key:
+                    raise WizardError(f"{device} is not listed. Plug it in, then refresh.")
+            self._roles = {
+                "follower": SerialPort(follower, f_serial, ""),
+                "leader": SerialPort(leader, l_serial, ""),
+            }
+            self._removed.clear()
+            self._before = self._pending = None
+            return self._state_locked()
+
+    def reset_ports(self) -> dict[str, Any]:
+        with self._lock:
+            self._before = self._pending = None
+            self._removed.clear()
+            self._roles.clear()
+            return self._state_locked()
+
+    # ------------------------------------------------------------------ cameras
+
+    def cameras(self) -> dict[str, Any]:
+        found = self._camera_list()
+        return {
+            "found": found,
+            "listed": bool(found),
+            "hint": None
+            if found
+            else "No camera list on this computer: use an index such as 0, 1, 2.",
+            "defaults": {"width": 640, "height": 480, "fps": 30},
+            "max": camerasetup.MAX_CAMERAS,
+        }
+
+    def preview(self, body: dict[str, Any]) -> dict[str, Any]:
+        """One frame from one camera, as a data URL, plus what the camera really gave."""
+        try:
+            draft = camerasetup.check_draft(self._draft(body, "preview"))
+        except camerasetup.CameraSetupError as exc:
+            raise WizardError(str(exc)) from exc
+        if not self._probe_lock.acquire(blocking=False):
+            raise WizardError("another preview is running. Wait a moment.")
+        try:
+            box: dict[str, Any] = {}
+
+            def run() -> None:
+                try:
+                    box["ok"] = self._probe(draft)
+                except BaseException as exc:  # reported below, never lost in a thread
+                    box["error"] = exc
+
+            thread = threading.Thread(target=run, name="armlab-probe", daemon=True)
+            thread.start()
+            thread.join(PROBE_TIMEOUT_S)
+            if thread.is_alive():
+                # An opening camera cannot be cancelled; the thread ends when the driver gives up.
+                raise WizardError(
+                    f"camera {draft.path!r} did not answer in {PROBE_TIMEOUT_S:.0f} s"
+                )
+        finally:
+            self._probe_lock.release()
+        if "error" in box:
+            exc = box["error"]
+            if isinstance(exc, WizardError):
+                raise exc
+            if isinstance(exc, ImportError):
+                raise WizardError("OpenCV is not installed, so a camera cannot be previewed")
+            log.warning("camera preview failed: %s: %s", type(exc).__name__, exc)
+            raise WizardError(f"camera {draft.path!r} failed: {type(exc).__name__}: {exc}")
+        jpeg, facts = box["ok"]
+        return {"image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(), **facts}
+
+    @staticmethod
+    def _draft(body: dict[str, Any], default_name: str) -> camerasetup.CameraDraft:
+        name = body.get("name") or default_name
+        path = body.get("path", "")
+        width, height, fps = body.get("width", 640), body.get("height", 480), body.get("fps", 30)
+        if not isinstance(name, str) or not isinstance(path, str):
+            raise WizardError("a camera's name and path must be text")
+        for label, value in (("width", width), ("height", height), ("frames per second", fps)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise WizardError(f"a camera's {label} must be a whole number")
+        path = camerasetup.normalise_path(path)
+        return camerasetup.CameraDraft(name, path, width, height, fps)
+
+    # ------------------------------------------------------------------ calibration, save
+
+    def calibration(self, calib_dir: str | None = None) -> dict[str, Any]:
+        """The calibration ids LeRobot already has. Calibrating itself stays in the terminal."""
+        folder = Path(calib_dir).expanduser() if calib_dir else cli_setup.default_calibration_dir()
+        return {
+            "dir": str(folder),
+            "follower": cli_setup.calibration_ids(folder, "robots", "so_follower"),
+            "leader": cli_setup.calibration_ids(folder, "teleoperators", "so_leader"),
+        }
+
+    def save(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Write the device file from what was found. An existing device is never replaced."""
+        with self._lock:
+            roles = dict(self._roles)
+            ports = self._scan()
+        if set(roles) != set(ROLES):
+            raise WizardError("find both arm ports first")
+        for role, port in roles.items():  # the ports must still be what was identified
+            match = portsetup.compare_identity(port, ports, key=serialports.port_key)
+            if match.status == "missing" or match.status in ("mismatch", "ambiguous"):
+                raise WizardError(f"the {role} port changed during setup. Find it again.")
+        try:
+            name = str(body.get("name", ""))
+            f_id, l_id = str(body.get("follower_id", "")), str(body.get("leader_id", ""))
+            if not f_id.strip() or not l_id.strip():
+                raise WizardError("choose a calibration id for both arms")
+            cameras = body.get("cameras") or []
+            if not isinstance(cameras, list) or any(not isinstance(c, dict) for c in cameras):
+                raise WizardError("cameras must be a list of objects")
+            drafts = [self._draft(c, f"camera{i}") for i, c in enumerate(cameras)]
+            folder = (
+                Path(body["calibration_dir"]).expanduser()
+                if body.get("calibration_dir")
+                else cli_setup.default_calibration_dir()
+            )
+            if (paths.devices_dir() / f"{name}.yaml").exists():
+                raise WizardError(
+                    f"A device called {name!r} already exists. Choose another name; "
+                    "this page never replaces a device file."
+                )
+            path = cli_setup.write_device_file(
+                name,
+                (roles["follower"].device, f_id.strip()),
+                (roles["leader"].device, l_id.strip()),
+                folder,
+                drafts,
+                force=False,
+                scan=self._scan,
+            )
+        except cli_setup.SetupError as exc:
+            raise WizardError(str(exc)) from exc
+        log.info("device file written: %s", path)
+        return {"ok": True, "name": name, "path": str(path), "next": f"armlab open --local {name}"}
+
+
+class MockBench:
+    """Pretend USB ports and cameras, so the wizard can be tried without hardware.
+
+    ``armlab setup --web --mock``: pulling "the follower's cable" removes one fake port, putting
+    it back returns it. Nothing real is listed, opened or written outside the config folder.
+    """
+
+    PORTS = (
+        SerialPort("/dev/mock-follower", "MOCK-F-0001", "Mock motor bus (follower)"),
+        SerialPort("/dev/mock-leader", "MOCK-L-0002", "Mock motor bus (leader)"),
+        SerialPort("/dev/mock-other", "MOCK-X-0003", "Mock USB serial adapter"),
+    )
+    CAMERAS = ("/dev/v4l/by-id/mock-front-video-index0", "/dev/v4l/by-id/mock-wrist-video-index0")
+
+    def __init__(self) -> None:
+        self.unplugged: str | None = None
+
+    def scan(self) -> tuple[SerialPort, ...]:
+        return tuple(p for p in self.PORTS if p.device != self.unplugged)
+
+    def on_step(self, role: str, step: str) -> None:
+        if step == "removed":
+            self.unplugged = f"/dev/mock-{role}"
+        elif step in ("returned", "start"):
+            self.unplugged = None
+
+    def camera_list(self) -> list[str]:
+        return list(self.CAMERAS)
+
+    def probe(self, draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]:
+        import numpy as np
+
+        from armlab.preview import encode_jpeg
+
+        if "missing" in draft.path:
+            raise WizardError(f"camera {draft.path!r} did not open (mock).")
+        h, w = min(draft.height, 240), min(draft.width, 320)
+        y, x = np.mgrid[0:h, 0:w]
+        shade = 90 if "front" in draft.path else 160
+        frame = np.stack([(x * 255 // w), (y * 255 // h), np.full_like(x, shade)], -1)
+        return encode_jpeg(frame.astype("uint8"), width=w, quality=70), {
+            "width": draft.width,
+            "height": draft.height,
+            "fps": float(draft.fps),
+            "requested": {"width": draft.width, "height": draft.height, "fps": draft.fps},
+        }
+
+    def wizard(self) -> Wizard:
+        return Wizard(
+            scan=self.scan,
+            probe=self.probe,
+            camera_list=self.camera_list,
+            on_step=self.on_step,
+        )
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--probe"]:
+    raise SystemExit(_probe_main(sys.argv[2:]))

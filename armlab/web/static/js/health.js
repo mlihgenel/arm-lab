@@ -97,7 +97,12 @@ const healthMixin = {
     async loadConfig() {
       try {
         const r = await panelFetch("/api/config");
-        if (r.ok) this.cfg = await r.json();
+        if (r.ok) {
+          const first = this.cfg === null;
+          this.cfg = await r.json();
+          if (first && this.cfg.setup) this.enterSetup();
+          else if (first) this.route();
+        }
       } catch (e) { /* the panel works with the defaults */ }
     },
     deviceName() { return (this.cfg && this.cfg.name) || ""; },

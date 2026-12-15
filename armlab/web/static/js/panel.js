@@ -56,6 +56,7 @@ function panel() {
     T,
     PREVIEW_CHOICES,
     PREVIEW_WIDTHS,
+    SETUP_STEPS,
     theme: typeof storedTheme === "function" ? storedTheme() : "auto",
     THEMES: typeof THEMES === "undefined" ? [] : THEMES,
     page: "control",
@@ -211,5 +212,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, cameraMixin, healthMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, cameraMixin, healthMixin, setupMixin, routerMixin);
 }
