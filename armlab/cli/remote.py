@@ -38,6 +38,7 @@ from armlab.web.sessions import PAIR_TTL_S, PANEL_PROTOCOL
 
 # Every ssh call here: a host key must already be known and unchanged.
 SSH_OPTIONS = ("-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes")
+SETUP_WAIT_S = 60  # a cold `armlab setup --web` imports OpenCV and uvicorn on a small computer
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -65,6 +66,12 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         "--stop-on-exit", action="store_true", help="stop the remote agent (parks the arm) on exit"
     )
     p.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    p.add_argument(
+        "--setup",
+        action="store_true",
+        help="set up the arms on the remote computer from this browser: runs `armlab setup --web` "
+        "there instead of the agent (refuses when an agent already runs there). Ctrl-C ends it.",
+    )
 
 
 def _text(name: str, field: str, value, *, required: bool = False) -> str | None:
@@ -204,8 +211,8 @@ def _port_free(port: int) -> bool:
     return oscompat.port_free(port)
 
 
-def _wait_for_tunnel(tunnel: subprocess.Popen, port: int) -> bool:
-    deadline = time.monotonic() + 10
+def _wait_for_tunnel(tunnel: subprocess.Popen, port: int, seconds: float = 10) -> bool:
+    deadline = time.monotonic() + seconds
     opener = local_opener()
     while tunnel.poll() is None and time.monotonic() < deadline:
         try:
@@ -242,7 +249,12 @@ def run(args: argparse.Namespace) -> int:
         )
         return 1
 
-    if not args.no_start:
+    if args.setup and (args.no_start or args.stop_on_exit):
+        print(
+            "error: --setup cannot be combined with --no-start or --stop-on-exit", file=sys.stderr
+        )
+        return 2
+    if not args.no_start and not args.setup:
         words = ["start", "--port", str(port)]
         if cfg["device"]:
             words += ["--device", cfg["device"]]
@@ -264,7 +276,7 @@ def run(args: argparse.Namespace) -> int:
             print(f"error: starting the remote agent failed (exit {code})", file=sys.stderr)
             return code
 
-    if cfg["device"] and not args.no_start:
+    if cfg["device"] and not args.no_start and not args.setup:
         running = _remote_device(target, cfg["activate"])
         wanted = device_name(cfg["device"])
         if running is not None and running != wanted:
@@ -276,10 +288,15 @@ def run(args: argparse.Namespace) -> int:
             )
             return 1
 
+    # --setup: the tunnel is also the remote setup server's terminal. `-tt` gives it a pty, so
+    # Ctrl-C reaches the server and a dropped connection hangs it up instead of leaving it behind.
+    setup_command = remote_command(
+        cfg["activate"], "setup", "--web", "--no-open", "--port", str(port)
+    )
     tunnel = subprocess.Popen(
         [
             "ssh",
-            "-N",
+            "-tt" if args.setup else "-N",
             "-o",
             "ExitOnForwardFailure=yes",
             "-o",
@@ -290,18 +307,27 @@ def run(args: argparse.Namespace) -> int:
             f"127.0.0.1:{local}:127.0.0.1:{port}",
             "--",
             target,
+            *([setup_command] if args.setup else []),
         ]
     )
     try:
         url = (
             _panel_link(target, cfg["activate"], port, local)
-            if _wait_for_tunnel(tunnel, local)
+            if (
+                _wait_for_tunnel(tunnel, local, SETUP_WAIT_S)
+                if args.setup
+                else _wait_for_tunnel(tunnel, local)
+            )
             else None
         )
         if url is None or tunnel.poll() is not None:
             print(
-                "error: could not pair with the remote agent; check the SSH host, "
-                "agent port and matching arm-lab versions",
+                "error: could not pair with the remote "
+                + (
+                    "setup page; is an agent already running there? (`armlab stop` there first)"
+                    if args.setup
+                    else "agent; check the SSH host, agent port and matching arm-lab versions"
+                ),
                 file=sys.stderr,
             )
             return 1

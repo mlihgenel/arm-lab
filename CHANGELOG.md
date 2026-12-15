@@ -7,7 +7,8 @@ First release as arm-lab.
 - Setup in the browser: `armlab setup --web` serves a panel with no arm (Ports → Cameras → Calibration →
   Save). A port is found by pulling its USB cable, a camera is opened only when you press Preview, and
   the page writes the same device file as the terminal setup. It never replaces an existing device.
-  `--mock` pretends ports and cameras.
+  `--mock` pretends ports and cameras. `armlab connect HOST --setup` runs it on another computer
+  (an Orin) and opens it here, so the ports and cameras found are the ones that computer has.
 
 - Safety: a Stop that cannot hold the arm latches the emergency stop (torque stays on) and says so,
   and an emergency stop that did not reach the arm no longer answers "confirmed". A slow command

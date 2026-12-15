@@ -80,6 +80,7 @@ restart the running agent with the matching version once it's safe to park the a
 | `--remote-env CMD` | Shell command to run before `armlab` on the remote side |
 | `--no-start` | Only open the tunnel; do not start the agent |
 | `--stop-on-exit` | Stop the remote agent when you close the tunnel |
+| `--setup` | Set up the arms on the remote computer from this browser: runs `armlab setup --web` there instead of the agent. Refuses when an agent already runs there (stop it first). Ctrl-C ends the setup page. |
 | `--no-browser` | Print the one-time link for a local browser. It expires after 90 seconds. |
 
 If `armlab` is not on the device's default `PATH` (it is in a conda environment or a venv), tell

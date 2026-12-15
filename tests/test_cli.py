@@ -189,7 +189,7 @@ def test_remote_settings_come_from_remotes_yaml(cfg):
 def _remote_args(host="jet", **kw):
     base = dict(
         host=host, remote_env=None, device=None, port=None, local_port=None,
-        no_start=False, stop_on_exit=False, no_browser=True,
+        no_start=False, stop_on_exit=False, no_browser=True, setup=False,
     )  # fmt: skip
     return argparse.Namespace(**{**base, **kw})
 
@@ -478,6 +478,34 @@ def test_connect_refuses_an_incompatible_agent_and_closes_tunnel(
     assert "127.0.0.1:8124:127.0.0.1:8123" in fake_ssh["popen"][0]
     assert fake_ssh["tunnels"][0].killed
     assert "check the SSH host" in capsys.readouterr().err
+
+
+def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_starts_an_agent(
+    cfg, fake_ssh, monkeypatch
+):
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: True)
+    assert remote.run(_remote_args(setup=True, port=8123, local_port=8124)) == 0
+    assert fake_ssh["ssh"] == []  # no `armlab start`, no `armlab stop`: an arm is never parked
+    argv = fake_ssh["popen"][0]
+    assert argv[:2] == ["ssh", "-tt"] and "-N" not in argv
+    assert "127.0.0.1:8124:127.0.0.1:8123" in argv
+    assert argv[-3:-1] == ["--", "jet"]
+    assert argv[-1] == "armlab setup --web --no-open --port 8123"
+
+
+def test_connect_setup_refuses_to_be_combined_with_start_or_stop_options(cfg, fake_ssh):
+    for extra in ({"no_start": True}, {"stop_on_exit": True}):
+        assert remote.run(_remote_args(setup=True, **extra)) == 2
+    assert fake_ssh["ssh"] == [] and fake_ssh["popen"] == []
+
+
+def test_connect_setup_says_what_to_do_when_the_setup_page_does_not_come_up(
+    cfg, fake_ssh, monkeypatch, capsys
+):
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: False)
+    assert remote.run(_remote_args(setup=True)) == 1
+    assert "already running" in capsys.readouterr().err
+    assert fake_ssh["tunnels"][0].killed
 
 
 def test_connect_requests_pairing_for_forwarded_port(monkeypatch):
