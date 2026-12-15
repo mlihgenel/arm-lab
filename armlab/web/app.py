@@ -400,6 +400,50 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
     async def setup_devices() -> JSONResponse:
         return await answer(wizard.devices)
 
+    @app.post("/api/setup/calibrate/start")
+    async def setup_calibrate_start(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        return await answer(wizard.calibrate_start, str(body.get("role", "")))
+
+    @app.post("/api/setup/calibrate/home")
+    async def setup_calibrate_home() -> JSONResponse:
+        return await answer(wizard.calibrate_home)
+
+    @app.post("/api/setup/calibrate/finish")
+    async def setup_calibrate_finish() -> JSONResponse:
+        return await answer(wizard.calibrate_finish)
+
+    @app.post("/api/setup/calibrate/save")
+    async def setup_calibrate_save(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        return await answer(
+            wizard.calibrate_save, str(body.get("id", "")), body.get("overwrite") is True
+        )
+
+    @app.post("/api/setup/calibrate/cancel")
+    async def setup_calibrate_cancel() -> JSONResponse:
+        return await answer(wizard.calibrate_cancel)
+
+    @app.get("/api/setup/calibrate/status")
+    async def setup_calibrate_status() -> JSONResponse:
+        return await answer(wizard.calibrate_status)
+
+    @app.post("/api/setup/calibration/write")
+    async def setup_write_calibration(request: Request) -> JSONResponse:
+        try:
+            body = await body_of(request)
+        except WizardError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        return await answer(
+            wizard.write_calibration_file, str(body.get("role", "")), str(body.get("id", ""))
+        )
+
     @app.post("/api/setup/save")
     async def setup_save(request: Request) -> JSONResponse:
         try:

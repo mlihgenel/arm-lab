@@ -52,7 +52,7 @@ def serve(args: argparse.Namespace) -> int:
     )
     wizard = MockBench().wizard() if args.mock else Wizard()
     sessions = PanelSessions()
-    app = create_app(SetupWorker(), sessions=sessions, setup=wizard)
+    app = create_app(SetupWorker(wizard), sessions=sessions, setup=wizard)
     credential = panel.key_file(port)
     written = False
 
@@ -107,4 +107,5 @@ def serve(args: argparse.Namespace) -> int:
             except (OSError, ValueError):
                 log.warning("could not remove the local panel credential")
         sessions.clear()
+        wizard.emergency("The setup page stopped")  # a running calibration closes its port
     return 0

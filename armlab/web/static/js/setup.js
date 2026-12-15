@@ -4,6 +4,11 @@
 // camera when asked, and writes the device file. Nothing here moves an arm.
 
 const SETUP_STEPS = ["ports", "cameras", "calibration", "save"];
+const CAL_JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"];
+// What the calibration 3D box draws: the middle pose (all zero) before homing, then the arm live.
+// Read by the 3D view every frame, so it lives outside Alpine's reactive proxy.
+let calPose = { follower: Object.create(null), leader: Object.create(null) };
+let calPoll = null;
 
 // A camera typed by hand (the Advanced part). Found cameras come ready from the agent.
 function blankCamera(index) {
@@ -20,6 +25,8 @@ const setupMixin = {
       calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
       check: { follower: null, leader: null }, checking: { follower: false, leader: false },
       checkError: { follower: "", leader: "" }, extraDir: "", extraError: "",
+      cal: { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false },
+      writing: { follower: false, leader: false }, writeAsk: null,
       name: "so101", saved: null, devices: [], mode: "new", updateName: "",
     },
 
@@ -213,6 +220,119 @@ const setupMixin = {
       if (!r.ok) { s.extraError = r.error; return; }
       s.calib = r;
       s.extraDir = "";
+    },
+    // --- calibrate an arm in the page (LeRobot's steps; see armlab/calibsession.py) ------------
+    setupCalActive() { return Boolean(this.setup.cal.role); },
+    setupCalState() { return (this.setup.cal.status && this.setup.cal.status.state) || "idle"; },
+    async setupCalCall(path, body) {
+      const c = this.setup.cal;
+      c.busy = true;
+      c.error = "";
+      const r = await this.setupApi("POST", path, body, 60000);
+      c.busy = false;
+      if (!r.ok) { c.error = r.error; await this.setupCalRefresh(); return false; }
+      this.setupCalShow(r);
+      return true;
+    },
+    setupCalShow(status) {
+      const c = this.setup.cal;
+      c.status = status;
+      const pose = Object.create(null);
+      if (status && status.joints && status.homed) {
+        for (const [name, j] of Object.entries(status.joints)) {
+          if (name === "gripper") {
+            const span = (j.max || 0) - (j.min || 0);
+            pose[name] = span > 0 ? ((j.raw - j.min) / span) * 100 : 50;
+          } else pose[name] = j.deg;
+        }
+      } else {
+        for (const name of CAL_JOINTS) pose[name] = name === "gripper" ? 50 : 0; // the middle pose
+      }
+      calPose = { follower: pose, leader: Object.create(null) };
+      // Ask again while the arm is live: one request at a time, never a setInterval (hidden tabs
+      // throttle timers, and a slow answer must not pile requests up).
+      const live = ["ready", "recording"].includes(status && status.state);
+      if (live && !calPoll) calPoll = setTimeout(() => { calPoll = null; this.setupCalRefresh(); }, 100);
+      if (status && status.state === "saved" && status.result) {
+        const role = status.role;
+        if (role === "follower") this.setup.followerId = status.result.id;
+        else this.setup.leaderId = status.result.id;
+        this.setupLoadCalibration();
+        this.setupCheckCalibration(role); // the motors now hold the new file: show it matching
+      }
+    },
+    async setupCalRefresh() {
+      const r = await this.setupApi("GET", "/api/setup/calibrate/status");
+      if (r.ok && r.state !== "idle") {
+        // A role check: the answer may be about a calibration this panel did not open.
+        if (this.setupCalActive() && (!r.role || r.role === this.setup.cal.role)) this.setupCalShow(r);
+      }
+      else if (!r.ok && this.setupCalActive() && !calPoll) {
+        calPoll = setTimeout(() => { calPoll = null; this.setupCalRefresh(); }, 500); // retry
+      }
+    },
+    setupCalOpen(role) {
+      const c = this.setup.cal;
+      Object.assign(c, { role, status: null, error: "", held: false, overwrite: false });
+      const device = (this.setup.mode === "update" ? this.setup.updateName : this.setup.name) || "so101";
+      c.id = `${device.trim()}_${role}`;
+      this.setupCalShow(null);
+    },
+    async setupCalStart() { await this.setupCalCall("/api/setup/calibrate/start", { role: this.setup.cal.role }); },
+    async setupCalHome() { await this.setupCalCall("/api/setup/calibrate/home"); },
+    async setupCalFinish() { await this.setupCalCall("/api/setup/calibrate/finish"); },
+    async setupCalSave() {
+      const c = this.setup.cal;
+      await this.setupCalCall("/api/setup/calibrate/save", { id: c.id.trim(), overwrite: c.overwrite });
+    },
+    async setupCalCancel() {
+      if (["ready", "recording", "recorded"].includes(this.setupCalState())) {
+        await this.setupCalCall("/api/setup/calibrate/cancel");
+      }
+    },
+    setupCalClose() {
+      if (["ready", "recording", "recorded"].includes(this.setupCalState())) return;
+      if (calPoll) { clearTimeout(calPoll); calPoll = null; }
+      this.setup.cal.role = null;
+    },
+    setupCalExists() {
+      const c = this.setup.cal;
+      return Boolean(c.role && (this.setup.calib[c.role] || []).includes(c.id.trim()));
+    },
+    setupCalRows() {
+      const st = this.setup.cal.status;
+      return CAL_JOINTS.map((name) => {
+        const j = (st && st.joints && st.joints[name]) || {};
+        const full = st && (st.full_turn || []).includes(name);
+        return {
+          name, full,
+          now: Number.isFinite(j.deg) ? `${j.deg.toFixed(1)}°` : "–",
+          min: full ? "0" : (Number.isFinite(j.min_deg) ? `${j.min_deg.toFixed(1)}°` : "–"),
+          max: full ? "360" : (Number.isFinite(j.max_deg) ? `${j.max_deg.toFixed(1)}°` : "–"),
+          steps: full ? "4095" : (Number.isFinite(j.max) ? String(j.max - j.min) : "–"),
+          // where the bar shows the recorded range (percent of the -180..180 scale)
+          left: full || !Number.isFinite(j.min_deg) ? 0 : (j.min_deg + 180) / 3.6,
+          width: full ? 100 : (Number.isFinite(j.max_deg) ? Math.max(0.5, (j.max_deg - j.min_deg) / 3.6) : 0),
+          at: Number.isFinite(j.deg) ? (j.deg + 180) / 3.6 : null,
+        };
+      });
+    },
+    setupMount3d(el) {
+      if (el.dataset.mounted) return;
+      if (typeof window.armlabMount3d !== "function") { setTimeout(() => this.setupMount3d(el), 300); return; }
+      el.dataset.mounted = "1";
+      window.armlabMount3d(el, () => calPose);
+    },
+    // K3a: write a calibration file to the motors (the follower goes limp while torque is off).
+    async setupWriteFile(role, id) {
+      const s = this.setup;
+      s.writing[role] = true;
+      s.checkError[role] = "";
+      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id }, 60000);
+      s.writing[role] = false;
+      s.writeAsk = null;
+      if (!r.ok) { s.checkError[role] = r.error; return; }
+      await this.setupCheckCalibration(role);
     },
     setupCheckText(role) {
       const c = this.setup.check[role];

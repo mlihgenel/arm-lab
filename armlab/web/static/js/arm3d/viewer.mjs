@@ -17,8 +17,8 @@ const PALETTE = {
   dark: { print: 0xe6e0cf, motor: 0x55556a, grid: 0x3a3a48, ghost: 0xff7a2f, sky: 0xffffff, ground: 0x30303c },
 };
 
-const host = document.getElementById("view3d");
-const card = host?.closest(".arm");
+const mainHost = document.getElementById("view3d");
+const mainCard = mainHost?.closest(".arm");
 
 function isDark() {
   const chosen = document.documentElement.dataset.theme;
@@ -60,7 +60,9 @@ function paint(arm, materials) {
   });
 }
 
-async function start() {
+// Draw the arms into ``host`` from ``source()`` (``{follower, leader}`` joint values, the same units
+// as the status). ``card`` gets the class that gives the canvas its size. Returns a stop function.
+async function start(host, card, source) {
   const info = await (await fetch(`${ASSETS}so101.json`)).json();
   const loader = new GLTFLoader();
   const [follower, leader] = await Promise.all(["follower", "leader"].map(async (name) => {
@@ -157,7 +159,7 @@ async function start() {
     requestAnimationFrame(frame);
     // a hidden tab or a page without the arm card costs nothing
     if (now - last < FRAME_MS || document.hidden || !host.offsetParent) return;
-    const shown = telemetry.shown; // eslint-disable-line no-undef
+    const shown = source();
     const ghostShown = Number.isFinite(shown.leader.shoulder_pan);
     if (leader.root.visible !== ghostShown) { leader.root.visible = ghostShown; dirty = true; }
     const moved = [pose(follower, shown.follower), pose(leader, shown.leader)].some(Boolean);
@@ -171,11 +173,21 @@ async function start() {
     card.classList.remove("has-3d"); // back to the 2D drawing
   });
   requestAnimationFrame(frame);
+  return () => { running = false; renderer.dispose(); };
 }
 
-if (host && card) {
-  start().catch((error) => {
-    card.classList.remove("has-3d");
+if (mainHost && mainCard) {
+  start(mainHost, mainCard, () => telemetry.shown).catch((error) => { // eslint-disable-line no-undef
+    mainCard.classList.remove("has-3d");
     console.warn("3D view unavailable, keeping the 2D drawing:", error);
   });
 }
+
+// The setup page draws one more arm (the one being calibrated) in its own box, created later by
+// Alpine: it calls this when the box appears. Without WebGL the box keeps its text.
+window.armlabMount3d = (host, source) =>
+  start(host, host, source).catch((error) => {
+    host.classList.remove("has-3d");
+    console.warn("3D view unavailable:", error);
+    return () => {};
+  });

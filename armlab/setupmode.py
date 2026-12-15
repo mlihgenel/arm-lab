@@ -25,7 +25,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from armlab import calibcheck, calibfiles, cameradetect, camerasetup, paths, portsetup, serialports
+from armlab import (
+    calibcheck,
+    calibfiles,
+    calibsession,
+    cameradetect,
+    camerasetup,
+    paths,
+    portsetup,
+    serialports,
+)
 from armlab.cli import setup as cli_setup
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
@@ -177,8 +186,9 @@ class SetupWorker:
     because nothing is moving: the panel's safety buttons never see an error here.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, wizard: Wizard | None = None) -> None:
         self._host = platform.node()
+        self._wizard = wizard  # an emergency stop or a closed panel ends a running calibration
 
     def _done(self, result: Ack | ErrorMsg) -> concurrent.futures.Future[Ack | ErrorMsg]:
         fut: concurrent.futures.Future[Ack | ErrorMsg] = concurrent.futures.Future()
@@ -196,9 +206,13 @@ class SetupWorker:
         )
 
     def request_stop(self, cmd_id: str) -> concurrent.futures.Future[Ack | ErrorMsg]:
+        if self._wizard is not None:
+            self._wizard.emergency("Stopped")
         return self._done(Ack(id=cmd_id, cmd="stop"))
 
     def request_estop(self, cmd_id: str) -> concurrent.futures.Future[Ack | ErrorMsg]:
+        if self._wizard is not None:
+            self._wizard.emergency("Emergency stop")
         return self._done(Ack(id=cmd_id, cmd="estop"))
 
     def snapshot(self) -> StatusSnapshot:
@@ -208,7 +222,8 @@ class SetupWorker:
         pass
 
     def client_gone(self) -> None:
-        pass
+        if self._wizard is not None:
+            self._wizard.emergency("The panel with control closed")
 
     def datasets(self) -> list[dict]:
         return []
@@ -256,6 +271,7 @@ class Wizard:
         on_step: Callable[[str, str], None] | None = None,
         detect: Callable[[str], dict[str, Any]] | None = None,
         read_motors: Callable[[str, str, str | None], calibcheck.Calibration] | None = None,
+        calib_bus: Callable[[str, str, str | None], calibsession.CalibBus] | None = None,
     ) -> None:
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
@@ -267,6 +283,9 @@ class Wizard:
             lambda role, port, serial: calibcheck.read(role, port, serial, CALIB_READ_TIMEOUT_S)
         )
         self._bus_lock = threading.Lock()  # one serial port open at a time
+        self._calib_bus = calib_bus or calibsession.LeRobotCalibBus
+        self._session: calibsession.Session | None = None
+        self._last_session: calibsession.Session | None = None  # how the last one ended
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
         self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
         self._lock = threading.Lock()
@@ -541,7 +560,7 @@ class Wizard:
         if port is None:
             raise WizardError(f"find the {role}'s port first")
         if not self._bus_lock.acquire(blocking=False):
-            raise WizardError("an arm is being read already. Wait a moment.")
+            raise WizardError("an arm is in use already (a reading or a calibration)")
         try:
             motors = self._read_motors(role, port.device, port.serial_number)
         except calibcheck.CalibCheckError as exc:
@@ -609,6 +628,136 @@ class Wizard:
         if copied:
             log.info("calibration %s copied from %s to %s", calib_id, source, copied)
         return str(copied) if copied else None
+
+    # ------------------------------------------------------------------ calibrate in the page
+
+    def _arm(self, role: str) -> SerialPort:
+        if role not in ROLES:
+            raise WizardError(f"unknown arm {role!r}")
+        with self._lock:
+            port = self._roles.get(role)
+        if port is None:
+            raise WizardError(f"find the {role}'s port first")
+        return port
+
+    def calibrate_start(self, role: str) -> dict[str, Any]:
+        """Open ``role``'s bus for a calibration: torque off (the follower goes limp)."""
+        port = self._arm(role)
+        if not self._bus_lock.acquire(blocking=False):
+            raise WizardError("an arm is in use already (a reading or a calibration)")
+        session = calibsession.Session(role, self._calib_bus(role, port.device, port.serial_number))
+        self._session = session
+        try:
+            session.start()
+        except calibsession.CalibrationError as exc:
+            self._end_session()
+            raise WizardError(str(exc)) from exc
+        return session.status()
+
+    def _current(self) -> calibsession.Session:
+        if self._session is None:
+            raise WizardError("no calibration is running")
+        return self._session
+
+    def _step(self, call: Callable[[], Any]) -> dict[str, Any]:
+        session = self._current()
+        try:
+            call()
+        except calibsession.CalibrationError as exc:
+            if session.state in ("error", "saved", "cancelled"):
+                self._end_session()
+            raise WizardError(str(exc)) from exc
+        if session.state in ("error", "saved", "cancelled"):
+            self._end_session()
+        return session.status()
+
+    def calibrate_home(self) -> dict[str, Any]:
+        return self._step(self._current().home)
+
+    def calibrate_finish(self) -> dict[str, Any]:
+        return self._step(self._current().finish)
+
+    def calibrate_save(self, calib_id: str, overwrite: bool = False) -> dict[str, Any]:
+        root = calibfiles.lerobot_root()
+        session = self._current()
+        out = self._step(lambda: session.save(root, calib_id, overwrite=overwrite))
+        self._matched[session.role] = {
+            calib_id: calibfiles.current_path(root, session.role, calib_id)
+        }
+        return out
+
+    def calibrate_status(self) -> dict[str, Any]:
+        """The running calibration, else how the last one ended (an emergency stop ends it from
+        another request: the page must learn that it was cancelled, and why)."""
+        session = self._session or self._last_session
+        if session is None:
+            return {"state": "idle"}
+        status = session.status()
+        if session.state in ("error", "saved", "cancelled"):
+            self._end_session()
+        return status
+
+    def calibrate_cancel(self, reason: str = "Cancelled") -> dict[str, Any]:
+        session = self._session
+        if session is None:
+            return {"state": "idle"}
+        session.cancel(reason)
+        self._end_session()
+        return session.status()
+
+    def _end_session(self) -> None:
+        session, self._session = self._session, None
+        if session is not None:
+            session.close()
+            if self._bus_lock.locked():
+                self._bus_lock.release()
+            self._last_session = session
+
+    def emergency(self, reason: str) -> None:
+        """An emergency stop or a closed panel: end a running calibration (port closed, no file
+        changed). The follower's torque is already off while it calibrates."""
+        if self._session is not None:
+            log.warning("calibration stopped: %s", reason)
+            self.calibrate_cancel(reason)
+
+    def write_calibration_file(self, role: str, calib_id: str) -> dict[str, Any]:
+        """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
+        The follower goes limp while its torque is off."""
+        port = self._arm(role)
+        known = {f.id: f.path for f in calibfiles.find(role, self._extra_dirs)}
+        source = self._matched[role].get(calib_id) or known.get(calib_id)
+        if source is None:
+            raise WizardError(f"no calibration file called {calib_id!r}")
+        try:
+            data = json.loads(Path(source).read_text(encoding="utf-8"))
+            calibcheck.load_file(Path(source))  # every joint has its fields
+            calibration = {
+                j: {
+                    k: int(v[k])
+                    for k in ("id", "drive_mode", "homing_offset", "range_min", "range_max")
+                }
+                for j, v in data.items()
+            }
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise WizardError(f"{source} is not a calibration file: {exc}") from exc
+        if not self._bus_lock.acquire(blocking=False):
+            raise WizardError("an arm is in use already (a reading or a calibration)")
+        bus = self._calib_bus(role, port.device, port.serial_number)
+        try:
+            bus.open()
+            calibsession.write_to_motors(bus, calibration, role)
+        except calibsession.CalibrationError as exc:
+            raise WizardError(str(exc)) from exc
+        except Exception as exc:
+            raise WizardError(f"writing to the {role} arm failed: {exc}") from exc
+        finally:
+            try:
+                bus.close()
+            finally:
+                self._bus_lock.release()
+        self._matched[role] = {calib_id: Path(source)}
+        log.warning("%s: calibration %s written to the motors from %s", role, calib_id, source)
+        return {"role": role, "id": calib_id, "written": True, "matches": [calib_id]}
 
     def devices(self) -> dict[str, Any]:
         """This computer's device files, for "update an existing device". One with an arm on a port
@@ -741,6 +890,7 @@ class MockBench:
 
     def __init__(self) -> None:
         self.unplugged: str | None = None
+        self.written: dict[str, calibcheck.Calibration] = {}  # what the page wrote to the motors
 
     def scan(self) -> tuple[SerialPort, ...]:
         return tuple(p for p in self.PORTS if p.device != self.unplugged)
@@ -815,10 +965,25 @@ class MockBench:
         """The pretend motors' calibration (the leader's offsets differ from the follower's)."""
         if port == self.unplugged:
             raise calibcheck.CalibCheckError(f"the {role} arm did not answer on {port} (mock)")
+        if role in self.written:  # calibrated (or written) on the page: the motors hold that now
+            return {j: dict(v) for j, v in self.written[role].items()}
         shift = 0 if role == "follower" else 1
         return {
             j: {**v, "homing_offset": v["homing_offset"] + shift} for j, v in self.MOTORS.items()
         }
+
+    def calib_bus(self, role: str, port: str, serial: str | None) -> calibsession.CalibBus:
+        """Pretend motors for a calibration; what is written there is what a later read sees."""
+        bench = self
+
+        class Bus(calibsession.MockCalibBus):
+            def write(self, calibration):
+                super().write(calibration)
+                bench.written[role] = {
+                    j: {f: v[f] for f in calibcheck.FIELDS} for j, v in calibration.items()
+                }
+
+        return Bus(role)
 
     def wizard(self) -> Wizard:
         return Wizard(
@@ -828,6 +993,7 @@ class MockBench:
             on_step=self.on_step,
             detect=self.detect,
             read_motors=self.read_motors,
+            calib_bus=self.calib_bus,
         )
 
 

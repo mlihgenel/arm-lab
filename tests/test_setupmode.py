@@ -38,7 +38,7 @@ def wizard(bench):
 
 @pytest.fixture
 def client(wizard, dirs):
-    app = webapp.create_app(SetupWorker(), sessions=None, setup=wizard)
+    app = webapp.create_app(SetupWorker(wizard), sessions=None, setup=wizard)
     with TestClient(app, base_url="http://localhost") as c:
         yield c
 
@@ -731,3 +731,82 @@ def test_a_match_in_the_updated_devices_own_folder_is_not_copied(wizard, bench, 
     assert out["copied"] == []
     assert yaml.safe_load(orin_like.read_text())["calibration_dir"] == str(own)
     assert not (dirs / "calib" / "teleoperators" / "so_leader" / "my_leader.json").exists()
+
+
+# ---------------------------------------------------------------------- calibrate in the page
+
+
+def test_a_calibration_in_the_page_ends_in_a_file_the_motors_match(wizard, dirs):
+    import time
+
+    find_both(wizard)
+    wizard.calibrate_start("leader")
+    with pytest.raises(WizardError, match="in use already"):
+        wizard.check_calibration("leader")  # one owner of the bus at a time
+    wizard.calibrate_home()
+    time.sleep(0.4)
+    wizard.calibrate_finish()
+    out = wizard.calibrate_save("bench_leader")
+    assert out["state"] == "saved"
+    assert (dirs / "calib" / "teleoperators" / "so_leader" / "bench_leader.json").is_file()
+    assert wizard.calibrate_status()["state"] == "saved"  # how the last one ended
+    assert wizard.calibrate_cancel() == {"state": "idle"}
+    # the bus is free again
+    wizard.calibrate_start("follower")
+    wizard.calibrate_cancel()
+
+
+def test_an_emergency_stop_ends_a_calibration_and_frees_the_arm(client, wizard):
+    find_both(wizard)
+    wizard.calibrate_start("follower")
+    wizard.calibrate_home()
+    assert client.post("/api/estop").json()["type"] == "ack"
+    status = wizard.calibrate_status()  # the page learns it was cancelled, and why
+    assert status["state"] == "cancelled" and "Emergency stop" in status["message"]
+    assert wizard._session is None
+    assert "Emergency stop" in wizard._last_session.message
+    wizard.calibrate_start("follower")  # not left locked
+    wizard.calibrate_cancel()
+
+
+def test_a_closed_panel_ends_a_calibration(wizard):
+    worker = SetupWorker(wizard)
+    find_both(wizard)
+    wizard.calibrate_start("leader")
+    worker.client_gone()
+    assert wizard._session is None and wizard._last_session.state == "cancelled"
+
+
+def test_calibrate_over_http(client, wizard):
+    find_both(wizard)
+    r = client.post("/api/setup/calibrate/start", json={"role": "leader"})
+    assert r.status_code == 200 and r.json()["state"] == "ready"
+    assert client.post("/api/setup/calibrate/finish").status_code == 400  # not recording yet
+    assert client.post("/api/setup/calibrate/home").json()["state"] == "recording"
+    assert client.get("/api/setup/calibrate/status").json()["state"] == "recording"
+    assert client.post("/api/setup/calibrate/cancel").json()["state"] == "cancelled"
+    assert client.post("/api/setup/calibrate/start", json={"role": "arm"}).status_code == 400
+
+
+def test_writing_a_file_to_the_motors_then_reading_it_back_matches(wizard, bench, dirs):
+    from tests.test_calibcheck import write
+
+    find_both(wizard)
+    stale = {j: {**v, "range_max": v["range_max"] - 50} for j, v in bench.MOTORS.items()}
+    write(dirs / "calib", "leader", "old_leader", stale)
+    out = wizard.write_calibration_file("leader", "old_leader")
+    assert out["written"] and out["matches"] == ["old_leader"]
+    with pytest.raises(WizardError, match="no calibration file"):
+        wizard.write_calibration_file("leader", "nope")
+
+
+def test_after_a_calibration_reading_the_arm_matches_the_new_file(wizard, dirs):
+    import time
+
+    find_both(wizard)
+    wizard.calibrate_start("follower")
+    wizard.calibrate_home()
+    time.sleep(0.4)
+    wizard.calibrate_finish()
+    wizard.calibrate_save("bench_follower")
+    assert wizard.check_calibration("follower")["matches"] == ["bench_follower"]
