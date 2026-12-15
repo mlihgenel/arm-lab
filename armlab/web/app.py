@@ -521,7 +521,12 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
-        return _json({"panel_protocol": PANEL_PROTOCOL if sessions is not None else None})
+        return _json(
+            {
+                "panel_protocol": PANEL_PROTOCOL if sessions is not None else None,
+                "setup": setup is not None,  # `connect --setup` checks it reached the setup page
+            }
+        )
 
     def operator_changed(was_live: bool) -> None:
         assert sessions is not None

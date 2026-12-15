@@ -221,14 +221,23 @@ def _port_free(port: int) -> bool:
     return oscompat.port_free(port)
 
 
-def _wait_for_tunnel(tunnel: subprocess.Popen, port: int, seconds: float = 10) -> bool:
+def _wait_for_tunnel(
+    tunnel: subprocess.Popen, port: int, seconds: float = 10, setup: bool = False
+) -> bool:
+    """The forwarded port answers as a compatible panel (and, with ``setup``, as the setup page:
+    an agent left running there must never be taken for it)."""
     deadline = time.monotonic() + seconds
     opener = local_opener()
     while tunnel.poll() is None and time.monotonic() < deadline:
         try:
             with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=0.5) as reply:
                 body = json.load(reply)
-                return isinstance(body, dict) and body.get("panel_protocol") == PANEL_PROTOCOL
+                return (
+                    isinstance(body, dict)
+                    and body.get("panel_protocol") == PANEL_PROTOCOL
+                    # An older remote does not say: then the agent check before the tunnel holds.
+                    and bool(body.get("setup", setup)) == setup
+                )
         except (urllib.error.HTTPError, ValueError):
             return False
         except OSError:
@@ -266,6 +275,16 @@ def run(args: argparse.Namespace) -> int:
             "error: --setup cannot be combined with --no-start or --stop-on-exit", file=sys.stderr
         )
         return 2
+    if setup:
+        # An agent there holds the port (and the arms): refuse before opening anything.
+        running = _remote_device(target, cfg["activate"])
+        if running is not None:
+            print(
+                f"error: {target} runs the agent for {running!r}. Stop it there first with "
+                "`armlab stop` (it parks the arm), then run `armlab connect ... --setup` again.",
+                file=sys.stderr,
+            )
+            return 1
     if not args.no_start and not setup:
         words = ["start", "--port", str(port)]
         if cfg["device"]:
@@ -321,7 +340,7 @@ def run(args: argparse.Namespace) -> int:
         url = (
             _panel_link(target, cfg["activate"], port, local)
             if (
-                _wait_for_tunnel(tunnel, local, SETUP_WAIT_S)
+                _wait_for_tunnel(tunnel, local, SETUP_WAIT_S, setup=True)
                 if setup
                 else _wait_for_tunnel(tunnel, local)
             )

@@ -484,7 +484,8 @@ def test_connect_refuses_an_incompatible_agent_and_closes_tunnel(
 def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_starts_an_agent(
     cfg, fake_ssh, monkeypatch
 ):
-    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: True)
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: kw.get("setup") is True)
+    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: None)
     assert remote.run(_remote_args(setup=True, port=8123, local_port=8124)) == 0
     assert fake_ssh["ssh"] == []  # no `armlab start`, no `armlab stop`: an arm is never parked
     argv = fake_ssh["popen"][0]
@@ -492,6 +493,47 @@ def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_sta
     assert "127.0.0.1:8124:127.0.0.1:8123" in argv
     assert argv[-3:-1] == ["--", "jet"]
     assert argv[-1] == "armlab setup --web --no-open --exit-when-closed --port 8123"
+
+
+def test_connect_setup_refuses_while_an_agent_runs_there_before_opening_a_tunnel(
+    cfg, fake_ssh, monkeypatch, capsys
+):
+    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: "orin-so101")
+    assert remote.run(_remote_args(setup=True)) == 1
+    assert fake_ssh["popen"] == [] and fake_ssh["ssh"] == []  # no tunnel, no stop
+    assert "armlab stop" in capsys.readouterr().err
+
+
+def test_waiting_for_the_setup_page_never_accepts_an_agent(monkeypatch):
+    import io
+    import json
+
+    answers = {"setup": False}
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Opener:
+        def open(self, url, timeout):
+            return Reply(json.dumps({"panel_protocol": remote.PANEL_PROTOCOL, **answers}).encode())
+
+    class Live:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(remote, "local_opener", lambda: Opener())
+    assert remote._wait_for_tunnel(Live(), 8000) is True  # a normal connect takes an agent
+    assert remote._wait_for_tunnel(Live(), 8000, 1, setup=True) is False
+    answers["setup"] = True
+    assert remote._wait_for_tunnel(Live(), 8000, 1, setup=True) is True
+    assert remote._wait_for_tunnel(Live(), 8000) is False  # and never the setup page
+    answers.clear()  # an older remote (before 16 December) does not say which it is
+    assert remote._wait_for_tunnel(Live(), 8000, 1, setup=True) is True
+    assert remote._wait_for_tunnel(Live(), 8000) is True
 
 
 def test_connect_setup_refuses_to_be_combined_with_start_or_stop_options(cfg, fake_ssh):
@@ -503,7 +545,8 @@ def test_connect_setup_refuses_to_be_combined_with_start_or_stop_options(cfg, fa
 def test_connect_setup_says_what_to_do_when_the_setup_page_does_not_come_up(
     cfg, fake_ssh, monkeypatch, capsys
 ):
-    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: False)
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: False)
+    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: None)
     assert remote.run(_remote_args(setup=True)) == 1
     assert "already running" in capsys.readouterr().err
     assert fake_ssh["tunnels"][0].killed
@@ -512,7 +555,8 @@ def test_connect_setup_says_what_to_do_when_the_setup_page_does_not_come_up(
 def test_connect_setup_explains_a_missing_armlab_on_the_remote(cfg, fake_ssh, monkeypatch, capsys):
     # The remote shell answered 127: no `activate` reached it (e.g. ARMLAB_CONFIG_DIR pointed at
     # another config folder, so remotes.yaml was not read).
-    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: False)
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: False)
+    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: None)
     monkeypatch.setattr(fake_ssh["tunnel_class"], "poll", lambda self: 127)
     assert remote.run(_remote_args(setup=True)) == 127
     err = capsys.readouterr().err

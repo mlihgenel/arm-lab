@@ -636,3 +636,11 @@ def test_updating_keeps_a_calibration_folder_that_holds_the_chosen_files(wizard,
     (own / "teleoperators" / "so_leader" / "my_leader.json").unlink()
     out = update(wizard)
     assert "calibration_dir" in out["changed"]
+
+
+def test_health_says_whether_this_is_the_setup_page(client, dirs):
+    assert client.get("/api/health").json()["setup"] is True
+    with TestClient(
+        webapp.create_app(SetupWorker(), sessions=None), base_url="http://localhost"
+    ) as c:
+        assert c.get("/api/health").json()["setup"] is False

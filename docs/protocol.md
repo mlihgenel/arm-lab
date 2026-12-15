@@ -29,7 +29,7 @@ The browser receives 401 when pairing is required, 403 when it lacks the tab or 
 credential, and 409 when control is unavailable. Sessions clear when the agent stops.
 Compare the response before reporting a confirmed E-STOP.
 
-The unauthenticated `GET /api/health` returns just the panel protocol revision. `armlab status`
+The unauthenticated `GET /api/health` returns just the panel protocol revision and whether this is the setup page (`armlab setup --web`, no arm). `armlab status`
 uses the private local key to read status. That key also authorizes creating pairing tickets.
 The shutdown key has a separate purpose. The system assumes a trusted local OS account and a
 verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)

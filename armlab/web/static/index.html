@@ -848,7 +848,7 @@
 
       <section class="panel" x-show="setup.step === 'done'">
         <div class="panel-head"><h2 x-text="T.setup.doneTitle"></h2></div>
-        <p x-text="setup.saved ? T.setup.doneText(setup.saved.path) : ''"></p>
+        <p x-text="setup.saved ? (setup.saved.changed && !setup.saved.changed.length ? T.setup.unchangedText(setup.saved.path) : T.setup.doneText(setup.saved.path)) : ''"></p>
         <p class="hint" x-show="setup.saved && setup.saved.changed && !setup.saved.changed.length" x-text="T.setup.nothingChanged"></p>
         <div x-show="setup.saved && setup.saved.changed && setup.saved.changed.length">
           <h3 x-text="T.setup.changedTitle"></h3>
