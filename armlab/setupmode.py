@@ -393,7 +393,7 @@ class Wizard:
                     break
                 try:
                     reply = self._detect(path)
-                    mode = cameradetect.choose_mode(reply["modes"])
+                    mode = reply.get("chosen") or cameradetect.choose_mode(reply["modes"])
                     if mode is None:
                         raise cameradetect.DetectError(f"camera {path!r} gave no picture")
                 except (cameradetect.DetectError, WizardError) as exc:
@@ -412,6 +412,10 @@ class Wizard:
                         "image": "data:image/jpeg;base64," + reply["jpeg"],
                         **mode,
                         "modes": reply["modes"],
+                        "label": reply.get("label"),
+                        "default_fourcc": reply.get("default_fourcc"),
+                        # LeRobot opened it in this mode as a recording will (None: not checked)
+                        "lerobot": reply.get("lerobot") or {"ok": None, "error": None},
                     }
                 )
             return {"found": found, "errors": errors[:3], "searched": len(candidates)}
@@ -466,8 +470,11 @@ class Wizard:
         for label, value in (("width", width), ("height", height), ("frames per second", fps)):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise WizardError(f"a camera's {label} must be a whole number")
+        fourcc = body.get("fourcc") or None
+        if fourcc is not None and not isinstance(fourcc, str):
+            raise WizardError("a camera's pixel format must be text such as MJPG")
         path = camerasetup.normalise_path(path)
-        return camerasetup.CameraDraft(name, path, width, height, fps)
+        return camerasetup.CameraDraft(name, path, width, height, fps, fourcc)
 
     # ------------------------------------------------------------------ calibration, save
 
@@ -663,15 +670,31 @@ class MockBench:
         if "missing" in path:
             raise cameradetect.DetectError(f"camera {path!r} did not open (mock).")
         jpeg, _ = self.probe(camerasetup.CameraDraft("probe", path, 640, 480, 30))
-        if "wrist" in path:
+        if "wrist" in path:  # slow in its own format, 30 fps only as MJPG
             modes = [
-                {"asked": [640, 480, 30], "width": 640, "height": 480, "fps": 14.8},
-                {"asked": [1280, 720, 30], "width": 1280, "height": 720, "fps": 9.1},
-                {"asked": [640, 480, 15], "width": 640, "height": 480, "fps": 15.0},
+                {"asked": [640, 480, 30], "fourcc": None, "width": 640, "height": 480, "fps": 14.8},
+                {"asked": [640, 480, 30], "fourcc": "MJPG", "width": 640, "height": 480, "fps": 30},
             ]
+            label, check = "Mock wrist camera", {"ok": True, "error": None}
+        elif "side" in path:  # LeRobot refuses the mode the measurement settled on
+            modes = [
+                {"asked": [640, 480, 30], "fourcc": None, "width": 640, "height": 480, "fps": 30}
+            ]
+            label = "Mock side camera"
+            check = {"ok": False, "error": "RuntimeError: failed to set fps=30 (actual_fps=25.0)."}
         else:
-            modes = [{"asked": [640, 480, 30], "width": 640, "height": 480, "fps": 29.9}]
-        return {"jpeg": base64.b64encode(jpeg).decode(), "modes": modes}
+            modes = [
+                {"asked": [640, 480, 30], "fourcc": None, "width": 640, "height": 480, "fps": 29.9}
+            ]
+            label, check = "Mock front camera", {"ok": True, "error": None}
+        return {
+            "jpeg": base64.b64encode(jpeg).decode(),
+            "modes": modes,
+            "chosen": cameradetect.choose_mode(modes),
+            "default_fourcc": "YUYV",
+            "label": label,
+            "lerobot": check,
+        }
 
     def probe(self, draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]:
         import numpy as np

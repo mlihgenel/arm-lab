@@ -122,8 +122,10 @@ const setupMixin = {
       s.finding = false;
       if (!r.ok) { s.error = r.error; return; }
       const found = r.found.map((c) => ({
-        auto: true, name: c.name, path: c.path, width: c.width, height: c.height, fps: c.fps,
-        image: c.image, facts: { width: c.width, height: c.height, fps: c.fps, measured: true }, error: "", busy: false,
+        auto: true, name: c.name, path: c.path, width: c.width, height: c.height, fps: c.fps, fourcc: c.fourcc || null,
+        label: c.label || "", lerobot: c.lerobot || { ok: null, error: null },
+        image: c.image, facts: { width: c.width, height: c.height, fps: c.fps, fourcc: c.fourcc || null, measured: true },
+        error: "", busy: false,
       }));
       s.drafts = [...found, ...s.drafts.filter((d) => !d.auto)];
       s.findErrors = r.errors || [];
@@ -150,8 +152,19 @@ const setupMixin = {
     setupCameraFacts(d) {
       if (!d.facts) return "";
       return d.facts.measured
-        ? T.setup.measuredFacts(d.facts.width, d.facts.height, d.facts.fps)
+        ? T.setup.measuredFacts(d.facts.width, d.facts.height, d.facts.fps) + (d.facts.fourcc ? ` · ${d.facts.fourcc}` : "")
         : T.setup.cameraFacts(d.facts.width, d.facts.height, d.facts.fps);
+    },
+    // What LeRobot said when it opened the camera in this mode, as a recording will.
+    setupLerobotText(d) {
+      const l = d.lerobot;
+      if (!d.auto || !l) return "";
+      if (l.ok === true) return T.setup.lerobotOk;
+      if (l.ok === false) return T.setup.lerobotFailed(l.error || "");
+      return l.error || T.setup.lerobotUnchecked;
+    },
+    setupCameraRefused() {
+      return this.setup.drafts.some((d) => String(d.path).trim() && d.lerobot && d.lerobot.ok === false);
     },
     // A hand-typed mode the camera did not deliver: the page says so, and what to use instead.
     setupCameraMismatch(d) {
@@ -206,7 +219,8 @@ const setupMixin = {
     setupCanSave() {
       const s = this.setup;
       const name = s.mode === "update" ? s.updateName : s.name.trim();
-      return this.setupPortsDone() && name && s.followerId.trim() && s.leaderId.trim() && !s.busy;
+      return this.setupPortsDone() && name && s.followerId.trim() && s.leaderId.trim() && !s.busy &&
+        !this.setupCameraRefused();
     },
     async setupSave() {
       const s = this.setup;
@@ -214,6 +228,7 @@ const setupMixin = {
       s.error = "";
       const cameras = s.drafts.filter((d) => String(d.path).trim()).map((d) => ({
         name: d.name, path: String(d.path).trim(), width: Number(d.width), height: Number(d.height), fps: Number(d.fps),
+        fourcc: d.fourcc || null,
       }));
       const update = s.mode === "update";
       const r = await this.setupApi("POST", "/api/setup/save", {

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import dataclasses
 import datetime
 import glob
 import os
@@ -255,7 +256,7 @@ def _choose_cameras(args: argparse.Namespace, ask: Ask | None) -> list[CameraDra
                     f"note: {draft.path} can change between reboots; using {stable} "
                     f"for camera {draft.name!r}"
                 )
-                draft = CameraDraft(draft.name, stable, draft.width, draft.height, draft.fps)
+                draft = dataclasses.replace(draft, path=stable)
             fixed.append(draft)
         return camerasetup.validate(fixed)
     except camerasetup.CameraSetupError as exc:
@@ -315,8 +316,12 @@ def render(
                 f"  {q(cam.name)}:\n    type: opencv\n"
                 f'    path: {q(cam.path)} # a device path or an index such as "0"\n'
                 f"    width: {cam.width}\n    height: {cam.height}\n    fps: {cam.fps}\n"
+                + (
+                    f"    fourcc: {q(cam.fourcc)} # the pixel format this mode was measured with\n"
+                    if cam.fourcc
+                    else "    # fourcc: YUYV # set only if your camera needs it\n"
+                )
             )
-        lines.append("    # fourcc: YUYV # set only if your camera needs it\n")
         cam_text = "".join(lines)
     else:
         cam_text = "cameras: {} # add one later: see docs/configuration.md\n"
@@ -571,6 +576,8 @@ def update_device_file(
         for d in drafts:
             base = dict(previous.get(camerasetup.path_key(d.path), {}))
             base.update(type="opencv", path=d.path, width=d.width, height=d.height, fps=d.fps)
+            if d.fourcc:  # measured with this format: it is what makes the mode work
+                base["fourcc"] = d.fourcc
             cameras[d.name] = base
         new["cameras"] = cameras
 

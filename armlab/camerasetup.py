@@ -22,6 +22,7 @@ SIZE_RE = re.compile(r"([0-9]{2,4})x([0-9]{2,4})")
 MAX_CAMERAS = 6
 FPS_RANGE = (1, 120)
 SIZE_RANGE = (16, 4096)
+FOURCC_RE = re.compile(r"[A-Z0-9]{3}[A-Z0-9 ]")
 
 
 class CameraSetupError(ValueError):
@@ -35,6 +36,7 @@ class CameraDraft:
     width: int = 640
     height: int = 480
     fps: int = 30
+    fourcc: str | None = None  # pixel format (MJPG, YUYV); None: the camera's own default
 
 
 INDEX_RE = re.compile(
@@ -95,6 +97,10 @@ def check_draft(draft: CameraDraft) -> CameraDraft:
     if isinstance(draft.fps, bool) or not isinstance(draft.fps, int) or not lo <= draft.fps <= hi:
         raise CameraSetupError(f"frames per second must be between {lo} and {hi}")
     check_size(draft.width, draft.height)
+    if draft.fourcc is not None and (
+        not isinstance(draft.fourcc, str) or not FOURCC_RE.fullmatch(draft.fourcc)
+    ):
+        raise CameraSetupError(f"{draft.fourcc!r} is not a pixel format such as MJPG or YUYV")
     return draft
 
 

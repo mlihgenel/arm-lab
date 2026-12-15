@@ -655,6 +655,7 @@
   .setup-camera { padding: 12px 0; border-top: 1px solid var(--line); }
   .setup-shot { margin: 8px 0 0; }
   .setup-shot img { max-width: 320px; width: 100%; display: block; border: 2px solid currentColor; }
+  .setup-camera .hint.bad { color: var(--danger, #c0392b); }
   .setup-advanced { margin: 12px 0; } .setup-advanced summary { cursor: pointer; font: 700 11px var(--mono); }
   .btnrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
 }

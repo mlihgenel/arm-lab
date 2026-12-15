@@ -729,8 +729,10 @@
           <div class="setup-camera">
             <div class="setup-fields" x-show="d.auto">
               <label><span x-text="T.setup.cameraName"></span><input type="text" x-model="d.name" maxlength="32" autocomplete="off"></label>
-              <p class="mono dim" x-text="d.path + ' · ' + setupCameraFacts(d)"></p>
+              <p class="mono dim" x-text="(d.label ? d.label + ' · ' : '') + d.path + ' · ' + setupCameraFacts(d)"></p>
             </div>
+            <p class="hint" x-show="d.auto" :role="d.lerobot && d.lerobot.ok === false ? 'alert' : null"
+              :class="{ bad: d.lerobot && d.lerobot.ok === false }" x-text="setupLerobotText(d)"></p>
             <div class="setup-fields" x-show="!d.auto">
               <label><span x-text="T.setup.cameraName"></span><input type="text" x-model="d.name" maxlength="32" autocomplete="off"></label>
               <label><span x-text="T.setup.cameraPath"></span><input type="text" x-model="d.path" list="setup-cameras" autocomplete="off" spellcheck="false"></label>
@@ -840,6 +842,7 @@
           </template>
         </dl>
         <p class="hint" x-show="!setupPortsDone()" x-text="T.setup.notFoundPorts"></p>
+        <p class="hint" role="alert" x-show="setupCameraRefused()" x-text="T.setup.cameraRefused"></p>
         <div class="btnrow">
           <button class="btn" @click="setupGo('calibration')" x-text="T.setup.back"></button>
           <button class="btn primary" :disabled="!setupCanSave()" @click="setupSave()" x-text="setup.busy ? T.setup.saving : T.setup.save"></button>

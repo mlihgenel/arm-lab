@@ -333,8 +333,10 @@ def test_finding_cameras_measures_each_one_and_picks_a_mode_that_is_real(wizard)
     out = wizard.find_cameras()
     front, wrist = out["found"]
     assert (front["name"], front["width"], front["height"], front["fps"]) == ("front", 640, 480, 30)
-    # the wrist camera drops frames at 30, so the search settles on 15
-    assert (wrist["name"], wrist["fps"]) == ("camera2", 15)
+    # the wrist camera drops frames at 30 in its own format: MJPG gives 30
+    assert (wrist["name"], wrist["fps"], wrist["fourcc"]) == ("camera2", 30, "MJPG")
+    assert front["fourcc"] is None and front["label"] == "Mock front camera"
+    assert front["lerobot"] == {"ok": True, "error": None}
     assert front["image"].startswith("data:image/jpeg;base64,")
     assert out["errors"] == []
 
@@ -644,3 +646,23 @@ def test_health_says_whether_this_is_the_setup_page(client, dirs):
         webapp.create_app(SetupWorker(), sessions=None), base_url="http://localhost"
     ) as c:
         assert c.get("/api/health").json()["setup"] is False
+
+
+def test_a_measured_pixel_format_reaches_the_device_file(wizard, dirs):
+    find_both(wizard)
+    cams = [{"name": "wrist", "path": "/dev/v4l/by-id/mock-wrist-video-index0", "fourcc": "MJPG"}]
+    wizard.save({"name": "bench", "follower_id": "f", "leader_id": "l", "cameras": cams})
+    data = yaml.safe_load((paths.devices_dir() / "bench.yaml").read_text())
+    assert data["cameras"]["wrist"]["fourcc"] == "MJPG"
+    with pytest.raises(WizardError, match="pixel format"):
+        wizard.save({"name": "b2", "follower_id": "f", "leader_id": "l",
+                     "cameras": [{"name": "x", "path": "0", "fourcc": "../x"}]})  # fmt: skip
+
+
+def test_updating_writes_a_measured_format_and_keeps_an_unmeasured_one(wizard, orin_like):
+    find_both(wizard)
+    front = {"name": "front", "path": "/dev/v4l/by-id/mock-front-video-index0"}
+    update(wizard, cameras=[front])
+    assert yaml.safe_load(orin_like.read_text())["cameras"]["front"]["fourcc"] == "YUYV"
+    update(wizard, cameras=[front | {"fourcc": "MJPG"}])
+    assert yaml.safe_load(orin_like.read_text())["cameras"]["front"]["fourcc"] == "MJPG"

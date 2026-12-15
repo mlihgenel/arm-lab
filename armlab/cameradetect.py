@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 # Usual modes, best first: what LeRobot datasets and the panel are built for comes first.
@@ -23,6 +24,9 @@ MEASURE_FRAMES = 12
 MODE_BUDGET_S = 2.5  # per mode: a camera that is slower than this is not delivering the mode
 GOOD_FPS_SHARE = 0.8  # measured rate / asked rate that still counts as delivered
 USUAL_RATES = (5, 10, 15, 20, 24, 25, 30, 50, 60)
+# Pixel formats tried when a mode does not arrive with the camera's own: many USB 2 cameras give
+# 1280x720 at 30 only as MJPG, and some need YUYV for a clean picture.
+FOURCCS: tuple[str | None, ...] = (None, "MJPG", "YUYV")
 
 
 class DetectError(Exception):
@@ -50,64 +54,179 @@ def choose_mode(modes: list[dict[str, Any]]) -> dict[str, int] | None:
         if (mode["width"], mode["height"]) == (asked_w, asked_h) and mode[
             "fps"
         ] >= GOOD_FPS_SHARE * asked_fps:
-            return {"width": asked_w, "height": asked_h, "fps": asked_fps}
+            return {
+                "width": asked_w,
+                "height": asked_h,
+                "fps": asked_fps,
+                "fourcc": mode.get("fourcc"),
+            }
     for mode in modes:
         if mode["fps"] > 0:
-            return {"width": mode["width"], "height": mode["height"], "fps": snap_rate(mode["fps"])}
+            return {
+                "width": mode["width"],
+                "height": mode["height"],
+                "fps": snap_rate(mode["fps"]),
+                "fourcc": mode.get("fourcc"),
+            }
     return None
 
 
+def _fourcc_text(code: float) -> str | None:
+    value = int(code)
+    text = "".join(chr((value >> 8 * i) & 0xFF) for i in range(4))
+    return text if value and text.isprintable() and text.strip() else None
+
+
+def _measure(cap: Any, cv2: Any, w: int, h: int, fps: int, fourcc: str | None) -> Any:
+    """Ask for one mode, read frames for a while; ``(result, last frame)`` or ``(None, None)``."""
+    if fourcc:  # before the size, as LeRobot does it (except on Windows)
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*fourcc))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+    cap.set(cv2.CAP_PROP_FPS, fps)
+    for _ in range(WARMUP_FRAMES):
+        cap.read()
+    started, count, frame = time.perf_counter(), 0, None
+    while count < MEASURE_FRAMES and time.perf_counter() - started < MODE_BUDGET_S:
+        ok, got = cap.read()
+        if ok and got is not None:
+            frame, count = got, count + 1
+    elapsed = time.perf_counter() - started
+    if frame is None:
+        return None, None
+    got_h, got_w = frame.shape[:2]
+    result = {
+        "asked": [w, h, fps],
+        "fourcc": fourcc,
+        "width": int(got_w),
+        "height": int(got_h),
+        "fps": round(count / elapsed, 1) if elapsed > 0 else 0.0,
+    }
+    return result, frame
+
+
+def camera_label(path: str) -> str | None:
+    """The camera's own name (Linux: from sysfs, as LeLab and Chrome read it), or None."""
+    import os
+    import re
+
+    from armlab import camerasetup
+
+    real = f"/dev/video{path}" if camerasetup.is_index(path) else os.path.realpath(path)
+    match = re.fullmatch(r"/dev/video([0-9]+)", real)
+    if not match or not sys.platform.startswith("linux"):
+        return None
+    for leaf in ("device/interface", "name"):
+        try:
+            name = Path(f"/sys/class/video4linux/video{match[1]}/{leaf}").read_text().strip()
+        except (OSError, UnicodeError):
+            continue
+        if name:
+            return name
+    return None
+
+
+def lerobot_check(path: str, mode: dict[str, Any]) -> dict[str, Any]:
+    """Open the camera the way a recording will (LeRobot's ``OpenCVCamera.connect``, with its own
+    size, rate and format checks and its warm-up), read one frame, close it.
+
+    ``ok`` is None when LeRobot is not installed here: the mode was measured, not checked."""
+    try:
+        from lerobot.cameras.opencv import OpenCVCamera
+
+        from armlab.config import CameraConfig
+        from armlab.hw.lerobot_backend import _opencv_config
+    except ImportError:
+        return {"ok": None, "error": "LeRobot is not installed on this computer: not checked"}
+    cfg = CameraConfig(
+        path=path,
+        width=mode["width"],
+        height=mode["height"],
+        fps=mode["fps"],
+        fourcc=mode.get("fourcc"),
+    )
+    cam = OpenCVCamera(_opencv_config(cfg))
+    try:
+        cam.connect()
+        cam.read()
+        return {"ok": True, "error": None}
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        try:
+            if cam.is_connected:
+                cam.disconnect()
+        except Exception:  # noqa: BLE001 - closing a failed camera
+            pass
+
+
 def detect_in_process(path: str) -> dict[str, Any]:
-    """Open the camera at ``path`` and measure the usual modes. Main thread of a child process."""
+    """Open the camera at ``path``, measure the usual modes (with other pixel formats when the
+    camera's own does not deliver one), then check the chosen mode with LeRobot. Main thread of a
+    child process."""
     import cv2
 
     from armlab import camerasetup
     from armlab.preview import encode_jpeg
 
     source: int | str = int(path) if camerasetup.is_index(path) else path
-    cap = cv2.VideoCapture(source)
-    try:
+
+    def open_camera() -> Any:
+        cap = cv2.VideoCapture(source)
         if not cap.isOpened():
+            cap.release()
             raise DetectError(
                 f"camera {path!r} did not open. Is it plugged in, and not used by another "
                 "program? If macOS or Windows showed a camera permission box, allow it and "
                 "search again (the first search only asks for permission)."
             )
-        jpeg = b""
-        results: list[dict[str, Any]] = []
+        return cap
+
+    cap = open_camera()
+    default_fourcc = _fourcc_text(cap.get(cv2.CAP_PROP_FOURCC))
+    jpeg = b""
+    results: list[dict[str, Any]] = []
+    changed_format = False
+    try:
         for w, h, fps in MODES:
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
-            cap.set(cv2.CAP_PROP_FPS, fps)
-            for _ in range(WARMUP_FRAMES):
-                cap.read()
-            started, count, frame = time.perf_counter(), 0, None
-            while count < MEASURE_FRAMES and time.perf_counter() - started < MODE_BUDGET_S:
-                ok, got = cap.read()
-                if ok and got is not None:
-                    frame, count = got, count + 1
-            elapsed = time.perf_counter() - started
-            if frame is None:
-                continue
-            got_h, got_w = frame.shape[:2]
-            results.append(
-                {
-                    "asked": [w, h, fps],
-                    "width": int(got_w),
-                    "height": int(got_h),
-                    "fps": round(count / elapsed, 1) if elapsed > 0 else 0.0,
-                }
-            )
-            if not jpeg:
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                jpeg = encode_jpeg(rgb, width=640, quality=70)
-            if choose_mode(results[-1:]) == {"width": w, "height": h, "fps": fps}:
-                break  # delivered as asked: nothing better to look for
-        if not results:
-            raise DetectError(f"camera {path!r} opened but gave no picture")
-        return {"jpeg": base64.b64encode(jpeg).decode(), "modes": results}
+            delivered = False
+            for fourcc in FOURCCS:
+                if fourcc is not None and fourcc == default_fourcc:
+                    continue  # the same as the camera's own
+                if fourcc is None and changed_format:
+                    cap.release()  # back to the camera's own format: open it afresh
+                    cap = open_camera()
+                    changed_format = False
+                result, frame = _measure(cap, cv2, w, h, fps, fourcc)
+                changed_format = changed_format or fourcc is not None
+                if result is None:
+                    continue
+                results.append(result)
+                if not jpeg:
+                    jpeg = encode_jpeg(
+                        cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), width=640, quality=70
+                    )
+                chosen = choose_mode([result])
+                if chosen and (chosen["width"], chosen["height"], chosen["fps"]) == (w, h, fps):
+                    delivered = True
+                    break
+            if delivered:
+                break  # a usual mode arrived as asked: nothing better to look for
     finally:
         cap.release()
+    if not results:
+        raise DetectError(f"camera {path!r} opened but gave no picture")
+    chosen = choose_mode(results)
+    if chosen is None:
+        raise DetectError(f"camera {path!r} gave no picture")
+    return {
+        "jpeg": base64.b64encode(jpeg).decode(),
+        "modes": results,
+        "chosen": chosen,
+        "default_fourcc": default_fourcc,
+        "label": camera_label(path),
+        "lerobot": lerobot_check(path, chosen),  # after the capture above is closed
+    }
 
 
 def detect(path: str, timeout: float) -> dict[str, Any]:
