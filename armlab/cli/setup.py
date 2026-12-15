@@ -52,6 +52,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--port", type=int, default=None, help="with --web: panel port (default 8000)")
     p.add_argument("--no-open", action="store_true", help="with --web: do not open the browser")
     p.add_argument("--mock", action="store_true", help="with --web: pretend ports and cameras")
+    p.add_argument("--exit-when-closed", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
         "--yes", action="store_true", help="never ask; fail if a required value is missing"
     )

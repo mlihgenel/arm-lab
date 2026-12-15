@@ -19,6 +19,17 @@ log = logging.getLogger("armlab.setup")
 HOST = "127.0.0.1"
 
 
+def exit_when_closed(stream, request_exit) -> None:
+    """Run ``request_exit`` once ``stream`` ends or fails: the terminal this server lives in is
+    gone (an SSH connection dropped, a tunnel was closed). Typed input is read and ignored."""
+    try:
+        while stream.read(1024):
+            pass
+    except (OSError, ValueError):
+        pass
+    request_exit()
+
+
 def serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -74,6 +85,17 @@ def serve(args: argparse.Namespace) -> int:
         on_started,
     )
     app.state.request_exit = lambda: setattr(server, "should_exit", True)
+    if getattr(args, "exit_when_closed", False):
+        # `armlab connect HOST --setup` runs this over SSH. A closed tunnel must not leave a setup
+        # page behind holding the agent's port.
+        import threading
+
+        threading.Thread(
+            target=exit_when_closed,
+            args=(sys.stdin, app.state.request_exit),
+            name="armlab-hangup",
+            daemon=True,
+        ).start()
     print(f"arm-lab setup (no arm is touched){' [mock ports and cameras]' if args.mock else ''}")
     try:
         server.run()

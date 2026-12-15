@@ -291,7 +291,7 @@ def run(args: argparse.Namespace) -> int:
     # --setup: the tunnel is also the remote setup server's terminal. `-tt` gives it a pty, so
     # Ctrl-C reaches the server and a dropped connection hangs it up instead of leaving it behind.
     setup_command = remote_command(
-        cfg["activate"], "setup", "--web", "--no-open", "--port", str(port)
+        cfg["activate"], "setup", "--web", "--no-open", "--exit-when-closed", "--port", str(port)
     )
     tunnel = subprocess.Popen(
         [

@@ -490,7 +490,7 @@ def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_sta
     assert argv[:2] == ["ssh", "-tt"] and "-N" not in argv
     assert "127.0.0.1:8124:127.0.0.1:8123" in argv
     assert argv[-3:-1] == ["--", "jet"]
-    assert argv[-1] == "armlab setup --web --no-open --port 8123"
+    assert argv[-1] == "armlab setup --web --no-open --exit-when-closed --port 8123"
 
 
 def test_connect_setup_refuses_to_be_combined_with_start_or_stop_options(cfg, fake_ssh):

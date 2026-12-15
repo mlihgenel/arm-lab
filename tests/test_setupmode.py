@@ -394,3 +394,20 @@ def test_two_searches_at_once_are_refused(bench):
 def test_find_cameras_over_http(client):
     body = client.post("/api/setup/cameras/find").json()
     assert body["ok"] and len(body["found"]) == 2
+
+
+def test_the_setup_server_exits_when_its_terminal_goes_away():
+    import io
+
+    from armlab.setupserver import exit_when_closed
+
+    calls = []
+    exit_when_closed(io.StringIO("typed text is ignored"), lambda: calls.append("exit"))
+    assert calls == ["exit"]
+
+    class Hung:
+        def read(self, n):
+            raise OSError(5, "Input/output error")  # a hung-up pty
+
+    exit_when_closed(Hung(), lambda: calls.append("exit"))
+    assert calls == ["exit", "exit"]
