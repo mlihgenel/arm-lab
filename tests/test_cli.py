@@ -232,6 +232,7 @@ def fake_ssh(monkeypatch):
             self.killed = True
 
     monkeypatch.setattr(remote.subprocess, "Popen", lambda argv: Tunnel(argv))
+    calls["tunnel_class"] = Tunnel
     return calls
 
 
@@ -506,6 +507,17 @@ def test_connect_setup_says_what_to_do_when_the_setup_page_does_not_come_up(
     assert remote.run(_remote_args(setup=True)) == 1
     assert "already running" in capsys.readouterr().err
     assert fake_ssh["tunnels"][0].killed
+
+
+def test_connect_setup_explains_a_missing_armlab_on_the_remote(cfg, fake_ssh, monkeypatch, capsys):
+    # The remote shell answered 127: no `activate` reached it (e.g. ARMLAB_CONFIG_DIR pointed at
+    # another config folder, so remotes.yaml was not read).
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args: False)
+    monkeypatch.setattr(fake_ssh["tunnel_class"], "poll", lambda self: 127)
+    assert remote.run(_remote_args(setup=True)) == 127
+    err = capsys.readouterr().err
+    assert "was not found on the remote" in err and "remotes.yaml" in err
+    assert "ARMLAB_CONFIG_DIR" in err
 
 
 def test_connect_requests_pairing_for_forwarded_port(monkeypatch):

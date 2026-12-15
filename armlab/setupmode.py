@@ -150,6 +150,25 @@ def _probe_main(argv: list[str]) -> int:
     return 0
 
 
+def _ids_in_device_files() -> dict[str, set[str]]:
+    """Calibration ids the device files of this computer already name, per role."""
+    import yaml
+
+    used: dict[str, set[str]] = {"follower": set(), "leader": set()}
+    for path in paths.devices_dir().glob("*.yaml"):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeError, yaml.YAMLError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for role, key in (("follower", "robot"), ("leader", "teleop")):
+            part = data.get(key)
+            if isinstance(part, dict) and isinstance(part.get("id"), str):
+                used[role].add(part["id"])
+    return used
+
+
 class SetupWorker:
     """The panel's view of a computer with no arm. It satisfies ``WorkerLike`` and does nothing.
 
@@ -447,13 +466,31 @@ class Wizard:
     # ------------------------------------------------------------------ calibration, save
 
     def calibration(self, calib_dir: str | None = None) -> dict[str, Any]:
-        """The calibration ids LeRobot already has. Calibrating itself stays in the terminal."""
+        """The calibration ids LeRobot already has, the likeliest first. Calibrating itself stays
+        in the terminal.
+
+        Alphabetical order once offered an old ``leader`` file before the ``my_leader`` one the
+        arm really used. So an id another device file of this computer already uses comes first,
+        then the newest file."""
         folder = Path(calib_dir).expanduser() if calib_dir else cli_setup.default_calibration_dir()
-        return {
-            "dir": str(folder),
-            "follower": cli_setup.calibration_ids(folder, "robots", "so_follower"),
-            "leader": cli_setup.calibration_ids(folder, "teleoperators", "so_leader"),
-        }
+        used = _ids_in_device_files()
+        out: dict[str, Any] = {"dir": str(folder)}
+        for role, kind, name in (
+            ("follower", "robots", "so_follower"),
+            ("leader", "teleoperators", "so_leader"),
+        ):
+            files = list((folder / kind / name).glob("*.json"))
+
+            def rank(p: Path, role=role) -> tuple[bool, float]:
+                try:
+                    mtime = p.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                return (p.stem not in used[role], -mtime)
+
+            out[role] = [p.stem for p in sorted(files, key=rank)]
+            out[f"{role}_in_use"] = [i for i in out[role] if i in used[role]]
+        return out
 
     def save(self, body: dict[str, Any]) -> dict[str, Any]:
         """Write the device file from what was found. An existing device is never replaced."""

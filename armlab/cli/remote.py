@@ -123,6 +123,16 @@ def load_remotes() -> dict[str, dict]:
     return remotes
 
 
+def _not_found_message() -> str:
+    return (
+        "error: `armlab` was not found on the remote computer. Its environment is activated by "
+        f"the `activate:` line of {paths.config_dir() / 'remotes.yaml'}; check that this file is "
+        "the one you meant (ARMLAB_CONFIG_DIR changes it) and names this host, or pass "
+        "--remote-env with the command that activates it (e.g. --remote-env 'conda activate "
+        "lerobot')."
+    )
+
+
 def _settings(args: argparse.Namespace) -> dict:
     s = load_remotes().get(args.host) or {}
     return {
@@ -265,12 +275,7 @@ def run(args: argparse.Namespace) -> int:
             print("\nInterrupted while starting the agent; it may still be starting on the remote.")
             return 130
         if code == 127:
-            print(
-                "error: `armlab` was not found on the remote computer. Install it there, or "
-                "pass --remote-env with the command that activates its environment "
-                "(e.g. --remote-env 'conda activate lerobot').",
-                file=sys.stderr,
-            )
+            print(_not_found_message(), file=sys.stderr)
             return code
         if code != 0:
             print(f"error: starting the remote agent failed (exit {code})", file=sys.stderr)
@@ -321,6 +326,9 @@ def run(args: argparse.Namespace) -> int:
             else None
         )
         if url is None or tunnel.poll() is not None:
+            if args.setup and tunnel.poll() == 127:
+                print(_not_found_message(), file=sys.stderr)
+                return 127
             print(
                 "error: could not pair with the remote "
                 + (

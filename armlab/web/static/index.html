@@ -768,9 +768,11 @@
           <label><span x-text="T.setup.followerId"></span><input type="text" x-model="setup.followerId" list="setup-f-ids" autocomplete="off" spellcheck="false"></label>
           <datalist id="setup-f-ids"><template x-for="c in setup.calib.follower" :key="c"><option :value="c"></option></template></datalist>
           <p class="hint" x-text="setupCalibrationMissing('follower') ? T.setup.calibMissing : T.setup.calibFound"></p>
+          <p class="hint" x-show="setup.calib.follower.length > 1" x-text="T.setup.severalCalib((setup.calib.follower_in_use || [])[0])"></p>
           <label><span x-text="T.setup.leaderId"></span><input type="text" x-model="setup.leaderId" list="setup-l-ids" autocomplete="off" spellcheck="false"></label>
           <datalist id="setup-l-ids"><template x-for="c in setup.calib.leader" :key="c"><option :value="c"></option></template></datalist>
           <p class="hint" x-text="setupCalibrationMissing('leader') ? T.setup.calibMissing : T.setup.calibFound"></p>
+          <p class="hint" x-show="setup.calib.leader.length > 1" x-text="T.setup.severalCalib((setup.calib.leader_in_use || [])[0])"></p>
         </div>
         <div class="btnrow">
           <button class="btn" @click="setupGo('cameras')" x-text="T.setup.back"></button>
@@ -800,6 +802,7 @@
         <div class="panel-head"><h2 x-text="T.setup.doneTitle"></h2></div>
         <p x-text="setup.saved ? T.setup.doneText(setup.saved.path) : ''"></p>
         <p class="mono" x-text="setup.saved ? setup.saved.next : ''"></p>
+        <p class="hint" x-text="setup.saved ? T.setup.doneRemote(setup.saved.name) : ''"></p>
       </section>
     </div>
   </template>

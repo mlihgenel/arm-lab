@@ -75,7 +75,11 @@ const T = {
     next: "Next",
     back: "Back",
     doneTitle: "Device saved",
-    doneText: (path) => `Written to ${path}. Stop this setup with Ctrl-C in the terminal, then open the panel with:`,
+    doneText: (path) => `Written to ${path}. Stop this setup with Ctrl-C in the terminal, then open the panel. On this computer:`,
+    doneRemote: (name) => `From another computer (for example a Mac connected to this one over SSH): armlab connect HOST --device ${name}`,
+    severalCalib: (inUse) => inUse
+      ? `Several calibration files: “${inUse}” is the one another device file of this computer uses. Pick another only if you calibrated this arm under that name.`
+      : "Several calibration files: the newest is chosen. Pick the one you calibrated this arm with.",
     notFoundPorts: "Find both arms first.",
   },
   workflow: "Workflow",

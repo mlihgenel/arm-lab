@@ -411,3 +411,23 @@ def test_the_setup_server_exits_when_its_terminal_goes_away():
 
     exit_when_closed(Hung(), lambda: calls.append("exit"))
     assert calls == ["exit", "exit"]
+
+
+def test_calibration_offers_the_id_another_device_uses_then_the_newest(wizard, dirs):
+    import os
+
+    leaders = dirs / "calib" / "teleoperators" / "so_leader"
+    leaders.mkdir(parents=True)
+    for name, age in (("leader", 300), ("my_leader", 100), ("zz_newest", 0)):
+        (leaders / f"{name}.json").write_text("{}")
+        os.utime(leaders / f"{name}.json", (1_000_000 - age, 1_000_000 - age))
+    # Without another device file: the newest first (not "leader", the alphabetical first).
+    assert wizard.calibration()["leader"][0] == "zz_newest"
+    # An existing device file of this computer uses my_leader: that one first.
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "old.yaml").write_text("teleop: {id: my_leader}\nrobot: {id: f}\n")
+    out = wizard.calibration()
+    assert out["leader"] == ["my_leader", "zz_newest", "leader"]
+    assert out["leader_in_use"] == ["my_leader"]
+    (paths.devices_dir() / "broken.yaml").write_text(": not yaml : [")
+    assert wizard.calibration()["leader"][0] == "my_leader"  # a broken file is skipped
