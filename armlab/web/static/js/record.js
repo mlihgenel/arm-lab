@@ -32,18 +32,98 @@ const recordMixin = {
       }
       return e;
     },
+    // Agent refusals use the existing code and message; a generic RANGE/BUSY is not a field error.
+    recordErrorField(command, reply) {
+      if (!["record_start", "record_next"].includes(command) || reply?.type !== "error") return null;
+      if (!["range", "busy"].includes(reply.code)) return null;
+      const message = reply.message || "";
+      if (reply.code === "range" && message.startsWith("not enough disk space:")) return "disk";
+      if (message === "camera not connected; recording needs a camera" ||
+          message === "camera not delivering frames: reconnect the camera" ||
+          /^Cameras? .+ sends? no frames: check the cable, /.test(message)) return "camera";
+      if (command === "record_next") return message === "episode must be at least 1 s" ? "next" : null;
+      if (message === "a job or command is working on this dataset" ||
+          message.startsWith("dataset name:") || /^dataset '.+' already exists$/.test(message) ||
+          message.startsWith("cannot continue:")) return "dataset";
+      if (message.startsWith("task description must be")) return "task";
+      if (message.startsWith("episode count must be")) return "episodes";
+      if (message.startsWith("episode duration must be")) return "episode_s";
+      if (message.startsWith("countdown must be")) return "countdown_s";
+      if (message === "episode count and durations must be numbers" || message === "append must be true or false") return "form";
+      return null;
+    },
+    recordErrorMatches(command, field, args) {
+      if (command === "record_next") return (args.expected_phase_token ?? null) === (this.job().phase_token ?? null);
+      const f = this.form;
+      if (field === "camera") return true;
+      if (field === "disk") return f.episode_s === args.episode_s;
+      if (field === "dataset") return f.dataset === args.dataset && Boolean(f.append) === args.append &&
+        (!f.append || f.dataset_id === args.dataset_id);
+      if (field === "task") return String(f.task).trim() === args.task;
+      if (field === "form") return ["episode_s", "countdown_s", "episodes"].every(k => f[k] === args[k]) && Boolean(f.append) === args.append;
+      return f[field] === args[field];
+    },
+    recordCameraHealthy() {
+      const cameras = Object.values(this.status.cameras || {});
+      return this.cameraReachable() && !this.status.worker_stale && !this.status.camera?.problem &&
+        (cameras.length ? cameras.every(c => c.ready === true && !c.problem) :
+          Number.isFinite(this.status.camera?.age_ms) && this.status.camera.age_ms <= 200);
+    },
+    handleRecordRefusal(command, args, reply) {
+      const field = this.recordErrorField(command, reply);
+      if (!field) return false;
+      if (this.recordErrorMatches(command, field, args)) {
+        this.recordErrors[`${command}:${field}`] = { command, field, args, text: reply.message,
+          free: this.status.host?.disk_free_gb, cameraHealthy: this.recordCameraHealthy() };
+      }
+      return true; // a late refusal for an edited field still belongs in the log, not a global toast
+    },
+    clearRecordErrors(command) {
+      for (const [key, error] of Object.entries(this.recordErrors)) {
+        if (error.command === command) delete this.recordErrors[key];
+      }
+    },
+    recordFormChanged() {
+      for (const [key, error] of Object.entries(this.recordErrors)) {
+        if (!this.recordErrorMatches(error.command, error.field, error.args)) delete this.recordErrors[key];
+      }
+    },
+    clearResolvedRecordErrors() {
+      this.recordFormChanged();
+      for (const [key, error] of Object.entries(this.recordErrors)) {
+        if (error.field === "camera") {
+          const healthy = this.recordCameraHealthy();
+          if (healthy && !error.cameraHealthy) delete this.recordErrors[key];
+          else error.cameraHealthy = healthy;
+        } else if (error.field === "disk" && error.command === "record_start") {
+          const free = this.status.host?.disk_free_gb;
+          const known = Number.isFinite(free) && Object.keys(this.cfg?.cameras || {}).length && this.cfg?.loop?.record_hz;
+          if (known && (!Number.isFinite(error.free) || free > error.free) && this.diskCheck().ok) delete this.recordErrors[key];
+        }
+      }
+    },
+    recordError(command, field) {
+      const error = this.recordErrors[`${command}:${field}`];
+      return error && this.recordErrorMatches(command, field, error.args) ? error.text : "";
+    },
+    recordFieldError(field) {
+      return this.formErrors()[field] || this.recordError("record_start", field);
+    },
     formValid() { return Object.values(this.formErrors()).every((x) => !x); },
     recordStartEnabled() { return this.allowed("record_start") && this.formValid(); },
-    recordStart() {
+    async recordStart() {
       if (!this.recordStartEnabled()) return;
       this.saveForm();
       const f = this.form;
-      this.cmd("record_start", {
+      const args = {
         dataset: f.dataset, task: String(f.task).trim(), episodes: f.episodes,
         episode_s: f.episode_s, countdown_s: f.countdown_s, append: Boolean(f.append),
         dataset_id: f.append ? f.dataset_id : undefined,
-      });
-      this.form.append = false;
+      };
+      const result = await this.cmd("record_start", args);
+      if (result?.type === "ack" && this.recordErrorMatches("record_start", "dataset", args)) {
+        this.form.append = false;
+      }
     },
     job() { return this.status.job || {}; },
     // record_next: ready -> countdown; countdown -> record now; recording -> end episode early;
@@ -126,6 +206,22 @@ const recordMixin = {
       try { localStorage.setItem(AUDIO_KEY, audioEnabled ? "on" : "off"); } catch (e) { /* ignore */ }
       ensureAudio();
       if (audioEnabled) beep(880, 0.08);
+    },
+    observeDiscardEvent(status) {
+      // This sentence is emitted by the agent only after discard_episode succeeds. Other
+      // camera problems, refusal messages and short frames do not prove that an episode was lost.
+      const match = (status.message || "").match(/(?:^|; )((?:Camera(?: ['"].*?['"])?|Cameras .+?) lost: episode [0-9]+ was discarded\. Reconnect the camera, then record it again\.)(?=$|; )/);
+      const note = match?.[1] || "";
+      if (!note) {
+        // A new take with a cleared agent note can later discard the same episode index again.
+        if (status.job?.phase === "recording" || !status.job?.dataset) this.discardEvent = "";
+        return;
+      }
+      // The previous warning may still be in the snapshot just as the next take starts.
+      if (status.job?.phase === "recording" || this.discardEvent === note) return;
+      this.discardEvent = note;
+      this.addNote(note);
+      this.announce(note, true);
     },
     recEpisodeText() {
       const j = this.status.job || {};

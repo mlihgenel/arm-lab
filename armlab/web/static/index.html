@@ -59,7 +59,7 @@
 
 <div class="sticky">
 <header class="topbar">
-  <h1 class="pagetitle" x-text="T.pages[page]"></h1>
+  <h1 class="pagetitle" tabindex="-1" x-text="T.pages[page]"></h1>
   <div class="lamp" :class="badgeClass()">
     <span class="lamp-dot" aria-hidden="true"></span>
     <span class="lamp-code mono" x-text="stateLabel()"></span>
@@ -80,28 +80,33 @@
     <span x-text="T.estop"></span><kbd>Space</kbd>
     <span class="estop-state" x-show="estopState" x-text="estopText()"></span>
   </button>
-  <div class="sr-only" role="status" aria-live="assertive" x-text="estopText()"></div>
+  <div class="sr-only" aria-live="assertive" aria-atomic="false" aria-relevant="additions">
+    <template x-for="notice in criticalAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
+  </div>
+  <div class="sr-only" aria-live="polite" aria-atomic="false" aria-relevant="additions">
+    <template x-for="notice in politeAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
+  </div>
 </header>
 
 <div class="banners">
   <div class="banner warn" role="status" x-show="!pairingPending && !paired">
     Open a new link with <code>armlab panel</code> or <code>armlab connect</code> to reconnect.
   </div>
-  <div class="banner warn" role="status" aria-live="polite" x-show="paired && !connected" x-text="T.connLost"></div>
+  <div class="banner warn" x-show="paired && !connected" x-text="T.connLost"></div>
   <div class="banner info" x-show="connected && statusReady">
     <span x-text="operator ? 'You have control' : 'View only'"></span>
     <button class="btn small" x-show="!operator" :disabled="status.worker_stale" @click="changeControl('take')">Take control</button>
     <button class="btn small" x-show="operator" @click="changeControl('release')">Release control</button>
   </div>
-  <div class="banner warn" role="status" aria-live="polite" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
-  <div class="banner warn" role="status" aria-live="polite" x-show="status.worker_stale || status.seq && !statusReady"
+  <div class="banner warn" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
+  <div class="banner warn" x-show="status.worker_stale || status.seq && !statusReady"
     x-text="status.worker_stale ? T.workerOffline : T.lastStatus"></div>
   <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
-  <div class="banner danger" role="alert" x-show="status.state === 'ESTOP'">
+  <div class="banner danger" x-show="status.state === 'ESTOP'">
     <span x-text="T.estopActive"></span>
     <button class="btn small" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
   </div>
-  <div class="banner" :class="bannerClass()" :role="bannerClass() === 'danger' ? 'alert' : 'status'" x-show="bannerShown()">
+  <div class="banner" :class="bannerClass()" x-show="bannerShown()">
     <span x-text="errorText()"></span>
     <a class="btn small" href="#/diagnostics" x-show="status.failure_hint === 'calib_mismatch' && page !== 'diagnostics'"
       x-text="T.openDiagnostics"></a>
@@ -109,7 +114,7 @@
       :disabled="!allowed('camera_reconnect')" x-text="T.cameraReconnect"></button>
   </div>
   <div class="banner info" x-show="phaseBanner()" x-text="phaseBanner()"></div>
-  <div class="banner danger" role="alert" x-show="toast">
+  <div class="banner" :class="toastKind === 'success' ? 'success' : 'danger'" x-show="toast">
     <span x-text="toast"></span>
     <span class="dim" x-show="toastCount > 1" x-text="T.repeated(toastCount)"></span>
     <button class="btn small" @click="dismissToast()" x-text="T.dismiss"></button>
@@ -253,14 +258,14 @@
           <span class="port" :class="p.present ? 'ok' : 'missing'" x-text="p.text"></span>
         </template>
       </p>
-      <div class="confirm" x-show="restSaveConfirming">
+      <div class="confirm" data-confirm="rest-save" x-show="restSaveConfirming">
         <p x-text="T.confirmRestSave"></p>
         <div class="buttons">
           <button class="btn primary" @click="confirmRestSave()" :disabled="!allowed('rest_save')" x-text="T.yesSave"></button>
           <button class="btn quiet" @click="restSaveConfirming = false" x-text="T.cancel"></button>
         </div>
       </div>
-      <div class="confirm" x-show="confirming">
+      <div class="confirm" data-confirm="disconnect" x-show="confirming">
         <p x-text="T.confirmDisconnect"></p>
         <div class="buttons">
           <button class="btn primary" @click="confirmDisconnect(true)" :disabled="!parkDisconnectAllowed()"
@@ -317,43 +322,46 @@
           :aria-pressed="audioOn" x-text="audioOn ? T.soundOn : T.soundOff"></button>
       </div>
       <ul class="preflight" x-show="!recordingActive()">
-        <template x-for="c in preflight()" :key="c.label">
-          <li :class="c.ok ? 'ok' : (c.optional ? 'optional' : 'bad')">
-            <span class="mark mono" x-text="c.ok ? '✔' : (c.optional ? '–' : '✘')"></span><span x-text="c.label"></span></li>
+        <template x-for="c in preflight()" :key="c.key">
+          <li :class="c.ok && !recordError('record_start', c.key) ? 'ok' : (c.optional ? 'optional' : 'bad')">
+            <span class="mark mono" x-text="c.ok && !recordError('record_start', c.key) ? '✔' : (c.optional ? '–' : '✘')"></span>
+            <span><span x-text="c.label"></span><small class="bad field-error" x-show="recordError('record_start', c.key)"
+              x-text="recordError('record_start', c.key)"></small></span></li>
         </template>
       </ul>
       <p class="hint" x-show="!recordingActive() && status.state === 'DISCONNECTED'">
         <a href="#/control" x-text="T.connectFirst"></a></p>
       <div class="record" x-show="!recordingActive()">
-        <form class="recform" @submit.prevent="recordStart()" @input="saveForm()" @change="saveForm()">
+        <form class="recform" @submit.prevent="recordStart()" @input="recordFormChanged(); saveForm()" @change="recordFormChanged(); saveForm()">
           <div class="confirm" x-show="form.append">
             <p x-text="T.appending(form.dataset)"></p>
-            <div><button type="button" class="btn quiet small" @click="form.append = false; form.dataset = ''"
+            <div><button type="button" class="btn quiet small" @click="form.append = false; form.dataset = ''; recordFormChanged()"
               x-text="T.appendCancel"></button></div>
           </div>
           <label for="rec-dataset"><span x-text="T.datasetName"></span>
-            <input id="rec-dataset" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off" :readonly="form.append"
-              spellcheck="false" :class="formErrors().dataset ? 'invalid' : ''">
-            <small :class="formErrors().dataset ? 'bad' : 'hint'"
-              x-text="formErrors().dataset || T.datasetHint"></small></label>
+            <input id="rec-dataset" :aria-invalid="Boolean(recordFieldError('dataset'))" aria-describedby="rec-dataset-error" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off" :readonly="form.append"
+              spellcheck="false" :class="recordFieldError('dataset') ? 'invalid' : ''">
+            <small id="rec-dataset-error" :class="recordFieldError('dataset') ? 'bad' : 'hint'"
+              x-text="recordFieldError('dataset') || T.datasetHint"></small></label>
           <label for="rec-task"><span x-text="T.taskLabel"></span>
-            <input id="rec-task" type="text" x-model="form.task" maxlength="200" :class="formErrors().task ? 'invalid' : ''">
-            <small class="bad" x-show="formErrors().task" x-text="formErrors().task"></small></label>
+            <input id="rec-task" :aria-invalid="Boolean(recordFieldError('task'))" aria-describedby="rec-task-error" type="text" x-model="form.task" maxlength="200" :class="recordFieldError('task') ? 'invalid' : ''">
+            <small id="rec-task-error" class="bad" x-show="recordFieldError('task')" x-text="recordFieldError('task')"></small></label>
           <div class="nums">
             <label for="rec-episodes"><span x-text="T.episodesLabel"></span>
-              <input id="rec-episodes" type="number" class="mono" min="1" max="500" step="1" x-model.number="form.episodes"
-                :class="formErrors().episodes ? 'invalid' : ''">
-              <small class="bad" x-show="formErrors().episodes" x-text="formErrors().episodes"></small></label>
+              <input id="rec-episodes" :aria-invalid="Boolean(recordFieldError('episodes'))" aria-describedby="rec-episodes-error" type="number" class="mono" min="1" max="500" step="1" x-model.number="form.episodes"
+                :class="recordFieldError('episodes') ? 'invalid' : ''">
+              <small id="rec-episodes-error" class="bad" x-show="recordFieldError('episodes')" x-text="recordFieldError('episodes')"></small></label>
             <label for="rec-episode-s"><span x-text="T.episodeSLabel"></span>
-              <input id="rec-episode-s" type="number" class="mono" min="1" max="600" step="any" x-model.number="form.episode_s"
-                :class="formErrors().episode_s ? 'invalid' : ''">
-              <small class="bad" x-show="formErrors().episode_s" x-text="formErrors().episode_s"></small></label>
+              <input id="rec-episode-s" :aria-invalid="Boolean(recordFieldError('episode_s'))" aria-describedby="rec-episode-s-error" type="number" class="mono" min="1" max="600" step="any" x-model.number="form.episode_s"
+                :class="recordFieldError('episode_s') ? 'invalid' : ''">
+              <small id="rec-episode-s-error" class="bad" x-show="recordFieldError('episode_s')" x-text="recordFieldError('episode_s')"></small></label>
             <label for="rec-countdown"><span x-text="T.countdownSLabel"></span>
-              <input id="rec-countdown" type="number" class="mono" min="0" max="10" step="1" x-model.number="form.countdown_s"
-                :class="formErrors().countdown_s ? 'invalid' : ''">
-              <small :class="formErrors().countdown_s ? 'bad' : 'hint'"
-                x-text="formErrors().countdown_s || T.countdownHint"></small></label>
+              <input id="rec-countdown" :aria-invalid="Boolean(recordFieldError('countdown_s'))" aria-describedby="rec-countdown-error" type="number" class="mono" min="0" max="10" step="1" x-model.number="form.countdown_s"
+                :class="recordFieldError('countdown_s') ? 'invalid' : ''">
+              <small id="rec-countdown-error" :class="recordFieldError('countdown_s') ? 'bad' : 'hint'"
+                x-text="recordFieldError('countdown_s') || T.countdownHint"></small></label>
           </div>
+          <p class="bad" x-show="recordError('record_start', 'form')" x-text="recordError('record_start', 'form')"></p>
           <button type="submit" class="btn primary big wide" :disabled="!recordStartEnabled()" x-text="T.recordStart"></button>
         </form>
       </div>
@@ -388,14 +396,17 @@
           <button class="btn stop big" @click="askStop()" :disabled="!stopEnabledRec()" :title="T.recordStopTitle"
             x-text="recordStopLabel()"></button>
         </div>
-        <div class="confirm" x-show="rerecordConfirming">
+        <p class="bad" x-show="recordError('record_next', 'camera')" x-text="recordError('record_next', 'camera')"></p>
+        <p class="bad" x-show="recordError('record_next', 'disk')" x-text="recordError('record_next', 'disk')"></p>
+        <p class="bad" x-show="recordError('record_next', 'next')" x-text="recordError('record_next', 'next')"></p>
+        <div class="confirm" data-confirm="rerecord" x-show="rerecordConfirming">
           <p x-text="T.confirmRerecord"></p>
           <div class="buttons">
             <button class="btn primary" @click="confirmRerecord()" :disabled="!allowed('record_rerecord')" x-text="T.yesRerecord"></button>
             <button class="btn quiet" @click="rerecordConfirming = false" x-text="T.cancel"></button>
           </div>
         </div>
-        <div class="confirm" x-show="stopConfirming">
+        <div class="confirm" data-confirm="stop" x-show="stopConfirming">
           <p x-text="confirmStopText()"></p>
           <div class="buttons">
             <button class="btn primary" @click="confirmStop()" :disabled="!stopEnabledRec()" x-text="T.yesStop"></button>
@@ -423,11 +434,12 @@
           <th x-text="T.colCalib" :title="T.calibNote"></th></tr></thead>
         <tbody>
           <template x-for="d in datasetRows()" :key="d.key">
-            <tr class="clickable" :class="{ selected: selected === 'id:' + d.id }" @click="openDataset(d.id)">
+            <tr class="clickable" :class="{ selected: selected === 'id:' + d.id }" @click="openDataset(d.id, $event.currentTarget.querySelector('a'))">
               <td :title="d.path"><a class="mono" :href="`#/datasets/id:${d.id}`" x-text="d.name"></a>
                 <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState" :title="d.problems"
                   x-text="d.recordingState"></small>
-                <small class="tag bad" x-show="d.timing" x-text="d.timing"></small></td>
+                <small class="tag bad" x-show="d.timing" x-text="d.timing"></small>
+                <small class="bad field-error" x-show="selected !== 'id:' + d.id && datasetRowError(d.id)" x-text="datasetRowError(d.id)"></small></td>
               <td class="num" x-text="d.episodes"></td>
               <td class="num" x-text="d.frames"></td><td class="num" x-text="d.fps"></td>
               <td x-text="d.cameras"></td><td class="task" :title="d.task" x-text="d.task"></td>
@@ -467,13 +479,14 @@
                 <button class="btn small" disabled :title="T.coming" x-text="a"></button>
               </template>
             </div>
-            <div class="confirm" x-show="deleteConfirm === selectedDataset()?.id">
+            <div class="confirm" :data-confirm="'delete:' + deleteConfirm" x-show="deleteConfirm === selectedDataset()?.id">
               <p x-text="T.confirmDelete(selectedDataset().name)"></p>
               <div>
                 <button class="btn stop" @click="deleteDataset(selectedDataset())" x-text="T.yesDelete"></button>
                 <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
               </div>
             </div>
+            <p class="bad" x-show="datasetError(selectedDataset().id, 'delete')" x-text="datasetError(selectedDataset().id, 'delete')"></p>
             <p x-show="selectedDataset().hub"><span x-text="T.onHub"></span>
               <a :href="selectedDataset().hub" target="_blank" rel="noopener noreferrer" x-text="selectedDataset().hub"></a></p>
             <div x-show="operator && selectedDataset().canSend">
@@ -482,9 +495,9 @@
                 <form class="upload" @submit.prevent="startUpload()">
                   <p class="hint" x-show="upload.reason" x-text="upload.reason"></p>
                   <label for="upload-repo"><span x-text="T.uploadRepo"></span>
-                    <input id="upload-repo" type="text" class="mono" x-model="upload.repo_id" autocomplete="off"
-                      spellcheck="false" :disabled="transferChecking" :placeholder="`user/${upload.name}`" @input="transferReview = null"></label>
-                  <label class="check"><input type="checkbox" x-model="upload.private" :disabled="transferChecking" @change="transferReview = null">
+                    <input id="upload-repo" aria-describedby="upload-error" :aria-invalid="Boolean(datasetError(upload.id, 'upload'))" type="text" class="mono" x-model="upload.repo_id" autocomplete="off"
+                      spellcheck="false" :disabled="transferChecking" :placeholder="`user/${upload.name}`" @input="transferReview = null; setDatasetError(upload.id, 'upload', '')"></label>
+                  <label class="check"><input type="checkbox" x-model="upload.private" :disabled="transferChecking" @change="transferReview = null; setDatasetError(upload.id, 'upload', '')">
                     <span x-text="T.uploadPrivate"></span></label>
                   <p class="bad" x-show="!upload.private" x-text="T.uploadPublicWarning"></p>
                   <div>
@@ -492,22 +505,23 @@
                       x-text="T.reviewUpload"></button>
                     <button type="button" class="btn small quiet" :disabled="transferChecking" @click="upload = null; transferReview = null" x-text="T.cancel"></button>
                   </div>
-                  <p class="bad" x-show="upload.error" x-text="upload.error"></p>
                 </form>
               </template>
             </div>
+            <p id="upload-error" class="bad" x-show="datasetError(selectedDataset().id, 'upload')" x-text="datasetError(selectedDataset().id, 'upload')"></p>
             <form class="episodes-delete" x-show="operator && selectedDataset().canSend && targets.length"
               @submit.prevent="sendToTarget(selectedDataset())">
               <label for="send-target"><span x-text="T.sendToLabel"></span>
-                <select id="send-target" x-model="sendTarget" :disabled="transferChecking" @change="transferReview = null">
+                <select id="send-target" aria-describedby="send-target-error" :aria-invalid="Boolean(datasetError(selectedDataset().id, 'send'))" x-model="sendTarget" :disabled="transferChecking" @change="transferReview = null; setDatasetError(selectedDataset().id, 'send', '')">
                   <template x-for="t in targets" :key="t.name">
                     <option :value="t.name" x-text="`${t.name} (${t.ssh})`"></option>
                   </template>
                 </select></label>
               <button type="submit" class="btn small" :disabled="transferChecking || !sendTarget" x-text="T.reviewSend"></button>
             </form>
+            <p id="send-target-error" class="bad" x-show="datasetError(selectedDataset().id, 'send')" x-text="datasetError(selectedDataset().id, 'send')"></p>
             <template x-if="operator && transferReview?.row.id === selectedDataset()?.id">
-              <div class="confirm">
+              <div class="confirm" data-confirm="transfer">
                 <p class="mono" x-text="transferReview.plan.destination"></p>
                 <details open>
                   <summary x-text="`Send ${transferReview.plan.files.length} files (${transferReview.plan.bytes.toLocaleString()} bytes)`"></summary>
@@ -531,13 +545,13 @@
             <form class="episodes-delete" x-show="operator && selectedDataset().canContinue"
               @submit.prevent="deleteEpisodes(selectedDataset())">
               <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>
-                <input id="episodes-delete" type="text" class="mono" x-model="episodesToDelete" autocomplete="off"
+                <input id="episodes-delete" aria-describedby="episodes-delete-error" :aria-invalid="Boolean(datasetError(selectedDataset().id, 'episodes'))" type="text" class="mono" x-model="episodesToDelete" @input="setDatasetError(selectedDataset().id, 'episodes', '')" autocomplete="off"
                   :placeholder="T.episodesPlaceholder"></label>
               <button type="submit" class="btn small stop" :disabled="!episodesToDelete.trim()"
                 x-text="T.episodesDeleteButton"></button>
               <small class="hint" x-text="T.episodesDeleteHint"></small>
             </form>
-            <p class="bad" x-show="deleteError" x-text="deleteError"></p>
+            <p id="episodes-delete-error" class="bad" x-show="datasetError(selectedDataset().id, 'episodes')" x-text="datasetError(selectedDataset().id, 'episodes')"></p>
             <p class="hint" x-text="`${T.datasetActions.join(', ')}: ${T.coming}`"></p>
           </div>
         </template>
@@ -550,8 +564,6 @@
       <section class="panel jobs-panel">
         <div class="panel-head"><h2 x-text="T.pages.jobs"></h2></div>
         <p class="bad" x-show="jobsError" x-text="T.jobsError"></p>
-        <p class="bad" role="alert" x-show="jobActionError" x-text="jobActionError"></p>
-        <p class="bad" role="alert" x-show="jobLogError" x-text="jobLogError"></p>
         <p class="dim" x-show="!jobsError && jobs.length === 0" x-text="T.noJobs"></p>
         <ul class="jobs">
           <template x-for="j in jobRows()" :key="j.id">
@@ -562,7 +574,9 @@
               <span :class="j.bad ? 'bad' : 'hint'" x-text="j.note"></span>
               <button class="btn quiet small" @click="toggleJobLog(j.id)" x-text="T.jobLogButton"></button>
               <button class="btn small stop" x-show="operator && j.active" @click="cancelJob(j.id)" x-text="T.cancel"></button>
-              <pre class="log" x-show="jobLog?.id === j.id" x-text="jobLog?.text"></pre>
+              <p class="bad job-error" x-show="jobActionErrors[j.id]" x-text="jobActionErrors[j.id]"></p>
+              <p class="bad job-error" x-show="jobLogErrors[j.id]" x-text="jobLogErrors[j.id]"></p>
+              <pre class="log" x-show="jobLog?.id === j.id && jobLog?.text" x-text="jobLog?.text"></pre>
             </li>
           </template>
         </ul>
@@ -641,7 +655,7 @@
             <button class="btn" @click="askCalibWrite(b.arm)" :disabled="!allowed('calib_write')" x-text="b.label"></button>
           </template>
         </div>
-        <div class="confirm" x-show="calibConfirmArm">
+        <div class="confirm" :data-confirm="'calib:' + calibConfirmArm" x-show="calibConfirmArm">
           <p x-text="T.confirmCalibWrite"></p>
           <div class="buttons">
             <button class="btn primary" @click="confirmCalibWrite()" :disabled="!allowed('calib_write')" x-text="T.yesWrite"></button>
@@ -833,7 +847,7 @@
           <p class="hint" x-show="!setup.check.leader" x-text="setupCalibrationMissing('leader') ? T.setup.calibMissing : T.setup.calibFound"></p>
           <p class="hint" x-show="!setup.check.leader && setup.calib.leader.length > 1" x-text="T.setup.severalCalib((setup.calib.leader_in_use || [])[0])"></p>
         </div>
-        <div class="confirm" x-show="setup.writeAsk">
+        <div class="confirm" :data-confirm="'setup-write:' + setup.writeAsk?.role" x-show="setup.writeAsk">
           <p x-text="setup.writeAsk ? T.setup.writeAsk(setup.writeAsk.id, setup.writeAsk.role) : ''"></p>
           <div class="btnrow">
             <button class="btn primary" :disabled="setup.writeAsk && setup.writing[setup.writeAsk.role]"

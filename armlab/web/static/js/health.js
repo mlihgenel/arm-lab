@@ -91,8 +91,7 @@ const healthMixin = {
       if (!this.allowed("camera_reconnect") || !s.camera?.problem) return false;
       return s.state !== "RESETTING" || this.phase() === "ready";
     },
-    errorText() {
-      const s = this.status;
+    errorText(s = this.status) {
       const hint = s.failure_hint ? (T.hints[s.failure_hint] || s.failure_hint) : "";
       return [hint, s.message].filter(Boolean).join(" — ") || s.state;
     },

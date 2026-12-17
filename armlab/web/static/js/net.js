@@ -5,10 +5,9 @@ const RECONNECT_S = [1, 2, 5];
 // The heartbeat answers the agent's ~10 Hz status pushes instead of running on its own timer:
 // browsers throttle timers in background tabs (Chrome to once a minute after a while), and a
 // setInterval ping then went quiet long enough for the agent to drop the socket every ~13 s.
-// A failed stop must stay on screen until it is dismissed; E-STOP outranks Stop.
-const CRITICAL_COMMANDS = ["estop", "stop"];
+// Unresolved stop failures are shown in this priority order.
+const CRITICAL_COMMANDS = ["estop", "stop", "record_stop"];
 const LOG_LIMIT = 50; // entries kept in the activity log
-function toastRank(source) { return { estop: 2, stop: 1 }[source] || 0; }
 const PING_MS = 500;
 const RTT_INTERVAL_MS = 1000;
 const RTT_TIMEOUT_MS = 3000;
@@ -157,6 +156,8 @@ const netMixin = {
           refreshSnapshot(status, next);
         }
         this.statusReady = true;
+        this.observeStatusEvents(next);
+        if (fresh) this.clearResolvedRecordErrors();
         this.followRecording(next.state);
         if (next.worker_stale) {
           if (!wasStale) freezeClock();
@@ -182,6 +183,7 @@ const netMixin = {
         this.addNote(`${T.wsClosed} (${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`);
         resetDiagnosticConnection();
         this.connected = false;
+        this.observeConnection(false);
         this.operator = false;
         this.statusReady = false;
         clearTimeout(this.statusTimer);
@@ -232,6 +234,7 @@ const netMixin = {
       const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
         (byte) => byte.toString(16).padStart(2, "0")).join("");
       this.pendingCommand = type;
+      if (type === "record_start" || type === "record_next") this.clearRecordErrors(type);
       try {
         let result;
         try {
@@ -248,7 +251,14 @@ const netMixin = {
         if (result?.type !== "ack" && result?.type !== "error") {
           result = await this.waitForCommandResult(requestId);
         }
-        this.addLog(result || { type: "error", code: "unknown", message: T.cmdUnknown }, type);
+        result = result || { type: "error", code: "unknown", message: T.cmdUnknown };
+        const fieldError = this.handleRecordRefusal(type, args, result);
+        this.addLog(result, type, { quiet: fieldError });
+        if (type === "record_stop" && result.type === "ack") {
+          this.dismissToastFrom("record_stop");
+          this.showToast(T.recordStopAccepted, { kind: "success", source: "record_stop", logged: true });
+        }
+        return result;
       } finally {
         this.pendingCommand = null;
       }
@@ -318,7 +328,7 @@ const netMixin = {
           this.log.unshift({ id: ++logId, kind: "error", time, text, count: 1 });
         }
         this.lastErrors[cmd] = text;
-        // A failed stop is the one command error that must stay until the operator has seen it.
+        // Stop-related failures remain until the operator dismisses them or their own ACK arrives.
         if (!quiet) {
           this.showToast(text, { sticky: CRITICAL_COMMANDS.includes(cmd), source: cmd, logged: true });
         }
@@ -333,28 +343,97 @@ const netMixin = {
       if (this.log.length > LOG_LIMIT) this.log.pop();
     },
 
-    showToast(text, { sticky = false, source = "", logged = false } = {}) {
-      // A passing message, or a less urgent stop result, must not hide a critical one: it goes to
-      // the log instead, so nothing is lost.
-      if (this.toastSticky && !(sticky && toastRank(source) >= toastRank(this.toastSource))) {
+    // Stable live regions receive only newly identified events. Keep a handful of keyed nodes
+    // so several changes in a single status packet are all added, even if their texts coincide.
+    announce(text, critical = false) {
+      if (!text) return;
+      const notices = critical ? this.criticalAnnouncements : this.politeAnnouncements;
+      notices.push({ id: ++this.announcementId, text });
+      if (notices.length > 5) notices.shift();
+    },
+    observeConnection(ready) {
+      const event = ready ? "ready" : "lost";
+      if (event === this.connectionEvent) return;
+      const text = ready ? (this.connectionEvent === "lost" ? T.connectionRestored : T.connectionReady) : T.connLost;
+      this.connectionEvent = event;
+      this.announce(text);
+    },
+    observeStatusEvents(status) {
+      // A socket open is not a restored connection until a valid status has arrived.
+      this.observeConnection(true);
+      const state = status.state;
+      const key = state === "ESTOP" ? "ESTOP" : state === "ERROR"
+        ? `ERROR:${status.failure_hint || ""}` : "";
+      if (key && key !== this.criticalStateEvent) {
+        const reason = status.failure_hint ? ` ${this.errorText(status)}` : "";
+        this.announce(state === "ESTOP" ? T.estopActive + reason : this.errorText(status), true);
+      }
+      this.criticalStateEvent = key;
+      if (status.worker_stale && !this.workerStaleEvent) this.announce(T.workerOffline, true);
+      this.workerStaleEvent = Boolean(status.worker_stale);
+      this.observeDiscardEvent(status);
+    },
+    showToast(text, { sticky = false, source = "", logged = false, kind = "error" } = {}) {
+      if (sticky && CRITICAL_COMMANDS.includes(source)) {
+        const prior = this.criticalToasts[source];
+        const again = prior?.text === text;
+        this.criticalToasts[source] = { text, count: again ? prior.count + 1 : 1, announced: again && prior.announced };
+        this.refreshCriticalToast();
+        return;
+      }
+      // Lower-priority and temporary messages cannot overwrite an unresolved critical failure.
+      if (this.toastSticky) {
         if (!logged) this.addNote(text);
         return;
       }
-      this.toastSticky = sticky;
-      const again = this.toast === text;
+      const again = this.toast === text && this.toastSource === source && this.toastKind === kind;
       this.toastCount = again ? (this.toastCount || 1) + 1 : 1;
       this.toast = text;
       this.toastSource = source;
+      this.toastKind = kind;
+      if (!again) this.announce(text);
       clearTimeout(this.toastTimer);
-      if (!sticky) this.toastTimer = setTimeout(() => { this.dismissToast(); }, 5000);
+      const timer = setTimeout(() => {
+        if (this.toastTimer === timer && !this.toastSticky) this.clearToast();
+      }, 5000);
+      this.toastTimer = timer;
+    },
+    refreshCriticalToast() {
+      const source = CRITICAL_COMMANDS.find(key => this.criticalToasts[key]);
+      if (!source) {
+        this.clearToast();
+        return;
+      }
+      const notice = this.criticalToasts[source];
+      clearTimeout(this.toastTimer);
+      this.toastSticky = true;
+      this.toastKind = "error";
+      this.toastSource = source;
+      this.toast = notice.text;
+      this.toastCount = notice.count;
+      if (!notice.announced) {
+        notice.announced = true;
+        this.announce(source === "estop" ? `${T.estop}: ${T.estopFailed}. ${notice.text}` : notice.text, true);
+      }
+    },
+    clearToast() {
+      this.toast = ""; this.toastCount = 0; this.toastSticky = false; this.toastSource = "";
+      this.toastKind = "error";
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
     },
     dismissToast() {
-      this.toast = ""; this.toastCount = 0; this.toastSticky = false; this.toastSource = "";
-      clearTimeout(this.toastTimer);
+      if (this.toastSticky) {
+        delete this.criticalToasts[this.toastSource];
+        this.refreshCriticalToast();
+      } else this.clearToast();
     },
-    // A command that now succeeded clears its own earlier failure (a stop that finally worked).
+    // An acknowledged E-STOP also resolves an earlier Stop failure because the arm has stopped.
+    // A recording failure remains until its own ACK or dismissal.
     dismissToastFrom(source) {
-      if (this.toastSticky && CRITICAL_COMMANDS.includes(this.toastSource) &&
-          toastRank(source) >= toastRank(this.toastSource)) this.dismissToast();
+      delete this.criticalToasts[source];
+      if (source === "estop") delete this.criticalToasts.stop;
+      if (this.toastSticky && (this.toastSource === source ||
+          (source === "estop" && this.toastSource === "stop"))) this.refreshCriticalToast();
     },
 };

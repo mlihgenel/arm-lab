@@ -211,13 +211,17 @@ def test_in_flight_estop_does_not_start_duplicate_posts():
     """)
 
 
-@pytest.mark.parametrize("source", ["estop", "stop"])
-def test_confirmed_estop_clears_its_alert_and_the_lower_stop_alert(source):
+@pytest.mark.parametrize(
+    ("source", "expected"), [("estop", ""), ("stop", ""), ("record_stop", "failed")]
+)
+def test_confirmed_estop_clears_estop_and_stop_but_keeps_record_stop(source, expected):
     _run_panel_script(f"""
     view.showToast("failed", {{sticky: true, source: "{source}"}});
     replies.push("ack");
     await view.estop();
     assert.equal(view.estopState, "confirmed");
+    assert.equal(view.toast, {expected!r});
+    view.dismissToast();
     assert.equal(view.toast, "");
     """)
 

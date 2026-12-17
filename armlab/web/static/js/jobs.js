@@ -65,28 +65,35 @@ const jobsMixin = {
       }));
     },
     async loadJobLog(id) {
+      const mine = ++this.jobLogRequest;
       try {
         const r = await panelFetch(`${JOBS_URL}/${encodeURIComponent(id)}/log`);
         if (!r.ok) throw new Error(await refusalReason(r));
         const text = (await r.json()).log || T.jobNoOutput;
-        this.jobLogError = "";
-        if (this.jobLog?.id === id || !this.jobLog) this.jobLog = { id, text };
+        if (mine !== this.jobLogRequest || this.jobLog?.id !== id) return;
+        delete this.jobLogErrors[id];
+        this.jobLog = { id, text };
       } catch (e) {
-        this.jobLogError = T.jobLogFailed(e.message);
+        if (mine === this.jobLogRequest && this.jobLog?.id === id) this.jobLogErrors[id] = T.jobLogFailed(e.message);
       }
     },
     toggleJobLog(id) {
-      this.jobLogError = "";
-      if (this.jobLog?.id === id) this.jobLog = null;
-      else this.loadJobLog(id);
+      delete this.jobLogErrors[id];
+      if (this.jobLog?.id === id) {
+        this.jobLogRequest++;
+        this.jobLog = null;
+      } else {
+        this.jobLog = { id, text: "" };
+        return this.loadJobLog(id);
+      }
     },
     async cancelJob(id) {
-      this.jobActionError = "";
+      delete this.jobActionErrors[id];
       try {
         const r = await panelFetch(`${JOBS_URL}/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-        if (!r.ok) this.jobActionError = T.jobCancelRefused(await refusalReason(r));
+        if (!r.ok) this.jobActionErrors[id] = T.jobCancelRefused(await refusalReason(r));
       } catch (e) {
-        this.jobActionError = T.jobCancelRefused(T.netError);
+        this.jobActionErrors[id] = T.jobCancelRefused(T.netError);
       }
       await this.loadJobs();
     },
@@ -102,13 +109,14 @@ const jobsMixin = {
       } catch (e) {
         return e.message;
       }
-      location.hash = "#/jobs";
+      if (this.selectedDataset()?.id === row.id) location.hash = "#/jobs";
       return "";
     },
     // The upload form of the drawer: who is logged in, and the suggested repository name.
     async prepareUpload({ name, id }) {
       this.transferReview = null;
-      this.upload = { name, id, repo_id: "", private: true, error: "", reason: "" };
+      this.setDatasetError(id, "upload", "");
+      this.upload = { name, id, repo_id: "", private: true, reason: "" };
       try {
         const who = await (await panelFetch(HUB_URL)).json();
         if (this.upload?.id !== id) return;
@@ -120,8 +128,10 @@ const jobsMixin = {
     },
     async startUpload() {
       const u = this.upload;
-      if (!u || u.id !== this.selectedDataset()?.id || !u.repo_id) return;
-      u.error = await this.reviewTransfer("hub_push", u, { repo_id: u.repo_id.trim(), private: u.private });
+      if (this.transferChecking || !u || u.id !== this.selectedDataset()?.id || !u.repo_id) return;
+      this.setDatasetError(u.id, "upload", "");
+      const why = await this.reviewTransfer("hub_push", u, { repo_id: u.repo_id.trim(), private: u.private });
+      this.setDatasetError(u.id, "upload", why);
     },
     async loadTargets() {
       try {
@@ -131,7 +141,10 @@ const jobsMixin = {
       if (!this.targets.some((t) => t.name === this.sendTarget)) this.sendTarget = this.targets[0]?.name || "";
     },
     async sendToTarget(row) {
-      this.deleteError = await this.reviewTransfer("ssh_send", row, { target: this.sendTarget });
+      if (this.transferChecking) return;
+      this.setDatasetError(row.id, "send", "");
+      const why = await this.reviewTransfer("ssh_send", row, { target: this.sendTarget });
+      this.setDatasetError(row.id, "send", why);
     },
     async reviewTransfer(kind, row, params) {
       if (this.transferChecking) return "";
@@ -161,22 +174,28 @@ const jobsMixin = {
           review.row.id !== this.selectedDataset()?.id) return;
       this.transferReview = null;
       this.transferChecking = true;
+      const { kind, row, params, plan } = review;
+      const action = kind === "hub_push" ? "upload" : "send";
+      this.setDatasetError(row.id, action, "");
       try {
-        const { kind, row, params, plan } = review;
         const why = await this.submitJob(kind, row, { ...params, approval: plan.approval });
-        this.deleteError = why ? T.jobRefused(why) : "";
+        this.setDatasetError(row.id, action, why ? T.jobRefused(why) : "");
       } finally {
         this.transferChecking = false;
       }
     },
     async deleteEpisodes(row) {
-      const episodes = parseEpisodes(this.episodesToDelete);
+      const text = this.episodesToDelete;
+      const episodes = parseEpisodes(text);
+      this.setDatasetError(row.id, "episodes", "");
       if (!episodes) {
-        this.deleteError = T.episodesBad;
+        this.setDatasetError(row.id, "episodes", T.episodesBad);
         return;
       }
       const why = await this.submitJob("delete_episodes", row, { episodes });
-      this.deleteError = why ? T.jobRefused(why) : "";
-      if (!why) this.episodesToDelete = "";
+      if (this.selectedDataset()?.id !== row.id || this.episodesToDelete === text) {
+        this.setDatasetError(row.id, "episodes", why ? T.jobRefused(why) : "");
+        if (!why && this.selectedDataset()?.id === row.id) this.episodesToDelete = "";
+      }
     },
 };

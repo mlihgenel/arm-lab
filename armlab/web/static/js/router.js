@@ -28,7 +28,6 @@ const routerMixin = {
       this.upload = null;
       this.deleteConfirm = null;
       this.episodesToDelete = "";
-      this.deleteError = "";
       this.pinDataset();
       if (!changed) return;
       this.closeConfirms();
@@ -52,7 +51,10 @@ const routerMixin = {
       this.routed = true;
       if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
     },
-    openDataset(id) { location.hash = `#/datasets/id:${id}`; },
+    openDataset(id, opener = null) {
+      if (opener && this.selected !== `id:${id}`) this.drawerOpener = opener;
+      location.hash = `#/datasets/id:${id}`;
+    },
     closeDataset() { location.hash = "#/datasets"; },
     // Resolve old name-only bookmarks once. Never pick the first of several matches.
     pinDataset() {
@@ -86,13 +88,14 @@ const routerMixin = {
       const silent = Object.entries(this.status.cameras || {})
         .filter(([, c]) => c.problem || c.ready === false).map(([key]) => key);
       return [
-        { label: T.checkArms, ok: !NOT_CONNECTED.includes(this.status.state) },
-        { label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
+        { key: "arms", label: T.checkArms, ok: !NOT_CONNECTED.includes(this.status.state) },
+        { key: "calibration", label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
         {
+          key: "camera",
           label: silent.length ? T.checkCameraNamed(silent) : T.checkCamera,
           ok: this.cameraReachable() && !camera.problem && !silent.length,
         },
-        { label: T.checkRest, ok: this.restValid(), optional: true },
+        { key: "rest", label: T.checkRest, ok: this.restValid(), optional: true },
         this.diskCheck(),
       ];
     },
@@ -102,12 +105,12 @@ const routerMixin = {
       const cameras = Object.values((this.cfg || {}).cameras || {});
       const fps = ((this.cfg || {}).loop || {}).record_hz;
       if (typeof free !== "number" || !cameras.length || !fps) {
-        return { label: T.checkDisk(typeof free === "number" ? free : null), ok: true };
+        return { key: "disk", label: T.checkDisk(typeof free === "number" ? free : null), ok: true };
       }
       const bytes = cameras.reduce((n, c) => n + c.width * c.height * 3, 0) * fps *
         (Number(this.form.episode_s) || 0) * 1.05;
       const wanted = (2 * bytes + 2 ** 30) / 1e9;
-      return { label: T.checkDisk(free, wanted), ok: free >= wanted };
+      return { key: "disk", label: T.checkDisk(free, wanted), ok: free >= wanted };
     },
     configRows() {
       const c = this.cfg || {};

@@ -35,6 +35,17 @@ function panel() {
     estopTimer: null,
     toast: "",
     toastCount: 0,
+    toastKind: "error",
+    toastSticky: false,
+    toastSource: "",
+    criticalToasts: {},
+    announcementId: 0,
+    criticalAnnouncements: [],
+    politeAnnouncements: [],
+    connectionEvent: "",
+    criticalStateEvent: "",
+    workerStaleEvent: false,
+    discardEvent: "",
     lastErrors: {},
     confirming: false,
     restSaveConfirming: false,
@@ -43,6 +54,7 @@ function panel() {
     stopConfirming: false,
     audioOn: audioEnabled,
     form: loadForm(),
+    recordErrors: {},
     datasets: [],
     datasetsLoaded: false,
     datasetsError: false,
@@ -64,15 +76,17 @@ function panel() {
     deleteConfirm: null, // dataset ID waiting for "move to trash"
     focusBack: {}, // where the keyboard focus returns when a confirm box or the drawer closes
     focusIn: {}, // the box the focus was moved into, per key
+    drawerOpener: null,
     focusToken: {}, // counts the open/close events of a key, so late frames can tell they are stale
-    deleteError: "",
+    datasetErrors: {},
     episodesToDelete: "",
     jobs: [],
     jobsError: false,
     jobsTimer: null,
     jobsLoop: 0, // generation of the polling loop; older loops stop
-    jobLogError: "",
-    jobActionError: "",
+    jobLogErrors: {},
+    jobActionErrors: {},
+    jobLogRequest: 0,
     jobLog: null, // {id, text} of the opened log
     upload: null, // the drawer's Hugging Face form
     targets: [], // computers to send datasets to (targets.yaml)
@@ -88,8 +102,11 @@ function panel() {
 
     async init() {
       this.$watch(() => this.tabTitle(), (title) => { document.title = title; });
+      this.$watch(() => this.estopState, (state) => {
+        if (state === "sending" || state === "confirmed") this.announce(`${T.estop}: ${this.estopText()}`, true);
+      });
       this.$watch(() => this.confirmKey(), (now, was) =>
-        this.focusFor("confirm", Boolean(now), () => this.visibleConfirm(), Boolean(was)));
+        this.focusFor("confirm", Boolean(now), () => this.visibleConfirm(now), Boolean(was)));
       this.$watch(() => this.selectedDataset()?.id || "", (now, was) =>
         this.focusFor("drawer", Boolean(now), () => document.querySelector(".drawer"), Boolean(was)));
       document.title = this.tabTitle();
@@ -114,8 +131,9 @@ function panel() {
     // Opening one moves the focus into it (a screen reader reads its question, Tab reaches its
     // buttons); closing it, by a button, Esc or a status change, gives the focus back to what
     // opened it. Without that a keyboard user lands on <body> and has to Tab from the top.
-    visibleConfirm() {
-      return Array.from(document.querySelectorAll(".confirm")).find(isShown) || null;
+    visibleConfirm(key = "") {
+      return Array.from(document.querySelectorAll(".confirm")).find(el =>
+        isShown(el) && (!key || el.getAttribute("data-confirm") === key)) || null;
     },
 
     // ``wasOpen``: the box was already open and another took its place (the opener stays the
@@ -125,9 +143,14 @@ function panel() {
       const token = (this.focusToken[key] = (this.focusToken[key] || 0) + 1);
       if (open) {
         const active = document.activeElement;
-        if (!wasOpen && active && active !== document.body) {
-          const href = typeof active.getAttribute === "function" ? active.getAttribute("href") : null;
-          this.focusBack[key] = { el: active, href };
+        const oldBox = this.focusIn[key];
+        const explicitOpener = key === "drawer" ? this.drawerOpener : null;
+        if (key === "drawer") this.drawerOpener = null;
+        const opener = explicitOpener || active;
+        if (opener && opener !== document.body && (!wasOpen ||
+            (key === "drawer" && !oldBox?.contains(opener)))) {
+          const href = typeof opener.getAttribute === "function" ? opener.getAttribute("href") : null;
+          this.focusBack[key] = { el: opener, href };
         }
         const place = (tries) => {
           if (this.focusToken[key] !== token) return; // closed or replaced meanwhile
@@ -137,7 +160,9 @@ function panel() {
             return;
           }
           const now = document.activeElement;
-          const free = !now || now === document.body || !isShown(now) || now === (this.focusBack[key] || {}).el;
+          const free = !now || now === document.body || !isShown(now) ||
+            now === this.focusBack[key]?.el || (explicitOpener && now === active) ||
+            Boolean(wasOpen && oldBox?.contains(now));
           if (!free) return; // the user went to a field meanwhile: never take it away
           box.setAttribute("tabindex", "-1"); // focusable by script, not part of the Tab order
           if (box.classList && box.classList.contains("confirm")) {
@@ -151,7 +176,9 @@ function panel() {
         };
         this.$nextTick(() => place(5));
       } else {
-        this.$nextTick(() => this.restoreFocus(key));
+        this.$nextTick(() => {
+          if (this.focusToken[key] === token) this.restoreFocus(key);
+        });
       }
     },
 
@@ -160,22 +187,24 @@ function panel() {
       const box = this.focusIn[key];
       delete this.focusBack[key];
       delete this.focusIn[key];
-      if (!saved) return;
-      let opener = saved.el;
-      if (!opener.isConnected && saved.href) {
-        // The list was drawn again while the drawer was open: the same link is a new element.
-        opener = document.querySelector(`a[href="${CSS.escape(saved.href)}"]`) || opener;
-      }
-      if (!opener || !opener.isConnected || opener.disabled || !isShown(opener)) return;
+      if (!saved && !box) return;
       const active = document.activeElement;
-      // The element that was just hidden is still document.activeElement until the next paint,
-      // and the box that is closing may not be hidden yet: focus still in it, or on something
-      // not shown, is lost focus. Focus on anything else is where the user went.
-      const lost =
-        !active || active === document.body || !isShown(active) ||
-        Boolean(box && box.contains(active));
+      // The closing box can still own focus before the next paint. If the user has moved to
+      // another visible element, keep their choice.
+      const lost = !active || active === document.body || active.isConnected === false ||
+        !isShown(active) || Boolean(box && box.contains(active));
       if (!lost) return;
-      opener.focus();
+      // Closing a drawer can also close its nested confirmation. The drawer's own restoration
+      // knows the row opener, so let it handle the return once the entire drawer is gone.
+      if (key === "confirm" && this.focusBack.drawer && box && this.focusIn.drawer?.contains(box) && !this.selectedDataset()) return;
+      let opener = saved?.el;
+      if (!opener?.isConnected && saved?.href) {
+        // The list was drawn again while the drawer was open; look up the replacement link.
+        opener = document.querySelector(`a[href="${CSS.escape(saved.href)}"]`);
+      }
+      const target = opener?.isConnected && !opener.disabled && isShown(opener)
+        ? opener : document.querySelector(".pagetitle");
+      if (target?.isConnected && isShown(target)) target.focus();
     },
 
     onKey(ev) {

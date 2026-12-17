@@ -134,7 +134,7 @@ def test_user_paced_recording_referenced():
     ):
         assert name in js, name
     # The reset timer is gone: record_start must not send reset_s.
-    payload = re.search(r"""["']record_start["']\s*,\s*\{(.*?)\}\s*\)""", js, re.S)
+    payload = re.search(r"async recordStart\(\).*?const args = \{(.*?)\};", js, re.S)
     assert payload, "record_start payload not found"
     assert "countdown_s" in payload.group(1)
     assert "reset_s" not in payload.group(1)
@@ -635,9 +635,11 @@ def test_estop_shows_only_how_the_attempts_ended():
 
 def test_hardware_alerts_are_announced_to_screen_readers():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    estop_banner = 'role="alert" x-show="status.state === \'ESTOP\'"'
-    assert estop_banner in html
-    assert ":role=\"bannerClass() === 'danger' ? 'alert' : 'status'\"" in html
+    assert 'aria-live="assertive" aria-atomic="false" aria-relevant="additions"' in html
+    assert 'aria-live="polite" aria-atomic="false" aria-relevant="additions"' in html
+    assert 'x-for="notice in criticalAnnouncements"' in html
+    assert 'x-for="notice in politeAnnouncements"' in html
+    assert 'role="alert" x-show="status.state === \'ESTOP\'"' not in html
 
 
 _FAKE_DOM = """
@@ -647,7 +649,8 @@ _FAKE_DOM = """
       setAttribute(k, v) { this[k] = v; }, contains(o) { return o === this; }, ...extra });
     globalThis.document = { body: el("body"), activeElement: null,
       querySelectorAll: () => [view.hiddenBox, view.shownBox].filter(Boolean),
-      querySelector: () => view.drawer };
+      querySelector: (selector) => selector === ".pagetitle" ? view.heading : view.drawer };
+    view.heading = el("page-heading");
     document.activeElement = document.body;
     view.$nextTick = (fn) => fn();
     globalThis.requestAnimationFrame = (fn) => fn();
@@ -693,7 +696,7 @@ def test_focus_is_not_taken_back_from_somewhere_the_user_went():
 @pytest.mark.parametrize(
     ("field", "value"), [("disabled", "true"), ("isConnected", "false"), ("offsetParent", "null")]
 )
-def test_focus_is_not_given_to_an_opener_that_is_gone_or_disabled(field, value):
+def test_focus_returns_to_the_heading_when_opener_is_gone_or_disabled(field, value):
     _run_panel_script(
         _FAKE_DOM
         + f"""
@@ -704,7 +707,7 @@ def test_focus_is_not_given_to_an_opener_that_is_gone_or_disabled(field, value):
     opener["{field}"] = {value};
     document.activeElement = document.body;
     view.focusFor("confirm", false, () => null);
-    assert.equal(document.activeElement.name, "body");
+    assert.equal(document.activeElement.name, "page-heading");
     """
     )
 
@@ -1185,5 +1188,367 @@ def test_diagnostics_snapshot_age_and_history_are_page_wide():
     view.status.host = {cpu_total_pct: 22.5};
     assert.equal(view.diagnosticSections().find(s => s.key === "system")
       .rows.find(r => r.key === "cpu_total_pct").value, "22.5 %");
+    """
+    )
+
+
+def test_record_server_refusals_stay_with_the_relevant_field_and_can_be_retried():
+    _run_panel_script(
+        """
+    view.operator = true; view.status.state = "IDLE";
+    view.form = {dataset: "take", task: "task", episodes: 2, episode_s: 10, countdown_s: 0};
+    let reply = {type: "error", cmd: "record_start", code: "range",
+      message: "dataset 'take' already exists"};
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+      requests.push(JSON.parse(options.body));
+      return {ok: true, json: async () => reply};
+    };
+    await view.recordStart();
+    assert.equal(view.recordFieldError("dataset"), reply.message);
+    assert.equal(view.toast, "");
+    assert(view.log[0].text.includes(reply.message));
+    assert(view.recordStartEnabled());
+    assert.equal(requests[0].args.countdown_s, 0);
+    assert(!("reset_s" in requests[0].args));
+    view.form.dataset = "another"; view.recordFormChanged();
+    assert.equal(view.recordFieldError("dataset"), "");
+    view.form.dataset = "take"; assert.equal(view.recordFieldError("dataset"), "");
+    reply = {type: "error", code: "range", message: "not enough disk space: 1 GB free"};
+    await view.recordStart();
+    assert.equal(view.recordError("record_start", "disk"), reply.message);
+    assert.equal(view.toast, "");
+    view.form.episode_s = 2; view.recordFormChanged();
+    assert.equal(view.recordError("record_start", "disk"), "");
+    reply = {type: "error", code: "range",
+      message: "camera not connected; recording needs a camera"};
+    await view.recordStart();
+    assert.equal(view.recordError("record_start", "camera"), reply.message);
+    view.connected = true; view.status.cameras = {front: {ready: true}};
+    view.clearResolvedRecordErrors();
+    assert.equal(view.recordError("record_start", "camera"), "");
+    reply = {type: "error", code: "range", message: "unexpected range problem"};
+    await view.recordStart(); assert(view.toast.includes(reply.message));
+    view.dismissToast();
+    globalThis.fetch = async () => ({ok: false, status: 403,
+      json: async () => ({detail: "Refused"})});
+    await view.recordStart(); assert(view.toast.includes("Refused"));
+    """
+    )
+
+
+def test_record_late_refusal_does_not_attach_to_edited_form_or_clear_append_on_failure():
+    _run_panel_script(
+        """
+    view.operator = true; view.status.state = "IDLE";
+    view.form = {dataset: "take", task: "task", episodes: 2, episode_s: 10, countdown_s: 0};
+    let reply;
+    globalThis.fetch = () => new Promise(resolve => { reply = resolve; });
+    const pending = view.recordStart();
+    view.form.dataset = "different"; view.recordFormChanged();
+    reply({ok: true, json: async () => ({type: "error", code: "range",
+      message: "dataset 'take' already exists"})});
+    await pending;
+    assert.equal(view.recordFieldError("dataset"), ""); assert.equal(view.toast, "");
+    assert(view.log[0].text.includes("already exists"));
+    view.datasets = [{name: "different", root_kind: "write"}];
+    view.form.append = true; view.form.dataset_id = "id";
+    globalThis.fetch = async () => ({ok: true, json: async () => ({type: "error", code: "range",
+      message: "cannot continue: calibration mismatch"})});
+    await view.recordStart();
+    assert.equal(view.form.append, true);
+    assert.equal(view.recordFieldError("dataset"), "cannot continue: calibration mismatch");
+    globalThis.fetch = async () => ({ok: true, json: async () => ({type: "ack"})});
+    await view.recordStart();
+    assert.equal(view.form.append, false);
+    assert.equal(view.recordError("record_start", "dataset"), "");
+    """
+    )
+
+
+def test_record_next_camera_refusal_is_local_and_clears_when_phase_changes():
+    _run_panel_script(
+        """
+    view.operator = true; view.status.state = "RESETTING";
+    view.status.job = {dataset: "take", phase: "ready", phase_token: "ready-1"};
+    const message = "Camera 'wrist' sends no frames: check the cable, " +
+      "then disconnect and connect again.";
+    globalThis.fetch = async () => ({ok: true,
+      json: async () => ({type: "error", code: "busy", message})});
+    await view.recordNext();
+    assert.equal(view.recordError("record_next", "camera"), message);
+    assert.equal(view.toast, "");
+    view.status.job.phase_token = "ready-2"; view.clearResolvedRecordErrors();
+    assert.equal(view.recordError("record_next", "camera"), "");
+    """
+    )
+
+
+def test_dataset_action_errors_follow_the_dataset_id_and_clear_on_their_own_retry():
+    _run_panel_script(
+        """
+    const a = {id: "a", name: "same"}, b = {id: "b", name: "same"};
+    let selected = a, close = 0;
+    view.selectedDataset = () => selected;
+    view.closeDataset = () => { close++; };
+    view.loadDatasets = async () => {};
+    let resolve;
+    globalThis.fetch = () => new Promise(r => { resolve = r; });
+    const pending = view.deleteDataset(a);
+    selected = b;
+    resolve({ok: false, status: 403, json: async () => ({error: "denied"})});
+    await pending;
+    assert(view.datasetError("a", "delete").includes("denied"));
+    assert.equal(view.datasetRowError("b"), "");
+    view.episodesToDelete = "nonsense";
+    await view.deleteEpisodes(b);
+    assert.equal(view.datasetError("b", "episodes"), T.episodesBad);
+    assert.equal(view.datasetError("b", "delete"), "");
+    view.setDatasetError("b", "episodes", "");
+    assert.equal(view.datasetRowError("b"), "");
+    globalThis.fetch = async () => ({ok: true});
+    await view.deleteDataset(a);
+    assert.equal(view.datasetRowError("a"), "");
+    assert.equal(close, 0); // deleting an old row must not close the newly opened drawer
+    """
+    )
+
+
+def test_jobs_http_errors_and_late_log_responses_stay_with_their_rows():
+    _run_panel_script(
+        """
+    view.loadJobs = async () => {};
+    let failed = true;
+    globalThis.fetch = async () => failed ? {ok: false, status: 403,
+      json: async () => ({error: "cancel denied"})} : {ok: true};
+    await view.cancelJob("a");
+    assert(view.jobActionErrors.a.includes("cancel denied"));
+    assert.equal(view.jobActionErrors.b, undefined);
+    failed = false; await view.cancelJob("a");
+    assert.equal(view.jobActionErrors.a, undefined);
+    const requests = [];
+    globalThis.fetch = (url) => new Promise(resolve => requests.push({url, resolve}));
+    const first = view.toggleJobLog("a");
+    const second = view.toggleJobLog("b");
+    requests[0].resolve({ok: true, json: async () => ({log: "old output"})});
+    await first;
+    assert.equal(view.jobLog.id, "b"); assert.equal(view.jobLog.text, "");
+    requests[1].resolve({ok: false, status: 403, json: async () => ({error: "log denied"})});
+    await second;
+    assert(view.jobLogErrors.b.includes("log denied"));
+    assert.equal(view.jobLogErrors.a, undefined);
+    await view.toggleJobLog("b");
+    assert.equal(view.jobLog, null); assert.equal(view.jobLogErrors.b, undefined);
+    """
+    )
+
+
+def test_record_stop_failure_is_sticky_until_dismissal_or_its_own_ack():
+    _run_panel_script(
+        """
+    view.operator = true; view.status.state = "RESETTING";
+    view.status.job = {dataset: "take", phase: "ready", phase_token: "ready-1"};
+    replies.push("busy"); await view.cmd("record_stop");
+    const failed = view.toast;
+    assert(failed.includes("record_stop"));
+    assert.equal(view.toastSticky, true);
+    assert(!timers.some(t => t.ms === 5000));
+    view.showToast("passing", {kind: "success"}); assert.equal(view.toast, failed);
+    assert(view.log.some(e => e.text.includes("record_stop")));
+    replies.push("ack"); await view.cmd("record_stop");
+    assert.equal(view.toast, T.recordStopAccepted);
+    assert.equal(view.toastKind, "success"); assert.equal(view.toastSticky, false);
+    const timer = timers.find(t => t.ms === 5000);
+    assert(timer); timer.fn(); assert.equal(view.toast, "");
+    globalThis.fetch = async () => { throw new Error("offline"); };
+    view.waitForCommandResult = async () => null;
+    await view.cmd("record_stop");
+    assert(view.toast.includes(T.cmdUnknown));
+    assert.equal(view.toastSticky, true); view.dismissToast(); assert.equal(view.toast, "");
+    """
+    )
+
+
+def test_critical_toast_queue_priority_preserves_independent_failures():
+    _run_panel_script(
+        """
+    const fail = cmd => view.addLog({type: "error", cmd, code: "net", message: "down"});
+    for (const order of [["record_stop", "stop", "estop"], ["estop", "stop", "record_stop"]]) {
+      for (const cmd of order) fail(cmd);
+      assert.equal(view.toastSource, "estop");
+      fail("record_stop"); assert.equal(view.toastSource, "estop");
+      view.dismissToastFrom("stop"); assert.equal(view.toastSource, "estop");
+      view.dismissToast(); assert.equal(view.toastSource, "record_stop");
+      assert.equal(view.toastCount, 2);
+      fail("stop"); assert.equal(view.toastSource, "stop");
+      view.dismissToastFrom("stop"); assert.equal(view.toastSource, "record_stop");
+      view.dismissToast(); assert.equal(view.toast, "");
+    }
+    """
+    )
+
+
+def test_confirmed_estop_removes_both_motion_failures_from_the_queue():
+    _run_panel_script(
+        """
+    for (const source of ["record_stop", "stop", "estop"]) {
+      view.showToast(source, {sticky: true, source});
+    }
+    replies.push("ack"); await view.estop();
+    assert.equal(view.estopState, "confirmed");
+    assert.equal(view.toastSource, "record_stop");
+    assert.equal(view.criticalToasts.stop, undefined);
+    assert.equal(view.criticalToasts.estop, undefined);
+    view.dismissToast(); assert.equal(view.toast, "");
+    """
+    )
+
+
+def test_live_confirm_key_skips_the_append_explanation():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    view.hiddenBox = el("append-explanation", {getAttribute: () => null});
+    view.shownBox = el("stop-confirm", {getAttribute: () => "stop"});
+    assert.equal(view.visibleConfirm("stop").name, "stop-confirm");
+    """
+    )
+
+
+def test_switched_drawer_returns_to_the_new_clicked_row():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const first = el("row-a"), second = el("row-b");
+    document.activeElement = document.body;
+    view.drawerOpener = first; view.drawer = el("drawer-a");
+    view.focusFor("drawer", true, () => view.drawer);
+    assert.equal(document.activeElement.name, "drawer-a");
+    view.drawerOpener = second; view.drawer = el("drawer-b");
+    view.focusFor("drawer", true, () => view.drawer, true);
+    assert.equal(document.activeElement.name, "drawer-b");
+    view.drawer.offsetParent = null;
+    view.focusFor("drawer", false, () => null);
+    assert.equal(document.activeElement.name, "row-b");
+    """
+    )
+
+
+def test_critical_status_and_connections_are_announced_once_per_transition():
+    _run_panel_script(
+        """
+    const status = (state, extra = {}) => view.observeStatusEvents({state, ...extra});
+    status("IDLE"); status("IDLE", {hz: 60});
+    assert.equal(view.politeAnnouncements.length, 1);
+    assert.equal(view.politeAnnouncements[0].text, T.connectionReady);
+    assert.equal(view.criticalAnnouncements.length, 0);
+    status("ESTOP", {hz: 59}); status("ESTOP", {hz: 60});
+    assert.equal(view.criticalAnnouncements.length, 1);
+    assert.equal(view.criticalAnnouncements[0].text, T.estopActive);
+    status("ERROR", {failure_hint: "save_failed", message: "dataset error"});
+    status("ERROR", {failure_hint: "save_failed", message: "dataset error; elapsed 1.5"});
+    assert.equal(view.criticalAnnouncements.length, 2);
+    assert(view.criticalAnnouncements[1].text.includes("dataset error"));
+    status("ERROR", {failure_hint: "link_lost", worker_stale: true, message: "1 s"});
+    assert.equal(view.criticalAnnouncements.length, 4); // changed cause and stale worker event
+    status("ERROR", {failure_hint: "link_lost", worker_stale: true, message: "2 s"});
+    assert.equal(view.criticalAnnouncements.length, 4);
+    view.observeConnection(false); view.observeConnection(false);
+    assert.equal(view.politeAnnouncements.length, 2);
+    assert.equal(view.politeAnnouncements[1].text, T.connLost);
+    status("ERROR", {failure_hint: "link_lost", worker_stale: true});
+    assert.equal(view.politeAnnouncements.length, 3);
+    assert.equal(view.politeAnnouncements[2].text, T.connectionRestored);
+    assert.equal(view.criticalAnnouncements.length, 4); // unchanged critical state on reconnect
+    status("IDLE"); status("ESTOP");
+    assert.equal(view.criticalAnnouncements.length, 5);
+    assert.equal(view.criticalAnnouncements[4].text, T.estopActive);
+    """
+    )
+
+
+def test_toast_repeat_counter_and_restored_critical_queue_do_not_repeat_announcement():
+    _run_panel_script(
+        """
+    const fail = cmd => view.addLog({type: "error", cmd, code: "net", message: "down"});
+    fail("connect"); fail("connect"); fail("connect");
+    assert.equal(view.toastCount, 3);
+    assert.equal(view.politeAnnouncements.length, 1);
+    fail("record_stop"); fail("record_stop");
+    assert.equal(view.criticalAnnouncements.length, 1);
+    fail("estop"); fail("stop");
+    assert.equal(view.criticalAnnouncements.length, 2); // queued stop has not been shown yet
+    view.dismissToast();
+    assert.equal(view.toastSource, "stop"); assert.equal(view.criticalAnnouncements.length, 3);
+    view.dismissToast();
+    assert.equal(view.toastSource, "record_stop");
+    assert.equal(view.criticalAnnouncements.length, 3);
+    view.dismissToast(); fail("record_stop");
+    assert.equal(view.criticalAnnouncements.length, 4); // a new failure after dismissal
+    """
+    )
+
+
+def test_a_camera_discard_is_announced_only_from_the_agents_actual_discard_message():
+    _run_panel_script(
+        """
+    const status = (message, phase = "ready") => view.observeStatusEvents({state: "RESETTING",
+      cameras: {wrist: {ready: false}}, job: {dataset: "take", phase}, message});
+    status("Camera 'wrist' sends no frames: check the cable, then disconnect and connect again.");
+    assert.equal(view.criticalAnnouncements.length, 0);
+    const advice = " Reconnect the camera, then record it again.";
+    const note = "Camera 'wrist' lost: episode 12 was discarded." + advice;
+    status("follower voltage low; " + note);
+    assert.equal(view.criticalAnnouncements.length, 1);
+    assert.equal(view.criticalAnnouncements[0].text, note);
+    assert.equal(view.log[0].text, note);
+    status("follower voltage is 11 V; " + note); status(note); status(""); status(note);
+    assert.equal(view.criticalAnnouncements.length, 1);
+    status(note, "recording"); // stale warning as the new take begins
+    assert.equal(view.criticalAnnouncements.length, 1);
+    status("", "recording"); status(note); // actual loss of the retried take
+    assert.equal(view.criticalAnnouncements.length, 2);
+    const multi = "Cameras front, wrist lost: episode 13 was discarded." + advice;
+    status(multi); assert.equal(view.criticalAnnouncements[2].text, multi);
+    const unnamed = "Camera lost: episode 14 was discarded." + advice;
+    status(unnamed); assert.equal(view.criticalAnnouncements[3].text, unnamed);
+    assert.equal(view.log.filter(e => e.text === note).length, 2);
+    """
+    )
+
+
+def test_closing_drawer_with_nested_confirmation_returns_to_dataset_row():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const row = el("dataset-row");
+    const confirm = el("confirm");
+    const button = el("delete-button");
+    view.drawer = el("drawer", {contains: e => e === confirm || e === button});
+    document.activeElement = row;
+    view.focusFor("drawer", true, () => view.drawer);
+    document.activeElement = button;
+    view.focusFor("confirm", true, () => confirm);
+    button.offsetParent = null; view.drawer.offsetParent = null; confirm.offsetParent = null;
+    view.focusFor("confirm", false, () => null);
+    view.focusFor("drawer", false, () => null);
+    assert.equal(document.activeElement.name, "dataset-row");
+    """
+    )
+
+
+def test_space_on_text_inputs_keeps_typing_and_other_controls_still_estop():
+    _run_panel_script(
+        """
+    let stops = 0, prevented = 0;
+    view.estop = () => { stops++; };
+    const press = (target) => view.onKey({code: "Space", target,
+      preventDefault: () => { prevented++; }});
+    for (const target of [{tagName:"INPUT", type:"text"}, {tagName:"INPUT", type:"number"},
+      {tagName:"TEXTAREA"}, {isContentEditable: true}]) press(target);
+    assert.equal(stops, 0); assert.equal(prevented, 0);
+    for (const target of [{tagName:"BUTTON"}, {tagName:"SELECT"},
+      {tagName:"INPUT", type:"checkbox"}, {tagName:"BODY"}]) press(target);
+    assert.equal(stops, 4); assert.equal(prevented, 4);
     """
     )

@@ -277,6 +277,7 @@
   .banner.warn { border-left-color: var(--warn); background: var(--warn-bg); }
   .banner.danger { border-left-color: var(--danger); background: var(--danger-bg); }
   .banner.info { border-left-color: var(--info); background: var(--info-bg); }
+  .banner.success { border-left-color: var(--ok); background: var(--ok-bg); }
 
   /* buttons -------------------------------------------------------------------------------- */
   .btn {
@@ -578,6 +579,7 @@
   .jobs li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: var(--bw) solid var(--border); background: var(--raised); }
   .jobs li > .tag { margin-left: 0; }
   .jobs li > button:first-of-type { margin-left: auto; }
+  .jobs .job-error { flex-basis: 100%; overflow-wrap: anywhere; }
   .jobs pre.log { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
   .upload { display: grid; gap: 8px; margin: 8px 0; }
   .upload .check { display: flex; align-items: center; gap: 8px; }
@@ -626,6 +628,7 @@
   .preflight li { display: flex; gap: 10px; }
   .preflight .ok .mark { color: var(--ok); }
   .preflight .bad { color: var(--danger); }
+  .field-error { display: block; margin-top: 4px; }
   .preflight .optional { color: var(--ink-3); }
 
   tr.clickable { cursor: pointer; }

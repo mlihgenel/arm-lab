@@ -30,8 +30,20 @@ const datasetsMixin = {
       this.form.dataset_id = row.id;
       location.hash = "#/record";
     },
+    datasetError(id, action) { return this.datasetErrors[id]?.[action] || ""; },
+    datasetRowError(id) { return Object.values(this.datasetErrors[id] || {}).filter(Boolean).join(" · "); },
+    setDatasetError(id, action, text) {
+      if (text) {
+        if (!this.datasetErrors[id]) this.datasetErrors[id] = {};
+        this.datasetErrors[id][action] = text;
+      } else if (this.datasetErrors[id]) {
+        delete this.datasetErrors[id][action];
+        if (!Object.keys(this.datasetErrors[id]).length) delete this.datasetErrors[id];
+      }
+    },
     async deleteDataset(row) {
       this.deleteConfirm = null;
+      this.setDatasetError(row.id, "delete", "");
       let why = "";
       try {
         const r = await panelFetch(`${DATASETS_URL}/${encodeURIComponent(row.name)}/delete?dataset_id=${encodeURIComponent(row.id)}`, { method: "POST" });
@@ -40,10 +52,10 @@ const datasetsMixin = {
         why = e.message;
       }
       if (why) {
-        this.deleteError = T.deleteFailed(why);
+        this.setDatasetError(row.id, "delete", T.deleteFailed(why));
       } else {
-        this.deleteError = "";
-        this.closeDataset();
+        this.setDatasetError(row.id, "delete", "");
+        if (this.selectedDataset()?.id === row.id) this.closeDataset();
       }
       await this.loadDatasets();
     },
