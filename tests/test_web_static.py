@@ -251,7 +251,7 @@ def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
     assert "Content-Security-Policy" not in html  # images stay same-origin files, no data: needed
 
 
-PAGES = ("control", "record", "datasets", "jobs", "health", "settings")
+PAGES = ("control", "record", "datasets", "jobs", "diagnostics", "settings")
 
 
 def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
@@ -278,7 +278,7 @@ const fs = require("node:fs");
 const sent = [];
 const location = { hash: "" };
 const context = vm.createContext({
-  location, setTimeout, clearTimeout,
+  assert, location, setTimeout, clearTimeout,
   fetch: async (url, options) => {
     sent.push([url, options?.method || "GET"]);
     return { ok: false };
@@ -291,10 +291,12 @@ const results = vm.runInContext(`
   const view = panel();
   view.$refs = {};
   const seen = [];
-  for (const hash of ["#/record", "#/datasets/user%2Fold", "#/health", "#/nope", ""]) {
+  const hashes = ["#/record", "#/datasets/user%2Fold", "#/health", "#/diagnostics", "#/nope", ""];
+  for (const hash of hashes) {
     location.hash = hash;
     view.route();
     seen.push([view.page, view.selected, view.camWanted()]);
+    if (hash === "#/health") assert.equal(location.hash, "#/diagnostics");
   }
   // a session found on opening the panel leads to the record page, only once
   view.followRecording("RESETTING");
@@ -304,7 +306,8 @@ const results = vm.runInContext(`
   ({ seen, first, second: location.hash });
 `, context);
 assert.deepEqual(JSON.parse(JSON.stringify(results.seen)), [
-  ["record", null, false], ["datasets", "user/old", false], ["health", null, false],
+  ["record", null, false], ["datasets", "user/old", false],
+  ["diagnostics", null, false], ["diagnostics", null, false],
   ["control", null, false], ["control", null, false],
 ]);
 assert.equal(results.first, "#/record");
@@ -424,7 +427,7 @@ const fs = require("node:fs");
 const sent = [];
 const location = { hash: "" };
 const context = vm.createContext({
-  location, setTimeout, clearTimeout, assert,
+  assert, location, setTimeout, clearTimeout, assert,
   fetch: async (url, options) => {
     if (options?.body) sent.push(JSON.parse(options.body));
     return {ok: true, json: async () => ({user: "tester"})};
@@ -878,5 +881,309 @@ def test_a_fresh_form_is_not_in_append_mode():
     globalThis.localStorage = { getItem: () => JSON.stringify({ dataset: "x", append: true }) };
     assert.equal(loadForm().append, false);
     assert.equal(loadForm().dataset, "x");
+    """
+    )
+
+
+def test_diagnostics_values_distinguish_missing_zero_and_camera_sources():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+    script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const context = vm.createContext({assert});
+for (const file of process.argv.slice(1)) vm.runInContext(fs.readFileSync(file, "utf8"), context);
+vm.runInContext(`
+  const view = panel();
+  view.cfg = {robot: {port: "/dev/mock"},
+    cameras: {front: {fps: 30}, rear: {fps: 15}, extra: {fps: 10}}};
+  view.status = {metrics: {tick_jitter_p99_ms: 0, estop_latency_ms: null}, ports: {follower: false},
+    camera: {age_ms: 12, preview_age_ms: 200, fps: 0, preview_watched: true},
+    cameras: {front: {primary: true, age_ms: 12, ready: true}, rear: {age_ms: 480, ready: false}},
+    host: {cpu_agent_pct: 0, cpu_total_pct: null, temp_c: 32, disk_free_gb: 0},
+    health_samples: {follower: {age_ms: 40, live: true}}, voltage_v: {follower: 0}};
+  view.statusReady = true;
+  view.diagnosticNow = 1000;
+  recordDiagnosticStatus(view.status, 980, true);
+  const rows = Object.fromEntries(view.diagnosticSections().flatMap(s => s.rows)
+    .map(r => [r.key, r.value]));
+  assert.equal(rows.tick_jitter_p99_ms, "0 ms");
+  assert.equal(rows.estop_latency_ms, T.none);
+  assert.equal(rows.cpu_agent_pct, "0 %");
+  assert.equal(rows.cpu_total_pct, T.diagnostics.linuxOnly);
+  assert.equal(rows.disk_free_gb, "0 GB");
+  assert.equal(rows["camera:front:age"], "32 ms");
+  assert.equal(rows["camera:front:preview"], "220 ms");
+  assert.equal(rows["camera:front:fps"], "0 fps");
+  assert.equal(rows["camera:rear:preview"], T.none);
+  assert.equal(rows["camera:rear:fps"], T.none);
+  assert.equal(rows["camera:rear:ready"], T.diagnostics.no);
+  assert.equal(rows["camera:extra:ready"], T.none);
+  assert.equal(rows["camera:rear:configured"], "15 fps");
+  assert.equal(view.diagnosticPort("follower"), "/dev/mock · " + T.portMissing);
+  assert.equal(view.diagnosticHealthAge("follower"), T.diagnostics.sampleAge("60 ms", false));
+  assert.equal(view.diagnosticRobotRows("follower")[0].value, "0 V");
+  assert.equal(view.calibRows().length, 2);
+  assert.equal(view.calibRows()[0].mark, T.none);
+  assert.equal(view.calibRows()[0].good, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(view.recordCameraWarnings())), ["rear"]);
+  view.status.state = "RECORDING"; view.connected = true;
+  assert.equal(Boolean(view.recordPreviewWarning()), false);
+  view.status.camera.preview = "normal"; view.status.camera.preview_stale = true;
+  assert.equal(Boolean(view.recordPreviewWarning()), true);
+`, context);
+"""
+    result = subprocess.run(
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_diagnostics_history_is_bounded_and_renders_only_when_visible():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+    script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const context = vm.createContext({assert, document: {hidden: false}});
+for (const file of process.argv.slice(1)) vm.runInContext(fs.readFileSync(file, "utf8"), context);
+vm.runInContext(`
+  const history = new DiagnosticHistory();
+  for (let s = 0; s < 120; s++) history.add(s * 1000, {value: s});
+  assert.equal(history.slots.length, 60);
+  assert.equal(history.window(119000)[0].value, 60);
+  assert.equal(history.window(119000)[59].value, 119);
+  assert.equal(history.window(180000).filter(Boolean).length, 0);
+  assert.equal(history.slots.filter(Boolean).length, 0);
+  history.add(200000, {value: 0}); history.add(201000, {value: null});
+  history.add(203000, {value: 8});
+  const path = diagnosticPath(history.window(203000), "value");
+  assert.equal(path.match(/M/g).length, 2);
+  assert.equal(diagnosticPath(history.window(203000), "missing"), "");
+  const view = panel();
+  diagnosticOwner = view;
+  view.page = "control";
+  recordDiagnosticStatus({hz: 60}, 1000, true);
+  recordDiagnosticStatus({hz: 99}, 1500, true);
+  assert.equal(diagnosticHistory.window(1500).at(-1).hz, 60);
+  recordDiagnosticStatus({hz: 99}, 2000, false);
+  assert.equal(diagnosticHistory.window(2000).at(-1), null);
+  recordDiagnosticStatus({hz: 99, worker_stale: true}, 3000, true);
+  assert.equal(diagnosticHistory.window(3000).at(-1), null);
+  renderDiagnostics(3000);
+  assert.equal(view.diagnosticNow, 0);
+  view.page = "diagnostics"; document.hidden = true;
+  renderDiagnostics(4000); assert.equal(view.diagnosticNow, 0);
+  document.hidden = false;
+  renderDiagnostics(4000); assert.equal(view.diagnosticNow, 4000);
+  assert.ok(view.diagnosticPaths.hz);
+  renderDiagnostics(4500); assert.equal(view.diagnosticNow, 4000);
+  resetDiagnosticConnection();
+  renderDiagnostics(5000); assert.equal(view.diagnosticPaths.hz, undefined);
+`, context);
+"""
+    result = subprocess.run(
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_diagnostics_round_trip_uses_existing_heartbeat_and_rejects_late_pongs():
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this panel regression test")
+    script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+let now = 0, timer = 0;
+const sockets = [];
+class Socket {
+  static OPEN = 1;
+  constructor() { this.readyState = 1; this.sent = []; sockets.push(this); }
+  send(text) { this.sent.push(text); }
+  close() { this.readyState = 3; this.onclose({code: 1000}); }
+}
+const context = vm.createContext({
+  assert, sockets, WebSocket: Socket, performance: {now: () => now},
+  location: {protocol: "http:", host: "localhost"}, document: {hidden: false},
+  time: (value) => { now = value; }, setTimeout: () => ++timer, clearTimeout: () => {},
+});
+for (const file of process.argv.slice(1)) vm.runInContext(fs.readFileSync(file, "utf8"), context);
+vm.runInContext(`
+  const view = panel(); view.$refs = {}; view.page = "diagnostics";
+  view.open(); const ws = sockets[0]; ws.onopen();
+  let seq = 0;
+  const status = (at) => {
+    time(at);
+    ws.onmessage({data: JSON.stringify({type: "status", state: "IDLE", seq: ++seq, job: {}})});
+  };
+  const pong = (at, id) => { time(at); ws.onmessage({data: "pong:" + id}); };
+  assert.equal(ws.sent.at(-1), "ping");
+  status(500); assert.equal(ws.sent.at(-1), "ping:1");
+  const timer = view.statusTimer;
+  pong(600, 9); assert.equal(diagnosticClock.rtt, null);
+  pong(625, 1); assert.equal(diagnosticClock.rtt, 125);
+  assert.equal(view.statusTimer, timer);
+  assert.equal(diagnosticClock.received, 500);
+  status(1000); assert.equal(ws.sent.at(-1), "ping");
+  status(1500); assert.equal(ws.sent.at(-1), "ping:2");
+  document.hidden = true; status(2000); assert.equal(ws.sent.at(-1), "ping");
+  pong(2100, 2); assert.equal(diagnosticClock.rtt, 125);
+  document.hidden = false; status(2500); assert.equal(ws.sent.at(-1), "ping:3");
+  for (const at of [3000, 3500, 4000, 4500, 5000]) {
+    status(at); assert.equal(ws.sent.at(-1), "ping");
+  }
+  status(5500); assert.equal(ws.sent.at(-1), "ping:4");
+  pong(5500, 3); assert.equal(diagnosticClock.rtt, 125);
+  pong(5500, 4); assert.equal(diagnosticClock.rtt, 0);
+  view.page = "control"; status(6000); assert.equal(ws.sent.at(-1), "ping");
+  ws.close(); view.open(); sockets[1].onopen();
+  assert.equal(diagnosticClock.rtt, null);
+  assert.equal(diagnosticHistory.slots.filter(Boolean).length, 0);
+  pong(6100, 4); assert.equal(diagnosticClock.rtt, null);
+`, context);
+"""
+    result = subprocess.run(
+        [node, "-e", script, *map(str, panel_scripts())], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_diagnostics_duration_units_are_readable():
+    _run_panel_script(
+        """
+    assert.equal(diagnosticValue(4.23, "ms"), "4.2 ms");
+    assert.equal(diagnosticValue(88.9, "ms"), "89 ms");
+    assert.equal(diagnosticValue(16069.2, "ms"), "16.1 s");
+    assert.equal(diagnosticValue(60000, "ms"), "1.0 min");
+    assert.equal(diagnosticValue(72266.9, "ms"), "1.2 min");
+    assert.equal(diagnosticValue(0, "ms"), "0 ms");
+    assert.equal(diagnosticValue(null, "ms"), T.none);
+    assert.equal(diagnosticValue(16069.2, "GB"), "16069.2 GB");
+    view.status.health_samples = {follower: {age_ms: 18463, live: false}};
+    recordDiagnosticStatus(view.status, 1000, true);
+    view.diagnosticNow = 1000;
+    assert.equal(view.diagnosticHealthAge("follower"), T.diagnostics.sampleAge("18.5 s", true));
+    """
+    )
+
+
+def test_diagnostics_inactive_preview_has_no_age_or_fps_samples():
+    _run_panel_script(
+        """
+    view.status.cameras = {front: {primary: true, ready: true, age_ms: 20}, rear: {ready: true}};
+    view.status.camera = {preview: "normal", preview_watched: true, fps: 30, preview_age_ms: 20};
+    const rows = () => Object.fromEntries(view.diagnosticSections().find(s => s.key === "cameras")
+      .rows.map(r => [r.key, r]));
+    recordDiagnosticStatus(view.status, 1000, true);
+    view.diagnosticNow = 1000;
+    assert.equal(rows()["camera:front:preview"].value, "20 ms");
+    assert.equal(rows()["camera:front:fps"].value, "30 fps");
+    // The last JPEG still counts in rolling FPS after the final viewer disconnects.
+    view.status.camera = {preview: "normal", preview_watched: false, fps: 5, preview_age_ms: 1020};
+    recordDiagnosticStatus(view.status, 2000, true);
+    view.diagnosticNow = 2000;
+    for (const field of ["preview", "fps"]) {
+      const key = "camera:front:" + field;
+      assert.equal(rows()[key].value, T.diagnostics.notStreaming);
+      assert.equal(rows()[key].chart, false);
+      assert.equal(diagnosticHistory.window(2000).at(-1)[key], null);
+    }
+    assert.equal(rows()["camera:front:age"].value, "20 ms");
+    assert.equal(rows()["camera:rear:preview"].value, T.none);
+    // A viewer attached but with a stalled encoder still sees the actual old JPEG age and zero FPS.
+    view.status.camera = {preview: "normal", preview_watched: true, fps: 0, preview_age_ms: 2020};
+    recordDiagnosticStatus(view.status, 3000, true);
+    view.diagnosticNow = 3000;
+    assert.equal(rows()["camera:front:preview"].value, "2.0 s");
+    assert.equal(rows()["camera:front:fps"].value, "0 fps");
+    assert.notEqual(rows()["camera:front:preview"].chart, false);
+    // Old agents do not expose the subscription state; use zero vs nonzero JPEG FPS.
+    delete view.status.camera.preview_watched;
+    assert.equal(rows()["camera:front:preview"].value, T.diagnostics.notStreaming);
+    view.status.camera.fps = 2;
+    assert.equal(rows()["camera:front:preview"].value, "2.0 s");
+    view.status.camera.preview = "off";
+    assert.equal(rows()["camera:front:preview"].value, T.diagnostics.notStreaming);
+    """
+    )
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'x-show="m.chart !== false && diagnosticPaths[m.key]"' in html
+
+
+def test_diagnostics_camera_warnings_highlight_unready_and_stale_values():
+    _run_panel_script(
+        """
+    view.status.cameras = {
+      healthy: {age_ms: 10, ready: true}, waiting: {age_ms: 201, ready: false},
+      stale: {age_ms: 501, ready: false}, broken: {problem: "no frames", ready: false},
+    };
+    recordDiagnosticStatus(view.status, 1000, true);
+    view.diagnosticNow = 1000;
+    const rows = Object.fromEntries(view.diagnosticSections().find(s => s.key === "cameras")
+      .rows.map(r => [r.key, r]));
+    assert.equal(rows["camera:healthy:age"].level, "");
+    assert.equal(rows["camera:healthy:ready"].level, "");
+    assert.equal(rows["camera:waiting:ready"].level, "warn");
+    assert.equal(rows["camera:waiting:age"].level, "");
+    assert.equal(rows["camera:stale:age"].level, "warn");
+    assert.equal(rows["camera:broken:age"].level, "danger");
+    assert.equal(rows["camera:broken:age"].value, T.none);
+    assert.equal(rows["camera:broken:ready"].level, "danger");
+    """
+    )
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ":class=\"m.level || ''\"" in html
+    assert ".diagnostic-tiles .tile.warn" in css
+    assert ".diagnostic-tiles .tile.danger" in css
+
+
+def test_diagnostics_rtt_path_bridges_clock_slot_jitter_but_not_real_gaps():
+    _run_panel_script(
+        """
+    const history = new DiagnosticHistory();
+    const sample = (at, rtt) => history.add(at, {rtt, rttAt: at, camera: rtt});
+    sample(1990, 4); sample(3010, 5); // healthy 1.02s spacing, skipped clock slot 2
+    assert.equal(diagnosticPath(history.window(3010), "rtt").match(/M/g).length, 1);
+    assert.equal(diagnosticPath(history.window(3010), "camera").match(/M/g).length, 2);
+    sample(5050, 8); // a missing RTT is still a break
+    assert.equal(diagnosticPath(history.window(5050), "rtt").match(/M/g).length, 2);
+    history.clear(); sample(1990, 4); history.add(2000, {rtt: null}); sample(3010, 5);
+    assert.equal(diagnosticPath(history.window(3010), "rtt").match(/M/g).length, 2);
+    history.clear(); sample(1001, 4); sample(2999, 5); // near 2s even in adjacent slots
+    assert.equal(diagnosticPath(history.window(2999), "rtt").match(/M/g).length, 2);
+    """
+    )
+
+
+def test_diagnostics_snapshot_age_and_history_are_page_wide():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert html.count('x-text="diagnosticSnapshotText()"') == 1
+    assert html.count('x-text="T.diagnostics.history"') == 1
+    assert html.index('class="diagnostics-summary hint"') < html.index(
+        'x-text="T.diagnostics.robot"'
+    )
+    _run_panel_script(
+        """
+    const sections = view.diagnosticSections();
+    assert(sections.every(s => !s.detail || !s.detail.includes("Snapshot age")));
+    const cpu = sections.find(s => s.key === "system").rows.find(r => r.key === "cpu_total_pct");
+    assert.equal(cpu.label, "CPU total (all cores)");
+    assert.equal(cpu.value, "— (Linux only)");
+    view.status.host = {cpu_total_pct: 22.5};
+    assert.equal(view.diagnosticSections().find(s => s.key === "system")
+      .rows.find(r => r.key === "cpu_total_pct").value, "22.5 %");
     """
     )

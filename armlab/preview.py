@@ -182,18 +182,23 @@ class PreviewEncoder:
 
     def stats(self) -> tuple[float | None, float | None, bool]:
         """Rolling JPEG output FPS, JPEG source frame age (ms) and preview staleness."""
+        return self.status_stats()[:3]
+
+    def status_stats(self) -> tuple[float | None, float | None, bool, bool]:
+        """The same measurements and whether a stream is subscribed, from one lock acquisition."""
         with self._lock:
             now = time.perf_counter()
             self._prune_outputs(now)
+            watched = bool(self._listeners)
             fps = len(self._out_stamps) / FPS_WINDOW_S if self._active() else None
             ts = self._last_frame_ts
             age = None if ts is None else round(max(0.0, (now - ts) * 1000), 1)
             stale = self._stale(now)
-            if stale and self._listeners and now - self._watch_since < WATCH_GRACE_S:
+            if stale and watched and now - self._watch_since < WATCH_GRACE_S:
                 # The first JPEG of a viewer is still on its way: the panel closes a stream the
                 # moment it reads "stale", which would cancel it again and again.
                 stale = False
-            return fps, age, stale
+            return fps, age, stale, watched
 
     # ---------------------------------------------------------------- thread
 

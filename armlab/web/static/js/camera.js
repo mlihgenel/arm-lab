@@ -98,6 +98,16 @@ const cameraMixin = {
     },
     // Every configured camera by name, so a lost second camera is named (shown with 2 or more).
     cameraKeys() { return Object.keys(this.status.cameras || {}); },
+    recordPreviewWarning() {
+      return this.cameraReachable() && (this.status.camera?.problem || this.camError ||
+        (this.previewMode() !== "off" && this.status.camera?.preview_stale));
+    },
+    recordCameraWarnings() {
+      return this.cameraKeys().filter((key) => {
+        const c = this.status.cameras[key];
+        return c.problem || c.ready === false;
+      });
+    },
     cameraChip(key) {
       const c = (this.status.cameras || {})[key] || {};
       const state = c.problem ? T.camNoFrames

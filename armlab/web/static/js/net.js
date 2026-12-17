@@ -10,6 +10,8 @@ const CRITICAL_COMMANDS = ["estop", "stop"];
 const LOG_LIMIT = 50; // entries kept in the activity log
 function toastRank(source) { return { estop: 2, stop: 1 }[source] || 0; }
 const PING_MS = 500;
+const RTT_INTERVAL_MS = 1000;
+const RTT_TIMEOUT_MS = 3000;
 // Must not be shorter than the agent's client ping timeout (safety.client_ping_timeout_s, 5 s):
 // the agent keeps a quiet socket that long, so a shorter client limit only makes the page
 // reconnect in a loop. Keep in step with docs/protocol.md.
@@ -98,6 +100,7 @@ const netMixin = {
       const ws = new WebSocket(`${proto}://${location.host}/ws`, ["armlab.v1", panelTab]);
       const mine = ++sockSeq; // handlers of an outdated socket must not touch shared state
       sock = ws;
+      let pendingPing = null, lastRttPing = -Infinity, nonce = 0;
       ws.onopen = () => {
         if (mine !== sockSeq) return;
         this.connected = true;
@@ -108,13 +111,30 @@ const netMixin = {
       ws.onmessage = (ev) => {
         if (mine !== sockSeq) return;
         const now = performance.now();
-        if (now - lastPingAt >= PING_MS && ws.readyState === WebSocket.OPEN) {
-          ws.send("ping");
-          lastPingAt = now;
+        const visible = diagnosticsVisible(this);
+        if (pendingPing && (!visible || now - pendingPing.at >= RTT_TIMEOUT_MS)) pendingPing = null;
+        if (typeof ev.data === "string" && ev.data.startsWith("pong:")) {
+          if (pendingPing && ev.data === `pong:${pendingPing.id}`) {
+            const rtt = Math.max(0, now - pendingPing.at);
+            diagnosticClock.rtt = rtt;
+            diagnosticClock.rttAt = now;
+            diagnosticHistory.add(now, { rtt, rttAt: now });
+            pendingPing = null;
+          }
+          return;
         }
         let next;
         try { next = JSON.parse(ev.data); } catch (e) { return; }
         if (next?.type !== "status") return;
+        if (now - lastPingAt >= PING_MS && ws.readyState === WebSocket.OPEN) {
+          // The optional timing ping replaces a heartbeat; hidden and off-page tabs keep plain ping.
+          if (visible && !pendingPing && now - lastRttPing >= RTT_INTERVAL_MS) {
+            pendingPing = { id: String(++nonce % 1e12), at: now };
+            ws.send(`ping:${pendingPing.id}`);
+            lastRttPing = now;
+          } else ws.send("ping");
+          lastPingAt = now;
+        }
         this.operator = next.operator === true;
         if (next.v !== undefined && next.v !== SUPPORTED_SCHEMA && !versionWarned) {
           versionWarned = true;
@@ -128,7 +148,9 @@ const netMixin = {
         const prevDataset = this.job().dataset;
         const prevToken = this.job().phase_token;
         const wasStale = status.worker_stale;
-        if (next.seq == null || next.seq !== status.seq) {
+        const fresh = !this.statusReady || next.seq == null || next.seq !== status.seq || next.t !== status.t;
+        recordDiagnosticStatus(next, now, fresh);
+        if (fresh) {
           updateTelemetry(next.joints);
           this.status = next;
         } else {
@@ -158,6 +180,7 @@ const netMixin = {
       ws.onclose = (ev) => {
         if (mine !== sockSeq) return;
         this.addNote(`${T.wsClosed} (${ev.code}${ev.reason ? `: ${ev.reason}` : ""})`);
+        resetDiagnosticConnection();
         this.connected = false;
         this.operator = false;
         this.statusReady = false;

@@ -36,6 +36,10 @@ from armlab.jobs import mask, mask_job
 from armlab.jobs.manager import JobManager, Refused
 from armlab.protocol import (
     SCHEMA_VERSION,
+    WS_NONCE_MAX_DIGITS,
+    WS_PING_PREFIX,
+    WS_PONG_PREFIX,
+    WS_RTT_INTERVAL_S,
     Ack,
     Command,
     CommandType,
@@ -887,15 +891,26 @@ def create_app(
             if not live and sessions.controls(tab):
                 worker.set_clients(1)
         last_seen = time.monotonic()
+        last_pong = -float("inf")
+        send_lock = asyncio.Lock()  # serialize status and pong frames on this socket only
 
         why = "client closed"
 
         async def reader() -> None:
-            nonlocal last_seen, why
+            nonlocal last_seen, last_pong, why
             try:
                 while True:
-                    await ws.receive_text()  # any frame counts as a heartbeat
+                    text = await ws.receive_text()  # any frame counts as a heartbeat
                     last_seen = time.monotonic()
+                    if last_seen - last_pong < WS_RTT_INTERVAL_S:
+                        continue
+                    match = re.fullmatch(
+                        rf"{WS_PING_PREFIX}([0-9]{{1,{WS_NONCE_MAX_DIGITS}}})", text
+                    )
+                    if match is not None:
+                        async with send_lock:
+                            await ws.send_text(f"{WS_PONG_PREFIX}{match[1]}")
+                        last_pong = time.monotonic()
             except WebSocketDisconnect as exc:
                 why = f"client closed (code {exc.code})"
             except Exception as exc:
@@ -909,18 +924,20 @@ def create_app(
                     break
                 snapshot = worker.snapshot()
                 if sessions is None:
-                    await ws.send_text(snapshot.model_dump_json())
+                    async with send_lock:
+                        await ws.send_text(snapshot.model_dump_json())
                 else:
                     assert tab is not None
                     if sessions.tab(token, tab.browser) is None:
                         break
                     sessions.touch(tab)
-                    await ws.send_json(
-                        {
-                            **snapshot.model_dump(mode="json"),
-                            "operator": sessions.controls(tab),
-                        }
-                    )
+                    async with send_lock:
+                        await ws.send_json(
+                            {
+                                **snapshot.model_dump(mode="json"),
+                                "operator": sessions.controls(tab),
+                            }
+                        )
                 await asyncio.sleep(PUSH_INTERVAL_S)
         except Exception as exc:
             why = f"send failed: {type(exc).__name__}: {exc}"  # client vanished mid-send
@@ -938,6 +955,10 @@ def create_app(
                 tab.sockets -= 1
                 if live:
                     operator_changed(live)
+            # The reader can now be sending a pong. Let cancellation release its socket lock
+            # before closing, without delaying the client-gone safety path above.
+            with contextlib.suppress(asyncio.CancelledError):
+                await reader_task
             try:
                 await ws.close()
             except Exception:

@@ -2,11 +2,12 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["setup", "control", "record", "datasets", "jobs", "health", "settings"];
+const PAGES = ["setup", "control", "record", "datasets", "jobs", "diagnostics", "settings"];
 const CAMERA_PAGES = ["control", "record"];
 
 function parseHash(hash) {
   const match = /^#\/([a-z]+)(?:\/(.*))?$/.exec(hash || "");
+  if (match?.[1] === "health") return { page: "diagnostics", item: null };
   if (!match || !PAGES.includes(match[1])) return { page: "control", item: null };
   let item = null;
   try { item = match[2] ? decodeURIComponent(match[2]) : null; } catch (e) { /* bad escape */ }
@@ -19,8 +20,10 @@ const routerMixin = {
       // Setup mode has the wizard only; a normal agent has no wizard (its routes do not exist).
       if (this.cfg && page !== "setup" && this.setupMode()) { location.hash = "#/setup"; return; }
       if (this.cfg && page === "setup" && !this.setupMode()) { location.hash = "#/control"; return; }
+      if (page === "diagnostics" && location.hash.startsWith("#/health")) location.hash = "#/diagnostics";
       const changed = page !== this.page;
       this.page = page;
+      diagnosticOwner = page === "diagnostics" ? this : null;
       this.selected = page === "datasets" ? item : null;
       this.upload = null;
       this.deleteConfirm = null;
@@ -105,13 +108,6 @@ const routerMixin = {
         (Number(this.form.episode_s) || 0) * 1.05;
       const wanted = (2 * bytes + 2 ** 30) / 1e9;
       return { label: T.checkDisk(free, wanted), ok: free >= wanted };
-    },
-    metricTiles() {
-      const metrics = this.status.metrics || {};
-      return T.metrics.map(([key, label, unit]) => ({
-        key, label, unit,
-        value: typeof metrics[key] === "number" ? String(Math.round(metrics[key] * 10) / 10) : T.none,
-      }));
     },
     configRows() {
       const c = this.cfg || {};

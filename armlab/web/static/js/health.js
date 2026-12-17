@@ -16,13 +16,17 @@ const healthMixin = {
     },
     calibRows() {
       const status = this.status;
-      return memoized(status, "calibRows", () => Object.entries(status.calibration || {}).map(([arm, s]) => ({
-        arm,
-        id: s.id || T.none,
-        mark: s.match === true ? "✔" : s.match === false ? "✘" : "?",
-        bad: s.match === false,
-        sha: s.sha256 ? s.sha256.slice(0, 8) : T.none,
-      })));
+      return memoized(status, "calibRows", () => ARMS.map((arm) => {
+        const sample = status.calibration?.[arm];
+        return {
+          arm,
+          id: sample?.id || T.none,
+          mark: sample?.match === true ? "✔" : sample?.match === false ? "✘" : T.none,
+          bad: sample?.match === false,
+          good: sample?.match === true,
+          sha: sample?.sha256 ? sample.sha256.slice(0, 8) : T.none,
+        };
+      }));
     },
     calibMismatchArms() {
       const status = this.status;
@@ -146,7 +150,7 @@ const healthMixin = {
         const lo = lim.stop * 0.95;
         const hi = lim.warn * 1.25;
         const pct = (x) => Math.max(0, Math.min(100, ((x - lo) / (hi - lo)) * 100));
-        const ok = typeof v === "number";
+        const ok = Number.isFinite(v);
         return {
           text: ok ? v.toFixed(1) : T.none,
           level: !ok ? "" : v <= lim.stop ? "stop" : v <= lim.warn ? "warn" : "",

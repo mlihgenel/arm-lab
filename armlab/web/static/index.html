@@ -22,6 +22,7 @@
 <script defer src="/static/js/jobs.js"></script>
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
+<script defer src="/static/js/diagnostics.js"></script>
 <script defer src="/static/js/setup.js"></script>
 <script defer src="/static/js/router.js"></script>
 <script defer src="/static/js/panel.js"></script>
@@ -47,8 +48,8 @@
     :title="T.pages.datasets"><span class="icon" aria-hidden="true">▤</span><span class="label" x-text="T.pages.datasets"></span></a>
   <a class="navlink" href="#/jobs" x-show="!setupMode()" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
     :title="T.pages.jobs"><span class="icon" aria-hidden="true">⟳</span><span class="label" x-text="T.pages.jobs"></span></a>
-  <a class="navlink" href="#/health" x-show="!setupMode()" :class="{ active: page === 'health' }" :aria-current="page === 'health' ? 'page' : false"
-    :title="T.pages.health"><span class="icon" aria-hidden="true">✚</span><span class="label" x-text="T.pages.health"></span></a>
+  <a class="navlink" href="#/diagnostics" x-show="!setupMode()" :class="{ active: page === 'diagnostics' }" :aria-current="page === 'diagnostics' ? 'page' : false"
+    :title="T.pages.diagnostics"><span class="icon" aria-hidden="true">✚</span><span class="label" x-text="T.pages.diagnostics"></span></a>
   <a class="navlink" href="#/settings" x-show="!setupMode()" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
     :title="T.pages.settings"><span class="icon" aria-hidden="true">⚙</span><span class="label" x-text="T.pages.settings"></span></a>
   <footer class="versions mono" x-text="versionText()"></footer>
@@ -102,8 +103,8 @@
   </div>
   <div class="banner" :class="bannerClass()" :role="bannerClass() === 'danger' ? 'alert' : 'status'" x-show="bannerShown()">
     <span x-text="errorText()"></span>
-    <a class="btn small" href="#/health" x-show="status.failure_hint === 'calib_mismatch' && page !== 'health'"
-      x-text="T.openHealth"></a>
+    <a class="btn small" href="#/diagnostics" x-show="status.failure_hint === 'calib_mismatch' && page !== 'diagnostics'"
+      x-text="T.openDiagnostics"></a>
     <button class="btn small" x-show="cameraReconnectShown()" @click="cmd('camera_reconnect')"
       :disabled="!allowed('camera_reconnect')" x-text="T.cameraReconnect"></button>
   </div>
@@ -154,15 +155,15 @@
         <span class="rec-overlay" x-show="recDotShown()" x-text="T.recDot"></span>
       </div>
       <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
-      <p class="hint camlist" x-show="cameraKeys().length > 1" :aria-label="T.camList">
-        <template x-for="key in cameraKeys()" :key="key">
+      <p class="hint camlist" x-show="page === 'record' ? recordCameraWarnings().length > 0 : cameraKeys().length > 1" :aria-label="T.camList">
+        <template x-for="key in page === 'record' ? recordCameraWarnings() : cameraKeys()" :key="key">
           <span class="mono camchip" :class="{ bad: status.cameras[key].problem || status.cameras[key].ready === false }" x-text="cameraChip(key)"></span>
         </template>
       </p>
       <div class="camfoot">
-        <span class="camstats">
+        <span class="camstats" x-show="page === 'control' || recordPreviewWarning()">
           <span class="mono" x-text="previewText()"></span>
-          <span class="mono cpu" :title="T.cpuTitle" x-text="cpuText()"></span>
+          <span class="mono cpu" x-show="page === 'control'" :title="T.cpuTitle" x-text="cpuText()"></span>
         </span>
         <button class="btn quiet small" @click="openSnapshot()" :disabled="!cameraReachable()"
           :title="T.camSnapshotTitle" x-text="T.camSnapshot"></button>
@@ -298,7 +299,7 @@
 
     <section class="panel healthmini" x-show="page === 'control'">
       <div class="panel-head"><h2 x-text="T.health"></h2>
-        <a class="btn quiet small" href="#/health" x-text="T.details"></a></div>
+        <a class="btn quiet small" href="#/diagnostics" x-text="T.details"></a></div>
       <template x-for="h in healthRows()" :key="h.arm">
         <div class="arm-health">
           <div class="arm-health-head"><strong x-text="h.arm"></strong><small class="hint" x-text="h.age"></small></div>
@@ -569,28 +570,21 @@
     </div>
   </template>
 
-  <template x-if="page === 'health'">
-    <div class="pagebody health-page">
-      <section class="panel metrics">
-        <div class="panel-head"><h2 x-text="T.loop"></h2></div>
-        <div class="tiles">
-          <template x-for="m in metricTiles()" :key="m.key">
-            <div class="tile"><span class="label" x-text="m.label"></span>
-              <p><span class="mono bignum" x-text="m.value"></span> <small x-text="m.unit"></small></p></div>
-          </template>
-          <div class="tile"><span class="label" x-text="T.clients"></span>
-            <p class="mono bignum" x-text="status.clients ?? T.none"></p></div>
-        </div>
-        <p class="hint mono" x-text="cpuText()"></p>
-      </section>
+  <template x-if="page === 'diagnostics'">
+    <div class="pagebody diagnostics-page">
+    <div class="diagnostics-summary hint">
+      <span x-text="diagnosticSnapshotText()"></span>
+      <span x-text="T.diagnostics.history"></span>
+    </div>
     <section class="panel health">
-      <div class="panel-head"><h2 x-text="T.health"></h2></div>
+      <div class="panel-head"><h2 x-text="T.diagnostics.robot"></h2></div>
       <template x-for="h in healthRows()" :key="h.arm">
         <div class="arm-health">
           <div class="arm-health-head">
             <strong x-text="h.arm"></strong>
-            <small class="hint" x-text="h.age"></small>
+            <small class="hint" x-text="diagnosticHealthAge(h.arm)"></small>
           </div>
+          <p class="hint diagnostic-port"><span x-text="T.diagnostics.port"></span> · <span class="mono" x-text="diagnosticPort(h.arm)"></span></p>
           <div class="volt" :class="voltRow(h.arm).level">
             <span class="volt-value mono"><span x-text="voltRow(h.arm).text"></span><small>V</small></span>
             <span class="volt-track" :title="voltRow(h.arm).scale">
@@ -599,6 +593,7 @@
               <span class="volt-mark warn" :style="`left:${voltRow(h.arm).warnAt}%`"></span>
             </span>
           </div>
+          <p class="dim" x-show="tempCells(h.arm).length === 0" x-text="T.none"></p>
           <div class="temps">
             <template x-for="c in tempCells(h.arm)" :key="c.joint">
               <span class="temp" :class="c.level" :style="`--heat:${c.heat}%`" :title="`${c.label} · ${c.text} °C`">
@@ -606,24 +601,27 @@
               </span>
             </template>
           </div>
+          <div class="diagnostic-charts">
+            <template x-for="m in diagnosticRobotRows(h.arm)" :key="m.key">
+              <div class="diagnostic-chart"><small x-text="`${m.label} · ${m.value}`"></small>
+                <svg viewBox="0 0 120 26" aria-hidden="true"><path :d="diagnosticPaths[m.key] || ''"></path></svg></div>
+            </template>
+          </div>
           <small class="hint bad" x-show="h.suspect" x-text="`${T.suspectReadings} · ${h.suspect}`"></small>
         </div>
       </template>
       <p class="hint" x-text="T.tempScale(tempLimits().warn, tempLimits().stop)"></p>
-    </section>
-
-    <section class="panel calib">
-      <div class="panel-head"><h2 x-text="T.calibration"></h2></div>
+      <div class="diagnostic-calibration">
+      <h3 x-text="T.calibration"></h3>
       <div class="calib-rows">
         <template x-for="c in calibRows()" :key="c.arm">
           <div class="calib-row" :class="c.bad ? 'bad-row' : ''">
-            <span class="mark" :class="c.bad ? 'bad' : 'good'" x-text="c.mark"></span>
+            <span class="mark" :class="{ bad: c.bad, good: c.good }" x-text="c.mark"></span>
             <span class="calib-id"><strong x-text="c.arm"></strong> <span class="dim" x-text="c.id"></span></span>
             <span class="mono dim" x-text="c.sha"></span>
           </div>
         </template>
       </div>
-      <p class="dim" x-show="calibRows().length === 0" x-text="T.none"></p>
       <div x-show="calibMismatchArms().length > 0">
         <h3 x-text="T.calibDiff"></h3>
         <div class="scroll">
@@ -651,7 +649,24 @@
           </div>
         </div>
       </div>
+      </div>
     </section>
+
+    <template x-for="section in diagnosticSections()" :key="section.key">
+      <section class="panel diagnostic-section">
+        <div class="panel-head"><h2 x-text="section.title"></h2></div>
+        <p class="hint" x-show="section.detail" x-text="section.detail || ''"></p>
+        <p class="hint" x-show="section.key === 'system'" x-text="T.diagnostics.hostCache"></p>
+        <div class="tiles diagnostic-tiles">
+          <template x-for="m in section.rows" :key="m.key">
+            <div class="tile" :class="m.level || ''"><span class="label" x-text="m.label"></span>
+              <p class="mono bignum" x-text="m.value"></p>
+              <svg x-show="m.chart !== false && diagnosticPaths[m.key]" class="diagnostic-spark" viewBox="0 0 120 26" aria-hidden="true"><path :d="m.chart !== false ? diagnosticPaths[m.key] || '' : ''"></path></svg>
+            </div>
+          </template>
+        </div>
+      </section>
+    </template>
 
     <section class="panel logbox">
       <div class="panel-head"><h2 x-text="T.log"></h2></div>

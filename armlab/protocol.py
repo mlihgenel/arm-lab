@@ -14,6 +14,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 SCHEMA_VERSION = 1
+WS_PING_PREFIX = "ping:"
+WS_PONG_PREFIX = "pong:"
+WS_NONCE_MAX_DIGITS = 12
+WS_RTT_INTERVAL_S = 1.0
 
 
 class State(str, Enum):
@@ -173,6 +177,7 @@ class CameraStatus(BaseModel):
     fps: float | None = None  # JPEG output rate
     age_ms: float | None = None  # age of last capture, independent of JPEG encoding
     preview_age_ms: float | None = None
+    preview_watched: bool | None = None  # a live stream is subscribed; None on older agents
     preview_stale: bool = False
     preview: str = "off"
     preview_fps: float | None = None  # selected upper limit of the normal mode

@@ -197,8 +197,9 @@
 
   .datasets-page { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; }
   .drawer { width: 380px; }
-  .health-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
-  .health-page .metrics { grid-column: 1 / -1; }
+  .diagnostics-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+  .diagnostics-page .logbox, .diagnostics-summary { grid-column: 1 / -1; }
+  .diagnostics-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
   .settings-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 
   @media (max-width: 1280px) {
@@ -219,7 +220,7 @@
     .page-control .joints, .page-control .healthmini { grid-column: 1 / -1; }
     .page-record .session, .page-record .camera, .page-record .arm { grid-column: 1 / -1; grid-row: auto; }
     .page-record .session { order: -1; }
-    .health-page, .settings-page { grid-template-columns: minmax(0, 1fr); }
+    .diagnostics-page, .settings-page { grid-template-columns: minmax(0, 1fr); }
     .topbar { gap: 10px; padding: 0 12px; }
     .follow, .lamp-text, .readout.torque, .pagetitle { display: none; }
   }
@@ -548,7 +549,7 @@
   .calib-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .calib-row .mono { font-size: 11px; }
   .mark { font-weight: 700; }
-  .calib .buttons { margin-top: 10px; }
+  .calib .buttons, .diagnostic-calibration .buttons { margin-top: 10px; }
 
   /* tables -------------------------------------------------------------------------------------- */
   .scroll { overflow-x: auto; }
@@ -640,6 +641,19 @@
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 10px; }
   .tile { padding: 10px 12px; background: var(--raised); border: var(--bw) solid var(--border); }
   .tile .label { font: 700 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .diagnostic-tiles { margin-top: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+  .diagnostic-tiles .tile { min-width: 0; overflow-wrap: anywhere; }
+  .diagnostic-tiles .bignum { font-size: 22px; }
+  .diagnostic-tiles .tile.warn { border-color: var(--warn); background: var(--warn-bg); }
+  .diagnostic-tiles .tile.danger { border-color: var(--danger); background: var(--danger-bg); }
+  .diagnostic-tiles .tile.warn .bignum { color: var(--warn); }
+  .diagnostic-tiles .tile.danger .bignum { color: var(--danger); }
+  .diagnostic-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+  .diagnostic-chart { color: var(--ink-3); }
+  .diagnostic-chart svg, .diagnostic-spark { width: 100%; height: 26px; margin-top: 4px; }
+  .diagnostic-chart path, .diagnostic-spark path { fill: none; stroke: var(--info); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .diagnostic-port { overflow-wrap: anywhere; margin-bottom: 8px; }
+  .diagnostic-calibration { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
   a.btn { text-decoration: none; }
 
   /* Setup mode: the first-run wizard */

@@ -1191,9 +1191,11 @@ def test_an_unwatched_preview_is_not_stale_while_the_camera_delivers(rig):
     rig.cmd(C.CONNECT)
     assert rig.wait_for(lambda s: s.camera.age_ms is not None and not s.camera.preview_stale)
     assert not rig.worker._preview_enc.watched()
+    assert rig.worker.snapshot().camera.preview_watched is False
     unsubscribe = rig.worker.preview_subscribe(lambda: None)
-    assert rig.wait_for(lambda s: (s.camera.fps or 0) > 3, timeout=3)
+    assert rig.wait_for(lambda s: s.camera.preview_watched and (s.camera.fps or 0) > 3, timeout=3)
     unsubscribe()
+    assert rig.wait_for(lambda s: s.camera.preview_watched is False)
 
 
 def test_the_tick_percentiles_do_not_outlive_a_change_of_state(rig):

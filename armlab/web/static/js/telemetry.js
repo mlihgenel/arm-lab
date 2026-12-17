@@ -233,6 +233,7 @@ function renderTelemetry(now) {
 function renderFrame(now) {
   requestAnimationFrame(renderFrame);
   renderTelemetry(now);
+  renderDiagnostics(now);
   if (!clock.active) return; // cheap when not recording
   const shown = clockShown(now);
   const d = clock.duration;

@@ -266,3 +266,22 @@ def test_an_oversized_body_and_a_server_error_carry_the_security_headers_too():
             assert response.headers["x-content-type-options"] == "nosniff"
             assert response.headers["cross-origin-resource-policy"] == "same-origin"
             assert response.headers["cache-control"] == "no-store"
+
+
+def test_paired_socket_timing_ping_keeps_status_and_estop_available(panel):
+    import json
+
+    client, _, sessions = panel
+    credentials = tab(client, issue(client, sessions))
+    with socket_for(client, credentials) as ws:
+        assert ws.receive_json()["type"] == "status"
+        ws.send_text("ping:123")
+        assert client.post("/api/estop", headers=credentials).json()["type"] == "ack"
+        for _ in range(10):
+            message = ws.receive_text()
+            if message == "pong:123":
+                break
+            assert json.loads(message)["type"] == "status"
+        else:
+            pytest.fail("paired timing ping missing")
+        assert ws.receive_json()["type"] == "status"

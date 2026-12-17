@@ -57,7 +57,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots |
 | GET | `/api/config` | Safe summary of the device configuration |
-| WS | `/ws` | Status stream (server → client) and pings (client → server) |
+| WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
 
 ## Commands (`POST /api/cmd`)
 
@@ -151,7 +151,7 @@ A command that the current state does not list is refused with `busy` (`camera_r
   "job": {"dataset": null, "episode": null, "frame": null, "elapsed_s": null,
           "phase": null, "save_elapsed_s": null},
   "camera": {"fps": 30.0, "age_ms": 12, "preview_age_ms": 53,
-             "preview_stale": false, "preview": "normal",
+             "preview_stale": false, "preview_watched": true, "preview": "normal",
              "preview_fps": 30, "preview_width": 320, "problem": null},
   "host": {"cpu_agent_pct": 22.0, "cpu_total_pct": 11.5, "cpu_cores": 6},
   "ports": {"follower": true, "leader": true},
@@ -184,7 +184,8 @@ and the agent's refusal all follow it. `problem` means silent for seconds. The a
   frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured
   on the agent (what reaches the browser depends on the network). With `preview_stale` the panel
   drops the image. The live stream's JPEGs (`/api/camera.mjpg`) are made only while a stream is
-  open. With nobody watching, `fps` falls to 0 after its two-second window (`preview_age_ms` keeps
+  open. `preview_watched` says whether a live stream is subscribed (`null` when unknown).
+  With nobody watching, `fps` falls to 0 after its two-second window (`preview_age_ms` keeps
   the age of the last JPEG) and `preview_stale` follows the camera's own frame age (`age_ms`, stale
   above 500 ms or without a frame), which is what lets a panel decide to open the stream. When the
   first viewer subscribes, the encoder is not reported stale for two seconds while the first JPEG
@@ -275,6 +276,18 @@ background tabs throttle timers). A client that sends nothing for `safety.client
 (5 s by default) is dropped: the agent closes the socket and logs the reason (`ping timeout`,
 `client closed (code ...)` or a send/receive failure). When the last client is gone the agent
 reacts as described in [usage.md](usage.md#if-the-browser-disconnects).
+
+While Diagnostics is visible, the client may substitute a timing ping for a normal heartbeat.
+The agent replies on the same socket. The browser measures elapsed monotonic time including
+transport through an SSH tunnel, independent of the camera and the agent's wall clock.
+A nonce must contain 1–12 ASCII digits. The agent sends at most one pong per socket per second;
+other text still counts as a heartbeat. One client ping can be pending at a time.
+
+| Frame | Direction | Meaning |
+|---|---|---|
+| `ping` | client → server | Heartbeat, no reply |
+| `ping:<nonce>` | client → server | Optional timed heartbeat |
+| `pong:<nonce>` | server → client | Echo of the timed heartbeat's nonce |
 
 The panel closes and reopens its socket when no status arrives for 6 s (`STATUS_TIMEOUT_MS`).
 This limit must not be shorter than the agent's ping timeout: with a shorter one a slow link made

@@ -485,3 +485,49 @@ def test_deeply_nested_json_is_a_clean_schema_error(client, worker):
     r = client.post("/api/cmd", content=body, headers={"Content-Type": "application/json"})
     assert r.status_code == 200 and r.json()["code"] == "schema"
     assert not worker.calls
+
+
+def test_ws_timed_heartbeat_rate_limit_status_and_estop(worker, monkeypatch):
+    import json
+
+    monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.02)
+    with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
+        with (
+            c.websocket_connect("/ws", headers={"host": "localhost"}) as first,
+            c.websocket_connect("/ws", headers={"host": "localhost"}) as second,
+        ):
+            assert first.receive_json()["type"] == second.receive_json()["type"] == "status"
+            for invalid in ("ping", "ping:", "ping:1234567890123", "ping:1a", "ping:１２"):
+                first.send_text(invalid)
+            first.send_text("ping:123456789012")
+            second.send_text("ping:7")
+
+            def read_pong(ws, wanted):
+                for _ in range(25):
+                    message = ws.receive_text()
+                    if message == wanted:
+                        return
+                    assert json.loads(message)["type"] == "status"
+                pytest.fail(f"missing {wanted}")
+
+            read_pong(first, "pong:123456789012")
+            read_pong(second, "pong:7")
+            # A burst cannot generate more replies or hold the HTTP E-STOP path.
+            for n in range(25):
+                first.send_text(f"ping:{n}")
+            started = time.monotonic()
+            assert c.post("/api/estop").json()["type"] == "ack"
+            assert time.monotonic() - started < 0.5
+            for _ in range(5):
+                assert first.receive_json()["type"] == "status"
+            time.sleep(1.05)
+            first.send_text("ping:42")
+            # The interval has elapsed; pending status frames still arrive in order.
+            for _ in range(100):
+                message = first.receive_text()
+                if message == "pong:42":
+                    break
+                assert json.loads(message)["type"] == "status"
+            else:
+                pytest.fail("second timing ping was not answered")
+            assert first.receive_json()["type"] == "status"

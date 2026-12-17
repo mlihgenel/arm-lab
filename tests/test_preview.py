@@ -84,15 +84,20 @@ def test_nothing_is_encoded_while_nobody_watches():
     enc.attach(cam)
     enc.set_mode("normal")
     assert not enc.watched()
+    assert enc.status_stats()[3] is False
     for _ in range(10):
         cam.ts += 1 / 30
         enc._tick()
     assert cam.reads == []  # no read, no JPEG
     unsubscribe = enc.subscribe(lambda: None)
     assert enc.watched()
+    assert enc.status_stats()[3] is True
     enc._tick()
     assert len(cam.reads) == 1  # the first frame is taken at once
     unsubscribe()
+    fps, age, _, watched = enc.status_stats()
+    assert fps > 0 and age is not None  # rolling window still holds a JPEG
+    assert watched is False
     cam.ts += 1
     enc._tick()
     assert len(cam.reads) == 1  # and it stops again when the last viewer goes

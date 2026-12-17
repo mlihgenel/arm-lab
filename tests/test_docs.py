@@ -145,3 +145,14 @@ def test_replay_start_is_reserved_and_answers_busy():
         assert isinstance(reply, ErrorMsg) and reply.code == ErrorCode.BUSY
     finally:
         rig.close()
+
+
+def test_websocket_heartbeat_table_matches_protocol():
+    rows = _table_rows(DOC, "| Frame | Direction | Meaning |", header=True)
+    assert {row[0].strip("`") for row in rows} == {
+        "ping",
+        protocol.WS_PING_PREFIX + "<nonce>",
+        protocol.WS_PONG_PREFIX + "<nonce>",
+    }
+    assert f"1–{protocol.WS_NONCE_MAX_DIGITS} ASCII digits" in DOC
+    assert protocol.WS_RTT_INTERVAL_S == 1.0

@@ -2326,10 +2326,11 @@ class Worker:
                 problem=problem,
                 preview=self._effective_preview,
                 preview_stale=True,
+                preview_watched=False,
                 preview_fps=self._preview_enc.normal_fps,
                 preview_width=self._preview_enc.width,
             )
-        fps, preview_age, preview_stale = self._preview_enc.stats()
+        fps, preview_age, preview_stale, watched = self._preview_enc.status_stats()
         timestamp = self.camera.latest_timestamp()
         age = (
             None
@@ -2341,11 +2342,10 @@ class Worker:
             fps=fps,
             age_ms=age,
             preview_age_ms=preview_age,
+            preview_watched=watched,
             # With nobody watching no JPEG is made, so only the camera's own frame age says
             # whether a stream could start; the encoder's staleness counts once it runs.
-            preview_stale=(preview_stale and self._preview_enc.watched())
-            or age is None
-            or age > MAX_FRAME_AGE_MS,
+            preview_stale=(preview_stale and watched) or age is None or age > MAX_FRAME_AGE_MS,
             preview=self._effective_preview,
             preview_fps=self._preview_enc.normal_fps,
             preview_width=self._preview_enc.width,

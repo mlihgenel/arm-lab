@@ -30,7 +30,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
 | Datasets | The dataset list; click a name for its details |
 | Jobs | Background jobs (uploads, copies, episode edits): state, progress, output and cancel |
-| Health | Loop timing, voltage and temperature, calibration, the log |
+| Diagnostics | Robot health, calibration, loop timing, camera, system and connection measurements, the log |
 | Settings | Colour theme, sound, the device configuration and versions |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
