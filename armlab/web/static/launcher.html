@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open · arm-lab</title>
+<script src="/static/js/theme.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="launcher">
+<main class="launcher-main">
+  <h1 id="title" tabindex="-1">Open a device</h1>
+  <p class="hint">Runs on this computer. Opening a choice starts its agent if needed and gives a
+    one-time panel link. A tunnel or setup page opened here is closed on Close or Exit; an agent
+    that already ran is left running.</p>
+  <div id="notice" class="banner warn" role="alert" hidden></div>
+  <section class="panel" id="current-box" hidden>
+    <div class="panel-head"><h2>Open now</h2></div>
+    <p><strong id="current-label"></strong> <span id="current-state" class="hint"></span></p>
+    <p id="panel-link-row" hidden><a id="panel-link" target="_blank" rel="noopener">Open the panel</a>
+      <span class="hint">(one-time link)</span></p>
+    <button class="btn" id="close-btn" type="button">Close connection</button>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Choices</h2>
+      <button class="btn quiet small" id="reload-btn" type="button">Reload</button></div>
+    <ul id="choices" class="launcher-list" aria-live="polite"></ul>
+  </section>
+  <p><button class="btn quiet" id="exit-btn" type="button">Exit launcher</button></p>
+</main>
+<script src="/static/js/launcher.js"></script>
+</body>
+</html>

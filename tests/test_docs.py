@@ -156,3 +156,15 @@ def test_websocket_heartbeat_table_matches_protocol():
     }
     assert f"1–{protocol.WS_NONCE_MAX_DIGITS} ASCII digits" in DOC
     assert protocol.WS_RTT_INTERVAL_S == 1.0
+
+
+def test_installation_check_endpoint_table_matches_the_agent_routes():
+    from armlab.web.app import create_app
+    from tests.test_web_app import FakeWorker
+
+    app = create_app(FakeWorker(), sessions=None, doctor_report=lambda: {})
+    actual = {
+        method for route in app.routes if route.path == "/api/doctor" for method in route.methods
+    }
+    documented = {row[0] for row in _table_rows(DOC, "## Endpoints") if row[1] == "`/api/doctor`"}
+    assert actual == documented == {"GET", "POST"}

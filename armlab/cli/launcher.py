@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from armlab import camerasetup, paths
+from armlab.cli.launch_common import LaunchError, recording_status, startup_lock
 from armlab.config import port_number
 
 LOCAL, REMOTE, DEMO, SETUP = "local", "remote", "demo", "setup"
@@ -110,10 +111,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     )
     group.add_argument("--remote", metavar="NAME", help="a remotes.yaml name or an SSH host alias")
     group.add_argument("--list", action="store_true", help="only list the choices")
+    group.add_argument(
+        "--web", action="store_true", help="choose on a start page in the browser (this computer)"
+    )
     p.add_argument("--json", action="store_true", help="with --list: print the choices as JSON")
     p.add_argument("--port", type=port_number, default=None, help="agent port")
     p.add_argument("--local-port", type=port_number, default=None, help="remote: browser-side port")
-    p.add_argument("--no-browser", action="store_true", help="remote: do not open a browser")
+    p.add_argument(
+        "--no-browser", action="store_true", help="remote or --web: do not open a browser"
+    )
+    p.add_argument(
+        "--web-port", type=port_number, default=None, help="--web: start page port (default: any)"
+    )
 
 
 def _print_list(items: list[Choice], as_json: bool) -> None:
@@ -254,9 +263,6 @@ def _pick(items: list[Choice], ask: Ask | None) -> Choice | None:
     return None
 
 
-RECORDING_STATES = {"RECORDING", "RESETTING", "SAVING"}
-
-
 def _running_agent() -> dict | None:
     """The agent ``armlab start`` recorded, if it is alive and the record is usable."""
     from armlab.cli import daemon
@@ -272,53 +278,94 @@ def _running_agent() -> dict | None:
     return info
 
 
-def _open_local(device: str | None, port: int | None) -> int:
+@dataclass(frozen=True)
+class LocalReady:
+    entry: paths.DeviceEntry
+    port: int
+    reused: bool
+
+
+def _check_device(running: dict, entry: paths.DeviceEntry) -> None:
+    from armlab.cli import daemon
+
+    if running.get("device_path") == str(entry.path):
+        if running.get("verified", True):
+            return
+        raise LaunchError(
+            "The running agent's device identity could not be verified. It is left alone."
+        )
+    snap = daemon.status_json(int(running["port"]), timeout=1.0)
+    what = running.get("device_path") or running.get("device") or "unknown device"
+    active = recording_status(snap)
+    if active is True:
+        raise LaunchError(
+            f"The agent on this computer ({what}) is recording. It is left alone: "
+            "finish or stop the recording in the panel first."
+        )
+    if active is None:
+        raise LaunchError(
+            f"Cannot verify the running agent ({what}) or its recording state. It is left alone."
+        )
+    raise LaunchError(
+        f"The agent that already runs here is not {entry.name!r} ({what}). "
+        "It is not changed from here: if nothing is being recorded, stop it with "
+        f"`armlab stop` (it parks the arm), then open {entry.name!r}."
+    )
+
+
+@contextlib.contextmanager
+def local_launch(device: str | None, port: int | None) -> Iterator[LocalReady]:
+    """Hold the shared launch lock through identity validation and the caller's pairing step."""
     from armlab import oscompat
-    from armlab.cli import daemon, panel
+    from armlab.cli import daemon
+
+    with startup_lock():
+        try:
+            entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
+            running = _running_agent()
+        except (paths.DeviceNotFound, ValueError) as exc:
+            raise LaunchError(str(exc), 2) from exc
+        reused = running is not None
+        if running is None:
+            if not oscompat.port_free(device_port):
+                raise LaunchError(
+                    f"port {device_port} is in use by something armlab did not start here "
+                    "(an agent started by hand or as a service, or another program). Nothing was "
+                    "started. Check it with `armlab status`, or pass --port."
+                )
+            code = daemon.start(argparse.Namespace(device=str(entry.path), port=port, safety=None))
+            if code != 0:
+                raise LaunchError("The agent could not start. Check the agent console log.", code)
+            # A direct `armlab start` does not use the launcher lock. Its own daemon lock can
+            # make start return success for a different agent that won the race.
+            try:
+                running = _running_agent()
+            except ValueError as exc:
+                raise LaunchError(str(exc), 2) from exc
+            if running is None:
+                raise LaunchError(
+                    "An agent answered, but its recorded device identity could not be verified."
+                )
+        _check_device(running, entry)
+        yield LocalReady(entry, int(running["port"]), reused)
+
+
+def _open_local(device: str | None, port: int | None) -> int:
+    from armlab.cli import panel
 
     try:
-        entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
-        running = _running_agent()
-    except (paths.DeviceNotFound, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    wanted = str(entry.path)
-    if running is not None:
-        if running.get("device_path") != wanted:
-            snap = daemon.status_json(int(running["port"]), timeout=1.0) or {}
-            what = running.get("device_path") or running.get("device")
-            if snap.get("state") in RECORDING_STATES:
+        with local_launch(device, port) as ready:
+            if ready.reused:
+                print(f"Using the agent that already runs ({ready.entry.name}, port {ready.port}).")
+            code = panel.run(argparse.Namespace(port=ready.port, local_port=None, url=False))
+            if code != 0:
                 print(
-                    f"error: the agent on this computer ({what}) is recording. It is left "
-                    "alone: finish or stop the recording in the panel first.",
-                    file=sys.stderr,
+                    f"The agent runs. Open the panel again with `armlab panel --port {ready.port}`."
                 )
-            else:
-                print(
-                    f"error: the agent that already runs here is not {entry.name!r} ({what}). "
-                    "It is not changed from here: if nothing is being recorded, stop it with "
-                    f"`armlab stop` (it parks the arm), then open {entry.name!r}.",
-                    file=sys.stderr,
-                )
-            return 1
-        device_port = int(running["port"])
-        print(f"Using the agent that already runs ({entry.name}, port {device_port}).")
-    else:
-        if not oscompat.port_free(device_port):
-            print(
-                f"error: port {device_port} is in use by something armlab did not start here "
-                "(an agent started by hand or as a service, or another program). Nothing was "
-                "started. Check it with `armlab status`, or pass --port.",
-                file=sys.stderr,
-            )
-            return 1
-        code = daemon.start(argparse.Namespace(device=wanted, port=port, safety=None))
-        if code != 0:
             return code
-    code = panel.run(argparse.Namespace(port=device_port, local_port=None, url=False))
-    if code != 0:
-        print(f"The agent runs. Open the panel again with `armlab panel --port {device_port}`.")
-    return code
+    except LaunchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.code
 
 
 def _open_remote(name: str, args: argparse.Namespace) -> int:
@@ -348,6 +395,16 @@ def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
     if args.list:
         _print_list(items, args.json)
         return 0
+    if getattr(args, "web_port", None) is not None and not getattr(args, "web", False):
+        print("error: --web-port only applies to --web", file=sys.stderr)
+        return 2
+    if getattr(args, "web", False):
+        if args.local_port:
+            print("error: --local-port does not apply to --web", file=sys.stderr)
+            return 2
+        from armlab.web.launcher import serve
+
+        return serve(args)
     if (args.demo or args.local is not None) and (args.no_browser or args.local_port):
         print("error: --no-browser and --local-port only apply to --remote", file=sys.stderr)
         return 2

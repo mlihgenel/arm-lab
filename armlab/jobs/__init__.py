@@ -69,23 +69,38 @@ def _windows_path(path: str) -> bool:
     return PureWindowsPath(path).is_absolute() and not PurePosixPath(path).is_absolute()
 
 
+def mask_paths(
+    text: str, *locations: str | Path, labels: dict[str | Path, str] | None = None
+) -> str:
+    """Hide local paths (including paths written on another OS) and credentials in panel data.
+
+    ``labels`` names some paths (``{data_dir: "[data folder]"}``) so a hint such as "make
+    [data folder] writable" stays actionable; every other path becomes ``[local path]``.
+    """
+    named = {str(path): label for path, label in (labels or {}).items()}
+    private = {str(Path.home()), *(str(location) for location in locations), *named}
+    for path in sorted(private - {"", "/", "\\"}, key=len, reverse=True):
+        label = named.get(path, "[local path]")
+        if _windows_path(path):
+            parts = [re.escape(part) for part in re.split(r"[\\/]+", path) if part]
+            text = re.sub(
+                r"[\\/]+".join(parts), lambda _, label=label: label, text, flags=re.IGNORECASE
+            )
+            continue
+        for spelling in {path, path.replace("\\", "/"), path.replace("\\", "\\\\")}:
+            text = text.replace(spelling, label)
+    return mask(text)
+
+
 def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
     source = (record.get("params") or {}).get("path")
-    paths = {str(folder), str(Path.home())}
+    private: list[str | Path] = [folder]
     # A job record may come from the other OS family (a Windows panel on a Linux robot).
     if isinstance(source, str) and (
         PurePosixPath(source).is_absolute() or PureWindowsPath(source).is_absolute()
     ):
-        paths.add(source.rstrip("/\\"))
-    for path in sorted(paths - {"", "/", "\\"}, key=len, reverse=True):
-        if _windows_path(path):
-            # Windows paths compare without case, and either slash may be written.
-            parts = [re.escape(part) for part in re.split(r"[\\/]+", path) if part]
-            text = re.sub(r"[\\/]+".join(parts), "[local path]", text, flags=re.IGNORECASE)
-            continue
-        for spelling in {path, path.replace("\\", "/"), path.replace("\\", "\\\\")}:
-            text = text.replace(spelling, "[local path]")
-    return mask(text)
+        private.append(source.rstrip("/\\"))
+    return mask_paths(text, *private)
 
 
 def now() -> str:

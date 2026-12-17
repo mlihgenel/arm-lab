@@ -25,6 +25,22 @@ when its device file is the one you ask for (the demo is always the built-in fil
 an agent record starts nothing. For another device, `open` refuses and tells you to run
 `armlab stop`: stopping parks the arm, so it is never done for you.
 
+`armlab open --web` shows the same list on a start page in the browser (`--web-port` picks its
+port, `--no-browser` prints its one-time link instead). The page listens on `127.0.0.1` only and
+pairs like the panel. It sends only the id of a listed choice, never a path, port or command.
+Opening a choice gives a one-time panel link. A remote choice uses SSH in batch mode: set up
+keys and the first host verification in a terminal (`ssh NAME`) beforehand. Without a device
+file on this computer it can start the setup page. The launcher owns the tunnel or setup page
+it opened and closes it on Close, Exit or Ctrl-C; agents keep running. While a remote agent
+records (or its state cannot be read) its tunnel is not closed and no other choice is opened,
+because a recording stops and discards its episode when the last panel goes away.
+
+Two `open` or `connect` commands do not start at the same time: the second one says so and
+starts nothing. A second tunnel to the same remote agent, or on the same local port, is refused
+while the first is open. `armlab status --json` prints the agent's state for scripts; the device
+name in it comes only from the record `armlab start` wrote, so an agent started by hand or as a
+service shows `"device": null`, and `connect` with a device name refuses to guess.
+
 ## Why loopback and a tunnel
 
 The agent accepts loopback addresses only, with `127.0.0.1` as the default. The local

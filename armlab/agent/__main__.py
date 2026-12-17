@@ -233,7 +233,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         except ValueError as exc:
             p.error(str(exc))
 
-    from armlab.cli import panel
+    from armlab.cli import doctor, panel
     from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
     from armlab.jobs import Store
     from armlab.jobs.manager import JobManager
@@ -266,6 +266,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         stop_token=stop_token,
         jobs=jobs,
         sessions=sessions,
+        doctor_report=lambda: doctor.report(str(entry.path), serving_port=port, redact=True),
     )
     credential = panel.key_file(port)
     host = device.server.host

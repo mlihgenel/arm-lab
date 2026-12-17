@@ -241,5 +241,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, cameraMixin, healthMixin, diagnosticsMixin, setupMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, setupMixin, routerMixin);
 }

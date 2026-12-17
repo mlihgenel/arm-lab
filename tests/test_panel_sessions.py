@@ -285,3 +285,38 @@ def test_paired_socket_timing_ping_keeps_status_and_estop_available(panel):
         else:
             pytest.fail("paired timing ping missing")
         assert ws.receive_json()["type"] == "status"
+
+
+def test_paired_viewer_can_run_doctor_checks_but_cross_origin_and_unpaired_cannot():
+    worker = FakeWorker()
+    sessions = PanelSessions()
+    calls = []
+
+    def provider():
+        calls.append(True)
+        return {"ok": True, "failed": 0, "warnings": 0, "checks": []}
+
+    with TestClient(
+        create_app(worker, sessions=sessions, doctor_report=provider), base_url=ORIGIN
+    ) as client:
+        assert client.get("/api/doctor").status_code == 401
+        assert client.post("/api/doctor", headers={"Origin": ORIGIN}).status_code == 401
+        credentials = tab(client, issue(client, sessions))
+        assert client.get("/api/doctor", headers=credentials).json()["report"] is None
+        assert not calls
+        assert client.post("/api/doctor", headers={"Origin": ORIGIN}).status_code == 403
+        assert (
+            client.post(
+                "/api/doctor", headers={**credentials, "Origin": "https://evil.example"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post("/api/doctor", headers={TAB_HEADER: credentials[TAB_HEADER]}).status_code
+            == 403
+        )
+        assert not calls
+        response = client.post("/api/doctor", headers=credentials)
+        assert response.status_code == 200 and response.json()["report"]["ok"]
+        assert calls == [True]
+        assert client.get("/api/doctor", headers=credentials).json()["report"]["ok"]

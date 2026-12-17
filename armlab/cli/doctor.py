@@ -15,7 +15,7 @@ import platform
 import re
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from armlab import __version__, camerasetup, oscompat, paths, serialports
 from armlab.hw import lerobot_compat
@@ -33,6 +33,7 @@ class Check:
     name: str
     detail: str
     fix: str = ""
+    private_paths: tuple[str | Path, ...] = ()
 
     @property
     def id(self) -> str:
@@ -53,10 +54,14 @@ def _folder_check(name: str, folder: Path) -> Check:
     """Writable now, or creatable: the nearest folder that exists must accept files."""
     probe = folder if folder.exists() else next((p for p in folder.parents if p.exists()), folder)
     if probe.exists() and not probe.is_dir():  # the folder itself, or what it would be made in
-        return Check(FAIL, name, f"{probe} is not a folder", f"move {probe} out of the way")
+        return Check(
+            FAIL, name, f"{probe} is not a folder", f"move {probe} out of the way", (folder, probe)
+        )
     if os.access(probe, os.W_OK):
-        return Check(OK, name, str(folder))
-    return Check(FAIL, name, f"{folder}: no write permission", f"make {probe} writable")
+        return Check(OK, name, str(folder), private_paths=(folder, probe))
+    return Check(
+        FAIL, name, f"{folder}: no write permission", f"make {probe} writable", (folder, probe)
+    )
 
 
 def _version(dist: str) -> str | None:
@@ -94,7 +99,7 @@ def _python_check(py: tuple[int, int]) -> Check:
     return Check(OK, "Python", detail)
 
 
-def collect(device_spec: str | None) -> list[Check]:
+def collect(device_spec: str | None, *, serving_port: int | None = None) -> list[Check]:
     out: list[Check] = []
     out.append(_python_check(sys.version_info[:2]))
     out.append(Check(OK, "armlab", __version__))
@@ -108,7 +113,15 @@ def collect(device_spec: str | None) -> list[Check]:
     try:
         entry = paths.resolve_device(device_spec)
     except paths.DeviceNotFound as exc:
-        out.append(Check(FAIL, "Device file", str(exc), "run `armlab setup`"))
+        out.append(
+            Check(
+                FAIL,
+                "Device file",
+                str(exc),
+                "run `armlab setup`",
+                (device_spec,) if device_spec and Path(device_spec).is_absolute() else (),
+            )
+        )
         return out
     from armlab.config import load_device
 
@@ -116,16 +129,26 @@ def collect(device_spec: str | None) -> list[Check]:
         device = load_device(entry.path)
     except Exception as exc:  # noqa: BLE001 - report any parse/validation error
         out.append(
-            Check(FAIL, "Device file", f"{entry.path}: {exc}", "fix the file or re-run setup")
+            Check(
+                FAIL,
+                "Device file",
+                f"{entry.path}: {exc}",
+                "fix the file or re-run setup",
+                (entry.path,),
+            )
         )
         return out
-    out.append(Check(OK, "Device file", f"{entry.name} ({entry.path})"))
+    out.append(
+        Check(OK, "Device file", f"{entry.name} ({entry.path})", private_paths=(entry.path,))
+    )
 
     if not device.is_mock:
         out += _hardware_checks(device)
 
-    port = device.server.port
-    if _port_in_use(port):
+    port = serving_port if serving_port is not None else device.server.port
+    if serving_port is not None:
+        out.append(Check(OK, "Server port", f"{port} is serving this agent"))
+    elif _port_in_use(port):
         out.append(
             Check(
                 WARN,
@@ -208,7 +231,7 @@ def _hardware_checks(device) -> list[Check]:
     ):
         f = calib / sub / f"{arm.id}.json"
         if f.is_file():
-            out.append(Check(OK, f"{role} calibration", str(f)))
+            out.append(Check(OK, f"{role} calibration", str(f), private_paths=(calib, f)))
         else:
             from armlab.calibfiles import LEGACY
 
@@ -222,7 +245,7 @@ def _hardware_checks(device) -> list[Check]:
             else:
                 flag = "robot" if role == "follower" else "teleop"
                 fix = f"calibrate with `lerobot-calibrate --{flag}.id={arm.id} ...` (LeRobot docs)"
-            out.append(Check(FAIL, f"{role} calibration", f"{f} not found", fix))
+            out.append(Check(FAIL, f"{role} calibration", f"{f} not found", fix, (calib, f, old)))
     for key, cam in device.cameras.items():
         if cam.path.startswith("/dev/") and not Path(cam.path).exists():
             out.append(Check(FAIL, f"camera {key}", f"{cam.path} not found", "plug in the camera"))
@@ -231,18 +254,42 @@ def _hardware_checks(device) -> list[Check]:
         ):  # macOS and Windows: an index, which only opening can check
             out.append(Check(OK, f"camera {key}", f"index {cam.path} (not opened; see the panel)"))
         else:
-            out.append(Check(OK, f"camera {key}", cam.path))
+            private = (
+                (cam.path,)
+                if not cam.path.startswith("/dev/")
+                and (Path(cam.path).is_absolute() or PureWindowsPath(cam.path).is_absolute())
+                else ()
+            )
+            out.append(Check(OK, f"camera {key}", cam.path, private_paths=private))
     return out
 
 
-def report(device_spec: str | None) -> dict:
-    """The checks as plain data (what ``--json`` prints). Read-only, like ``collect``."""
-    checks = collect(device_spec)
+def report(
+    device_spec: str | None, *, serving_port: int | None = None, redact: bool = False
+) -> dict:
+    """The same read-only checks as the CLI, with local paths masked for browser callers."""
+    checks = collect(device_spec, serving_port=serving_port)
+    rows = [c.to_dict() for c in checks]
+    if redact:
+        from armlab.jobs import mask_paths
+
+        # Named, so a fix such as "make [data folder] writable" still says what to fix. The
+        # full path is printed by `armlab doctor` on the agent's computer.
+        labels = {
+            paths.config_dir(): "[config folder]",
+            paths.data_dir(): "[data folder]",
+            paths.state_dir(): "[state folder]",
+            sys.executable: "[python]",
+            Path.home(): "~",
+        }
+        for row, check in zip(rows, checks, strict=True):
+            for key in ("id", "name", "detail", "fix"):
+                row[key] = mask_paths(row[key], *check.private_paths, labels=labels)
     return {
         "ok": not any(c.status == FAIL for c in checks),
         "failed": sum(c.status == FAIL for c in checks),
         "warnings": sum(c.status == WARN for c in checks),
-        "checks": [c.to_dict() for c in checks],
+        "checks": rows,
     }
 
 

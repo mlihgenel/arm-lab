@@ -22,9 +22,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-from armlab import oscompat, paths
+from armlab import __version__, oscompat, paths
 from armlab.cli.panel import local_opener, local_request
-from armlab.config import port_number
+from armlab.config import DEFAULT_PORT, port_number
 
 START_TIMEOUT_S = 30.0
 STOP_TIMEOUT_S = 330.0  # longer than the agent waits for a running save (worker.py)
@@ -239,7 +239,102 @@ def restart(args: argparse.Namespace) -> int:
     return start(args)
 
 
+def _health_json(port: int) -> dict | None:
+    try:
+        with local_opener().open(f"http://127.0.0.1:{port}/api/health", timeout=0.5) as r:
+            data = json.load(r)
+            return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def status_report(device: str | None = None, port: int | None = None) -> dict:
+    """Safe machine-readable launch probe. Only the daemon's own record proves profile identity."""
+    from armlab.cli.launch_common import recording_status
+    from armlab.config import load_device
+    from armlab.web.sessions import PANEL_PROTOCOL
+
+    entry = None
+    profile_error = None
+    setup_required = False
+    configured_port = port
+    try:
+        entry = paths.resolve_device(device)
+        loaded = load_device(entry.path)
+        configured_port = port or loaded.server.port
+    except paths.DeviceNotFound as exc:
+        # A genuinely absent profile is different from a bad config or an ambiguous default.
+        setup_required = str(exc).startswith(
+            ("no device configured", "no device named", "device file not found")
+        )
+        profile_error = (
+            "No device profile configured."
+            if setup_required
+            else "Choose or fix the device profile."
+        )
+    except (OSError, ValueError):
+        profile_error = "The device profile could not be read. Run armlab doctor."
+    info = _read_pid()
+    identity = None
+    identity_path = None
+    damaged = False
+    if info is not None:
+        known_port = info.get("port")
+        if (
+            isinstance(known_port, int)
+            and not isinstance(known_port, bool)
+            and 1 <= known_port <= 65535
+        ):
+            configured_port = known_port
+        else:
+            damaged = True
+        path = info.get("device_path")
+        if isinstance(path, str) and path and info.get("verified", True):
+            identity_path = Path(path)
+            identity = identity_path.stem
+    probe_port = configured_port or DEFAULT_PORT
+    snap = None if damaged else status_json(probe_port, timeout=0.5)
+    if not isinstance(snap, dict) or snap.get("type") != "status":
+        snap = None
+    health = None if damaged else _health_json(probe_port)
+    running = info is not None or snap is not None or bool(health and health.get("panel_protocol"))
+    matches = None
+    if (
+        device is not None
+        and identity_path is not None
+        and entry is not None
+        and profile_error is None
+    ):
+        matches = identity_path == entry.path
+    occupied = damaged or running or not oscompat.port_free(probe_port)
+    return {
+        "version": __version__,
+        "panel_protocol": PANEL_PROTOCOL,
+        "running": running,
+        "device": identity,
+        "device_matches": matches,
+        "port": probe_port,
+        "port_in_use": occupied,
+        "state": snap.get("state") if snap is not None else None,
+        "recording": recording_status(snap) if running else False,
+        "agent_version": (snap.get("versions") or {}).get("agent") if snap is not None else None,
+        "agent_protocol": health.get("panel_protocol") if health else None,
+        "setup": bool(health and health.get("setup")),
+        "profile_available": entry is not None and profile_error is None,
+        "setup_required": setup_required,
+        "profile_error": profile_error,
+        "error": "The agent record is damaged; check it on that computer." if damaged else None,
+    }
+
+
 def status(args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        data = status_report(getattr(args, "device", None), getattr(args, "port", None))
+        print(json.dumps(data))
+        return 0 if data["running"] else 3
+    if getattr(args, "device", None) is not None or getattr(args, "port", None) is not None:
+        print("error: --device and --port require status --json", file=sys.stderr)
+        return 2
     info = _read_pid()
     if not info:
         try:

@@ -35,7 +35,10 @@ const routerMixin = {
         this.loadDatasets();
         this.loadTargets();
       }
-      if (page === "settings") this.loadConfig();
+      if (page === "settings") {
+        this.loadConfig();
+        this.loadDoctor();
+      }
       if (page === "jobs") this.loadJobs();
       this.syncCamera(); // no stream on pages without the camera
     },

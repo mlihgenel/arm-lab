@@ -57,7 +57,16 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots |
 | GET | `/api/config` | Safe summary of the device configuration |
+| GET | `/api/doctor` | Cached installation checks (no new checks) |
+| POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
+
+The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
+as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `id`, `status`,
+`name`, `detail`, `fix`). Paths and credentials in panel data are masked. Before the first run,
+`report` and `age_s` are `null`. The server runs only one check at a time, caches the result or
+failure for 30 seconds, and never runs the checks on the control thread. The agent's own bound port
+is a successful check. Setup mode does not have this endpoint.
 
 ## Commands (`POST /api/cmd`)
 

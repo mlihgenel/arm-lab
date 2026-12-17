@@ -51,6 +51,7 @@ from armlab.protocol import (
 from armlab.recording import DatasetConflict
 from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
+from armlab.web.doctor import DoctorCache
 from armlab.web.sessions import (
     BROWSER_HEADER,
     PANEL_HEADER,
@@ -557,6 +558,7 @@ def create_app(
     jobs: JobManager | None = None,
     sessions: PanelSessions | None,
     setup: Wizard | None = None,
+    doctor_report: Callable[[], dict] | None = None,
 ) -> FastAPI:
     """Build the local API. The agent supplies sessions; isolated route tests can use None.
 
@@ -660,6 +662,17 @@ def create_app(
     @app.get("/api/status")
     async def status() -> JSONResponse:
         return _json(worker.snapshot())
+
+    if doctor_report is not None:
+        doctor_cache = DoctorCache(doctor_report)
+
+        @app.get("/api/doctor")
+        async def cached_doctor() -> JSONResponse:
+            return _json(doctor_cache.snapshot())
+
+        @app.post("/api/doctor")
+        async def run_doctor() -> JSONResponse:
+            return _json(await doctor_cache.run())
 
     @app.post("/api/shutdown")
     async def shutdown(request: Request) -> JSONResponse:
@@ -998,7 +1011,13 @@ def create_app(
             if origin != f"http://{host.lower()}" or tab is None:
                 return _json({"error": "panel tab required"}, 403)
             request.state.panel_tab = tab
-            if path not in ("/api/cmd", "/api/estop", "/api/stop", "/api/session/take"):
+            if path not in (
+                "/api/cmd",
+                "/api/estop",
+                "/api/stop",
+                "/api/session/take",
+                "/api/doctor",
+            ):
                 if not sessions.controls(tab):
                     return _json({"error": "Take control in this tab first."}, 403)
         elif (

@@ -200,6 +200,7 @@
   .diagnostics-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
   .diagnostics-page .logbox, .diagnostics-summary { grid-column: 1 / -1; }
   .diagnostics-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
+  .doctor-panel { grid-column: 1 / -1; }
   .settings-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 
   @media (max-width: 1280px) {
@@ -573,6 +574,14 @@
   }
   td > .tag { margin-left: 0; }
   .tag.bad { color: var(--danger); background: var(--danger-bg); border-color: var(--danger); }
+  .doctor-summary { margin: 12px 0 8px; font-weight: 700; }
+  .doctor-checks { display: grid; gap: 6px; }
+  .doctor-checks li { padding: 10px 12px; border: 1px solid var(--line-2); background: var(--raised); }
+  .doctor-check-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .doctor-detail, .doctor-checks .hint { margin-top: 5px; overflow-wrap: anywhere; }
+  .doctor-checks .tag.ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok); }
+  .doctor-checks .tag.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn); }
+  .doctor-checks .tag.fail { color: var(--danger); background: var(--danger-bg); border-color: var(--danger); }
 
   /* jobs */
   .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -730,3 +739,11 @@
     *, *::before, *::after { transition: none !important; animation: none !important; }
   }
 }
+
+/* armlab open --web start page */
+.launcher-main { max-width: 720px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 16px; }
+.launcher-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.launcher-list li { display: grid; gap: 2px; }
+.launcher-list .btn { text-align: left; }
+.launcher [hidden] { display: none !important; }
+.launcher-list .btn { justify-content: flex-start; }

@@ -17,6 +17,7 @@ Per-host settings can live in ``<config>/remotes.yaml``::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import shlex
@@ -27,11 +28,14 @@ import threading
 import time
 import urllib.error
 import webbrowser
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 import yaml
 
 from armlab import oscompat, paths
+from armlab.cli.launch_common import LaunchError, startup_lock, tunnel_locks
 from armlab.cli.panel import local_opener
 from armlab.config import DEFAULT_PORT, port_number
 from armlab.web.sessions import PAIR_TTL_S, PANEL_PROTOCOL
@@ -151,26 +155,193 @@ def device_name(device: str) -> str:
     return device
 
 
-def _remote_device(target: str, activate: str | None) -> str | None:
-    """The device the remote agent runs, from ``armlab status`` there (None: cannot tell)."""
+@dataclass(frozen=True)
+class RemoteSpec:
+    target: str
+    activate: str | None
+    device: str | None
+    port: int
+    local: int
+    setup: bool
+
+
+@dataclass
+class RemoteReady:
+    spec: RemoteSpec
+    tunnel: subprocess.Popen
+    url: str
+    probe: dict
+
+
+def remote_spec(args: argparse.Namespace) -> RemoteSpec:
+    if shutil.which("ssh") is None:
+        raise LaunchError("ssh is not installed or not on PATH", 2)
     try:
-        result = subprocess.run(
+        cfg = _settings(args)
+    except ValueError as exc:
+        raise LaunchError(str(exc), 2) from exc
+    target, port = cfg["ssh"], cfg["port"]
+    if target.startswith("-") or any(c.isspace() for c in target):
+        raise LaunchError(f"{target!r} is not a valid SSH host", 2)
+    setup = getattr(args, "setup", False)
+    if setup and (args.no_start or args.stop_on_exit):
+        raise LaunchError("--setup cannot be combined with --no-start or --stop-on-exit", 2)
+    return RemoteSpec(target, cfg["activate"], cfg["device"], port, args.local_port or port, setup)
+
+
+def _capture(spec: RemoteSpec, *words: str, web: bool = False, timeout: float = 30):
+    try:
+        return subprocess.run(
             [
                 "ssh",
                 *SSH_OPTIONS,
+                *(["-o", "BatchMode=yes"] if web else []),
                 "--",
-                target,
-                remote_command(activate, "status"),
+                spec.target,
+                remote_command(spec.activate, *words),
             ],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    match = re.search(r"\bdevice ([^\s,]+),", result.stdout)
-    return match.group(1) if match else None
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LaunchError(
+            "Could not reach the SSH host. Check the connection and try again."
+        ) from exc
+
+
+def _check_ssh_result(result) -> None:
+    if result.returncode == 127:
+        raise LaunchError(_not_found_message(), 127)
+    if result.returncode == 255:
+        raise LaunchError(
+            "SSH access failed. Check login, key and host verification in a terminal.", 255
+        )
+
+
+def _legacy_probe(spec: RemoteSpec, web: bool) -> dict:
+    result = _capture(spec, "status", web=web)
+    _check_ssh_result(result)
+    text = result.stdout
+    match = re.search(r"\bdevice (.+?), port (\d+), state (\w+)", text)
+    service = re.search(r"An agent answers on port (\d+) \(state (\w+)\)", text)
+    name = match.group(1) if match else None
+    state = match.group(3) if match else service.group(2) if service else None
+    running = True if match or service else False if result.returncode == 3 else None
+    return {
+        "legacy": True,
+        "running": running,
+        "device": name,
+        "device_matches": name == spec.device
+        if name and spec.device and device_name(spec.device) == spec.device
+        else None,
+        "port": int(match.group(2)) if match else int(service.group(1)) if service else spec.port,
+        "recording": True
+        if state in ("RECORDING", "RESETTING", "SAVING")
+        else False
+        if state in ("IDLE", "DISCONNECTED", "TELEOP") or running is False
+        else None,
+        "state": state,
+    }
+
+
+def probe_remote(spec: RemoteSpec, *, web: bool = False) -> dict:
+    """Read the remote daemon's safe summary; older agents use the existing status text."""
+    words = ["status", "--json", "--port", str(spec.port)]
+    if spec.device:
+        words += ["--device", spec.device]
+    result = _capture(spec, *words, web=web)
+    _check_ssh_result(result)
+    if result.returncode in (0, 3):
+        try:
+            summary = json.loads(result.stdout.strip().splitlines()[-1])
+            if (
+                isinstance(summary, dict)
+                and isinstance(summary.get("running"), bool)
+                and (
+                    isinstance(summary.get("port"), int)
+                    and not isinstance(summary.get("port"), bool)
+                    and 1 <= summary["port"] <= 65535
+                )
+            ):
+                return summary
+        except (ValueError, IndexError):
+            pass
+    # Before `status --json`, argparse rejected the options or printed status as text.
+    return _legacy_probe(spec, web)
+
+
+def check_probe(spec: RemoteSpec, probe: dict, *, expect_running: bool = False) -> None:
+    """Refuse before making a tunnel when a known profile, port or protocol is wrong."""
+    if probe.get("error"):
+        raise LaunchError("The remote agent record is damaged; check it on that computer.")
+    for protocol in (probe.get("panel_protocol"), probe.get("agent_protocol")):
+        if protocol is not None and protocol != PANEL_PROTOCOL:
+            raise LaunchError(
+                "The remote agent uses an incompatible panel protocol. "
+                "Check matching arm-lab versions."
+            )
+    running = probe.get("running")
+    if running is False and probe.get("port_in_use"):
+        raise LaunchError(
+            f"Remote port {spec.port} is in use by another service. "
+            "Check that port before starting an agent."
+        )
+    if spec.setup:
+        if running is True:
+            detail = f"{spec.target} already runs an agent or setup page. Finish the session first."
+            if probe.get("recording") is False and not probe.get("setup"):
+                detail += " Stop the agent there with `armlab stop` before connect --setup."
+            raise LaunchError(detail)
+        if running is None:
+            raise LaunchError(
+                "Cannot verify whether a remote agent is running. Setup was not opened."
+            )
+        return
+    if running is True:
+        if probe.get("setup"):
+            raise LaunchError(
+                "The remote port serves the setup page. Finish setup before opening the agent."
+            )
+        if probe.get("port") != spec.port:
+            raise LaunchError(
+                f"The agent runs on port {probe['port']}, not {spec.port}. "
+                f"Pass --port {probe['port']}."
+            )
+        if spec.device and probe.get("device_matches") is not True:
+            name = probe.get("device")
+            if name is None or probe.get("device_matches") is None:
+                raise LaunchError(
+                    f"Device unknown on {spec.target}; cannot verify requested device "
+                    f"{spec.device!r}. No tunnel was opened."
+                )
+            detail = (
+                f"{spec.target} already runs an agent for the device {name!r}, "
+                f"not {device_name(spec.device)!r}."
+            )
+            if probe.get("recording") is True:
+                detail += " It is recording; finish or stop the recording in the panel first."
+            else:
+                detail += " It is left as it is. Check the device there before connecting again."
+            raise LaunchError(detail)
+        return
+    if expect_running and running is False:
+        raise LaunchError("No remote agent is running. Start it before opening a tunnel.")
+    if expect_running and spec.device and running is None:
+        raise LaunchError(
+            "Device unknown on the remote computer; cannot verify the requested device."
+        )
+    if not expect_running and probe.get("profile_available") is False:
+        if probe.get("setup_required"):
+            raise LaunchError(
+                "No device profile configured on the remote computer. "
+                "Run armlab connect HOST --setup.",
+                2,
+            )
+        raise LaunchError(
+            "The remote device profile could not be read. Run armlab doctor there.", 2
+        )
 
 
 def remote_command(activate: str | None, *words: str) -> str:
@@ -192,7 +363,9 @@ def _ssh(target: str, command: str) -> int:
     )
 
 
-def _panel_link(target: str, activate: str | None, port: int, local: int) -> str | None:
+def _panel_link(
+    target: str, activate: str | None, port: int, local: int, *, web: bool = False
+) -> str | None:
     command = remote_command(
         activate, "panel", "--url", "--port", str(port), "--local-port", str(local)
     )
@@ -200,6 +373,7 @@ def _panel_link(target: str, activate: str | None, port: int, local: int) -> str
         [
             "ssh",
             *SSH_OPTIONS,
+            *(["-o", "BatchMode=yes"] if web else []),
             "--",
             target,
             command,
@@ -245,142 +419,179 @@ def _wait_for_tunnel(
     return False
 
 
-def run(args: argparse.Namespace) -> int:
-    # Other commands (`armlab open`) build their own Namespace and know nothing of --setup.
-    setup = getattr(args, "setup", False)
-    if shutil.which("ssh") is None:
-        print("error: ssh is not installed or not on PATH", file=sys.stderr)
-        return 2
+def _close_tunnel(tunnel: subprocess.Popen) -> None:
     try:
-        cfg = _settings(args)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    target, port = cfg["ssh"], cfg["port"]
-    local = args.local_port or port
-    if target.startswith("-"):
-        print(f"error: {target!r} is not a valid SSH host (it starts with '-')", file=sys.stderr)
-        return 2
-    # Checked first: starting the remote agent and then failing here would leave it running.
-    if not _port_free(local):
-        print(
-            f"error: local port {local} is in use (an old tunnel or a local agent?); "
-            "pass --local-port",
-            file=sys.stderr,
-        )
-        return 1
-
-    if setup and (args.no_start or args.stop_on_exit):
-        print(
-            "error: --setup cannot be combined with --no-start or --stop-on-exit", file=sys.stderr
-        )
-        return 2
-    if setup:
-        # An agent there holds the port (and the arms): refuse before opening anything.
-        running = _remote_device(target, cfg["activate"])
-        if running is not None:
-            print(
-                f"error: {target} runs the agent for {running!r}. Stop it there first with "
-                "`armlab stop` (it parks the arm), then run `armlab connect ... --setup` again.",
-                file=sys.stderr,
-            )
-            return 1
-    if not args.no_start and not setup:
-        words = ["start", "--port", str(port)]
-        if cfg["device"]:
-            words += ["--device", cfg["device"]]
-        print(f"Starting the agent on {target} ...", flush=True)
-        try:
-            code = _ssh(target, remote_command(cfg["activate"], *words))
-        except KeyboardInterrupt:
-            print("\nInterrupted while starting the agent; it may still be starting on the remote.")
-            return 130
-        if code == 127:
-            print(_not_found_message(), file=sys.stderr)
-            return code
-        if code != 0:
-            print(f"error: starting the remote agent failed (exit {code})", file=sys.stderr)
-            return code
-
-    if cfg["device"] and not args.no_start and not setup:
-        running = _remote_device(target, cfg["activate"])
-        wanted = device_name(cfg["device"])
-        if running is not None and running != wanted:
-            print(
-                f"error: {target} already runs an agent for the device {running!r}, not "
-                f"{wanted!r}. It is left as it is; stop it there with `armlab stop` when no "
-                "recording is in progress, then connect again.",
-                file=sys.stderr,
-            )
-            return 1
-
-    # --setup: the tunnel is also the remote setup server's terminal. `-tt` gives it a pty, so
-    # Ctrl-C reaches the server and a dropped connection hangs it up instead of leaving it behind.
-    setup_command = remote_command(
-        cfg["activate"], "setup", "--web", "--no-open", "--exit-when-closed", "--port", str(port)
-    )
-    tunnel = subprocess.Popen(
-        [
-            "ssh",
-            "-tt" if setup else "-N",
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "StrictHostKeyChecking=yes",  # same as SSH_OPTIONS, without the connect timeout
-            "-L",
-            f"127.0.0.1:{local}:127.0.0.1:{port}",
-            "--",
-            target,
-            *([setup_command] if setup else []),
-        ]
-    )
-    try:
-        url = (
-            _panel_link(target, cfg["activate"], port, local)
-            if (
-                _wait_for_tunnel(tunnel, local, SETUP_WAIT_S, setup=True)
-                if setup
-                else _wait_for_tunnel(tunnel, local)
-            )
-            else None
-        )
-        if url is None or tunnel.poll() is not None:
-            if setup and tunnel.poll() == 127:
-                print(_not_found_message(), file=sys.stderr)
-                return 127
-            print(
-                "error: could not pair with the remote "
-                + (
-                    "setup page; is an agent already running there? (`armlab stop` there first)"
-                    if setup
-                    else "agent; check the SSH host, agent port and matching arm-lab versions"
-                ),
-                file=sys.stderr,
-            )
-            return 1
-        print(f"Panel: {url.partition('#')[0]}  (Ctrl-C closes the tunnel)", flush=True)
-        if args.no_browser:
-            print(f"One-time link (expires in {PAIR_TTL_S} seconds): {url}", flush=True)
-        else:
-            threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
-        tunnel.wait()
-        print("The SSH tunnel closed.")
-    except KeyboardInterrupt:
-        print()
-    except (OSError, subprocess.TimeoutExpired):
-        print("error: could not read a pairing link over SSH", file=sys.stderr)
-        return 1
-    finally:
         if tunnel.poll() is None:
-            tunnel.terminate()
+            with contextlib.suppress(ProcessLookupError):
+                tunnel.terminate()
             try:
                 tunnel.wait(5)
             except subprocess.TimeoutExpired:
-                tunnel.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    tunnel.kill()
                 tunnel.wait()
+    finally:
+        stdin = getattr(tunnel, "stdin", None)
+        if stdin is not None:
+            stdin.close()
+
+
+def _pair_remote(spec: RemoteSpec, tunnel: subprocess.Popen, *, web: bool) -> str:
+    try:
+        ready = (
+            _wait_for_tunnel(tunnel, spec.local, SETUP_WAIT_S, setup=True)
+            if spec.setup
+            else _wait_for_tunnel(tunnel, spec.local)
+        )
+        url = (
+            _panel_link(spec.target, spec.activate, spec.port, spec.local, web=web)
+            if ready
+            else None
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LaunchError("Could not read a pairing link over SSH.") from exc
+    if url is None or tunnel.poll() is not None:
+        if spec.setup and tunnel.poll() == 127:
+            raise LaunchError(_not_found_message(), 127)
+        detail = (
+            "setup page; is an agent already running there? (`armlab stop` there first)"
+            if spec.setup
+            else "agent; check the SSH host, agent port and matching arm-lab versions"
+        )
+        raise LaunchError(f"Could not pair with the remote {detail}")
+    return url
+
+
+@contextlib.contextmanager
+def open_connection(args: argparse.Namespace, *, web: bool = False) -> Iterator[RemoteReady]:
+    """Open/own a tunnel. CLI and launcher pair the same way; always release owned processes."""
+    spec = remote_spec(args)
+    with contextlib.ExitStack() as lifetime:
+        with startup_lock():
+            lifetime.enter_context(tunnel_locks(spec.target, spec.port, spec.local))
+            # Fail before starting anything on the remote computer.
+            if not _port_free(spec.local):
+                raise LaunchError(
+                    f"local port {spec.local} is in use (an old tunnel or a local agent?); "
+                    "pass --local-port"
+                )
+            probe = probe_remote(spec, web=web)
+            if web and probe.get("running") is None:
+                raise LaunchError(
+                    "Remote status could not be verified. Check the SSH host in a terminal."
+                )
+            check_probe(spec, probe, expect_running=args.no_start)
+            if not args.no_start and not spec.setup and probe.get("running") is not True:
+                words = ["start", "--port", str(spec.port)]
+                if spec.device:
+                    words += ["--device", spec.device]
+                print(f"Starting the agent on {spec.target} ...", flush=True)
+                try:
+                    if web:
+                        result = _capture(spec, *words, web=True, timeout=45)
+                        _check_ssh_result(result)
+                        code = result.returncode
+                    else:
+                        code = _ssh(spec.target, remote_command(spec.activate, *words))
+                except KeyboardInterrupt:
+                    raise LaunchError(
+                        "Interrupted while starting the agent; "
+                        "it may still be starting on the remote.",
+                        130,
+                    ) from None
+                if code == 127:
+                    raise LaunchError(_not_found_message(), code)
+                if code == 255:
+                    raise LaunchError(
+                        "SSH access failed. Check login and host verification in a terminal.", code
+                    )
+                if code != 0:
+                    raise LaunchError(f"Starting the remote agent failed (exit {code}).", code)
+                # A concurrent start on the remote host may have reused a different daemon.
+                probe = probe_remote(spec, web=web)
+                if web and probe.get("running") is None:
+                    raise LaunchError(
+                        "Remote status could not be verified after start. No tunnel was opened."
+                    )
+                check_probe(spec, probe, expect_running=True)
+            if not spec.setup:
+                name = probe.get("device") or "unknown device"
+                version = probe.get("agent_version") or probe.get("version") or "unknown"
+                print(f"Remote device: {name} on {spec.target} (version {version})", flush=True)
+            # A setup server lives in the ssh terminal, so closing its tunnel ends that setup.
+            setup_command = remote_command(
+                spec.activate,
+                "setup",
+                "--web",
+                "--no-open",
+                "--exit-when-closed",
+                "--port",
+                str(spec.port),
+            )
+            try:
+                tunnel = subprocess.Popen(
+                    [
+                        "ssh",
+                        "-tt" if spec.setup else "-N",
+                        "-o",
+                        "ExitOnForwardFailure=yes",
+                        "-o",
+                        "ServerAliveInterval=15",
+                        "-o",
+                        "StrictHostKeyChecking=yes",
+                        "-o",
+                        "ConnectTimeout=10",
+                        *(["-o", "BatchMode=yes"] if web else []),
+                        "-L",
+                        f"127.0.0.1:{spec.local}:127.0.0.1:{spec.port}",
+                        "--",
+                        spec.target,
+                        *([setup_command] if spec.setup else []),
+                    ],
+                    **(
+                        {"stdin": subprocess.PIPE if spec.setup else subprocess.DEVNULL}
+                        if web
+                        else {}
+                    ),
+                )
+            except OSError as exc:
+                raise LaunchError("Could not start the SSH tunnel.") from exc
+            lifetime.callback(_close_tunnel, tunnel)
+            url = _pair_remote(spec, tunnel, web=web)
+        yield RemoteReady(spec, tunnel, url, probe)
+
+
+def run(args: argparse.Namespace) -> int:
+    try:
+        with open_connection(args) as connection:
+            print(
+                f"Panel: {connection.url.partition('#')[0]}  (Ctrl-C closes the tunnel)", flush=True
+            )
+            if args.no_browser:
+                print(
+                    f"One-time link (expires in {PAIR_TTL_S} seconds): {connection.url}", flush=True
+                )
+            else:
+                threading.Thread(
+                    target=webbrowser.open, args=(connection.url,), daemon=True
+                ).start()
+            try:
+                connection.tunnel.wait()
+                print("The SSH tunnel closed.")
+            except KeyboardInterrupt:
+                print()
+    except LaunchError as exc:
+        text = str(exc)
+        print(text if text.startswith("error:") else f"error: {text}", file=sys.stderr)
+        return exc.code
+    except OSError:
+        print("error: the SSH tunnel failed", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nInterrupted while opening the tunnel.")
+        return 130
     if args.stop_on_exit:
-        print(f"Stopping the agent on {target} (it parks the arm) ...")
-        return _ssh(target, remote_command(cfg["activate"], "stop"))
+        spec = connection.spec
+        print(f"Stopping the agent on {spec.target} (it parks the arm) ...")
+        return _ssh(spec.target, remote_command(spec.activate, "stop"))
     return 0

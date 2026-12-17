@@ -1552,3 +1552,39 @@ def test_space_on_text_inputs_keeps_typing_and_other_controls_still_estop():
     assert.equal(stops, 4); assert.equal(prevented, 4);
     """
     )
+
+
+def test_doctor_panel_reads_cache_then_runs_checks_on_explicit_click():
+    _run_panel_script(
+        """
+    const requests = [];
+    const report = {ok: false, failed: 1, warnings: 0, checks: [
+      {id: "port", status: "fail", name: "Follower port", detail: "missing", fix: "Plug in USB"}
+    ]};
+    let response = {report: null, age_s: null, retry_after_s: 0, error: null};
+    globalThis.fetch = async (url, options) => {
+      requests.push([url, options.method]);
+      return {ok: true, json: async () => response};
+    };
+    await view.loadDoctor();
+    assert.equal(view.doctorReport, null);
+    assert.deepEqual(requests, [["/api/doctor", "GET"]]);
+    response = {report, age_s: 0, retry_after_s: 30, error: null};
+    await view.loadDoctor(true);
+    assert.equal(view.doctorReport.checks[0].fix, "Plug in USB");
+    assert(view.doctorCheckedAt); assert(view.doctorCooldown);
+    await view.loadDoctor(true); assert.equal(requests.length, 2);
+    timers.find(t => t.ms === 30000).fn();
+    assert.equal(view.doctorCooldown, false);
+    globalThis.fetch = async () => ({ok: false, status: 404});
+    await view.loadDoctor(); assert(view.doctorUnavailable);
+    assert.equal(view.doctorReport, null);
+    """
+    )
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'x-text="check.fix"' in html
+    assert 'x-html="check.fix"' not in html
+    assert '@click="loadDoctor(true)"' in html
+    router = (STATIC / "js/router.js").read_text(encoding="utf-8")
+    assert "this.loadDoctor();" in router
+    assert "this.loadDoctor(true)" not in router

@@ -34,6 +34,20 @@ def args(**kw):
     return argparse.Namespace(**{**base, **kw})
 
 
+def _fake_started_agent(monkeypatch, on_start=lambda args: None):
+    record = None
+
+    def start(args):
+        nonlocal record
+        on_start(args)
+        entry, port = daemon._resolve(args)
+        record = {"pid": 1, "port": port, "device": entry.name, "device_path": str(entry.path)}
+        return 0
+
+    monkeypatch.setattr(daemon, "_read_pid", lambda: record)
+    monkeypatch.setattr(daemon, "start", start)
+
+
 def test_ssh_aliases_read_text_only_and_skip_patterns_comments_and_negations(tmp_path):
     config = tmp_path / "ssh_config"
     config.write_text(
@@ -78,8 +92,7 @@ def test_list_json_is_data_only(cfg, capsys):
 
 def test_demo_starts_the_mock_agent_and_opens_the_panel(cfg, monkeypatch):
     calls = []
-    monkeypatch.setattr(daemon, "_read_pid", lambda: None)
-    monkeypatch.setattr(daemon, "start", lambda a: calls.append(("start", a.device, a.port)) or 0)
+    _fake_started_agent(monkeypatch, lambda a: calls.append(("start", a.device, a.port)))
     monkeypatch.setattr(panel, "run", lambda a: calls.append(("panel", a.port)) or 0)
     assert launcher.run(args(demo=True)) == 0
     assert calls[0] == ("start", MOCK, None)
@@ -120,8 +133,7 @@ def test_remote_hands_over_to_connect_with_the_chosen_name(cfg, monkeypatch):
 
 def test_the_menu_picks_by_number_and_cancels_on_empty(cfg, monkeypatch):
     opened = []
-    monkeypatch.setattr(daemon, "_read_pid", lambda: None)
-    monkeypatch.setattr(daemon, "start", lambda a: 0)
+    _fake_started_agent(monkeypatch)
     monkeypatch.setattr(panel, "run", lambda a: opened.append(a.port) or 0)
     demo_number = len(launcher.choices())
     assert launcher.run(args(), ask=lambda _q: str(demo_number)) == 0 and opened
@@ -151,8 +163,7 @@ def test_the_demo_is_the_built_in_file_even_when_a_user_file_has_the_same_name(c
     (cfg / "config" / "devices").mkdir()
     (cfg / "config" / "devices" / "mock.yaml").write_text("name: impostor\n")
     started = []
-    monkeypatch.setattr(daemon, "_read_pid", lambda: None)
-    monkeypatch.setattr(daemon, "start", lambda a: started.append(a.device) or 0)
+    _fake_started_agent(monkeypatch, lambda a: started.append(a.device))
     monkeypatch.setattr(panel, "run", lambda a: 0)
     assert launcher.run(args(demo=True)) == 0
     assert started == [MOCK]
@@ -198,8 +209,7 @@ def test_a_damaged_agent_record_is_reported_not_followed(cfg, monkeypatch, capsy
 
 
 def test_a_failed_panel_open_says_how_to_retry(cfg, monkeypatch, capsys):
-    monkeypatch.setattr(daemon, "_read_pid", lambda: None)
-    monkeypatch.setattr(daemon, "start", lambda a: 0)
+    _fake_started_agent(monkeypatch)
     monkeypatch.setattr(panel, "run", lambda a: 1)
     assert launcher.run(args(demo=True, port=8765)) == 1
     assert "armlab panel --port 8765" in capsys.readouterr().out
@@ -261,7 +271,16 @@ def test_connect_refuses_a_remote_agent_that_runs_another_device(cfg, monkeypatc
     monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(remote, "_port_free", lambda port: True)
     monkeypatch.setattr(remote.subprocess, "call", lambda argv: calls.append(argv) or 0)
-    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: "mock")
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {
+            "running": True,
+            "device": "mock",
+            "device_matches": False,
+            "port": spec.port,
+        },
+    )
     monkeypatch.setattr(remote.subprocess, "Popen", lambda argv: pytest.fail("a tunnel was opened"))
     connect = argparse.Namespace(
         host="orin", remote_env=None, device=None, port=None, local_port=None,
@@ -356,3 +375,44 @@ def test_ctrl_c_in_the_menu_cancels_quietly(cfg, monkeypatch):
 
     monkeypatch.setattr(launcher, "_keys", interrupted)
     assert launcher._pick(_items(), None) is None
+
+
+def test_local_open_rechecks_identity_if_direct_start_wins_the_race(cfg, monkeypatch, capsys):
+    records = iter([None, {"pid": 1, "port": 8000, "device_path": "/other.yaml"}])
+    monkeypatch.setattr(daemon, "_read_pid", lambda: next(records))
+    monkeypatch.setattr(daemon, "start", lambda a: 0)
+    monkeypatch.setattr(
+        daemon, "status_json", lambda *a, **kw: {"state": "ERROR", "job": {"dataset": "take"}}
+    )
+    monkeypatch.setattr(panel, "run", lambda a: pytest.fail("wrong agent paired"))
+    assert launcher.run(args(demo=True)) == 1
+    error = capsys.readouterr().err
+    assert "recording" in error and "armlab stop" not in error
+
+
+def test_shared_startup_lock_refuses_second_open_and_releases(cfg, monkeypatch, capsys):
+    from armlab.cli.launch_common import startup_lock
+
+    _fake_started_agent(monkeypatch)
+    opened = []
+    monkeypatch.setattr(panel, "run", lambda a: opened.append(a.port) or 0)
+    with startup_lock():
+        assert launcher.run(args(demo=True)) == 1
+        assert opened == [] and "Another open or connect" in capsys.readouterr().err
+    assert launcher.run(args(demo=True)) == 0 and len(opened) == 1
+
+
+def test_tunnel_lifetime_locks_exclude_same_target_and_same_local_port(cfg):
+    from armlab.cli.launch_common import LaunchError, tunnel_locks
+
+    with tunnel_locks("jet", 8000, 8123):
+        with pytest.raises(LaunchError, match="remote agent"):
+            with tunnel_locks("JET", 8000, 8124):
+                pytest.fail("duplicate remote tunnel")
+        with pytest.raises(LaunchError, match="local port"):
+            with tunnel_locks("other", 8000, 8123):
+                pytest.fail("duplicate local port")
+        with tunnel_locks("other", 8000, 8124):
+            pass
+    with tunnel_locks("jet", 8000, 8123):
+        pass

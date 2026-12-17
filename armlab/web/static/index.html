@@ -23,6 +23,7 @@
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
 <script defer src="/static/js/diagnostics.js"></script>
+<script defer src="/static/js/doctor.js"></script>
 <script defer src="/static/js/setup.js"></script>
 <script defer src="/static/js/router.js"></script>
 <script defer src="/static/js/panel.js"></script>
@@ -1003,6 +1004,31 @@
           </template>
         </dl>
         <p class="hint mono" x-text="versionText()"></p>
+      </section>
+      <section class="panel doctor-panel">
+        <div class="panel-head"><h2 x-text="T.doctor.title"></h2>
+          <button class="btn small" @click="loadDoctor(true)" :disabled="doctorBusy || doctorCooldown || doctorUnavailable"
+            x-text="doctorBusy ? T.doctor.running : T.doctor.run"></button></div>
+        <p class="hint" x-text="T.doctor.intro"></p>
+        <p class="hint" x-show="doctorUnavailable" x-text="T.doctor.unavailable"></p>
+        <p class="bad" x-show="doctorError" x-text="doctorError"></p>
+        <p class="hint" x-show="!doctorReport && !doctorBusy && !doctorError && !doctorUnavailable" x-text="T.doctor.waiting"></p>
+        <p class="hint" x-show="doctorCheckedAt" x-text="T.doctor.checked(doctorCheckedAt)"></p>
+        <p class="hint" x-show="doctorCooldown" x-text="T.doctor.cooldown"></p>
+        <template x-if="doctorReport">
+          <div>
+            <p class="doctor-summary" x-text="T.doctor.summary(doctorReport)"></p>
+            <ul class="doctor-checks">
+              <template x-for="check in doctorReport.checks" :key="check.id">
+                <li><div class="doctor-check-head"><strong x-text="check.name"></strong>
+                    <span class="tag" :class="check.status" x-text="T.doctor.status[check.status] || T.none"></span></div>
+                  <p class="mono doctor-detail" x-text="check.detail"></p>
+                  <p class="hint" x-show="check.fix" x-text="check.fix"></p>
+                </li>
+              </template>
+            </ul>
+          </div>
+        </template>
       </section>
     </div>
   </template>

@@ -76,7 +76,12 @@ def _parser() -> argparse.ArgumentParser:
         default=daemon.STOP_TIMEOUT_S,
         help="seconds to wait for a clean exit before killing the agent",
     )
-    sub.add_parser("status", help="show whether the background agent runs")
+    s = sub.add_parser("status", help="show whether the background agent runs")
+    s.add_argument("--json", action="store_true", help="machine-readable launch status")
+    s.add_argument("--device", help="with --json: check the requested profile")
+    from armlab.config import port_number
+
+    s.add_argument("--port", type=port_number, help="with --json: probe this port")
     from armlab.cli import panel
 
     panel.add_arguments(

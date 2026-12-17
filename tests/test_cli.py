@@ -217,11 +217,21 @@ def fake_ssh(monkeypatch):
     calls = {"ssh": [], "popen": [], "tunnels": []}
     monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(remote, "_port_free", lambda port: True)
+    # Never run a real SSH status probe in these tunnel simulations.
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {
+            "running": False if spec.setup else True if calls["ssh"] else None,
+            "port": spec.port,
+            "device": "mock" if calls["ssh"] else None,
+        },
+    )
     monkeypatch.setattr(remote, "_wait_for_tunnel", lambda tunnel, port: True)
     monkeypatch.setattr(
         remote,
         "_panel_link",
-        lambda host, activate, port, local: f"http://127.0.0.1:{local}/#pair=test",
+        lambda host, activate, port, local, **kw: f"http://127.0.0.1:{local}/#pair=test",
     )
     monkeypatch.setattr(remote.subprocess, "call", lambda argv: calls["ssh"].append(argv) or 0)
 
@@ -503,7 +513,7 @@ def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_sta
     cfg, fake_ssh, monkeypatch
 ):
     monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: kw.get("setup") is True)
-    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: None)
+    monkeypatch.setattr(remote, "probe_remote", lambda spec, **kw: {"running": False})
     assert remote.run(_remote_args(setup=True, port=8123, local_port=8124)) == 0
     assert fake_ssh["ssh"] == []  # no `armlab start`, no `armlab stop`: an arm is never parked
     argv = fake_ssh["popen"][0]
@@ -516,7 +526,11 @@ def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_sta
 def test_connect_setup_refuses_while_an_agent_runs_there_before_opening_a_tunnel(
     cfg, fake_ssh, monkeypatch, capsys
 ):
-    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: "orin-so101")
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {"running": True, "device": "orin-so101", "recording": False},
+    )
     assert remote.run(_remote_args(setup=True)) == 1
     assert fake_ssh["popen"] == [] and fake_ssh["ssh"] == []  # no tunnel, no stop
     assert "armlab stop" in capsys.readouterr().err
@@ -564,7 +578,7 @@ def test_connect_setup_says_what_to_do_when_the_setup_page_does_not_come_up(
     cfg, fake_ssh, monkeypatch, capsys
 ):
     monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: False)
-    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: None)
+    monkeypatch.setattr(remote, "probe_remote", lambda spec, **kw: {"running": False})
     assert remote.run(_remote_args(setup=True)) == 1
     assert "already running" in capsys.readouterr().err
     assert fake_ssh["tunnels"][0].killed
@@ -574,7 +588,7 @@ def test_connect_setup_explains_a_missing_armlab_on_the_remote(cfg, fake_ssh, mo
     # The remote shell answered 127: no `activate` reached it (e.g. ARMLAB_CONFIG_DIR pointed at
     # another config folder, so remotes.yaml was not read).
     monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: False)
-    monkeypatch.setattr(remote, "_remote_device", lambda target, activate: None)
+    monkeypatch.setattr(remote, "probe_remote", lambda spec, **kw: {"running": False})
     monkeypatch.setattr(fake_ssh["tunnel_class"], "poll", lambda self: 127)
     assert remote.run(_remote_args(setup=True)) == 127
     err = capsys.readouterr().err
@@ -637,3 +651,279 @@ def test_a_pid_file_whose_process_identity_changed_is_stale(cfg, monkeypatch):
     monkeypatch.setattr(daemon.oscompat, "_process_record", lambda pid: True)
     kept = daemon._read_pid()  # unreadable process table: keep the record, but unverified
     assert kept is not None and kept["verified"] is False
+
+
+def test_doctor_panel_port_is_the_running_agents_actual_port(cfg, monkeypatch):
+    monkeypatch.setattr(doctor, "_port_in_use", lambda port: True)
+    raw = doctor.report("mock")
+    masked = doctor.report("mock", serving_port=8123, redact=True)
+    assert raw.keys() == masked.keys()
+    raw_rows = {row["id"]: row for row in raw["checks"]}
+    panel_rows = {row["id"]: row for row in masked["checks"]}
+    assert raw_rows.keys() == panel_rows.keys()
+    assert all(row.keys() == raw_rows[key].keys() for key, row in panel_rows.items())
+    assert raw_rows["server_port"]["status"] == "warn"
+    assert panel_rows["server_port"]["status"] == "ok"
+    assert "8123" in panel_rows["server_port"]["detail"]
+    assert not panel_rows["server_port"]["fix"]
+    assert str(cfg) not in json.dumps(masked)
+    assert str(paths.BUILTIN_DEVICES / "mock.yaml") not in json.dumps(masked)
+
+
+def test_doctor_panel_report_masks_paths_and_credentials_not_check_shape(cfg, monkeypatch):
+    path = r"C:\Agent\private\profile.yaml"
+    secret = "hf_AbCdEfGhIjKlMnOp12345"
+    check = doctor.Check(
+        doctor.FAIL,
+        "Device file",
+        f"{path}: token={secret}",
+        f"check {path.lower().replace(chr(92), '/')} then retry",
+        (path,),
+    )
+    monkeypatch.setattr(doctor, "collect", lambda *a, **kw: [check])
+    raw = doctor.report("mock")["checks"][0]
+    masked = doctor.report("mock", redact=True)["checks"][0]
+    assert raw.keys() == masked.keys()
+    assert raw["id"] == masked["id"] == "device_file"
+    assert secret in raw["detail"] and path in raw["detail"]
+    assert secret not in masked["detail"] and path not in masked["detail"]
+    assert "[local path]" in masked["detail"] and "[local path]" in masked["fix"]
+
+
+def test_doctor_panel_report_names_the_folder_to_fix(cfg, monkeypatch):
+    data = paths.data_dir()
+    check = doctor.Check(
+        doctor.FAIL, "Data folder", f"{data}: no write permission", f"make {data} writable"
+    )
+    monkeypatch.setattr(doctor, "collect", lambda *a, **kw: [check])
+    row = doctor.report("mock", redact=True)["checks"][0]
+    assert str(data) not in json.dumps(row)
+    assert row["detail"] == "[data folder]: no write permission"
+    assert row["fix"] == "make [data folder] writable"
+
+
+def test_mask_paths_labels_keep_job_masking_unchanged(tmp_path):
+    from armlab.jobs import mask_paths
+
+    folder = tmp_path / "data"
+    text = f"{folder}/x and {Path.home()}/y"
+    assert mask_paths(text, folder) == "[local path]/x and [local path]/y"
+    assert mask_paths(text, labels={folder: "[data folder]", Path.home(): "~"}) == (
+        "[data folder]/x and ~/y"
+    )
+
+
+def test_running_mock_agent_serves_masked_doctor_report_at_its_override_port(cfg):
+    import http.cookiejar
+    import urllib.request
+
+    from armlab.cli import panel
+    from armlab.web.sessions import TAB_HEADER
+
+    port = _free_port()
+    origin = f"http://127.0.0.1:{port}"
+    try:
+        assert main(["start", "--device", "mock", "--port", str(port)]) == 0
+        ticket = panel.panel_url(port).split("#pair=", 1)[1]
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+        )
+        pairing = urllib.request.Request(
+            origin + "/api/session",
+            data=json.dumps({"ticket": ticket}).encode(),
+            headers={"Origin": origin, "Content-Type": "application/json"},
+        )
+        with opener.open(pairing, timeout=5) as response:
+            tab = json.load(response)["tab"]
+        request = urllib.request.Request(
+            origin + "/api/doctor", data=b"", headers={"Origin": origin, TAB_HEADER: tab}
+        )
+        with opener.open(request, timeout=5) as response:
+            report = json.load(response)["report"]
+        row = next(c for c in report["checks"] if c["id"] == "server_port")
+        assert row["status"] == "ok" and str(port) in row["detail"]
+        assert str(cfg) not in json.dumps(report)
+        assert report["ok"]
+    finally:
+        assert main(["stop", "--timeout", "20"]) == 0
+
+
+def test_status_json_uses_daemon_record_device_and_reports_finalizing_recording(
+    cfg, monkeypatch, capsys
+):
+    from armlab.cli import daemon
+
+    entry = paths.resolve_device("mock")
+    monkeypatch.setattr(daemon, "_read_pid", lambda: {"port": 8123, "device_path": str(entry.path)})
+    monkeypatch.setattr(
+        daemon,
+        "status_json",
+        lambda *a, **kw: {
+            "type": "status",
+            "state": "ERROR",
+            "job": {"dataset": "take"},
+            "versions": {"agent": "test"},
+        },
+    )
+    monkeypatch.setattr(daemon, "_health_json", lambda p: {"panel_protocol": 1, "setup": False})
+    assert main(["status", "--json", "--device", "mock"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["running"] and result["recording"] and result["device_matches"]
+    assert (
+        result["device"] == "mock" and result["port"] == 8123 and result["agent_version"] == "test"
+    )
+    assert "device_path" not in result and "stop_token" not in result
+
+
+def test_status_json_service_agent_identity_is_unknown_and_empty_profile_needs_setup(
+    cfg, monkeypatch
+):
+    from armlab.cli import daemon
+
+    monkeypatch.setattr(daemon, "_read_pid", lambda: None)
+    monkeypatch.setattr(daemon, "status_json", lambda *a, **kw: {"type": "status", "state": "IDLE"})
+    monkeypatch.setattr(daemon, "_health_json", lambda p: {"panel_protocol": 1, "setup": False})
+    result = daemon.status_report("mock", 8123)
+    assert result["running"] and result["device"] is None and result["device_matches"] is None
+    assert result["recording"] is False
+    monkeypatch.setattr(daemon, "status_json", lambda *a, **kw: None)
+    monkeypatch.setattr(daemon, "_health_json", lambda p: None)
+    monkeypatch.setattr(daemon.oscompat, "port_free", lambda p: True)
+    result = daemon.status_report(None, 8123)
+    assert not result["running"] and result["setup_required"] and not result["profile_available"]
+    paths.config_dir().mkdir()
+    (paths.config_dir() / "config.yaml").write_text("- malformed\n")
+    assert not daemon.status_report(None, 8123)["setup_required"]
+
+
+def test_remote_probe_reads_structured_status_and_uses_batch_mode_for_web(cfg, monkeypatch):
+    calls = []
+    spec = remote.RemoteSpec("jet", "conda activate lerobot", "so101", 8000, 8123, False)
+    summary = {"running": True, "port": 8000, "device": "so101", "device_matches": True}
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return remote.subprocess.CompletedProcess(argv, 0, json.dumps(summary), "")
+
+    monkeypatch.setattr(remote.subprocess, "run", run)
+    assert remote.probe_remote(spec, web=True) == summary
+    assert "BatchMode=yes" in calls[0] and "StrictHostKeyChecking=yes" in calls[0]
+    assert (
+        calls[0][-1] == "conda activate lerobot && armlab status --json --port 8000 --device so101"
+    )
+
+
+def test_remote_probe_falls_back_to_old_status_text(cfg, monkeypatch):
+    spec = remote.RemoteSpec("jet", None, None, 8000, 8123, False)
+    replies = iter(
+        [
+            remote.subprocess.CompletedProcess([], 2, "", "unrecognized arguments: --json"),
+            remote.subprocess.CompletedProcess(
+                [], 0, "Agent running: pid 101, device bench, port 8000, state IDLE", ""
+            ),
+        ]
+    )
+    monkeypatch.setattr(remote.subprocess, "run", lambda *a, **kw: next(replies))
+    summary = remote.probe_remote(spec)
+    assert summary["legacy"] and summary["device"] == "bench" and summary["recording"] is False
+
+
+def test_connect_reports_running_device_without_remotes_device_setting(
+    cfg, fake_ssh, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {
+            "running": True,
+            "port": spec.port,
+            "device": "actual-arm",
+            "agent_version": "1.2.3",
+        },
+    )
+    assert remote.run(_remote_args()) == 0
+    assert "actual-arm" in capsys.readouterr().out
+    assert fake_ssh["ssh"] == []  # reuse even though remotes.yaml has no device
+    assert len(fake_ssh["popen"]) == 1
+
+
+def test_connect_refuses_unknown_service_identity_for_requested_device(
+    cfg, fake_ssh, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {
+            "running": True,
+            "port": spec.port,
+            "device": None,
+            "device_matches": None,
+        },
+    )
+    assert remote.run(_remote_args(device="so101")) == 1
+    assert "Device unknown" in capsys.readouterr().err
+    assert fake_ssh["ssh"] == [] and fake_ssh["popen"] == []
+
+
+def test_connect_refuses_incompatible_protocol_before_opening_tunnel(
+    cfg, fake_ssh, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {
+            "running": False,
+            "port": spec.port,
+            "panel_protocol": 999,
+            "profile_available": True,
+        },
+    )
+    assert remote.run(_remote_args()) == 1
+    assert "incompatible" in capsys.readouterr().err
+    assert fake_ssh["ssh"] == [] and fake_ssh["popen"] == []
+
+
+def test_connect_refuses_access_denied_without_start_or_tunnel(cfg, fake_ssh, monkeypatch, capsys):
+    from armlab.cli.launch_common import LaunchError
+
+    def refused(*args, **kwargs):
+        raise LaunchError(
+            "SSH access failed. Check login, key and host verification in a terminal.", 255
+        )
+
+    monkeypatch.setattr(remote, "probe_remote", refused)
+    assert remote.run(_remote_args()) == 255
+    assert "SSH access failed" in capsys.readouterr().err
+    assert fake_ssh["ssh"] == [] and fake_ssh["popen"] == []
+
+
+def test_connect_rechecks_device_after_start_before_tunnel(cfg, fake_ssh, monkeypatch, capsys):
+    replies = iter(
+        [
+            {"running": False, "port": 8000, "profile_available": True},
+            {"running": True, "port": 8000, "device": "other", "device_matches": False},
+        ]
+    )
+    monkeypatch.setattr(remote, "probe_remote", lambda *a, **kw: next(replies))
+    assert remote.run(_remote_args(device="so101")) == 1
+    assert "other" in capsys.readouterr().err
+    assert len(fake_ssh["ssh"]) == 1 and fake_ssh["popen"] == []
+
+
+def test_connect_lifetime_lock_blocks_duplicate_tunnel_and_can_retry(cfg, fake_ssh, monkeypatch):
+    monkeypatch.setattr(
+        remote,
+        "probe_remote",
+        lambda spec, **kw: {
+            "running": True,
+            "port": spec.port,
+            "device": "mock",
+        },
+    )
+    with remote.open_connection(_remote_args(local_port=8123)) as opened:
+        assert remote.run(_remote_args(local_port=8124)) == 1
+        assert len(fake_ssh["popen"]) == 1 and not opened.tunnel.killed
+    assert opened.tunnel.killed
+    assert remote.run(_remote_args(local_port=8124)) == 0
+    assert len(fake_ssh["popen"]) == 2
