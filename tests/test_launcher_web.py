@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,6 +29,7 @@ def cfg(tmp_path, monkeypatch):
     (tmp_path / ".ssh").mkdir()
     (tmp_path / ".ssh" / "config").write_text("Host orin\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setattr(oscompat, "port_free", lambda port: True)
     return tmp_path
 
@@ -167,7 +170,13 @@ def test_state_changes_need_the_tab_and_the_exact_origin(cfg, fake_local):
     assert fake_local  # the demo went through the shared local launch
 
 
-def test_lists_the_terminal_choices_without_local_paths(cfg):
+@pytest.mark.parametrize("windows_home", [False, True], ids=["native-home", "windows-home"])
+def test_lists_the_terminal_choices_without_local_paths(cfg, monkeypatch, windows_home):
+    if windows_home:
+        # Python on Windows expands ~ using USERPROFILE, even if HOME is set.
+        home = Path(ntpath.expanduser("~"))
+        assert home == cfg
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     client = paired(web.Controller())
     data = client.get("/api/choices").json()
     ids = [c["id"] for c in data["choices"]]

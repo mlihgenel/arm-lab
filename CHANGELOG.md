@@ -48,6 +48,8 @@ First release as arm-lab.
 - CLI: a busy dataset is exit code 2 everywhere, errors are `error:` messages instead of tracebacks,
   `setup` refuses names no command could find, and `connect` accepts `.yml` device files.
   The unused failure hints `camera_lost`, `joint_limit` and `overcurrent` are removed.
+  On Windows, starting a background agent from a Python virtual environment records the actual
+  interpreter's process ID while retaining the environment, so startup and verified shutdown work.
 - Panel: confirm boxes and the dataset drawer take the keyboard focus and give it back; recording
   shortcuts do not fire while the focus is in them.
 

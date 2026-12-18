@@ -9,6 +9,7 @@ park the arm), and ``SO_REUSEADDR`` lets a socket bind a port that another one i
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import signal
 import socket
@@ -199,6 +200,24 @@ def detached_popen(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
     """Start a process that outlives this one and the terminal or SSH session it came from."""
     if not WINDOWS:
         return subprocess.Popen(cmd, start_new_session=True, **kwargs)
+    base = getattr(sys, "_base_executable", None)
+    if (
+        base
+        and cmd
+        and kwargs.get("executable") is None
+        and ntpath.normcase(cmd[0]) == ntpath.normcase(sys.executable)
+        and ntpath.normcase(base) != ntpath.normcase(sys.executable)
+    ):
+        # A Windows venv Python is a redirector that starts the real interpreter
+        # under a different PID. CPython's multiprocessing uses the base binary
+        # and __PYVENV_LAUNCHER__ to retain the venv and get the actual child PID
+        # (bpo-35797). Do the same for processes whose identity we record.
+        cmd = [base, *cmd[1:]]
+        env = kwargs.get("env")
+        kwargs["env"] = {
+            **(os.environ if env is None else env),
+            "__PYVENV_LAUNCHER__": sys.executable,
+        }
     flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
     try:
         # An OpenSSH session on Windows puts its processes in a job that is closed (killing
