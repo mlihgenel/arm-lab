@@ -30,6 +30,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from armlab import hub, targets
+from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import SafetyConfig
 from armlab.jobs import mask, mask_job
@@ -321,11 +322,14 @@ def content_security_policy(html: str) -> str:
     )
 
 
-def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
+def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     """The first-run wizard (setup mode only). Reads need a paired tab; every POST needs the
     operator's tab, like any other change (see ``refusal``)."""
 
     async def body_of(request: Request) -> dict:
+        mode = runtime.mode_info()
+        if not mode["setup"] or mode["transitioning"]:
+            raise RuntimeConflict("The agent is not ready for setup requests.")
         try:
             body = _parse_json(await request.body())
         except ValueError:
@@ -337,12 +341,25 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
     async def answer(call, *args) -> JSONResponse:
         try:
             return _json({"ok": True, **(await run_in_threadpool(call, *args))})
+        except RuntimeConflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
 
+    async def wizard_answer(method, *args) -> JSONResponse:
+        return await answer(runtime.wizard_call, method, *args)
+
+    @app.post("/api/setup/begin")
+    async def setup_begin() -> JSONResponse:
+        return await answer(runtime.begin_setup)
+
+    @app.post("/api/setup/cancel")
+    async def setup_cancel() -> JSONResponse:
+        return await answer(runtime.cancel_setup)
+
     @app.get("/api/setup/ports")
     async def setup_ports() -> JSONResponse:
-        return await answer(wizard.state)
+        return await wizard_answer("state")
 
     @app.post("/api/setup/ports/identify")
     async def setup_identify(request: Request) -> JSONResponse:
@@ -350,7 +367,7 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(wizard.identify, str(body.get("role", "")), str(body.get("step", "")))
+        return await wizard_answer("identify", str(body.get("role", "")), str(body.get("step", "")))
 
     @app.post("/api/setup/ports/choose")
     async def setup_choose(request: Request) -> JSONResponse:
@@ -359,19 +376,19 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
         follower, leader = str(body.get("follower", "")), str(body.get("leader", ""))
-        return await answer(wizard.choose, follower, leader)
+        return await wizard_answer("choose", follower, leader)
 
     @app.post("/api/setup/ports/reset")
     async def setup_reset() -> JSONResponse:
-        return await answer(wizard.reset_ports)
+        return await wizard_answer("reset_ports")
 
     @app.get("/api/setup/cameras")
     async def setup_cameras() -> JSONResponse:
-        return await answer(wizard.cameras)
+        return await wizard_answer("cameras")
 
     @app.post("/api/setup/cameras/find")
     async def setup_find_cameras() -> JSONResponse:
-        return await answer(wizard.find_cameras)
+        return await wizard_answer("find_cameras")
 
     @app.post("/api/setup/camera/preview")
     async def setup_preview(request: Request) -> JSONResponse:
@@ -379,11 +396,11 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(wizard.preview, body)
+        return await wizard_answer("preview", body)
 
     @app.get("/api/setup/calibration")
     async def setup_calibration() -> JSONResponse:
-        return await answer(wizard.calibration)
+        return await wizard_answer("calibration")
 
     @app.post("/api/setup/calibration/dirs")
     async def setup_add_calibration_dir(request: Request) -> JSONResponse:
@@ -391,7 +408,7 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(wizard.add_calibration_dir, body.get("path", ""))
+        return await wizard_answer("add_calibration_dir", body.get("path", ""))
 
     @app.post("/api/setup/calibration/check")
     async def setup_check_calibration(request: Request) -> JSONResponse:
@@ -399,11 +416,11 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(wizard.check_calibration, str(body.get("role", "")))
+        return await wizard_answer("check_calibration", str(body.get("role", "")))
 
     @app.get("/api/setup/devices")
     async def setup_devices() -> JSONResponse:
-        return await answer(wizard.devices)
+        return await wizard_answer("devices")
 
     @app.post("/api/setup/calibrate/start")
     async def setup_calibrate_start(request: Request) -> JSONResponse:
@@ -411,15 +428,15 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(wizard.calibrate_start, str(body.get("role", "")))
+        return await wizard_answer("calibrate_start", str(body.get("role", "")))
 
     @app.post("/api/setup/calibrate/home")
     async def setup_calibrate_home() -> JSONResponse:
-        return await answer(wizard.calibrate_home)
+        return await wizard_answer("calibrate_home")
 
     @app.post("/api/setup/calibrate/finish")
     async def setup_calibrate_finish() -> JSONResponse:
-        return await answer(wizard.calibrate_finish)
+        return await wizard_answer("calibrate_finish")
 
     @app.post("/api/setup/calibrate/save")
     async def setup_calibrate_save(request: Request) -> JSONResponse:
@@ -427,17 +444,17 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(
-            wizard.calibrate_save, str(body.get("id", "")), body.get("overwrite") is True
+        return await wizard_answer(
+            "calibrate_save", str(body.get("id", "")), body.get("overwrite") is True
         )
 
     @app.post("/api/setup/calibrate/cancel")
     async def setup_calibrate_cancel() -> JSONResponse:
-        return await answer(wizard.calibrate_cancel)
+        return await wizard_answer("calibrate_cancel")
 
     @app.get("/api/setup/calibrate/status")
     async def setup_calibrate_status() -> JSONResponse:
-        return await answer(wizard.calibrate_status)
+        return await wizard_answer("calibrate_status")
 
     @app.post("/api/setup/calibration/write")
     async def setup_write_calibration(request: Request) -> JSONResponse:
@@ -445,8 +462,8 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(
-            wizard.write_calibration_file, str(body.get("role", "")), str(body.get("id", ""))
+        return await wizard_answer(
+            "write_calibration_file", str(body.get("role", "")), str(body.get("id", ""))
         )
 
     @app.post("/api/setup/save")
@@ -455,10 +472,10 @@ def _add_setup_routes(app: FastAPI, wizard: Wizard) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await answer(wizard.save, body)
+        return await answer(runtime.save, body)
 
 
-def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
+def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     def reply(status: int, **body) -> JSONResponse:
         if "error" in body:
             body["error"] = mask_job(body["error"], {}, jobs.store.folder)
@@ -509,8 +526,12 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
             inspect = {"ssh_send": targets.preview, "hub_push": hub.preview}.get(kind)
             if inspect is None or "approval" in params:
                 return reply(400, error="select a transfer to preview")
-            prepared = await run_in_threadpool(worker.job_params, kind, dataset, params)
-            return reply(200, plan=await run_in_threadpool(inspect, prepared))
+
+            def preview():
+                with runtime.operation() as worker:
+                    return inspect(worker.job_params(kind, dataset, params))
+
+            return reply(200, plan=await run_in_threadpool(preview))
         except (RuntimeError, OSError, ValueError) as exc:
             return reply(409, error=str(exc))
         except ImportError:
@@ -522,12 +543,13 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
             kind, dataset, params = await job_request(request)
 
             def submit() -> dict:
-                return jobs.submit(kind, dataset, worker.job_params(kind, dataset, params))
+                with runtime.operation() as worker:
+                    return jobs.submit(kind, dataset, worker.job_params(kind, dataset, params))
 
             record = await run_in_threadpool(submit)
         except ValueError as exc:
             return reply(400, error=str(exc))
-        except (Refused, DatasetConflict) as exc:
+        except (Refused, DatasetConflict, RuntimeConflict) as exc:
             return reply(409, error=str(exc))
         return reply(202, id=record["id"])
 
@@ -551,7 +573,7 @@ def _add_job_routes(app: FastAPI, worker: WorkerLike, jobs: JobManager) -> None:
 
 
 def create_app(
-    worker: WorkerLike,
+    worker: WorkerLike | AgentRuntime,
     *,
     ping_timeout_s: float = SafetyConfig().client_ping_timeout_s,  # browsers throttle timers
     stop_token: str | None = None,
@@ -564,7 +586,15 @@ def create_app(
 
     The shutdown key is separate from panel pairing. The agent sets request_exit after binding.
     """
+    runtime = worker if isinstance(worker, AgentRuntime) else AgentRuntime(worker, wizard=setup)
+    worker = runtime
+    jobs = jobs if jobs is not None else runtime.jobs
     app = FastAPI(title="arm-lab", docs_url=None, redoc_url=None, lifespan=_lifespan)
+
+    @app.exception_handler(RuntimeConflict)
+    async def mode_conflict(request: Request, exc: RuntimeConflict) -> JSONResponse:
+        return _json({"ok": False, "error": str(exc)}, 409)
+
     app.state.request_exit = None
     app.state.panel_sessions = sessions
     clients = 0
@@ -582,7 +612,7 @@ def create_app(
         return _json(
             {
                 "panel_protocol": PANEL_PROTOCOL if sessions is not None else None,
-                "setup": setup is not None,  # `connect --setup` checks it reached the setup page
+                **runtime.mode_info(),  # `connect --setup` checks it reached the setup page
             }
         )
 
@@ -665,14 +695,26 @@ def create_app(
 
     if doctor_report is not None:
         doctor_cache = DoctorCache(doctor_report)
+        doctor_generation = runtime.generation
+
+        def current_doctor() -> DoctorCache:
+            nonlocal doctor_cache, doctor_generation
+            generation = runtime.generation
+            if generation != doctor_generation:
+                doctor_cache = DoctorCache(doctor_report)
+                doctor_generation = generation
+            return doctor_cache
 
         @app.get("/api/doctor")
         async def cached_doctor() -> JSONResponse:
-            return _json(doctor_cache.snapshot())
+            return _json(current_doctor().snapshot())
 
         @app.post("/api/doctor")
         async def run_doctor() -> JSONResponse:
-            return _json(await doctor_cache.run())
+            cache = current_doctor()
+            result = await cache.run()
+            active = current_doctor()
+            return _json(result if active is cache else active.snapshot())
 
     @app.post("/api/shutdown")
     async def shutdown(request: Request) -> JSONResponse:
@@ -762,7 +804,10 @@ def create_app(
     @app.get("/api/datasets")
     async def datasets() -> JSONResponse:
         # disk scan: keep it off the event loop (it would stall /ws and the camera stream)
-        rows = await run_in_threadpool(worker.datasets)
+        try:
+            rows = await run_in_threadpool(worker.datasets)
+        except RuntimeConflict as exc:
+            return _json({"error": str(exc)}, 409)
         return _json(
             {
                 "datasets": [
@@ -791,9 +836,8 @@ def create_app(
         return reply(200, moved_to=str(moved))
 
     if jobs is not None:
-        _add_job_routes(app, worker, jobs)
-    if setup is not None:
-        _add_setup_routes(app, setup)
+        _add_job_routes(app, runtime, jobs)
+    _add_setup_routes(app, runtime)
 
     @app.get("/api/hub")
     async def hub_identity() -> JSONResponse:
@@ -816,6 +860,8 @@ def create_app(
     async def camera_snapshot() -> Response:
         try:
             jpeg = await run_in_threadpool(worker.camera_jpeg)
+        except RuntimeConflict as exc:
+            return _json({"detail": str(exc)}, status=409)
         except Exception as exc:
             return _json({"detail": f"{type(exc).__name__}: {exc}"}, status=500)
         if jpeg is None:
@@ -824,7 +870,8 @@ def create_app(
 
     @app.get("/api/camera.mjpg")
     async def camera_stream(request: Request) -> Response:
-        if not worker.preview_active():
+        owner = runtime.preview_owner()
+        if owner is None:
             return _json({"detail": PREVIEW_OFF_DETAIL}, status=503)
         host = request.headers["host"]
         cookie = "" if sessions is None else request.cookies.get(sessions.cookie_name(host), "")
@@ -832,7 +879,7 @@ def create_app(
         async def frames():
             loop = asyncio.get_running_loop()
             new_frame = asyncio.Event()
-            unsubscribe = worker.preview_subscribe(lambda: loop.call_soon_threadsafe(new_frame.set))
+            unsubscribe = owner.preview_subscribe(lambda: loop.call_soon_threadsafe(new_frame.set))
             try:
                 async for part in _frames(new_frame):
                     yield part
@@ -842,12 +889,12 @@ def create_app(
         async def _frames(new_frame: asyncio.Event):
             last_seq = -1
             idle_since = time.monotonic()
-            while worker.preview_active():
+            while runtime.is_preview_owner(owner) and owner.preview_active():
                 if sessions is not None and sessions.browser(cookie, host) is None:
                     return
                 if await request.is_disconnected():
                     return
-                latest = worker.preview_latest()
+                latest = owner.preview_latest()
                 if latest is not None and latest[0] != last_seq:
                     last_seq, jpeg = latest
                     idle_since = time.monotonic()

@@ -10,12 +10,16 @@ import sys
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from armlab import oscompat, paths
-from armlab.cli.daemon import STOP_TOKEN_ENV
-from armlab.config import load_device, load_safety, port_number
+from armlab.cli.daemon import STOP_TOKEN_ENV, update_agent_record
+from armlab.config import DEFAULT_PORT, load_device, load_safety, port_number
+
+if TYPE_CHECKING:
+    from armlab.agent.runtime import AgentRuntime
 
 
 def _once_per_record(record: logging.LogRecord, attr: str, decide) -> bool:
@@ -135,6 +139,7 @@ def add_serve_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
+    p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
         "--log-dir",
         default=None,
@@ -198,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     try:
-        entry = paths.resolve_device(args.device)
+        entry = paths.resolve_start_device(args.device)
     except paths.DeviceNotFound as exc:
         p.error(str(exc))
     if args.log_dir is None:
@@ -210,21 +215,25 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
     safety_path = args.safety or paths.user_safety_file()
     try:
-        device = load_device(entry.path)
+        device = load_device(entry.path) if entry else None
         safety = load_safety(safety_path)
     except (ValidationError, ValueError, OSError) as exc:  # YAML errors are ValueErrors
         p.error(f"cannot start: {exc}")  # a message, not a traceback
     log.info(
         "device file %s; safety %s; logs %s",
-        entry.path,
+        entry.path if entry else "first-time setup",
         safety_path or "built-in defaults",
         log_dir or "off",
     )
-    port = args.port or device.server.port
+    port = args.port or (device.server.port if device else DEFAULT_PORT)
+    host = device.server.host if device else "127.0.0.1"
+    mock_setup = getattr(args, "mock_setup", False)
+    if mock_setup and device is not None:
+        p.error("--mock-setup requires an empty device configuration")
 
     faults: frozenset[str] = frozenset()
     if args.mock_fault:
-        if not device.is_mock:
+        if not (mock_setup or (device and device.is_mock)):
             p.error("--mock-fault only works with mock devices")
         from armlab.hw.mock import parse_faults
 
@@ -233,63 +242,91 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         except ValueError as exc:
             p.error(str(exc))
 
-    from armlab.cli import doctor, panel
-    from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
-    from armlab.jobs import Store
-    from armlab.jobs.manager import JobManager
-    from armlab.web.app import create_app
-    from armlab.web.sessions import PanelSessions
-    from armlab.worker import Worker
+    from armlab.agent.runtime import AgentRuntime
+    from armlab.setupmode import MockBench, Wizard
 
-    follower, leader, camera = build_backends(device, faults)
-    rest_path = paths.rest_pose_file(entry)
-    store = Store()
-    worker = Worker(
-        device,
-        safety,
-        follower,
-        leader,
-        camera,
-        versions=backend_versions(device),
-        rest_path=rest_path,
-        dataset_factory=build_dataset_factory(device, follower, faults),
-        dataset_busy=lambda name: jobs.dataset_busy(name),  # no file reads on the control thread
-        dataset_guard=lambda name: jobs.exclusive(name),
-    )
-    jobs = JobManager(store, recording=worker.recording_dataset)
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
+
+    def identity_changed(entry, mode, generation):
+        update_agent_record(entry, mode, generation, port=port, token=stop_token)
+
+    if entry is not None:
+        runtime = AgentRuntime.running(entry, safety, faults, on_mode_change=identity_changed)
+    else:
+        wizard = MockBench().wizard(persist_mock=True) if mock_setup else Wizard()
+        runtime = AgentRuntime(
+            wizard=wizard, safety=safety, faults=faults, on_mode_change=identity_changed
+        )
+    return serve_runtime(
+        runtime,
+        host=host,
+        port=port,
+        stop_token=stop_token,
+        open_browser=getattr(args, "open_browser", False),
+    )
+
+
+def serve_runtime(
+    runtime: AgentRuntime,
+    *,
+    host: str,
+    port: int,
+    open_browser: bool | None,
+    stop_token: str | None = None,
+    exit_on_stdin: bool = False,
+    announce_setup: bool = False,
+) -> int:
+    """Shared server, pairing credential, timers and shutdown for both startup modes."""
+    import threading
+
+    import uvicorn
+
+    from armlab.cli import doctor, panel
+    from armlab.gcutil import freeze_startup_objects, install_gc_monitor
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+
+    log = logging.getLogger("armlab.agent")
+    assert runtime.safety is not None
     sessions = PanelSessions()
     app = create_app(
-        worker,
-        ping_timeout_s=safety.client_ping_timeout_s,
+        runtime,
+        ping_timeout_s=runtime.safety.client_ping_timeout_s,
         stop_token=stop_token,
-        jobs=jobs,
         sessions=sessions,
-        doctor_report=lambda: doctor.report(str(entry.path), serving_port=port, redact=True),
+        doctor_report=lambda: doctor.report(runtime.device_spec(), serving_port=port, redact=True),
     )
     credential = panel.key_file(port)
-    host = device.server.host
     key_written = False
 
     def on_started() -> None:
-        import argparse
-        import threading
-
         nonlocal key_written
+        if stop_token is not None:
+            from armlab.cli.daemon import pid_file
+
+            # The parent publishes its own record before the panel credential is ready.
+            deadline = time.monotonic() + 2
+            while not pid_file().is_file() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            update_agent_record(
+                runtime.entry,
+                runtime.mode_info()["mode"],
+                runtime.generation,
+                port=port,
+                token=stop_token,
+            )
         oscompat.atomic_write_text(credential, json.dumps({"host": host, "key": sessions.key}))
         key_written = True
-        if _want_browser(getattr(args, "open_browser", False)):
+        if _want_browser(open_browser):
             threading.Thread(
                 target=panel.run,
                 args=(argparse.Namespace(port=port, local_port=None, url=False),),
                 name="armlab-browser",
                 daemon=True,
             ).start()
-
-    import uvicorn
-
-    from armlab.gcutil import freeze_startup_objects, install_gc_monitor
+        elif announce_setup:
+            print(f"Setup is running. Open it with: armlab panel --port {port}")
 
     try:  # import now so the encoder's modules are part of the frozen start-up set
         import cv2  # noqa: F401
@@ -300,34 +337,42 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on the Orin
     # Windows: 1 ms timer resolution for the 60 Hz loop until the arm is parked (oscompat).
     with oscompat.high_res_timer():
-        worker.start()
-        jobs.start()
-        log.info(
-            "arm-lab agent: device=%s host=%s port=%s faults=%s",
-            device.name,
-            device.server.host,
-            port,
-            sorted(faults) or "-",
-        )
-        # Open MJPEG streams never end by themselves: without a graceful-shutdown timeout uvicorn
-        # waits for them forever and the worker never gets to park the arm / close the dataset.
-        server = _agent_server(
-            uvicorn.Config(
-                app,
-                host=device.server.host,
-                port=port,
-                log_level="info",
-                proxy_headers=False,
-                # One line per request filled the never-rotated console log at 13.8 MiB/s under
-                # load; refusals and errors are logged by the app itself.
-                access_log=False,
-                timeout_graceful_shutdown=2,
-            ),
-            on_started,
-        )
-        # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
-        app.state.request_exit = lambda: setattr(server, "should_exit", True)
         try:
+            runtime.start()
+            log.info(
+                "arm-lab agent: device=%s host=%s port=%s faults=%s",
+                runtime.entry.name if runtime.entry else "setup",
+                host,
+                port,
+                sorted(runtime.faults) or "-",
+            )
+            # Open MJPEG streams never end by themselves. A graceful-shutdown timeout
+            # lets the worker park the arm and close the dataset.
+            server = _agent_server(
+                uvicorn.Config(
+                    app,
+                    host=host,
+                    port=port,
+                    log_level="info",
+                    proxy_headers=False,
+                    # One line per request filled the never-rotated console log at 13.8 MiB/s under
+                    # load; refusals and errors are logged by the app itself.
+                    access_log=False,
+                    timeout_graceful_shutdown=2,
+                ),
+                on_started,
+            )
+            # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
+            app.state.request_exit = lambda: setattr(server, "should_exit", True)
+            if exit_on_stdin:
+                from armlab.setupserver import exit_when_closed
+
+                threading.Thread(
+                    target=exit_when_closed,
+                    args=(sys.stdin, app.state.request_exit),
+                    name="armlab-hangup",
+                    daemon=True,
+                ).start()
             server.run()
         finally:
             if key_written:
@@ -340,8 +385,7 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 except (OSError, ValueError):
                     log.warning("could not remove the local panel credential")
             sessions.clear()
-            jobs.stop()  # running jobs go on by themselves
-            worker.shutdown()
+            runtime.shutdown()
     return 0
 
 

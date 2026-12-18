@@ -29,7 +29,7 @@ The browser receives 401 when pairing is required, 403 when it lacks the tab or 
 credential, and 409 when control is unavailable. Sessions clear when the agent stops.
 Compare the response before reporting a confirmed E-STOP.
 
-The unauthenticated `GET /api/health` returns just the panel protocol revision and whether this is the setup page (`armlab setup --web`, no arm). `armlab status`
+The unauthenticated `GET /api/health` returns the panel protocol revision, `mode` (`setup` or `run`), the compatible boolean `setup`, `transitioning`, and `generation`. `armlab status`
 uses the private local key to read status. That key also authorizes creating pairing tickets.
 The shutdown key has a separate purpose. The system assumes a trusted local OS account and a
 verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
@@ -56,7 +56,11 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots |
-| GET | `/api/config` | Safe summary of the device configuration |
+| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
+| POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
+| POST | `/api/setup/save` | Save the device and start run mode, disconnected |
+| POST | `/api/setup/cancel` | Return to the saved device from re-run setup |
+| GET/POST | `/api/setup/*` | Existing wizard operations, accepted in setup mode; 409 in run mode except begin |
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
@@ -66,7 +70,7 @@ as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `
 `name`, `detail`, `fix`). Paths and credentials in panel data are masked. Before the first run,
 `report` and `age_s` are `null`. The server runs only one check at a time, caches the result or
 failure for 30 seconds, and never runs the checks on the control thread. The agent's own bound port
-is a successful check. Setup mode does not have this endpoint.
+is a successful check. The cache is refreshed when the agent changes mode.
 
 ## Commands (`POST /api/cmd`)
 
@@ -145,7 +149,7 @@ A command that the current state does not list is refused with `busy` (`camera_r
 ```json
 {
   "type": "status", "v": 1, "t": 1733760000.2, "seq": 4211,
-  "state": "TELEOP",
+  "state": "TELEOP", "mode": "run", "transitioning": false, "generation": 0,
   "hz": 59.8,
   "failure_hint": null,
   "joints": {
@@ -169,6 +173,10 @@ A command that the current state does not list is refused with `busy` (`camera_r
 }
 ```
 
+- `mode` identifies the active setup or run worker. During `transitioning`, ordinary commands and
+  wizard mutations are refused, while status, stop and emergency stop remain available. Pairing and
+  the WebSocket stay active through the handoff. Save starts the new worker disconnected. An emergency
+  stop received during the handoff is latched before the new run worker can accept Connect. `generation` advances on every successful mode change.
 - Joint values are LeRobot's: body joints in degrees from the middle of the calibrated range
   (LeRobot's SO-101 default), gripper 0…100. Voltage in volts, temperature in °C.
 - `health_samples` gives, per arm, the age of the last health reading (`age_ms`), the joints whose

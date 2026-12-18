@@ -288,7 +288,12 @@ class LocalReady:
 def _check_device(running: dict, entry: paths.DeviceEntry) -> None:
     from armlab.cli import daemon
 
-    if running.get("device_path") == str(entry.path):
+    recorded_path = running.get("device_path")
+    if (
+        isinstance(recorded_path, str)
+        and recorded_path
+        and Path(recorded_path).resolve() == entry.path.resolve()
+    ):
         if running.get("verified", True):
             return
         raise LaunchError(
@@ -322,6 +327,8 @@ def local_launch(device: str | None, port: int | None) -> Iterator[LocalReady]:
     with startup_lock():
         try:
             entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
+            if entry is None:
+                raise paths.NoDeviceConfigured("No device profile configured. Run armlab setup.")
             running = _running_agent()
         except (paths.DeviceNotFound, ValueError) as exc:
             raise LaunchError(str(exc), 2) from exc

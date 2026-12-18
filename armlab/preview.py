@@ -89,11 +89,12 @@ class PreviewEncoder:
             self._thread = threading.Thread(target=self._run, name="armlab-preview", daemon=True)
             self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
         self._quit.set()
         self._wake.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread.ident is not None:
             self._thread.join(2)
+        return self._thread is None or not self._thread.is_alive()
 
     def attach(self, camera: CameraBackend | None) -> None:
         """Point the encoder at a connected camera (None detaches and clears the last frame)."""

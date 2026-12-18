@@ -221,7 +221,10 @@ def test_estop_stop_shortcuts(client, worker):
 
 def test_datasets_config(client):
     assert client.get("/api/datasets").json() == {"datasets": [{"name": "demo"}]}
-    assert client.get("/api/config").json() == {"device": "test"}
+    cfg = client.get("/api/config").json()
+    assert cfg["device"] == "test"
+    assert cfg["mode"] == "run" and cfg["setup"] is False
+    assert cfg["transitioning"] is False
 
 
 def test_camera_snapshot_ok(client, worker):

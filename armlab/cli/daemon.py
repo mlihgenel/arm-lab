@@ -36,6 +36,7 @@ def add_start_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--device", default=None, help="device name or YAML path")
     p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--safety", default=None, help="safety YAML")
+    p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
 
 
 def pid_file() -> Path:
@@ -84,12 +85,48 @@ def status_json(port: int, timeout: float = 2.0) -> dict | None:
         return None
 
 
-def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry, int]:
+def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry | None, int]:
     from armlab.config import load_device
 
-    entry = paths.resolve_device(args.device)
-    port = args.port or load_device(entry.path).server.port
+    entry = paths.resolve_start_device(args.device)
+    port = args.port or (load_device(entry.path).server.port if entry else DEFAULT_PORT)
     return entry, port
+
+
+def update_agent_record(
+    entry: paths.DeviceEntry | None,
+    mode: str,
+    generation: int,
+    *,
+    port: int,
+    token: str | None,
+) -> None:
+    """Update only the daemon record belonging to this agent; foreground agents have no token."""
+    if token is None:
+        return
+    path = pid_file()
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            info.get("pid") != os.getpid()
+            or info.get("port") != port
+            or not secrets.compare_digest(str(info.get("stop_token", "")), token)
+        ):
+            raise OSError("agent record belongs to a different process")
+        identity = info.get("identity")
+        if identity is not None and identity != oscompat.process_identity(
+            os.getpid(), AGENT_COMMAND
+        ):
+            raise OSError("agent process identity could not be verified")
+        info.update(
+            mode=mode,
+            generation=generation,
+            device=entry.name if entry else None,
+            device_path=str(entry.path.resolve()) if entry else None,
+        )
+        oscompat.atomic_write_text(path, json.dumps(info))
+    except (ValueError, AttributeError, TypeError, OSError) as exc:
+        raise OSError(f"could not update the agent record: {exc}") from exc
 
 
 def _forget(pid: int) -> None:
@@ -118,8 +155,12 @@ def _start(args: argparse.Namespace) -> int:
         return 0
     try:
         entry, port = _resolve(args)
-    except (paths.DeviceNotFound, ValueError) as exc:
+    except (paths.DeviceNotFound, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    mock_setup = getattr(args, "mock_setup", False)
+    if mock_setup and entry is not None:
+        print("error: --mock-setup requires an empty device configuration", file=sys.stderr)
         return 2
     existing = status_json(port, timeout=0.5)
     if existing is not None:
@@ -128,7 +169,11 @@ def _start(args: argparse.Namespace) -> int:
             return 0
         print(f"error: something else answers on port {port}; pass --port", file=sys.stderr)
         return 1
-    cmd = [sys.executable, "-m", "armlab.agent", "--device", str(entry.path), "--port", str(port)]
+    cmd = [sys.executable, "-m", "armlab.agent", "--port", str(port)]
+    if entry is not None:
+        cmd += ["--device", str(entry.path)]
+    if mock_setup:
+        cmd += ["--mock-setup"]
     if args.safety:
         cmd += ["--safety", str(args.safety)]
     log = console_log()
@@ -144,8 +189,10 @@ def _start(args: argparse.Namespace) -> int:
     info = {
         "pid": proc.pid,
         "port": port,
-        "device": entry.name,
-        "device_path": str(entry.path),
+        "device": entry.name if entry else None,
+        "device_path": str(entry.path.resolve()) if entry else None,
+        "mode": "run" if entry else "setup",
+        "generation": 0,
         "stop_token": token,
         "identity": oscompat.process_identity(proc.pid, AGENT_COMMAND),
     }
@@ -158,7 +205,10 @@ def _start(args: argparse.Namespace) -> int:
             print(_tail(log, 20), file=sys.stderr)
             return 1
         if status_json(port, timeout=0.5) is not None:
-            print(f"Agent running (pid {proc.pid}, device {entry.name}, http://127.0.0.1:{port}).")
+            device_label = entry.name if entry else "setup"
+            print(
+                f"Agent running (pid {proc.pid}, device {device_label}, http://127.0.0.1:{port})."
+            )
             print(f"Open the panel with armlab panel --port {port}.")
             return 0
         time.sleep(0.3)
@@ -264,9 +314,7 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
         configured_port = port or loaded.server.port
     except paths.DeviceNotFound as exc:
         # A genuinely absent profile is different from a bad config or an ambiguous default.
-        setup_required = str(exc).startswith(
-            ("no device configured", "no device named", "device file not found")
-        )
+        setup_required = isinstance(exc, paths.NoDeviceConfigured)
         profile_error = (
             "No device profile configured."
             if setup_required
@@ -298,6 +346,37 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
         snap = None
     health = None if damaged else _health_json(probe_port)
     running = info is not None or snap is not None or bool(health and health.get("panel_protocol"))
+    snap_mode = snap.get("mode") if snap else None
+    health_mode = health.get("mode") if health else None
+    mode = health_mode or snap_mode
+    if mode is None and running:
+        mode = "setup" if health and health.get("setup") else "run"
+    snap_generation = snap.get("generation") if snap else None
+    health_generation = health.get("generation") if health else None
+    generation = health_generation if health_generation is not None else snap_generation
+    transitioning = bool(
+        (snap and snap.get("transitioning"))
+        or (health and health.get("transitioning"))
+        or (snap_mode and health_mode and snap_mode != health_mode)
+        or (
+            snap_generation is not None
+            and health_generation is not None
+            and snap_generation != health_generation
+        )
+    )
+    if transitioning or (
+        info is not None
+        and (
+            (info.get("mode") is not None and mode != info["mode"])
+            or (
+                generation is not None
+                and info.get("generation") is not None
+                and generation != info["generation"]
+            )
+        )
+    ):
+        identity = None
+        identity_path = None
     matches = None
     if (
         device is not None
@@ -305,7 +384,7 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
         and entry is not None
         and profile_error is None
     ):
-        matches = identity_path == entry.path
+        matches = identity_path.resolve() == entry.path.resolve()
     occupied = damaged or running or not oscompat.port_free(probe_port)
     return {
         "version": __version__,
@@ -319,7 +398,9 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
         "recording": recording_status(snap) if running else False,
         "agent_version": (snap.get("versions") or {}).get("agent") if snap is not None else None,
         "agent_protocol": health.get("panel_protocol") if health else None,
-        "setup": bool(health and health.get("setup")),
+        "setup": mode == "setup",
+        "mode": mode,
+        "transitioning": transitioning,
         "profile_available": entry is not None and profile_error is None,
         "setup_required": setup_required,
         "profile_error": profile_error,
@@ -353,8 +434,8 @@ def status(args: argparse.Namespace) -> int:
     snap = status_json(int(info["port"]))
     state = snap.get("state") if snap else "not answering"
     print(
-        f"Agent running: pid {info['pid']}, device {info['device']}, port {info['port']}, "
-        f"state {state}"
+        f"Agent running: pid {info['pid']}, device {info.get('device') or 'setup'}, "
+        f"port {info['port']}, state {state}"
     )
     return 0
 

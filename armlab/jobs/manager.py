@@ -53,8 +53,14 @@ class JobManager:
         self._busy_jobs: dict[str, str] = {}
         self._quit = threading.Event()
         self._thread: threading.Thread | None = None
+        self._paused = False
 
-    def start(self) -> None:
+    def start(self, *, paused: bool = False) -> None:
+        with self._lock:
+            self._paused = paused
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._quit.clear()
         with contextlib.suppress(Exception):
             self.poll()  # fills the busy set before the first recording can ask
         self._thread = threading.Thread(target=self._loop, name="armlab-jobs", daemon=True)
@@ -65,6 +71,21 @@ class JobManager:
         self._quit.set()
         if self._thread is not None:
             self._thread.join(5)
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused = False
+
+    def pause_if_idle(self) -> bool:
+        """Prevent queue admission and spawning while the runtime is in setup."""
+        with self._lock, self.store.transaction():
+            records, unreadable = self.store.scan()
+            if unreadable or any(
+                r["state"] in ACTIVE or self.store.transfer_path(r["id"]).is_dir() for r in records
+            ):
+                return False
+            self._paused = True
+            return True
 
     def _loop(self) -> None:
         while not self._quit.wait(POLL_S):
@@ -77,6 +98,8 @@ class JobManager:
         if kind not in self.kinds:
             raise Refused(f"unknown job kind {kind!r}")
         with self._lock, self.store.transaction():
+            if self._paused:
+                raise Refused("Finish setup before starting jobs.")
             if self._recording() is not None:
                 raise Refused("finish the recording first")
             if dataset and (busy_dataset(dataset, self.store) or self._known_busy(dataset)):
@@ -197,7 +220,7 @@ class JobManager:
     def _start_next(self, records: list[dict[str, Any]] | None = None) -> None:
         """Start at most one job while idle. Caller holds the manager and store locks.
         ``records`` is the list the caller just worked from, newest first."""
-        if self._recording() is not None:
+        if self._paused or self._recording() is not None:
             return
         if records is None:
             records, unreadable = self.store.scan()

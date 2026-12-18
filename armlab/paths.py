@@ -79,6 +79,10 @@ class DeviceNotFound(LookupError):
     pass
 
 
+class NoDeviceConfigured(DeviceNotFound):
+    """The valid configuration has no selected or user device yet."""
+
+
 def list_devices() -> list[DeviceEntry]:
     """User devices first; a built-in device of the same name is hidden by the user's."""
     entries: dict[str, DeviceEntry] = {}
@@ -138,8 +142,19 @@ def resolve_device(spec: str | Path | None) -> DeviceEntry:
     user = [e for e in list_devices() if not e.builtin]
     if len(user) == 1:
         return user[0]
-    why = "no device configured" if not user else "several devices and no default_device"
-    raise DeviceNotFound(_not_found(why))
+    if not user:
+        raise NoDeviceConfigured(_not_found("no device configured"))
+    raise DeviceNotFound(_not_found("several devices and no default_device"))
+
+
+def resolve_start_device(spec: str | Path | None) -> DeviceEntry | None:
+    """Allow setup only when a valid, empty configuration has no default device."""
+    try:
+        return resolve_device(spec)
+    except NoDeviceConfigured:
+        if spec is not None:
+            raise
+        return None
 
 
 def _not_found(why: str) -> str:

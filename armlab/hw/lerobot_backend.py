@@ -84,6 +84,7 @@ class LeRobotArm:
         self._seen_stamps: dict[str, float | None] = {}  # newest capture per camera, for status
         self._calibration_root = calibration_root
         self._cameras = cameras or {}
+        self._unreleased_cameras: dict[str, Any] = {}
         self._dev: Any = None
 
     @property
@@ -141,8 +142,8 @@ class LeRobotArm:
             if mismatch := serialports.serial_mismatch(self.cfg.port, self.cfg.usb_serial):
                 raise RuntimeError(f"{self.role}: {mismatch}")  # before opening a motor port
             bus = self.bus
-            if lerobot_compat.port_is_open(bus):
-                self._force_close()
+            if lerobot_compat.port_is_open(bus) and not self._force_close():
+                raise RuntimeError("previous motor port could not be closed")
             try:
                 self._connect_once()
                 if attempt > 1:
@@ -151,7 +152,8 @@ class LeRobotArm:
                     )
                 return
             except Exception as exc:
-                self._force_close()  # no motor writes during cleanup
+                if not self._force_close():  # no motor writes during cleanup
+                    raise RuntimeError("motor port could not be closed") from exc
                 log.warning(
                     "%s connect attempt %d/%d: %s", self.role, attempt, CONNECT_ATTEMPTS, exc
                 )
@@ -206,13 +208,17 @@ class LeRobotArm:
         try:
             if self.bus.is_connected:
                 self.bus.disconnect(disable_torque=torque_off)
+        except Exception as exc:
+            log.warning("%s: stopping motors at disconnect failed: %s", self.role, exc)
         finally:
             # A dead port (unplugged USB) makes disconnect() fail half-way; always end closed.
-            self._force_close()
+            released = self._force_close()
             self.configured = False
+        if not released:
+            raise OSError("motor port could not be closed")
 
-    def _force_close(self) -> None:
-        lerobot_compat.force_close(self.bus)
+    def _force_close(self) -> bool:
+        return lerobot_compat.force_close(self.bus)
 
     # ------------------------------------------------------------------ calibration
 
@@ -278,26 +284,55 @@ class LeRobotArm:
         reopen on its own). Returns ``{camera: why}`` for the ones that did not open."""
         failed: dict[str, str] = {}
         for key, cam in self.dev.cameras.items():
-            if key == primary or cam.is_connected:
+            if key == primary:
                 continue
             try:
-                cam.connect()
+                self._check_camera_release(key, cam)
+                if not cam.is_connected:
+                    cam.connect()
             except Exception as exc:  # noqa: BLE001 - one dead camera must not stop the others
                 failed[key] = f"{type(exc).__name__}: {exc}"
         return failed
 
-    def disconnect_extra_cameras(self, primary: str | None) -> None:
+    def disconnect_extra_cameras(self, primary: str | None) -> bool:
         if self._dev is None:
-            return
+            return True
+        released = True
         for key, cam in self._dev.cameras.items():
             if key == primary:
                 continue
             try:  # also after the device vanished: the reader thread may outlive the connection
-                if cam.is_connected or getattr(cam, "thread", None) is not None:
-                    cam.disconnect()
+                self._disconnect_camera(key, cam)
             except Exception as exc:  # noqa: BLE001
+                released = False
                 log.warning("camera %s disconnect failed: %s", key, exc)
         self._seen_stamps.clear()
+        return released
+
+    def _check_camera_release(self, key: str, cam: Any, *, closing: bool = False) -> None:
+        if key not in self._unreleased_cameras:
+            return
+        reader = self._unreleased_cameras[key]
+        current = getattr(cam, "thread", None)
+        if any(t is not None and t.is_alive() for t in (reader, current)):
+            raise RuntimeError("previous camera release could not be confirmed")
+        if not cam.is_connected:
+            del self._unreleased_cameras[key]
+        elif not closing:
+            raise RuntimeError("previous camera release could not be confirmed")
+
+    def _disconnect_camera(self, key: str, cam: Any) -> None:
+        self._check_camera_release(key, cam, closing=True)
+        reader = getattr(cam, "thread", None)
+        if cam.is_connected or reader is not None:
+            try:
+                cam.disconnect()
+                if cam.is_connected or (reader is not None and reader.is_alive()):
+                    raise RuntimeError("camera reader did not stop")
+            except Exception:
+                self._unreleased_cameras[key] = reader
+                raise
+        self._unreleased_cameras.pop(key, None)
 
     def camera_ages(self) -> dict[str, float | None]:
         """Seconds since each configured camera's newest capture (None: no frame or not open).
@@ -397,6 +432,7 @@ class LeRobotCamera:
         return self.arm.dev.cameras[self.key]
 
     def connect(self) -> None:
+        self.arm._check_camera_release(self.key, self.cam)
         if not self.cam.is_connected:
             self.cam.connect()
 
@@ -417,8 +453,7 @@ class LeRobotCamera:
             return
         # Also after the device vanished: its reader thread may have died while the capture
         # object still looks open (or the other way round).
-        if self.cam.is_connected or getattr(self.cam, "thread", None) is not None:
-            self.cam.disconnect()
+        self.arm._disconnect_camera(self.key, self.cam)
 
 
 def _calib_dir(root: str | None, kind: str, name: str) -> Path | None:

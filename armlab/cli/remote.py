@@ -300,7 +300,9 @@ def check_probe(spec: RemoteSpec, probe: dict, *, expect_running: bool = False) 
             )
         return
     if running is True:
-        if probe.get("setup"):
+        if probe.get("setup") and (
+            "mode" not in probe or (spec.device and probe.get("device_matches") is not True)
+        ):
             raise LaunchError(
                 "The remote port serves the setup page. Finish setup before opening the agent."
             )
@@ -334,6 +336,8 @@ def check_probe(spec: RemoteSpec, probe: dict, *, expect_running: bool = False) 
         )
     if not expect_running and probe.get("profile_available") is False:
         if probe.get("setup_required"):
+            if "mode" in probe and not spec.device:
+                return
             raise LaunchError(
                 "No device profile configured on the remote computer. "
                 "Run armlab connect HOST --setup.",
@@ -396,7 +400,7 @@ def _port_free(port: int) -> bool:
 
 
 def _wait_for_tunnel(
-    tunnel: subprocess.Popen, port: int, seconds: float = 10, setup: bool = False
+    tunnel: subprocess.Popen, port: int, seconds: float = 10, setup: bool | None = False
 ) -> bool:
     """The forwarded port answers as a compatible panel (and, with ``setup``, as the setup page:
     an agent left running there must never be taken for it)."""
@@ -410,7 +414,14 @@ def _wait_for_tunnel(
                     isinstance(body, dict)
                     and body.get("panel_protocol") == PANEL_PROTOCOL
                     # An older remote does not say: then the agent check before the tunnel holds.
-                    and bool(body.get("setup", setup)) == setup
+                    and (
+                        (
+                            body.get("mode") in ("setup", "run")
+                            and body.get("setup") == (body["mode"] == "setup")
+                        )
+                        if setup is None
+                        else bool(body.get("setup", setup)) == setup
+                    )
                 )
         except (urllib.error.HTTPError, ValueError):
             return False
@@ -436,11 +447,15 @@ def _close_tunnel(tunnel: subprocess.Popen) -> None:
             stdin.close()
 
 
-def _pair_remote(spec: RemoteSpec, tunnel: subprocess.Popen, *, web: bool) -> str:
+def _pair_remote(
+    spec: RemoteSpec, tunnel: subprocess.Popen, *, web: bool, allow_setup: bool = False
+) -> str:
     try:
         ready = (
             _wait_for_tunnel(tunnel, spec.local, SETUP_WAIT_S, setup=True)
             if spec.setup
+            else _wait_for_tunnel(tunnel, spec.local, setup=None)
+            if allow_setup
             else _wait_for_tunnel(tunnel, spec.local)
         )
         url = (
@@ -557,7 +572,12 @@ def open_connection(args: argparse.Namespace, *, web: bool = False) -> Iterator[
             except OSError as exc:
                 raise LaunchError("Could not start the SSH tunnel.") from exc
             lifetime.callback(_close_tunnel, tunnel)
-            url = _pair_remote(spec, tunnel, web=web)
+            url = _pair_remote(
+                spec,
+                tunnel,
+                web=web,
+                allow_setup="mode" in probe and (not spec.device or probe.get("setup") is True),
+            )
         yield RemoteReady(spec, tunnel, url, probe)
 
 

@@ -297,6 +297,8 @@ def render(
     calib_dir: str,
     cameras: list[CameraDraft],
     serials: tuple[str | None, str | None] = (None, None),
+    *,
+    mock: bool = False,
 ) -> str:
     """Annotated device file. Values are dumped with YAML quoting."""
 
@@ -308,11 +310,14 @@ def render(
             return f"  usb_serial: {q(v)} # this USB adapter; a swapped cable is refused\n"
         return "  # usb_serial: ... # the adapter's serial number, if it has one\n"
 
+    camera_type = "mock" if mock else "opencv"
+    follower_type = "mock" if mock else "so101_follower"
+    leader_type = "mock" if mock else "so101_leader"
     if cameras:
         lines = ["cameras: # the first camera is shown in the panel; all of them are recorded\n"]
         for cam in cameras:
             lines.append(
-                f"  {q(cam.name)}:\n    type: opencv\n"
+                f"  {q(cam.name)}:\n    type: {camera_type}\n"
                 f'    path: {q(cam.path)} # a device path or an index such as "0"\n'
                 f"    width: {cam.width}\n    height: {cam.height}\n    fps: {cam.fps}\n"
                 + (
@@ -328,7 +333,7 @@ def render(
 name: {q(name)}
 
 robot: # follower arm
-  type: so101_follower
+  type: {follower_type}
   id: {q(follower[1])} # calibration: <calibration_dir>/robots/so_follower/<id>.json
   port: {q(follower[0])}
   expected_voltage: [11.0, 13.5] # 12 V supply; outside this range the ports may be swapped
@@ -336,7 +341,7 @@ robot: # follower arm
   disable_torque_on_disconnect: true
 {serial(serials[0])}
 teleop: # leader arm
-  type: so101_leader
+  type: {leader_type}
   id: {q(leader[1])} # calibration: <calibration_dir>/teleoperators/so_leader/<id>.json
   port: {q(leader[0])}
   expected_voltage: [4.5, 6.0] # 5 V supply
@@ -451,6 +456,7 @@ def write_device_file(
     drafts: list[CameraDraft],
     *,
     force: bool = False,
+    mock: bool = False,
     scan: Callable[[], tuple[SerialPort, ...]] | None = None,
 ) -> Path:
     """Check, render and write one device file (and make it the default if there is none yet).
@@ -471,7 +477,7 @@ def write_device_file(
     except camerasetup.CameraSetupError as exc:
         raise SetupError(str(exc)) from exc
     serials = _validate_roles(follower[0], leader[0], (scan or _scan_ports)())
-    text = render(name, follower, leader, str(calib_dir), drafts, serials)
+    text = render(name, follower, leader, str(calib_dir), drafts, serials, mock=mock)
     try:
         # Check it in memory first, so nothing is written (or replaced) when it is not valid.
         DeviceConfig.model_validate(yaml.safe_load(text))
@@ -513,6 +519,7 @@ def update_device_file(
     *,
     scan: Callable[[], tuple[SerialPort, ...]] | None = None,
     now: datetime.datetime | None = None,
+    mock: bool = False,
 ) -> tuple[Path, Path | None, list[str]]:
     """Change only what setup knows in an existing device file; keep everything else.
 
@@ -531,8 +538,12 @@ def update_device_file(
         DeviceConfig.model_validate(old)
     except Exception as exc:
         raise SetupError(f"{path} is not a valid device file ({exc}); fix it first") from exc
-    if any(old[key].get("type") == "mock" for key, _ in ARM_KEYS):
-        raise SetupError(f"{name!r} is a mock device; it has no ports to set up")
+    if any((old[key].get("type") == "mock") != mock for key, _ in ARM_KEYS):
+        raise SetupError(
+            f"{name!r} is a mock device; it has no ports to set up"
+            if not mock
+            else f"{name!r} is not a mock device"
+        )
     try:
         drafts = camerasetup.validate(list(drafts))
     except camerasetup.CameraSetupError as exc:
@@ -574,7 +585,13 @@ def update_device_file(
         }
         for d in drafts:
             base = dict(previous.get(camerasetup.path_key(d.path), {}))
-            base.update(type="opencv", path=d.path, width=d.width, height=d.height, fps=d.fps)
+            base.update(
+                type="mock" if mock else "opencv",
+                path=d.path,
+                width=d.width,
+                height=d.height,
+                fps=d.fps,
+            )
             if d.fourcc:  # measured with this format: it is what makes the mode work
                 base["fourcc"] = d.fourcc
             cameras[d.name] = base

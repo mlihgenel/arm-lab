@@ -129,7 +129,8 @@ class LeRobotCalibBus:
         from armlab.hw import lerobot_compat
 
         if self._bus is not None:
-            lerobot_compat.force_close(self._bus)  # no motor writes while closing
+            if not lerobot_compat.force_close(self._bus):  # no motor writes while closing
+                raise CalibrationError("calibration port could not be closed")
             self._bus = None
         if self._tmp is not None:
             self._tmp.cleanup()
@@ -198,14 +199,16 @@ class Session:
         self.maxes: dict[str, int] = {}
         self.result: dict[str, Any] | None = None
         self.opened = False
+        self._close_failed = False
+        self._close_lock = threading.Lock()
 
     # ------------------------------------------------------------------ steps
 
     def start(self) -> None:
         """Open the bus, torque off, position mode. The follower goes limp here."""
         try:
+            self.opened = True  # even a partial open must be closed on failure
             self._bus.open()
-            self.opened = True
             self._bus.prepare()
             self.ids = self._bus.motor_ids()
         except Exception as exc:
@@ -249,6 +252,9 @@ class Session:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(2)
+            if self._thread.is_alive():
+                self._fail("Calibration reader did not stop.")
+                raise CalibrationError(self.error or "Calibration reader did not stop.")
         with self._lock:
             if self.state != "recording":  # the recorder failed meanwhile
                 raise CalibrationError(self.error or "recording stopped")
@@ -321,12 +327,21 @@ class Session:
                 )
 
     def close(self) -> None:
-        if self.opened:
-            try:
-                self._bus.close()
-            except Exception as exc:  # noqa: BLE001 - closing a port that is already gone
-                log.warning("closing the %s bus: %s", self.role, exc)
-            self.opened = False
+        with self._close_lock:
+            if self.opened:
+                try:
+                    self._bus.close()
+                except Exception as exc:  # noqa: BLE001 - closing a port that is already gone
+                    self._close_failed = True
+                    log.warning("closing the %s bus: %s", self.role, exc)
+                self.opened = False
+
+    def released(self) -> bool:
+        return (
+            not self.opened
+            and not self._close_failed
+            and (self._thread is None or not self._thread.is_alive())
+        )
 
     # ------------------------------------------------------------------ data
 

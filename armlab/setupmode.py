@@ -36,6 +36,7 @@ from armlab import (
     serialports,
 )
 from armlab.cli import setup as cli_setup
+from armlab.config import DeviceConfig
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
 
@@ -49,7 +50,7 @@ DETECT_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 20.0  # one camera, all
 INDEX_SCAN = 6  # macOS and Windows have no camera list: indexes 0..5 are tried
 MAX_MISSES = 3  # this many unopenable indexes in a row end the search
 PROBE_FRAMES = 8  # let auto exposure settle; the last frame is shown
-SETUP_MESSAGE = "Setup mode: no arm is connected. Finish the setup, then run `armlab open`."
+SETUP_MESSAGE = "Setup mode: no arm is connected. Finish setup, then connect the arms."
 
 
 class WizardError(Exception):
@@ -188,6 +189,7 @@ class SetupWorker:
 
     def __init__(self, wizard: Wizard | None = None) -> None:
         self._host = platform.node()
+        self._clients = 0
         self._wizard = wizard  # an emergency stop or a closed panel ends a running calibration
 
     def _done(self, result: Ack | ErrorMsg) -> concurrent.futures.Future[Ack | ErrorMsg]:
@@ -201,7 +203,7 @@ class SetupWorker:
                 id=cmd.id,
                 cmd=cmd.type.value,
                 code=ErrorCode.UNSUPPORTED,
-                message="Setup mode has no arm. Finish the setup, then run `armlab open`.",
+                message="Setup mode has no arm. Finish setup, then connect the arms.",
             )
         )
 
@@ -216,10 +218,12 @@ class SetupWorker:
         return self._done(Ack(id=cmd_id, cmd="estop"))
 
     def snapshot(self) -> StatusSnapshot:
-        return StatusSnapshot(state=State.DISCONNECTED, message=SETUP_MESSAGE)
+        return StatusSnapshot(
+            state=State.DISCONNECTED, mode="setup", message=SETUP_MESSAGE, clients=self._clients
+        )
 
     def set_clients(self, n: int) -> None:
-        pass
+        self._clients = n
 
     def client_gone(self) -> None:
         if self._wizard is not None:
@@ -239,7 +243,7 @@ class SetupWorker:
             "setup": True,
             "name": None,
             "host": self._host,
-            "mock": False,
+            "mock": bool(self._wizard and self._wizard.mock),
             "robot": {},
             "teleop": {},
             "cameras": {},
@@ -272,24 +276,28 @@ class Wizard:
         detect: Callable[[str], dict[str, Any]] | None = None,
         read_motors: Callable[[str, str, str | None], calibcheck.Calibration] | None = None,
         calib_bus: Callable[[str, str, str | None], calibsession.CalibBus] | None = None,
+        mock: bool = False,
     ) -> None:
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
         self._camera_list = camera_list or cli_setup.cameras
         self._on_step = on_step  # the mock bench moves its pretend cables here
         self._detect = detect or (lambda path: cameradetect.detect(path, DETECT_TIMEOUT_S))
-        self._find_lock = threading.Lock()
+        self._camera_lock = threading.Lock()
+        self._probe_thread: threading.Thread | None = None
+        self._release_failed = False
+        self.mock = mock
         self._read_motors = read_motors or (
             lambda role, port, serial: calibcheck.read(role, port, serial, CALIB_READ_TIMEOUT_S)
         )
         self._bus_lock = threading.Lock()  # one serial port open at a time
         self._calib_bus = calib_bus or calibsession.LeRobotCalibBus
         self._session: calibsession.Session | None = None
+        self._calibration_lock = threading.RLock()
         self._last_session: calibsession.Session | None = None  # how the last one ended
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
         self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
         self._lock = threading.Lock()
-        self._probe_lock = threading.Lock()
         self._before: tuple[SerialPort, ...] | None = None
         self._pending: str | None = None
         self._removed: dict[str, SerialPort] = {}
@@ -400,9 +408,11 @@ class Wizard:
         """Open every camera this computer has, one after the other, and measure what each one
         really delivers. The answer is ready to save: a name, a path, a size and a rate that were
         seen, not typed. This opens cameras, so it runs only when the user asks."""
-        if not self._find_lock.acquire(blocking=False):
+        if not self._camera_lock.acquire(blocking=False):
             raise WizardError("a camera search is already running. Wait a moment.")
         try:
+            if self._probe_thread is not None and self._probe_thread.is_alive():
+                raise WizardError("another preview is still running. Wait a moment.")
             candidates = self._camera_list() or (
                 [] if sys.platform.startswith("linux") else [str(i) for i in range(INDEX_SCAN)]
             )
@@ -441,7 +451,7 @@ class Wizard:
                 )
             return {"found": found, "errors": errors[:3], "searched": len(candidates)}
         finally:
-            self._find_lock.release()
+            self._camera_lock.release()
 
     def preview(self, body: dict[str, Any]) -> dict[str, Any]:
         """One frame from one camera, as a data URL, plus what the camera really gave."""
@@ -449,9 +459,11 @@ class Wizard:
             draft = camerasetup.check_draft(self._draft(body, "preview"))
         except camerasetup.CameraSetupError as exc:
             raise WizardError(str(exc)) from exc
-        if not self._probe_lock.acquire(blocking=False):
+        if not self._camera_lock.acquire(blocking=False):
             raise WizardError("another preview is running. Wait a moment.")
         try:
+            if self._probe_thread is not None and self._probe_thread.is_alive():
+                raise WizardError("another preview is still running. Wait a moment.")
             box: dict[str, Any] = {}
 
             def run() -> None:
@@ -461,6 +473,7 @@ class Wizard:
                     box["error"] = exc
 
             thread = threading.Thread(target=run, name="armlab-probe", daemon=True)
+            self._probe_thread = thread
             thread.start()
             thread.join(PROBE_TIMEOUT_S)
             if thread.is_alive():
@@ -469,7 +482,7 @@ class Wizard:
                     f"camera {draft.path!r} did not answer in {PROBE_TIMEOUT_S:.0f} s"
                 )
         finally:
-            self._probe_lock.release()
+            self._camera_lock.release()
         if "error" in box:
             exc = box["error"]
             if isinstance(exc, WizardError):
@@ -559,6 +572,10 @@ class Wizard:
             port = self._roles.get(role)
         if port is None:
             raise WizardError(f"find the {role}'s port first")
+        if self._release_failed or (
+            self._last_session is not None and not self._last_session.released()
+        ):
+            raise WizardError("the previous calibration bus has not been released")
         if not self._bus_lock.acquire(blocking=False):
             raise WizardError("an arm is in use already (a reading or a calibration)")
         try:
@@ -640,19 +657,53 @@ class Wizard:
             raise WizardError(f"find the {role}'s port first")
         return port
 
+    def prepare_update(self, device: DeviceConfig) -> None:
+        """Preselect the current arms when the same adapters can still be found."""
+        ports = self._scan()
+        for role, arm in (("follower", device.robot), ("leader", device.teleop)):
+            stored = SerialPort(arm.port, arm.usb_serial, "")
+            match = portsetup.compare_identity(stored, ports, key=serialports.port_key)
+            if match.status in ("match", "moved", "unverified") and match.port is not None:
+                self._roles[role] = match.port
+
+    def switch_refusal(self, *, allow_calibration: bool = False) -> str | None:
+        """The runtime has stopped admitting setup calls before checking release."""
+        if self._camera_lock.locked() or (
+            self._probe_thread is not None and self._probe_thread.is_alive()
+        ):
+            return "A camera operation is still running. Wait before leaving setup."
+        if not allow_calibration and (self._bus_lock.locked() or self._session is not None):
+            return "Finish or cancel calibration before leaving setup."
+        if self._release_failed or (
+            self._last_session is not None and not self._last_session.released()
+        ):
+            return "The calibration bus has not been released."
+        return None
+
     def calibrate_start(self, role: str) -> dict[str, Any]:
         """Open ``role``'s bus for a calibration: torque off (the follower goes limp)."""
-        port = self._arm(role)
-        if not self._bus_lock.acquire(blocking=False):
-            raise WizardError("an arm is in use already (a reading or a calibration)")
-        session = calibsession.Session(role, self._calib_bus(role, port.device, port.serial_number))
-        self._session = session
-        try:
-            session.start()
-        except calibsession.CalibrationError as exc:
-            self._end_session()
-            raise WizardError(str(exc)) from exc
-        return session.status()
+        with self._calibration_lock:
+            port = self._arm(role)
+            if self._release_failed or (
+                self._last_session is not None and not self._last_session.released()
+            ):
+                raise WizardError("the previous calibration bus has not been released")
+            if not self._bus_lock.acquire(blocking=False):
+                raise WizardError("an arm is in use already (a reading or a calibration)")
+            try:
+                session = calibsession.Session(
+                    role, self._calib_bus(role, port.device, port.serial_number)
+                )
+            except Exception:
+                self._bus_lock.release()
+                raise
+            self._session = session
+            try:
+                session.start()
+            except calibsession.CalibrationError as exc:
+                self._end_session()
+                raise WizardError(str(exc)) from exc
+            return session.status()
 
     def _current(self) -> calibsession.Session:
         if self._session is None:
@@ -672,38 +723,43 @@ class Wizard:
         return session.status()
 
     def calibrate_home(self) -> dict[str, Any]:
-        return self._step(self._current().home)
+        with self._calibration_lock:
+            return self._step(self._current().home)
 
     def calibrate_finish(self) -> dict[str, Any]:
-        return self._step(self._current().finish)
+        with self._calibration_lock:
+            return self._step(self._current().finish)
 
     def calibrate_save(self, calib_id: str, overwrite: bool = False) -> dict[str, Any]:
-        root = calibfiles.lerobot_root()
-        session = self._current()
-        out = self._step(lambda: session.save(root, calib_id, overwrite=overwrite))
-        self._matched[session.role] = {
-            calib_id: calibfiles.current_path(root, session.role, calib_id)
-        }
-        return out
+        with self._calibration_lock:
+            root = calibfiles.lerobot_root()
+            session = self._current()
+            out = self._step(lambda: session.save(root, calib_id, overwrite=overwrite))
+            self._matched[session.role] = {
+                calib_id: calibfiles.current_path(root, session.role, calib_id)
+            }
+            return out
 
     def calibrate_status(self) -> dict[str, Any]:
         """The running calibration, else how the last one ended (an emergency stop ends it from
         another request: the page must learn that it was cancelled, and why)."""
-        session = self._session or self._last_session
-        if session is None:
-            return {"state": "idle"}
-        status = session.status()
-        if session.state in ("error", "saved", "cancelled"):
-            self._end_session()
-        return status
+        with self._calibration_lock:
+            session = self._session or self._last_session
+            if session is None:
+                return {"state": "idle"}
+            status = session.status()
+            if session.state in ("error", "saved", "cancelled"):
+                self._end_session()
+            return status
 
     def calibrate_cancel(self, reason: str = "Cancelled") -> dict[str, Any]:
-        session = self._session
-        if session is None:
-            return {"state": "idle"}
-        session.cancel(reason)
-        self._end_session()
-        return session.status()
+        with self._calibration_lock:
+            session = self._session
+            if session is None:
+                return {"state": "idle"}
+            session.cancel(reason)
+            self._end_session()
+            return session.status()
 
     def _end_session(self) -> None:
         session, self._session = self._session, None
@@ -716,9 +772,10 @@ class Wizard:
     def emergency(self, reason: str) -> None:
         """An emergency stop or a closed panel: end a running calibration (port closed, no file
         changed). The follower's torque is already off while it calibrates."""
-        if self._session is not None:
-            log.warning("calibration stopped: %s", reason)
-            self.calibrate_cancel(reason)
+        with self._calibration_lock:
+            if self._session is not None:
+                log.warning("calibration stopped: %s", reason)
+                self.calibrate_cancel(reason)
 
     def write_calibration_file(self, role: str, calib_id: str) -> dict[str, Any]:
         """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
@@ -740,10 +797,15 @@ class Wizard:
             }
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise WizardError(f"{source} is not a calibration file: {exc}") from exc
+        if self._release_failed or (
+            self._last_session is not None and not self._last_session.released()
+        ):
+            raise WizardError("the previous calibration bus has not been released")
         if not self._bus_lock.acquire(blocking=False):
             raise WizardError("an arm is in use already (a reading or a calibration)")
-        bus = self._calib_bus(role, port.device, port.serial_number)
+        bus = None
         try:
+            bus = self._calib_bus(role, port.device, port.serial_number)
             bus.open()
             calibsession.write_to_motors(bus, calibration, role)
         except calibsession.CalibrationError as exc:
@@ -752,7 +814,11 @@ class Wizard:
             raise WizardError(f"writing to the {role} arm failed: {exc}") from exc
         finally:
             try:
-                bus.close()
+                if bus is not None:
+                    bus.close()
+            except Exception as exc:
+                self._release_failed = True
+                raise WizardError(f"could not close the calibration bus: {exc}") from exc
             finally:
                 self._bus_lock.release()
         self._matched[role] = {calib_id: Path(source)}
@@ -788,7 +854,7 @@ class Wizard:
             out.append(
                 {
                     "name": entry.name,
-                    "valid": not mock,
+                    "valid": mock == self.mock,
                     "same_arms": same,
                     "ids": [str(a.get("id", "")) for a in arms],
                     "cameras": sorted((data.get("cameras") or {}).keys()),
@@ -835,7 +901,7 @@ class Wizard:
             if body.get("update"):
                 # Update an existing device: only ports, ids and cameras change, a backup stays.
                 path, backup, changed = cli_setup.update_device_file(
-                    name, follower, leader, folder, drafts, scan=self._scan
+                    name, follower, leader, folder, drafts, scan=self._scan, mock=self.mock
                 )
                 log.info("device file updated: %s (%s)", path, ", ".join(changed) or "no change")
                 return {
@@ -858,6 +924,7 @@ class Wizard:
                 folder,
                 drafts,
                 force=False,
+                mock=self.mock,
                 scan=self._scan,
             )
         except cli_setup.SetupError as exc:
@@ -985,7 +1052,7 @@ class MockBench:
 
         return Bus(role)
 
-    def wizard(self) -> Wizard:
+    def wizard(self, *, persist_mock: bool = False) -> Wizard:
         return Wizard(
             scan=self.scan,
             probe=self.probe,
@@ -994,6 +1061,7 @@ class MockBench:
             detect=self.detect,
             read_motors=self.read_motors,
             calib_bus=self.calib_bus,
+            mock=persist_mock,
         )
 
 

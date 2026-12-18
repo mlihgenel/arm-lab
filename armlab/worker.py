@@ -248,6 +248,7 @@ class Worker:
         self._thread: threading.Thread | None = None
 
         self._hw_connected = False
+        self._release_failed = False
         self._camera_ok = False
         self._camera_problem: str | None = None  # why the camera is not open
         self._camera_job: threading.Thread | None = None  # reopens the camera off this thread
@@ -328,12 +329,33 @@ class Worker:
         self._thread.start()
         self._preview_enc.start()
 
-    def shutdown(self, timeout: float = BG_SHUTDOWN_TIMEOUT_S + 15.0) -> None:
+    def shutdown(self, timeout: float = BG_SHUTDOWN_TIMEOUT_S + 15.0) -> bool:
         self._quit.set()
         self._wake.set()
-        if self._thread is not None:
+        if self._thread is not None and self._thread.ident is not None:
             self._thread.join(timeout)
-        self._preview_enc.stop()
+        preview_stopped = self._preview_enc.stop()
+        return (
+            preview_stopped
+            and (self._thread is None or not self._thread.is_alive())
+            and not self._hw_connected
+            and not self._release_failed
+            and self._camera_leaked is None
+            and self._camera_job is None
+            and self._rec is None
+        )
+
+    def setup_refusal(self) -> str | None:
+        """The runtime has stopped admitting commands before calling this."""
+        if self.snapshot().worker_stale:
+            return "The control worker is unresponsive."
+        if self._state is not State.DISCONNECTED or self._hw_connected:
+            return "Disconnect the arms before running setup."
+        if self._rec is not None or self._opening is not None:
+            return "Finish the recording before running setup."
+        if self._release_failed or self._camera_leaked is not None or self._camera_job is not None:
+            return "Hardware release could not be confirmed. Restart the agent before setup."
+        return None
 
     def submit(self, cmd: Command) -> Future[Result]:
         fut: Future[Result] = Future()
@@ -352,6 +374,10 @@ class Worker:
 
     def request_estop(self, cmd_id: str) -> Future[Result]:
         return self._fast_request("estop", cmd_id)
+
+    def request_handoff_estop(self, cmd_id: str) -> Future[Result]:
+        """Carry an emergency received during a mode change into the new disconnected worker."""
+        return self._fast_request("handoff_estop", cmd_id)
 
     def snapshot(self) -> StatusSnapshot:
         with self._lock:
@@ -557,28 +583,33 @@ class Worker:
         """Handle waiting stop / estop requests; True if there were any."""
         with self._lock:
             pending, self._fast = self._fast, []
-        # estop first, then stop
-        for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] != "estop"):
+        # estop first, then stop. Publish the safety state before its acknowledgement.
+        replies = []
+        for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] == "stop"):
             try:
-                if kind == "estop":
+                if kind in ("estop", "handoff_estop"):
+                    if kind == "handoff_estop" and self._state is State.DISCONNECTED:
+                        self._set_state(State.ESTOP)
+                    kind = "estop"
                     problem = self._do_estop(t0)
-                    if problem is None:
-                        _resolve(fut, Ack(id=cmd_id, cmd=CommandType.ESTOP.value))
-                    else:  # latched, but the arm did not confirm: never say "confirmed"
-                        _resolve(
-                            fut,
-                            ErrorMsg(id=cmd_id, cmd=kind, code=ErrorCode.INTERNAL, message=problem),
-                        )
+                    reply = (
+                        ErrorMsg(id=cmd_id, cmd=kind, code=ErrorCode.INTERNAL, message=problem)
+                        if problem
+                        else Ack(id=cmd_id, cmd=kind)
+                    )
                 else:
                     self._do_stop()
-                    _resolve(fut, Ack(id=cmd_id, cmd=CommandType.STOP.value))
+                    reply = Ack(id=cmd_id, cmd=kind)
             except Exception as exc:  # noqa: BLE001
                 log.exception("fast path %s failed", kind)
-                _resolve(
-                    fut, ErrorMsg(id=cmd_id, cmd=kind, code=ErrorCode.INTERNAL, message=str(exc))
-                )
+                reply = ErrorMsg(id=cmd_id, cmd=kind, code=ErrorCode.INTERNAL, message=str(exc))
+            replies.append((fut, reply))
         if pending:
-            self._publish(force=True)
+            try:
+                self._publish(force=True)
+            finally:
+                for fut, reply in replies:
+                    _resolve(fut, reply)
         return bool(pending)
 
     # ------------------------------------------------------------------ main loop
@@ -747,11 +778,11 @@ class Worker:
                     # control clock. While the arm moved, a gap is a real control gap.
                     self._last_tick = time.perf_counter() - self._period()
                 self._command_since = None  # only after the tick clock is current again
-            _resolve(fut, result)
             try:
                 self._publish(force=True)
             finally:
                 self._release_opening()  # a dataset being opened is now in the published status
+                _resolve(fut, result)
 
     def _ack(self, cmd: Command) -> Ack:
         return Ack(id=cmd.id, cmd=cmd.type.value)
@@ -1044,6 +1075,9 @@ class Worker:
                 log.error("camera reconnect still running at disconnect: leaked, camera not closed")
                 self._camera_leaked = self._camera_job
             self._camera_job = None
+        if not self._camera_is_leaked():
+            self._camera_leaked = None
+        self._release_failed = self._camera_is_leaked()
         self._camera_failures = 0
         self._camera_retry_at = 0.0
         self._comm_errors.clear()
@@ -1054,19 +1088,23 @@ class Worker:
                     torque_off = cfg.disable_torque_on_disconnect and not keep_follower_torque
                 arm.disconnect(torque_off=torque_off)
             except Exception as exc:  # noqa: BLE001
+                self._release_failed = True
                 log.warning("disconnect failed: %s", exc)
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)  # stop peeking before the camera goes away
         closer = getattr(self.follower, "disconnect_extra_cameras", None)
         if closer is not None:
             try:
-                closer(next(iter(self.device.cameras), None))
+                if closer(next(iter(self.device.cameras), None)) is False:
+                    self._release_failed = True
             except Exception as exc:  # noqa: BLE001
+                self._release_failed = True
                 log.warning("closing the other cameras failed: %s", exc)
         if self.camera is not None and not self._camera_is_leaked():
             try:
                 self.camera.disconnect()
             except Exception as exc:  # noqa: BLE001
+                self._release_failed = True
                 log.warning("camera disconnect failed: %s", exc)
         self._hw_connected = False
         self._camera_ok = False
@@ -1103,7 +1141,9 @@ class Worker:
         return True
 
     def _latch_estop(self) -> None:
-        if self._state != State.ESTOP and is_valid_transition(self._state, State.ESTOP):
+        if self._state not in (State.DISCONNECTED, State.ESTOP) and is_valid_transition(
+            self._state, State.ESTOP
+        ):
             self._set_state(State.ESTOP)
 
     def _latched(self) -> bool:

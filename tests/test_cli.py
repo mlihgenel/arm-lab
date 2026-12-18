@@ -927,3 +927,234 @@ def test_connect_lifetime_lock_blocks_duplicate_tunnel_and_can_retry(cfg, fake_s
     assert opened.tunnel.killed
     assert remote.run(_remote_args(local_port=8124)) == 0
     assert len(fake_ssh["popen"]) == 2
+
+
+def test_start_resolution_allows_only_a_genuinely_empty_profile(cfg):
+    from armlab.cli import daemon
+    from armlab.config import DEFAULT_PORT
+
+    assert daemon._resolve(argparse.Namespace(device=None, port=None)) == (None, DEFAULT_PORT)
+    assert daemon._resolve(argparse.Namespace(device=None, port=8123)) == (None, 8123)
+    with pytest.raises(paths.DeviceNotFound):
+        daemon._resolve(argparse.Namespace(device="missing", port=None))
+    paths.config_dir().mkdir()
+    (paths.config_dir() / "config.yaml").write_text("default_device: missing\n")
+    with pytest.raises(paths.DeviceNotFound):
+        daemon._resolve(argparse.Namespace(device=None, port=None))
+
+
+def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, capsys):
+    import http.cookiejar
+    import urllib.request
+
+    from websockets.sync.client import connect
+
+    from armlab.cli import daemon, panel
+    from armlab.web.sessions import SUBPROTOCOL, TAB_HEADER
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+
+    port = _free_port()
+    try:
+        assert main(["start", "--mock-setup", "--port", str(port)]) == 0
+        report = daemon.status_report(None, port)
+        assert report["running"] and report["setup"]
+        assert report["mode"] == "setup" and report["device"] is None
+        info = json.loads(daemon.pid_file().read_text())
+        assert info["mode"] == "setup" and info["device_path"] is None
+        assert daemon.status_json(port)["mode"] == "setup"
+
+        origin = f"http://127.0.0.1:{port}"
+        ticket = panel.panel_url(port).split("#pair=", 1)[1]
+        cookies = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cookies)
+        )
+
+        def post(path, body, tab_token=None):
+            headers = {"Origin": origin, "Content-Type": "application/json"}
+            if tab_token is not None:
+                headers[TAB_HEADER] = tab_token
+            request = urllib.request.Request(
+                origin + path, data=json.dumps(body).encode(), headers=headers
+            )
+            with opener.open(request, timeout=5) as response:
+                return json.load(response)
+
+        tab_token = post("/api/session", {"ticket": ticket})["tab"]
+        cookie = "; ".join(f"{c.name}={c.value}" for c in cookies if c.path == "/ws")
+        with connect(
+            f"ws://127.0.0.1:{port}/ws",
+            origin=origin,
+            subprotocols=[SUBPROTOCOL, tab_token],
+            additional_headers={"Cookie": cookie},
+            open_timeout=5,
+        ) as ws:
+            assert json.loads(ws.recv(timeout=5))["mode"] == "setup"
+            assert post("/api/session/take", {}, tab_token)["ok"]
+            assert post(
+                "/api/setup/ports/choose",
+                {
+                    "follower": "/dev/mock-follower",
+                    "leader": "/dev/mock-leader",
+                },
+                tab_token,
+            )["ok"]
+            assert (
+                post(
+                    "/api/setup/save",
+                    {
+                        "name": "bench",
+                        "follower_id": "f",
+                        "leader_id": "l",
+                    },
+                    tab_token,
+                )["mode"]
+                == "run"
+            )
+            for _ in range(30):
+                ws.send("ping")
+                if json.loads(ws.recv(timeout=5))["mode"] == "run":
+                    break
+            else:
+                pytest.fail("original websocket did not see run mode")
+            assert main(["status", "--json", "--device", "bench", "--port", str(port)]) == 0
+            result = json.loads(capsys.readouterr().out.splitlines()[-1])
+            assert result["device_matches"] and result["device"] == "bench"
+            assert result["state"] == "DISCONNECTED" and not result["setup"]
+            updated = json.loads(daemon.pid_file().read_text())
+            assert updated["device_path"] == str(paths.resolve_device("bench").path)
+            assert updated["mode"] == "run" and updated["generation"] == 1
+            assert updated["pid"] == info["pid"] and updated["stop_token"] == info["stop_token"]
+            assert post("/api/setup/begin", {}, tab_token)["mode"] == "setup"
+            assert daemon.status_report("bench", port)["setup"]
+            assert post("/api/setup/cancel", {}, tab_token)["mode"] == "run"
+            assert daemon.status_report("bench", port)["device_matches"]
+    finally:
+        assert main(["stop", "--timeout", "20"]) == 0
+
+
+def test_daemon_mode_update_keeps_process_identity(cfg, monkeypatch):
+    from armlab.cli import daemon
+
+    monkeypatch.setattr(daemon.oscompat, "process_identity", lambda *args: "birth")
+    info = {
+        "pid": os.getpid(),
+        "port": 8123,
+        "stop_token": "private",
+        "identity": "birth",
+        "mode": "setup",
+        "generation": 0,
+        "device": None,
+        "device_path": None,
+    }
+    daemon.pid_file().parent.mkdir(parents=True)
+    daemon.pid_file().write_text(json.dumps(info))
+    entry = paths.resolve_device("mock")
+    daemon.update_agent_record(entry, "run", 1, port=8123, token="private")
+    updated = json.loads(daemon.pid_file().read_text())
+    assert updated == {
+        **info,
+        "mode": "run",
+        "generation": 1,
+        "device": "mock",
+        "device_path": str(entry.path),
+    }
+    with pytest.raises(OSError):
+        daemon.update_agent_record(None, "setup", 2, port=8123, token="wrong")
+    assert json.loads(daemon.pid_file().read_text()) == updated
+
+
+def test_status_declines_identity_during_handoff(cfg, monkeypatch):
+    from armlab.cli import daemon
+
+    entry = paths.resolve_device("mock")
+    monkeypatch.setattr(
+        daemon,
+        "_read_pid",
+        lambda: {"port": 8123, "device_path": str(entry.path), "mode": "run", "generation": 2},
+    )
+    monkeypatch.setattr(
+        daemon,
+        "status_json",
+        lambda *args, **kw: {
+            "type": "status",
+            "state": "DISCONNECTED",
+            "mode": "setup",
+            "generation": 1,
+            "transitioning": True,
+        },
+    )
+    monkeypatch.setattr(
+        daemon,
+        "_health_json",
+        lambda port: {
+            "panel_protocol": 1,
+            "setup": True,
+            "mode": "setup",
+            "generation": 1,
+            "transitioning": True,
+        },
+    )
+    report = daemon.status_report("mock", 8123)
+    assert report["mode"] == "setup" and report["transitioning"]
+    assert report["device_matches"] is None and report["device"] is None
+
+
+def test_normal_remote_connect_accepts_new_profilesless_setup(cfg, fake_ssh, monkeypatch):
+    initial = {
+        "running": False,
+        "port": 8000,
+        "panel_protocol": remote.PANEL_PROTOCOL,
+        "profile_available": False,
+        "setup_required": True,
+        "mode": None,
+    }
+    started = {
+        **initial,
+        "running": True,
+        "setup": True,
+        "mode": "setup",
+        "agent_protocol": remote.PANEL_PROTOCOL,
+    }
+    monkeypatch.setattr(
+        remote, "probe_remote", lambda *args, **kw: started if fake_ssh["ssh"] else initial
+    )
+    seen = []
+    monkeypatch.setattr(remote, "_wait_for_tunnel", lambda *args, **kw: seen.append(kw) or True)
+    assert main(["connect", "jet", "--no-browser"]) == 0
+    assert len(fake_ssh["ssh"]) == 1 and "start" in fake_ssh["ssh"][0][-1]
+    assert seen and seen[0].get("setup") is None
+
+
+def test_explicit_unknown_remote_device_is_still_rejected():
+    spec = remote.RemoteSpec("jet", None, "wanted", 8000, 8000, False)
+    with pytest.raises(remote.LaunchError):
+        remote.check_probe(
+            spec,
+            {
+                "running": False,
+                "port": 8000,
+                "profile_available": False,
+                "setup_required": True,
+                "mode": None,
+            },
+        )
+
+
+def test_serve_without_device_starts_real_setup_mode_without_opening_hardware(cfg, monkeypatch):
+    from armlab.agent import __main__ as agent
+
+    seen = []
+
+    def fake_server(runtime, **kwargs):
+        seen.append((runtime.mode_info()["mode"], runtime.public_config()["mock"], kwargs["port"]))
+        runtime.shutdown()
+        return 0
+
+    monkeypatch.setattr(agent, "serve_runtime", fake_server)
+    assert main(["serve", "--no-open", "--log-dir", "", "--port", "8123"]) == 0
+    assert seen == [("setup", False, 8123)]
+    with pytest.raises(SystemExit) as exc:
+        main(["serve", "--device", "missing", "--no-open", "--log-dir", ""])
+    assert exc.value.code == 2

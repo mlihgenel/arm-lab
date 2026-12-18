@@ -194,3 +194,48 @@ def test_lerobot_is_loaded_on_connect_not_at_startup():
         [sys.executable, "-c", code], cwd=root, capture_output=True, text=True, check=True
     )
     assert out.stdout.split() == ["False", "False"], out.stderr
+
+
+def test_failed_motor_write_with_confirmed_port_close_does_not_block_setup():
+    class Serial:
+        is_open = True
+
+        def close(self):
+            self.is_open = False
+
+    bus = _FakeBus04()
+    bus.port_handler.ser = Serial()
+    bus.port_handler.is_open = True
+    arm = _arm(bus)
+    r = make()
+    try:
+        # Use the actual LeRobot disconnect path without opening a real serial port.
+        r.follower.disconnect = arm.disconnect
+        r.worker._cleanup_hw()
+        assert not bus.port_handler.ser.is_open
+        assert r.worker.setup_refusal() is None
+    finally:
+        r.close()
+
+
+def test_confirmed_full_cleanup_clears_previous_release_failure():
+    r = make()
+    try:
+        r.worker._release_failed = True
+        r.worker._cleanup_hw()
+        assert r.worker.setup_refusal() is None
+    finally:
+        r.close()
+
+
+def test_failed_close_is_still_unconfirmed_until_the_same_port_closes(bus):
+    from armlab.hw import lerobot_compat
+
+    bus.connect()
+    bus.dead = True
+    assert lerobot_compat.force_close(bus) is False
+    assert lerobot_compat.port_is_open(bus)
+    assert lerobot_compat.force_close(bus) is False
+    bus.dead = False
+    assert lerobot_compat.force_close(bus) is True
+    assert not lerobot_compat.port_is_open(bus)

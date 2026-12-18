@@ -117,31 +117,45 @@ def problem(version: str | None, python: tuple[int, int] | None = None) -> str |
 
 def port_is_open(bus: Any) -> bool:
     """The serial port is open, even if a failed disconnect left the bus half closed."""
+    if getattr(bus, "_armlab_unreleased_port", None) is not None:
+        return True
     ph = getattr(bus, "port_handler", None)
     if ph is not None:
-        return bool(ph.is_open)
+        return bool(ph.is_open or getattr(getattr(ph, "ser", None), "is_open", False))
     return getattr(bus, "_bus", None) is not None
 
 
-def force_close(bus: Any) -> None:
+def force_close(bus: Any) -> bool:
     """Close the port without talking to the motors (the USB device may be gone)."""
+    # LeRobot clears its connection fields even when close fails. Keep the old handle
+    # until we can actually retry its close; a cleared logical flag is no release proof.
+    pending = getattr(bus, "_armlab_unreleased_port", None)
     ph = getattr(bus, "port_handler", None)
     if ph is not None:
+        serial = pending if pending is not None else getattr(ph, "ser", None)
+        released = True
         try:
-            if ph.ser is not None:
-                ph.ser.close()
+            if serial is not None:
+                serial.close()
+                released = getattr(serial, "is_open", False) is not True
         except Exception as exc:  # noqa: BLE001 - the device may already be gone
             log.debug("closing a dead port: %s", exc)
+            released = getattr(serial, "is_open", None) is False
         ph.is_open = False
         ph.is_using = False
-        return
-    raw = getattr(bus, "_bus", None)
+        bus._armlab_unreleased_port = None if released else serial
+        return released
+    raw = pending if pending is not None else getattr(bus, "_bus", None)
+    released = True
     if raw is not None:
         try:
             raw.close()
         except Exception as exc:  # noqa: BLE001
             log.debug("closing a dead port: %s", exc)
+            released = False
         bus._bus = None  # 0.7's own _close() keeps it set when close() raises
+    bus._armlab_unreleased_port = None if released else raw
+    return released
 
 
 # ---------------------------------------------------------------- dataset writer

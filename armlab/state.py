@@ -36,7 +36,7 @@ ALLOWED: dict[S, frozenset[C]] = {
 }
 
 VALID_TRANSITIONS: dict[S, frozenset[S]] = {
-    S.DISCONNECTED: frozenset({S.CONNECTING}),
+    S.DISCONNECTED: frozenset({S.CONNECTING, S.ESTOP}),
     S.CONNECTING: frozenset({S.IDLE, S.ERROR, S.DISCONNECTED}),
     S.IDLE: frozenset(
         {S.TELEOP, S.RECORDING, S.REPLAY, S.PARKING, S.DISCONNECTED, S.ESTOP, S.ERROR}

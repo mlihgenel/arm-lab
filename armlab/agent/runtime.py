@@ -1,0 +1,585 @@
+"""Own the active worker and the handoff between setup and run."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from armlab import paths
+from armlab.config import SafetyConfig, load_device
+from armlab.jobs.manager import JobManager
+from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
+from armlab.setupmode import MockBench, SetupWorker, Wizard, WizardError
+
+if TYPE_CHECKING:
+    from armlab.web.app import WorkerLike
+    from armlab.worker import Worker
+
+log = logging.getLogger(__name__)
+TRANSITION_SHUTDOWN_TIMEOUT_S = 5.0
+
+
+class RuntimeConflict(RuntimeError):
+    """An incompatible operation or mode; the panel should show the reason."""
+
+
+class AgentRuntime:
+    """One stable API dependency, with at most one owner of the hardware.
+
+    The lock protects admission and publication. Slow setup, worker shutdown and construction
+    happen outside it, so status and safety requests can still reach the runtime.
+    """
+
+    def __init__(
+        self,
+        worker: WorkerLike | None = None,
+        *,
+        wizard: Wizard | None = None,
+        entry: paths.DeviceEntry | None = None,
+        safety: SafetyConfig | None = None,
+        faults: frozenset[str] = frozenset(),
+        build: Callable[[paths.DeviceEntry], Worker] | None = None,
+        on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._worker = worker if worker is not None else SetupWorker(wizard)
+        self._wizard = wizard
+        self.entry = entry
+        self.safety = safety
+        self.faults = faults
+        self._build = build
+        self._on_mode_change = on_mode_change
+        self._managed = safety is not None or build is not None
+        self.jobs = JobManager(recording=self.recording_dataset) if self._managed else None
+        self._clients = 0
+        self._client_gone_pending = False
+        self._operations = 0
+        self._commands: set[Future] = set()
+        self._transitioning = False
+        self._transition_done = threading.Event()
+        self._transition_done.set()
+        self._closing = False
+        self._blocked = False
+        self._stranded: Worker | None = None
+        self._estop_pending = False
+        self._generation = 0
+        self._saved: tuple[dict, dict] | None = None
+        self._setup_profile: dict | None = None
+
+    @classmethod
+    def running(
+        cls,
+        entry: paths.DeviceEntry,
+        safety: SafetyConfig,
+        faults: frozenset[str] = frozenset(),
+        *,
+        on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
+    ) -> AgentRuntime:
+        runtime = cls(entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change)
+        runtime._worker = runtime._build_worker(entry)
+        return runtime
+
+    def _build_worker(self, entry: paths.DeviceEntry) -> Worker:
+        if self._build is not None:
+            return self._build(entry)
+        from armlab.hw.factory import backend_versions, build_backends, build_dataset_factory
+        from armlab.worker import Worker
+
+        assert self.safety is not None and self.jobs is not None
+        device = load_device(entry.path)
+        follower, leader, camera = build_backends(device, self.faults)
+        # Backend construction is lazy: only Connect opens arms and cameras.
+        return Worker(
+            device,
+            self.safety,
+            follower,
+            leader,
+            camera,
+            versions=backend_versions(device),
+            rest_path=paths.rest_pose_file(entry),
+            dataset_factory=build_dataset_factory(device, follower, self.faults),
+            dataset_busy=self.jobs.dataset_busy,
+            dataset_guard=self.jobs.exclusive,
+        )
+
+    def start(self) -> None:
+        if self._managed and self._wizard is None:
+            self._worker.start()
+            self.jobs.start()
+
+    @property
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def device_spec(self) -> str | None:
+        with self._lock:
+            return str(self.entry.path) if self.entry is not None else None
+
+    def mode_info(self) -> dict:
+        with self._lock:
+            return self._mode_info_locked()
+
+    def _mode_info_locked(self) -> dict:
+        setup = self._wizard is not None
+        return {
+            "mode": "setup" if setup else "run",
+            "setup": setup,
+            "transitioning": self._transitioning,
+            "generation": self._generation,
+        }
+
+    def snapshot(self) -> StatusSnapshot:
+        with self._lock:
+            snap = self._worker.snapshot()
+            updates = {
+                "mode": "setup" if self._wizard is not None else "run",
+                "transitioning": self._transitioning,
+                "generation": self._generation,
+                "clients": self._clients,
+            }
+            if self._blocked:
+                updates.update(
+                    worker_stale=True, message="Hardware release not confirmed. Restart the agent."
+                )
+            elif self._transitioning and snap.worker_stale:
+                updates.update(
+                    worker_stale=False, failure_hint=None, message="Changing agent mode."
+                )
+            if self._estop_pending and self._wizard is not None:
+                updates["state"] = State.ESTOP
+            return snap.model_copy(update=updates)
+
+    def public_config(self) -> dict:
+        with self._lock:
+            return {
+                **self._worker.public_config(),
+                **self._mode_info_locked(),
+                "setup_cancel": self._wizard is not None and self._setup_profile is not None,
+                "setup_profile": self._setup_profile,
+            }
+
+    def _check_available(self) -> None:
+        if self._transitioning or self._closing:
+            raise RuntimeConflict("A mode change is in progress. Wait a moment.")
+        if self._blocked:
+            raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
+
+    @contextlib.contextmanager
+    def operation(self, *, setup: bool = False):
+        with self._lock:
+            self._check_available()
+            if setup and self._wizard is None:
+                raise RuntimeConflict("The agent is in run mode.")
+            if setup and self._client_gone_pending:
+                raise RuntimeConflict("The previous panel is releasing calibration.")
+            if not setup and self._wizard is not None:
+                raise RuntimeConflict("Finish setup first.")
+            owner = self._wizard if setup else self._worker
+            self._operations += 1
+        try:
+            yield owner
+        finally:
+            with self._lock:
+                self._operations -= 1
+
+    def wizard_call(self, method: str, *args):
+        with self.operation(setup=True) as wizard:
+            return getattr(wizard, method)(*args)
+
+    def submit(self, cmd: Command) -> Future:
+        with self._lock:
+            try:
+                self._check_available()
+            except RuntimeConflict as exc:
+                return self._completed(
+                    ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=str(exc))
+                )
+            self._commands = {fut for fut in self._commands if not fut.done()}
+            future = self._worker.submit(cmd)
+            if not future.done():
+                self._commands.add(future)
+            return future
+
+    @staticmethod
+    def _completed(reply: Ack | ErrorMsg) -> Future:
+        future = Future()
+        future.set_result(reply)
+        return future
+
+    def _safety_request(self, cmd_id: str, *, estop: bool) -> Future:
+        name = "estop" if estop else "stop"
+        with self._lock:
+            if self._blocked:
+                self._estop_pending |= estop
+                return self._completed(
+                    ErrorMsg(
+                        id=cmd_id,
+                        cmd=name,
+                        code=ErrorCode.INTERNAL,
+                        message="Hardware release could not be confirmed.",
+                    )
+                )
+            if self._transitioning:
+                # A handoff is admitted only when motion is impossible. Save the latch for the
+                # next worker, or keep it if the transition fails and setup stays open.
+                self._estop_pending |= estop
+                return self._completed(Ack(id=cmd_id, cmd=name))
+            worker = self._worker
+            request = worker.request_estop if estop else worker.request_stop
+            if self._wizard is None:
+                # The run worker enqueues a fast request and wakes its control thread. Never
+                # send this via the shared HTTP thread pool, which can be busy with disk work.
+                self._commands = {fut for fut in self._commands if not fut.done()}
+                future = request(cmd_id)
+                if not future.done():
+                    self._commands.add(future)
+                return future
+            self._operations += 1
+
+        # The wizard may be closing a serial session. Keep the ASGI loop responsive and
+        # continue the safety operation even if the HTTP client times out or goes away.
+        future = Future()
+        future.set_running_or_notify_cancel()
+
+        def stop_setup() -> None:
+            try:
+                reply = request(cmd_id).result()
+            except Exception as exc:
+                with self._lock:
+                    self._operations -= 1
+                future.set_exception(exc)
+            else:
+                with self._lock:
+                    self._operations -= 1
+                future.set_result(reply)
+
+        try:
+            threading.Thread(target=stop_setup, name="armlab-setup-stop", daemon=True).start()
+        except RuntimeError:
+            stop_setup()
+        return future
+
+    def request_estop(self, cmd_id: str) -> Future:
+        return self._safety_request(cmd_id, estop=True)
+
+    def request_stop(self, cmd_id: str) -> Future:
+        return self._safety_request(cmd_id, estop=False)
+
+    def set_clients(self, n: int) -> None:
+        with self._lock:
+            self._clients = n
+            self._worker.set_clients(n)
+
+    def client_gone(self) -> None:
+        with self._lock:
+            worker = self._worker
+            if self._transitioning:
+                self._client_gone_pending = True
+                return
+            if self._wizard is None:
+                worker.client_gone()  # The run worker only sets a flag.
+                return
+            if self._client_gone_pending:
+                return
+            self._client_gone_pending = True
+            self._operations += 1
+
+        def release() -> None:
+            try:
+                worker.client_gone()
+            finally:
+                with self._lock:
+                    self._client_gone_pending = False
+                    self._operations -= 1
+
+        # A calibration can be inside a serial call. Never block status pushes or other
+        # viewers' safety requests while the previous panel's calibration closes.
+        try:
+            threading.Thread(target=release, name="armlab-setup-release", daemon=True).start()
+        except RuntimeError:
+            release()
+
+    def recording_dataset(self) -> str | None:
+        # JobManager may call this while holding its own lock. Never acquire the runtime lock.
+        worker = self._worker
+        return worker.recording_dataset() if hasattr(worker, "recording_dataset") else None
+
+    def datasets(self) -> list[dict]:
+        with self._lock:
+            if self._wizard is not None or self._transitioning:
+                return []
+        with self.operation() as worker:
+            return worker.datasets()
+
+    def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
+        with self.operation() as worker:
+            return worker.delete_dataset(name, dataset_id)
+
+    def camera_jpeg(self) -> bytes | None:
+        with self._lock:
+            if self._wizard is not None or self._transitioning:
+                return None
+        with self.operation() as worker:
+            return worker.camera_jpeg()
+
+    def preview_owner(self) -> WorkerLike | None:
+        with self._lock:
+            if self._transitioning or self._blocked or not self._worker.preview_active():
+                return None
+            return self._worker
+
+    def is_preview_owner(self, worker: WorkerLike) -> bool:
+        with self._lock:
+            return not self._transitioning and not self._blocked and worker is self._worker
+
+    @contextlib.contextmanager
+    def _transition(self, *, setup: bool, cancel: bool = False):
+        with self._lock:
+            self._check_available()
+            if (self._wizard is not None) != setup:
+                raise RuntimeConflict("The agent is not in the required mode.")
+            if self._operations or any(not fut.done() for fut in self._commands):
+                raise RuntimeConflict("Another operation is still running. Wait a moment.")
+            if setup:
+                if cancel:
+                    if self._setup_profile is None or self.entry is None:
+                        raise RuntimeConflict("First-time setup cannot be cancelled.")
+                    if self._saved is not None:
+                        raise RuntimeConflict("The device was saved. Retry Save to finish setup.")
+                if reason := self._wizard.switch_refusal(allow_calibration=cancel):
+                    raise RuntimeConflict(reason)
+            elif reason := self._worker.setup_refusal():
+                raise RuntimeConflict(reason)
+            self._transitioning = True
+            self._transition_done.clear()
+        try:
+            yield
+        finally:
+            # If the handoff was refused before the old run worker stopped, latch the
+            # emergency there; _publish_run handles successful run publications.
+            while True:
+                with self._lock:
+                    if self._estop_pending and self._wizard is None and not self._blocked:
+                        worker = self._worker
+                        self._estop_pending = False
+                    else:
+                        self._transitioning = False
+                        self._transition_done.set()
+                        gone = self._client_gone_pending
+                        self._client_gone_pending = False
+                        break
+                try:
+                    self._latch(worker)
+                except Exception:
+                    log.exception("could not latch emergency stop after a refused transition")
+                    with self._lock:
+                        self._blocked = True
+            if gone:
+                self.client_gone()
+
+    @staticmethod
+    def _latch(worker: Worker) -> None:
+        answer = worker.request_handoff_estop("mode-change-estop").result(timeout=5)
+        if not isinstance(answer, Ack) or worker.snapshot().state is not State.ESTOP:
+            raise RuntimeConflict("E-STOP could not be confirmed.")
+
+    def _publish_run(self, entry: paths.DeviceEntry, worker: Worker) -> None:
+        latched = False
+        while True:
+            with self._lock:
+                if self._closing:
+                    raise RuntimeConflict("The agent is shutting down.")
+                if not self._estop_pending or latched:
+                    worker.set_clients(self._clients)
+                    self._worker = worker
+                    self._wizard = None
+                    self.entry = entry
+                    self._generation += 1
+                    self._estop_pending = False
+                    self._setup_profile = None
+                    self._saved = None
+                    return
+            self._latch(worker)
+            latched = True
+
+    @staticmethod
+    def _stop_worker(worker: Worker, timeout: float | None = None) -> bool:
+        try:
+            return worker.shutdown() if timeout is None else worker.shutdown(timeout=timeout)
+        except Exception:
+            log.exception("worker shutdown failed")
+            return False
+
+    def _start_run(self, entry: paths.DeviceEntry) -> None:
+        with self._lock:
+            if self._closing:
+                raise RuntimeConflict("The agent is shutting down.")
+        worker = self._build_worker(entry)
+        old_entry, old_mode, old_generation = self.entry, self.mode_info()["mode"], self.generation
+        recorded = False
+        try:
+            with self._lock:
+                if self._closing:
+                    raise RuntimeConflict("The agent is shutting down.")
+            worker.start()
+            if worker.snapshot().worker_stale:
+                raise RuntimeError("The new control worker did not start.")
+            self.jobs.start(paused=True)
+            if self._on_mode_change is not None:
+                self._on_mode_change(entry, "run", old_generation + 1)
+                recorded = True
+            self._publish_run(entry, worker)
+            self.jobs.resume()
+        except Exception:
+            # No subsequent setup operation may open hardware until this candidate is gone.
+            if not self._stop_worker(worker):
+                with self._lock:
+                    self._blocked = True
+                    self._stranded = worker
+            if recorded:
+                try:
+                    self._on_mode_change(old_entry, old_mode, old_generation)
+                except Exception:
+                    log.exception("could not restore the agent record")
+                    with self._lock:
+                        self._blocked = True
+            raise
+
+    def _require_managed(self) -> None:
+        if not self._managed:
+            raise RuntimeConflict("Mode changes are unavailable in this agent.")
+
+    def save(self, body: dict) -> dict:
+        if not self._managed:
+            return self.wizard_call("save", body)
+        with self._transition(setup=True):
+            wizard = self._wizard
+            assert wizard is not None
+            if self._setup_profile is not None and (
+                not body.get("update") or body.get("name") != self.entry.name
+            ):
+                raise WizardError("Update the current device when re-running setup.")
+            if self._saved is not None and body == self._saved[0]:
+                saved = self._saved[1]
+            else:
+                # After a successful file write with a failed worker start, allow edits
+                # through the existing backup-preserving update path.
+                save_body = body
+                if self._saved is not None and body.get("name") == self._saved[1]["name"]:
+                    save_body = {**body, "update": True}
+                saved = wizard.save(save_body)
+                self._saved = (dict(body), saved)
+            try:
+                entry = paths.resolve_device(saved["path"])
+                self._start_run(entry)
+            except Exception as exc:
+                log.exception("could not activate the saved device")
+                raise WizardError(
+                    f"Device saved, but could not start it: {exc}. Try Save again."
+                ) from exc
+            return {**saved, "mode": "run"}
+
+    def begin_setup(self) -> dict:
+        self._require_managed()
+        with self._transition(setup=False):
+            entry = self.entry
+            if (
+                entry is None
+                or entry.builtin
+                or entry.path.parent.resolve() != paths.devices_dir().resolve()
+            ):
+                raise RuntimeConflict(
+                    "Only a user device in the devices folder can be set up again."
+                )
+            old = self._worker
+            if not self.jobs.pause_if_idle():
+                raise RuntimeConflict("Finish queued or running jobs before running setup.")
+            try:
+                if self._on_mode_change is not None:
+                    self._on_mode_change(entry, "setup", self.generation + 1)
+            except OSError as exc:
+                self.jobs.resume()
+                raise WizardError(str(exc)) from exc
+            if not self._stop_worker(old):
+                if self._on_mode_change is not None:
+                    try:
+                        self._on_mode_change(entry, "run", self.generation)
+                    except Exception:
+                        log.exception("could not restore the agent record")
+                with self._lock:
+                    self._blocked = True
+                raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
+            try:
+                device = old.device
+                wizard = MockBench().wizard(persist_mock=True) if device.is_mock else Wizard()
+                profile = old.public_config()
+                profile["calibration_dir"] = device.calibration_dir
+                profile["name"] = entry.name
+                wizard.prepare_update(device)
+            except Exception as exc:
+                try:
+                    self._start_run(entry)
+                except Exception:
+                    with self._lock:
+                        self._blocked = True
+                    log.exception("could not restore run mode")
+                raise WizardError(f"Could not open setup: {exc}") from exc
+            with self._lock:
+                if self._closing:
+                    raise RuntimeConflict("The agent is shutting down.")
+                self._worker = SetupWorker(wizard)
+                self._worker.set_clients(self._clients)
+                self._wizard = wizard
+                self._setup_profile = profile
+                self._generation += 1
+            return {"mode": "setup"}
+
+    def cancel_setup(self) -> dict:
+        self._require_managed()
+        with self._transition(setup=True, cancel=True):
+            assert self._wizard is not None
+            self._wizard.emergency("Setup cancelled")
+            if reason := self._wizard.switch_refusal():
+                raise RuntimeConflict(reason)
+            try:
+                self._start_run(self.entry)
+            except Exception as exc:
+                log.exception("could not restore run mode")
+                raise WizardError(f"Could not return to the device: {exc}") from exc
+            return {"mode": "run"}
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._closing = True
+        timed_out = not self._transition_done.wait(TRANSITION_SHUTDOWN_TIMEOUT_S)
+        if timed_out:
+            log.warning("mode transition did not finish before shutdown; closing active owner")
+        with self._lock:
+            wizard, worker, stranded = self._wizard, self._worker, self._stranded
+        if self.jobs is not None:
+            self.jobs.stop()
+        timeout = TRANSITION_SHUTDOWN_TIMEOUT_S if timed_out else None
+        if wizard is not None:
+            if timed_out:
+                cleanup = threading.Thread(
+                    target=wizard.emergency,
+                    args=("The setup page stopped",),
+                    name="armlab-shutdown-setup",
+                    daemon=True,
+                )
+                cleanup.start()
+                cleanup.join(timeout)
+                if cleanup.is_alive():
+                    log.error("setup hardware release did not finish during shutdown")
+            else:
+                wizard.emergency("The setup page stopped")
+        elif self._managed:
+            self._stop_worker(worker, timeout)
+        if stranded is not None:
+            self._stop_worker(stranded, timeout)

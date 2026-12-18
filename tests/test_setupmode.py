@@ -122,7 +122,7 @@ def test_preview_refuses_bad_cameras_before_opening_anything(wizard):
             wizard.preview(body)
 
 
-def test_a_camera_that_hangs_times_out_and_frees_the_slot(bench, monkeypatch):
+def test_a_camera_that_hangs_keeps_the_slot_until_it_releases(bench, monkeypatch):
     import threading
 
     from armlab import setupmode
@@ -137,8 +137,16 @@ def test_a_camera_that_hangs_times_out_and_frees_the_slot(bench, monkeypatch):
     wizard = Wizard(scan=bench.scan, probe=hang, camera_list=bench.camera_list)
     with pytest.raises(WizardError, match="did not answer"):
         wizard.preview({"path": "0"})
-    release.set()
-    # The slot is free again for the next preview.
+    try:
+        with pytest.raises(WizardError, match="still running"):
+            wizard.preview({"path": "0"})
+        with pytest.raises(WizardError, match="still running"):
+            wizard.find_cameras()
+    finally:
+        release.set()
+        thread = getattr(wizard, "_probe_thread", None)
+        if thread is not None:
+            thread.join(2)
     wizard._probe = bench.probe
     assert wizard.preview({"path": "/dev/v4l/by-id/mock-front-video-index0"})["image"]
 
@@ -242,13 +250,13 @@ def test_bad_bodies_are_400_not_500(client):
     assert client.post("/api/setup/camera/preview", json={"path": []}).status_code == 400
 
 
-def test_setup_routes_exist_only_in_setup_mode(dirs):
+def test_setup_routes_refuse_run_mode(dirs):
     class Plain(SetupWorker):
         pass
 
     app = webapp.create_app(Plain(), sessions=None)
     with TestClient(app, base_url="http://localhost") as c:
-        assert c.get("/api/setup/ports").status_code == 404
+        assert c.get("/api/setup/ports").status_code == 409
 
 
 def test_setup_mode_has_no_arm_to_command_but_estop_still_answers(client):

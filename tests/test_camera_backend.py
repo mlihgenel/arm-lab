@@ -143,3 +143,62 @@ def test_the_preview_reader_names_its_camera():
     with pytest.raises(CameraFrameError, match="'front' is not connected") as raised:
         camera.read_latest(200)
     assert raised.value.camera == "front"
+
+
+def test_camera_release_requires_the_original_reader_to_stop():
+    from armlab.hw.lerobot_backend import LeRobotCamera
+
+    release = threading.Event()
+    reader = threading.Thread(target=release.wait, daemon=True)
+    reader.start()
+    cam = FakeCam()
+    cam.connect()
+    cam.thread = reader
+    arm = arm_with(front=cam)
+    camera = LeRobotCamera(arm, "front")
+
+    def disconnect():
+        cam.is_connected = False
+        cam.thread = None  # the SDK forgets it even though the reader is still running
+
+    cam.disconnect = disconnect
+    try:
+        with pytest.raises(RuntimeError, match="reader did not stop"):
+            camera.disconnect()
+        with pytest.raises(RuntimeError, match="release could not be confirmed"):
+            camera.connect()
+        with pytest.raises(RuntimeError, match="release could not be confirmed"):
+            camera.disconnect()
+    finally:
+        release.set()
+        reader.join(2)
+
+
+def test_camera_can_reopen_when_the_late_reader_has_stopped():
+    from armlab.hw.lerobot_backend import LeRobotCamera
+
+    release = threading.Event()
+    reader = threading.Thread(target=release.wait, daemon=True)
+    reader.start()
+    cam = FakeCam()
+    cam.connect()
+    cam.thread = reader
+    arm = arm_with(front=cam)
+    camera = LeRobotCamera(arm, "front")
+
+    def disconnect():
+        cam.is_connected = False
+        cam.thread = None
+
+    cam.disconnect = disconnect
+    try:
+        with pytest.raises(RuntimeError, match="reader did not stop"):
+            camera.disconnect()
+        with pytest.raises(RuntimeError, match="release could not be confirmed"):
+            camera.connect()
+    finally:
+        release.set()
+        reader.join(2)
+    camera.connect()
+    assert cam.is_connected
+    assert cam.connects == 2

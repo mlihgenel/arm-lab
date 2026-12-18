@@ -216,6 +216,9 @@ class StatusSnapshot(BaseModel):
     t: float = Field(default_factory=time.time)
     seq: int = 0
     state: State = State.DISCONNECTED
+    mode: Literal["setup", "run"] = "run"
+    transitioning: bool = False
+    generation: int = 0
     hz: float | None = None
     worker_stale: bool = False
     failure_hint: FailureHint | None = None
