@@ -268,6 +268,8 @@ class Worker:
         self._temp: dict[str, dict[str, float]] = {}
         self._health_at: dict[str, float] = {}
         self._snap_health_at: dict[str, float] = {}
+        self._health_arm_idx = 0
+        self._health_warnings: dict[str, list[str]] = {}
         self._voltage: dict[str, float | None] = {}
         self._calib: dict[str, CalibrationStatus] = {}
         self._preview = "normal"  # user's choice; applied whenever a camera is connected
@@ -720,16 +722,27 @@ class Worker:
             if self._state == State.TELEOP:
                 self._teleop_step(now, lead)
             elif self._state == State.PARKING:
-                self._parking_step(now)
+                foll = self._parking_step(now)
             elif self._state in REC_STATES:
                 foll = self._record_step(now, lead)
+            observed = self._state == State.RECORDING and foll is not None
             if foll is None:
-                foll = self.follower.read_positions() if self._hw_connected else {}
+                prev_foll = self._joints.get("follower")
+                if not self._hw_connected:
+                    foll = {}
+                elif (
+                    not prev_foll
+                    or time.perf_counter() - self._last_publish >= PUBLISH_MIN_INTERVAL_S
+                ):
+                    foll = self.follower.read_positions()
+                else:
+                    foll = prev_foll
             self._joints = {"follower": foll, "leader": lead}
-            if self._hw_connected and now >= self._next_health:
-                self._next_health = (
-                    now + self.device.loop.health_every_n / self.device.loop.teleop_hz
-                )
+            defer_health = observed and self._rec is not None and self._rec.every > 1
+            if self._hw_connected and now >= self._next_health and not defer_health:
+                arms = self._arms()
+                step = (self.device.loop.health_every_n / self.device.loop.teleop_hz) / len(arms)
+                self._next_health = now + step
                 self._health_check()
         self._tick_stamps.append(now)
         self._next_t = max(self._next_t + self._period(), time.perf_counter())
@@ -1118,6 +1131,8 @@ class Worker:
         self._camera_ok = False
         self._camera_problem = None
         self._joints = {}
+        self._health_arm_idx = 0
+        self._health_warnings = {}
         self._torque = None
 
     def _do_stop(self) -> None:
@@ -1225,23 +1240,27 @@ class Worker:
     # ------------------------------------------------------------------ safety
 
     def _health_check(self) -> None:
-        warnings: list[str] = []
-        for role, arm, _ in self._arms():
-            h = arm.read_health()
-            now = time.perf_counter()
-            self._voltage[role] = h.voltage_v
-            self._temp[role] = h.temperature_c
-            self._health_at[role] = now
-            events, suspicious = self._health_filter.update(role, h, now)
-            for text in suspicious:
-                log.warning("suspicious health reading: %s", text)
-            if suspicious:
-                self._metrics["suspicious_readings"] = float(self._health_filter.suspicious_total)
-            for ev in events:
-                if ev.level == "stop":
-                    self._trip(ev)
-                    return
-                warnings.append(ev.message)
+        arms = self._arms()
+        role, arm, _ = arms[self._health_arm_idx % len(arms)]
+        self._health_arm_idx += 1
+        h = arm.read_health()
+        now = time.perf_counter()
+        self._voltage[role] = h.voltage_v
+        self._temp[role] = h.temperature_c
+        self._health_at[role] = now
+        events, suspicious = self._health_filter.update(role, h, now)
+        for text in suspicious:
+            log.warning("suspicious health reading: %s", text)
+        if suspicious:
+            self._metrics["suspicious_readings"] = float(self._health_filter.suspicious_total)
+        role_warnings: list[str] = []
+        for ev in events:
+            if ev.level == "stop":
+                self._trip(ev)
+                return
+            role_warnings.append(ev.message)
+        self._health_warnings[role] = role_warnings
+        warnings = [w for r, _, _ in arms for w in self._health_warnings.get(r, ())]
         if self._rec is not None and self._rec.camera_note:
             warnings.append(self._rec.camera_note)
         elif camera := self._camera_trouble():
@@ -1573,23 +1592,23 @@ class Worker:
             goal = lead
         self._send(goal)
 
-    def _parking_step(self, now: float) -> None:
+    def _parking_step(self, now: float) -> Positions | None:
         mv = self._move
         if mv is None or mv.target is None:
             self._set_state(State.IDLE)
-            return
+            return None
         self._send(lerp(mv.start, mv.target, mv.alpha(now)))
         if not mv.done(now):
-            return
+            return None
         # The ramp is over; keep commanding the target until the follower has really arrived
         # (max_relative_target can make it lag) or the settle time runs out.
         target, _ = clip(mv.target, self._limits)
         pos = self.follower.read_positions()
         if self._trip_control_timeout(time.perf_counter()):
-            return
+            return pos
         err = max((abs(pos[j] - target[j]) for j in target if j in pos), default=0.0)
         if err > SETTLE_TOLERANCE and now - mv.t0 < mv.duration + SETTLE_MAX_S:
-            return
+            return pos
         if err > SETTLE_TOLERANCE:
             log.warning("rest pose not fully reached (max error %.1f)", err)
         then = mv.then
@@ -1597,8 +1616,9 @@ class Worker:
         if then == "disconnect":
             self.follower.torque(False)
             self._do_disconnect()
-        else:
-            self._set_state(State.IDLE)
+            return None
+        self._set_state(State.IDLE)
+        return pos
 
     def _send(self, goal: Positions) -> Positions:
         clipped, hit = clip(goal, self._limits)

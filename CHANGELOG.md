@@ -39,7 +39,9 @@ First release as arm-lab.
 - Performance: the camera preview is encoded only while somebody watches the stream (agent CPU on a
   quiet panel 20-28 % to 2 % of one core: Apple M1, mock device, teleop, measured in-process), `tick_p99_ms` now includes publishing, and the two HTTP
   middlewares are plain ASGI. Added `armlab benchmark` (read-only tick ring + `/api/benchmark/samples`,
-  phase-by-phase JSON reports, `--attach`, `--compare`, isolated mock default).
+  phase-by-phase JSON reports, `--attach`, `--compare`, isolated mock default). Staggered periodic
+  health reads one arm per health tick (preserving per-arm cadence and deferring past recording
+  observe ticks) and limited display-only follower position reads to the publish cadence.
 - CLI: a busy dataset is exit code 2 everywhere, errors are `error:` messages instead of tracebacks,
   `setup` refuses names no command could find, and `connect` accepts `.yml` device files.
   The unused failure hints `camera_lost`, `joint_limit` and `overcurrent` are removed.
