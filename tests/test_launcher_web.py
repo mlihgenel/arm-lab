@@ -64,7 +64,7 @@ class FakeRemote:
                 raise LaunchError("SSH failed")
             return {"recording": self.recording}
 
-        def pair(spec, tunnel, *, web):
+        def pair(spec, tunnel, *, web, allow_setup=False):
             self.pairs += 1
             return f"http://127.0.0.1:9000/#pair=fresh{self.pairs}"
 
@@ -76,10 +76,13 @@ class FakeRemote:
 @pytest.fixture
 def fake_local(monkeypatch):
     started: list[str | None] = []
+    switches: list[bool] = []
+    monkeypatch.setattr(web, "switches", switches, raising=False)
 
     @contextlib.contextmanager
-    def local_launch(device, port):
+    def local_launch(device, port, *, setup, switch, mock_setup):
         started.append(device)
+        switches.append(switch)
         yield launcher.LocalReady(object(), 8791, False)
 
     monkeypatch.setattr(launcher, "local_launch", local_launch)
@@ -195,7 +198,7 @@ def test_demo_opens_through_local_launch_and_a_second_open_gets_a_fresh_link(cfg
     assert fake_local == [str(web.paths.BUILTIN_DEVICES / "mock.yaml")]
     again = client.post("/api/open", json={"id": "demo:mock"}).json()
     assert again["url"] == "http://x:8791/#pair=p"
-    assert len(fake_local) == 1  # reused, not started again
+    assert len(fake_local) == 2  # local_launch reuses a running agent, or starts a stopped one
     assert client.get("/api/choices").json()["current"]["id"] == "demo:mock"
 
 
@@ -271,5 +274,145 @@ def test_web_flags_are_checked(cfg, capsys):
     from armlab.cli import main
 
     assert main(["open", "--web-port", "8790", "--demo"]) == 2
-    assert "--web-port only applies to --web" in capsys.readouterr().err
+    assert "--web-port only applies" in capsys.readouterr().err
     assert main(["open", "--web", "--local-port", "9000"]) == 2
+
+
+def test_panel_links_carry_the_list_port_and_the_choice_is_remembered(cfg, fake_local):
+    client = paired(web.Controller(agent_port=8791, web_port=8790))
+    assert client.post("/api/open", json={"id": "demo:mock"}).json()["url"] == (
+        "http://x:8791/#pair=p&launcher=8790"
+    )
+    assert launcher.last_choice().kind == "demo"
+
+
+def test_the_last_device_is_offered_once_and_never_stops_another_agent(cfg, fake_local):
+    client = paired(web.Controller(auto="demo:mock"))
+    assert client.get("/api/choices").json()["auto"] == "demo:mock"
+    assert client.get("/api/choices").json()["auto"] is None  # Change device shows the list
+    client.post("/api/open", json={"id": "demo:mock", "auto": True})
+    client.post("/api/open", json={"id": "demo:mock"})
+    assert web.switches == [False, True]
+
+
+def test_a_failed_open_is_not_remembered(cfg, monkeypatch):
+    @contextlib.contextmanager
+    def refused(*args, **kwargs):
+        raise LaunchError("port in use")
+        yield
+
+    monkeypatch.setattr(launcher, "local_launch", refused)
+    client = paired(web.Controller())
+    assert client.post("/api/open", json={"id": "demo:mock"}).status_code == 400
+    assert launcher.last_choice() is None
+
+
+def test_labels_do_not_repeat_the_heading_they_are_listed_under(cfg):
+    labels = {c["id"]: c["label"] for c in web.Controller().listing()["choices"]}
+    assert labels["remote:orin"] == "orin"
+    assert labels["demo:mock"] == "Demo with mock arms"
+    assert "This Computer" not in str(labels)
+
+
+def test_another_running_device_is_explained_without_a_path_or_a_command(cfg, monkeypatch):
+    from armlab.cli import daemon
+
+    record = {"pid": 1, "port": 8000, "device": "bench", "device_path": str(cfg / "bench.yaml")}
+    monkeypatch.setattr(daemon, "_read_pid", lambda: record)
+    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: {"state": "DISCONNECTED"})
+    client = paired(web.Controller())
+    reply = client.post("/api/open", json={"id": "demo:mock", "auto": True})
+    error = reply.json()["error"]
+    assert reply.status_code == 400 and "bench" in error
+    assert str(cfg) not in error and "armlab stop" not in error
+    # A click that could not switch says what to do, still without the path.
+    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: {"state": "IDLE"})
+    error = client.post("/api/open", json={"id": "demo:mock"}).json()["error"]
+    assert "isconnect" in error and str(cfg) not in error
+
+
+_PAGE = r"""
+const assert = require("node:assert/strict"), vm = require("node:vm"), fs = require("node:fs");
+const ids = {}, handlers = {};
+function element() {
+  const e = { hidden: false, textContent: "", dataset: {}, children: [], on: {}, className: "",
+    append(...c) { e.children.push(...c); }, replaceChildren(...c) { e.children = c; }, focus() {},
+    addEventListener(name, fn) { e.on[name] = fn; } };
+  return e;
+}
+const byId = (id) => ids[id] ??= element();
+const buttons = () => ["local", "remote", "demo"].flatMap((n) =>
+  byId(n + "-list").children.map((li) => li.children[0]));
+const location = { hash: "#pair=t", pathname: "/", went: [], reloads: 0,
+  assign(url) { this.went.push(url); }, reload() { this.reloads++; } };
+let auto = null, answer = () => null;
+const choices = [{ id: "demo:mock", kind: "demo", label: "Demo", detail: "", source: "" }];
+const context = vm.createContext({ location, AbortSignal, console,
+  document: { getElementById: byId, createElement: element, querySelectorAll: buttons },
+  history: { replaceState() { location.hash = ""; } },
+  sessionStorage: { getItem: () => "", setItem() {} },
+  addEventListener: (name, fn) => { handlers[name] = fn; },
+  fetch: async (path, options) => {
+    const r = path === "/api/session" ? { ok: true, body: { tab: "t", proof: "p" } }
+      : answer(path, options) ?? { ok: true, body: { choices, current: null, auto } };
+    return { ok: r.ok, status: r.ok ? 200 : 400, json: async () => r.body };
+  } });
+const tick = () => new Promise((r) => setTimeout(r, 5));
+const start = async () => {
+  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context); await tick();
+};
+(async () => {
+"""
+
+
+def run_page(body: str) -> None:
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required for this page test")
+    script = _PAGE + body + "})().catch((e) => { console.error(e); process.exit(1); });"
+    page = str(web.STATIC_DIR / "js" / "launcher.js")
+    done = subprocess.run([node, "-e", script, page], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_last_device_opens_by_itself_in_the_same_tab():
+    run_page("""
+  auto = "demo:mock";
+  let sent;
+  answer = (path, options) => {
+    if (path !== "/api/open") return null;
+    sent = JSON.parse(options.body);
+    return { ok: true, body: { url: "http://127.0.0.1:1/#pair=x" } };
+  };
+  await start();
+  assert.deepEqual(sent, { id: "demo:mock", auto: true });
+  assert.deepEqual(location.went, ["http://127.0.0.1:1/#pair=x"]);
+""")
+
+
+def test_a_failed_open_shows_the_reason_and_gives_the_button_back():
+    run_page("""
+  await start();
+  answer = () => ({ ok: false, body: { error: "not paired" } });  // the list cannot be read either
+  buttons()[0].on.click();
+  await tick();
+  assert.equal(byId("notice").textContent, "not paired");
+  assert.equal(buttons()[0].textContent, "Demo");
+  assert.equal(buttons()[0].disabled, false);
+  assert.equal(location.went.length, 0);
+""")
+
+
+def test_a_new_link_in_an_open_page_is_used():
+    run_page("""
+  await start();
+  location.hash = "#other";
+  handlers.hashchange?.();
+  assert.equal(location.reloads, 0);
+  location.hash = "#pair=new";
+  handlers.hashchange?.();
+  assert.equal(location.reloads, 1);
+""")

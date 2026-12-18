@@ -29,7 +29,7 @@ def cfg(tmp_path, monkeypatch):
 def args(**kw):
     base = dict(
         demo=False, local=None, remote=None, list=False, json=False, port=None,
-        local_port=None, no_browser=False,
+        local_port=None, no_browser=False, choose=False, web=False, web_port=None, mock_setup=False,
     )  # fmt: skip
     return argparse.Namespace(**{**base, **kw})
 
@@ -415,4 +415,130 @@ def test_tunnel_lifetime_locks_exclude_same_target_and_same_local_port(cfg):
         with tunnel_locks("other", 8000, 8124):
             pass
     with tunnel_locks("jet", 8000, 8123):
+        pass
+
+
+def test_last_choice_is_a_kind_and_a_name_checked_again(cfg):
+    file = paths.state_dir() / "last-open.json"
+    assert launcher.last_choice() is None
+    launcher.remember("demo", "mock")
+    assert json.loads(file.read_text()) == {"kind": "demo", "name": "mock"}  # no path
+    assert launcher.last_choice().kind == "demo"
+    for bad in ("{", "[]", "{}", '{"kind": "local", "name": "gone"}', '{"kind": [], "name": 5}'):
+        file.write_text(bad)
+        assert launcher.last_choice() is None, bad
+
+
+def test_a_first_setup_is_remembered_as_the_device_it_saved(cfg):
+    for old in paths.devices_dir().glob("*.yaml"):
+        old.unlink()
+    launcher.remember("setup", "setup")
+    assert launcher.last_choice() is None  # not finished: ask again
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    last = launcher.last_choice()
+    assert (last.kind, last.name) == ("local", "bench")
+
+
+def test_plain_open_uses_the_page_on_a_desktop_and_the_menu_over_ssh(cfg, monkeypatch):
+    from armlab.agent import __main__ as agent
+    from armlab.web import launcher as web
+
+    served, menus = [], []
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(web, "serve", lambda a: served.append(a) or 0)
+    monkeypatch.setattr(launcher, "_pick", lambda items, ask: menus.append(1))
+    monkeypatch.setattr(agent, "_want_browser", lambda choice: True)
+    assert launcher.run(args()) == 0 and launcher.run(args(choose=True)) == 0
+    assert len(served) == 2 and not menus
+    monkeypatch.setattr(agent, "_want_browser", lambda choice: False)
+    assert launcher.run(args()) == 1 and launcher.run(args(choose=True)) == 1
+    assert len(served) == 2 and len(menus) == 2
+    assert launcher.run(args(web=True)) == 0 and len(served) == 3
+
+
+OTHER = {"pid": 1, "port": 8000, "device": "x", "device_path": "/elsewhere/x.yaml"}
+
+
+@pytest.mark.parametrize(
+    "record, status, stopped",
+    [
+        ({"stop_token": "t"}, {"state": "DISCONNECTED"}, True),
+        ({"stop_token": "t"}, {"state": "IDLE"}, False),  # connected: the arm would park
+        ({"stop_token": "t"}, {"state": "DISCONNECTED", "job": {"dataset": "d"}}, False),
+        ({"stop_token": "t"}, {"state": "DISCONNECTED", "transitioning": True}, False),
+        ({"stop_token": "t"}, {"state": "DISCONNECTED", "worker_stale": True}, False),
+        ({"stop_token": "t"}, None, False),
+        ({"stop_token": "t", "verified": False}, {"state": "DISCONNECTED"}, False),
+        ({}, {"state": "DISCONNECTED"}, False),
+    ],
+)
+def test_only_an_idle_identified_agent_is_stopped_for_another_device(
+    cfg, monkeypatch, record, status, stopped
+):
+    running = {**OTHER, **record}
+    stops = []
+
+    def stop(_args):
+        nonlocal running
+        stops.append(1)
+        running = None
+        return 0
+
+    def start(a):
+        nonlocal running
+        running = {**OTHER, "device_path": a.device, "port": 8000}
+        return 0
+
+    monkeypatch.setattr(daemon, "_read_pid", lambda: running)
+    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: status)
+    monkeypatch.setattr(daemon, "stop", stop)
+    monkeypatch.setattr(daemon, "start", start)
+    monkeypatch.setattr("armlab.oscompat.port_free", lambda port: True)
+    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
+    with pytest.raises(launcher.LaunchError), launcher.local_launch(demo, None):
+        pass
+    assert not stops  # never without the user's choice on the list
+    if stopped:
+        with launcher.local_launch(demo, None, switch=True) as ready:
+            assert ready.port == 8000 and not ready.reused
+    else:
+        with pytest.raises(launcher.LaunchError), launcher.local_launch(demo, None, switch=True):
+            pass
+    assert bool(stops) is stopped
+
+
+def test_setup_starts_the_agent_without_a_device_and_reuses_it(cfg, monkeypatch):
+    for old in paths.devices_dir().glob("*.yaml"):
+        old.unlink()
+    running, started = None, []
+
+    def start(a):
+        nonlocal running
+        started.append((a.device, a.mock_setup))
+        running = {"pid": 1, "port": 8000, "device": None, "device_path": None, "mode": "setup"}
+        return 0
+
+    monkeypatch.setattr(daemon, "_read_pid", lambda: running)
+    monkeypatch.setattr(daemon, "start", start)
+    monkeypatch.setattr("armlab.oscompat.port_free", lambda port: True)
+    with pytest.raises(launcher.LaunchError), launcher.local_launch(None, None):
+        pass
+    for _ in range(2):
+        with launcher.local_launch(None, None, setup=True, mock_setup=True) as ready:
+            assert ready.entry is None
+    assert started == [(None, True)]
+
+
+def test_an_agent_of_an_unknown_device_is_not_taken_for_setup(cfg, monkeypatch):
+    for old in paths.devices_dir().glob("*.yaml"):
+        old.unlink()
+    record = {"pid": 1, "port": 8000, "device": None, "device_path": None}  # no mode recorded
+    monkeypatch.setattr(daemon, "_read_pid", lambda: record)
+    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: {"state": "IDLE"})
+    with (
+        pytest.raises(launcher.LaunchError, match="left alone|not changed"),
+        launcher.local_launch(None, None, setup=True),
+    ):
         pass

@@ -99,6 +99,45 @@ def choices(ssh_config: Path | None = None) -> list[Choice]:
     return out
 
 
+def _last_open_file() -> Path:
+    return paths.state_dir() / "last-open.json"
+
+
+def remember(kind: str, name: str) -> None:
+    """Keep what was opened last, as a kind and a name (never a path), for the next open."""
+    from armlab import oscompat
+
+    try:
+        oscompat.atomic_write_text(_last_open_file(), json.dumps({"kind": kind, "name": name}))
+    except OSError as exc:  # opening worked: forgetting it only costs a click next time
+        print(f"warning: could not remember this choice: {exc}", file=sys.stderr)
+
+
+def current_choice(kind: str, name: str, items: list[Choice] | None = None) -> Choice | None:
+    """The listed choice for ``kind`` and ``name``, or None if it is gone. A first setup that has
+    been saved since is the device it made."""
+    items = choices() if items is None else items
+    if kind == SETUP:
+        try:
+            entry = paths.resolve_start_device(None)
+        except (paths.DeviceNotFound, OSError, ValueError):
+            return None
+        if entry is not None and not entry.builtin:
+            kind, name = LOCAL, entry.name
+    return next((c for c in items if (c.kind, c.name) == (kind, name)), None)
+
+
+def last_choice() -> Choice | None:
+    """What was opened last, checked again against today's choices. Anything odd means none. An
+    unfinished first setup is asked about again instead of being opened by itself."""
+    try:
+        data = json.loads(_last_open_file().read_text(encoding="utf-8"))
+        chosen = current_choice(data["kind"], data["name"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None if chosen is None or chosen.kind == SETUP else chosen
+
+
 def add_arguments(p: argparse.ArgumentParser) -> None:
     group = p.add_mutually_exclusive_group()
     group.add_argument("--demo", action="store_true", help="open the demo (mock device)")
@@ -112,16 +151,20 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     group.add_argument("--remote", metavar="NAME", help="a remotes.yaml name or an SSH host alias")
     group.add_argument("--list", action="store_true", help="only list the choices")
     group.add_argument(
-        "--web", action="store_true", help="choose on a start page in the browser (this computer)"
+        "--choose", action="store_true", help="show the device list instead of the last device"
     )
+    group.add_argument(
+        "--web", action="store_true", help="like --choose, always in the browser (no terminal menu)"
+    )
+    p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--json", action="store_true", help="with --list: print the choices as JSON")
     p.add_argument("--port", type=port_number, default=None, help="agent port")
     p.add_argument("--local-port", type=port_number, default=None, help="remote: browser-side port")
     p.add_argument(
-        "--no-browser", action="store_true", help="remote or --web: do not open a browser"
+        "--no-browser", action="store_true", help="print the link instead of opening a browser"
     )
     p.add_argument(
-        "--web-port", type=port_number, default=None, help="--web: start page port (default: any)"
+        "--web-port", type=port_number, default=None, help="device list page port (default: any)"
     )
 
 
@@ -280,20 +323,53 @@ def _running_agent() -> dict | None:
 
 @dataclass(frozen=True)
 class LocalReady:
-    entry: paths.DeviceEntry
+    entry: paths.DeviceEntry | None  # None: the agent is in first-time setup
     port: int
     reused: bool
 
 
-def _check_device(running: dict, entry: paths.DeviceEntry) -> None:
+class OtherDevice(LaunchError):
+    """An agent of another device runs here and records nothing."""
+
+    def __init__(self, message: str, device: str) -> None:
+        super().__init__(message)
+        self.device = device
+
+
+def _runs(running: dict, entry: paths.DeviceEntry | None) -> bool:
+    """The recorded agent runs ``entry`` (None: it is in first-time setup, without a device)."""
+    recorded_path = running.get("device_path")
+    if entry is None:
+        return recorded_path is None and running.get("mode") == "setup"
+    return (
+        isinstance(recorded_path, str)
+        and bool(recorded_path)
+        and Path(recorded_path).resolve() == entry.path.resolve()
+    )
+
+
+def _stop_for_switch(running: dict) -> bool:
+    """Stop the agent of another device for the user who chose a new one on the device list.
+    Only an agent we can identify, with its arms disconnected and nothing open. False: leave it."""
     from armlab.cli import daemon
 
-    recorded_path = running.get("device_path")
+    if not running.get("verified", True) or not running.get("stop_token"):
+        return False
+    snap = daemon.status_json(int(running["port"]), timeout=1.0) or {}
     if (
-        isinstance(recorded_path, str)
-        and recorded_path
-        and Path(recorded_path).resolve() == entry.path.resolve()
+        snap.get("state") != "DISCONNECTED"
+        or snap.get("transitioning")
+        or snap.get("worker_stale")
+        or recording_status(snap) is not False
     ):
+        return False
+    return daemon.stop(argparse.Namespace(timeout=daemon.STOP_TIMEOUT_S)) == 0
+
+
+def _check_device(running: dict, entry: paths.DeviceEntry | None) -> None:
+    from armlab.cli import daemon
+
+    if _runs(running, entry):
         if running.get("verified", True):
             return
         raise LaunchError(
@@ -311,27 +387,42 @@ def _check_device(running: dict, entry: paths.DeviceEntry) -> None:
         raise LaunchError(
             f"Cannot verify the running agent ({what}) or its recording state. It is left alone."
         )
-    raise LaunchError(
-        f"The agent that already runs here is not {entry.name!r} ({what}). "
-        "It is not changed from here: if nothing is being recorded, stop it with "
-        f"`armlab stop` (it parks the arm), then open {entry.name!r}."
+    wanted = repr(entry.name) if entry is not None else "the setup page"
+    raise OtherDevice(
+        f"The agent that already runs here is not {wanted} ({what}). "
+        "It is not changed from here: disconnect its arms in the panel, or stop it with "
+        f"`armlab stop` (it parks the arm), then open {wanted}.",
+        str(running.get("device") or "setup"),
     )
 
 
 @contextlib.contextmanager
-def local_launch(device: str | None, port: int | None) -> Iterator[LocalReady]:
-    """Hold the shared launch lock through identity validation and the caller's pairing step."""
+def local_launch(
+    device: str | None,
+    port: int | None,
+    *,
+    setup: bool = False,
+    switch: bool = False,
+    mock_setup: bool = False,
+) -> Iterator[LocalReady]:
+    """Hold the shared launch lock through identity validation and the caller's pairing step.
+
+    ``setup``: without any device, start the agent in first-time setup. ``switch``: the user chose
+    another device on the list, so an idle, disconnected agent may be stopped for it."""
     from armlab import oscompat
     from armlab.cli import daemon
 
     with startup_lock():
         try:
             entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
-            if entry is None:
+            if entry is None and not setup:
                 raise paths.NoDeviceConfigured("No device profile configured. Run armlab setup.")
             running = _running_agent()
         except (paths.DeviceNotFound, ValueError) as exc:
             raise LaunchError(str(exc), 2) from exc
+        if running is not None and switch and not _runs(running, entry):
+            if _stop_for_switch(running):
+                running = None
         reused = running is not None
         if running is None:
             if not oscompat.port_free(device_port):
@@ -340,7 +431,14 @@ def local_launch(device: str | None, port: int | None) -> Iterator[LocalReady]:
                     "(an agent started by hand or as a service, or another program). Nothing was "
                     "started. Check it with `armlab status`, or pass --port."
                 )
-            code = daemon.start(argparse.Namespace(device=str(entry.path), port=port, safety=None))
+            code = daemon.start(
+                argparse.Namespace(
+                    device=str(entry.path) if entry is not None else None,
+                    port=port,
+                    safety=None,
+                    mock_setup=mock_setup and entry is None,
+                )
+            )
             if code != 0:
                 raise LaunchError("The agent could not start. Check the agent console log.", code)
             # A direct `armlab start` does not use the launcher lock. Its own daemon lock can
@@ -393,6 +491,13 @@ def _open_remote(name: str, args: argparse.Namespace) -> int:
     )
 
 
+def _page_works(args: argparse.Namespace) -> bool:
+    """Use the browser page only on a desktop and from a terminal, which keeps it running."""
+    from armlab.agent.__main__ import _want_browser
+
+    return sys.stdin.isatty() and _want_browser(None)
+
+
 def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
     try:
         items = choices()
@@ -402,13 +507,14 @@ def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
     if args.list:
         _print_list(items, args.json)
         return 0
-    if getattr(args, "web_port", None) is not None and not getattr(args, "web", False):
-        print("error: --web-port only applies to --web", file=sys.stderr)
+    direct = args.demo or args.local is not None or args.remote
+    if args.web_port is not None and direct:
+        print("error: --web-port only applies to the device list page", file=sys.stderr)
         return 2
-    if getattr(args, "web", False):
-        if args.local_port:
-            print("error: --local-port does not apply to --web", file=sys.stderr)
-            return 2
+    if args.web and args.local_port:
+        print("error: --local-port does not apply to --web", file=sys.stderr)
+        return 2
+    if args.web or (not direct and ask is None and not args.local_port and _page_works(args)):
         from armlab.web.launcher import serve
 
         return serve(args)
@@ -422,7 +528,7 @@ def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
     if args.remote:
         return _open_remote(args.remote, args)
     if ask is None and not sys.stdin.isatty():
-        print("error: choose with --demo, --local, --remote or --list", file=sys.stderr)
+        print("error: choose with --demo, --local, --remote, --web or --list", file=sys.stderr)
         return 2
     chosen = _pick(items, ask)
     if chosen is None:

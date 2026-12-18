@@ -1,11 +1,12 @@
-"""``armlab open --web``: a start page on this computer that opens a device's panel.
+"""``armlab open``: the device list on this computer, which opens a device's panel in its tab.
 
 It lists the same choices as the terminal menu (``armlab.cli.launcher.choices``) and opens them
 with the same code (``local_launch``, ``remote.open_connection``). The page never sends a path,
 a command or a port: only the id of a listed choice. It controls no arm and has no WebSocket.
 
-The launcher owns what it opened itself (an SSH tunnel, a local setup page) and closes it on
-Close, Exit or Ctrl-C. An agent that was already running is never stopped. A tunnel to an agent
+The launcher owns the SSH tunnel it opened and closes it on Close, Exit or Ctrl-C. Agents keep
+running, except that choosing another device on this computer stops an idle agent whose arms are
+disconnected. A tunnel to an agent
 that is recording is not closed from here: when the last panel goes away the agent discards
 the episode in progress.
 """
@@ -17,10 +18,8 @@ import contextlib
 import json
 import logging
 import secrets
-import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,7 +38,6 @@ from armlab.web.sessions import BROWSER_HEADER, TAB_HEADER, PanelSessions, loopb
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 4 * 1024
-SETUP_START_TIMEOUT_S = 30.0
 POLICY = "; ".join(
     [
         "default-src 'self'",
@@ -58,6 +56,16 @@ def choice_id(kind: str, name: str) -> str:
     return f"{kind}:{name}"
 
 
+def page_label(choice) -> str:
+    """The terminal label without the part that is a heading on the page."""
+    from armlab.cli import launcher
+
+    if choice.kind == launcher.DEMO:
+        return "Demo with mock arms"
+    name = choice.label.split(" · ", 1)[-1]
+    return "Set up a device" if choice.kind == launcher.SETUP else name
+
+
 @dataclass
 class Connection:
     """What the launcher opened and must close again."""
@@ -67,14 +75,23 @@ class Connection:
     kind: str
     stack: contextlib.ExitStack = field(default_factory=contextlib.ExitStack)
     remote: object | None = None  # remote.RemoteReady while a tunnel is open
-    port: int | None = None  # the local agent or setup page port
 
 
 class Controller:
     """One operation at a time. Every open goes through the shared launch code."""
 
-    def __init__(self, agent_port: int | None = None) -> None:
+    def __init__(
+        self,
+        agent_port: int | None = None,
+        *,
+        web_port: int | None = None,
+        auto: str | None = None,
+        mock_setup: bool = False,
+    ) -> None:
         self._agent_port = agent_port
+        self._web_port = web_port  # goes into panel links, so "Change device" can come back
+        self._auto = auto  # opened by the page itself, once
+        self._mock_setup = mock_setup
         self._lock = threading.Lock()
         self.current: Connection | None = None
 
@@ -88,7 +105,7 @@ class Controller:
             {
                 "id": choice_id(c.kind, c.name),
                 "kind": c.kind,
-                "label": c.label,
+                "label": page_label(c),
                 # Device files are shown by name only: the page is not told local paths.
                 "detail": mask_paths(c.detail, paths.config_dir()) if c.kind != "local" else "",
                 "source": c.source,
@@ -96,20 +113,25 @@ class Controller:
             for c in items
         ]
         current = self.current
-        return {
-            "choices": rows,
-            "current": None
-            if current is None
-            else {"id": current.choice, "label": current.label, "alive": self._alive(current)},
-        }
+        open_now = None
+        if current is not None:
+            # After a first setup the open choice is the device that was saved.
+            chosen = launcher.current_choice(*current.choice.split(":", 1), items)
+            open_now = {
+                "id": choice_id(chosen.kind, chosen.name) if chosen else None,
+                "label": chosen.label if chosen else current.label,
+                "kind": current.kind,
+                "alive": self._alive(current),
+            }
+        auto, self._auto = self._auto, None
+        if auto not in [row["id"] for row in rows]:
+            auto = None
+        return {"choices": rows, "current": open_now, "auto": auto}
 
     @staticmethod
     def _alive(connection: Connection) -> bool:
         remote = connection.remote
-        if remote is not None:
-            return remote.tunnel.poll() is None  # type: ignore[attr-defined]
-        setup = getattr(connection, "process", None)
-        return setup is None or setup.poll() is None
+        return remote is None or remote.tunnel.poll() is None  # type: ignore[attr-defined]
 
     def _find(self, wanted: str):
         from armlab.cli import launcher
@@ -121,41 +143,66 @@ class Controller:
 
     # ---------------------------------------------------------------- open/close
 
-    def open(self, wanted: str) -> dict:
+    def open(self, wanted: str, *, switch: bool = True) -> dict:
+        """``switch``: the user clicked this choice, so an idle agent of another local device may
+        be stopped for it. Opening the last device by itself never stops anything."""
+        from armlab.cli import launcher
+
         if not self._lock.acquire(blocking=False):
             raise LaunchError("Another choice is being opened. Wait for it.", 409)
         try:
             chosen = self._find(wanted)
             current = self.current
-            if current is not None and current.choice == wanted and self._alive(current):
-                return {"url": self._fresh_link(current), "label": current.label}
+            if (
+                current is not None
+                and current.remote is not None
+                and current.choice == wanted
+                and self._alive(current)
+            ):
+                return {"url": self._link(self._fresh_link(current)), "label": current.label}
             if current is not None:
                 self._close(current)
             connection = Connection(wanted, chosen.label, chosen.kind)
             try:
-                url = self._open(chosen, connection)
+                url = self._link(self._open(chosen, connection, switch))
+            except launcher.OtherDevice as exc:
+                connection.stack.close()
+                raise LaunchError(
+                    f"{exc.device!r} is running on this computer. "
+                    + (
+                        "Disconnect its arms in its panel, then choose again."
+                        if switch
+                        else "Choose a device to switch."
+                    )
+                ) from exc
             except BaseException:
                 connection.stack.close()
                 raise
             self.current = connection
+            launcher.remember(chosen.kind, chosen.name)
             return {"url": url, "label": chosen.label}
         finally:
             self._lock.release()
 
-    def _open(self, chosen, connection: Connection) -> str:
+    def _link(self, url: str) -> str:
+        return url if self._web_port is None else f"{url}&launcher={self._web_port}"
+
+    def _open(self, chosen, connection: Connection, switch: bool) -> str:
         from armlab.cli import launcher, panel
 
-        if chosen.kind in (launcher.LOCAL, launcher.DEMO):
-            device = (
-                str(paths.BUILTIN_DEVICES / "mock.yaml")
-                if chosen.kind == launcher.DEMO
-                else chosen.detail
-            )
-            with launcher.local_launch(device, self._agent_port) as ready:
-                connection.port = ready.port
+        if chosen.kind != launcher.REMOTE:
+            device = {
+                launcher.DEMO: str(paths.BUILTIN_DEVICES / "mock.yaml"),
+                launcher.SETUP: None,  # the agent itself starts in setup when there is no device
+            }.get(chosen.kind, chosen.detail)
+            with launcher.local_launch(
+                device,
+                self._agent_port,
+                setup=chosen.kind == launcher.SETUP,
+                switch=switch,
+                mock_setup=self._mock_setup,
+            ) as ready:
                 return panel.panel_url(ready.port)
-        if chosen.kind == launcher.SETUP:
-            return self._open_setup(connection)
         from armlab.cli import remote
 
         args = argparse.Namespace(
@@ -173,56 +220,17 @@ class Controller:
         connection.remote = ready
         return ready.url
 
-    def _open_setup(self, connection: Connection) -> str:
-        """A setup page on this computer, owned by the launcher (``armlab setup --web``)."""
-        from armlab import oscompat
-        from armlab.cli import panel
-        from armlab.cli.daemon import status_json
-        from armlab.config import DEFAULT_PORT
-
-        port = self._agent_port or DEFAULT_PORT
-        if status_json(port) is not None or not oscompat.port_free(port):
-            raise LaunchError(f"Port {port} is in use. Stop what runs there or pass --port.")
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "import sys; from armlab.cli import main; sys.exit(main(sys.argv[1:]))",
-                "setup",
-                "--web",
-                "--no-open",
-                "--exit-when-closed",
-                "--port",
-                str(port),
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        connection.process = process  # type: ignore[attr-defined]
-        connection.port = port
-        connection.stack.callback(_stop_child, process)
-        deadline = time.monotonic() + SETUP_START_TIMEOUT_S
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise LaunchError("The setup page could not start. Run `armlab setup --web`.")
-            try:
-                return panel.panel_url(port)
-            except (OSError, ValueError):
-                time.sleep(0.2)
-        raise LaunchError("The setup page did not answer. Run `armlab setup --web`.")
-
     def _fresh_link(self, connection: Connection) -> str:
-        """A new one-time link for what is already open (a link works only once)."""
-        from armlab.cli import panel
+        """A new one-time link through the tunnel that is already open (a link works only once)."""
+        from armlab.cli import remote
 
-        if connection.remote is not None:
-            from armlab.cli import remote
-
-            ready = connection.remote
-            return remote._pair_remote(ready.spec, ready.tunnel, web=True)  # type: ignore[attr-defined]
-        assert connection.port is not None
-        return panel.panel_url(connection.port)
+        ready = connection.remote
+        return remote._pair_remote(
+            ready.spec,  # type: ignore[attr-defined]
+            ready.tunnel,  # type: ignore[attr-defined]
+            web=True,
+            allow_setup="mode" in ready.probe,  # type: ignore[attr-defined]
+        )
 
     def _recording(self, connection: Connection) -> bool | None:
         """Only a tunnel matters: a local agent keeps running whatever the launcher does."""
@@ -264,20 +272,6 @@ class Controller:
             current.stack.close()
 
 
-def _stop_child(process: subprocess.Popen) -> None:
-    with contextlib.suppress(OSError):
-        if process.stdin is not None:
-            process.stdin.close()  # the setup page exits when its stdin closes
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-
-
 # -------------------------------------------------------------------- web app
 
 
@@ -317,7 +311,7 @@ def create_launcher_app(controller: Controller, sessions: PanelSessions) -> Fast
                 request.headers.get(BROWSER_HEADER, "").encode(), browser.proof.encode()
             )
         ):
-            return answer({"error": "Open a fresh link with armlab open --web."}, 401)
+            return answer({"error": "Run armlab open again for a fresh link."}, 401)
         token = sessions.new_tab(browser)
         if token is None:
             return answer({"error": "too many tabs"}, 429)
@@ -327,7 +321,7 @@ def create_launcher_app(controller: Controller, sessions: PanelSessions) -> Fast
 
     def failed(exc: LaunchError) -> JSONResponse:
         status = exc.code if exc.code in (409,) else 400
-        return answer({"error": mask(str(exc))}, status)
+        return answer({"error": mask(mask_paths(str(exc), paths.config_dir()))}, status)
 
     @app.get("/api/choices")
     async def list_choices() -> JSONResponse:
@@ -338,11 +332,13 @@ def create_launcher_app(controller: Controller, sessions: PanelSessions) -> Fast
 
     @app.post("/api/open")
     async def open_choice(request: Request) -> JSONResponse:
-        wanted = (await body(request)).get("id")
+        asked = await body(request)
+        wanted = asked.get("id")
         if not isinstance(wanted, str) or len(wanted) > 200:
             return answer({"error": "choose an entry from the list"}, 400)
         try:
-            return answer(await run_in_threadpool(controller.open, wanted))
+            switch = asked.get("auto") is not True
+            return answer(await run_in_threadpool(controller.open, wanted, switch=switch))
         except LaunchError as exc:
             return failed(exc)
         except (OSError, ValueError) as exc:
@@ -384,7 +380,7 @@ def create_launcher_app(controller: Controller, sessions: PanelSessions) -> Fast
             return None
         browser = sessions.browser(request.cookies.get(sessions.cookie_name(host), ""), host)
         if browser is None or sessions.tab(request.headers.get(TAB_HEADER, ""), browser) is None:
-            return answer({"error": "Open a fresh link with armlab open --web."}, 401)
+            return answer({"error": "Run armlab open again for a fresh link."}, 401)
         return None
 
     class Gate:
@@ -440,10 +436,8 @@ def serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from armlab.agent.__main__ import _agent_server
+    from armlab.cli import launcher
 
-    sessions = PanelSessions()
-    controller = Controller(args.port)
-    app = create_launcher_app(controller, sessions)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if sys.platform != "win32":
         # As uvicorn does: a port left in TIME_WAIT by the last run is free again. (On Windows
@@ -456,11 +450,25 @@ def serve(args: argparse.Namespace) -> int:
         print(f"error: port {args.web_port} is in use; pass another --web-port", file=sys.stderr)
         return 1
     port = sock.getsockname()[1]
+    last = None if args.web or args.choose else launcher.last_choice()
+    sessions = PanelSessions()
+    controller = Controller(
+        args.port,
+        web_port=port,
+        auto=choice_id(last.kind, last.name) if last else None,
+        mock_setup=args.mock_setup,
+    )
+    app = create_launcher_app(controller, sessions)
     visible = f"127.0.0.1:{port}"
     link = f"http://{visible}/#pair={sessions.issue(visible)}"
 
     def on_started() -> None:
-        print(f"arm-lab start page: http://{visible}/  (Ctrl-C or Exit closes what it opened)")
+        if last is not None:
+            print(f"Opening {last.label}. Another device: Change device, or armlab open --choose.")
+        print(
+            "Keep this terminal open. Ctrl-C closes the device list and any SSH tunnel it opened;"
+        )
+        print("agents keep running (stop the one on this computer with armlab stop).")
         if args.no_browser:
             print(f"One-time link (expires in 90 seconds): {link}", flush=True)
         else:
