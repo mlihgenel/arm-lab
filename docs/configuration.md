@@ -135,6 +135,20 @@ frame is taken every `teleop_hz / record_hz`th tick.
 | `vcodec` | `h264` | Video codec |
 | `batch_encoding_size` | 1 | Episodes encoded together. Values above 1 are ignored with a warning; each episode is encoded in the background |
 | `image_writer_threads_per_camera` | 4 | Threads that write frames to disk |
+| `streaming_encode` | `false` | Encode RGB H.264 video in the background while recording |
+
+With `record.streaming_encode: true`, LeRobot-backed recordings encode H.264 RGB camera frames
+directly from memory into temporary MP4 files. This can reduce the wait at the end of an episode.
+Other codecs use the standard PNG-based recording path. Both supported LeRobot lines can read
+and continue the resulting datasets as usual.
+
+Streaming uses up to 30 queued frames per camera, with a combined 64 MiB budget for raw frame
+copies. The encoder and other recording data use additional memory. Each camera encodes on a
+background thread, so CPU use during recording can increase, especially with multiple cameras.
+If a queue fills or encoding fails, the agent requests a hold and discards the affected episode.
+If the hold fails, the emergency stop is latched.
+Set `record.streaming_encode: false` in the device file and restart the agent between recording
+sessions to return to the standard PNG-based path.
 
 ### `datasets`
 

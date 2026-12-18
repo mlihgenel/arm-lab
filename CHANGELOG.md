@@ -42,6 +42,9 @@ First release as arm-lab.
   phase-by-phase JSON reports, `--attach`, `--compare`, isolated mock default). Staggered periodic
   health reads one arm per health tick (preserving per-arm cadence and deferring past recording
   observe ticks) and limited display-only follower position reads to the publish cadence.
+  Added opt-in `record.streaming_encode` for H.264 RGB recording on both LeRobot lines. Bounded
+  background encoding sends frames from memory to MP4 during the episode, reducing end-of-episode
+  work while preserving durable per-episode files and safe encoder failure handling.
 - CLI: a busy dataset is exit code 2 everywhere, errors are `error:` messages instead of tracebacks,
   `setup` refuses names no command could find, and `connect` accepts `.yml` device files.
   The unused failure hints `camera_lost`, `joint_limit` and `overcurrent` are removed.

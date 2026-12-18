@@ -53,3 +53,20 @@ def test_every_factory_has_the_signature_the_worker_uses(kind):
     got = inspect.signature(factory).parameters
     assert list(got) == [name for name in expected if name != "self"]
     assert got["append"].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_streaming_encode_config_defaults_to_false_and_reaches_the_backend(monkeypatch, tmp_path):
+    from armlab.config import RecordConfig
+
+    assert RecordConfig().streaming_encode is False
+    seen = []
+
+    def backend(*args, **kwargs):
+        seen.append(kwargs["streaming_encode"])
+
+    monkeypatch.setattr(recording, "LeRobotDatasetBackend", backend)
+    for enabled in (False, True):
+        cfg = RecordConfig(streaming_encode=enabled)
+        factory = recording.lerobot_dataset_factory(object(), cfg)
+        factory(tmp_path / "recording", "local/data", "task", 30)
+    assert seen == [False, True]

@@ -76,6 +76,7 @@ class RecordConfig(_Strict):
     vcodec: str = "h264"
     batch_encoding_size: int = 1
     image_writer_threads_per_camera: int = 4
+    streaming_encode: bool = False
 
 
 class DatasetsConfig(_Strict):

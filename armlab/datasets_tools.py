@@ -249,11 +249,13 @@ def repair(path: Path, *, dry_run: bool = False) -> RepairReport:
         for f in sorted(path.glob(pattern))
         if f not in used
     ]
-    # Frames of an episode that was never saved, and the encoder's temporary folders.
+    # Frames of an episode that was never saved, and the streaming encoder's
+    # uniquely owned temporary folders (a crash can leave one empty before av.open).
     leftovers = [
         folder
         for folder in sorted(path.glob("images")) + sorted(path.glob("tmp*"))
-        if any(f.is_file() for f in folder.rglob("*"))  # LeRobot leaves empty ones behind
+        if (folder.name.startswith("tmp-armlab-stream-") and folder.is_dir())
+        or any(f.is_file() for f in folder.rglob("*"))  # LeRobot leaves other empty ones behind
     ]
 
     for file in [*unused, *leftovers, *(f for f, _ in rewrite)]:

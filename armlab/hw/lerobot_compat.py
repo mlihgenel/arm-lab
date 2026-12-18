@@ -21,13 +21,17 @@ from __future__ import annotations
 
 import contextlib
 import importlib.metadata
+import inspect
 import logging
 import re
 import shutil
 import sys
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
+
+from armlab.streaming_video import EpisodeVideoEncoder, StreamingEncodeError
 
 log = logging.getLogger(__name__)
 
@@ -199,6 +203,167 @@ def episode_writer(dataset: Any) -> Any:
     return dataset if "episode_buffer" in vars(dataset) else dataset.writer
 
 
+class StreamingDatasetWriter:
+    """Bind an encoder to one dataset, including pre-streaming LeRobot 0.4 checkouts.
+
+    New releases already know how to save a video from a streaming encoder. The
+    older 0.4 writer uses the same parquet, video and metadata methods but needs
+    its frame buffer and episode statistics prepared here. Neither path installs
+    a process-wide LeRobot patch.
+    """
+
+    _unreleased: set[EpisodeVideoEncoder] = set()
+    _release_lock = threading.Lock()
+
+    @classmethod
+    def ensure_available(cls) -> None:
+        with cls._release_lock:
+            cls._unreleased = {encoder for encoder in cls._unreleased if not encoder.released}
+            if cls._unreleased:
+                raise StreamingEncodeError("Previous streaming encoder is still closing")
+
+    def __init__(
+        self,
+        dataset: Any,
+        video_shapes: dict[str, tuple[int, int, int]],
+        x264_options: dict[str, str],
+    ) -> None:
+        self.dataset = dataset
+        self.writer = episode_writer(dataset)
+        if self.writer is None:
+            raise StreamingEncodeError("Unsupported LeRobot streaming writer")
+        self.native = hasattr(self.writer, "_streaming_encoder")
+        if self.writer is dataset:  # 0.4
+            self._new_buffer = dataset.create_episode_buffer
+        else:  # 0.7
+            self._new_buffer = self.writer._create_episode_buffer
+        if not self.native:
+            if (
+                self.writer is not dataset
+                or not all(
+                    callable(getattr(dataset, method, None))
+                    for method in ("_save_episode_data", "_save_episode_video")
+                )
+                or "temp_path" not in inspect.signature(dataset._save_episode_video).parameters
+            ):
+                raise StreamingEncodeError("Unsupported LeRobot streaming writer")
+            from lerobot.datasets.utils import validate_episode_buffer, validate_frame
+
+            self._validate_buffer = validate_episode_buffer
+            self._validate_frame = validate_frame
+        self.ensure_available()
+        self.encoder = EpisodeVideoEncoder(dataset.fps, video_shapes, x264_options, dataset.root)
+        if self.native:
+            self.writer._streaming_encoder = self.encoder
+
+    def add_frame(self, frame: dict) -> None:
+        if self.native:
+            self.dataset.add_frame(frame)
+            return
+
+        # Before LeRobot's streaming hook, add_frame always mkdirs a PNG directory
+        # on the control thread. Keep the same validation and buffer format, and
+        # pass the RGB arrays directly to the encoder instead.
+        import torch
+
+        dataset = self.dataset
+        for key, value in frame.items():
+            if isinstance(value, torch.Tensor):
+                frame[key] = value.numpy()
+        self._validate_frame(frame, dataset.features)
+        if dataset.episode_buffer is None:
+            dataset.episode_buffer = self._new_buffer()
+        buffer = dataset.episode_buffer
+        index = buffer["size"]
+        if index == 0:
+            self.encoder.start_episode(list(dataset.meta.video_keys), dataset.root)
+        for key in dataset.meta.video_keys:
+            self.encoder.feed_frame(key, frame[key])
+
+        buffer["frame_index"].append(index)
+        buffer["timestamp"].append(index / dataset.fps)
+        buffer["task"].append(frame.pop("task"))
+        for key, value in frame.items():
+            buffer[key].append(None if dataset.features[key]["dtype"] == "video" else value)
+        buffer["size"] += 1
+
+    def save_episode(self) -> None:
+        # Finish and verify all camera videos before LeRobot writes anything.
+        buffer = self.writer.episode_buffer
+        self.encoder.prepare_finish(buffer.get("size", 0) if buffer else 0)
+        if self.native:
+            save_episode(self.dataset)
+            return
+        self._save_legacy_episode(buffer)
+
+    def _save_legacy_episode(self, buffer: dict) -> None:
+        """The non-video part of 0.4 save_episode, using its original write methods."""
+        import numpy as np
+        from lerobot.datasets.compute_stats import compute_episode_stats
+
+        dataset = self.dataset
+        meta = dataset.meta
+        features = dataset.features
+        self._validate_buffer(buffer, meta.total_episodes, features)
+        length = buffer["size"]
+        index = buffer["episode_index"]
+        tasks = list(set(buffer["task"]))
+        meta.save_episode_tasks(tasks)
+
+        data = {key: buffer[key] for key in features}
+        data["index"] = np.arange(meta.total_frames, meta.total_frames + length)
+        data["episode_index"] = np.full(length, index)
+        data["task_index"] = np.array([meta.get_task_index(task) for task in buffer["task"]])
+        non_video_features = {
+            key: feature for key, feature in features.items() if feature["dtype"] != "video"
+        }
+        for key, feature in non_video_features.items():
+            if key in ("index", "episode_index", "task_index"):
+                continue
+            stacked = np.stack(data[key])
+            # A one-element numeric feature is serialized as a scalar by LeRobot.
+            if tuple(feature["shape"]) == (1,) and feature["dtype"] != "string":
+                stacked = stacked.reshape(length)
+            data[key] = stacked
+
+        stats = compute_episode_stats(
+            {key: data[key] for key in non_video_features}, non_video_features
+        )
+        videos = self.encoder.finish_episode()
+        for key, (_, video_stats) in videos.items():
+            stats[key] = {
+                name: value if name == "count" else value.reshape(3, 1, 1) / 255.0
+                for name, value in video_stats.items()
+            }
+        metadata = dataset._save_episode_data(data)
+        for key in meta.video_keys:
+            temp_path, _ = videos[key]
+            metadata.update(dataset._save_episode_video(key, index, temp_path=temp_path))
+        meta.save_episode(index, length, tasks, stats, metadata)
+        self.writer.episode_buffer = self._new_buffer()
+
+    def discard_episode(self) -> None:
+        # No directory scans, disk work or join on the control thread. Always
+        # reset the buffer, even when the first frame failed partway through.
+        self.encoder.cancel_episode()
+        self.writer.episode_buffer = self._new_buffer()
+
+    def close(self) -> None:
+        try:
+            self.discard_episode()
+        finally:
+            # We own the encoder's lifetime. Finalize can close the parquet
+            # writers independently, even if an encoder thread is stuck.
+            if self.native:
+                self.writer._streaming_encoder = None
+            try:
+                self.encoder.close()
+            finally:
+                if not self.encoder.released:
+                    with self._release_lock:
+                        self._unreleased.add(self.encoder)
+
+
 def discard_episode_buffer(dataset: Any) -> None:
     """``dataset.clear_episode_buffer()`` that also removes the take's frame files on 0.4.
 
@@ -218,7 +383,9 @@ def discard_episode_buffer(dataset: Any) -> None:
         shutil.rmtree(dataset._get_image_file_dir(int(index), key), ignore_errors=True)
 
 
-def open_for_append(path: Any, repo_id: str, image_writer_threads: int, video: dict) -> Any:
+def open_for_append(
+    path: Any, repo_id: str, image_writer_threads: int, video: dict, *, streaming: bool = False
+) -> Any:
     """Reopen a finalized dataset to add episodes. The next save starts new files.
 
     LeRobot would try the Hugging Face Hub for a dataset with missing files, so call this only
@@ -236,7 +403,8 @@ def open_for_append(path: Any, repo_id: str, image_writer_threads: int, video: d
             **video,
         )
     dataset = LeRobotDataset(repo_id, root=path, batch_encoding_size=1, **video)
-    dataset.start_image_writer(num_processes=0, num_threads=image_writer_threads)
+    if not streaming:
+        dataset.start_image_writer(num_processes=0, num_threads=image_writer_threads)
     dataset.episode_buffer = dataset.create_episode_buffer()
     return dataset
 

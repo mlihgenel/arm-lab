@@ -723,6 +723,7 @@ class LeRobotDatasetBackend:
         batch_encoding_size: int,
         image_writer_threads_per_camera: int,
         append: bool = False,
+        streaming_encode: bool = False,
     ) -> None:
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
         from lerobot.datasets.pipeline_features import (
@@ -738,6 +739,7 @@ class LeRobotDatasetBackend:
         self._ACTION, self._OBS = ACTION, OBS_STR
         self.path = path
         self.task = task
+        self._streaming: lerobot_compat.StreamingDatasetWriter | None = None
         teleop_proc, _robot_proc, obs_proc = make_default_processors()
         features = combine_feature_dicts(
             aggregate_pipeline_dataset_features(
@@ -759,9 +761,30 @@ class LeRobotDatasetBackend:
                 batch_encoding_size,
             )
         video = lerobot_compat.encoder_kwargs(vcodec, X264_OPTIONS)
-        threads = image_writer_threads_per_camera * n_cams
+        video_shapes = {
+            key: tuple(feature["shape"])
+            for key, feature in features.items()
+            if feature["dtype"] == "video"
+        }
+        use_streaming = (
+            streaming_encode
+            and vcodec == "h264"
+            and bool(video_shapes)
+            and all(len(shape) == 3 and shape[-1] == 3 for shape in video_shapes.values())
+            and not any(
+                feature["dtype"] == "image" or feature.get("is_depth_map")
+                for feature in features.values()
+            )
+        )
+        if use_streaming:
+            lerobot_compat.StreamingDatasetWriter.ensure_available()
+        elif streaming_encode:
+            log.info("Streaming encoding requires H.264 RGB video; using the episode encoder")
+        threads = 0 if use_streaming else image_writer_threads_per_camera * n_cams
         if append:
-            self.ds = lerobot_compat.open_for_append(path, repo_id, threads, video)
+            self.ds = lerobot_compat.open_for_append(
+                path, repo_id, threads, video, streaming=use_streaming
+            )
             mismatch = _feature_mismatch(robot.name, features, self.ds.meta)
             if mismatch:
                 self.ds.finalize()
@@ -780,22 +803,32 @@ class LeRobotDatasetBackend:
                 **video,
             )
         try:
-            _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
+            if use_streaming:
+                self._streaming = lerobot_compat.StreamingDatasetWriter(
+                    self.ds, video_shapes, X264_OPTIONS
+                )
+            else:
+                _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
         except BaseException:
             with contextlib.suppress(Exception):
                 self.ds.finalize()
             raise
         log.info(
-            "LeRobot episode encoding: %s%s",
+            "LeRobot episode encoding: %s%s%s",
             vcodec,
             f" with {X264_OPTIONS}" if vcodec == "h264" else "",
+            " (streaming)" if use_streaming else "",
         )
 
     def add_frame(self, observation: dict[str, Any], action: Positions) -> None:
         feats = self.ds.features
         obs_frame = self._build(feats, observation, prefix=self._OBS)
         act_frame = self._build(feats, {f"{k}.pos": v for k, v in action.items()}, self._ACTION)
-        self.ds.add_frame({**obs_frame, **act_frame, "task": self.task})
+        frame = {**obs_frame, **act_frame, "task": self.task}
+        if self._streaming is not None:
+            self._streaming.add_frame(frame)
+        else:
+            self.ds.add_frame(frame)
 
     def frames_in_buffer(self) -> int:
         writer = lerobot_compat.episode_writer(self.ds)
@@ -803,10 +836,21 @@ class LeRobotDatasetBackend:
         return int(buf.get("size", 0)) if buf else 0
 
     def discard_episode(self) -> None:
-        lerobot_compat.discard_episode_buffer(self.ds)
+        if self._streaming is not None:
+            self._streaming.discard_episode()
+        else:
+            lerobot_compat.discard_episode_buffer(self.ds)
 
     def save_episode(self) -> None:
         started = time.time()
+        if self._streaming is not None:
+            with lerobot_compat.one_file_per_episode(self.ds):
+                self._streaming.save_episode()
+            lerobot_compat.close_episode_files(self.ds)
+            datasets_tools.persist(
+                self.path, since=min(started, self._streaming.encoder.started_at)
+            )
+            return
         missing = lerobot_compat.missing_frames(self.ds)
         if missing:
             raise OSError(f"{missing} camera frame(s) could not be written (disk full?)")
@@ -818,12 +862,17 @@ class LeRobotDatasetBackend:
     def close(self) -> None:
         ds = self.ds
         try:
-            if self.frames_in_buffer():
+            if self._streaming is not None:
+                self._streaming.close()
+            elif self.frames_in_buffer():
                 self.discard_episode()
         finally:
             ds.finalize()
 
     def recover(self) -> int | None:
+        if self._streaming is not None and not self._streaming.encoder.released:
+            log.error("cannot repair dataset while streaming encoder is still closing")
+            return None
         report = datasets_tools.repair(self.path)
         return report.kept if report.usable else None
 
@@ -845,6 +894,7 @@ def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:
             batch_encoding_size=cfg.batch_encoding_size,
             image_writer_threads_per_camera=cfg.image_writer_threads_per_camera,
             append=append,
+            streaming_encode=getattr(cfg, "streaming_encode", False),
         )
 
     return make

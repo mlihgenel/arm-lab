@@ -1585,3 +1585,300 @@ def test_a_bad_name_is_refused_before_any_lock_file_is_made(setup):
         with pytest.raises(ValueError):
             rig.worker.delete_dataset(name)
     assert asked == []
+
+
+@pytest.mark.parametrize("failure_frame", [1, 4], ids=["partial-first-frame", "last-frame"])
+def test_streaming_frame_failure_holds_discards_and_preserves_previous_episode(
+    setup, failure_frame
+):
+    from armlab.streaming_video import StreamingEncodeError
+
+    rig, factory, root = setup
+    assert isinstance(start(rig, episodes=3, episode_s=0.3), Ack)
+    record_one(rig)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+    original_add, original_discard = ds.add_frame, ds.discard_episode
+    discard_states = []
+    attempted = 0
+
+    def fail_partway(observation, action):
+        nonlocal attempted
+        attempted += 1
+        original_add(observation, action)
+        if attempted == failure_frame:
+            # The backend accepted part of the current frame before raising. On
+            # the last-frame case the normal path would also finish the episode.
+            if failure_frame > 1:
+                rig.worker._rec.phase_t0 = time.perf_counter() - rig.worker._rec.episode_s - 0.1
+            raise StreamingEncodeError("Streaming encoder failed")
+
+    def discard():
+        discard_states.append(rig.worker._state)
+        original_discard()
+
+    ds.add_frame, ds.discard_episode = fail_partway, discard
+    mark = len(rig.calls)
+    assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+    snap = rig.worker.snapshot()
+    assert snap.failure_hint == FailureHint.SAVE_FAILED
+    assert "discarded" in snap.message and "Streaming encoder failed" in snap.message
+    assert "USB" not in snap.message and "camera" not in snap.message.lower()
+    assert discard_states == [State.ERROR]
+    assert ds.buffer == [] and ds.closed and len(ds.episode_lengths) == 1
+    assert read_sidecar(root / "demo")["episodes_saved"] == 1
+    assert rig.follower.connected and rig.follower.torque_on
+    calls = [name for _, name in rig.calls[mark:]]
+    hold = calls.index("hold")
+    assert "write_goal" not in calls[hold + 1 :]
+
+
+def test_streaming_failed_hold_latches_estop_and_keeps_torque(setup):
+    from armlab.streaming_video import StreamingEncodeError
+
+    rig, factory, _ = setup
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+
+    def fail_frame(*args):
+        raise StreamingEncodeError("Streaming encoder failed")
+
+    def fail_hold():
+        raise ConnectionError("hold did not reach arm")
+
+    factory.made[0].add_frame = fail_frame
+    rig.follower.hold = fail_hold
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.ESTOP, timeout=4)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+    snap = rig.worker.snapshot()
+    assert snap.failure_hint == FailureHint.SAVE_FAILED and "could not be held" in snap.message
+    assert rig.follower.connected and rig.follower.torque_on
+    mark = len(rig.calls)
+    time.sleep(0.1)
+    assert "write_goal" not in [name for _, name in rig.calls[mark:]]
+
+
+@pytest.mark.parametrize("during", ["save", "close"])
+def test_streaming_background_failure_holds_before_error(setup, during):
+    from armlab.streaming_video import StreamingEncodeError
+
+    rig, factory, _ = setup
+    start(rig, episodes=1, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+    ds = factory.made[0]
+    original_close = ds.close
+
+    def fail_save():
+        raise StreamingEncodeError("Streaming encoder failed")
+
+    def fail_close():
+        original_close()
+        raise StreamingEncodeError("Streaming encoder close timed out")
+
+    if during == "save":
+        ds.save_episode = fail_save
+    else:
+        ds.close = fail_close
+    mark = len(rig.calls)
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=5)
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+    assert rig.worker.snapshot().failure_hint == FailureHint.SAVE_FAILED
+    assert rig.follower.connected and rig.follower.torque_on
+    calls = [name for _, name in rig.calls[mark:]]
+    assert "hold" in calls
+    assert "write_goal" not in calls[calls.index("hold") + 1 :]
+
+
+@pytest.mark.parametrize("safety_latch", ["estop", "overtemp"])
+def test_streaming_save_failure_preserves_an_existing_safety_latch(setup, safety_latch):
+    from armlab.streaming_video import StreamingEncodeError
+
+    rig, factory, _ = setup
+    entered, release = threading.Event(), threading.Event()
+    start(rig, episodes=2, episode_s=0.3)
+    assert wait_phase(rig, "ready")
+
+    def bad_save():
+        entered.set()
+        assert release.wait(5)
+        raise StreamingEncodeError("Streaming encoder failed")
+
+    factory.made[0].save_episode = bad_save
+    try:
+        rig.cmd(C.RECORD_NEXT)
+        assert entered.wait(3)
+        if safety_latch == "estop":
+            assert isinstance(rig.worker.request_estop("e").result(timeout=1), Ack)
+            assert rig.wait_for(lambda s: s.state == State.ESTOP)
+            expected_state, expected_hint = State.ESTOP, FailureHint.SAVE_FAILED
+        else:
+            rig.follower.faults = frozenset({"overtemp"})
+            assert rig.wait_for(lambda s: s.failure_hint == FailureHint.OVERTEMP, timeout=3)
+            rig.follower.faults = frozenset()
+            expected_state, expected_hint = State.ERROR, FailureHint.OVERTEMP
+        mark = len(rig.calls)
+        release.set()
+        assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+        assert rig.state == expected_state
+        assert rig.worker.snapshot().failure_hint == expected_hint
+        assert "hold" not in [name for _, name in rig.calls[mark:]]
+        assert rig.follower.torque_on == (safety_latch == "estop")
+    finally:
+        release.set()
+
+
+class _EncodingDataset(MockDataset):
+    """Synthetic dataset with the same non-blocking encoder as the real backend."""
+
+    def __init__(self, path, repo_id, task, fps, *, append=False):
+        from armlab.streaming_video import EpisodeVideoEncoder
+
+        super().__init__(path, repo_id, task, fps, append=append)
+        self.encoder = EpisodeVideoEncoder(
+            fps, {"front": (32, 48, 3)}, {"preset": "veryfast", "threads": "2"}, path
+        )
+        self.value = 40
+        self.videos = []
+
+    def add_frame(self, observation, action):
+        import numpy as np
+
+        if not self.buffer:
+            self.encoder.start_episode(["front"], self.path)
+        self.encoder.feed_frame("front", np.full((32, 48, 3), self.value, dtype=np.uint8))
+        super().add_frame(observation, action)
+
+    def discard_episode(self):
+        self.encoder.cancel_episode()
+        super().discard_episode()
+
+    def save_episode(self):
+        self.encoder.prepare_finish(len(self.buffer))
+        path, _ = self.encoder.finish_episode()["front"]
+        destination = self.path / f"episode-{len(self.videos)}.mp4"
+        path.rename(destination)
+        path.parent.rmdir()
+        self.videos.append(destination)
+        super().save_episode()
+
+    def close(self):
+        self.discard_episode()
+        self.encoder.close()
+        super().close()
+
+
+@pytest.fixture
+def encoding_rig(tmp_path):
+    pytest.importorskip("av")
+    made = []
+
+    def factory(path, repo_id, task, fps, *, append=False):
+        ds = _EncodingDataset(path, repo_id, task, fps, append=append)
+        made.append(ds)
+        return ds
+
+    rig = Rig(
+        safety=FAST,
+        dataset_factory=factory,
+        write_root=tmp_path / "datasets",
+        rest_path=tmp_path / "rest.yaml",
+    )
+    rig.follower.camera = ("front", rig.camera)
+    rig.cmd(C.CONNECT)
+    yield rig, made
+    rig.close()
+
+
+@pytest.mark.parametrize("action", ["queue-full", "estop"])
+def test_streaming_slow_encoder_does_not_block_safe_abort(encoding_rig, monkeypatch, action):
+    from armlab import streaming_video
+
+    rig, made = encoding_rig
+    entered, release = threading.Event(), threading.Event()
+    original = streaming_video._write_frame
+
+    def stalled(*args):
+        entered.set()
+        assert release.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(streaming_video, "_write_frame", stalled)
+    try:
+        start(rig, episode_s=30)
+        assert wait_phase(rig, "ready")
+        rig.cmd(C.RECORD_NEXT)
+        # Use the real queue size so the encoder can reach the gate even when
+        # another test process is temporarily using the CPU.
+        assert entered.wait(3)
+        ds = made[0]
+        if action == "estop":
+            before = time.monotonic()
+            assert isinstance(rig.worker.request_estop("e").result(timeout=0.5), Ack)
+            assert time.monotonic() - before < 0.3
+            assert rig.wait_for(lambda s: s.state == State.ESTOP)
+        else:
+            assert rig.wait_for(lambda s: s.state == State.ERROR, timeout=4)
+            snap = rig.worker.snapshot()
+            assert snap.failure_hint == FailureHint.SAVE_FAILED and "queue full" in snap.message
+        assert not ds.encoder.released  # latched before the encoder is allowed to close
+        assert rig.follower.torque_on
+        mark = len(rig.calls)
+        time.sleep(0.1)
+        assert "write_goal" not in [name for _, name in rig.calls[mark:]]
+    finally:
+        release.set()
+    assert rig.wait_for(lambda s: s.job.dataset is None, timeout=4)
+    assert ds.encoder.released and ds.closed and not ds.episode_lengths
+    assert not list(ds.path.glob("tmp-armlab-stream-*"))
+
+
+@pytest.mark.parametrize("keep", [False, True], ids=["short-stop", "long-stop"])
+def test_streaming_rerecord_then_record_stop_and_park(encoding_rig, keep):
+    import av
+
+    rig, made = encoding_rig
+    assert isinstance(rig.cmd(C.REST_SAVE), Ack)
+    start(rig, episodes=2, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) >= 3, timeout=4)
+    ds = made[0]
+    assert isinstance(rig.cmd(C.RECORD_RERECORD), Ack)
+    assert wait_phase(rig, "ready")
+    ds.value = 220
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) >= (32 if keep else 3), timeout=4)
+    assert isinstance(rig.cmd(C.RECORD_STOP), Ack)
+    assert rig.wait_for(lambda s: s.state == State.IDLE and s.job.dataset is None, timeout=5)
+    assert ds.closed and ds.encoder.released
+    assert len(ds.episode_lengths) == len(ds.videos) == int(keep)
+    if keep:
+        with av.open(str(ds.videos[0])) as container:
+            frames = list(container.decode(video=0))
+            assert len(frames) == ds.episode_lengths[0] >= 30
+            assert all(frame.to_ndarray(format="rgb24").mean() > 200 for frame in frames)
+    assert not list(ds.path.glob("tmp-armlab-stream-*"))
+    assert isinstance(rig.cmd(C.PARK), Ack)
+    assert rig.wait_for(lambda s: s.state == State.DISCONNECTED, timeout=5)
+    assert not rig.follower.connected and not rig.follower.torque_on
+
+
+def test_streaming_camera_loss_discards_without_encoder_failure(encoding_rig):
+    rig, made = encoding_rig
+    start(rig, episode_s=30)
+    assert wait_phase(rig, "ready")
+    rig.cmd(C.RECORD_NEXT)
+    assert rig.wait_for(lambda s: (s.job.frame or 0) >= 3)
+    rig.camera.faults = frozenset({"camera_stall"})
+    assert wait_phase(rig, "ready", timeout=5)
+    assert rig.worker.snapshot().failure_hint is None
+    ds = made[0]
+    assert not ds.buffer and not ds.episode_lengths
+    assert rig.follower.torque_on
+    rig.cmd(C.RECORD_STOP)
+    assert rig.wait_for(lambda s: s.state == State.IDLE and s.job.dataset is None, timeout=4)
+    assert ds.encoder.released and not ds.videos

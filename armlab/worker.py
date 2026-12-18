@@ -74,6 +74,7 @@ from armlab.recording import (
 )
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.state import check_transition, is_allowed, is_valid_transition
+from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
 from armlab.targets import target as find_target
 
@@ -1173,13 +1174,17 @@ class Worker:
         """ESTOP / ERROR: the arm was held on the way in and no goal is written any more."""
         return self._state in (State.ESTOP, State.ERROR)
 
-    def _abort_recording_safely(self, why: str, recording: bool) -> None:
+    def _abort_recording_safely(
+        self, why: str, recording: bool, *, discard_empty: bool = False
+    ) -> None:
         """Abort the recording after the arm is already safe; a failure here is only logged.
         ``recording``: whether an episode was being recorded before the state was latched."""
         if self._rec is None:
             return
         try:
-            self._abort_recording(why, change_state=False, recording=recording)
+            self._abort_recording(
+                why, change_state=False, recording=recording, discard_empty=discard_empty
+            )
         except Exception:  # noqa: BLE001
             log.exception("aborting the recording (%s) failed", why)
 
@@ -1471,6 +1476,9 @@ class Worker:
     def _fail(self, exc: Exception) -> None:
         """Latch ERROR after an unexpected exception. Never raises: every step has its own guard,
         and the state is set before any dataset work."""
+        if isinstance(exc, StreamingEncodeError) and self._rec is not None:
+            self._streaming_failure(exc, "record")
+            return
         comm = _is_comm_error(exc)
         latched = self._latched()
         recording = self._state == State.RECORDING
@@ -2033,6 +2041,40 @@ class Worker:
             rec.sidecar.setdefault("episodes", []).append(rec.pending.model_dump())
         self._write_recording_status(rec, "in_progress", rec.saved + 1)
 
+    def _streaming_failure(self, error: StreamingEncodeError, operation: str) -> None:
+        """Hold and latch before cancelling video work; keep any earlier safety latch."""
+        rec = self._rec
+        assert rec is not None
+        recording = self._state == State.RECORDING
+        message = (
+            f"Could not {operation} {'dataset' if operation == 'close' else 'episode'}: {error}"
+        )
+        if operation == "record":
+            message += ". Episode discarded."
+
+        try:
+            if self._latched() and self._failure_hint is not None:
+                self._record_note = self._warning = message
+            else:
+                if (
+                    self._hw_connected
+                    and not self._latched()
+                    and rec.follow
+                    and not self._hold_follower("streaming encoder failure")
+                ):
+                    self._latch_estop()
+                    message += f". {HOLD_FAILED}"
+                self._to_error(FailureHint.SAVE_FAILED, message)
+        except Exception:  # noqa: BLE001 - the state is latched before preview changes
+            log.exception("could not report streaming encoder failure")
+        finally:
+            if operation != "close":
+                # The first camera can already be queued even when add_frame failed
+                # before incrementing rec.frames. Discard that partial take as well.
+                self._abort_recording_safely(
+                    "streaming encoder failure", recording, discard_empty=recording
+                )
+
     @staticmethod
     def _adopt_repair_record(rec: RecSession) -> None:
         """The repair rewrote the sidecar (repair record, filtered episodes): keep that."""
@@ -2118,8 +2160,11 @@ class Worker:
             self._account_save(rec, error)
             if error is not None:
                 log.error("saving episode %d failed: %r", rec.index + 1, error)
-                self._finalize_recording()
-                self._to_error(FailureHint.SAVE_FAILED, f"Could not save episode: {error}")
+                if isinstance(error, StreamingEncodeError):
+                    self._streaming_failure(error, "save")
+                else:
+                    self._finalize_recording()
+                    self._to_error(FailureHint.SAVE_FAILED, f"Could not save episode: {error}")
                 return
             log.info("episode %d saved in %.1f s", rec.index + 1, took)
             rec.last = rec.pending
@@ -2134,6 +2179,8 @@ class Worker:
             return
         # finalize finished
         log.info("dataset %s closed (%d episodes, %.1f s)", rec.ds.path, rec.saved, took)
+        if isinstance(error, StreamingEncodeError):
+            self._streaming_failure(error, "close")
         self._rec = None
         if error is not None:
             log.error("finalizing %s failed: %r", rec.ds.path, error)
@@ -2173,7 +2220,12 @@ class Worker:
             self._start_background("finalize", lambda: self._close_dataset(rec))
 
     def _abort_recording(
-        self, why: str, *, change_state: bool = True, recording: bool | None = None
+        self,
+        why: str,
+        *,
+        change_state: bool = True,
+        recording: bool | None = None,
+        discard_empty: bool = False,
     ) -> None:
         """Stop/estop/fault: drop the episode in progress (never save half an episode).
         ``recording`` says whether one was in progress when the state was already latched."""
@@ -2188,7 +2240,7 @@ class Worker:
         rec.next_queued = False
         if rec.bg is not None:
             return  # the running save/finalize finishes; _poll_background then finalizes
-        if recording and rec.frames:
+        if recording and (rec.frames or discard_empty):
             try:
                 rec.ds.discard_episode()
             except Exception:  # noqa: BLE001 - the dataset is closed and repaired below

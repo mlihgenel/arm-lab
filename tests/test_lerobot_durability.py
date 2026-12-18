@@ -4,10 +4,13 @@
 to write a parquet footer. It behaves the same on Windows.
 """
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,12 +26,15 @@ SHAPE = (32, 48, 3)
 FRAMES = 4
 
 
-def make_backend(path: Path, *, append: bool = False, shape=SHAPE) -> LeRobotDatasetBackend:
+def make_backend(
+    path: Path, *, append: bool = False, shape=SHAPE, streaming=False, two_cameras=False
+) -> LeRobotDatasetBackend:
+    cameras = {"front": shape, **({"wrist": shape} if two_cameras else {})}
     robot = SimpleNamespace(
         name="so101_follower",
         action_features={"joint.pos": float},
-        observation_features={"joint.pos": float, "front": shape},
-        cameras={"front": object()},
+        observation_features={"joint.pos": float, **cameras},
+        cameras={key: object() for key in cameras},
     )
     backend = LeRobotDatasetBackend(
         robot,
@@ -40,6 +46,7 @@ def make_backend(path: Path, *, append: bool = False, shape=SHAPE) -> LeRobotDat
         batch_encoding_size=1,
         image_writer_threads_per_camera=1,
         append=append,
+        streaming_encode=streaming,
     )
     if not append:
         write_sidecar(path, new_sidecar("synthetic frames", "mock", {}, {}))
@@ -48,8 +55,11 @@ def make_backend(path: Path, *, append: bool = False, shape=SHAPE) -> LeRobotDat
 
 def record(backend: LeRobotDatasetBackend, episode: int) -> None:
     for i in range(FRAMES):
-        image = np.full(SHAPE, 40 + 60 * episode, dtype=np.uint8)
-        backend.add_frame({"joint.pos": float(i), "front": image}, {"joint": float(episode)})
+        value = 40 + 60 * episode
+        observation = {"joint.pos": float(i), "front": np.full(SHAPE, value, dtype=np.uint8)}
+        if "observation.images.wrist" in backend.ds.features:
+            observation["wrist"] = np.full(SHAPE, 255 - value, dtype=np.uint8)
+        backend.add_frame(observation, {"joint": float(episode)})
 
 
 def set_saved(path: Path, episodes: int) -> None:
@@ -358,3 +368,229 @@ def test_episodes_can_be_deleted(tmp_path):
     assert [(e["index"], e["timing_ok"]) for e in after["episodes"]] == [(0, True), (1, False)]
     assert after["edits"] == [{"op": "delete_episodes", "episodes": [0]}]
     assert validate(path).ok
+
+
+def episode_hashes(path):
+    """Immutable per-episode files. Global info, tasks and stats may advance."""
+    return {
+        file.relative_to(path).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+        for pattern in ("data/*/*.parquet", "meta/episodes/*/*.parquet", "videos/*/*/*.mp4")
+        for file in path.glob(pattern)
+    }
+
+
+def check_two_cameras(path, count):
+    import av
+    import pyarrow.parquet as pq
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    check(path, count)
+    assert validate(path).ok, validate(path).problems
+    dataset = LeRobotDataset("local/durable", root=path, video_backend="pyav")
+    for index in range(len(dataset)):
+        row = dataset[index]
+        assert row["frame_index"].item() == index % FRAMES
+        assert row["timestamp"].item() == pytest.approx((index % FRAMES) / 30)
+        wrist = row["observation.images.wrist"].mean().item() * 255
+        assert wrist == pytest.approx(215 - 60 * (index // FRAMES), abs=6)
+    rows = [
+        row
+        for file in sorted(path.glob("meta/episodes/*/*.parquet"))
+        for row in pq.read_table(file).to_pylist()
+    ]
+    for index, row in enumerate(rows):
+        assert row["episode_index"] == index
+        assert row["dataset_from_index"] == index * FRAMES
+        assert row["dataset_to_index"] == (index + 1) * FRAMES
+        for key in ("front", "wrist"):
+            prefix = f"videos/observation.images.{key}"
+            assert row[f"{prefix}/from_timestamp"] == 0
+            assert row[f"{prefix}/to_timestamp"] == pytest.approx(FRAMES / 30)
+    videos = list(path.glob("videos/*/*/*.mp4"))
+    assert len(videos) == 2 * count
+    for file in videos:
+        with av.open(str(file)) as container:
+            assert len(list(container.decode(video=0))) == FRAMES
+    stats = json.loads((path / "meta/stats.json").read_text())
+    front = np.array([40 + 60 * i for i in range(count)], dtype=np.float64)
+    for key, values in (("front", front), ("wrist", 255 - front)):
+        camera = stats[f"observation.images.{key}"]
+        assert camera["count"] == [count * FRAMES]
+        for name, value in (
+            ("min", values.min()),
+            ("max", values.max()),
+            ("mean", values.mean()),
+            ("std", values.std()),
+        ):
+            assert np.array(camera[name]).shape == (3, 1, 1)
+            np.testing.assert_allclose(camera[name], value / 255, atol=1e-6)
+
+
+def test_streaming_mixed_append_two_cameras_keeps_previous_episode_bytes(tmp_path):
+    path = tmp_path / "mixed"
+    previous = {}
+    for episode, streaming in enumerate((False, True, False)):
+        backend = make_backend(path, append=episode > 0, streaming=streaming, two_cameras=True)
+        try:
+            record(backend, episode)
+            backend.save_episode()
+        finally:
+            backend.close()
+        set_saved(path, episode + 1)
+        hashes = episode_hashes(path)
+        assert all(hashes[key] == value for key, value in previous.items())
+        assert len(hashes) == 4 * (episode + 1)
+        assert not list(path.glob("tmp-armlab-stream-*"))
+        check_two_cameras(path, episode + 1)
+        previous = hashes
+
+
+def test_streaming_fsync_flushes_both_early_mtime_videos(tmp_path, monkeypatch):
+    from armlab import oscompat
+
+    path = tmp_path / "early"
+    backend = make_backend(path, streaming=True, two_cameras=True)
+    flushed = set()
+    real_flush = oscompat.flush_to_disk
+
+    def flush(path):
+        flushed.add(Path(path))
+        return real_flush(path)
+
+    monkeypatch.setattr(oscompat, "flush_to_disk", flush)
+    try:
+        record(backend, 0)
+        encoder = backend._streaming.encoder
+        encoder.started_at -= 10  # emulate an episode encoded over a longer recording
+        early_mtime = encoder.started_at + 1
+        original = encoder.prepare_finish
+
+        def backdate(expected):
+            original(expected)
+            for file in path.glob("tmp-armlab-stream-*/*.mp4"):
+                os.utime(file, (early_mtime, early_mtime))
+
+        monkeypatch.setattr(encoder, "prepare_finish", backdate)
+        save_start = time.time()
+        backend.save_episode()
+        videos = set(path.glob("videos/*/*/*.mp4"))
+        assert len(videos) == 2 and all(file.stat().st_mtime < save_start - 2 for file in videos)
+        assert videos <= flushed
+        assert {file.parent for file in videos} <= flushed
+        assert (path / INFO_COPY).is_file()
+    finally:
+        backend.close()
+
+
+def crash_streaming(path, when):
+    script = textwrap.dedent(
+        f"""
+        import json, os, sys, time
+        from pathlib import Path
+        sys.path.insert(0, {str(Path(__file__).parent)!r})
+        import test_lerobot_durability as t
+        from armlab.hw import lerobot_compat
+        from armlab import streaming_video
+
+        path = Path({str(path)!r})
+        backend = t.make_backend(path, streaming=True, two_cameras=True)
+        for index in range(3):
+            t.record(backend, index)
+            backend.save_episode()
+        (path.parent / 'hashes.json').write_text(json.dumps(t.episode_hashes(path)))
+        when = {when!r}
+        die = lambda *a, **k: os._exit(7)
+        def after(method):
+            def wrapper(*args, **kwargs):
+                method(*args, **kwargs)
+                die()
+            return wrapper
+        if when == 'empty-temp':
+            streaming_video.tempfile.mkdtemp = after(streaming_video.tempfile.mkdtemp)
+        t.record(backend, 3)
+        if when == 'recording':
+            for _ in range(3):
+                t.record(backend, 3)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if list(path.glob('tmp-armlab-stream-*/*.mp4')):
+                    die()
+                time.sleep(.01)
+            raise AssertionError('encoder did not open any temporary video')
+        if when == 'empty-temp':
+            time.sleep(5)
+            raise AssertionError('empty temporary directory crash was not triggered')
+        if when == 'after-flush':
+            encoder = backend._streaming.encoder
+            encoder.prepare_finish = after(encoder.prepare_finish)
+        if when == 'after-first-video':
+            writer = lerobot_compat.episode_writer(backend.ds)
+            writer._save_episode_video = after(writer._save_episode_video)
+        if when == 'before-footer':
+            lerobot_compat.close_episode_files = die
+        if when == 'after-footer':
+            lerobot_compat.close_episode_files = after(lerobot_compat.close_episode_files)
+        backend.save_episode()
+        raise AssertionError('crash was not triggered')
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 7, result.stderr
+
+
+@pytest.mark.parametrize(
+    "when,kept",
+    [
+        ("empty-temp", 3),
+        ("recording", 3),
+        ("after-flush", 3),
+        ("after-first-video", 3),
+        ("before-footer", 3),
+        ("after-footer", 4),
+    ],
+)
+def test_streaming_repair_after_crash_keeps_complete_two_camera_episodes(tmp_path, when, kept):
+    path = tmp_path / "crashed"
+    crash_streaming(path, when)
+    original = json.loads((tmp_path / "hashes.json").read_text())
+    preview = repair(path, dry_run=True)
+    assert preview.status == "repaired" and preview.kept == kept
+    assert not (path / TRASH).exists()
+    if when in ("empty-temp", "recording", "after-flush", "after-first-video"):
+        assert any(name.startswith("tmp-armlab-stream-") for name in preview.moved)
+    if when in ("after-first-video", "before-footer"):
+        assert any(name.startswith("videos/") for name in preview.moved)
+    report = repair(path)
+    assert report.status == "repaired" and report.kept == kept
+    assert report.lost == (1 if when == "before-footer" else 0)
+    for moved in report.moved:
+        assert any((backup / moved).exists() for backup in (path / TRASH).iterdir())
+    hashes = episode_hashes(path)
+    assert all(hashes[key] == value for key, value in original.items())
+    assert not list(path.glob("tmp-armlab-stream-*"))
+    check_two_cameras(path, kept)
+    assert repair(path).status == "ok"
+
+
+def test_repair_refuses_a_symlink_named_like_an_empty_streaming_temp(tmp_path):
+    path = tmp_path / "durable"
+    backend = make_backend(path, streaming=True)
+    try:
+        record(backend, 0)
+        backend.save_episode()
+    finally:
+        backend.close()
+    set_saved(path, 1)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = path / "tmp-armlab-stream-linked"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("platform does not allow creating directory symlinks")
+    report = repair(path)
+    assert report.status == "manual" and not report.moved
+    assert link.is_symlink() and outside.is_dir()
+    assert not (path / TRASH).exists()
