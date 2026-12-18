@@ -16,6 +16,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab open              choose: this computer, a remote device or the demo
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
     armlab service install|uninstall|show   optional: start the agent at boot (systemd, Linux)
+    armlab benchmark         read-only control-loop timing report (mock by default)
 
 Heavy modules are imported inside each command, so ``armlab --help`` stays instant.
 """
@@ -125,6 +126,11 @@ def _parser() -> argparse.ArgumentParser:
     from armlab.cli import service
 
     service.add_arguments(s)
+
+    s = sub.add_parser("benchmark", help="measure control-loop timing read-only (mock by default)")
+    from armlab.cli import benchmark
+
+    benchmark.add_arguments(s)
     return p
 
 
@@ -180,6 +186,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "service":
         from armlab.cli.service import run
+
+        return run(args)
+    if cmd == "benchmark":
+        from armlab.cli.benchmark import run
 
         return run(args)
     p.error(f"unknown command {cmd!r}")

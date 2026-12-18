@@ -8,10 +8,12 @@ Linux (the Orin, a Raspberry Pi); elsewhere (the Mac dev box) it is ``None``.
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
 PROC_STAT = Path("/proc/stat")
+PROC_STATUS = Path("/proc/self/status")
 MIN_INTERVAL_S = 1.0  # shorter windows make the percentages jumpy
 
 
@@ -132,3 +134,38 @@ class TempSampler:
             self._t = now
             self._value = hottest_temp_c(self._root)
         return self._value
+
+
+def _proc_status_kb(path: Path) -> tuple[float | None, float | None]:
+    """(VmRSS, VmHWM) in KiB from Linux ``/proc/self/status``, else (None, None)."""
+    current = peak = None
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("VmRSS:"):
+                current = float(line.split()[1])
+            elif line.startswith("VmHWM:"):
+                peak = float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None, None
+    return current, peak
+
+
+def rss_mb(proc_status: Path = PROC_STATUS) -> tuple[float | None, float | None]:
+    """``(current_mb, peak_mb)`` RSS of the current process; unavailable fields are None.
+
+    Uses ``/proc/self/status`` on Linux and ``resource.getrusage`` as a peak fallback on POSIX
+    (macOS reports ``ru_maxrss`` in bytes; Linux reports KiB). Never raises or spawns a subprocess.
+    """
+    current_kb, peak_kb = _proc_status_kb(proc_status)
+    current = round(current_kb / 1024.0, 2) if current_kb is not None else None
+    peak = round(peak_kb / 1024.0, 2) if peak_kb is not None else None
+    if peak is None:
+        try:
+            import resource
+
+            raw = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+            if raw > 0:
+                peak = round(raw / (1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0), 2)
+        except Exception:  # noqa: BLE001 - unavailable on Windows
+            pass
+    return current, peak

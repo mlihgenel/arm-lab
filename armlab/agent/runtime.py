@@ -164,6 +164,21 @@ class AgentRuntime:
                 "setup_profile": self._setup_profile,
             }
 
+    def benchmark_samples(self, after: int = 0) -> dict:
+        with self._lock:
+            reader = getattr(self._worker, "benchmark_samples", None)
+            generation = self._generation
+        if reader is None:
+            return {
+                "generation": generation,
+                "next_seq": after,
+                "dropped": 0,
+                "rss_current_mb": None,
+                "rss_peak_mb": None,
+                "samples": [],
+            }
+        return {**reader(after), "generation": generation}
+
     def _check_available(self) -> None:
         if self._transitioning or self._closing:
             raise RuntimeConflict("A mode change is in progress. Wait a moment.")

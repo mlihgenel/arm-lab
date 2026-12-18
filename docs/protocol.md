@@ -46,6 +46,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 |---|---|---|
 | GET | `/` | The panel |
 | GET | `/api/status` | Current `StatusSnapshot` |
+| GET | `/api/benchmark/samples?after=0` | Read-only buffered control-loop tick samples after `after` (`{generation, next_seq, dropped, rss_current_mb, rss_peak_mb, samples}`); requires a paired viewer tab |
 | POST | `/api/cmd` | Send a command; returns `ack`, `error`, or `pending` for a tracked command |
 | GET | `/api/cmd/{request_id}` | Current result of a tracked command |
 | POST | `/api/estop` | Emergency stop (no body, fast path) |

@@ -333,3 +333,20 @@ running save may take minutes; `armlab stop` waits up to 330 s) and
 parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. `armlab stop`
 asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
 yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.
+
+## Measuring control-loop timing (`armlab benchmark`)
+
+`armlab benchmark` reads raw tick samples from the agent's bounded ring buffer and summarizes each
+phase (`idle`, `teleop`, `recording`, `saving`) without sending control, recording or delete commands:
+
+```bash
+armlab benchmark --out mock.json                       # temporary mock agent (simulation: true)
+armlab benchmark --attach --port 8000 --duration 60 --warmup 10 --out run.json
+armlab benchmark --compare before.json after.json
+```
+
+Without `--attach`, the command starts an isolated mock agent in a temporary directory on a free
+port and cleans it up on exit (including `Ctrl-C`, which writes a partial `truncated: true` report).
+With `--attach`, drive the phases yourself from the panel; `armlab benchmark` only opens a paired
+read-only viewer tab. `--compare` refuses reports whose device, camera, preview or simulation
+settings differ.

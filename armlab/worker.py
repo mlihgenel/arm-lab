@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from armlab import __version__, oscompat, serialports
+from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.hub import check_request
 from armlab.hw.base import (
@@ -73,7 +74,7 @@ from armlab.recording import (
 )
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.state import check_transition, is_allowed, is_valid_transition
-from armlab.sysload import CpuSampler, TempSampler
+from armlab.sysload import CpuSampler, TempSampler, rss_mb
 from armlab.targets import target as find_target
 
 log = logging.getLogger(__name__)
@@ -285,6 +286,7 @@ class Worker:
         self._metrics: dict[str, float | None] = {}
         self._tick_stamps: deque[float] = deque(maxlen=120)
         self._tick_ms: deque[float] = deque(maxlen=600)
+        self._bench_ring = TickRing()
         self._percentiles: dict[str, float] = {}  # refreshed once a second, see _tick_percentiles
         self._percentiles_at = 0.0
         self._next_t = 0.0
@@ -696,7 +698,10 @@ class Worker:
 
     def _tick(self, now: float) -> None:
         t0 = time.perf_counter()
-        gap_ms = (now - self._last_tick) * 1000 - self._period() * 1000
+        prev_tick = self._last_tick
+        ticked_once = self._ticked_once
+        period_ms = self._period() * 1000
+        gap_ms = (now - prev_tick) * 1000 - period_ms
         if self._thread is not None and gap_ms > STALL_LOG_MS and self._ticked_once:
             log.warning("worker stall: tick %.0f ms late (state=%s)", gap_ms, self._state.value)
             self._metrics["max_tick_late_ms"] = round(
@@ -730,7 +735,10 @@ class Worker:
         self._next_t = max(self._next_t + self._period(), time.perf_counter())
         self._publish()
         # after the publish: it is the dearest part of a tick, and the metric must show it
-        self._tick_ms.append((time.perf_counter() - t0) * 1000)
+        tick_ms = (time.perf_counter() - t0) * 1000
+        self._tick_ms.append(tick_ms)
+        dt_ms = (now - prev_tick) * 1000 if ticked_once else None
+        self._bench_ring.record(now, dt_ms, tick_ms, period_ms, self._state.value, self._phase)
 
     # ------------------------------------------------------------------ commands
 
@@ -2502,3 +2510,26 @@ class Worker:
         with self._lock:
             self._snap = snap
             self._snap_health_at = dict(self._health_at)
+
+    def benchmark_samples(self, after: int = 0) -> dict:
+        """Read-only snapshot of buffered control-loop tick samples after ``after``."""
+        samples, next_seq, dropped = self._bench_ring.read(after)
+        current_mb, peak_mb = rss_mb()
+        return {
+            "next_seq": next_seq,
+            "dropped": dropped,
+            "rss_current_mb": current_mb,
+            "rss_peak_mb": peak_mb,
+            "samples": [
+                {
+                    "seq": s.seq,
+                    "t_s": round(s.t_s, 6),
+                    "dt_ms": None if s.dt_ms is None else round(s.dt_ms, 3),
+                    "tick_ms": round(s.tick_ms, 3),
+                    "period_ms": round(s.period_ms, 3),
+                    "state": s.state,
+                    "phase": s.phase,
+                }
+                for s in samples
+            ],
+        }

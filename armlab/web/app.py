@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -692,6 +692,25 @@ def create_app(
     @app.get("/api/status")
     async def status() -> JSONResponse:
         return _json(worker.snapshot())
+
+    @app.get("/api/benchmark/samples")
+    async def benchmark_samples(after: int = Query(0, ge=0)) -> JSONResponse:
+        def read() -> JSONResponse:
+            reader = getattr(worker, "benchmark_samples", None)
+            if reader is None:
+                return _json(
+                    {
+                        "generation": getattr(worker, "generation", 0),
+                        "next_seq": after,
+                        "dropped": 0,
+                        "rss_current_mb": None,
+                        "rss_peak_mb": None,
+                        "samples": [],
+                    }
+                )
+            return _json(reader(after))
+
+        return await run_in_threadpool(read)
 
     if doctor_report is not None:
         doctor_cache = DoctorCache(doctor_report)
