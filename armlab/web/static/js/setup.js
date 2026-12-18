@@ -18,19 +18,91 @@ function blankCamera(index) {
   };
 }
 
+function newSetup() {
+  return {
+    step: "ports", ports: [], roles: {}, pending: null, removed: {}, error: "", busy: false,
+    cameras: { found: [], listed: false, hint: "" }, drafts: [], finding: false, findDone: false, findErrors: [],
+    calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
+    check: { follower: null, leader: null }, checking: { follower: false, leader: false },
+    checkError: { follower: "", leader: "" }, extraDir: "", extraError: "",
+    cal: { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false },
+    writing: { follower: false, leader: false }, writeAsk: null,
+    name: "so101", saved: null, devices: [], mode: "new", updateName: "",
+  };
+}
+
 const setupMixin = {
-    setup: {
-      step: "ports", ports: [], roles: {}, pending: null, removed: {}, error: "", busy: false,
-      cameras: { found: [], listed: false, hint: "" }, drafts: [], finding: false, findDone: false, findErrors: [],
-      calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
-      check: { follower: null, leader: null }, checking: { follower: false, leader: false },
-      checkError: { follower: "", leader: "" }, extraDir: "", extraError: "",
-      cal: { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false },
-      writing: { follower: false, leader: false }, writeAsk: null,
-      name: "so101", saved: null, devices: [], mode: "new", updateName: "",
+    setup: newSetup(),
+    setupOpener: null,
+    setupReturnHash: "#/control",
+    setupWasRerun: false,
+    setupOpening: false,
+    setupBeginError: "",
+    setupExit: "",
+    setupConnectHint: false,
+
+    setupMode() {
+      return this.status.mode === "setup" || Boolean(this.cfg?.setup || this.cfg?.mode === "setup");
     },
 
-    setupMode() { return Boolean(this.cfg && this.cfg.setup); },
+    setupConfigReady() {
+      return Boolean(this.cfg && (this.cfg.setup || this.cfg.mode === "setup") &&
+        (!configModeKey(this.status) || configModeKey(this.cfg) === configModeKey(this.status)));
+    },
+
+    setupRequestBusy() {
+      const s = this.setup;
+      return s.busy || s.finding || s.cal.busy || s.drafts.some(d => d.busy) ||
+        Object.values(s.checking).some(Boolean) || Object.values(s.writing).some(Boolean);
+    },
+
+    setupCanCancel() {
+      return this.setupConfigReady() && this.cfg.setup_cancel && this.operator && this.connected &&
+        this.statusReady && !this.status.worker_stale && !this.status.transitioning && !this.setupExit && !this.setupRequestBusy();
+    },
+
+    rerunSetupReason() {
+      if (!this.connected || !this.statusReady || this.status.worker_stale) return T.setup.needConnection;
+      if (!this.operator) return T.setup.needControl;
+      if (this.status.transitioning || this.setupOpening || this.pendingCommand) return T.setup.waitTransition;
+      if (this.status.state !== "DISCONNECTED") return T.setup.disconnectFirst;
+      if (this.status.job?.dataset) return T.setup.finishRecording;
+      return "";
+    },
+
+    async setupBegin(opener) {
+      if (this.rerunSetupReason()) return;
+      this.setupOpener = opener;
+      this.setupOpening = true;
+      this.setupBeginError = "";
+      const r = await this.setupApi("POST", "/api/setup/begin");
+      if (!r.ok) {
+        this.setupOpening = false;
+        this.setupOpener = null;
+        this.setupBeginError = r.error;
+      }
+    },
+
+    async setupCancel() {
+      if (!this.setupCanCancel()) return;
+      this.setupExit = "cancel";
+      this.setup.error = "";
+      const r = await this.setupApi("POST", "/api/setup/cancel");
+      if (!r.ok) { this.setupExit = ""; this.setup.error = r.error; }
+    },
+
+    trapSetupFocus(ev) {
+      const dialog = document.querySelector(".setup-dialog");
+      if (!dialog) return;
+      const items = Array.from(dialog.querySelectorAll("button, input, select, textarea, a[href], summary, [tabindex]"))
+        .filter(el => isShown(el) && !el.matches(':disabled, [tabindex="-1"]') && !el.closest?.("[inert]"));
+      const active = document.activeElement;
+      const index = items.indexOf(active);
+      if (!items.length || index < 0 || (ev.shiftKey ? index === 0 : index === items.length - 1)) {
+        ev.preventDefault();
+        (items.length ? items[ev.shiftKey ? items.length - 1 : 0] : dialog).focus();
+      }
+    },
 
     // Always POST/GET with the tab credential. A POST needs the operator tab: take control first.
     async setupApi(method, path, body, timeoutMs = 20000) {
@@ -49,12 +121,48 @@ const setupMixin = {
       } catch (e) { return { ok: false, error: T.netError }; }
     },
 
-    // Called once the device config says this agent is in setup mode.
+    resetSetup() {
+      if (calPoll) clearTimeout(calPoll);
+      calPoll = null;
+      calPose = { follower: Object.create(null), leader: Object.create(null) };
+      this.setup = newSetup();
+    },
+
+    // Each setup generation starts with a fresh wizard, prefilled by the selected profile.
     async enterSetup() {
-      if (this.page !== "setup") location.hash = "#/setup";
-      await this.setupRefreshPorts();
-      this.setupLoadCameras();
-      this.setupLoadCalibration();
+      this.setupReturnHash = location.hash && location.hash !== "#/setup" ? location.hash : `#/${this.page}`;
+      this.setupWasRerun = Boolean(this.cfg.setup_cancel);
+      this.setupOpening = false;
+      this.setupBeginError = "";
+      this.setupExit = "";
+      this.setupConnectHint = false;
+      this.resetSetup();
+      const s = this.setup;
+      const profile = this.cfg.setup_profile;
+      if (profile) {
+        s.mode = "update";
+        s.updateName = profile.name;
+        s.name = profile.name;
+        s.followerId = profile.robot?.id || "";
+        s.leaderId = profile.teleop?.id || "";
+        s.calibrationDir = profile.calibration_dir || "";
+        s.drafts = Object.entries(profile.cameras || {}).map(([name, camera], i) => ({
+          ...blankCamera(i), ...camera, name, auto: true,
+        }));
+      }
+      location.hash = "#/setup";
+      await Promise.all([this.setupRefreshPorts(), this.setupLoadCameras(), this.setupLoadCalibration()]);
+    },
+
+    leaveSetup() {
+      const cancelled = this.setupExit === "cancel";
+      const saved = this.setupExit === "save" || !this.setupWasRerun;
+      this.setupExit = "";
+      this.setupOpening = false;
+      this.setupConnectHint = !cancelled;
+      this.resetSetup();
+      location.hash = cancelled ? this.setupReturnHash : "#/control";
+      if (!cancelled) this.showToast(saved ? T.setup.doneTitle : T.setup.finished, { kind: "success" });
     },
 
     setupStepNo() { return SETUP_STEPS.indexOf(this.setup.step); },
@@ -66,13 +174,14 @@ const setupMixin = {
     // Device files of this computer. The one already using these arms is offered for update, so
     // its other settings (dataset folders, loop rates, camera fourcc) are kept.
     async setupLoadDevices() {
-      const r = await this.setupApi("GET", "/api/setup/devices");
-      if (!r.ok) return;
       const s = this.setup;
+      const r = await this.setupApi("GET", "/api/setup/devices");
+      if (!r.ok || this.setup !== s) return;
       s.devices = r.devices.filter((d) => d.valid);
       const same = s.devices.find((d) => d.same_arms);
       if (!s.updateName) s.updateName = (same || s.devices.find((d) => d.name === r.default) || s.devices[0] || {}).name || "";
       if (same && s.mode === "new" && !s.saved) s.mode = "update";
+      if (this.cfg?.setup_cancel) { s.mode = "update"; s.updateName = this.cfg.setup_profile.name; }
     },
 
     setupApply(data) {
@@ -83,7 +192,9 @@ const setupMixin = {
     },
 
     async setupRefreshPorts() {
+      const s = this.setup;
       const r = await this.setupApi("GET", "/api/setup/ports");
+      if (this.setup !== s) return;
       if (r.ok) this.setupApply(r);
       else this.setup.error = r.error;
     },
@@ -116,9 +227,10 @@ const setupMixin = {
     },
 
     async setupLoadCameras() {
+      const s = this.setup;
       const r = await this.setupApi("GET", "/api/setup/cameras");
-      if (!r.ok) return;
-      this.setup.cameras = r;
+      if (!r.ok || this.setup !== s) return;
+      s.cameras = r;
     },
     // Open every camera and measure what it really gives; the user does not type a size or a rate.
     async setupFindCameras() {
@@ -184,11 +296,12 @@ const setupMixin = {
     },
 
     async setupLoadCalibration() {
+      const s = this.setup;
       const r = await this.setupApi("GET", "/api/setup/calibration");
-      if (!r.ok) return;
-      this.setup.calib = r;
-      if (!this.setup.followerId) this.setup.followerId = r.follower[0] || "follower_arm";
-      if (!this.setup.leaderId) this.setup.leaderId = r.leader[0] || "leader_arm";
+      if (!r.ok || this.setup !== s) return;
+      s.calib = r;
+      if (!s.followerId) s.followerId = r.follower[0] || "follower_arm";
+      if (!s.leaderId) s.leaderId = r.leader[0] || "leader_arm";
     },
     // Read the arm's calibration from its motors (read only) and pick the file that holds the same
     // values: the one Connect will accept. No guessing by name or date.
@@ -230,6 +343,7 @@ const setupMixin = {
       c.error = "";
       const r = await this.setupApi("POST", path, body, 60000);
       c.busy = false;
+      if (this.setup.cal !== c) return false;
       if (!r.ok) { c.error = r.error; await this.setupCalRefresh(); return false; }
       this.setupCalShow(r);
       return true;
@@ -262,7 +376,9 @@ const setupMixin = {
       }
     },
     async setupCalRefresh() {
+      const c = this.setup.cal;
       const r = await this.setupApi("GET", "/api/setup/calibrate/status");
+      if (this.setup.cal !== c || !this.setupMode()) return;
       if (r.ok && r.state !== "idle") {
         // A role check: the answer may be about a calibration this panel did not open.
         if (this.setupCalActive() && (!r.role || r.role === this.setup.cal.role)) this.setupCalShow(r);
@@ -277,6 +393,7 @@ const setupMixin = {
       const device = (this.setup.mode === "update" ? this.setup.updateName : this.setup.name) || "so101";
       c.id = `${device.trim()}_${role}`;
       this.setupCalShow(null);
+      this.$nextTick(() => document.querySelector(".setup-cal")?.scrollIntoView({ block: "nearest" }));
     },
     async setupCalStart() { await this.setupCalCall("/api/setup/calibrate/start", { role: this.setup.cal.role }); },
     async setupCalHome() { await this.setupCalCall("/api/setup/calibrate/home"); },
@@ -355,12 +472,16 @@ const setupMixin = {
     setupCanSave() {
       const s = this.setup;
       const name = s.mode === "update" ? s.updateName : s.name.trim();
-      return this.setupPortsDone() && name && s.followerId.trim() && s.leaderId.trim() && !s.busy &&
+      return this.setupConfigReady() && this.operator && this.connected && this.statusReady &&
+        !this.status.worker_stale && !this.status.transitioning && !this.setupExit &&
+        this.setupPortsDone() && name && s.followerId.trim() && s.leaderId.trim() && !this.setupRequestBusy() &&
         !this.setupCameraRefused();
     },
     async setupSave() {
+      if (!this.setupCanSave()) return;
       const s = this.setup;
       s.busy = true;
+      this.setupExit = "save";
       s.error = "";
       const cameras = s.drafts.filter((d) => String(d.path).trim()).map((d) => ({
         name: d.name, path: String(d.path).trim(), width: Number(d.width), height: Number(d.height), fps: Number(d.fps),
@@ -370,9 +491,11 @@ const setupMixin = {
       const r = await this.setupApi("POST", "/api/setup/save", {
         name: update ? s.updateName : s.name.trim(), update,
         follower_id: s.followerId.trim(), leader_id: s.leaderId.trim(), cameras,
+        ...(s.calibrationDir ? { calibration_dir: s.calibrationDir } : {}),
       });
       s.busy = false;
-      if (r.ok) { s.saved = r; s.step = "done"; }
-      else s.error = r.error;
+      if (this.setup !== s) return;
+      if (r.ok) s.saved = r;
+      else { this.setupExit = ""; s.error = r.error; }
     },
 };

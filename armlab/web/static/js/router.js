@@ -17,9 +17,15 @@ function parseHash(hash) {
 const routerMixin = {
     route() {
       const { page, item } = parseHash(location.hash);
-      // Setup mode has the wizard only; a normal agent has no wizard (its routes do not exist).
-      if (this.cfg && page !== "setup" && this.setupMode()) { location.hash = "#/setup"; return; }
-      if (this.cfg && page === "setup" && !this.setupMode()) { location.hash = "#/control"; return; }
+      // The setup modal keeps the current page behind it. Its hash cannot dismiss it.
+      if (this.setupMode()) {
+        if (page !== "setup") location.hash = "#/setup";
+        return;
+      }
+      if (page === "setup") {
+        if (this.cfg || this.statusReady) location.hash = "#/control";
+        return;
+      }
       if (page === "diagnostics" && location.hash.startsWith("#/health")) location.hash = "#/diagnostics";
       const changed = page !== this.page;
       this.page = page;
@@ -36,7 +42,6 @@ const routerMixin = {
         this.loadTargets();
       }
       if (page === "settings") {
-        this.loadConfig();
         this.loadDoctor();
       }
       if (page === "jobs") this.loadJobs();

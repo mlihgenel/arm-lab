@@ -65,6 +65,11 @@ function panel() {
     statusTimer: null,
     toastTimer: null,
     cfg: null,
+    launcherPort: null,
+    configRequest: 0,
+    configPending: null,
+    configRetryKey: null,
+    configRetryAt: 0,
     T,
     PREVIEW_CHOICES,
     PREVIEW_WIDTHS,
@@ -105,6 +110,8 @@ function panel() {
       this.$watch(() => this.estopState, (state) => {
         if (state === "sending" || state === "confirmed") this.announce(`${T.estop}: ${this.estopText()}`, true);
       });
+      this.$watch(() => this.setupMode(), (now, was) =>
+        this.focusFor("setup", now, () => document.querySelector(".setup-dialog"), was));
       this.$watch(() => this.confirmKey(), (now, was) =>
         this.focusFor("confirm", Boolean(now), () => this.visibleConfirm(now), Boolean(was)));
       this.$watch(() => this.selectedDataset()?.id || "", (now, was) =>
@@ -144,8 +151,9 @@ function panel() {
       if (open) {
         const active = document.activeElement;
         const oldBox = this.focusIn[key];
-        const explicitOpener = key === "drawer" ? this.drawerOpener : null;
+        const explicitOpener = key === "drawer" ? this.drawerOpener : key === "setup" ? this.setupOpener : null;
         if (key === "drawer") this.drawerOpener = null;
+        if (key === "setup") this.setupOpener = null;
         const opener = explicitOpener || active;
         if (opener && opener !== document.body && (!wasOpen ||
             (key === "drawer" && !oldBox?.contains(opener)))) {
@@ -198,6 +206,9 @@ function panel() {
       // knows the row opener, so let it handle the return once the entire drawer is gone.
       if (key === "confirm" && this.focusBack.drawer && box && this.focusIn.drawer?.contains(box) && !this.selectedDataset()) return;
       let opener = saved?.el;
+      if (key === "setup" && this.setupConnectHint) {
+        opener = document.querySelector("[data-connect]");
+      }
       if (!opener?.isConnected && saved?.href) {
         // The list was drawn again while the drawer was open; look up the replacement link.
         opener = document.querySelector(`a[href="${CSS.escape(saved.href)}"]`);
@@ -210,12 +221,20 @@ function panel() {
     onKey(ev) {
       if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       const tag = (ev.target && ev.target.tagName || "").toLowerCase();
-      if (isTextEntry(ev.target)) return; // Space types there; select, checkbox and button focus still stop
-      if (ev.code === "Space") { // EMERGENCY STOP, always
+      if (ev.code === "Space" && !isTextEntry(ev.target)) { // EMERGENCY STOP, always
         ev.preventDefault();
         this.estop();
         return;
       }
+      if (this.setupMode()) {
+        if (ev.key === "Tab") this.trapSetupFocus(ev);
+        if (ev.key === "Escape" && this.setupCanCancel()) {
+          ev.preventDefault();
+          this.setupCancel();
+        }
+        return;
+      }
+      if (isTextEntry(ev.target)) return; // Space types there; other recording shortcuts are suppressed too
       if (this.anyConfirmOpen()) {
         if (ev.key === "Escape") this.closeConfirms(); // Esc cancels an open confirm box
         return;

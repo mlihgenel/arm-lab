@@ -1,6 +1,10 @@
 "use strict";
 // Status texts, calibration, health, banners and device config.
 
+function configModeKey(value) {
+  return value?.mode ? `${value.mode}:${value.generation ?? 0}` : null;
+}
+
 const healthMixin = {
     stateLabel() { return this.status.state || T.none; },
     badgeClass() { return this.status.worker_stale ? "" : BADGE[this.status.state] || ""; },
@@ -98,15 +102,42 @@ const healthMixin = {
 
     // --- device config (name, safety thresholds) ---------------------------------------------
     async loadConfig() {
+      const expected = configModeKey(this.statusReady ? this.status : null);
+      if (this.cfg && (!expected || configModeKey(this.cfg) === expected)) return;
+      if (this.configPending && (this.configPending.key === expected || this.configPending.key === null)) return;
+      if (this.configRetryKey === expected && Date.now() < this.configRetryAt) return;
+      const id = ++this.configRequest;
+      this.configPending = { id, key: expected };
       try {
-        const r = await panelFetch("/api/config");
-        if (r.ok) {
-          const first = this.cfg === null;
-          this.cfg = await r.json();
-          if (first && this.cfg.setup) this.enterSetup();
-          else if (first) this.route();
+        const r = await panelFetch("/api/config", { signal: AbortSignal.timeout(POST_TIMEOUT_MS) });
+        if (!r.ok) throw new Error("config unavailable");
+        const data = await r.json();
+        if (id !== this.configRequest) return;
+        const current = configModeKey(this.statusReady ? this.status : null);
+        if (current && configModeKey(data) !== current) return;
+        const previous = this.cfg;
+        this.cfg = data;
+        this.configRetryAt = 0;
+        if (previous && configModeKey(previous) !== configModeKey(data)) {
+          this.doctorReport = null;
+          this.doctorCheckedAt = "";
+          clearTimeout(this.doctorTimer);
+          this.doctorCooldown = false;
         }
-      } catch (e) { /* the panel works with the defaults */ }
+        if (data.setup || data.mode === "setup") {
+          this.enterSetup();
+        } else if (previous && (previous.setup || previous.mode === "setup")) {
+          this.leaveSetup();
+          this.loadDatasets();
+        } else if (!previous) this.route();
+      } catch (e) {
+        if (id === this.configRequest) {
+          this.configRetryKey = expected;
+          this.configRetryAt = Date.now() + 1000;
+        }
+      } finally {
+        if (id === this.configRequest) this.configPending = null;
+      }
     },
     deviceName() { return (this.cfg && this.cfg.name) || ""; },
     // The computer the agent runs on: tells a local demo from a robot behind an SSH tunnel.

@@ -495,7 +495,7 @@ class AgentRuntime:
                 or entry.path.parent.resolve() != paths.devices_dir().resolve()
             ):
                 raise RuntimeConflict(
-                    "Only a user device in the devices folder can be set up again."
+                    "The demo, or a device file outside the devices folder, cannot be set up here."
                 )
             old = self._worker
             if not self.jobs.pause_if_idle():

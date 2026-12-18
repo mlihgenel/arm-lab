@@ -30,28 +30,33 @@
 <script defer src="/static/alpine.min.js"></script>
 <script type="module" src="/static/js/arm3d/viewer.mjs"></script>
 </head>
-<body x-data="panel()" @keydown.window="onKey($event)" @hashchange.window="route()" :data-state="status.state">
+<body x-data="panel()" @keydown.window="onKey($event)" @hashchange.window="route()" :data-state="status.state" :class="{ 'setup-open': setupMode() }">
 
-<div class="shell">
+  <div class="sr-only" aria-live="assertive" aria-atomic="false" aria-relevant="additions">
+    <template x-for="notice in criticalAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
+  </div>
+  <div class="sr-only" aria-live="polite" aria-atomic="false" aria-relevant="additions">
+    <template x-for="notice in politeAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
+  </div>
+
+<div class="shell" :inert="setupMode() ? '' : null" :class="{ 'setup-background': setupMode() }">
 
 <nav class="sidebar" :aria-label="T.navigation">
   <div class="brand">
     <span class="title logo" role="img" :aria-label="T.title"><span class="logo-a">ARM</span><span class="logo-b">LAB<img class="logo-arm for-light" src="/static/assets/brand/arm-light.png" alt="" width="139" height="128"><img class="logo-arm for-dark" src="/static/assets/brand/arm-dark.png" alt="" width="139" height="128"></span></span>
     <span class="device mono" x-show="deviceName()" x-text="deviceName() + (machineName() ? ' @ ' + machineName() : '')" :title="deviceName() + (machineName() ? ' · ' + T.machine + ' ' + machineName() : '')"></span>
   </div>
-  <a class="navlink" href="#/setup" x-show="setupMode()" :class="{ active: page === 'setup' }" aria-current="page"
-    :title="T.pages.setup"><span class="icon" aria-hidden="true">✦</span><span class="label" x-text="T.pages.setup"></span></a>
-  <a class="navlink" href="#/control" x-show="!setupMode()" :class="{ active: page === 'control' }" :aria-current="page === 'control' ? 'page' : false"
+  <a class="navlink" href="#/control" :class="{ active: page === 'control' }" :aria-current="page === 'control' ? 'page' : false"
     :title="T.pages.control"><span class="icon" aria-hidden="true">▣</span><span class="label" x-text="T.pages.control"></span></a>
-  <a class="navlink" href="#/record" x-show="!setupMode()" :class="{ active: page === 'record' }" :aria-current="page === 'record' ? 'page' : false"
+  <a class="navlink" href="#/record" :class="{ active: page === 'record' }" :aria-current="page === 'record' ? 'page' : false"
     :title="T.pages.record"><span class="icon" aria-hidden="true">●</span><span class="label" x-text="T.pages.record"></span></a>
-  <a class="navlink" href="#/datasets" x-show="!setupMode()" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
+  <a class="navlink" href="#/datasets" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
     :title="T.pages.datasets"><span class="icon" aria-hidden="true">▤</span><span class="label" x-text="T.pages.datasets"></span></a>
-  <a class="navlink" href="#/jobs" x-show="!setupMode()" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
+  <a class="navlink" href="#/jobs" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
     :title="T.pages.jobs"><span class="icon" aria-hidden="true">⟳</span><span class="label" x-text="T.pages.jobs"></span></a>
-  <a class="navlink" href="#/diagnostics" x-show="!setupMode()" :class="{ active: page === 'diagnostics' }" :aria-current="page === 'diagnostics' ? 'page' : false"
+  <a class="navlink" href="#/diagnostics" :class="{ active: page === 'diagnostics' }" :aria-current="page === 'diagnostics' ? 'page' : false"
     :title="T.pages.diagnostics"><span class="icon" aria-hidden="true">✚</span><span class="label" x-text="T.pages.diagnostics"></span></a>
-  <a class="navlink" href="#/settings" x-show="!setupMode()" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
+  <a class="navlink" href="#/settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
     :title="T.pages.settings"><span class="icon" aria-hidden="true">⚙</span><span class="label" x-text="T.pages.settings"></span></a>
   <footer class="versions mono" x-text="versionText()"></footer>
 </nav>
@@ -77,16 +82,10 @@
     <span class="readout conn" :class="connected ? 'ok' : 'bad'"><span class="dot" aria-hidden="true"></span>
       <span x-text="connected ? T.connected : T.disconnected"></span></span>
   </div>
-  <button class="estop" :class="estopState" @click="estop()">
+  <button class="estop" x-show="!setupMode()" :class="estopState" @click="estop()">
     <span x-text="T.estop"></span><kbd>Space</kbd>
     <span class="estop-state" x-show="estopState" x-text="estopText()"></span>
   </button>
-  <div class="sr-only" aria-live="assertive" aria-atomic="false" aria-relevant="additions">
-    <template x-for="notice in criticalAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
-  </div>
-  <div class="sr-only" aria-live="polite" aria-atomic="false" aria-relevant="additions">
-    <template x-for="notice in politeAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
-  </div>
 </header>
 
 <div class="banners">
@@ -105,7 +104,7 @@
   <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
   <div class="banner danger" x-show="status.state === 'ESTOP'">
     <span x-text="T.estopActive"></span>
-    <button class="btn small" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
+    <button class="btn small" x-show="!setupMode()" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
   </div>
   <div class="banner" :class="bannerClass()" x-show="bannerShown()">
     <span x-text="errorText()"></span>
@@ -163,7 +162,7 @@
       <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
       <p class="hint camlist" x-show="page === 'record' ? recordCameraWarnings().length > 0 : cameraKeys().length > 1" :aria-label="T.camList">
         <template x-for="key in page === 'record' ? recordCameraWarnings() : cameraKeys()" :key="key">
-          <span class="mono camchip" :class="{ bad: status.cameras[key].problem || status.cameras[key].ready === false }" x-text="cameraChip(key)"></span>
+          <span class="mono camchip" :class="{ bad: status.cameras?.[key]?.problem || status.cameras?.[key]?.ready === false }" x-text="cameraChip(key)"></span>
         </template>
       </p>
       <div class="camfoot">
@@ -243,7 +242,7 @@
     <section class="panel control" x-show="page === 'control'">
       <div class="panel-head"><h2 x-text="T.jobs"></h2></div>
       <div class="keys-grid">
-        <button class="btn" @click="cmd('connect')" :disabled="!allowed('connect')" x-text="T.connect"></button>
+        <button class="btn" data-connect :class="{ primary: setupConnectHint }" @click="cmd('connect')" :disabled="!allowed('connect')" x-text="T.connect"></button>
         <button class="btn" @click="cmd('teleop_start')" :disabled="!allowed('teleop_start')" x-text="T.teleopStart"></button>
         <button class="btn stop wide" @click="stop()" :disabled="!stopEnabled()" :title="stopTitle()" x-text="stopLabel()"></button>
         <button class="btn" @click="restGo()" :disabled="!allowed('rest_go') || !restValid()"
@@ -696,19 +695,114 @@
   </template>
 
 
-  <template x-if="page === 'setup'">
+  <template x-if="page === 'settings'">
+    <div class="pagebody settings-page">
+      <section class="panel">
+        <div class="panel-head"><h2 x-text="T.appearance"></h2></div>
+        <p class="hint" x-text="T.themeTitle"></p>
+        <div class="seg" role="group" :aria-label="T.appearance">
+          <template x-for="t in THEMES" :key="t">
+            <button :class="theme === t ? 'active' : ''" :aria-pressed="theme === t" @click="setTheme(t)" x-text="T.themes[t]"></button>
+          </template>
+        </div>
+        <h3 x-text="T.record"></h3>
+        <button class="btn small" :aria-pressed="audioOn" @click="toggleAudio()" :title="T.soundTitle"
+          x-text="audioOn ? T.soundOn : T.soundOff"></button>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2 x-text="T.device"></h2></div>
+        <dl class="facts">
+          <template x-for="r in configRows()" :key="r.label">
+            <div class="fact"><dt x-text="r.label"></dt><dd class="mono path" x-text="r.value"></dd></div>
+          </template>
+        </dl>
+        <p class="hint mono" x-text="versionText()"></p>
+        <div class="btnrow">
+          <button class="btn" :disabled="!!rerunSetupReason()" @click="setupBegin($el)" x-text="T.setup.rerun"></button>
+          <button class="btn" x-show="launcherPort" :disabled="!!changeDeviceReason()" @click="changeDevice()" x-text="T.changeDevice"></button>
+        </div>
+        <p class="hint" x-show="!launcherPort"><span x-text="T.chooseCommand"></span> <code>armlab open --choose</code></p>
+        <p class="hint" x-show="rerunSetupReason()" x-text="rerunSetupReason()"></p>
+        <p class="bad" role="alert" x-show="setupBeginError" x-text="setupBeginError"></p>
+      </section>
+      <section class="panel doctor-panel">
+        <div class="panel-head"><h2 x-text="T.doctor.title"></h2>
+          <button class="btn small" @click="loadDoctor(true)" :disabled="doctorBusy || doctorCooldown || doctorUnavailable"
+            x-text="doctorBusy ? T.doctor.running : T.doctor.run"></button></div>
+        <p class="hint" x-text="T.doctor.intro"></p>
+        <p class="hint" x-show="doctorUnavailable" x-text="T.doctor.unavailable"></p>
+        <p class="bad" x-show="doctorError" x-text="doctorError"></p>
+        <p class="hint" x-show="!doctorReport && !doctorBusy && !doctorError && !doctorUnavailable" x-text="T.doctor.waiting"></p>
+        <p class="hint" x-show="doctorCheckedAt" x-text="T.doctor.checked(doctorCheckedAt)"></p>
+        <p class="hint" x-show="doctorCooldown" x-text="T.doctor.cooldown"></p>
+        <template x-if="doctorReport">
+          <div>
+            <p class="doctor-summary" x-text="T.doctor.summary(doctorReport)"></p>
+            <ul class="doctor-checks">
+              <template x-for="check in doctorReport.checks" :key="check.id">
+                <li><div class="doctor-check-head"><strong x-text="check.name"></strong>
+                    <span class="tag" :class="check.status" x-text="T.doctor.status[check.status] || T.none"></span></div>
+                  <p class="mono doctor-detail" x-text="check.detail"></p>
+                  <p class="hint" x-show="check.fix" x-text="check.fix"></p>
+                </li>
+              </template>
+            </ul>
+          </div>
+        </template>
+      </section>
+    </div>
+  </template>
+</main>
+
+</div>
+</div>
+
+<template x-if="setupMode()">
+  <div class="setup-overlay">
+    <div class="setup-dialog" role="dialog" aria-modal="true" aria-labelledby="setup-dialog-title" tabindex="-1">
+      <header class="setup-modal-head">
+        <div class="setup-modal-title">
+          <h1 class="pagetitle" id="setup-dialog-title" x-text="T.pages.setup"></h1>
+          <button class="estop" :class="estopState" @click="estop()">
+            <span x-text="T.estop"></span><kbd>Space</kbd>
+            <span class="estop-state" x-show="estopState" x-text="estopText()"></span>
+          </button>
+        </div>
+        <div class="setup-session">
+          <span x-show="connected && statusReady" x-text="operator ? 'You have control' : 'View only'"></span>
+          <button class="btn small" x-show="connected && statusReady && !operator"
+            :disabled="status.worker_stale" @click="changeControl('take')">Take control</button>
+          <button class="btn small" x-show="connected && statusReady && operator"
+            @click="changeControl('release')">Release control</button>
+          <button class="btn small" x-show="cfg?.setup_cancel" :disabled="!setupCanCancel()"
+            @click="setupCancel()" x-text="T.setup.cancelSetup"></button>
+          <button class="btn small" x-show="launcherPort && cfg && !cfg.setup_cancel"
+            @click="changeDevice()" x-text="T.setup.chooseOther"></button>
+        </div>
+        <div class="banner danger" x-show="status.state === 'ESTOP'" x-text="T.setup.estopCarry"></div>
+        <div class="banner warn" x-show="!paired && !pairingPending">Open a new link with <code>armlab panel</code> to reconnect.</div>
+        <div class="banner warn" x-show="paired && !connected" x-text="T.connLost"></div>
+        <div class="banner warn" x-show="status.worker_stale" x-text="T.workerOffline"></div>
+        <div class="banner danger" role="alert" x-show="setup.error" x-text="setup.error"></div>
+        <div class="banner info" x-show="status.transitioning || setupExit" x-text="T.setup.waitTransition"></div>
+        <div class="banner" :class="toastKind === 'success' ? 'success' : 'danger'" x-show="toast">
+          <span x-text="toast"></span>
+          <button class="btn small" @click="dismissToast()" x-text="T.dismiss"></button>
+        </div>
+      </header>
+      <div class="setup-scroll">
+        <p class="hint" x-show="!setupConfigReady()" x-text="T.setup.loading"></p>
+        <fieldset class="setup-wizard" :disabled="!operator || !connected || !statusReady || status.worker_stale || !setupConfigReady() || status.transitioning || !!setupExit">
     <div class="pagebody setup-page">
       <section class="panel">
-        <div class="panel-head"><h2 x-text="T.pages.setup"></h2></div>
         <p class="hint" x-text="T.setup.intro"></p>
         <ol class="flow" aria-label="Setup steps">
           <template x-for="(s, i) in SETUP_STEPS" :key="s">
-            <li :class="setupStepNo() === i ? 'current' : (setupStepNo() > i || setup.step === 'done' ? 'done' : 'todo')">
+            <li :class="setupStepNo() === i ? 'current' : (setupStepNo() > i ? 'done' : 'todo')">
               <a href="javascript:void(0)" @click="setupGo(s)"><span class="mono n" x-text="i + 1"></span> <span x-text="T.setup.steps[s]"></span></a>
             </li>
           </template>
         </ol>
-        <div class="banner danger" role="alert" x-show="setup.error"><span x-text="setup.error"></span></div>
       </section>
 
       <section class="panel" x-show="setup.step === 'ports'">
@@ -932,12 +1026,13 @@
 
       <section class="panel" x-show="setup.step === 'save'">
         <div class="panel-head"><h2 x-text="T.setup.saveTitle"></h2></div>
-        <div class="seg" role="group" :aria-label="T.setup.saveTitle" x-show="setup.devices.length">
+        <div class="seg" role="group" :aria-label="T.setup.saveTitle" x-show="setup.devices.length && !setupWasRerun">
           <button :class="setup.mode === 'update' ? 'active' : ''" :aria-pressed="setup.mode === 'update'" @click="setup.mode = 'update'" x-text="T.setup.modeUpdate"></button>
           <button :class="setup.mode === 'new' ? 'active' : ''" :aria-pressed="setup.mode === 'new'" @click="setup.mode = 'new'" x-text="T.setup.modeNew"></button>
         </div>
-        <div x-show="setup.mode === 'update' && setup.devices.length">
-          <div class="setup-fields"><label><span x-text="T.setup.updateWhich"></span>
+        <div x-show="setup.mode === 'update' && (setup.devices.length || setupWasRerun)">
+          <p class="mono" x-show="setupWasRerun" x-text="setup.updateName"></p>
+          <div class="setup-fields" x-show="!setupWasRerun"><label><span x-text="T.setup.updateWhich"></span>
             <select x-model="setup.updateName">
               <template x-for="d in setup.devices" :key="d.name">
                 <option :value="d.name" x-text="d.name + (d.same_arms ? ' · ' + T.setup.sameArms : '') + ' · ' + d.ids.join(' / ')"></option>
@@ -946,7 +1041,7 @@
           <p class="hint" x-text="T.setup.updateHelp"></p>
           <p class="hint" x-show="!setup.drafts.some((c) => String(c.path).trim())" x-text="T.setup.noCameraKeep"></p>
         </div>
-        <div class="setup-fields" x-show="setup.mode === 'new' || !setup.devices.length"><label><span x-text="T.setup.deviceName"></span><input type="text" x-model="setup.name" maxlength="64" autocomplete="off" spellcheck="false"></label></div>
+        <div class="setup-fields" x-show="!setupWasRerun && (setup.mode === 'new' || !setup.devices.length)"><label><span x-text="T.setup.deviceName"></span><input type="text" x-model="setup.name" maxlength="64" autocomplete="off" spellcheck="false"></label></div>
         <h3 x-text="T.setup.summary"></h3>
         <dl class="facts">
           <div class="fact"><dt>follower</dt><dd class="mono path" x-text="setupPortLabel(setup.roles.follower) + ' · ' + setup.followerId"></dd></div>
@@ -963,79 +1058,12 @@
         </div>
       </section>
 
-      <section class="panel" x-show="setup.step === 'done'">
-        <div class="panel-head"><h2 x-text="T.setup.doneTitle"></h2></div>
-        <p x-text="setup.saved ? (setup.saved.changed && !setup.saved.changed.length ? T.setup.unchangedText(setup.saved.path) : T.setup.doneText(setup.saved.path)) : ''"></p>
-        <p class="hint" x-show="setup.saved && setup.saved.changed && !setup.saved.changed.length" x-text="T.setup.nothingChanged"></p>
-        <div x-show="setup.saved && setup.saved.changed && setup.saved.changed.length">
-          <h3 x-text="T.setup.changedTitle"></h3>
-          <ul class="setup-list mono"><template x-for="k in (setup.saved && setup.saved.changed) || []" :key="k"><li x-text="k"></li></template></ul>
-        </div>
-        <div x-show="setup.saved && setup.saved.copied && setup.saved.copied.length">
-          <h3 x-text="T.setup.copiedTitle"></h3>
-          <ul class="setup-list mono"><template x-for="c in (setup.saved && setup.saved.copied) || []" :key="c"><li x-text="c"></li></template></ul>
-        </div>
-        <p class="hint" x-show="setup.saved && setup.saved.backup" x-text="setup.saved && setup.saved.backup ? T.setup.backupAt(setup.saved.backup) : ''"></p>
-        <p class="mono" x-text="setup.saved ? setup.saved.next : ''"></p>
-        <p class="hint" x-text="setup.saved ? T.setup.doneRemote(setup.saved.name) : ''"></p>
-      </section>
     </div>
-  </template>
-
-  <template x-if="page === 'settings'">
-    <div class="pagebody settings-page">
-      <section class="panel">
-        <div class="panel-head"><h2 x-text="T.appearance"></h2></div>
-        <p class="hint" x-text="T.themeTitle"></p>
-        <div class="seg" role="group" :aria-label="T.appearance">
-          <template x-for="t in THEMES" :key="t">
-            <button :class="theme === t ? 'active' : ''" :aria-pressed="theme === t" @click="setTheme(t)" x-text="T.themes[t]"></button>
-          </template>
-        </div>
-        <h3 x-text="T.record"></h3>
-        <button class="btn small" :aria-pressed="audioOn" @click="toggleAudio()" :title="T.soundTitle"
-          x-text="audioOn ? T.soundOn : T.soundOff"></button>
-      </section>
-      <section class="panel">
-        <div class="panel-head"><h2 x-text="T.device"></h2></div>
-        <dl class="facts">
-          <template x-for="r in configRows()" :key="r.label">
-            <div class="fact"><dt x-text="r.label"></dt><dd class="mono path" x-text="r.value"></dd></div>
-          </template>
-        </dl>
-        <p class="hint mono" x-text="versionText()"></p>
-      </section>
-      <section class="panel doctor-panel">
-        <div class="panel-head"><h2 x-text="T.doctor.title"></h2>
-          <button class="btn small" @click="loadDoctor(true)" :disabled="doctorBusy || doctorCooldown || doctorUnavailable"
-            x-text="doctorBusy ? T.doctor.running : T.doctor.run"></button></div>
-        <p class="hint" x-text="T.doctor.intro"></p>
-        <p class="hint" x-show="doctorUnavailable" x-text="T.doctor.unavailable"></p>
-        <p class="bad" x-show="doctorError" x-text="doctorError"></p>
-        <p class="hint" x-show="!doctorReport && !doctorBusy && !doctorError && !doctorUnavailable" x-text="T.doctor.waiting"></p>
-        <p class="hint" x-show="doctorCheckedAt" x-text="T.doctor.checked(doctorCheckedAt)"></p>
-        <p class="hint" x-show="doctorCooldown" x-text="T.doctor.cooldown"></p>
-        <template x-if="doctorReport">
-          <div>
-            <p class="doctor-summary" x-text="T.doctor.summary(doctorReport)"></p>
-            <ul class="doctor-checks">
-              <template x-for="check in doctorReport.checks" :key="check.id">
-                <li><div class="doctor-check-head"><strong x-text="check.name"></strong>
-                    <span class="tag" :class="check.status" x-text="T.doctor.status[check.status] || T.none"></span></div>
-                  <p class="mono doctor-detail" x-text="check.detail"></p>
-                  <p class="hint" x-show="check.fix" x-text="check.fix"></p>
-                </li>
-              </template>
-            </ul>
-          </div>
-        </template>
-      </section>
+        </fieldset>
+      </div>
     </div>
-  </template>
-</main>
-
-</div>
-</div>
+  </div>
+</template>
 
 </body>
 </html>

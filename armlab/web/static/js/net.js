@@ -49,10 +49,26 @@ async function protocolReply(response, label) {
 let camSrc = ""; // URL currently attached to the <img>, "" when detached
 let camRetryTimer = null;
 
+const LAUNCHER_PORT = "armlab.launcher-port";
+
+// `#pair=TICKET` from the agent; `armlab open` adds `&launcher=PORT`, where its device list is.
+// Only a port number is taken: the address is always this computer.
+function parsePairing(hash) {
+  if (!hash.startsWith("#pair=")) return { ticket: null, launcher: null };
+  const [ticket, ...rest] = hash.slice(6).split("&");
+  const value = rest.find((part) => part.startsWith("launcher="))?.slice(9) ?? "";
+  const port = /^\d{1,5}$/.test(value) ? Number(value) : 0;
+  return { ticket, launcher: port >= 1 && port <= 65535 ? port : null };
+}
+
 const netMixin = {
     async startPanelSession() {
-      const ticket = location.hash.startsWith("#pair=") ? location.hash.slice(6) : null;
+      const { ticket, launcher } = parsePairing(location.hash);
       if (ticket !== null) history.replaceState(null, "", location.pathname);
+      try {
+        if (ticket !== null) sessionStorage.setItem(LAUNCHER_PORT, launcher ?? "");
+        this.launcherPort = Number(sessionStorage.getItem(LAUNCHER_PORT)) || null;
+      } catch (e) { this.launcherPort = launcher; }
       // A separate origin-scoped proof lets a reload get a new tab without sharing control.
       let proof = "";
       try { proof = sessionStorage.getItem(BROWSER_PROOF) || ""; } catch (e) { /* storage unavailable */ }
@@ -70,6 +86,16 @@ const netMixin = {
         this.paired = true;
         return true;
       } catch (e) { return false; }
+    },
+
+    // Back to the device list of `armlab open`. Leaving a connected arm behind is not offered.
+    changeDeviceReason() {
+      if (!this.connected || this.setupMode()) return "";
+      if (this.status.transitioning) return T.setup.waitTransition;
+      return this.status.state === "DISCONNECTED" ? "" : T.disconnectToChange;
+    },
+    changeDevice() {
+      if (this.launcherPort && !this.changeDeviceReason()) location.assign(`http://127.0.0.1:${this.launcherPort}/`);
     },
 
     async changeControl(action) {
@@ -147,7 +173,10 @@ const netMixin = {
         const prevDataset = this.job().dataset;
         const prevToken = this.job().phase_token;
         const wasStale = status.worker_stale;
-        const fresh = !this.statusReady || next.seq == null || next.seq !== status.seq || next.t !== status.t;
+        const modeChanged = configModeKey(next) !== configModeKey(status);
+        const fresh = !this.statusReady || modeChanged || next.transitioning !== status.transitioning ||
+          next.seq == null || next.seq !== status.seq || next.t !== status.t;
+        if (modeChanged) resetDiagnosticConnection();
         recordDiagnosticStatus(next, now, fresh);
         if (fresh) {
           updateTelemetry(next.joints);
@@ -156,6 +185,8 @@ const netMixin = {
           refreshSnapshot(status, next);
         }
         this.statusReady = true;
+        if (next.mode) this.loadConfig();
+        if (!["DISCONNECTED", "ESTOP"].includes(next.state)) this.setupConnectHint = false;
         this.observeStatusEvents(next);
         if (fresh) this.clearResolvedRecordErrors();
         this.followRecording(next.state);
@@ -199,7 +230,7 @@ const netMixin = {
 
     allowed(type) {
       if (ALWAYS_ALLOWED.includes(type)) return true;
-      if (!this.operator || !this.statusReady || this.status.worker_stale || this.pendingCommand) return false;
+      if (this.setupMode() || this.status.transitioning || !this.operator || !this.statusReady || this.status.worker_stale || this.pendingCommand) return false;
       return (ALLOWED[this.status.state] || []).includes(type);
     },
 

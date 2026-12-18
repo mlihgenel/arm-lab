@@ -259,9 +259,11 @@ def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
     for page in PAGES:
         assert f'href="#/{page}"' in html, page
         assert f"page === '{page}'" in html, page
-    # one emergency stop button, in the top bar, outside every page
-    assert html.count('@click="estop()"') == 1
+    # One visible emergency stop in each surface (the top bar is hidden in setup).
+    assert html.count('@click="estop()"') == 2
+    assert 'class="estop" x-show="!setupMode()"' in html
     assert html.index('@click="estop()"') < html.index("<main")
+    assert html.rindex('@click="estop()"') > html.index('class="setup-dialog"')
 
 
 def test_routing_chooses_pages_and_sends_no_command():
@@ -1588,3 +1590,270 @@ def test_doctor_panel_reads_cache_then_runs_checks_on_explicit_click():
     router = (STATIC / "js/router.js").read_text(encoding="utf-8")
     assert "this.loadDoctor();" in router
     assert "this.loadDoctor(true)" not in router
+
+
+def test_setup_is_a_modal_with_its_own_safety_and_control_actions():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = panel_js()
+    assert 'role="dialog" aria-modal="true"' in html
+    assert ":inert=\"setupMode() ? '' : null\"" in html
+    modal = html[html.index('class="setup-overlay"') :]
+    assert '@click="estop()"' in modal
+    assert "changeControl('take')" in modal
+    assert 'x-text="T.setup.estopCarry"' in modal
+    assert "cmd('estop_reset')" not in modal
+    assert "setup.saved.next" not in html
+    assert "Stop this setup with Ctrl-C" not in js
+    assert 'x-text="T.setup.rerun"' in html
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ".setup-modal-title .pagetitle { display: block; }" in css
+
+
+def test_config_refresh_is_deduplicated_and_delayed_generation_is_discarded():
+    _run_panel_script(
+        """
+    const requests = [];
+    globalThis.fetch = (url) => new Promise(resolve => requests.push({ url, resolve }));
+    view.enterSetup = () => { throw new Error("stale setup must not enter"); };
+    view.route = () => {};
+    view.status = { mode: "setup", generation: 1 };
+    const old = view.loadConfig();
+    const duplicate = view.loadConfig();
+    assert.equal(requests.length, 1);
+    await duplicate;
+    view.status = { mode: "run", generation: 2 };
+    const current = view.loadConfig();
+    assert.equal(requests.length, 2);
+    requests[1].resolve({ ok: true, json: async () =>
+      ({ mode: "run", generation: 2, name: "bench" }) });
+    await current;
+    requests[0].resolve({ ok: true, json: async () =>
+      ({ mode: "setup", generation: 1, setup: true }) });
+    await old;
+    assert.equal(view.cfg.generation, 2);
+    assert.equal(view.cfg.name, "bench");
+    await view.loadConfig();
+    assert.equal(requests.length, 2);
+    """
+    )
+
+
+def test_setup_reload_prefills_current_device_and_save_returns_to_control():
+    _run_panel_script(
+        """
+    globalThis.location = { hash: "#/settings" };
+    view.page = "settings";
+    view.operator = true;
+    view.connected = true;
+    view.status = { mode: "setup", generation: 2, state: "DISCONNECTED" };
+    view.cfg = { mode: "setup", setup: true, generation: 2, setup_cancel: true,
+      setup_profile: { name: "bench", robot: { id: "f" }, teleop: { id: "l" },
+        cameras: { wrist: { path: "mock", width: 320, height: 240, fps: 15 } } } };
+    view.setupRefreshPorts = async () => { view.setup.roles = { follower: {}, leader: {} }; };
+    view.setupLoadCameras = async () => {};
+    view.setupLoadCalibration = async () => {};
+    await view.enterSetup();
+    assert.equal(view.setup.mode, "update");
+    assert.equal(view.setup.updateName, "bench");
+    assert.equal(view.setup.followerId, "f");
+    assert.equal(view.setup.leaderId, "l");
+    assert.equal(view.setup.drafts[0].name, "wrist");
+    assert.equal(location.hash, "#/setup");
+    const calls = [];
+    view.setupApi = async (method, path, body) => {
+      calls.push([method, path, body]); return { ok: true };
+    };
+    await view.setupSave();
+    assert.equal(calls[0][2].name, "bench");
+    assert.equal(calls[0][2].update, true);
+    view.cfg = { mode: "run", generation: 3 };
+    view.status = { mode: "run", generation: 3, state: "DISCONNECTED" };
+    view.leaveSetup();
+    assert.equal(location.hash, "#/control");
+    assert(view.setupConnectHint);
+    assert.equal(view.toastKind, "success");
+    """
+    )
+
+
+def test_modal_tab_trap_and_space_escape_rules():
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    view.cfg = { mode: "setup", setup: true, generation: 1, setup_cancel: false };
+    view.status = { mode: "setup", generation: 1, state: "DISCONNECTED" };
+    view.connected = true;
+    view.operator = true;
+    const first = el("estop", { tagName: "BUTTON", matches: () => false });
+    const last = el("save", { tagName: "BUTTON", matches: () => false });
+    const input = el("input", { tagName: "INPUT", type: "text", matches: () => false });
+    const dialog = el("dialog", { querySelectorAll: () => [first, input, last],
+      contains: (e) => [first, input, last].includes(e) });
+    document.querySelector = () => dialog;
+    let stops = 0, cancels = 0;
+    view.estop = () => stops++;
+    view.setupCancel = () => cancels++;
+    function key(key, target, shiftKey = false) {
+      document.activeElement = target;
+      view.onKey({ key, code: key === " " ? "Space" : key, target, shiftKey, preventDefault() {} });
+    }
+    key("Tab", last);
+    assert.equal(document.activeElement, first);
+    key("Tab", first, true);
+    assert.equal(document.activeElement, last);
+    key(" ", input);
+    assert.equal(stops, 0);
+    key(" ", last);
+    assert.equal(stops, 1);
+    key("Escape", input);
+    assert.equal(cancels, 0);
+    view.cfg.setup_cancel = true;
+    key("Escape", input);
+    assert.equal(cancels, 1);
+    """
+    )
+
+
+def test_cancel_rerun_returns_to_the_settings_page_without_a_saved_notice():
+    _run_panel_script(
+        """
+    globalThis.location = { hash: "#/settings" };
+    view.page = "settings";
+    view.connected = view.operator = true;
+    view.status = { mode: "setup", generation: 6, state: "DISCONNECTED" };
+    view.cfg = { mode: "setup", generation: 6, setup: true, setup_cancel: true };
+    view.setupRefreshPorts = async () => {};
+    view.setupLoadCameras = async () => {};
+    view.setupLoadCalibration = async () => {};
+    await view.enterSetup();
+    assert(view.setupCanCancel());
+    const calls = [];
+    view.setupApi = async (method, path) => { calls.push(path); return { ok: true }; };
+    await view.setupCancel();
+    assert.equal(calls[0], "/api/setup/cancel");
+    view.cfg = { mode: "run", generation: 7 };
+    view.status = { mode: "run", generation: 7, state: "DISCONNECTED" };
+    view.leaveSetup();
+    assert.equal(location.hash, "#/settings");
+    assert(!view.setupConnectHint);
+    assert.equal(view.toast, "");
+    """
+    )
+
+
+def test_rerun_setup_explains_why_it_is_unavailable():
+    _run_panel_script(
+        """
+    view.connected = view.operator = true;
+    view.status = { mode: "run", state: "IDLE", generation: 1 };
+    assert.equal(view.rerunSetupReason(), T.setup.disconnectFirst);
+    view.status.state = "DISCONNECTED";
+    view.status.job = { dataset: "open" };
+    assert.equal(view.rerunSetupReason(), T.setup.finishRecording);
+    view.status.job = {};
+    view.operator = false;
+    assert.equal(view.rerunSetupReason(), T.setup.needControl);
+    view.operator = true;
+    const calls = [];
+    view.setupApi = async (method, path) => {
+      calls.push(path); return { ok: false, error: "Job running" };
+    };
+    assert.equal(view.rerunSetupReason(), "");
+    await view.setupBegin(null);
+    assert.equal(calls[0], "/api/setup/begin");
+    assert.equal(view.setupBeginError, "Job running");
+    """
+    )
+
+
+def test_pairing_link_takes_only_a_port_for_the_device_list():
+    _run_panel_script(
+        """
+    assert.deepEqual(parsePairing("#pair=abc"), { ticket: "abc", launcher: null });
+    assert.deepEqual(parsePairing("#pair=abc&launcher=8790"), { ticket: "abc", launcher: 8790 });
+    for (const bad of ["0", "65536", "-1", "80.5", "1e3", " 80", "evil.example", "127.0.0.1:80",
+      "/evil.example", "80/../x", "%38%30", ""]) {
+      assert.equal(parsePairing("#pair=abc&launcher=" + bad).launcher, null, bad);
+    }
+    assert.equal(parsePairing("#/settings").ticket, null);
+    """
+    )
+
+
+def test_change_device_goes_back_to_the_list_only_with_the_arms_disconnected():
+    _run_panel_script(
+        """
+    const went = [];
+    globalThis.location = { hash: "#/settings", assign: (url) => went.push(url) };
+    view.connected = view.statusReady = view.operator = true;
+    view.status = { mode: "run", state: "TELEOP", generation: 1 };
+    view.launcherPort = 8790;
+    assert.equal(view.changeDeviceReason(), T.disconnectToChange);
+    view.changeDevice();
+    assert.equal(went.length, 0);
+    view.status.state = "DISCONNECTED";
+    view.status.transitioning = true;
+    assert.equal(view.changeDeviceReason(), T.setup.waitTransition);
+    view.status.transitioning = false;
+    assert.equal(view.changeDeviceReason(), "");
+    view.changeDevice();
+    assert.equal(went[0], "http://127.0.0.1:8790/");
+    view.connected = false;  // the agent is gone: the list is the way back
+    view.status.state = "TELEOP";
+    assert.equal(view.changeDeviceReason(), "");
+    view.launcherPort = null;  // opened some other way: the page shows the command instead
+    view.changeDevice();
+    assert.equal(went.length, 1);
+    """
+    )
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert html.count('@click="changeDevice()"') == 2  # Settings and the first-setup window
+    assert 'x-text="T.chooseCommand"' in html
+
+
+def test_the_device_list_port_survives_a_reload():
+    _run_panel_script(
+        """
+    const kept = {};
+    globalThis.sessionStorage = { getItem: (k) => kept[k] ?? null,
+      setItem: (k, v) => { kept[k] = String(v); } };
+    globalThis.history = { replaceState() {} };
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ tab: "t", proof: "p" }) });
+    globalThis.location = { hash: "#pair=abc&launcher=8790", pathname: "/" };
+    await view.startPanelSession();
+    assert.equal(view.launcherPort, 8790);
+    view.launcherPort = null;
+    globalThis.location = { hash: "#/control", pathname: "/" };
+    await view.startPanelSession();
+    assert.equal(view.launcherPort, 8790);
+    globalThis.location = { hash: "#pair=def", pathname: "/" };  // a link without a list
+    await view.startPanelSession();
+    assert.equal(view.launcherPort, null);
+    """
+    )
+
+
+def test_opening_a_calibration_brings_it_into_view():
+    _run_panel_script(
+        """
+    let shown = 0;
+    globalThis.document = {};
+    document.querySelector = (q) => q === ".setup-cal" ? { scrollIntoView: () => shown++ } : null;
+    view.$nextTick = (fn) => fn();
+    view.setupCalShow = () => {};
+    view.setupCalOpen("follower");
+    assert.equal(shown, 1);
+    """
+    )
+    assert 'class="setup-cal' in (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+def test_setup_texts_point_to_the_calibration_on_the_page():
+    strings = (STATIC / "js/strings.js").read_text(encoding="utf-8")
+    assert "lerobot-calibrate" not in strings
+
+
+def test_camera_rows_survive_a_camera_list_that_just_became_empty():
+    """Alpine re-evaluates a row once more before it removes it."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "status.cameras[key]." not in html

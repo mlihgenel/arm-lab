@@ -11,7 +11,7 @@ const cameraMixin = {
       return this.connected && !["DISCONNECTED", "CONNECTING"].includes(this.status.state);
     },
     camWanted() {
-      return CAMERA_PAGES.includes(this.page) && this.cameraReachable() && this.previewMode() !== "off" &&
+      return CAMERA_PAGES.includes(this.page) && !this.setupMode() && !this.status.transitioning && this.cameraReachable() && this.previewMode() !== "off" &&
         !this.status.worker_stale && !this.status.camera?.preview_stale;
     },
 
