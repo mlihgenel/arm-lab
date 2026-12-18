@@ -4,6 +4,13 @@
 
 First release as arm-lab.
 
+- One flow from install to teleop: `armlab open` shows a device list the first time and goes straight
+  to the last device after that (`--choose` for the list). Without a device file the panel opens with
+  the setup window in front; Save closes it and the same page goes on, with the arms disconnected.
+  Settings has **Re-run setup** and **Change device**. `armlab start` and `armlab connect` also open
+  setup when there is no device file. An emergency stop pressed while the agent switches is kept.
+- A device whose USB cable was pulled, or whose camera closed late, can be set up or opened again
+  without restarting the agent.
 - Setup in the browser: `armlab setup --web` serves a panel with no arm (Ports → Cameras → Calibration →
   Save). A port is found by pulling its USB cable, a camera is opened only when you press Preview, and
   the page writes the same device file as the terminal setup. It never replaces an existing device.
@@ -62,7 +69,8 @@ First release as arm-lab.
 - The panel names the device and the computer it runs on (`mock @ my-laptop`) in the sidebar, the
   tab title and Settings, so a local demo and a robot behind an SSH tunnel can be told apart.
 - `armlab open` chooses between this computer, a remote device and the demo. It reuses a
-  running agent for the same device and never stops or replaces one.
+  running agent for the same device. Only picking another device on the list stops one, and only
+  when its arms are disconnected and nothing is being recorded.
 - `armlab doctor --json` prints the checks as data with stable ids, and `doctor` now also checks
   that the config, data and state folders can be written.
 - The local and SSH panels pair through one-time links. One tab takes control at a time, and

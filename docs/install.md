@@ -169,9 +169,24 @@ armlab doctor
 - Windows can be the laptop in [remote.md](remote.md) (it has an SSH client), but `armlab connect`
   cannot start an agent on a Windows computer: the device side needs Linux or macOS.
 
+## First start
+
+```bash
+armlab open
+```
+
+Your browser shows **Choose a device**. Pick this computer, then go through Ports, Cameras,
+Calibration and Save in the window in front of the panel. The panel is ready when the window
+closes; press **Connect** to power the arms. The next `armlab open` goes straight there.
+[remote.md](remote.md) covers remote devices and changing the device.
+
+On a computer without a browser, `armlab setup` asks the same questions in the terminal.
+
 ## Calibration
 
-arm-lab never calibrates an arm. Calibrate once with LeRobot, for example:
+The setup window calibrates an arm step by step (**Calibration**). If you already have LeRobot
+calibration files, setup finds them and you can skip this. You can also calibrate with LeRobot
+itself, for example:
 
 ```bash
 lerobot-calibrate --robot.type=so101_follower --robot.port=<follower-port> --robot.id=follower_arm
@@ -190,7 +205,7 @@ calibration to the motors, but only after you confirm in the panel.
 ## Verify with `armlab doctor`
 
 ```bash
-armlab setup      # writes ~/.config/armlab/devices/<name>.yaml
+armlab open       # the first time: writes ~/.config/armlab/devices/<name>.yaml
 armlab doctor     # read-only checks, with a fix for each problem
 ```
 

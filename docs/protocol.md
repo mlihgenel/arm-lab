@@ -17,6 +17,11 @@ agent can coexist in one browser. The browser proof is scoped to the origin and 
 so a reload can get a fresh tab. The tab token stays in page memory. Open a new paired link
 to start another independent tab.
 
+`armlab open` adds `&launcher=PORT` to the link. The panel takes only a number from 1 to 65535,
+keeps it for the tab and uses it for **Change device**, which goes to `http://127.0.0.1:PORT/`, the
+device list on the computer with the browser. It is not a credential and is never sent to the
+agent; the list has its own pairing.
+
 Send `X-Armlab-Tab` with API calls and open the WebSocket with subprotocols `armlab.v1` and
 the tab token. The server selects only `armlab.v1`. Camera URLs use the browser cookie for
 same-origin image requests. The socket's status message includes `operator` for that tab.

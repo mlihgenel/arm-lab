@@ -6,34 +6,51 @@ your laptop. The agent runs on the device; your browser talks to it through an S
 ## Choose where to work: `armlab open`
 
 ```bash
-armlab open                   # a menu: Up/Down and Enter (q cancels)
+armlab open                   # the last device; the first time, a list to choose from
+armlab open --choose          # always the list
 armlab open --demo            # the mock device, no hardware
 armlab open --local so101     # a device file on this computer
 armlab open --remote my-jetson
-armlab open --list [--json]   # only list the choices
+armlab open --list [--json]   # only print the choices
 ```
 
-Without a terminal that understands cursor keys (a pipe, a dumb terminal, Windows outside
-Windows Terminal) the menu is a numbered list instead.
+**The first time**, the browser shows **Choose a device**: this computer, a remote device or the
+demo. The panel then opens in the same tab. If this computer has no device yet, the panel opens
+with the setup window in front of it: Ports, Cameras, Calibration, Save. After Save the window
+closes and the same panel is ready. No arm moves and no motor is powered by this: press
+**Connect** when you are ready.
 
-The menu lists the device files on this computer, the names in `remotes.yaml`, the plain `Host`
+**After that**, `armlab open` goes straight to the device you opened last. If that device is gone
+or cannot be opened, the list comes back with the reason.
+
+**Another device:** disconnect the arms, then **Settings → Change device**, or run
+`armlab open --choose`. Choosing another device on this computer stops the agent of the previous
+one, but only an agent that `armlab start` or `armlab open` started, with its arms disconnected and
+nothing being recorded. Anything else is left alone and the page says why.
+
+**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Re-run setup**.
+Cancel goes back without changing the device file.
+
+Keep the terminal open: it holds the device list and the SSH tunnel. Ctrl-C closes both; agents
+keep running. While a remote agent records (or its state cannot be read), the page does not close
+its tunnel, because a recording stops and discards its episode when the last panel goes away.
+Ctrl-C does close it, so finish the recording first.
+
+The list has the device files on this computer, the names in `remotes.yaml`, the plain `Host`
 names from `~/.ssh/config` (patterns, negated names and quoted names are skipped, `Include` files
-are not followed) and the demo. With no device file on this computer it offers `armlab setup`. `targets.yaml`, where datasets
-are sent, is a different list. Remote choices run `armlab connect`, so keys and the first
-host verification stay in your terminal. An agent that already runs on this computer is used
-when its device file is the one you ask for (the demo is always the built-in file). A busy port without
-an agent record starts nothing. For another device, `open` refuses and tells you to run
-`armlab stop`: stopping parks the arm, so it is never done for you.
+are not followed) and the demo. `targets.yaml`, where datasets are sent, is a different list. From
+the page, SSH runs in batch mode: set up keys and the first host verification in a terminal
+(`ssh NAME`) beforehand.
 
-`armlab open --web` shows the same list on a start page in the browser (`--web-port` picks its
-port, `--no-browser` prints its one-time link instead). The page listens on `127.0.0.1` only and
-pairs like the panel. It sends only the id of a listed choice, never a path, port or command.
-Opening a choice gives a one-time panel link. A remote choice uses SSH in batch mode: set up
-keys and the first host verification in a terminal (`ssh NAME`) beforehand. Without a device
-file on this computer it can start the setup page. The launcher owns the tunnel or setup page
-it opened and closes it on Close, Exit or Ctrl-C; agents keep running. While a remote agent
-records (or its state cannot be read) its tunnel is not closed and no other choice is opened,
-because a recording stops and discards its episode when the last panel goes away.
+The page listens on `127.0.0.1` only and pairs like the panel. It sends only the id of a listed
+choice, never a path, port or command. `--web-port` picks its port and `--no-browser` prints its
+one-time link instead. The last choice is kept as a kind and a name in `last-open.json` in the
+state folder.
+
+Without a desktop (an SSH session, no display) `armlab open` shows a menu in the terminal instead:
+Up/Down and Enter, or a numbered list where the terminal does not understand cursor keys.
+`--web` uses the page even there. `--demo`, `--local` and `--remote` open directly and never stop
+another agent. A busy port without an agent record starts nothing.
 
 Two `open` or `connect` commands do not start at the same time: the second one says so and
 starts nothing. A second tunnel to the same remote agent, or on the same local port, is refused
@@ -50,12 +67,10 @@ A one-time pairing link grants access to the browser on the forwarded port.
 ## Set up the device once
 
 On the device, install arm-lab with LeRobot ([install.md](install.md); use the guarded
-installer on a Jetson), then:
-
-```bash
-armlab setup
-armlab doctor
-```
+installer on a Jetson). You can set up the arms from your laptop: the first
+`armlab connect` to a device without a device file opens the setup window in the panel, and the
+ports and cameras it finds are the ones on the device. In a terminal on the device, `armlab setup`
+does the same; `armlab doctor` checks the result.
 
 Make sure you can `ssh` to the device from your laptop without a password prompt (use SSH keys).
 Verify and register the device's host key with OpenSSH before using `armlab connect`.
@@ -96,7 +111,7 @@ restart the running agent with the matching version once it's safe to park the a
 | `--remote-env CMD` | Shell command to run before `armlab` on the remote side |
 | `--no-start` | Only open the tunnel; do not start the agent |
 | `--stop-on-exit` | Stop the remote agent when you close the tunnel |
-| `--setup` | Set up the arms on the remote computer from this browser: runs `armlab setup --web` there instead of the agent. Refuses when an agent already runs there (stop it first). Ctrl-C ends the setup page. |
+| `--setup` | Rarely needed (a device without a device file opens setup by itself): runs `armlab setup --web` there, for example to add a second device. Refuses when an agent already runs there (stop it first). Ctrl-C ends it, also after Save. |
 | `--no-browser` | Print the one-time link for a local browser. It expires after 90 seconds. |
 
 If `armlab` is not on the device's default `PATH` (it is in a conda environment or a venv), tell
@@ -136,7 +151,7 @@ These commands run on the device (or over `ssh my-jetson '...'`):
 
 | Command | Does |
 |---|---|
-| `armlab start` | Start the agent in the background (`--device`, `--port`, `--safety`) |
+| `armlab start` | Start the agent in the background (`--device`, `--port`, `--safety`). Without any device file it starts in setup |
 | `armlab status` | Say whether it runs |
 | `armlab logs -f` | Show the log (`-n N` lines, `-f` to follow) |
 | `armlab stop` | Stop it. The agent parks the arm and closes any open dataset first. `--timeout` is the wait in seconds for a clean exit before the agent is killed |
