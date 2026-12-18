@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import socket
 import subprocess
@@ -41,6 +42,81 @@ def test_detached_process_runs_and_can_be_killed():
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+@pytest.mark.parametrize("inherit_env", [False, True])
+def test_windows_detached_python_uses_real_interpreter_and_preserves_venv(monkeypatch, inherit_env):
+    venv = r"C:\arm-lab\.venv\Scripts\python.exe"
+    base = r"C:\Python312\python.exe"
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    monkeypatch.setattr(sys, "executable", venv)
+    monkeypatch.setattr(sys, "_base_executable", base)
+    monkeypatch.setenv("ARMLAB_TEST_CHILD", "inherited")
+    provided = {"ARMLAB_TEST_CHILD": "provided"}
+    command = [venv, "-m", "armlab.agent", "--port", "8123"]
+    calls = []
+    process = object()
+
+    def popen(args, **kwargs):
+        calls.append((args, kwargs))
+        if len(calls) == 1:  # CI/SSH jobs may forbid the breakaway flag
+            raise OSError("breakaway not permitted")
+        return process
+
+    monkeypatch.setattr(oscompat.subprocess, "Popen", popen)
+    kwargs = {} if inherit_env else {"env": provided}
+    assert oscompat.detached_popen(command, **kwargs) is process
+    assert len(calls) == 2
+    for args, options in calls:
+        assert args == [base, *command[1:]]
+        assert options["env"]["__PYVENV_LAUNCHER__"] == venv
+        assert options["env"]["ARMLAB_TEST_CHILD"] == ("inherited" if inherit_env else "provided")
+    flags = oscompat._DETACHED_PROCESS | oscompat._CREATE_NEW_PROCESS_GROUP
+    assert calls[0][1]["creationflags"] == flags | oscompat._CREATE_BREAKAWAY_FROM_JOB
+    assert calls[1][1]["creationflags"] == flags
+    assert command[0] == venv and provided == {"ARMLAB_TEST_CHILD": "provided"}
+
+
+@pytest.mark.parametrize(
+    "windows,command_kind", [(False, "current"), (True, "native"), (True, "other")]
+)
+def test_detached_process_other_launches_keep_their_executable_and_environment(
+    monkeypatch, windows, command_kind
+):
+    base = r"C:\Python312\python.exe"
+    venv = base if command_kind == "native" else r"C:\arm-lab\.venv\Scripts\python.exe"
+    executable = r"C:\another\python.exe" if command_kind == "other" else venv
+    monkeypatch.setattr(oscompat, "WINDOWS", windows)
+    monkeypatch.setattr(sys, "executable", venv)
+    monkeypatch.setattr(sys, "_base_executable", base)
+    calls = []
+    monkeypatch.setattr(
+        oscompat.subprocess, "Popen", lambda args, **kwargs: calls.append((args, kwargs))
+    )
+    env = {"ARMLAB_TEST_CHILD": "provided"}
+    command = [executable, "-c", "pass"]
+    oscompat.detached_popen(command, env=env)
+    assert calls[0][0] == command and calls[0][1]["env"] == env
+
+
+def test_detached_python_reports_its_own_pid_and_virtual_environment(tmp_path):
+    output = tmp_path / "process.json"
+    code = (
+        "import json, os, sys; "
+        "print(json.dumps(dict(pid=os.getpid(), prefix=sys.prefix, executable=sys.executable)))"
+    )
+    with output.open("w", encoding="utf-8") as out:
+        proc = oscompat.detached_popen([sys.executable, "-c", code], stdout=out)
+        try:
+            assert proc.wait(timeout=10) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+    info = json.loads(output.read_text(encoding="utf-8"))
+    assert info["pid"] == proc.pid
+    assert os.path.normcase(info["prefix"]) == os.path.normcase(sys.prefix)
+    assert os.path.normcase(info["executable"]) == os.path.normcase(sys.executable)
 
 
 def test_port_free_detects_a_listening_socket():
