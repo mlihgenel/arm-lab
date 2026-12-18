@@ -3,7 +3,7 @@
 The control loop only appends one lightweight :class:`TickSample` tuple per tick into a bounded
 :class:`TickRing` (no lock, no disk or network I/O). Readers copy the ring off the loop thread.
 
-Statistics follow ``notes/validation/performance-benchmarks.md``:
+Statistics rules:
 - intervals and jitter come from consecutive monotonic ``t_s`` differences (ignoring ``dt_ms``,
   which worker command handling can reset) and each sample's own ``period_ms``;
 - percentiles use the first sorted value covering at least ``q`` of the samples;

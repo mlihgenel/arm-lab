@@ -1,4 +1,4 @@
-"""Guard against personal details sneaking back into the repository.
+"""Guard against local paths, e-mails or hardware serials in tracked files.
 
 The patterns are generic (home folders, e-mail addresses, adapter serial numbers), so this test
 never has to name a person.
