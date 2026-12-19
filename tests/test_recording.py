@@ -506,6 +506,7 @@ def test_the_status_reports_free_disk_space(setup):
     assert rig.wait_for(lambda s: (s.host.disk_free_gb or 0) > 0)
 
 
+@pytest.mark.timing
 def test_every_episode_gets_quality_statistics(setup):
     rig, _, root = setup
     start(rig, episodes=2, episode_s=0.5)

@@ -18,7 +18,9 @@ up and commands are in [docs/development.md](docs/development.md).
 - **Never commit** datasets, logs, model weights, calibration files, tokens or other secrets,
   or personal host names, serial numbers and paths.
 - **Keep docs in sync with behaviour.** A change to a flag, a file, a default or a panel control
-  updates the matching page in `docs/`, and `CHANGELOG.md` for user-visible changes.
+  updates the matching page in `docs/`, and adds an entry under `## Unreleased` in `CHANGELOG.md`
+  for user-visible changes. See [docs/releasing.md](docs/releasing.md) for the versioning and
+  release process.
 - **Safety first.** A change that can move an arm needs a test with the mock device, and the
   default must be the cautious one.
 

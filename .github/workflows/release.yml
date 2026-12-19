@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra dev
+      - name: Validate tag, version and CHANGELOG
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          uv run python tools/release_notes.py --check-tag "$TAG" --out release-notes.md
+          PRE=$(uv run python tools/release_notes.py --is-prerelease "$TAG")
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRE}" >> "$GITHUB_OUTPUT"
+      - name: Lint and test
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q
+      - name: Build distributions and checksums
+        run: |
+          uv build
+          (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: |
+            dist/
+            release-notes.md
+
+  smoke-linux:
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+      - name: Install wheel and smoke test
+        working-directory: /tmp
+        run: |
+          uv venv /tmp/wheel-env
+          uv pip install --python /tmp/wheel-env/bin/python "$GITHUB_WORKSPACE"/release-dist/dist/*.whl
+          export PATH=/tmp/wheel-env/bin:$PATH
+          VER=$(armlab --version)
+          echo "$VER"
+          test "$VER" = "armlab ${{ needs.verify-and-build.outputs.version }}"
+          armlab doctor --device mock --json | python -c "import json, sys; assert json.load(sys.stdin)['ok']"
+          armlab start --device mock --port 8123
+          armlab status
+          armlab stop
+          armlab logs -n 200 | grep -q 'shutdown requested by `armlab stop`'
+
+  smoke-macos:
+    needs: verify-and-build
+    runs-on: macos-latest
+    steps:
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+      - name: Install wheel and smoke test
+        working-directory: /tmp
+        run: |
+          uv venv /tmp/wheel-env
+          uv pip install --python /tmp/wheel-env/bin/python "$GITHUB_WORKSPACE"/release-dist/dist/*.whl
+          export PATH=/tmp/wheel-env/bin:$PATH
+          VER=$(armlab --version)
+          echo "$VER"
+          test "$VER" = "armlab ${{ needs.verify-and-build.outputs.version }}"
+          armlab doctor --device mock --json | python -c "import json, sys; assert json.load(sys.stdin)['ok']"
+          armlab start --device mock --port 8123
+          armlab status
+          armlab stop
+          armlab logs -n 200 | grep -q 'shutdown requested by `armlab stop`'
+
+  smoke-windows:
+    needs: verify-and-build
+    runs-on: windows-latest
+    steps:
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+      - name: Install wheel and smoke test
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv venv "$env:RUNNER_TEMP\wheel-env"
+          $wheel = (Get-ChildItem "$env:GITHUB_WORKSPACE\release-dist\dist\*.whl").FullName
+          uv pip install --python "$env:RUNNER_TEMP\wheel-env\Scripts\python.exe" $wheel
+          $env:PATH = "$env:RUNNER_TEMP\wheel-env\Scripts;$env:PATH"
+          $ver = (armlab --version).Trim()
+          Write-Output $ver
+          if ($ver -ne "armlab ${{ needs.verify-and-build.outputs.version }}") { throw "unexpected version: $ver" }
+          if (-not ((armlab doctor --device mock --json | Out-String | ConvertFrom-Json).ok)) { throw "doctor reported a problem" }
+          armlab start --device mock --port 8123
+          armlab status
+          armlab stop
+          $log = armlab logs -n 200 | Out-String
+          if ($log -notmatch 'shutdown requested by `armlab stop`') {
+            Write-Output $log
+            throw "the agent was not stopped through its API"
+          }
+
+  publish-github-release:
+    needs: [verify-and-build, smoke-linux, smoke-macos, smoke-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: release-dist
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.verify-and-build.outputs.prerelease }}
+        run: |
+          ARGS=(
+            "$TAG"
+            release-dist/dist/*.whl
+            release-dist/dist/*.tar.gz
+            release-dist/dist/SHA256SUMS.txt
+            --title "arm-lab $TAG"
+            --notes-file release-dist/release-notes.md
+          )
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "${ARGS[@]}"
