@@ -24,6 +24,19 @@ up and commands are in [docs/development.md](docs/development.md).
 - **Safety first.** A change that can move an arm needs a test with the mock device, and the
   default must be the cautious one.
 
+## Where to start
+
+New to the codebase? Good ways to help right away:
+
+- Browse open issues labeled
+  [`good first issue`](https://github.com/mlihgenel/arm-lab/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  or [`help wanted`](https://github.com/mlihgenel/arm-lab/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+- Test `arm-lab` on real hardware (especially Windows, macOS with LeRobot 0.7, or Raspberry Pi) and
+  submit a **Hardware Verification Report** issue.
+- Improve documentation, error messages, or edge-device install notes.
+- You do not need physical arms to contribute: `armlab open --demo` and the full test suite run on
+  the built-in mock device.
+
 ## Before a pull request
 
 ```bash
@@ -34,6 +47,11 @@ uv run pytest
 
 Keep pull requests small and focused, and describe what you tested, and whether you tried it on
 real arms.
+
+## Community and security
+
+- Participation is governed by our [Code of Conduct](CODE_OF_CONDUCT.md).
+- To report a security vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 

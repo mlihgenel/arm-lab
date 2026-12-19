@@ -12,6 +12,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/mlihgenel/arm-lab/releases"><img src="https://img.shields.io/github/v/release/mlihgenel/arm-lab?include_prereleases&label=release" alt="GitHub Release"></a>
   <a href="https://github.com/mlihgenel/arm-lab/actions/workflows/ci.yml"><img src="https://github.com/mlihgenel/arm-lab/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/mlihgenel/arm-lab/actions/workflows/lerobot.yml"><img src="https://github.com/mlihgenel/arm-lab/actions/workflows/lerobot.yml/badge.svg" alt="LeRobot"></a>
   <img src="https://img.shields.io/badge/python-3.10--3.13-blue" alt="Python 3.10-3.13">
@@ -38,13 +39,11 @@
 arm-lab ships with a mock SO-101 follower, leader, and camera — no arms and no LeRobot install needed:
 
 ```bash
-git clone https://github.com/mlihgenel/arm-lab.git
-cd arm-lab
-pip install .
+pip install "git+https://github.com/mlihgenel/arm-lab.git"
 armlab open --demo
 ```
 
-This starts a local mock agent and opens a paired browser tab where you can connect, teleoperate, inspect the 3D arm, record mock episodes, and test emergency stops.
+This starts a local mock agent and opens a paired browser tab where you can connect, teleoperate, inspect the 3D arm, record mock episodes, and test emergency stops. (If you plan to develop locally, clone the repository and install with `pip install -e .` instead.)
 
 ---
 
@@ -157,7 +156,7 @@ Use Python **3.12** for new installs (`pip install ".[lerobot]"` installs LeRobo
 
 ## Project status
 
-arm-lab is in **active Alpha (`0.1.0.dev0`)**. Setup, teleoperation, crash-safe LeRobot v3 recording, Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 1,200+ automated tests. Performance tuning based on edge-device benchmarks and integrated cloud training workflows (Colab / Hugging Face Jobs) are planned next.
+arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 1,300+ automated tests. Integrated Hub dataset versioning and cloud training workflows (Colab / Hugging Face Jobs) are planned next.
 
 ---
 
@@ -169,7 +168,17 @@ arm-lab is in **active Alpha (`0.1.0.dev0`)**. Setup, teleoperation, crash-safe 
 - [Remote devices](docs/remote.md) — SSH, tunnels, background agent, systemd service
 - [Architecture](docs/architecture.md) & [Protocol](docs/protocol.md) — state machine, HTTP/WebSocket API, metrics
 - [Development](docs/development.md) & [CONTRIBUTING.md](CONTRIBUTING.md) — running tests, lint, contributing
-- [CHANGELOG.md](CHANGELOG.md) — unreleased changes
+- [CHANGELOG.md](CHANGELOG.md) — release history and unreleased changes
+
+---
+
+## Contributing & feedback
+
+Contributions, bug reports, and real-hardware test reports are very welcome — especially on **Windows**, **macOS with LeRobot 0.7**, **Raspberry Pi**, and for adding support for additional LeRobot arms (such as SO-100 or Koch).
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md) to get started (no physical arm needed — everything runs against the mock device).
+- Browse [`good first issue`](https://github.com/mlihgenel/arm-lab/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/mlihgenel/arm-lab/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22), or join [GitHub Discussions](https://github.com/mlihgenel/arm-lab/discussions).
+- Participation is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). For private security reports, see [SECURITY.md](SECURITY.md).
 
 ---
 

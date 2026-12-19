@@ -1,0 +1,83 @@
+name: Bug Report
+description: Report a problem in arm-lab (panel, agent, CLI, recording, or hardware)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please use [GitHub Private Vulnerability Reporting](https://github.com/mlihgenel/arm-lab/security/advisories/new) instead of a public issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what went wrong and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands or UI actions needed to reproduce the issue.
+      placeholder: |
+        1. Run `armlab open --demo`
+        2. Click '...'
+        3. See error '...'
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux (Ubuntu / Debian / desktop)
+        - Jetson Orin (JetPack)
+        - Raspberry Pi OS
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 10 / 11
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: hardware
+    attributes:
+      label: Hardware setup
+      options:
+        - Mock device (no hardware)
+        - Real SO-101 arms (local)
+        - Real SO-101 arms (remote over SSH / armlab connect)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions (arm-lab / Python / LeRobot)
+      placeholder: e.g. arm-lab v0.1.0, Python 3.12, LeRobot 0.7.1 (or none)
+    validations:
+      required: false
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `armlab doctor --json` (optional)
+      description: Remove any personal hostnames or paths if needed.
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or browser console output (optional)
+      description: Relevant snippets from `armlab logs` or browser DevTools console.
+      render: text
+    validations:
+      required: false

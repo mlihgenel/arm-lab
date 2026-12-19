@@ -3,7 +3,7 @@
 ## Setup
 
 ```bash
-git clone <repository-url> arm-lab && cd arm-lab
+git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
 uv sync --extra dev          # Python 3.12, dependencies and dev tools into .venv
 ```
 

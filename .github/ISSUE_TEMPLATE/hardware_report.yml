@@ -1,0 +1,54 @@
+name: Hardware Verification Report
+description: Share your test results with real arms, cameras, or edge devices (Windows, macOS, Jetson, Raspberry Pi)
+title: "[Hardware]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real-hardware reports from different platforms help make `arm-lab` reliable for everyone. Thank you for sharing!
+
+  - type: input
+    id: platform
+    attributes:
+      label: Machine & OS
+      placeholder: e.g. Windows 11, MacBook Pro M3 (macOS 15), Raspberry Pi 5 (Bookworm), Jetson Orin Nano (JetPack 6)
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Python & LeRobot version
+      placeholder: e.g. Python 3.12, LeRobot 0.7.1, arm-lab v0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Arms & cameras
+      placeholder: e.g. SO-101 follower + leader, 2x USB webcams
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: What worked?
+      options:
+        - label: Installation (`pip install` / `uv` / `safe-install.sh`)
+        - label: Setup wizard (ports, cameras, calibration)
+        - label: Live teleoperation & 3D view
+        - label: Emergency stop (`Space`) & park
+        - label: Dataset recording & `armlab dataset validate`
+        - label: Remote access (`armlab connect`)
+        - label: Benchmark (`armlab benchmark --attach`)
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes, issues, or benchmark numbers
+      description: Mention any friction, workarounds, or timing metrics you observed.
+    validations:
+      required: true
