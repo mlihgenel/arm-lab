@@ -20,16 +20,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="License: Apache-2.0"></a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/panel-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/img/panel-light.png">
-    <img src="docs/img/panel-light.png" alt="arm-lab Control panel showing live camera preview, 3D SO-101 follower and leader pose, joint positions, and servo health" width="100%">
-  </picture>
-</p>
+https://github.com/user-attachments/assets/7e48fa9b-b878-4497-a829-fc14e4d8bd66
 
 <p align="center">
-  <sub>The Control panel running the built-in mock SO-101 device (adapts to light and dark themes).</sub>
+  <sub>Real SO-101 follower (white) and leader (black) teleoperating at 60 Hz alongside the live arm-lab Control panel (wrist camera + synchronized 3D pose, LeRobot 0.7.1).</sub>
 </p>
 
 ---
