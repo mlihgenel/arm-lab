@@ -850,6 +850,7 @@ def test_camera_reconnect_refuses_other_errors():
         r.close()
 
 
+@pytest.mark.timing
 def test_silent_camera_is_reopened_while_teleop_keeps_running(monkeypatch):
     import armlab.worker as worker_mod
 
