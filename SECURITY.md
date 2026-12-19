@@ -1,0 +1,44 @@
+# Security Policy
+
+## Supported Versions
+
+Security and safety fixes are applied to `main` and the latest minor release line:
+
+| Version | Supported |
+|---|---|
+| `0.1.x` | Yes |
+| `main` | Yes |
+
+## Reporting a Vulnerability
+
+Please **do not** report security vulnerabilities through public GitHub issues or discussions.
+
+Use GitHub's private vulnerability reporting instead:
+[Report a vulnerability](https://github.com/mlihgenel/arm-lab/security/advisories/new)
+
+Include as much detail as possible to reproduce the issue (OS, Python version, affected endpoint or
+CLI command, and proof of concept). We aim to acknowledge reports within a few days and coordinate
+a fix before public disclosure.
+
+## Scope
+
+Examples of issues that belong in private security reports:
+
+- Bypassing loopback-only binding, Origin/Host checks, Content-Security-Policy, or one-time tab
+  pairing authentication
+- Exposure or leakage of Hugging Face tokens, SSH keys, or local file paths/contents outside
+  configured roots
+- Command injection, path traversal, or host-key verification bypasses in SSH/rsync delivery
+- Unintended arm motion, emergency-stop (`ESTOP`) bypass, or safety-guard regressions
+
+## Physical Safety Note
+
+> [!WARNING]
+> **A software emergency stop is not a physical safety device.** Even when working as designed,
+> the panel stop depends on the host OS, USB serial link, and agent process. Always keep the
+> follower arm's power supply within reach and never leave a powered arm unattended.
+
+Bugs that affect physical arm safety (`ESTOP`, park/hold behavior, temperature/voltage guards, or
+port-swap detection) are treated as highest priority. If a safety bug has no security-exploitation
+angle and needs open community visibility so users can avoid it, you may also open a public bug
+report.

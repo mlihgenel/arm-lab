@@ -1,0 +1,44 @@
+name: Feature Request
+description: Suggest a new feature, arm profile, or workflow improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem does this solve, or what workflow would it improve?
+      placeholder: e.g. I use an SO-100 / Koch arm and would like to run teleop and recording from the panel.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, CLI command, or panel feature you have in mind.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Web panel / 3D view
+        - Setup / calibration / cameras
+        - Control loop / teleoperation / safety
+        - Recording / datasets / delivery
+        - Remote SSH / edge devices
+        - New robot arm support
+        - Documentation / CLI
+        - Other
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: willingness
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be interested in testing or helping implement this

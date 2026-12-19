@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Questions & Show-and-Tell)
+    url: https://github.com/mlihgenel/arm-lab/discussions
+    about: Ask usage questions, share your SO-101 setup, or discuss ideas with the community.
+  - name: Documentation
+    url: https://github.com/mlihgenel/arm-lab#documentation
+    about: Install guides, configuration reference, remote SSH setup, and architecture docs.

@@ -35,7 +35,10 @@ and what to change when the combination does not work.
 
 ## Install with pip or uv
 
-One command, with LeRobot included:
+> [!NOTE]
+> `arm-lab` is not published on PyPI yet. Install directly from GitHub (`pip install "arm-lab[lerobot] @ git+https://github.com/mlihgenel/arm-lab.git"`) or from a local clone below.
+
+One command once published (or replace `arm-lab` with `.` inside a local clone):
 
 ```bash
 pip install "arm-lab[lerobot]"
@@ -54,7 +57,7 @@ PyYAML, numpy, pyserial). That is enough for the mock device and for `armlab con
 To install from a source checkout instead:
 
 ```bash
-git clone <repository-url> arm-lab && cd arm-lab
+git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
 pip install -e ".[lerobot]"
 ```
 
@@ -65,7 +68,7 @@ and install arm-lab there, without the extra:
 
 ```bash
 conda activate lerobot        # or: source ~/venvs/lerobot/bin/activate
-git clone <repository-url> arm-lab && cd arm-lab
+git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
 pip install -e .
 ```
 
