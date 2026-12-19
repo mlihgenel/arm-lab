@@ -49,11 +49,8 @@ jobs:
       # asks for 1 ms timer resolution (armlab/oscompat.py).
       - run: uv run pytest -q
 
-  # macOS minutes count ten times in a private repo, so this job runs weekly and on demand
-  # (Actions -> CI -> Run workflow); the suite also runs on a Mac before each change is pushed.
-  # Move it back into the matrix when the repository is public (free minutes).
+  # macOS runners coalesce timers: skip timing assertions here.
   test-macos:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

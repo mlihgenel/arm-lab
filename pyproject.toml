@@ -58,6 +58,12 @@ dev = [
     "opencv-python-headless",
 ]
 
+[project.urls]
+Homepage = "https://github.com/mlihgenel/arm-lab"
+Repository = "https://github.com/mlihgenel/arm-lab"
+Changelog = "https://github.com/mlihgenel/arm-lab/blob/main/CHANGELOG.md"
+Issues = "https://github.com/mlihgenel/arm-lab/issues"
+
 [project.scripts]
 armlab = "armlab.cli:main"
 
