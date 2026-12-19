@@ -148,6 +148,7 @@ jobs:
         run: |
           ARGS=(
             "$TAG"
+            --repo "$GITHUB_REPOSITORY"
             release-dist/dist/*.whl
             release-dist/dist/*.tar.gz
             release-dist/dist/SHA256SUMS.txt
