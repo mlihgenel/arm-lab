@@ -106,16 +106,26 @@ function panel() {
     },
 
     async init() {
-      this.$watch(() => this.tabTitle(), (title) => { document.title = title; });
-      this.$watch(() => this.estopState, (state) => {
-        if (state === "sending" || state === "confirmed") this.announce(`${T.estop}: ${this.estopText()}`, true);
+      this.$watch(() => this.tabTitle(), (title, was) => { if (title !== was) document.title = title; });
+      this.$watch(() => this.estopState, (state, was) => {
+        if (state !== was && (state === "sending" || state === "confirmed")) {
+          this.announce(`${T.estop}: ${this.estopText()}`, true);
+        }
       });
-      this.$watch(() => this.setupMode(), (now, was) =>
-        this.focusFor("setup", now, () => document.querySelector(".setup-dialog"), was));
-      this.$watch(() => this.confirmKey(), (now, was) =>
-        this.focusFor("confirm", Boolean(now), () => this.visibleConfirm(now), Boolean(was)));
-      this.$watch(() => this.selectedDataset()?.id || "", (now, was) =>
-        this.focusFor("drawer", Boolean(now), () => document.querySelector(".drawer"), Boolean(was)));
+      // Alpine fires $watch(getter, cb) whenever any read dependency mutates (e.g. 10 Hz status),
+      // even if the getter returns the same value; ignore unchanged values so focus stays put.
+      this.$watch(() => this.setupMode(), (now, was) => {
+        if (now === was) return;
+        this.focusFor("setup", now, () => document.querySelector(".setup-dialog"), was);
+      });
+      this.$watch(() => this.confirmKey(), (now, was) => {
+        if (now === was) return;
+        this.focusFor("confirm", Boolean(now), () => this.visibleConfirm(now), Boolean(was));
+      });
+      this.$watch(() => this.selectedDataset()?.id || "", (now, was) => {
+        if (now === was) return;
+        this.focusFor("drawer", Boolean(now), () => document.querySelector(".drawer"), Boolean(was));
+      });
       document.title = this.tabTitle();
       const paired = await this.startPanelSession();
       this.pairingPending = false;

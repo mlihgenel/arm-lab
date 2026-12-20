@@ -47,6 +47,10 @@ ROLES = ("follower", "leader")
 PROBE_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 8.0
 CALIB_READ_TIMEOUT_S = 45.0  # LeRobot's import alone takes ~10 s on the Orin
 DETECT_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 20.0  # one camera, all its modes
+PORT_RETURN_TIMEOUT_S = 3.0  # USB-serial re-enumeration on macOS/Linux/Windows
+PORT_REMOVE_TIMEOUT_S = 1.5  # brief wait if the user clicks before the OS drops the port
+PORT_BY_ID_TIMEOUT_S = 1.0  # Linux udev recreating /dev/serial/by-id/* after /dev/ttyACM*
+PORT_POLL_S = 0.15
 INDEX_SCAN = 6  # macOS and Windows have no camera list: indexes 0..5 are tried
 MAX_MISSES = 3  # this many unopenable indexes in a row end the search
 PROBE_FRAMES = 8  # let auto exposure settle; the last frame is shown
@@ -277,12 +281,19 @@ class Wizard:
         read_motors: Callable[[str, str, str | None], calibcheck.Calibration] | None = None,
         calib_bus: Callable[[str, str, str | None], calibsession.CalibBus] | None = None,
         mock: bool = False,
+        port_wait_s: float = PORT_RETURN_TIMEOUT_S,
+        port_poll_s: float = PORT_POLL_S,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
         self._camera_list = camera_list or cli_setup.cameras
         self._on_step = on_step  # the mock bench moves its pretend cables here
         self._detect = detect or (lambda path: cameradetect.detect(path, DETECT_TIMEOUT_S))
+        self._port_wait_s = max(0.0, float(port_wait_s))
+        self._port_poll_s = max(0.001, float(port_poll_s))
+        self._sleep = sleep
+        self._identify_lock = threading.Lock()
         self._camera_lock = threading.Lock()
         self._probe_thread: threading.Thread | None = None
         self._release_failed = False
@@ -298,6 +309,7 @@ class Wizard:
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
         self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
         self._lock = threading.Lock()
+        self._port_gen = 0
         self._before: tuple[SerialPort, ...] | None = None
         self._pending: str | None = None
         self._removed: dict[str, SerialPort] = {}
@@ -319,6 +331,52 @@ class Wizard:
             "removed": {role: _port_json(p) for role, p in self._removed.items()},
         }
 
+    def _port_gen_matches(self, gen: int) -> bool:
+        with self._lock:
+            return self._port_gen == gen
+
+    def _wait_removed(self, before: tuple[SerialPort, ...], role: str, gen: int) -> SerialPort:
+        """Scan for the unplugged port, waiting briefly if the OS has not dropped it yet."""
+        deadline = time.monotonic() + min(self._port_wait_s, PORT_REMOVE_TIMEOUT_S)
+        while True:
+            ports = self._scan()
+            delta = portsetup.unplug_delta(before, ports, key=serialports.port_key)
+            if (
+                len(delta.removed) == 0
+                and not delta.added
+                and time.monotonic() < deadline
+                and self._port_gen_matches(gen)
+            ):
+                self._sleep(self._port_poll_s)
+                continue
+            return cli_setup._unplugged(before, role, ports)
+
+    def _wait_returned(self, expected: SerialPort, role: str, gen: int) -> SerialPort:
+        """Scan for the replugged port, waiting briefly for OS USB-serial enumeration."""
+        deadline = time.monotonic() + self._port_wait_s
+        want_by_id = expected.device.startswith(serialports.BY_ID_DIR + "/")
+        by_id_deadline: float | None = None
+        while True:
+            ports = self._scan()
+            match = portsetup.compare_identity(expected, ports, key=serialports.port_key)
+            if match.status in ("match", "moved", "unverified") and match.port is not None:
+                if want_by_id and not match.port.device.startswith(serialports.BY_ID_DIR + "/"):
+                    if by_id_deadline is None:
+                        by_id_deadline = min(deadline, time.monotonic() + PORT_BY_ID_TIMEOUT_S)
+                    if time.monotonic() < by_id_deadline and self._port_gen_matches(gen):
+                        self._sleep(self._port_poll_s)
+                        continue
+                return match.port
+            retryable = match.status == "missing" or (
+                match.status == "mismatch"
+                and match.port is not None
+                and match.port.serial_number is None
+            )
+            if retryable and time.monotonic() < deadline and self._port_gen_matches(gen):
+                self._sleep(self._port_poll_s)
+                continue
+            return cli_setup._returned_port(expected, ports, role)
+
     def identify(self, role: str, step: str) -> dict[str, Any]:
         """One step of finding an arm's port: ``start``, ``removed`` (cable out), ``returned``.
 
@@ -327,28 +385,47 @@ class Wizard:
         """
         if role not in ROLES:
             raise WizardError(f"unknown role {role!r}")
-        with self._lock:
+        if step not in ("start", "removed", "returned"):
+            raise WizardError(f"unknown step {step!r}")
+        if not self._identify_lock.acquire(blocking=False):
+            raise WizardError("a port check is already running. Wait a moment.")
+        try:
             if self._on_step is not None:
                 self._on_step(role, step)
             try:
                 if step == "start":
-                    before = self._scan()
-                    if len(before) < 2:
-                        raise WizardError(
-                            f"found {len(before)} serial port(s). Plug in both arms' USB cables "
-                            "(and power), then try again."
-                        )
-                    self._before, self._pending = before, role
-                    self._removed.pop(role, None)
-                    self._roles.pop(role, None)
-                elif step == "removed":
-                    if self._before is None or self._pending != role:
-                        raise WizardError("start finding this arm first")
-                    self._removed[role] = cli_setup._unplugged(self._before, role, self._scan())
-                elif step == "returned":
+                    with self._lock:
+                        before = self._scan()
+                        if len(before) < 2:
+                            raise WizardError(
+                                f"found {len(before)} serial port(s). Plug in both arms' USB "
+                                "cables (and power), then try again."
+                            )
+                        self._before, self._pending = before, role
+                        self._removed.pop(role, None)
+                        self._roles.pop(role, None)
+                        self._port_gen += 1
+                        return self._state_locked()
+                if step == "removed":
+                    with self._lock:
+                        if self._before is None or self._pending != role:
+                            raise WizardError("start finding this arm first")
+                        before, gen = self._before, self._port_gen
+                    removed = self._wait_removed(before, role, gen)
+                    with self._lock:
+                        if self._port_gen != gen or self._pending != role:
+                            raise WizardError("port setup changed; try again")
+                        self._removed[role] = removed
+                        return self._state_locked()
+                # step == "returned"
+                with self._lock:
                     if role not in self._removed:
                         raise WizardError("unplug the cable first")
-                    port = cli_setup._returned_port(self._removed[role], self._scan(), role)
+                    expected, gen = self._removed[role], self._port_gen
+                port = self._wait_returned(expected, role, gen)
+                with self._lock:
+                    if self._port_gen != gen or role not in self._removed:
+                        raise WizardError("port setup changed; try again")
                     other = self._roles.get(ROLES[1 - ROLES.index(role)])
                     if other is not None and serialports.port_key(
                         other.device
@@ -357,11 +434,12 @@ class Wizard:
                     self._roles[role] = port
                     self._removed.pop(role)
                     self._before = self._pending = None
-                else:
-                    raise WizardError(f"unknown step {step!r}")
+                    self._port_gen += 1
+                    return self._state_locked()
             except cli_setup.SetupError as exc:
                 raise WizardError(str(exc)) from exc
-            return self._state_locked()
+        finally:
+            self._identify_lock.release()
 
     def choose(self, follower: str, leader: str) -> dict[str, Any]:
         """Pick both ports from the list (no cable pulling). They must be listed right now."""
@@ -381,6 +459,7 @@ class Wizard:
             }
             self._removed.clear()
             self._before = self._pending = None
+            self._port_gen += 1
             return self._state_locked()
 
     def reset_ports(self) -> dict[str, Any]:
@@ -388,6 +467,7 @@ class Wizard:
             self._before = self._pending = None
             self._removed.clear()
             self._roles.clear()
+            self._port_gen += 1
             return self._state_locked()
 
     # ------------------------------------------------------------------ cameras
@@ -668,6 +748,8 @@ class Wizard:
 
     def switch_refusal(self, *, allow_calibration: bool = False) -> str | None:
         """The runtime has stopped admitting setup calls before checking release."""
+        if self._identify_lock.locked():
+            return "A port check is still running. Wait before leaving setup."
         if self._camera_lock.locked() or (
             self._probe_thread is not None and self._probe_thread.is_alive()
         ):
@@ -1052,7 +1134,7 @@ class MockBench:
 
         return Bus(role)
 
-    def wizard(self, *, persist_mock: bool = False) -> Wizard:
+    def wizard(self, *, persist_mock: bool = False, port_wait_s: float = 0.0) -> Wizard:
         return Wizard(
             scan=self.scan,
             probe=self.probe,
@@ -1062,6 +1144,7 @@ class MockBench:
             read_motors=self.read_motors,
             calib_bus=self.calib_bus,
             mock=persist_mock,
+            port_wait_s=port_wait_s,
         )
 
 

@@ -201,6 +201,7 @@ const setupMixin = {
 
     // role: follower|leader. step: start, removed, returned (one USB cable out, then back in).
     async setupIdentify(role, step) {
+      if (this.setup.busy) return;
       this.setup.busy = true;
       this.setup.error = "";
       const r = await this.setupApi("POST", "/api/setup/ports/identify", { role, step });

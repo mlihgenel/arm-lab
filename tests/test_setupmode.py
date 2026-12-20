@@ -71,6 +71,71 @@ def test_a_cable_that_does_not_come_back_is_refused(wizard, bench):
     assert "follower" not in wizard.state()["roles"]
 
 
+def test_identify_waits_for_slow_usb_enumeration_on_return():
+    """Real USB-serial adapters often take 0.5-2 s to re-enumerate after replugging."""
+    from armlab.serialports import SerialPort
+
+    follower = SerialPort("/dev/tty.usbmodemF1", "SER-F", "Follower")
+    leader = SerialPort("/dev/tty.usbmodemL2", "SER-L", "Leader")
+    both = (follower, leader)
+    scans = iter(
+        [
+            both,  # leader start
+            both,  # leader start _state_locked
+            both,  # leader removed (1st scan: OS hasn't dropped port yet)
+            (follower,),  # leader removed (2nd scan: dropped!)
+            (follower,),  # leader removed _state_locked
+            (follower,),  # leader returned (1st scan: OS still enumerating)
+            (follower,),  # leader returned (2nd scan: still enumerating)
+            both,  # leader returned (3rd scan: port is back!)
+            both,  # leader returned _state_locked
+        ]
+    )
+    slept: list[float] = []
+    wizard = Wizard(
+        scan=lambda: next(scans),
+        port_wait_s=1.0,
+        port_poll_s=0.05,
+        sleep=slept.append,
+    )
+    wizard.identify("leader", "start")
+    removed = wizard.identify("leader", "removed")
+    assert removed["removed"]["leader"]["device"] == leader.device
+    state = wizard.identify("leader", "returned")
+    assert state["roles"]["leader"]["device"] == leader.device
+    assert len(slept) == 3  # 1 poll for removed + 2 polls for returned
+
+
+def test_identify_waits_briefly_for_linux_by_id_symlink():
+    """On Linux, /dev/ttyACM* can appear before udev recreates /dev/serial/by-id/*."""
+    from armlab.serialports import SerialPort
+
+    follower = SerialPort("/dev/serial/by-id/usb-follower", "SER-F", "Follower")
+    leader_by_id = SerialPort("/dev/serial/by-id/usb-leader", "SER-L", "Leader")
+    leader_raw = SerialPort("/dev/ttyACM1", "SER-L", "Leader")
+    scans = iter(
+        [
+            (follower, leader_by_id),  # start
+            (follower, leader_by_id),  # start state
+            (follower,),  # removed
+            (follower,),  # removed state
+            (follower, leader_raw),  # returned 1st scan: raw ttyACM1 before udev symlink
+            (follower, leader_by_id),  # returned 2nd scan: stable by-id link ready
+            (follower, leader_by_id),  # returned state
+        ]
+    )
+    wizard = Wizard(
+        scan=lambda: next(scans),
+        port_wait_s=1.0,
+        port_poll_s=0.05,
+        sleep=lambda _: None,
+    )
+    wizard.identify("leader", "start")
+    wizard.identify("leader", "removed")
+    state = wizard.identify("leader", "returned")
+    assert state["roles"]["leader"]["device"] == leader_by_id.device
+
+
 def test_two_ports_missing_at_start_ask_to_plug_in(bench):
     bench.PORTS = bench.PORTS[:1]
     with pytest.raises(WizardError, match="found 1 serial port"):

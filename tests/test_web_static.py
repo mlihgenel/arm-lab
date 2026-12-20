@@ -1857,3 +1857,70 @@ def test_camera_rows_survive_a_camera_list_that_just_became_empty():
     """Alpine re-evaluates a row once more before it removes it."""
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert "status.cameras[key]." not in html
+
+
+def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
+    """Alpine's $watch(getter, cb) fires whenever a read dependency changes, even if the getter
+    returns the same value (e.g. 10 Hz status ticks in setup mode, or a dataset list reload).
+    Repeating focusFor(key, true, ..., true) stole focus from inputs inside the setup dialog."""
+    _run_panel_script(
+        _FAKE_DOM
+        + """
+    const watches = [];
+    const deviceInput = el("device-name");
+    const setupDialog = el("setup-dialog", {
+      contains: (o) => o === setupDialog || o === deviceInput,
+    });
+    const drawerInput = el("drawer-input");
+    const drawer = el("drawer", { contains: (o) => o === drawer || o === drawerInput });
+    const confirmBtn = el("confirm-button");
+    const confirm1 = el("confirm-stop", { getAttribute: () => "stop",
+      contains: (o) => o === confirm1 || o === confirmBtn });
+    const confirm2 = el("confirm-disconnect", { getAttribute: () => "disconnect" });
+    view.drawer = drawer;
+    view.shownBox = confirm1;
+    document.querySelector = (selector) => {
+      if (selector === ".setup-dialog") return setupDialog;
+      if (selector === ".drawer") return drawer;
+      if (selector === ".pagetitle") return view.heading;
+      return null;
+    };
+    globalThis.window = { addEventListener() {} };
+    globalThis.requestAnimationFrame = (fn) => {};
+    view.startPanelSession = async () => false;
+    view.$watch = (getter, cb) => watches.push({ getter, cb });
+    await view.init();
+
+    // Order in panel.init(): tabTitle, estopState, setupMode, confirmKey, selectedDataset.
+    const [, , setupWatch, confirmWatch, drawerWatch] = watches;
+
+    // 1. Setup opens: focus moves into .setup-dialog. User clicks Device name input.
+    //    Next 10 Hz status tick re-fires setupMode() with (true, true): focus must stay on input.
+    setupWatch.cb(true, false);
+    assert.equal(document.activeElement.name, "setup-dialog");
+    deviceInput.focus();
+    setupWatch.cb(true, true);
+    assert.equal(document.activeElement.name, "device-name");
+
+    // 2. Drawer opens: user focuses an input inside it. A datasets refresh re-fires (same id):
+    //    focus stays on the input. Switching to a different dataset still moves focus to drawer.
+    drawerWatch.cb("ds1", "");
+    assert.equal(document.activeElement.name, "drawer");
+    drawerInput.focus();
+    drawerWatch.cb("ds1", "ds1");
+    assert.equal(document.activeElement.name, "drawer-input");
+    drawerWatch.cb("ds2", "ds1");
+    assert.equal(document.activeElement.name, "drawer");
+
+    // 3. Confirm opens: user focuses a button inside it. Same key re-firing keeps focus on button;
+    //    switching to a different confirm box moves focus to the new box.
+    confirmWatch.cb("stop", "");
+    assert.equal(document.activeElement.name, "confirm-stop");
+    confirmBtn.focus();
+    confirmWatch.cb("stop", "stop");
+    assert.equal(document.activeElement.name, "confirm-button");
+    view.shownBox = confirm2;
+    confirmWatch.cb("disconnect", "stop");
+    assert.equal(document.activeElement.name, "confirm-disconnect");
+    """
+    )
