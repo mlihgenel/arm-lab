@@ -816,9 +816,9 @@
               <button class="btn" :disabled="setup.busy || (setup.pending && setup.pending !== role)"
                 x-show="setup.pending !== role && !setup.roles[role]" @click="setupIdentify(role, 'start')" x-text="T.setup.startFind"></button>
               <button class="btn primary" :disabled="setup.busy" x-show="setup.pending === role && !setup.removed[role]"
-                @click="setupIdentify(role, 'removed')" x-text="T.setup.cableOut"></button>
+                @click="setupIdentify(role, 'removed')" x-text="setup.busy ? T.setup.checkingPort : T.setup.cableOut"></button>
               <button class="btn primary" :disabled="setup.busy" x-show="setup.pending === role && setup.removed[role]"
-                @click="setupIdentify(role, 'returned')" x-text="T.setup.cableBack"></button>
+                @click="setupIdentify(role, 'returned')" x-text="setup.busy ? T.setup.checkingPort : T.setup.cableBack"></button>
               <button class="btn" :disabled="setup.busy" x-show="setup.roles[role]" @click="setupIdentify(role, 'start')" x-text="T.setup.again"></button>
             </div>
           </div>

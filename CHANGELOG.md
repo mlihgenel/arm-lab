@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## Unreleased
 
+### Fixed
+
+- **Web panel setup & drawer focus:** Ignore unchanged Alpine `$watch` re-evaluations (triggered by 10 Hz WebSocket status ticks) so focus is no longer stolen from text inputs such as Setup → Save `Device name` or the dataset drawer.
+- **Setup USB port settle wait:** Poll briefly (up to 3 s on replug, 1.5 s on unplug) during browser USB port identification so slow OS USB-serial enumeration or Linux `/dev/serial/by-id` creation no longer requires a second click on `Cable is back`.
+
 ## 0.1.0 (2026-12-19)
 
 First public alpha release as `arm-lab`.

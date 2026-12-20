@@ -40,6 +40,7 @@ const T = {
     startFind: "Find this arm",
     cableOut: "Cable is out",
     cableBack: "Cable is back",
+    checkingPort: "Checking…",
     again: "Find again",
     allPorts: "USB serial ports on this computer",
     refresh: "Refresh",
