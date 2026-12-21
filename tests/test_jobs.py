@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -493,3 +494,49 @@ def test_nested_dataset_job_and_alias_share_foreground_lock(jobs, tmp_path):
     jobs.store.new("sleep", "user/demo", {})
     with pytest.raises(DatasetBusy), lock_dataset(alias, jobs.store):
         pytest.fail("a second writer acquired the dataset")
+
+
+def _torchcodec_noise():
+    logging.getLogger("lerobot.utils.import_utils").warning(
+        "Could not load libtorchcodec.\nTraceback (most recent call last):\n  ...\n"
+        "'torchcodec' is installed but cannot decode videos (see the error above). "
+        "Falling back to 'pyav' as a default decoder."
+    )
+
+
+def test_a_job_logs_the_torchcodec_traceback_as_one_line(tmp_path, monkeypatch):
+    """Jobs run in their own process, which the agent's log filter does not reach."""
+    logger = logging.getLogger("lerobot.utils.import_utils")
+    monkeypatch.setattr(logger, "filters", [])
+    monkeypatch.setattr("armlab.oscompat.lower_process_priority", lambda: None)
+    # basicConfig does nothing under pytest: give the logger the job's log as its output
+    monkeypatch.setattr(
+        logging,
+        "basicConfig",
+        lambda **kw: monkeypatch.setattr(logger, "handlers", [logging.StreamHandler(sys.stderr)]),
+    )
+    monkeypatch.setattr("armlab.jobs.sleep.run", lambda params, ctx: _torchcodec_noise() or {})
+    store = Store(tmp_path)
+    record = store.new("sleep", None, {})
+    assert run_runner([record["id"], str(tmp_path)]) == 0
+    output = store.log_path(record["id"]).read_text(encoding="utf-8")
+    assert "pyav" in output and "Traceback" not in output
+
+
+@pytest.mark.parametrize(
+    ("result", "shown"),
+    [
+        ({"revision": "a" * 40, "url": "/private/place"}, "a" * 40),
+        ({"revision": "main"}, None),
+        ({"revision": 5}, None),
+        (None, None),
+    ],
+)
+def test_the_job_list_shows_only_a_valid_data_revision(jobs, monkeypatch, result, shown):
+    record = jobs.store.new("hub_push", "demo", {"path": "/private/place"})
+    record.update(state="done", result=result)
+    jobs.store.write(record)
+    app = webapp.create_app(FakeWorker(), sessions=None, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as client:
+        row = client.get("/api/jobs").json()["jobs"][0]
+    assert row["revision"] == shown and "result" not in row

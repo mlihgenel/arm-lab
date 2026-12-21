@@ -91,6 +91,10 @@ def _sources(root: Path) -> Iterator[tuple[Path, str]]:
 
 def _sidecar_bytes(source: Path) -> bytes:
     raw = json.loads(source.read_text(encoding="utf-8"))
+    return sidecar_payload(raw)
+
+
+def sidecar_payload(raw: dict) -> bytes:
     if not isinstance(raw, dict):
         raise ValueError("dataset sidecar must be a JSON object")
     # Keep what a receiving arm-lab needs to interpret the recording. Local

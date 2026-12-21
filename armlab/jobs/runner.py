@@ -206,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     job_id, folder = argv if argv is not None else sys.argv[1:]
     store = Store(Path(folder))
     oscompat.lower_process_priority()  # the control loop comes first
+    from armlab.recording import quiet_torchcodec
+
+    quiet_torchcodec()  # the agent's own filter does not reach this process
     with store.log_path(job_id).open("a", encoding="utf-8", newline="") as output:
         record = store.get(job_id)
         log = _JobLog(output, lambda text: mask_job(text, record, store.folder))

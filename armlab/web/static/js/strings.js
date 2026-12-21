@@ -2,6 +2,33 @@
 // Every user-facing string of the panel.
 
 const T = {
+  reviewAgain: "The account or destination may have changed. Review the new preview before approving.",
+  hubVisibility: { private: "Private", public: "Public" },
+  sameSize: "Same size, different content",
+  checkHub: "Check on Hub",
+  revisionLabel: "Commit",
+  revisionTitle: "The Hugging Face commit that holds exactly the uploaded data",
+  copyRevision: "Copy the full commit ID",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Select it to copy",
+  revisionStates: { uploaded: "Uploaded revision", local_changes: "Local changes", unverified: "Verification needed" },
+  remoteStates: {
+    hub_verified: "Verified on Hub", hub_differs: "Hub differs", unreachable: "Could not check",
+    no_login: "Not signed in", unverified: "Verification needed",
+  },
+  hubTitle: "Hugging Face",
+  hubStates: {
+    signed_in: "Signed in",
+    no_login: "Not signed in. Run hf auth login on this computer.",
+    denied: "Access denied. Check the login on this computer.",
+    unreachable: "Could not reach Hugging Face.",
+    not_installed: "Install huggingface_hub on this computer.",
+  },
+  hubSource: { environment: "Environment variable", saved: "Saved login" },
+  hubOrgs: "Organizations",
+  hubChecked: "Last checked",
+  hubChecking: "Checking…",
   changeDevice: "Change device",
   disconnectToChange: "Disconnect the arms before changing the device.",
   chooseCommand: "To use another device, run this on your computer:",

@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -460,7 +461,7 @@ def test_delete_dataset_is_refused_from_another_origin(client):
 
 
 def test_hub_identity_never_includes_a_token(client, monkeypatch):
-    monkeypatch.setattr(webapp.hub, "identity", lambda: {"user": "me", "orgs": []})
+    monkeypatch.setattr(webapp.hub, "account", lambda: {"user": "me", "orgs": []})
     assert client.get("/api/hub").json() == {"user": "me", "orgs": []}
 
 
@@ -534,3 +535,90 @@ def test_ws_timed_heartbeat_rate_limit_status_and_estop(worker, monkeypatch):
             else:
                 pytest.fail("second timing ping was not answered")
             assert first.receive_json()["type"] == "status"
+
+
+def test_api_hub_cache_and_refresh(client, monkeypatch):
+    calls = []
+
+    def account():
+        calls.append(1)
+        return {"user": str(len(calls))}
+
+    monkeypatch.setattr(webapp.hub, "account", account)
+    assert client.get("/api/hub").json()["user"] == "1"
+    assert client.get("/api/hub").json()["user"] == "1"
+    assert client.get("/api/hub?refresh=1").json()["user"] == "2"
+
+
+def test_hub_refresh_works_within_one_clock_tick(client, monkeypatch):
+    """Windows' monotonic clock moves in steps of about 15 ms."""
+    users = iter(["old", "new"])
+    monkeypatch.setattr(webapp.hub, "account", lambda: {"user": next(users)})
+    clock = SimpleNamespace(monotonic=lambda: 100.0, perf_counter=time.perf_counter)
+    monkeypatch.setattr(webapp, "time", clock)
+    assert client.get("/api/hub").json()["user"] == "old"
+    assert client.get("/api/hub?refresh=1").json()["user"] == "new"
+
+
+def test_account_change_between_preview_and_upload_rejects_approval(worker, monkeypatch):
+    worker.job_params = lambda kind, dataset, params: params
+    jobs = SimpleNamespace(
+        store=SimpleNamespace(folder=Path("/jobs")),
+        ensure_ready=lambda: None,
+        submit=lambda *args: pytest.fail("stale approval queued"),
+    )
+    app = webapp.create_app(worker, sessions=None, jobs=jobs)
+    plan = dict(account="me", visibility="private", approval="a" * 64)
+    monkeypatch.setattr(webapp.hub, "preview", lambda params: plan)
+    body = dict(kind="hub_push", dataset="demo", params={"repo_id": "me/demo"})
+    with TestClient(app, base_url="http://localhost") as c:
+        shown = c.post("/api/jobs/preview", json=body).json()["plan"]
+        assert shown["account"] == "me" and shown["visibility"] == "private"
+        body["params"]["approval"] = shown["approval"]
+        plan.update(account="other", approval="b" * 64)
+        response = c.post("/api/jobs", json=body)
+        assert response.status_code == 409 and "review again" in response.json()["error"]
+        assert response.json()["review"] is True
+
+
+def test_a_recording_refuses_an_upload_before_asking_the_hub(worker, monkeypatch):
+    from armlab.jobs.manager import Refused
+
+    def recording():
+        raise Refused("finish the recording first")
+
+    worker.job_params = lambda kind, dataset, params: params
+    jobs = SimpleNamespace(store=SimpleNamespace(folder=Path("/jobs")), ensure_ready=recording)
+    monkeypatch.setattr(webapp.hub, "preview", lambda params: pytest.fail("asked the Hub"))
+    body = dict(kind="hub_push", dataset="demo", params={"approval": "a" * 64})
+    with TestClient(
+        webapp.create_app(worker, sessions=None, jobs=jobs), base_url="http://localhost"
+    ) as c:
+        response = c.post("/api/jobs", json=body)
+    assert response.status_code == 409
+    assert response.json() == {"ok": False, "error": "finish the recording first"}
+
+
+def test_hub_check_unreachable_is_not_verified(client, worker, monkeypatch):
+    worker.datasets = lambda: [dict(name="user/demo", dataset_id="abc", path="/data/demo")]
+
+    def check(path):
+        assert path == Path("/data/demo")
+        return dict(state="unreachable", checked_at="2026-12-22T14:20:00", detail="offline")
+
+    monkeypatch.setattr(webapp.hub, "remote_status", check)
+    url = "/api/datasets/user/demo/hub-check"
+    assert client.post(url + "?dataset_id=old").status_code == 409
+    response = client.post(url + "?dataset_id=abc")
+    assert response.status_code == 200 and response.json()["state"] == "unreachable"
+
+
+def test_hub_check_requires_operator(worker):
+    from tests.test_panel_sessions import ORIGIN, PanelSessions, issue, socket_for, tab
+
+    sessions = PanelSessions()
+    with TestClient(webapp.create_app(worker, sessions=sessions), base_url=ORIGIN) as c:
+        owner = tab(c, issue(c, sessions))
+        with socket_for(c, owner):
+            viewer = tab(c)
+            assert c.post("/api/datasets/demo/hub-check", headers=viewer).status_code == 403

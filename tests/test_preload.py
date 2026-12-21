@@ -42,8 +42,9 @@ def test_a_failing_load_still_ends(caplog):
     assert "no video library" in caplog.text
 
 
-def test_the_torchcodec_traceback_becomes_one_line(caplog):
+def test_the_torchcodec_traceback_becomes_one_line(caplog, monkeypatch):
     logger = logging.getLogger("lerobot.utils.import_utils")
+    monkeypatch.setattr(logger, "filters", [])  # an upload in an earlier test installs it too
     recording.quiet_torchcodec()
     recording.quiet_torchcodec()
     noise = (

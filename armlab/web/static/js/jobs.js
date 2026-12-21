@@ -23,15 +23,38 @@ function parseEpisodes(text) {
 
 // Why a request was refused: the reply's `error`/`detail`, else the HTTP status.
 async function refusalReason(r) {
+  return (await refusal(r)).why;
+}
+
+// The reason, and whether what was approved has changed and needs another look (`review`).
+async function refusal(r) {
   try {
     const body = await r.json();
     const why = body.error || body.detail;
-    if (typeof why === "string" && why) return why;
+    if (typeof why === "string" && why) return { why, review: body.review === true };
   } catch (e) { /* no JSON body */ }
-  return `HTTP ${r.status}`;
+  return { why: `HTTP ${r.status}`, review: false };
 }
 
 const jobsMixin = {
+    hubAccount: null,
+    hubBusy: false,
+    hubError: "",
+    async loadHubAccount(refresh = false) {
+      if (this.hubBusy) return;
+      this.hubBusy = true;
+      this.hubError = "";
+      try {
+        const r = await panelFetch(HUB_URL + (refresh ? "?refresh=1" : ""));
+        if (!r.ok) throw new Error();
+        this.hubAccount = await r.json();
+      } catch {
+        this.hubAccount = null;
+        this.hubError = T.hubStates.unreachable;
+      } finally {
+        this.hubBusy = false;
+      }
+    },
     async loadJobs() {
       // One polling loop at a time: a second call (page revisit, cancel) joins the running one.
       clearTimeout(this.jobsTimer);
@@ -62,6 +85,7 @@ const jobsMixin = {
         active: JOB_ACTIVE.includes(j.state),
         note: j.state === "running" ? j.phase || "" : j.message || "",
         date: shortDate(j.created_at),
+        revision: j.revision || "",
       }));
     },
     async loadJobLog(id) {
@@ -98,14 +122,17 @@ const jobsMixin = {
       await this.loadJobs();
     },
     // Starts a job and shows the Jobs page; returns the reason when it was refused.
-    async submitJob(kind, row, params) {
+    async submitJob(kind, row, params, onConflict) {
       try {
         const r = await panelFetch(JOBS_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind, dataset: row.name, dataset_id: row.id, params }),
         });
-        if (!r.ok) return await refusalReason(r);
+        if (!r.ok) {
+          const { why, review } = await refusal(r);
+          return review && onConflict ? await onConflict() : why;
+        }
       } catch (e) {
         return e.message;
       }
@@ -178,7 +205,14 @@ const jobsMixin = {
       const action = kind === "hub_push" ? "upload" : "send";
       this.setDatasetError(row.id, action, "");
       try {
-        const why = await this.submitJob(kind, row, { ...params, approval: plan.approval });
+        const refresh = async () => {
+          if (this.selectedDataset()?.id !== row.id) return "";
+          this.transferChecking = false;
+          const error = await this.reviewTransfer(kind, row, params);
+          return error || T.reviewAgain;
+        };
+        const why = await this.submitJob(kind, row, { ...params, approval: plan.approval },
+          kind === "hub_push" ? refresh : null);
         this.setDatasetError(row.id, action, why ? T.jobRefused(why) : "");
       } finally {
         this.transferChecking = false;

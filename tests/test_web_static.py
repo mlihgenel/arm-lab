@@ -1924,3 +1924,92 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
     assert.equal(document.activeElement.name, "confirm-disconnect");
     """
     )
+
+
+def test_settings_hub_account_card():
+    html = (
+        (STATIC / "index.html")
+        .read_text(encoding="utf-8")
+        .split('class="pagebody settings-page"')[1]
+    )
+    assert "hubAccount.computer" in html and "hubAccount.orgs" in html
+    assert "loadHubAccount(true)" in html and "hubAccount.checked_at" in html
+    assert "token_source" in html and 'type="password"' not in html
+
+
+def test_transfer_review_shows_account_visibility_and_changed_files():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for field in ("account", "visibility", "remote_status", "changed_same_size"):
+        assert f"transferReview.plan.{field}" in html
+
+
+def test_dataset_revision_badges_and_hub_check():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "d.revisionStatus" in html and "checkHub(d)" in html
+    _run_panel_script("""
+    view.datasets=[{dataset_id:"one",name:"demo",revision_status:"uploaded",hub_state:{state:"unreachable",checked_at:"2026-12-22T14:20:00"}}];
+    const row=view.datasetRows()[0];
+    assert.equal(row.revisionStatus,"Uploaded revision");
+    assert.ok(row.hubCheck.includes("Could not check"));
+    view.operator=true;
+    replies.push("down");
+    await view.checkHub(row);
+    assert.ok(view.datasetError("one","hub"));
+    assert.ok(!view.hubPending.one);
+    assert.equal(view.datasetRows()[0].hubCheck, "");
+    const verified = {state:"hub_verified",checked_at:"2026-12-22T14:23:00"};
+    fetch = async () => ({ok:true, json:async () => verified});
+    await view.checkHub(row);
+    assert.ok(view.datasetRows()[0].hubCheck.includes("Verified on Hub"));
+    assert.equal(view.datasetError("one","hub"), "");
+    """)
+
+
+def test_the_uploaded_commit_is_shown_and_copied():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "copyRevision('dataset:' + d.id, d.revision)" in html
+    assert "copyRevision('job:' + j.id, j.revision)" in html
+    _run_panel_script("""
+    const oid = "0a49c94d8299d45302c30cee138d04bb3e2d0558";
+    view.datasets = [{dataset_id:"one",name:"demo",hub_revision:oid},{dataset_id:"two",name:"b"}];
+    assert.equal(view.datasetRows()[0].revision, oid);
+    assert.equal(view.datasetRows()[1].revision, "");
+    view.jobs = [
+      {id:"j1",kind:"hub_push",state:"done",created_at:"2026-12-22T01:56:00",revision:oid},
+      {id:"j2",kind:"sleep",state:"done",created_at:"2026-12-22T01:56:00"}];
+    assert.equal(view.jobRows()[0].revision, oid);
+    assert.equal(view.jobRows()[1].revision, "");
+    assert.equal(view.revisionText("job:j1", oid), "0a49c94");
+
+    // no clipboard (a page that is not on localhost or https): show the whole ID to select
+    await view.copyRevision("job:j1", oid);
+    assert.equal(view.revisionText("job:j1", oid), oid);
+    assert.equal(view.revisionText("dataset:one", oid), "0a49c94");
+
+    let text = "";
+    globalThis.navigator = {clipboard: {writeText: async (value) => { text = value; }}};
+    await view.copyRevision("dataset:one", oid);
+    assert.equal(text, oid);
+    assert.equal(view.copyLabel("dataset:one"), "Copied");
+    assert.equal(view.copyLabel("job:j1"), "Copy");
+    timers.at(-1).fn();
+    assert.equal(view.copyLabel("dataset:one"), "Copy");
+    """)
+
+
+def test_an_upload_refusal_shows_its_real_reason():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "<code @click.stop x-text=\"revisionText('dataset:'" in html  # selecting is not opening
+    _run_panel_script("""
+    let answer;
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => answer });
+    let reviewed = 0;
+    const review = async () => { reviewed++; return "review"; };
+    const row = {id: "a", name: "a"};
+    const why = "finish the recording first";
+    answer = { ok: false, error: why };
+    assert.equal(await view.submitJob("hub_push", row, {}, review), why);
+    assert.equal(reviewed, 0);
+    answer = { ok: false, error: "The account or destination changed", review: true };
+    assert.equal(await view.submitJob("hub_push", row, {}, review), "review");
+    """)

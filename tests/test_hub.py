@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -62,6 +63,13 @@ def fake_hub(monkeypatch):
     }
 
     class Api:
+        def whoami(self):
+            return {"name": calls.get("user", "me"), "auth": {"token": "hf_secret123456789"}}
+
+        def list_repo_tree(self, repo_id, repo_type, revision, recursive):
+            assert recursive and revision == "a" * 40
+            return calls["tree"]
+
         def repo_info(self, repo_id, repo_type):
             if calls["existing"] is None:
                 response = type("R", (), {"status_code": 404, "headers": {}, "request": None})()
@@ -84,6 +92,15 @@ def fake_hub(monkeypatch):
             if sidecar.is_file():
                 calls["sidecar"] = json.loads(sidecar.read_text())
             calls["remote"].update(calls["files"])
+            calls["tree"] = [
+                SimpleNamespace(
+                    path=f, size=(folder_path / f).stat().st_size + calls.get("delta", 0)
+                )
+                for f in calls["files"]
+            ]
+            if calls.get("fail"):
+                raise OSError("hf_secret123456789")
+            return SimpleNamespace(oid="a" * 40)
 
         def delete_tag(self, *args, **kwargs):
             pass
@@ -94,7 +111,10 @@ def fake_hub(monkeypatch):
     class Card:
         def push_to_hub(self, **kwargs):
             calls["card"] = True
+            return SimpleNamespace(oid="b" * 40)
 
+    # never the login of the computer running the tests
+    monkeypatch.setattr(hf, "get_token", lambda: "hf_secret123456789")
     monkeypatch.setattr(hf, "HfApi", Api)
     monkeypatch.setattr(lerobot_dataset, "HfApi", Api)
     monkeypatch.setattr(lerobot_dataset, "create_lerobot_dataset_card", lambda **kw: Card())
@@ -121,7 +141,12 @@ def test_upload_sends_only_the_dataset(tmp_path, fake_hub):
     sidecar = path / "meta/armlab.json"
     sidecar.write_text(json.dumps({**json.loads(sidecar.read_text()), "hub": {"url": "/local"}}))
     result = hub.run({"path": str(path), "repo_id": "me/demo", "private": True}, Ctx())
-    assert result == {"repo_id": "me/demo", "url": "https://huggingface.co/datasets/me/demo"}
+    assert result == {
+        "verified": True,
+        "revision": "a" * 40,
+        "repo_id": "me/demo",
+        "url": "https://huggingface.co/datasets/me/demo",
+    }
     assert fake_hub["created"] == ("me/demo", True, "dataset") and fake_hub["card"]
     tops = {f.split("/")[0] for f in fake_hub["files"]}
     assert tops == {"meta", "data", "videos"}
@@ -201,3 +226,34 @@ def test_read_only_sidecar_keeps_a_successful_upload(tmp_path, fake_hub, monkeyp
     ctx = Ctx()
     assert hub.run({"path": str(path), "repo_id": "me/demo"}, ctx)["repo_id"] == "me/demo"
     assert "read-only dataset" in ctx.lines[-1]
+
+
+@pytest.mark.parametrize(
+    "code,state",
+    [(200, "signed_in"), (401, "denied"), (403, "denied"), (500, "unreachable"), (0, "no_login")],
+)
+def test_account_never_contains_token(monkeypatch, code, state):
+    hf = pytest.importorskip("huggingface_hub")
+    secret = "hf_private123456789"
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+    monkeypatch.setattr(hf, "get_token", lambda: secret if code else None)
+
+    class Api:
+        def whoami(self):
+            if code != 200:
+                error = OSError(secret)
+                error.response = SimpleNamespace(status_code=code)
+                raise error
+            return dict(name="me", orgs=[dict(name="lab")], auth=secret)
+
+    monkeypatch.setattr(hf, "HfApi", Api)
+    result = hub.account()
+    assert result["state"] == state and secret not in str(result)
+    assert result["computer"] and result["checked_at"]
+    if code == 200:
+        assert result["user"] == "me" and result["orgs"] == ["lab"]
+        assert result["token_source"] == "saved"
+        monkeypatch.setenv("HF_TOKEN", secret)
+        result = hub.account()
+        assert result["token_source"] == "environment" and secret not in str(result)
