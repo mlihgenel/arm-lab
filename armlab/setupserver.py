@@ -33,6 +33,7 @@ def serve(args: argparse.Namespace) -> int:
     from armlab.agent.runtime import AgentRuntime
     from armlab.cli.daemon import status_json
     from armlab.config import load_safety
+    from armlab.gcutil import install_gc_monitor
     from armlab.setupmode import MockBench, Wizard
 
     port = args.port or DEFAULT_PORT
@@ -53,6 +54,7 @@ def serve(args: argparse.Namespace) -> int:
         print(f"error: cannot start setup: {exc}", file=sys.stderr)
         return 2
     runtime = AgentRuntime(wizard=wizard, safety=safety)
+    install_gc_monitor()  # the run mode that follows Save logs long pauses too
     print(f"arm-lab setup (no arm is touched){' [mock ports and cameras]' if args.mock else ''}")
     return serve_runtime(
         runtime,

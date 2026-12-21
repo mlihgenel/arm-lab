@@ -107,7 +107,8 @@ to pin the versions that are already installed on your device (`pip freeze | gre
 
 Notes for edge devices:
 
-- LeRobot and PyTorch are loaded only when you press Connect, so the agent idles at low memory.
+- A running agent for a real device loads LeRobot and PyTorch in the background when it starts
+  (a few seconds, a few hundred MB). Connect waits for it if you press it earlier.
 - Use `armlab connect` from your laptop instead of a monitor on the device ([remote.md](remote.md)).
 - Pick a lower preview rate to save CPU ([usage.md](usage.md)).
 

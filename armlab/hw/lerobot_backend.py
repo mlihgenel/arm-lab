@@ -1,8 +1,8 @@
 """Real hardware backend on top of LeRobot (docs/architecture.md).
 
 All LeRobot imports are lazy (inside functions) so the package imports on machines without
-LeRobot, and LeRobot (with PyTorch) is only loaded on the first connect: an idle agent stays
-small on a computer that is also used for other work. Only the worker thread calls these
+LeRobot. A started agent for a real device loads it in the background (armlab.preload);
+the CLI and doctor stay light. Only the worker thread calls these
 methods; ``LeRobotCamera.read_latest`` is the one documented exception (a non-blocking,
 lock-protected peek used by the preview).
 
