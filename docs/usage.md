@@ -193,6 +193,24 @@ armlab dataset restore <entry>
 armlab dataset empty-trash          # deletes for good; asks first
 ```
 
+### Check a dataset revision
+
+```bash
+armlab dataset revision <name>
+armlab dataset revision <name> --rehash --json
+```
+
+Use a name in the device's dataset folder or a path to a closed dataset. The command
+records a SHA-256 digest of the files that arm-lab sends. Local transfer history and
+absolute paths are excluded. File hashes are cached by path, size and modification
+time. Use `--rehash` if a file may have changed without a size or timestamp change.
+
+The status compares local content with the last verified upload, without contacting the Hub.
+`uploaded` means the digests match, `local_changes` means they differ, and `unverified`
+means there is no verified upload to compare with. For read-only datasets and datasets
+without an arm-lab sidecar, revisions and transfer history stay on this computer under
+the state directory's `revisions/` folder.
+
 ### Upload to Hugging Face
 
 Log in once on the computer that holds the datasets (the robot computer), in its LeRobot
@@ -214,12 +232,21 @@ unfinished recording cannot. Only a dataset that passes its check is uploaded: `
 the task, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
+The terminal prints the data commit ID after arm-lab checks file names and sizes at
+that commit, plus SHA-256 hashes where Git LFS provides them. Keep this ID to identify
+the uploaded data. Updating the dataset card can advance the branch separately.
+Previewing another upload to the same repository checks the expected branch head and
+visibility again. A failed upload or verification leaves the previous upload record intact.
+
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
 robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Send** on the
-Datasets page, or `armlab send <name> --to <target>`. Afterwards every file's path and size are compared
-with the original; missing, cut-short and extra files are reported. Sending a dataset again
+Datasets page, or `armlab send <name> --to <target>`. The transfer preview lists files
+whose contents differ despite having the same size. After copying, arm-lab checks paths,
+sizes and content with `sha256sum` or `shasum -a 256`. If neither is available, it records
+a warning and marks the weaker POSIX `cksum` check in the transfer history. Missing,
+damaged or extra files fail verification. Sending a dataset again
 makes the copy match it, so files of deleted episodes do not stay behind (the same holds for a
 Hub upload). The temporary frames and the repair trash stay behind. Windows always copies with
 tar over ssh.
@@ -241,7 +268,7 @@ Long tasks run as separate processes, one at a time, at low priority, so teleope
 slowed. The Jobs page shows their state and output and can cancel them; `armlab jobs list`,
 `logs <id>` and `cancel <id>` do the same. A running job goes on when the agent stops. No job
 starts while a recording session is open (a queued job waits for it to close), and a dataset
-with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset validate` and
+with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset revision`, `dataset validate` and
 `dataset repair` lock the dataset the same way while they run. Without a running agent,
 `armlab jobs cancel` cancels a queued job directly.
 
