@@ -1,0 +1,110 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from armlab import dataset_revision as rev
+from armlab.transfer_files import dataset_files
+
+VIDEO = "videos/front/chunk-000/file-000.mp4"
+
+
+@pytest.fixture
+def ds(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    p = tmp_path / "sample"
+    (p / VIDEO).parent.mkdir(parents=True)
+    (p / VIDEO).write_bytes(b"abc")
+    (p / "meta").mkdir()
+    (p / "meta/info.json").write_text("{}")
+    (p / "meta/armlab.json").write_text('{"episodes_saved":1}')
+    return p
+
+
+def digest(ds):
+    return rev.content_digest(rev.manifest(ds))
+
+
+def test_digest_is_stable_and_independent_of_walk_order(ds):
+    entries = rev.manifest(ds)
+    expected = "\n".join(f"{e['path']}\0{e['bytes']}\0{e['sha256']}" for e in entries)
+    assert rev.content_digest(entries[::-1]) == hashlib.sha256(expected.encode()).hexdigest()
+
+
+def test_same_episode_count_different_video_bytes_changes_digest(ds):
+    before = digest(ds)
+    (ds / VIDEO).write_bytes(b"def")
+    assert digest(ds) != before
+
+
+def test_sidecar_transfer_history_does_not_change_digest(ds):
+    before = digest(ds)
+    (ds / "meta/armlab.json").write_text(
+        json.dumps(dict(episodes_saved=1, hub={}, revision={}, transfers=[1]))
+    )
+    assert digest(ds) == before
+
+
+def test_manifest_covers_exactly_transfer_files(ds):
+    (ds / "meta/private").touch()
+    entries = rev.manifest(ds)
+    assert [e["path"] for e in entries] == sorted(dataset_files(ds))
+    assert {e["path"]: e["bytes"] for e in entries} == dataset_files(ds)
+
+
+def test_no_absolute_paths_in_manifest(ds):
+    assert all(not Path(e["path"]).is_absolute() for e in rev.manifest(ds))
+
+
+def test_cache_skips_unchanged_files_and_rehashes_changed_ones(ds, monkeypatch):
+    calls = []
+    original = rev._hash_file
+
+    def count(path, *args):
+        calls.append(path)
+        return original(path, *args)
+
+    monkeypatch.setattr(rev, "_hash_file", count)
+    cache = rev.HashCache.load()
+    first = rev.manifest(ds, cache=cache)
+    cache.save()
+    calls.clear()
+    assert rev.manifest(ds, cache=rev.HashCache.load()) == first
+    assert not calls
+    (ds / VIDEO).write_bytes(b"abcd")
+    assert rev.manifest(ds, cache=cache) != first
+    assert calls == [ds / VIDEO]
+    rev.manifest(ds, cache=rev.HashCache.load(rehash=True))
+    assert ds / "meta/info.json" in calls
+
+
+def test_large_file_is_read_in_chunks(ds, monkeypatch):
+    (ds / VIDEO).write_bytes(b"a" * 3000000)
+    sizes = []
+    original = Path.open
+
+    class Reader:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.file.close()
+
+        def read(self, size=-1):
+            sizes.append(size)
+            return self.file.read(size)
+
+    def opened(path, *args, **kwargs):
+        file = original(path, *args, **kwargs)
+        if path != ds / VIDEO:
+            return file
+        reader = Reader()
+        reader.file = file
+        return reader
+
+    monkeypatch.setattr(Path, "open", opened)
+    progress = []
+    entries = rev.manifest(ds, progress=lambda a, b: progress.append((a, b)))
+    assert len(sizes) >= 3 and all(0 < s <= 2**20 for s in sizes)
+    assert progress[-1] == (sum(e["bytes"] for e in entries),) * 2
