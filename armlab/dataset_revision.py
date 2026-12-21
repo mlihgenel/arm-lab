@@ -33,6 +33,7 @@ class HashCache:
     def __init__(self):
         self.path = paths.state_dir() / "hash-cache.json"
         self.records = {}
+        self._new = {}  # hashed by this one: all that save() may change
 
     @classmethod
     def load(cls, *, rehash=False):
@@ -41,8 +42,14 @@ class HashCache:
             cache.records = _read_dict(cache.path)
         return cache
 
+    def store(self, path, size, mtime_ns, digest):
+        self.records[str(path)] = self._new[str(path)] = [size, mtime_ns, digest]
+
     def save(self):
-        oscompat.atomic_write_text(self.path, json.dumps(self.records), durable=False)
+        """Add the new hashes to the file: a job or the agent may have written others meanwhile."""
+        if self._new:
+            records = {**_read_dict(self.path), **self._new}
+            oscompat.atomic_write_text(self.path, json.dumps(records), durable=False)
 
     def lookup(self, path, stat):
         item = self.records.get(str(path))
@@ -99,7 +106,7 @@ def manifest(path: Path, *, cache: HashCache | None = None, progress=None) -> li
             if (after.st_size, after.st_mtime_ns) != (size, stat.st_mtime_ns):
                 raise RuntimeError("dataset changed while hashing")
             if cache:
-                cache.records[str(source)] = [size, stat.st_mtime_ns, digest]
+                cache.store(source, size, stat.st_mtime_ns, digest)
         result.append(ManifestEntry(path=name, bytes=size, sha256=digest))
     return result
 
@@ -158,7 +165,7 @@ def cached_manifest(path: Path, *, staged: Path | None = None):
                 current = cache.lookup(original, stat) or _hash_file(original, lambda _: None)
                 if current != entry["sha256"]:
                     raise RuntimeError("dataset changed while staging")
-            cache.records[str(original)] = [stat.st_size, stat.st_mtime_ns, entry["sha256"]]
+            cache.store(original, stat.st_size, stat.st_mtime_ns, entry["sha256"])
     cache.save()
     return entries
 

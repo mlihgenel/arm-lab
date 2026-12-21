@@ -442,7 +442,7 @@
                 <div class="revision-info">
                   <small class="tag" x-text="d.revisionStatus"></small>
                   <span class="revision" x-show="d.revision" :title="T.revisionTitle"><span x-text="T.revisionLabel"></span>
-                    <code x-text="revisionText('dataset:' + d.id, d.revision)"></code>
+                    <code @click.stop x-text="revisionText('dataset:' + d.id, d.revision)"></code>
                     <button class="btn small quiet" :title="T.copyRevision" :aria-label="T.copyRevision + ' ' + d.name"
                       @click.stop="copyRevision('dataset:' + d.id, d.revision)"><span aria-live="polite" x-text="copyLabel('dataset:' + d.id)"></span></button></span>
                   <small class="hint" aria-live="polite" x-show="d.hubCheck && !datasetError(d.id, 'hub')" x-text="d.hubCheck"></small>

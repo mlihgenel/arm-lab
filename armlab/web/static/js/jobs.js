@@ -23,12 +23,17 @@ function parseEpisodes(text) {
 
 // Why a request was refused: the reply's `error`/`detail`, else the HTTP status.
 async function refusalReason(r) {
+  return (await refusal(r)).why;
+}
+
+// The reason, and whether what was approved has changed and needs another look (`review`).
+async function refusal(r) {
   try {
     const body = await r.json();
     const why = body.error || body.detail;
-    if (typeof why === "string" && why) return why;
+    if (typeof why === "string" && why) return { why, review: body.review === true };
   } catch (e) { /* no JSON body */ }
-  return `HTTP ${r.status}`;
+  return { why: `HTTP ${r.status}`, review: false };
 }
 
 const jobsMixin = {
@@ -124,8 +129,10 @@ const jobsMixin = {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind, dataset: row.name, dataset_id: row.id, params }),
         });
-        if (r.status === 409 && onConflict) return await onConflict();
-        if (!r.ok) return await refusalReason(r);
+        if (!r.ok) {
+          const { why, review } = await refusal(r);
+          return review && onConflict ? await onConflict() : why;
+        }
       } catch (e) {
         return e.message;
       }

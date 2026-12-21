@@ -38,7 +38,7 @@ def test_preview_lists_changed_same_size_files_and_approval_covers_them(copied):
 
 
 @pytest.mark.parametrize("network", [True, False])
-def test_failed_verification_keeps_previous_transfer_entry(copied, monkeypatch, network):
+def test_failed_verification_withdraws_the_previous_one(copied, monkeypatch, network):
     path, dest = copied
     old = history(path)
     (path / INFO).write_text("[]")
@@ -59,7 +59,8 @@ def test_failed_verification_keeps_previous_transfer_entry(copied, monkeypatch, 
     monkeypatch.setattr(targets, "_copy_with_tar", copy)
     with pytest.raises(RuntimeError, match="offline|content"):
         targets.send(path, "gpu", Ctx())
-    assert history(path) == old
+    # the new copy is already in place: what was verified before is gone
+    assert history(path) == [{**old[0], "verified": False}]
 
 
 @pytest.mark.parametrize("tool", ["sha256sum", "shasum", "cksum"])
@@ -114,3 +115,42 @@ def test_read_only_ssh_history_survives(copied, monkeypatch):
     targets.send(path, "gpu", Ctx(), plan["approval"])
     assert dataset_revision.transfer_history(path)["transfers"][0]["verified"]
     assert not (path / "meta/armlab.json").exists()
+
+
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="rsync not installed")
+def test_an_interrupted_rsync_withdraws_the_old_verification(copied, monkeypatch):
+    path, dest = copied
+    (path / INFO).write_text("[]")
+
+    class Interrupted(Ctx):
+        def run(self, cmd):
+            (dest / INFO).write_text("[]")  # rsync writes into the live folder
+            return 12
+
+    with pytest.raises(RuntimeError, match="rsync failed"):
+        targets.send(path, "gpu", Interrupted())
+    assert [x["verified"] for x in history(path)] == [False]
+
+
+def test_a_copy_that_never_arrived_keeps_the_old_verification(copied, monkeypatch):
+    path, dest = copied
+    old = history(path)
+    (path / INFO).write_text("[]")
+    monkeypatch.setattr(targets.shutil, "which", lambda _: None)
+
+    def offline(*args):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(targets, "_copy_with_tar", offline)
+    with pytest.raises(RuntimeError, match="offline"):
+        targets.send(path, "gpu", Ctx())
+    assert history(path) == old
+
+
+def test_a_second_preview_does_not_read_the_videos_again(copied, monkeypatch):
+    path, dest = copied
+    from armlab import dataset_revision as rev
+
+    targets.preview(dict(path=str(path), target="gpu"))
+    monkeypatch.setattr(rev, "_hash_file", lambda *a: pytest.fail("read a file again"))
+    targets.preview(dict(path=str(path), target="gpu"))

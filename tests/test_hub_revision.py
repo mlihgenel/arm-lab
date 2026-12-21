@@ -171,3 +171,65 @@ def test_preview_shows_account_and_actual_visibility(upload):
     calls["existing"].private = False
     with pytest.raises(RuntimeError, match="public"):
         hub.preview(params)
+
+
+def test_upload_record_keeps_the_episode_count(upload):
+    path, params, calls = upload
+    hub.run(params, Ctx())
+    side = read_sidecar(path)
+    assert side["hub"]["episodes"] == side["episodes_saved"] > 0
+
+
+def test_a_silent_network_does_not_hold_the_dataset(tmp_path, monkeypatch):
+    """The Hub client has no time limit of its own: a dropped connection must not lock anything."""
+    import threading
+
+    from armlab.jobs import lock_dataset
+
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(hub, "HUB_TIMEOUT_S", 0.1)
+    path = tmp_path / "demo"
+    (path / "meta").mkdir(parents=True)
+    record = dict(revision="a" * 40, verified=True, repo_id="me/demo", private=True)
+    (path / "meta/armlab.json").write_text(json.dumps({"hub": record}))
+    release = threading.Event()
+    api = SimpleNamespace(whoami=lambda: release.wait(5) and {"name": "me"})
+    done = []
+    asking = threading.Thread(target=lambda: done.append(hub.remote_status(path, api=api)))
+    asking.start()
+    asking.join(2)
+    try:
+        assert done and done[0]["state"] == "unreachable"
+        with lock_dataset(path):
+            pass
+    finally:
+        release.set()
+        asking.join(5)
+
+
+def test_account_and_preview_give_up_on_a_silent_network(monkeypatch):
+    import threading
+    import time
+
+    hf = pytest.importorskip("huggingface_hub")
+    monkeypatch.setattr(hub, "HUB_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(hf, "get_token", lambda: "hf_secret123456789")
+    release = threading.Event()
+
+    class Api:
+        def whoami(self):
+            release.wait(3)
+            return {"name": "me"}
+
+        def repo_info(self, *args, **kwargs):
+            release.wait(3)
+
+    monkeypatch.setattr(hf, "HfApi", Api)
+    start = time.monotonic()
+    try:
+        assert hub.account()["state"] == "unreachable"
+        with pytest.raises(RuntimeError, match="Hub request failed"):
+            hub._inspect(Api(), "me/demo", True, [])
+        assert time.monotonic() - start < 2
+    finally:
+        release.set()

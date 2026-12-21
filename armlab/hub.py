@@ -12,6 +12,9 @@ import json
 import os
 import re
 import socket
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +39,7 @@ from armlab.transfer_files import (
 
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 DEFAULT_TAGS = ["LeRobot", "so101", "armlab"]
+HUB_TIMEOUT_S = 20.0  # one question to the Hub
 LOGIN_HINT = "run `hf auth login` (or `huggingface-cli login`) on the robot computer"
 DATASET_URL_PREFIX = "https://huggingface.co/datasets/"
 
@@ -71,7 +75,7 @@ def account() -> dict[str, Any]:
             if any(os.getenv(k, "").strip() for k in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"))
             else "saved"
         )
-        me = HfApi().whoami()
+        me = _within(HfApi().whoami)
         user = me.get("name")
         if not user:
             return dict(result, state="denied", reason="Hugging Face access denied")
@@ -82,6 +86,22 @@ def account() -> dict[str, Any]:
         if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403):
             return dict(result, state="denied", reason="Hugging Face access denied")
         return dict(result, state="unreachable", reason="Could not reach Hugging Face")
+
+
+def _within(call: Callable[[], Any]) -> Any:
+    """``call()``, given up after ``HUB_TIMEOUT_S``: the Hub client may wait forever on a connection
+    that went silent, while the caller holds the dataset. Only for calls that change nothing, as
+    an abandoned one may still finish."""
+    future: Future = Future()
+
+    def work() -> None:
+        try:
+            future.set_result(call())
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    threading.Thread(target=work, name="hub-request", daemon=True).start()
+    return future.result(HUB_TIMEOUT_S)
 
 
 def identity() -> dict[str, Any]:
@@ -182,9 +202,9 @@ def _remote_check(record, api):
             if not get_token():
                 return result("no_login", LOGIN_HINT)
             api = HfApi()
-        if not api.whoami().get("name"):
+        if not _within(api.whoami).get("name"):
             return result("no_login", LOGIN_HINT)
-        info = api.repo_info(repo, repo_type="dataset")
+        info = _within(lambda: api.repo_info(repo, repo_type="dataset"))
         if info.sha != record.get("head", record["revision"]) or info.private != record.get(
             "private"
         ):
@@ -217,7 +237,7 @@ def _inspect(api, repo_id: str, private: bool, entries) -> tuple[Any, dict]:
 
     with _hub_errors():
         try:
-            existing = api.repo_info(repo_id, repo_type="dataset")
+            existing = _within(lambda: api.repo_info(repo_id, repo_type="dataset"))
         except RepositoryNotFoundError:
             existing = None
     revision = None
@@ -227,17 +247,16 @@ def _inspect(api, repo_id: str, private: bool, entries) -> tuple[Any, dict]:
             raise RuntimeError(f"{repo_id} exists and is public; choose another name")
         revision = existing.sha
         with _hub_errors():
-            current = {
-                name: None
-                for name in api.list_repo_files(repo_id, repo_type="dataset", revision=revision)
-                if name.startswith(("meta/", "data/", "videos/"))
-            }
+            names = _within(
+                lambda: list(api.list_repo_files(repo_id, repo_type="dataset", revision=revision))
+            )
+            current = {n: None for n in names if n.startswith(("meta/", "data/", "videos/"))}
     is_private = private if existing is None else existing.private
     visibility = "private" if is_private else "public"
     destination = f"{DATASET_URL_PREFIX}{repo_id} ({visibility})"
     files = {e["path"]: e["bytes"] for e in entries}
     with _hub_errors():
-        user = api.whoami().get("name")
+        user = _within(api.whoami).get("name")
     if not user:
         raise RuntimeError(LOGIN_HINT)
     plan = transfer_plan(
@@ -340,7 +359,7 @@ def run(params: dict, ctx) -> dict:
                 "verified": True,
                 "url": url,
                 "pushed_at": datetime.now().isoformat(timespec="seconds"),
-                "episodes": side.get("episodes_saved"),
+                "episodes": read_sidecar(path).get("episodes_saved"),
             }
         ),
     )

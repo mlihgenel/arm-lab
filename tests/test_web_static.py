@@ -1995,3 +1995,21 @@ def test_the_uploaded_commit_is_shown_and_copied():
     timers.at(-1).fn();
     assert.equal(view.copyLabel("dataset:one"), "Copy");
     """)
+
+
+def test_an_upload_refusal_shows_its_real_reason():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "<code @click.stop x-text=\"revisionText('dataset:'" in html  # selecting is not opening
+    _run_panel_script("""
+    let answer;
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => answer });
+    let reviewed = 0;
+    const review = async () => { reviewed++; return "review"; };
+    const row = {id: "a", name: "a"};
+    const why = "finish the recording first";
+    answer = { ok: false, error: why };
+    assert.equal(await view.submitJob("hub_push", row, {}, review), why);
+    assert.equal(reviewed, 0);
+    answer = { ok: false, error: "The account or destination changed", review: true };
+    assert.equal(await view.submitJob("hub_push", row, {}, review), "review");
+    """)

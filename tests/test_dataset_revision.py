@@ -249,3 +249,16 @@ def test_list_row_hides_an_unusable_commit(ds, change):
     data["hub"].update(change)
     side.write_text(json.dumps(data))
     assert list_datasets(ds.parent, [])[0]["hub_revision"] is None
+
+
+@pytest.mark.parametrize("rehash", [False, True])
+def test_saving_the_hash_cache_keeps_what_others_wrote(ds, rehash):
+    """The agent and a job hash different datasets at once; --rehash redoes only one of them."""
+    mine = rev.HashCache.load(rehash=rehash)
+    other = rev.HashCache.load()
+    other.store("/elsewhere/file", 1, 2, "a" * 64)
+    other.save()
+    rev.manifest(ds, cache=mine)
+    mine.save()
+    records = rev.HashCache.load().records
+    assert "/elsewhere/file" in records and str((ds / VIDEO).resolve()) in records

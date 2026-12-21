@@ -36,6 +36,10 @@ class Refused(Exception):
     """The job must not be started now; the message says why."""
 
 
+class ReviewAgain(Refused):
+    """What the user approved has changed: the panel shows a new preview."""
+
+
 class JobManager:
     def __init__(
         self,
@@ -94,14 +98,18 @@ class JobManager:
             except Exception:  # noqa: BLE001
                 log.exception("job poll failed")
 
+    def ensure_ready(self) -> None:
+        """Raise ``Refused`` while setup or a recording keeps jobs from starting."""
+        if self._paused:
+            raise Refused("Finish setup before starting jobs.")
+        if self._recording() is not None:
+            raise Refused("finish the recording first")
+
     def submit(self, kind: str, dataset: str | None, params: dict[str, Any]) -> dict[str, Any]:
         if kind not in self.kinds:
             raise Refused(f"unknown job kind {kind!r}")
         with self._lock, self.store.transaction():
-            if self._paused:
-                raise Refused("Finish setup before starting jobs.")
-            if self._recording() is not None:
-                raise Refused("finish the recording first")
+            self.ensure_ready()
             if dataset and (busy_dataset(dataset, self.store) or self._known_busy(dataset)):
                 raise Refused(f"another job or command is working on {dataset!r}")
             record = self.store.new(kind, dataset, params)

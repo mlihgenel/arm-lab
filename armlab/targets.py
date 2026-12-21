@@ -23,7 +23,7 @@ from pydantic import Field, field_validator
 
 from armlab import oscompat, paths
 from armlab.config import _Strict
-from armlab.dataset_revision import content_digest, manifest
+from armlab.dataset_revision import cached_manifest, content_digest, transfer_history
 from armlab.datasets_tools import TRASH
 from armlab.hub import ready_dataset, save_transfer_sidecar
 from armlab.jobs import lock_dataset
@@ -409,9 +409,25 @@ def preview(params: dict) -> dict:
     path = Path(params["path"])
     t, folder = _destination(path, params["target"])
     with lock_dataset(path):
-        entries = manifest(path)
+        entries = cached_manifest(path)
         ready_dataset(path)
         return _inspect(t, folder, path, entries)[1]
+
+
+def _withdraw_verification(ctx, path: Path, name: str) -> None:
+    """The copy on ``name`` is no longer the one recorded: say so until the new one is verified."""
+
+    def stale(entry) -> bool:
+        return entry.get("target") == name and entry.get("verified") is True
+
+    if any(stale(x) for x in transfer_history(path).get("transfers") or []):
+        save_transfer_sidecar(
+            ctx,
+            path,
+            lambda side: side.update(
+                transfers=[{**x, "verified": False} if stale(x) else x for x in side["transfers"]]
+            ),
+        )
 
 
 def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, Any]:
@@ -420,7 +436,7 @@ def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, A
     ctx.progress(None, "checking")
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
-        entries = manifest(staged)
+        entries = cached_manifest(path, staged=staged)
         mode, plan, fingerprints = _inspect(t, folder, staged, entries)
         require_approval(plan, approval)
         created = _ssh(t, f"mkdir -p {_remote_path(t.datasets_dir)}")
@@ -431,10 +447,12 @@ def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, A
             # A staged replacement checks the deletion list just before installing the copy.
             _copy_with_tar(t, staged, folder, files, ctx, tuple(plan["remove"]), fingerprints)
         elif not oscompat.WINDOWS and mode == "rsync" and shutil.which("rsync"):
+            _withdraw_verification(ctx, path, name)  # rsync writes into the live folder
             if ctx.run(_rsync_command(t, staged, folder)) != 0:
                 raise RuntimeError("rsync failed (see the log)")
         else:
             _copy_with_tar(t, staged, folder, files, ctx)
+        _withdraw_verification(ctx, path, name)  # the copy verified before is replaced
         ctx.progress(None, "verifying")
         copied = remote_files(t, folder)
         wrong = [f for f, size in files.items() if copied.get(f) != size]

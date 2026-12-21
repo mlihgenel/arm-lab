@@ -561,11 +561,10 @@ def test_hub_refresh_works_within_one_clock_tick(client, monkeypatch):
 
 
 def test_account_change_between_preview_and_upload_rejects_approval(worker, monkeypatch):
-    from types import SimpleNamespace
-
     worker.job_params = lambda kind, dataset, params: params
     jobs = SimpleNamespace(
         store=SimpleNamespace(folder=Path("/jobs")),
+        ensure_ready=lambda: None,
         submit=lambda *args: pytest.fail("stale approval queued"),
     )
     app = webapp.create_app(worker, sessions=None, jobs=jobs)
@@ -579,6 +578,25 @@ def test_account_change_between_preview_and_upload_rejects_approval(worker, monk
         plan.update(account="other", approval="b" * 64)
         response = c.post("/api/jobs", json=body)
         assert response.status_code == 409 and "review again" in response.json()["error"]
+        assert response.json()["review"] is True
+
+
+def test_a_recording_refuses_an_upload_before_asking_the_hub(worker, monkeypatch):
+    from armlab.jobs.manager import Refused
+
+    def recording():
+        raise Refused("finish the recording first")
+
+    worker.job_params = lambda kind, dataset, params: params
+    jobs = SimpleNamespace(store=SimpleNamespace(folder=Path("/jobs")), ensure_ready=recording)
+    monkeypatch.setattr(webapp.hub, "preview", lambda params: pytest.fail("asked the Hub"))
+    body = dict(kind="hub_push", dataset="demo", params={"approval": "a" * 64})
+    with TestClient(
+        webapp.create_app(worker, sessions=None, jobs=jobs), base_url="http://localhost"
+    ) as c:
+        response = c.post("/api/jobs", json=body)
+    assert response.status_code == 409
+    assert response.json() == {"ok": False, "error": "finish the recording first"}
 
 
 def test_hub_check_unreachable_is_not_verified(client, worker, monkeypatch):

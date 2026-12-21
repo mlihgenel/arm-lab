@@ -35,7 +35,7 @@ from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import SafetyConfig
 from armlab.dataset_revision import commit_id
 from armlab.jobs import mask, mask_job
-from armlab.jobs.manager import JobManager, Refused
+from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import (
     SCHEMA_VERSION,
     WS_NONCE_MAX_DIGITS,
@@ -552,20 +552,23 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
                 with runtime.operation() as worker:
                     options = worker.job_params(kind, dataset, params)
                     if kind == "hub_push" and "approval" in options:
+                        jobs.ensure_ready()  # before hashing and asking the Hub
                         approval = options["approval"]
                         try:
                             current = hub.preview(options)
                         except (RuntimeError, OSError, ValueError, ImportError):
-                            raise Refused(
+                            raise ReviewAgain(
                                 "Could not confirm account or destination — review again"
                             ) from None
                         if current["approval"] != approval:
-                            raise Refused("The account or destination changed — review again")
+                            raise ReviewAgain("The account or destination changed — review again")
                     return jobs.submit(kind, dataset, options)
 
             record = await run_in_threadpool(submit)
         except ValueError as exc:
             return reply(400, error=str(exc))
+        except ReviewAgain as exc:
+            return reply(409, error=str(exc), review=True)
         except (Refused, DatasetConflict, RuntimeConflict) as exc:
             return reply(409, error=str(exc))
         return reply(202, id=record["id"])
