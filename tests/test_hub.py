@@ -113,6 +113,8 @@ def fake_hub(monkeypatch):
             calls["card"] = True
             return SimpleNamespace(oid="b" * 40)
 
+    # never the login of the computer running the tests
+    monkeypatch.setattr(hf, "get_token", lambda: "hf_secret123456789")
     monkeypatch.setattr(hf, "HfApi", Api)
     monkeypatch.setattr(lerobot_dataset, "HfApi", Api)
     monkeypatch.setattr(lerobot_dataset, "create_lerobot_dataset_card", lambda **kw: Card())
