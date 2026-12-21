@@ -70,3 +70,10 @@ def test_streaming_encode_config_defaults_to_false_and_reaches_the_backend(monke
         factory = recording.lerobot_dataset_factory(object(), cfg)
         factory(tmp_path / "recording", "local/data", "task", 30)
     assert seen == [False, True]
+
+
+def test_only_a_real_device_has_libraries_to_preload():
+    real = build_dataset_factory(real_device(), SimpleNamespace(dev=None))
+    assert real.preload is recording.preload_lerobot
+    mock = build_dataset_factory(load_device(BUILTIN_DEVICES / "mock.yaml"), SimpleNamespace())
+    assert getattr(mock, "preload", None) is None

@@ -22,7 +22,7 @@ from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from armlab import __version__, oscompat, serialports
+from armlab import __version__, oscompat, preload, serialports
 from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.hub import check_request
@@ -313,6 +313,8 @@ class Worker:
         self._ticked_once = False
         self._health_filter = HealthFilter(safety)
         self._dataset_factory = dataset_factory
+        load = getattr(dataset_factory, "preload", None)
+        self._preload = preload.shared(load) if load else None
         self._dataset_busy = dataset_busy  # a background job is working on it
         # Holds a dataset's name for the caller (yields False if somebody else has it): recording
         # start and delete both use it, so they cannot take one dataset at the same time.
@@ -330,6 +332,8 @@ class Worker:
         if self._thread is not None:
             return
         self._last_tick = time.perf_counter()
+        if self._preload is not None:
+            self._preload.start()
         self._thread = threading.Thread(target=self._run, name="armlab-worker", daemon=True)
         self._thread.start()
         self._preview_enc.start()
@@ -339,6 +343,9 @@ class Worker:
         self._wake.set()
         if self._thread is not None and self._thread.ident is not None:
             self._thread.join(timeout)
+        if self._preload is not None and self._preload.running():
+            # A mode change or exit must not run into a half-done import.
+            self._preload.wait(timeout)
         preview_stopped = self._preview_enc.stop()
         return (
             preview_stopped
@@ -396,6 +403,8 @@ class Worker:
             # Busy with a slow command while nothing moves: not unresponsive. Later commands
             # queue behind it instead of being refused.
             silent_for, limit_s = now - command_since, max(limit_s, COMMAND_STALE_S)
+        if self._loading():
+            limit_s = max(limit_s, COMMAND_STALE_S)
         worker_stale = self._thread is not None and (
             not self._thread.is_alive() or silent_for > limit_s
         )
@@ -771,6 +780,7 @@ class Worker:
                 cmd.type not in (CommandType.STOP, CommandType.ESTOP)
                 and self._thread is not None
                 and (t_cmd - self._last_tick) * 1000 > self.safety.worker_tick_timeout_ms
+                and not self._loading()
             ):
                 _resolve(fut, self._err(cmd, ErrorCode.BUSY, "The control worker is unresponsive."))
                 continue
@@ -825,7 +835,8 @@ class Worker:
                 return self._err(cmd, ErrorCode.STALE_PHASE, "Recording phase changed.")
 
         if t == CommandType.CONNECT:
-            self._do_connect()
+            if self._do_connect() is False:
+                return self._err(cmd, ErrorCode.CANCELLED, "Connect was stopped.")
             return self._ack(cmd)
         if t == CommandType.DISCONNECT:
             if cmd.args.get("park"):
@@ -917,7 +928,29 @@ class Worker:
             ("leader", self.leader, self.device.teleop),
         )
 
-    def _do_connect(self) -> None:
+    def _loading(self) -> bool:
+        """The recording libraries are being imported and no arm is open: the loop may be held
+        up for longer than the control timeout without anything being wrong."""
+        return (
+            self._preload is not None
+            and self._preload.running()
+            and self._state in (State.DISCONNECTED, State.CONNECTING)
+        )
+
+    def _wait_for_recorder(self) -> bool:
+        """Wait for the background load while nothing is open yet. False if STOP or E-STOP
+        arrived meanwhile: the connect is then given up, and they are answered at once."""
+        if self._preload is None:
+            return True
+        self._publish(force=True)  # "Connecting" is on screen while this waits
+        self._preload.start()
+        while not self._preload.wait(0.02):
+            if self._fast or self._quit.is_set():
+                return False
+        return not self._fast
+
+    def _do_connect(self) -> bool:
+        """False if a STOP or E-STOP gave the connect up before any hardware was opened."""
         if self._hw_connected:  # reconnect after ERROR(calib_mismatch)
             self._cleanup_hw()
         self._set_state(State.CONNECTING)
@@ -931,6 +964,9 @@ class Worker:
         self._hold_failed = False
         self._record_note = None
         self._calib = {}
+        if not self._wait_for_recorder():
+            self._set_state(State.DISCONNECTED)
+            return False
         try:
             # The leader first: configuring the follower releases its torque for a moment, so an
             # arm in the air sags a little. With the leader missing that must not happen, or each
@@ -942,7 +978,7 @@ class Worker:
             # e.g. the leader is unplugged while the follower still holds from an earlier fault
             self._cleanup_hw(keep_follower_torque=True)
             self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
-            return
+            return True
         self._open_extra_cameras()
         if self.camera is not None and self._camera_is_leaked():
             self._camera_problem = "Camera is still busy from an earlier reconnect."
@@ -960,15 +996,16 @@ class Worker:
                 log.warning("camera connect failed: %s", exc)
 
         if not self._check_voltages():
-            return
+            return True
         if not self._check_calibration():
-            return
+            return True
         jump = getattr(self.follower, "connect_jump_raw", None)
         if jump is not None:
             self._metrics["connect_jump_raw"] = float(jump)
         self._limits = self.follower.joint_limits(self.safety.joint_margin_deg)
         self._torque = True  # a matching follower is configured with torque on, holding in place
         self._set_state(State.IDLE)
+        return True
 
     def _check_voltages(self) -> bool:
         """Sanity-check supply voltages: catches swapped ports (follower 12 V vs leader 5 V)."""

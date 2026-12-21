@@ -61,7 +61,7 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
             slow="slow_save" in set(faults),
             cameras={k: (c.height, c.width) for k, c in device.cameras.items()} or None,
         )
-    from armlab.recording import lerobot_dataset_factory
+    from armlab.recording import lerobot_dataset_factory, preload_lerobot
 
     def make(path, repo_id, task, fps, *, append=False):
         # follower.dev exists once connected; recording needs a connected arm anyway
@@ -69,6 +69,7 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
         build = lerobot_dataset_factory(robot, device.record)
         return build(path, repo_id, task, fps, append=append)
 
+    make.preload = preload_lerobot  # type: ignore[attr-defined]
     return make
 
 

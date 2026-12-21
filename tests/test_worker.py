@@ -1207,3 +1207,142 @@ def test_the_tick_percentiles_do_not_outlive_a_change_of_state(rig):
     rig.cmd(C.TELEOP_START)
     assert rig.wait_for(lambda s: s.state == State.TELEOP, timeout=3)
     assert rig.worker._percentiles.get("tick_jitter_p99_ms") != 99.0
+
+
+# ---------------------------------------------------------------- connect preload
+
+
+class _PreloadingFactory:
+    """A dataset factory whose libraries are slow to load, like LeRobot's on a real device."""
+
+    def __init__(self, preload):
+        self.preload = preload
+
+    def __call__(self, *args, **kwargs):
+        raise AssertionError("not recording in these tests")
+
+
+def test_the_recorder_loads_in_the_background_from_the_start():
+    entered, release = threading.Event(), threading.Event()
+
+    def load():
+        entered.set()
+        release.wait(5)
+
+    rig = Rig(safety=STRICT_SAFETY, dataset_factory=_PreloadingFactory(load))
+    try:
+        assert entered.wait(2)  # without anyone pressing Connect
+        time.sleep(0.2)
+        assert rig.state == State.DISCONNECTED and not rig.worker.snapshot().worker_stale
+    finally:
+        release.set()
+        rig.close()
+
+
+def test_connect_waits_for_the_loading_recorder_before_touching_the_arms():
+    release = threading.Event()
+    rig = Rig(dataset_factory=_PreloadingFactory(lambda: release.wait(5)))
+    try:
+        pending = rig.worker.submit(Command(type=C.CONNECT, args={}))
+        assert rig.wait_for(lambda s: s.state == State.CONNECTING)
+        time.sleep(0.1)
+        assert not pending.done() and not [c for c in rig.calls if c[1] == "connect"]
+        release.set()
+        assert isinstance(pending.result(timeout=3), Ack)
+        assert rig.state == State.IDLE
+    finally:
+        release.set()
+        rig.close()
+
+
+def test_a_loop_held_up_by_the_loading_is_not_reported_dead(monkeypatch):
+    release = threading.Event()
+    rig = Rig(safety=STRICT_SAFETY, dataset_factory=_PreloadingFactory(lambda: release.wait(5)))
+    try:
+        time.sleep(0.1)
+        # What importing PyTorch does to the other threads: the loop does not get to run.
+        tick = rig.worker._tick
+        monkeypatch.setattr(rig.worker, "_tick", lambda now: None)
+        time.sleep(0.8)
+        snap = rig.worker.snapshot()
+        assert not snap.worker_stale and snap.failure_hint is None
+        release.set()
+        time.sleep(0.8)
+        assert rig.worker.snapshot().worker_stale  # loaded: the 500 ms limit is back
+        monkeypatch.setattr(rig.worker, "_tick", tick)
+    finally:
+        release.set()
+        rig.close()
+
+
+def test_shutdown_waits_for_the_loading():
+    release, loaded = threading.Event(), threading.Event()
+
+    def load():
+        release.wait(5)
+        loaded.set()
+
+    rig = Rig(dataset_factory=_PreloadingFactory(load))
+    threading.Timer(0.3, release.set).start()
+    rig.close()
+    assert loaded.is_set()
+
+
+def test_a_slow_preload_is_busy_not_stale():
+    entered, release = threading.Event(), threading.Event()
+
+    def preload():
+        entered.set()
+        release.wait(5)
+
+    rig = Rig(safety=STRICT_SAFETY, dataset_factory=_PreloadingFactory(preload))
+    try:
+        pending = rig.worker.submit(Command(type=C.CONNECT, args={}))
+        assert entered.wait(2)
+        time.sleep(0.7)  # longer than the 500 ms control timeout
+        snap = rig.worker.snapshot()
+        assert snap.state == State.CONNECTING  # the panel says what is going on
+        assert not snap.worker_stale and snap.failure_hint is None
+        release.set()
+        assert isinstance(pending.result(timeout=3), Ack)
+        assert rig.state == State.IDLE
+    finally:
+        release.set()
+        rig.close()
+
+
+@pytest.mark.parametrize("request_name", ["request_estop", "request_stop"])
+def test_stop_during_the_preload_leaves_the_arms_untouched(request_name):
+    entered, release = threading.Event(), threading.Event()
+
+    def preload():
+        entered.set()
+        release.wait(5)
+
+    rig = Rig(dataset_factory=_PreloadingFactory(preload))
+    try:
+        pending = rig.worker.submit(Command(type=C.CONNECT, args={}))
+        assert entered.wait(2)
+        assert rig.wait_for(lambda s: s.state == State.CONNECTING)  # waiting for the load
+        stop = getattr(rig.worker, request_name)("x")
+        assert isinstance(stop.result(timeout=1), Ack)  # while the load is still running
+        result = pending.result(timeout=1)
+        assert isinstance(result, ErrorMsg) and result.code == ErrorCode.CANCELLED
+        release.set()
+        assert rig.wait_for(lambda s: s.state == State.DISCONNECTED)
+        assert not [c for c in rig.calls if c[1] in ("connect", "torque")]
+    finally:
+        release.set()
+        rig.close()
+
+
+def test_a_failing_preload_does_not_stop_connect():
+    def preload():
+        raise ImportError("no video library")
+
+    rig = Rig(dataset_factory=_PreloadingFactory(preload))
+    try:
+        assert isinstance(rig.cmd(C.CONNECT), Ack)
+        assert rig.state == State.IDLE
+    finally:
+        rig.close()

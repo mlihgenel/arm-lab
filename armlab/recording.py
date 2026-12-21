@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from armlab import datasets_tools, oscompat
+from armlab.gcutil import freeze_startup_objects
 from armlab.hw import lerobot_compat
 from armlab.hw.base import Positions
 
@@ -878,6 +879,56 @@ class LeRobotDatasetBackend:
 
     def validate(self) -> list[str]:
         return datasets_tools.validate(self.path).problems
+
+
+class _TorchcodecNoise(logging.Filter):
+    """LeRobot 0.7 warns with torchcodec's whole traceback each time a dataset is opened on a
+    computer whose FFmpeg torchcodec cannot load. Nothing is wrong: say it in one line, once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._said = False
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if "'torchcodec' is installed but cannot decode" not in record.getMessage():
+            return True
+        if self._said:
+            log.debug("torchcodec cannot load here; using pyav")
+            return False
+        self._said = True
+        record.msg = "torchcodec cannot load here (FFmpeg version); videos are decoded with pyav"
+        record.args = ()
+        return True
+
+
+def quiet_torchcodec() -> None:
+    logger = logging.getLogger("lerobot.utils.import_utils")
+    if not any(isinstance(f, _TorchcodecNoise) for f in logger.filters):
+        logger.addFilter(_TorchcodecNoise())
+
+
+def preload_lerobot() -> None:
+    """Import everything that opening a dataset and taking frames import lazily.
+
+    The first import takes seconds (PyTorch, datasets). The agent does it in the background when
+    it starts, and Connect waits for it: left to the first recording, it stops the control loop."""
+    quiet_torchcodec()
+    import av  # noqa: F401
+    import torch  # noqa: F401
+    from lerobot.datasets import (  # noqa: F401
+        compute_stats,
+        lerobot_dataset,
+        pipeline_features,
+        utils,
+        video_utils,
+    )
+    from lerobot.processor import make_default_processors  # noqa: F401
+    from lerobot.utils.constants import ACTION  # noqa: F401
+
+    lerobot_compat.feature_helpers()
+    lerobot_compat.encoder_kwargs("h264", X264_OPTIONS)
+    # Or every later full collection walks PyTorch's objects and pauses all threads.
+    freeze_startup_objects()
 
 
 def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:

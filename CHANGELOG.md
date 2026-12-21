@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **First recording stall:** the agent now loads LeRobot's dataset libraries in the background when it starts, and Connect waits for them if needed, so the first recording no longer pauses the control loop for several seconds and reports "Hardware/worker not responding". A started agent holds a few hundred MB more even before Connect.
+- **Stalls and log noise after loading LeRobot:** its objects are left out of Python's garbage collection (full collections paused every thread), and the torchcodec traceback is one line.
 - **Web panel setup & drawer focus:** Ignore unchanged Alpine `$watch` re-evaluations (triggered by 10 Hz WebSocket status ticks) so focus is no longer stolen from text inputs such as Setup → Save `Device name` or the dataset drawer.
 - **Setup USB port settle wait:** Poll briefly (up to 3 s on replug, 1.5 s on unplug) during browser USB port identification so slow OS USB-serial enumeration or Linux `/dev/serial/by-id` creation no longer requires a second click on `Cable is back`.
 

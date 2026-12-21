@@ -177,7 +177,8 @@ parks the arm. Logs: `journalctl --user -u armlab`.
 
 ## Resources and network
 
-- LeRobot and PyTorch load only when you press Connect. An idle agent uses little memory.
+- The agent loads LeRobot and PyTorch in the background when it starts, so it holds a few hundred
+  MB even before you press Connect.
 - The preview is the main cost. Lower the rate (10 or 2 fps) or the width (320 px) in the camera
   header on a slow link or a busy CPU. Recording is not affected. The CPU readout under the camera
   shows the load on the device.

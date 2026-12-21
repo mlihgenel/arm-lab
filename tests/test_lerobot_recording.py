@@ -1,6 +1,9 @@
 """Exercise the real writer when the Orin's LeRobot dependencies are installed."""
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -416,3 +419,53 @@ def test_streaming_close_timeout_guards_repair_and_next_session(tmp_path, monkey
     assert not list(backend.path.glob("tmp-armlab-stream-*"))
     new = streaming_backend(tmp_path / "next")
     new.close()
+
+
+def test_after_the_preload_recording_loads_no_library(tmp_path):
+    """The worker opens the dataset between two control ticks: an import there stops the arm
+    for seconds and the panel reports a dead worker. Connect has to have done them all."""
+    pytest.importorskip("lerobot")
+    code = """
+import sys
+from types import SimpleNamespace
+from pathlib import Path
+import numpy as np
+from armlab.hw.factory import build_dataset_factory
+from armlab.recording import new_sidecar, write_sidecar
+from tests.test_dataset_factory import real_device
+
+robot = SimpleNamespace(
+    name="so101_follower",
+    action_features={"joint.pos": float},
+    observation_features={"joint.pos": float, "front": (32, 48, 3)},
+    cameras={"front": object()},
+)
+factory = build_dataset_factory(real_device(), SimpleNamespace(dev=robot))
+assert "lerobot" not in sys.modules
+factory.preload()
+before = set(sys.modules)
+path = Path(sys.argv[1])
+image = np.zeros((32, 48, 3), dtype=np.uint8)
+late = set()
+for append in (False, True):
+    backend = factory(path, "local/d", "task", 30, append=append)
+    if not append:
+        write_sidecar(path, new_sidecar("task", "mock", {}, {}))
+    backend.add_frame({"joint.pos": 1.0, "front": image}, {"joint": 1.0})
+    late |= set(sys.modules) - before
+    backend.save_episode()
+    backend.close()
+    before = set(sys.modules)
+heavy = ("lerobot.datasets", "lerobot.processor", "lerobot.configs", "lerobot.utils")
+new_roots = {"torch", "datasets", "pyarrow", "av", "pandas"}
+print("LATE", sorted(m for m in late if m.startswith(heavy) or m in new_roots))
+"""
+    root = Path(__file__).resolve().parent.parent
+    out = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path / "d")],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr[-3000:]
+    assert "LATE []" in out.stdout, out.stdout[-3000:]

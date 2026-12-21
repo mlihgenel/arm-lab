@@ -173,8 +173,8 @@ def test_lerobot_preview_reads_the_capture_pair_under_one_lock():
         adapter.read_latest(200)
 
 
-def test_lerobot_is_loaded_on_connect_not_at_startup():
-    """An idle agent must not import LeRobot/PyTorch (the device may be shared with other work)."""
+def test_building_the_backends_loads_no_library():
+    """Only a started worker loads LeRobot/PyTorch: the CLI and doctor stay light."""
     import subprocess
     import sys
 

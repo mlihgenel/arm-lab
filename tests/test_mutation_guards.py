@@ -59,6 +59,7 @@ def test_worker_stale_respects_state_and_config(state, timeout_ms, stale, monkey
         _last_tick=now - (35 if state == State.IDLE else 2),
         _command_since=now - (35 if state == State.IDLE else 2),
         _thread=SimpleNamespace(is_alive=lambda: True),
+        _loading=lambda: False,
         safety=SimpleNamespace(worker_tick_timeout_ms=timeout_ms),
     )
     assert Worker.snapshot(obj).worker_stale is stale
