@@ -211,6 +211,16 @@ means there is no verified upload to compare with. For read-only datasets and da
 without an arm-lab sidecar, revisions and transfer history stay on this computer under
 the state directory's `revisions/` folder.
 
+The **Datasets** page uses cached file hashes and local metadata. **Uploaded revision**
+means the local files match the recorded upload. **Local changes** can also mean a
+file's size or modification time changed. **Verification needed** appears when the
+cache or upload record is missing. Run the revision command above to refresh the cache.
+
+Opening the list makes no Hub requests. The operator can choose **Check on Hub**
+to compare the repository's current branch head and visibility with the recorded upload.
+The row shows the time of the last check. **Could not check** means the remote state
+is unknown, even if the local files still match.
+
 ### Upload to Hugging Face
 
 Log in once on the computer that holds the datasets (the robot computer), in its LeRobot
@@ -218,9 +228,16 @@ environment: `hf auth login` (older versions: `huggingface-cli login`). A fine-g
 write access to your own repositories is enough. arm-lab never asks for the token and the panel
 never sees it.
 
-Then, on the Datasets page, **Upload to Hugging Face** starts a job with the repository
+Open **Settings → Hugging Face** to see the computer running the agent, its signed-in
+account, organizations and last check. Choose **Refresh** after changing the login.
+An environment variable can override a saved login. The card shows only the source.
+When using a tunnel, check the computer name before signing in.
+
+On the Datasets page, **Upload to Hugging Face** starts a job with the repository
 `<your user>/<name>`, private unless you say otherwise. A public dataset shows your camera video
-to everyone. Or from a terminal, in the foreground:
+to everyone. Review the account, destination and visibility before approving.
+If the account or destination changes, review the updated preview and approve again.
+To upload from a terminal in the foreground, run
 
 ```bash
 armlab send <name> --hub                      # private repository <your user>/<name>

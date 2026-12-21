@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- See the agent's Hugging Face account in Settings and review the account and visibility before uploading.
+- View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - Record the exact Hub data commit and check the uploaded files at that revision.
 - Verify SSH copies by content and flag same-size changes in transfer previews.

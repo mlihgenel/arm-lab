@@ -52,7 +52,9 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/estop` | Emergency stop (no body, fast path) |
 | POST | `/api/stop` | Stop (fast path) |
 | POST | `/api/datasets/{name}/delete?dataset_id=...` | Move a writable dataset to its trash. Returns `{ok, moved_to}` or `{ok: false, error}` with 400 (bad name), 404 (missing), 409 (busy, ambiguous or stale selection) or 500 (move failed). |
-| GET | `/api/hub` | Who the computer is logged in as on Hugging Face: `{user, orgs}` or `{user: null, reason}`. Never the token |
+| GET | `/api/hub` | Agent account status `{state, user, orgs, token_source, computer, checked_at, reason}`. Cached for 30 seconds unless `?refresh=1`. Only the credential source is exposed. |
+| POST | `/api/datasets/{name}/hub-check?dataset_id=...` | Operator only. Check the recorded upload and return `{state, checked_at, detail}`. A stale or ambiguous selection returns 409. |
+| POST | `/api/jobs/preview` | Preview a transfer before submission. The plan includes `approval`, Hub `account`, `visibility` and optional `remote_status`, or SSH `changed_same_size`. Pass the approval in `params.approval` when submitting. A changed Hub approval returns 409. |
 | GET | `/api/targets` | The SSH targets of `targets.yaml`: `{targets: [{name, ssh}], error?}` |
 | GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `result`, times |
 | POST | `/api/jobs` | `{kind, dataset, dataset_id, params}` starts one: 202 `{id}`, 400 for a bad request, 409 for a selection conflict or a busy dataset. Kinds: `delete_episodes` (`params.episodes`: numbers from 0), `hub_push` (`params.repo_id`, `private` (default true), `license`), `ssh_send` (`params.target`) |
@@ -61,7 +63,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
-| GET | `/api/datasets` | Datasets found under the write and read roots |
+| GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status` and the last `hub_state` (state and check time, or null). No Hub request. |
 | GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
 | POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
