@@ -108,3 +108,58 @@ def test_large_file_is_read_in_chunks(ds, monkeypatch):
     entries = rev.manifest(ds, progress=lambda a, b: progress.append((a, b)))
     assert len(sizes) >= 3 and all(0 < s <= 2**20 for s in sizes)
     assert progress[-1] == (sum(e["bytes"] for e in entries),) * 2
+
+
+def test_record_revision_writes_sidecar_when_writable(ds):
+    result = rev.record_revision(ds, rev.manifest(ds))
+    assert (
+        result
+        == rev.read_revision(ds)
+        == json.loads((ds / "meta/armlab.json").read_text())["revision"]
+    )
+    assert result["digest"] == digest(ds) and result["files"] == 3
+    assert result["bytes"] == sum(dataset_files(ds).values())
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX mode bits")
+def test_record_revision_falls_back_to_state_dir_when_read_only(ds, monkeypatch):
+    ds.chmod(0o555)
+    try:
+        monkeypatch.setattr(rev, "update_sidecar", lambda *_: pytest.fail("write attempted"))
+        result = rev.record_revision(ds, rev.manifest(ds))
+        assert rev.read_revision(ds) == result
+        assert list((ds.parent / "state/revisions").glob("sample-????????.json"))
+    finally:
+        ds.chmod(0o755)
+
+
+def test_read_only_dataset_is_not_written(ds):
+    side = ds / "meta/armlab.json"
+    side.unlink()
+    assert rev.read_revision(ds) is None
+    assert rev.record_revision(ds, rev.manifest(ds)) == rev.read_revision(ds)
+    assert not side.exists()
+
+
+def test_local_status_unverified_without_hub_record(ds):
+    assert rev.local_status(ds) == "unverified"
+
+
+def test_local_status_uploaded_when_digest_matches(ds):
+    side = ds / "meta/armlab.json"
+    data = json.loads(side.read_text())
+    data["hub"] = {"digest": digest(ds), "verified": True, "revision": "abc"}
+    side.write_text(json.dumps(data))
+    assert rev.local_status(ds) == "uploaded"
+    (ds / "meta/tasks.jsonl").touch()
+    assert rev.local_status(ds) == "local_changes"
+    data["hub"]["verified"] = False
+    side.write_text(json.dumps(data))
+    assert rev.local_status(ds) == "unverified"
+
+
+@pytest.mark.parametrize("status", ["in_progress", "incomplete"])
+def test_unfinished_dataset_rejected(ds, status):
+    (ds / "meta/armlab.json").write_text(json.dumps({"recording_status": status}))
+    with pytest.raises(RuntimeError, match="dataset was not completed"):
+        rev.manifest(ds)

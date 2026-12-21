@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+from datetime import datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from armlab import oscompat, paths
+from armlab.recording import SIDECAR, read_sidecar, update_sidecar
 from armlab.transfer_files import SIDECARS, _sidecar_bytes, _sources
 
 
@@ -63,6 +66,8 @@ def _hash_file(path, advance):
 
 
 def manifest(path: Path, *, cache: HashCache | None = None, progress=None) -> list[ManifestEntry]:
+    if read_sidecar(path).get("recording_status") in ("in_progress", "incomplete"):
+        raise RuntimeError("the dataset was not completed")
     sources = []
     total = 0
     for source, name in _sources(path.resolve()):
@@ -105,3 +110,51 @@ def content_digest(entries: list[ManifestEntry]) -> str:
         for e in sorted(entries, key=lambda item: item["path"])
     )
     return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def _state_file(path: Path) -> Path:
+    path = path.resolve()
+    suffix = hashlib.sha256(os.fsencode(path)).hexdigest()[:8]
+    return paths.state_dir() / "revisions" / f"{path.name}-{suffix}.json"
+
+
+def writable_sidecar(path: Path) -> bool:
+    side = path / "meta" / SIDECAR
+    return side.is_file() and all(os.access(p, os.W_OK) for p in (path, side.parent, side))
+
+
+def record_revision(path: Path, entries: list[ManifestEntry]) -> dict:
+    """Caller holds the dataset lock throughout hashing and recording."""
+    result = dict(
+        digest=content_digest(entries),
+        files=len(entries),
+        bytes=sum(e["bytes"] for e in entries),
+        computed_at=datetime.now().isoformat(timespec="seconds"),
+    )
+    if writable_sidecar(path):
+        try:
+            update_sidecar(path, lambda side: side.update(revision=result))
+            return result
+        except PermissionError:
+            pass
+    oscompat.atomic_write_text(_state_file(path), json.dumps(result))
+    return result
+
+
+def read_revision(path: Path) -> dict | None:
+    value = read_sidecar(path).get("revision")
+    if isinstance(value, dict) and value.get("digest"):
+        return value
+    return _read_dict(_state_file(path)) or None
+
+
+def local_status(path: Path, *, entries=None) -> Literal["local_changes", "uploaded", "unverified"]:
+    hub = read_sidecar(path).get("hub")
+    if not isinstance(hub, dict) or hub.get("verified") is not True or not hub.get("digest"):
+        return "unverified"
+    if entries is None:
+        from armlab.jobs import lock_dataset
+
+        with lock_dataset(path):
+            return local_status(path, entries=manifest(path))
+    return "uploaded" if content_digest(entries) == hub["digest"] else "local_changes"

@@ -20,6 +20,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--dry-run", action="store_true", help="only report what would change")
     s.add_argument("--device", default=None, help="device name or YAML path")
+    s = sub.add_parser("revision", help="compute the dataset digest and local upload status")
+    s.add_argument("dataset", help="dataset name or path")
+    s.add_argument("--device", default=None, help="device name or YAML path")
+    s.add_argument("--rehash", action="store_true", help="ignore cached file hashes")
+    s.add_argument("--json", action="store_true", help="print machine-readable output")
     _add_trash_actions(sub)
 
 
@@ -138,6 +143,30 @@ def _recording_in_lock(args: argparse.Namespace, path: Path) -> bool:
     if recording_now:
         print("error: the agent is recording this dataset; stop it first", file=sys.stderr)
     return recording_now
+
+
+def _revision(args: argparse.Namespace) -> int:
+    import json
+
+    from armlab import dataset_revision as rev
+
+    path = _closed_dataset(args)
+    if path is None:
+        return 2
+    try:
+        with lock_dataset(path):
+            if _recording_in_lock(args, path):
+                return 2
+            cache = rev.HashCache.load(rehash=args.rehash)
+            entries = rev.manifest(path, cache=cache)
+            cache.save()
+            result = rev.record_revision(path, entries)
+            result["status"] = rev.local_status(path, entries=entries)
+    except (DatasetBusy, RuntimeError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result) if args.json else f"{result['digest']}  {result['status']}")
+    return 0
 
 
 def _validate(args: argparse.Namespace) -> int:
@@ -266,6 +295,7 @@ def run(args: argparse.Namespace) -> int:
 
     actions = {
         "list": _list,
+        "revision": _revision,
         "validate": _validate,
         "repair": _repair,
         "delete": _delete,
