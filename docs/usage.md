@@ -250,7 +250,8 @@ the task, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
 The terminal prints the data commit ID after arm-lab checks file names and sizes at
-that commit, plus SHA-256 hashes where Git LFS provides them. Keep this ID to identify
+that commit, plus SHA-256 hashes where Git LFS provides them. Datasets and Jobs show the
+same ID in short; **Copy** takes the full one. Keep this ID to identify
 the uploaded data. Updating the dataset card can advance the branch separately.
 Previewing another upload to the same repository checks the expected branch head and
 visibility again. A failed upload or verification leaves the previous upload record intact.

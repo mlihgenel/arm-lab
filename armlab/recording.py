@@ -403,7 +403,13 @@ def list_datasets(
 ) -> list[dict[str, Any]]:
     """Datasets found under the roots (``<root>/<name>`` or ``<root>/<user>/<name>``)."""
     out: list[dict[str, Any]] = []
-    from armlab.dataset_revision import HashCache, last_hub_check, quick_status, transfer_history
+    from armlab.dataset_revision import (
+        HashCache,
+        commit_id,
+        last_hub_check,
+        quick_status,
+        transfer_history,
+    )
 
     cache = HashCache.load()
     roots = [(Path(write_root), "write")] + [(Path(r), "read") for r in read_roots]
@@ -488,6 +494,9 @@ def list_datasets(
                     + [p for p in _list(check.get("problems")) if isinstance(p, str)],
                     "timing_problems": problems,
                     "hub": history.get("url"),
+                    "hub_revision": commit_id(history.get("revision"))
+                    if history.get("verified") is True
+                    else None,
                     "revision_status": revision_status,
                     "hub_state": last_hub_check(history),
                     "calibration_ok": None

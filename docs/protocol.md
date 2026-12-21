@@ -56,14 +56,14 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/datasets/{name}/hub-check?dataset_id=...` | Operator only. Check the recorded upload and return `{state, checked_at, detail}`. A stale or ambiguous selection returns 409. |
 | POST | `/api/jobs/preview` | Preview a transfer before submission. The plan includes `approval`, Hub `account`, `visibility` and optional `remote_status`, or SSH `changed_same_size`. Pass the approval in `params.approval` when submitting. A changed Hub approval returns 409. |
 | GET | `/api/targets` | The SSH targets of `targets.yaml`: `{targets: [{name, ssh}], error?}` |
-| GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `result`, times |
+| GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `revision` (the Hub data commit an upload created, or null), `created_at` |
 | POST | `/api/jobs` | `{kind, dataset, dataset_id, params}` starts one: 202 `{id}`, 400 for a bad request, 409 for a selection conflict or a busy dataset. Kinds: `delete_episodes` (`params.episodes`: numbers from 0), `hub_push` (`params.repo_id`, `private` (default true), `license`), `ssh_send` (`params.target`) |
 | GET | `/api/jobs/{id}/log?tail=200` | The end of a job's output |
 | POST | `/api/jobs/{id}/cancel` | Stop a waiting or running job |
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
-| GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status` and the last `hub_state` (state and check time, or null). No Hub request. |
+| GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
 | GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
 | POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |

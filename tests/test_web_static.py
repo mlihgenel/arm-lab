@@ -1959,3 +1959,35 @@ def test_dataset_revision_badges_and_hub_check():
     assert.ok(view.datasetRows()[0].hubCheck.includes("Verified on Hub"));
     assert.equal(view.datasetError("one","hub"), "");
     """)
+
+
+def test_the_uploaded_commit_is_shown_and_copied():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "copyRevision('dataset:' + d.id, d.revision)" in html
+    assert "copyRevision('job:' + j.id, j.revision)" in html
+    _run_panel_script("""
+    const oid = "0a49c94d8299d45302c30cee138d04bb3e2d0558";
+    view.datasets = [{dataset_id:"one",name:"demo",hub_revision:oid},{dataset_id:"two",name:"b"}];
+    assert.equal(view.datasetRows()[0].revision, oid);
+    assert.equal(view.datasetRows()[1].revision, "");
+    view.jobs = [
+      {id:"j1",kind:"hub_push",state:"done",created_at:"2026-12-22T01:56:00",revision:oid},
+      {id:"j2",kind:"sleep",state:"done",created_at:"2026-12-22T01:56:00"}];
+    assert.equal(view.jobRows()[0].revision, oid);
+    assert.equal(view.jobRows()[1].revision, "");
+    assert.equal(view.revisionText("job:j1", oid), "0a49c94");
+
+    // no clipboard (a page that is not on localhost or https): show the whole ID to select
+    await view.copyRevision("job:j1", oid);
+    assert.equal(view.revisionText("job:j1", oid), oid);
+    assert.equal(view.revisionText("dataset:one", oid), "0a49c94");
+
+    let text = "";
+    globalThis.navigator = {clipboard: {writeText: async (value) => { text = value; }}};
+    await view.copyRevision("dataset:one", oid);
+    assert.equal(text, oid);
+    assert.equal(view.copyLabel("dataset:one"), "Copied");
+    assert.equal(view.copyLabel("job:j1"), "Copy");
+    timers.at(-1).fn();
+    assert.equal(view.copyLabel("dataset:one"), "Copy");
+    """)

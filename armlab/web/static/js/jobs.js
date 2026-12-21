@@ -80,6 +80,7 @@ const jobsMixin = {
         active: JOB_ACTIVE.includes(j.state),
         note: j.state === "running" ? j.phase || "" : j.message || "",
         date: shortDate(j.created_at),
+        revision: j.revision || "",
       }));
     },
     async loadJobLog(id) {

@@ -249,6 +249,11 @@ def quick_status(
     return "uploaded" if content_digest(entries) == hub["digest"] else "local_changes"
 
 
+def commit_id(value: object) -> str | None:
+    """``value`` when it is a full Hub commit ID, else None (a branch, a tag, a damaged record)."""
+    return value if isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value) else None
+
+
 def last_hub_check(hub: dict) -> dict | None:
     check = hub.get("last_check")
     if not isinstance(check, dict) or check.get("state") not in (

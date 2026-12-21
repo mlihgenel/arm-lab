@@ -13,7 +13,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - Record the exact Hub data commit and check the uploaded files at that revision.
+- See and copy an upload's data commit in Datasets and Jobs.
 - Verify SSH copies by content and flag same-size changes in transfer previews.
+
+### Fixed
+
+- Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 
 ## 0.1.1 (2026-12-21)
 

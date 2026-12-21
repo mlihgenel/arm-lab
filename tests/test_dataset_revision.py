@@ -229,3 +229,23 @@ def test_read_only_dataset_label_uses_state_dir_record(ds):
         )
     )
     assert rev.quick_status(ds) == "uploaded"
+
+
+def test_list_row_has_the_uploaded_commit(ds):
+    from armlab.recording import list_datasets
+
+    assert list_datasets(ds.parent, [])[0]["hub_revision"] is None
+    uploaded(ds)
+    assert list_datasets(ds.parent, [])[0]["hub_revision"] == "a" * 40
+
+
+@pytest.mark.parametrize("change", [{"revision": "main"}, {"revision": 7}, {"verified": False}])
+def test_list_row_hides_an_unusable_commit(ds, change):
+    from armlab.recording import list_datasets
+
+    uploaded(ds)
+    side = ds / "meta/armlab.json"
+    data = json.loads(side.read_text())
+    data["hub"].update(change)
+    side.write_text(json.dumps(data))
+    assert list_datasets(ds.parent, [])[0]["hub_revision"] is None

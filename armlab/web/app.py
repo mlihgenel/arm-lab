@@ -33,6 +33,7 @@ from armlab import hub, targets
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import SafetyConfig
+from armlab.dataset_revision import commit_id
 from armlab.jobs import mask, mask_job
 from armlab.jobs.manager import JobManager, Refused
 from armlab.protocol import (
@@ -493,6 +494,11 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
                 row[key] = (
                     mask_job(value, record, jobs.store.folder) if isinstance(value, str) else value
                 )
+            # the one part of a result the panel needs: which commit an upload created
+            result = record.get("result")
+            row["revision"] = (
+                commit_id(result.get("revision")) if isinstance(result, dict) else None
+            )
             visible.append(row)
         return reply(200, jobs=visible)
 

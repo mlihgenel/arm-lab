@@ -4,6 +4,25 @@
 const datasetsMixin = {
     // --- datasets ---------------------------------------------------------------------------
     hubPending: {},
+    revisionCopy: null, // {key, ok} of the commit ID copied last
+    async copyRevision(key, revision) {
+      let ok = true;
+      try {
+        await navigator.clipboard.writeText(revision);
+      } catch (e) {
+        ok = false; // browsers offer the clipboard only on localhost or https
+      }
+      this.revisionCopy = { key, ok };
+      if (ok) setTimeout(() => { if (this.revisionCopy?.key === key) this.revisionCopy = null; }, 2000);
+    },
+    copyLabel(key) {
+      if (this.revisionCopy?.key !== key) return T.copy;
+      return this.revisionCopy.ok ? T.copied : T.copyFailed;
+    },
+    // Short, unless copying failed: then the whole ID, to select by hand.
+    revisionText(key, revision) {
+      return this.revisionCopy?.key === key && !this.revisionCopy.ok ? revision : revision.slice(0, 7);
+    },
     async checkHub(row) {
       if (!this.operator || this.hubPending[row.id]) return;
       this.hubPending[row.id] = true;
@@ -92,6 +111,7 @@ const datasetsMixin = {
         recordingState: T.datasetStates[d.recording_status] || "",
         writable: d.root_kind === "write",
         hub: d.hub || "",
+        revision: d.hub_revision || "",
         revisionStatus: T.revisionStates[d.revision_status] || T.revisionStates.unverified,
         hubCheck: d.hub_state ? T.remoteStates[d.hub_state.state] + " · " + d.hub_state.checked_at.replace("T", " ") : "",
         // sending only reads: older and read-only datasets too (the job checks them first)

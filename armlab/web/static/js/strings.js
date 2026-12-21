@@ -6,6 +6,12 @@ const T = {
   hubVisibility: { private: "Private", public: "Public" },
   sameSize: "Same size, different content",
   checkHub: "Check on Hub",
+  revisionLabel: "Commit",
+  revisionTitle: "The Hugging Face commit that holds exactly the uploaded data",
+  copyRevision: "Copy the full commit ID",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Select it to copy",
   revisionStates: { uploaded: "Uploaded revision", local_changes: "Local changes", unverified: "Verification needed" },
   remoteStates: {
     hub_verified: "Verified on Hub", hub_differs: "Hub differs", unreachable: "Could not check",

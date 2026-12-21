@@ -19,6 +19,7 @@ from typing import Any
 from armlab import oscompat
 from armlab.dataset_revision import (
     cached_manifest,
+    commit_id,
     content_digest,
     history_file,
     transfer_history,
@@ -26,7 +27,7 @@ from armlab.dataset_revision import (
 )
 from armlab.datasets_tools import validate
 from armlab.jobs import lock_dataset
-from armlab.recording import read_sidecar, update_sidecar
+from armlab.recording import quiet_torchcodec, read_sidecar, update_sidecar
 from armlab.transfer_files import (
     require_approval,
     stage_dataset,
@@ -291,6 +292,7 @@ def run(params: dict, ctx) -> dict:
         require_approval(plan, params.get("approval"))
         ctx.progress(None, "uploading")
         ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
+        quiet_torchcodec()  # `armlab send --hub` runs this in the terminal, not in a job
         dataset = LeRobotDataset(f"local/{path.name}", root=staged)
         card = create_lerobot_dataset_card(
             tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
@@ -310,7 +312,7 @@ def run(params: dict, ctx) -> dict:
                 delete_patterns=plan["remove"] or None,
             )
             oid = commit.oid
-        if not isinstance(oid, str) or not re.fullmatch("[a-f0-9]{40}", oid):
+        if not commit_id(oid):
             raise RuntimeError("Missing Hub commit ID")
         ctx.progress(None, "verifying")
         with _hub_errors():
@@ -322,9 +324,7 @@ def run(params: dict, ctx) -> dict:
         with contextlib.suppress(RevisionNotFoundError):
             api.delete_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
         api.create_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
-    head = getattr(card_commit, "oid", None)
-    if not isinstance(head, str) or not re.fullmatch("[a-f0-9]{40}", head):
-        head = oid
+    head = commit_id(getattr(card_commit, "oid", None)) or oid
     url = f"{DATASET_URL_PREFIX}{repo_id}"
     save_transfer_sidecar(
         ctx,
