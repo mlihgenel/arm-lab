@@ -912,7 +912,7 @@ def create_app(
             if (
                 account_cache is None
                 or requested - checked >= 30
-                or (refresh and requested > checked)
+                or (refresh and requested >= checked)  # the clock may not have moved yet
             ):
                 account_cache = await run_in_threadpool(hub.account)
                 checked = time.monotonic()

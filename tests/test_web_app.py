@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -547,6 +548,16 @@ def test_api_hub_cache_and_refresh(client, monkeypatch):
     assert client.get("/api/hub").json()["user"] == "1"
     assert client.get("/api/hub").json()["user"] == "1"
     assert client.get("/api/hub?refresh=1").json()["user"] == "2"
+
+
+def test_hub_refresh_works_within_one_clock_tick(client, monkeypatch):
+    """Windows' monotonic clock moves in steps of about 15 ms."""
+    users = iter(["old", "new"])
+    monkeypatch.setattr(webapp.hub, "account", lambda: {"user": next(users)})
+    clock = SimpleNamespace(monotonic=lambda: 100.0, perf_counter=time.perf_counter)
+    monkeypatch.setattr(webapp, "time", clock)
+    assert client.get("/api/hub").json()["user"] == "old"
+    assert client.get("/api/hub?refresh=1").json()["user"] == "new"
 
 
 def test_account_change_between_preview_and_upload_rejects_approval(worker, monkeypatch):

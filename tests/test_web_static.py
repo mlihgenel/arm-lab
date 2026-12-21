@@ -1927,20 +1927,24 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
 
 
 def test_settings_hub_account_card():
-    html = (STATIC / "index.html").read_text().split('class="pagebody settings-page"')[1]
+    html = (
+        (STATIC / "index.html")
+        .read_text(encoding="utf-8")
+        .split('class="pagebody settings-page"')[1]
+    )
     assert "hubAccount.computer" in html and "hubAccount.orgs" in html
     assert "loadHubAccount(true)" in html and "hubAccount.checked_at" in html
     assert "token_source" in html and 'type="password"' not in html
 
 
 def test_transfer_review_shows_account_visibility_and_changed_files():
-    html = (STATIC / "index.html").read_text()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
     for field in ("account", "visibility", "remote_status", "changed_same_size"):
         assert f"transferReview.plan.{field}" in html
 
 
 def test_dataset_revision_badges_and_hub_check():
-    html = (STATIC / "index.html").read_text()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert "d.revisionStatus" in html and "checkHub(d)" in html
     _run_panel_script("""
     view.datasets=[{dataset_id:"one",name:"demo",revision_status:"uploaded",hub_state:{state:"unreachable",checked_at:"2026-12-22T14:20:00"}}];
