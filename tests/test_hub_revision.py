@@ -116,3 +116,48 @@ def test_cli_hub_reports_verified_revision(monkeypatch, tmp_path, capsys):
     assert main(["send", str(tmp_path), "--device", "mock", "--hub", "--repo-id", "me/demo"]) == 0
     output = capsys.readouterr().out
     assert "a" * 40 in output and "verified=True" in output
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_hub_record_falls_back_to_state_dir_when_read_only(upload, monkeypatch, missing):
+    path, params, calls = upload
+    side = path / "meta/armlab.json"
+    if missing:
+        side.unlink()
+    else:
+        monkeypatch.setattr(hub, "writable_sidecar", lambda p: False)
+    before = read_sidecar(path)
+    hub.run(params, Ctx())
+    assert read_sidecar(path) == before
+    assert local_status(path) == "uploaded"
+    calls["existing"] = SimpleNamespace(sha="b" * 40, private=True)
+    assert hub.remote_status(path)["state"] == "hub_verified"
+    assert read_sidecar(path) == before
+
+
+def test_no_upload_is_unverified(tmp_path):
+    assert hub.remote_status(tmp_path, api=object())["state"] == "unverified"
+
+
+def test_preview_and_run_save_hash_cache(upload, monkeypatch):
+    from armlab import dataset_revision as rev
+    from armlab import paths
+
+    path, params, calls = upload
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(path.parent / "state"))
+    hub.preview(params)
+    cache = paths.state_dir() / "hash-cache.json"
+    assert str(path / "meta/info.json") in json.loads(cache.read_text())
+    original = rev._hash_file
+    hashed = []
+
+    def count(p, advance):
+        hashed.append(p)
+        return original(p, advance)
+
+    monkeypatch.setattr(rev, "_hash_file", count)
+    hub.preview(params)
+    assert not hashed
+    cache.unlink()
+    hub.run(params, Ctx())
+    assert str(path / "meta/info.json") in json.loads(cache.read_text())

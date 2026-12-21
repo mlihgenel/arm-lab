@@ -8,12 +8,20 @@ panel must not collect secrets.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from armlab.dataset_revision import content_digest, manifest, writable_sidecar
+from armlab import oscompat
+from armlab.dataset_revision import (
+    cached_manifest,
+    content_digest,
+    history_file,
+    transfer_history,
+    writable_sidecar,
+)
 from armlab.datasets_tools import validate
 from armlab.jobs import lock_dataset
 from armlab.recording import read_sidecar, update_sidecar
@@ -77,12 +85,19 @@ def ready_dataset(path: Path) -> None:
 
 
 def save_transfer_sidecar(ctx, path: Path, change) -> None:
-    if not writable_sidecar(path):
-        return
-    try:
-        update_sidecar(path, change)
-    except OSError as exc:
-        ctx.log(f"warning: could not update the local transfer history: {exc}")
+    history = transfer_history(path)
+    change(history)
+    fallback = history_file(path)
+    if writable_sidecar(path):
+        try:
+            update_sidecar(path, lambda side: side.update(history))
+            if fallback.exists():
+                oscompat.atomic_write_text(fallback, "{}")
+            return
+        except OSError as exc:
+            if ctx is not None:
+                ctx.log(f"warning: could not update the local transfer history: {exc}")
+    oscompat.atomic_write_text(fallback, json.dumps(history))
 
 
 def verify_remote(api, repo_id, revision, entries) -> list[str]:
@@ -106,11 +121,11 @@ def remote_status(path: Path, *, api=None) -> dict:
 
 
 def _check_upload(path, api):
-    record = read_sidecar(path).get("hub")
+    record = transfer_history(path).get("hub")
     check = _remote_check(record, api)
-    if isinstance(record, dict) and writable_sidecar(path):
+    if isinstance(record, dict):
         with contextlib.suppress(OSError):
-            update_sidecar(path, lambda side: side["hub"].update(last_check=check))
+            save_transfer_sidecar(None, path, lambda side: side["hub"].update(last_check=check))
     return check
 
 
@@ -126,10 +141,10 @@ def _remote_check(record, api):
         or not record.get("revision")
         or record.get("verified") is not True
     ):
-        return result("hub_differs", "No verified upload")
+        return result("unverified", "No verified upload")
     repo = record.get("repo_id")
     if not isinstance(repo, str) or not REPO_ID.fullmatch(repo) or ".." in repo:
-        return result("hub_differs", "Invalid repository")
+        return result("unverified", "Invalid repository")
     try:
         if api is None:
             from huggingface_hub import HfApi, get_token
@@ -212,11 +227,11 @@ def preview(params: dict) -> dict:
     )
     path = Path(params["path"])
     with lock_dataset(path):
-        entries = manifest(path)
+        entries = cached_manifest(path)
         ready_dataset(path)
         api = HfApi()
         plan = _inspect(api, repo_id, private, entries)[1]
-        previous = read_sidecar(path).get("hub")
+        previous = transfer_history(path).get("hub")
         if isinstance(previous, dict) and previous.get("repo_id") == repo_id:
             plan["remote_status"] = _check_upload(path, api)
         return plan
@@ -240,7 +255,7 @@ def run(params: dict, ctx) -> dict:
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
         api = HfApi()
-        entries = manifest(staged)
+        entries = cached_manifest(path, staged=staged)
         existing, plan = _inspect(api, repo_id, private, entries)
         require_approval(plan, params.get("approval"))
         ctx.progress(None, "uploading")

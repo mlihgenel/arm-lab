@@ -103,3 +103,14 @@ def test_cksum_verification_is_marked_weak(copied, monkeypatch):
     entry = history(path)[0]
     assert entry["method"] == "cksum" and entry["weak"] and entry["verified"]
     assert len(entry["digest"]) == 64
+
+
+def test_read_only_ssh_history_survives(copied, monkeypatch):
+    from armlab import dataset_revision
+
+    path, dest = copied
+    (path / "meta/armlab.json").unlink()
+    plan = targets.preview(dict(path=str(path), target="gpu"))
+    targets.send(path, "gpu", Ctx(), plan["approval"])
+    assert dataset_revision.transfer_history(path)["transfers"][0]["verified"]
+    assert not (path / "meta/armlab.json").exists()

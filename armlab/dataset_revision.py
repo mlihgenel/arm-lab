@@ -118,6 +118,50 @@ def _state_file(path: Path) -> Path:
     return paths.state_dir() / "revisions" / f"{path.name}-{suffix}.json"
 
 
+def history_file(path: Path) -> Path:
+    return _state_file(path).with_suffix(".transfers.json")
+
+
+def transfer_history(path: Path) -> dict:
+    side = read_sidecar(path)
+    stored = _read_dict(history_file(path))
+    return {
+        key: stored.get(key, side.get(key))
+        for key in ("hub", "transfers")
+        if key in side or key in stored
+    }
+
+
+def cached_manifest(path: Path, *, staged: Path | None = None):
+    """Cache source names only. Reuse hashes for hard links, never for separate staged copies."""
+    cache = HashCache.load()
+    if staged is None:
+        entries = manifest(path, cache=cache)
+    else:
+        path = path.resolve()
+        staged = staged.resolve()
+        temporary = HashCache()
+        for source, name in _sources(staged):
+            original = path / name
+            if name not in SIDECARS and source.samefile(original):
+                temporary.records[str(source)] = cache.records.get(str(original))
+        entries = manifest(staged, cache=temporary)
+        for entry in entries:
+            name = entry["path"]
+            if name in SIDECARS:
+                continue
+            original = path / name
+            stat = original.stat()
+            # Metadata may be copied, not linked. Confirm it before caching its source.
+            if not (staged / name).samefile(original):
+                current = cache.lookup(original, stat) or _hash_file(original, lambda _: None)
+                if current != entry["sha256"]:
+                    raise RuntimeError("dataset changed while staging")
+            cache.records[str(original)] = [stat.st_size, stat.st_mtime_ns, entry["sha256"]]
+    cache.save()
+    return entries
+
+
 def writable_sidecar(path: Path) -> bool:
     side = path / "meta" / SIDECAR
     return side.is_file() and all(os.access(p, os.W_OK) for p in (path, side.parent, side))
@@ -149,7 +193,7 @@ def read_revision(path: Path) -> dict | None:
 
 
 def local_status(path: Path, *, entries=None) -> Literal["local_changes", "uploaded", "unverified"]:
-    hub = read_sidecar(path).get("hub")
+    hub = transfer_history(path).get("hub")
     if not isinstance(hub, dict) or hub.get("verified") is not True or not hub.get("digest"):
         return "unverified"
     if entries is None:
