@@ -95,5 +95,5 @@ def _send(args: argparse.Namespace, path: Path) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"Done: {result['url']}")
+    print(f"Done: {result['url']} ({result['revision']}, verified={result['verified']})")
     return 0

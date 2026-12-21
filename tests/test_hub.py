@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -62,6 +63,13 @@ def fake_hub(monkeypatch):
     }
 
     class Api:
+        def whoami(self):
+            return {"name": calls.get("user", "me"), "auth": {"token": "hf_secret123456789"}}
+
+        def list_repo_tree(self, repo_id, repo_type, revision, recursive):
+            assert recursive and revision == "a" * 40
+            return calls["tree"]
+
         def repo_info(self, repo_id, repo_type):
             if calls["existing"] is None:
                 response = type("R", (), {"status_code": 404, "headers": {}, "request": None})()
@@ -84,6 +92,15 @@ def fake_hub(monkeypatch):
             if sidecar.is_file():
                 calls["sidecar"] = json.loads(sidecar.read_text())
             calls["remote"].update(calls["files"])
+            calls["tree"] = [
+                SimpleNamespace(
+                    path=f, size=(folder_path / f).stat().st_size + calls.get("delta", 0)
+                )
+                for f in calls["files"]
+            ]
+            if calls.get("fail"):
+                raise OSError("hf_secret123456789")
+            return SimpleNamespace(oid="a" * 40)
 
         def delete_tag(self, *args, **kwargs):
             pass
@@ -94,6 +111,7 @@ def fake_hub(monkeypatch):
     class Card:
         def push_to_hub(self, **kwargs):
             calls["card"] = True
+            return SimpleNamespace(oid="b" * 40)
 
     monkeypatch.setattr(hf, "HfApi", Api)
     monkeypatch.setattr(lerobot_dataset, "HfApi", Api)
@@ -121,7 +139,12 @@ def test_upload_sends_only_the_dataset(tmp_path, fake_hub):
     sidecar = path / "meta/armlab.json"
     sidecar.write_text(json.dumps({**json.loads(sidecar.read_text()), "hub": {"url": "/local"}}))
     result = hub.run({"path": str(path), "repo_id": "me/demo", "private": True}, Ctx())
-    assert result == {"repo_id": "me/demo", "url": "https://huggingface.co/datasets/me/demo"}
+    assert result == {
+        "verified": True,
+        "revision": "a" * 40,
+        "repo_id": "me/demo",
+        "url": "https://huggingface.co/datasets/me/demo",
+    }
     assert fake_hub["created"] == ("me/demo", True, "dataset") and fake_hub["card"]
     tops = {f.split("/")[0] for f in fake_hub["files"]}
     assert tops == {"meta", "data", "videos"}

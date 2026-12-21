@@ -13,10 +13,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from armlab.dataset_revision import content_digest, manifest, writable_sidecar
 from armlab.datasets_tools import validate
+from armlab.jobs import lock_dataset
 from armlab.recording import read_sidecar, update_sidecar
 from armlab.transfer_files import (
-    dataset_files,
     require_approval,
     stage_dataset,
     transfer_plan,
@@ -76,34 +77,131 @@ def ready_dataset(path: Path) -> None:
 
 
 def save_transfer_sidecar(ctx, path: Path, change) -> None:
+    if not writable_sidecar(path):
+        return
     try:
         update_sidecar(path, change)
     except OSError as exc:
         ctx.log(f"warning: could not update the local transfer history: {exc}")
 
 
-def _inspect(api, repo_id: str, private: bool, files: dict[str, int]) -> tuple[Any, dict]:
+def verify_remote(api, repo_id, revision, entries) -> list[str]:
+    pending = {e["path"]: e for e in entries}
+    problems = []
+    for item in api.list_repo_tree(repo_id, repo_type="dataset", revision=revision, recursive=True):
+        if not hasattr(item, "size") or not item.path.startswith(("meta/", "data/", "videos/")):
+            continue
+        entry = pending.pop(item.path, None)
+        lfs = getattr(item, "lfs", None)
+        sha = lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)
+        if entry is None or item.size != entry["bytes"] or (sha and sha != entry["sha256"]):
+            problems.append(item.path)
+    return problems + sorted(pending)
+
+
+def remote_status(path: Path, *, api=None) -> dict:
+    """Check the expected branch head on demand, keeping the data commit separate."""
+    with lock_dataset(path):
+        return _check_upload(path, api)
+
+
+def _check_upload(path, api):
+    record = read_sidecar(path).get("hub")
+    check = _remote_check(record, api)
+    if isinstance(record, dict) and writable_sidecar(path):
+        with contextlib.suppress(OSError):
+            update_sidecar(path, lambda side: side["hub"].update(last_check=check))
+    return check
+
+
+def _remote_check(record, api):
+
+    def result(state, detail):
+        return dict(
+            state=state, checked_at=datetime.now().isoformat(timespec="seconds"), detail=detail
+        )
+
+    if (
+        not isinstance(record, dict)
+        or not record.get("revision")
+        or record.get("verified") is not True
+    ):
+        return result("hub_differs", "No verified upload")
+    repo = record.get("repo_id")
+    if not isinstance(repo, str) or not REPO_ID.fullmatch(repo) or ".." in repo:
+        return result("hub_differs", "Invalid repository")
+    try:
+        if api is None:
+            from huggingface_hub import HfApi, get_token
+
+            if not get_token():
+                return result("no_login", LOGIN_HINT)
+            api = HfApi()
+        if not api.whoami().get("name"):
+            return result("no_login", LOGIN_HINT)
+        info = api.repo_info(repo, repo_type="dataset")
+        if info.sha != record.get("head", record["revision"]) or info.private != record.get(
+            "private"
+        ):
+            return result("hub_differs", "Revision or visibility changed")
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status == 401 or type(exc).__name__ == "LocalTokenNotFoundError":
+            return result("no_login", LOGIN_HINT)
+        if (
+            status == 404
+            or isinstance(exc, FileNotFoundError)
+            or type(exc).__name__ == "RepositoryNotFoundError"
+        ):
+            return result("hub_differs", "Repository unavailable")
+        return result("unreachable", "Could not check the Hub")
+    return result("hub_verified", "Revision and visibility match")
+
+
+@contextlib.contextmanager
+def _hub_errors():
+    # Client exception strings can contain credentials or signed URLs.
+    try:
+        yield
+    except Exception as exc:
+        raise RuntimeError(f"Hub request failed ({type(exc).__name__})") from None
+
+
+def _inspect(api, repo_id: str, private: bool, entries) -> tuple[Any, dict]:
     from huggingface_hub.errors import RepositoryNotFoundError
 
-    try:
-        existing = api.repo_info(repo_id, repo_type="dataset")
-    except RepositoryNotFoundError:
-        existing = None
+    with _hub_errors():
+        try:
+            existing = api.repo_info(repo_id, repo_type="dataset")
+        except RepositoryNotFoundError:
+            existing = None
     revision = None
     current = {}
     if existing is not None:
         if private and not existing.private:
             raise RuntimeError(f"{repo_id} exists and is public; choose another name")
         revision = existing.sha
-        current = {
-            name: None
-            for name in api.list_repo_files(repo_id, repo_type="dataset", revision=revision)
-            if name.startswith(("meta/", "data/", "videos/"))
-        }
+        with _hub_errors():
+            current = {
+                name: None
+                for name in api.list_repo_files(repo_id, repo_type="dataset", revision=revision)
+                if name.startswith(("meta/", "data/", "videos/"))
+            }
     is_private = private if existing is None else existing.private
     visibility = "private" if is_private else "public"
     destination = f"{DATASET_URL_PREFIX}{repo_id} ({visibility})"
-    return existing, transfer_plan(destination, files, current, revision=revision)
+    files = {e["path"]: e["bytes"] for e in entries}
+    with _hub_errors():
+        user = api.whoami().get("name")
+    if not user:
+        raise RuntimeError(LOGIN_HINT)
+    return existing, transfer_plan(
+        destination,
+        files,
+        current,
+        revision=revision,
+        fingerprints={"account": user, "digest": content_digest(entries)},
+    )
 
 
 def preview(params: dict) -> dict:
@@ -113,9 +211,15 @@ def preview(params: dict) -> dict:
         params["repo_id"], params.get("private", True), params.get("license", "apache-2.0")
     )
     path = Path(params["path"])
-    files = dataset_files(path)
-    ready_dataset(path)  # read-only check; the job checks its staged copy again
-    return _inspect(HfApi(), repo_id, private, files)[1]
+    with lock_dataset(path):
+        entries = manifest(path)
+        ready_dataset(path)
+        api = HfApi()
+        plan = _inspect(api, repo_id, private, entries)[1]
+        previous = read_sidecar(path).get("hub")
+        if isinstance(previous, dict) and previous.get("repo_id") == repo_id:
+            plan["remote_status"] = _check_upload(path, api)
+        return plan
 
 
 def run(params: dict, ctx) -> dict:
@@ -136,7 +240,8 @@ def run(params: dict, ctx) -> dict:
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
         api = HfApi()
-        existing, plan = _inspect(api, repo_id, private, files)
+        entries = manifest(staged)
+        existing, plan = _inspect(api, repo_id, private, entries)
         require_approval(plan, params.get("approval"))
         ctx.progress(None, "uploading")
         ctx.log(f"uploading to {repo_id} ({'private' if private else 'PUBLIC'})")
@@ -147,20 +252,33 @@ def run(params: dict, ctx) -> dict:
             license=license_,
             repo_id=repo_id,
         )
-        if existing is None:
-            api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=False)
-        api.upload_folder(
-            repo_id=repo_id,
-            folder_path=staged,
-            repo_type="dataset",
-            allow_patterns=list(files),
-            parent_commit=existing.sha if existing is not None else None,
-            delete_patterns=plan["remove"] or None,
-        )
-    card.push_to_hub(repo_id=repo_id, repo_type="dataset")
-    with contextlib.suppress(RevisionNotFoundError):
-        api.delete_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
-    api.create_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
+        with _hub_errors():
+            if existing is None:
+                api.create_repo(repo_id, private=private, repo_type="dataset", exist_ok=False)
+            commit = api.upload_folder(
+                repo_id=repo_id,
+                folder_path=staged,
+                repo_type="dataset",
+                allow_patterns=list(files),
+                parent_commit=existing.sha if existing is not None else None,
+                delete_patterns=plan["remove"] or None,
+            )
+            oid = commit.oid
+        if not isinstance(oid, str) or not re.fullmatch("[a-f0-9]{40}", oid):
+            raise RuntimeError("Missing Hub commit ID")
+        ctx.progress(None, "verifying")
+        with _hub_errors():
+            problems = verify_remote(api, repo_id, oid, entries)
+        if problems:
+            raise RuntimeError(f"Hub verification failed for {len(problems)} file(s)")
+    with _hub_errors():
+        card_commit = card.push_to_hub(repo_id=repo_id, repo_type="dataset", parent_commit=oid)
+        with contextlib.suppress(RevisionNotFoundError):
+            api.delete_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
+        api.create_tag(repo_id, tag=CODEBASE_VERSION, repo_type="dataset")
+    head = getattr(card_commit, "oid", None)
+    if not isinstance(head, str) or not re.fullmatch("[a-f0-9]{40}", head):
+        head = oid
     url = f"{DATASET_URL_PREFIX}{repo_id}"
     save_transfer_sidecar(
         ctx,
@@ -168,11 +286,16 @@ def run(params: dict, ctx) -> dict:
         lambda side: side.update(
             hub={
                 "repo_id": repo_id,
-                "private": private,
+                "private": existing.private if existing is not None else private,
+                "revision": oid,
+                "head": head,
+                "digest": content_digest(entries),
+                "files": len(entries),
+                "verified": True,
                 "url": url,
                 "pushed_at": datetime.now().isoformat(timespec="seconds"),
                 "episodes": side.get("episodes_saved"),
             }
         ),
     )
-    return {"repo_id": repo_id, "url": url}
+    return {"repo_id": repo_id, "url": url, "revision": oid, "verified": True}
