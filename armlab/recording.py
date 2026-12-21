@@ -403,6 +403,9 @@ def list_datasets(
 ) -> list[dict[str, Any]]:
     """Datasets found under the roots (``<root>/<name>`` or ``<root>/<user>/<name>``)."""
     out: list[dict[str, Any]] = []
+    from armlab.dataset_revision import HashCache, last_hub_check, quick_status, transfer_history
+
+    cache = HashCache.load()
     roots = [(Path(write_root), "write")] + [(Path(r), "read") for r in read_roots]
     seen: set[Path] = set()
     active_path = None if active_path is None else active_path.resolve()
@@ -436,6 +439,12 @@ def list_datasets(
             if not isinstance(meta, dict):
                 continue
             side = read_sidecar(ds)  # edited by hand or by another tool: trust no field's type
+            history = _dict(transfer_history(ds, side=side).get("hub"))
+            revision_status = (
+                "unverified"
+                if linked or ds == active_path
+                else quick_status(ds, side=side, hub=history, cache=cache)
+            )
             cams = [
                 k.removeprefix("observation.images.")
                 for k, v in _dict(meta.get("features")).items()
@@ -478,7 +487,9 @@ def list_datasets(
                     )
                     + [p for p in _list(check.get("problems")) if isinstance(p, str)],
                     "timing_problems": problems,
-                    "hub": _dict(side.get("hub")).get("url"),
+                    "hub": history.get("url"),
+                    "revision_status": revision_status,
+                    "hub_state": last_hub_check(history),
                     "calibration_ok": None
                     if not side_sha or not calib_sha
                     else side_sha == calib_sha,

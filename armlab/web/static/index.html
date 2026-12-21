@@ -439,6 +439,14 @@
                 <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState" :title="d.problems"
                   x-text="d.recordingState"></small>
                 <small class="tag bad" x-show="d.timing" x-text="d.timing"></small>
+                <div class="revision-info">
+                  <small class="tag" x-text="d.revisionStatus"></small>
+                  <small class="hint" aria-live="polite" x-show="d.hubCheck && !datasetError(d.id, 'hub')" x-text="d.hubCheck"></small>
+                  <button class="btn small quiet" x-show="operator && d.hub && d.canSend"
+                    :disabled="!!hubPending[d.id]" :aria-label="T.checkHub + ' ' + d.name"
+                    @click.stop="checkHub(d)" x-text="hubPending[d.id] ? T.hubChecking : T.checkHub"></button>
+                  <small class="bad" role="alert" x-show="datasetError(d.id, 'hub')" x-text="datasetError(d.id, 'hub')"></small>
+                </div>
                 <small class="bad field-error" x-show="selected !== 'id:' + d.id && datasetRowError(d.id)" x-text="datasetRowError(d.id)"></small></td>
               <td class="num" x-text="d.episodes"></td>
               <td class="num" x-text="d.frames"></td><td class="num" x-text="d.fps"></td>

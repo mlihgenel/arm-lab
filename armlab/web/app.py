@@ -847,6 +847,31 @@ def create_app(
             }
         )
 
+    @app.post("/api/datasets/{name:path}/hub-check")
+    async def check_dataset_hub(name: str, dataset_id: str | None = None) -> JSONResponse:
+        def check():
+            with runtime.operation() as owner:
+                rows = [
+                    row
+                    for row in owner.datasets()
+                    if row["name"] == name
+                    and (dataset_id is None or row["dataset_id"] == dataset_id)
+                ]
+                if (
+                    len(rows) != 1
+                    or rows[0].get("linked")
+                    or rows[0].get("recording_status") == "in_progress"
+                ):
+                    raise DatasetConflict("Select a closed dataset in its original folder")
+                return hub.remote_status(Path(rows[0]["path"]))
+
+        try:
+            return _json(await run_in_threadpool(check))
+        except (RuntimeError, OSError, ValueError):
+            return _json(
+                {"error": "Could not check this dataset. Refresh the list and try again."}, 409
+            )
+
     @app.post("/api/datasets/{name}/delete")
     async def delete_dataset(name: str, dataset_id: str | None = None) -> JSONResponse:
         def reply(status: int, **body) -> JSONResponse:

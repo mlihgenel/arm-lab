@@ -1937,3 +1937,25 @@ def test_transfer_review_shows_account_visibility_and_changed_files():
     html = (STATIC / "index.html").read_text()
     for field in ("account", "visibility", "remote_status", "changed_same_size"):
         assert f"transferReview.plan.{field}" in html
+
+
+def test_dataset_revision_badges_and_hub_check():
+    html = (STATIC / "index.html").read_text()
+    assert "d.revisionStatus" in html and "checkHub(d)" in html
+    _run_panel_script("""
+    view.datasets=[{dataset_id:"one",name:"demo",revision_status:"uploaded",hub_state:{state:"unreachable",checked_at:"2026-12-22T14:20:00"}}];
+    const row=view.datasetRows()[0];
+    assert.equal(row.revisionStatus,"Uploaded revision");
+    assert.ok(row.hubCheck.includes("Could not check"));
+    view.operator=true;
+    replies.push("down");
+    await view.checkHub(row);
+    assert.ok(view.datasetError("one","hub"));
+    assert.ok(!view.hubPending.one);
+    assert.equal(view.datasetRows()[0].hubCheck, "");
+    const verified = {state:"hub_verified",checked_at:"2026-12-22T14:23:00"};
+    fetch = async () => ({ok:true, json:async () => verified});
+    await view.checkHub(row);
+    assert.ok(view.datasetRows()[0].hubCheck.includes("Verified on Hub"));
+    assert.equal(view.datasetError("one","hub"), "");
+    """)

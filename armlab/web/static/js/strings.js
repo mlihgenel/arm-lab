@@ -5,6 +5,8 @@ const T = {
   reviewAgain: "The account or destination may have changed. Review the new preview before approving.",
   hubVisibility: { private: "Private", public: "Public" },
   sameSize: "Same size, different content",
+  checkHub: "Check on Hub",
+  revisionStates: { uploaded: "Uploaded revision", local_changes: "Local changes", unverified: "Verification needed" },
   remoteStates: {
     hub_verified: "Verified on Hub", hub_differs: "Hub differs", unreachable: "Could not check",
     no_login: "Not signed in", unverified: "Verification needed",

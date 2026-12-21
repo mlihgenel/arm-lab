@@ -163,3 +163,69 @@ def test_unfinished_dataset_rejected(ds, status):
     (ds / "meta/armlab.json").write_text(json.dumps({"recording_status": status}))
     with pytest.raises(RuntimeError, match="dataset was not completed"):
         rev.manifest(ds)
+
+
+def uploaded(ds):
+    entries = rev.cached_manifest(ds)
+    side = ds / "meta/armlab.json"
+    data = json.loads(side.read_text())
+    data["hub"] = dict(
+        digest=rev.content_digest(entries),
+        verified=True,
+        revision="a" * 40,
+        files=len(entries),
+        last_check=dict(state="unreachable", checked_at="2026-12-22T14:20:00", detail="private"),
+    )
+    side.write_text(json.dumps(data))
+
+
+def test_quick_status_never_reads_file_contents(ds, monkeypatch):
+    uploaded(ds)
+    original = Path.open
+
+    def guarded(self, *args, **kwargs):
+        if self in (ds / VIDEO, ds / "meta/info.json"):
+            pytest.fail("payload read")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded)
+    monkeypatch.setattr(rev, "_hash_file", lambda *_: pytest.fail("hash"))
+    assert rev.quick_status(ds) == "uploaded"
+    (ds / "meta/tasks.jsonl").touch()
+    assert rev.quick_status(ds) == "local_changes"
+
+
+def test_quick_status_unverified_without_cache(ds):
+    uploaded(ds)
+    rev.HashCache.load().path.unlink()
+    assert rev.quick_status(ds) == "unverified"
+
+
+def test_quick_status_local_changes_after_file_touch(ds):
+    uploaded(ds)
+    (ds / VIDEO).write_bytes(b"changed")
+    assert rev.quick_status(ds) == "local_changes"
+    rev.cached_manifest(ds)
+    assert rev.quick_status(ds) == "local_changes"
+
+
+def test_list_row_has_revision_status_and_last_hub_state(ds):
+    from armlab.recording import list_datasets
+
+    uploaded(ds)
+    row = list_datasets(ds.parent, [])[0]
+    assert row["revision_status"] == "uploaded"
+    assert row["hub_state"] == dict(state="unreachable", checked_at="2026-12-22T14:20:00")
+
+
+def test_read_only_dataset_label_uses_state_dir_record(ds):
+    (ds / "meta/armlab.json").unlink()
+    entries = rev.cached_manifest(ds)
+    file = rev.history_file(ds)
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(
+        json.dumps(
+            dict(hub=dict(verified=True, digest=rev.content_digest(entries), revision="a" * 40))
+        )
+    )
+    assert rev.quick_status(ds) == "uploaded"

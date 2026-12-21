@@ -12,7 +12,7 @@ from typing import Literal, TypedDict
 
 from armlab import oscompat, paths
 from armlab.recording import SIDECAR, read_sidecar, update_sidecar
-from armlab.transfer_files import SIDECARS, _sidecar_bytes, _sources
+from armlab.transfer_files import SIDECARS, _sidecar_bytes, _sources, sidecar_payload
 
 
 class ManifestEntry(TypedDict):
@@ -122,8 +122,9 @@ def history_file(path: Path) -> Path:
     return _state_file(path).with_suffix(".transfers.json")
 
 
-def transfer_history(path: Path) -> dict:
-    side = read_sidecar(path)
+def transfer_history(path: Path, *, side=None) -> dict:
+    if side is None:
+        side = read_sidecar(path)
     stored = _read_dict(history_file(path))
     return {
         key: stored.get(key, side.get(key))
@@ -202,3 +203,64 @@ def local_status(path: Path, *, entries=None) -> Literal["local_changes", "uploa
         with lock_dataset(path):
             return local_status(path, entries=manifest(path))
     return "uploaded" if content_digest(entries) == hub["digest"] else "local_changes"
+
+
+def quick_status(
+    path: Path, *, side=None, hub=None, cache=None
+) -> Literal["local_changes", "uploaded", "unverified"]:
+    """Reuse listing metadata and cached hashes. Never open data shards or videos."""
+    if side is None:
+        side = read_sidecar(path)
+    if hub is None:
+        hub = transfer_history(path, side=side).get("hub")
+    if not isinstance(hub, dict) or hub.get("verified") is not True or not hub.get("digest"):
+        return "unverified"
+    if side.get("recording_status") in ("in_progress", "incomplete"):
+        return "unverified"
+    cache = cache or HashCache.load()
+    entries = []
+    missing = False
+    seen_side = False
+    try:
+        for source, name in _sources(path.resolve()):
+            if name in SIDECARS:
+                # History updates change the sidecar timestamp, not the exported metadata.
+                if seen_side:
+                    return "unverified"
+                seen_side = True
+                data = sidecar_payload(side)
+                size = len(data)
+                digest = hashlib.sha256(data).hexdigest()
+            else:
+                stat = source.stat()
+                size = stat.st_size
+                digest = cache.lookup(source, stat)
+                if digest is None:
+                    if str(source) in cache.records:
+                        return "local_changes"
+                    missing = True
+            entries.append(ManifestEntry(path=name, bytes=size, sha256=digest or ""))
+    except (OSError, ValueError, RuntimeError):
+        return "unverified"
+    if hub.get("files", len(entries)) != len(entries):
+        return "local_changes"
+    if missing or not entries:
+        return "unverified"
+    return "uploaded" if content_digest(entries) == hub["digest"] else "local_changes"
+
+
+def last_hub_check(hub: dict) -> dict | None:
+    check = hub.get("last_check")
+    if not isinstance(check, dict) or check.get("state") not in (
+        "hub_verified",
+        "hub_differs",
+        "unreachable",
+        "no_login",
+        "unverified",
+    ):
+        return None
+    try:
+        when = datetime.fromisoformat(check["checked_at"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    return {"state": check["state"], "checked_at": when.isoformat(timespec="seconds")}

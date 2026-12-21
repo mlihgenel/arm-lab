@@ -568,3 +568,28 @@ def test_account_change_between_preview_and_upload_rejects_approval(worker, monk
         plan.update(account="other", approval="b" * 64)
         response = c.post("/api/jobs", json=body)
         assert response.status_code == 409 and "review again" in response.json()["error"]
+
+
+def test_hub_check_unreachable_is_not_verified(client, worker, monkeypatch):
+    worker.datasets = lambda: [dict(name="user/demo", dataset_id="abc", path="/data/demo")]
+
+    def check(path):
+        assert path == Path("/data/demo")
+        return dict(state="unreachable", checked_at="2026-12-22T14:20:00", detail="offline")
+
+    monkeypatch.setattr(webapp.hub, "remote_status", check)
+    url = "/api/datasets/user/demo/hub-check"
+    assert client.post(url + "?dataset_id=old").status_code == 409
+    response = client.post(url + "?dataset_id=abc")
+    assert response.status_code == 200 and response.json()["state"] == "unreachable"
+
+
+def test_hub_check_requires_operator(worker):
+    from tests.test_panel_sessions import ORIGIN, PanelSessions, issue, socket_for, tab
+
+    sessions = PanelSessions()
+    with TestClient(webapp.create_app(worker, sessions=sessions), base_url=ORIGIN) as c:
+        owner = tab(c, issue(c, sessions))
+        with socket_for(c, owner):
+            viewer = tab(c)
+            assert c.post("/api/datasets/demo/hub-check", headers=viewer).status_code == 403
