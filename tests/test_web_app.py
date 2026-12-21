@@ -460,7 +460,7 @@ def test_delete_dataset_is_refused_from_another_origin(client):
 
 
 def test_hub_identity_never_includes_a_token(client, monkeypatch):
-    monkeypatch.setattr(webapp.hub, "identity", lambda: {"user": "me", "orgs": []})
+    monkeypatch.setattr(webapp.hub, "account", lambda: {"user": "me", "orgs": []})
     assert client.get("/api/hub").json() == {"user": "me", "orgs": []}
 
 
@@ -534,3 +534,16 @@ def test_ws_timed_heartbeat_rate_limit_status_and_estop(worker, monkeypatch):
             else:
                 pytest.fail("second timing ping was not answered")
             assert first.receive_json()["type"] == "status"
+
+
+def test_api_hub_cache_and_refresh(client, monkeypatch):
+    calls = []
+
+    def account():
+        calls.append(1)
+        return {"user": str(len(calls))}
+
+    monkeypatch.setattr(webapp.hub, "account", account)
+    assert client.get("/api/hub").json()["user"] == "1"
+    assert client.get("/api/hub").json()["user"] == "1"
+    assert client.get("/api/hub?refresh=1").json()["user"] == "2"

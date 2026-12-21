@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import socket
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,19 +48,46 @@ def dataset_url(value: Any) -> str | None:
     return value
 
 
-def identity() -> dict[str, Any]:
-    """Who this computer is logged in as: ``{user, orgs}``, or ``{user: None, reason}``."""
+def account() -> dict[str, Any]:
+    """Only public identity fields leave the Hub client."""
+    result = dict(
+        user=None,
+        orgs=[],
+        computer=socket.gethostname(),
+        token_source=None,
+        checked_at=datetime.now().isoformat(timespec="seconds"),
+        reason=None,
+    )
     try:
         from huggingface_hub import HfApi, get_token
     except ImportError:
-        return {"user": None, "reason": "huggingface_hub is not installed (it comes with LeRobot)"}
-    if not get_token():
-        return {"user": None, "reason": f"not logged in: {LOGIN_HINT}"}
+        return dict(result, state="not_installed", reason="huggingface_hub is not installed")
     try:
+        if not get_token():
+            return dict(result, state="no_login", reason=f"not logged in: {LOGIN_HINT}")
+        result["token_source"] = (
+            "environment"
+            if any(os.getenv(k, "").strip() for k in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"))
+            else "saved"
+        )
         me = HfApi().whoami()
-    except Exception as exc:  # noqa: BLE001 - network or an expired token
-        return {"user": None, "reason": f"could not reach Hugging Face: {type(exc).__name__}"}
-    return {"user": me.get("name"), "orgs": [o["name"] for o in me.get("orgs", [])]}
+        user = me.get("name")
+        if not user:
+            return dict(result, state="denied", reason="Hugging Face access denied")
+        return dict(
+            result, state="signed_in", user=user, orgs=[o["name"] for o in me.get("orgs", [])]
+        )
+    except Exception as exc:
+        if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403):
+            return dict(result, state="denied", reason="Hugging Face access denied")
+        return dict(result, state="unreachable", reason="Could not reach Hugging Face")
+
+
+def identity() -> dict[str, Any]:
+    who = account()
+    if who["user"]:
+        return {"user": who["user"], "orgs": who["orgs"]}
+    return {"user": None, "reason": who["reason"]}
 
 
 def check_request(repo_id: Any, private: Any, license_: Any) -> tuple[str, bool, str]:

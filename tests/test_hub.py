@@ -224,3 +224,34 @@ def test_read_only_sidecar_keeps_a_successful_upload(tmp_path, fake_hub, monkeyp
     ctx = Ctx()
     assert hub.run({"path": str(path), "repo_id": "me/demo"}, ctx)["repo_id"] == "me/demo"
     assert "read-only dataset" in ctx.lines[-1]
+
+
+@pytest.mark.parametrize(
+    "code,state",
+    [(200, "signed_in"), (401, "denied"), (403, "denied"), (500, "unreachable"), (0, "no_login")],
+)
+def test_account_never_contains_token(monkeypatch, code, state):
+    hf = pytest.importorskip("huggingface_hub")
+    secret = "hf_private123456789"
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+    monkeypatch.setattr(hf, "get_token", lambda: secret if code else None)
+
+    class Api:
+        def whoami(self):
+            if code != 200:
+                error = OSError(secret)
+                error.response = SimpleNamespace(status_code=code)
+                raise error
+            return dict(name="me", orgs=[dict(name="lab")], auth=secret)
+
+    monkeypatch.setattr(hf, "HfApi", Api)
+    result = hub.account()
+    assert result["state"] == state and secret not in str(result)
+    assert result["computer"] and result["checked_at"]
+    if code == 200:
+        assert result["user"] == "me" and result["orgs"] == ["lab"]
+        assert result["token_source"] == "saved"
+        monkeypatch.setenv("HF_TOKEN", secret)
+        result = hub.account()
+        assert result["token_source"] == "environment" and secret not in str(result)

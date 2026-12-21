@@ -1924,3 +1924,10 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
     assert.equal(document.activeElement.name, "confirm-disconnect");
     """
     )
+
+
+def test_settings_hub_account_card():
+    html = (STATIC / "index.html").read_text().split('class="pagebody settings-page"')[1]
+    assert "hubAccount.computer" in html and "hubAccount.orgs" in html
+    assert "loadHubAccount(true)" in html and "hubAccount.checked_at" in html
+    assert "token_source" in html and 'type="password"' not in html

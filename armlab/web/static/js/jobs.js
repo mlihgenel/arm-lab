@@ -32,6 +32,24 @@ async function refusalReason(r) {
 }
 
 const jobsMixin = {
+    hubAccount: null,
+    hubBusy: false,
+    hubError: "",
+    async loadHubAccount(refresh = false) {
+      if (this.hubBusy) return;
+      this.hubBusy = true;
+      this.hubError = "";
+      try {
+        const r = await panelFetch(HUB_URL + (refresh ? "?refresh=1" : ""));
+        if (!r.ok) throw new Error();
+        this.hubAccount = await r.json();
+      } catch {
+        this.hubAccount = null;
+        this.hubError = T.hubStates.unreachable;
+      } finally {
+        this.hubBusy = false;
+      }
+    },
     async loadJobs() {
       // One polling loop at a time: a second call (page revisit, cancel) joins the running one.
       clearTimeout(this.jobsTimer);

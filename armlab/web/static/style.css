@@ -793,3 +793,4 @@
 .launcher-foot { display: flex; gap: 8px; justify-content: space-between; margin-top: 8px; }
 @media (max-width: 600px) { .launcher-backdrop { display: none; } }
 @media (prefers-reduced-transparency: reduce) { .launcher-backdrop { display: none; } }
+  .hub-account { overflow-wrap: anywhere; }

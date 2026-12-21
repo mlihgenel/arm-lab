@@ -2,6 +2,18 @@
 // Every user-facing string of the panel.
 
 const T = {
+  hubTitle: "Hugging Face",
+  hubStates: {
+    signed_in: "Signed in",
+    no_login: "Not signed in. Run hf auth login on this computer.",
+    denied: "Access denied. Check the login on this computer.",
+    unreachable: "Could not reach Hugging Face.",
+    not_installed: "Install huggingface_hub on this computer.",
+  },
+  hubSource: { environment: "Environment variable", saved: "Saved login" },
+  hubOrgs: "Organizations",
+  hubChecked: "Last checked",
+  hubChecking: "Checking…",
   changeDevice: "Change device",
   disconnectToChange: "Disconnect the arms before changing the device.",
   chooseCommand: "To use another device, run this on your computer:",

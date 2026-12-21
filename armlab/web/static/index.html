@@ -725,6 +725,25 @@
         <p class="hint" x-show="rerunSetupReason()" x-text="rerunSetupReason()"></p>
         <p class="bad" role="alert" x-show="setupBeginError" x-text="setupBeginError"></p>
       </section>
+      <section class="panel hub-account" x-init="loadHubAccount()" :aria-busy="hubBusy">
+        <div class="panel-head"><h2 x-text="T.hubTitle"></h2>
+          <button class="btn small" @click="loadHubAccount(true)" :disabled="hubBusy"
+            x-text="hubBusy ? T.hubChecking : T.refresh"></button>
+        </div>
+        <p class="bad" role="alert" x-show="hubError" x-text="hubError"></p>
+        <template x-if="hubAccount">
+          <div aria-live="polite">
+            <h3 class="mono" x-text="hubAccount.computer"></h3>
+            <p x-text="T.hubStates[hubAccount.state]"></p>
+            <strong x-text="hubAccount.user"></strong>
+            <span class="hint" x-text="T.hubSource[hubAccount.token_source] || ''"></span>
+            <p x-show="hubAccount.orgs.length"><span x-text="T.hubOrgs"></span> ·
+              <span x-text="hubAccount.orgs.join(', ')"></span></p>
+            <p class="hint"><span x-text="T.hubChecked"></span> ·
+              <time x-text="hubAccount.checked_at.replace('T', ' ')"></time></p>
+          </div>
+        </template>
+      </section>
       <section class="panel doctor-panel">
         <div class="panel-head"><h2 x-text="T.doctor.title"></h2>
           <button class="btn small" @click="loadDoctor(true)" :disabled="doctorBusy || doctorCooldown || doctorUnavailable"

@@ -858,10 +858,23 @@ def create_app(
         _add_job_routes(app, runtime, jobs)
     _add_setup_routes(app, runtime)
 
+    account_lock = asyncio.Lock()
+    account_cache = None
+    checked = 0.0
+
     @app.get("/api/hub")
-    async def hub_identity() -> JSONResponse:
-        # who this computer is logged in as; never the token itself
-        return _json(await run_in_threadpool(hub.identity))
+    async def hub_identity(refresh: bool = False) -> JSONResponse:
+        nonlocal account_cache, checked
+        requested = time.monotonic()
+        async with account_lock:
+            if (
+                account_cache is None
+                or requested - checked >= 30
+                or (refresh and requested > checked)
+            ):
+                account_cache = await run_in_threadpool(hub.account)
+                checked = time.monotonic()
+            return _json(account_cache)
 
     @app.get("/api/targets")
     async def list_targets() -> JSONResponse:
