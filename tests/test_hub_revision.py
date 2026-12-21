@@ -161,3 +161,13 @@ def test_preview_and_run_save_hash_cache(upload, monkeypatch):
     cache.unlink()
     hub.run(params, Ctx())
     assert str(path / "meta/info.json") in json.loads(cache.read_text())
+
+
+def test_preview_shows_account_and_actual_visibility(upload):
+    _, params, calls = upload
+    calls["existing"] = SimpleNamespace(sha="c" * 40, private=True)
+    plan = hub.preview(dict(params, private=False))
+    assert plan["account"] == "me" and plan["visibility"] == "private"
+    calls["existing"].private = False
+    with pytest.raises(RuntimeError, match="public"):
+        hub.preview(params)

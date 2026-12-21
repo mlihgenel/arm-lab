@@ -522,7 +522,19 @@
             <p id="send-target-error" class="bad" x-show="datasetError(selectedDataset().id, 'send')" x-text="datasetError(selectedDataset().id, 'send')"></p>
             <template x-if="operator && transferReview?.row.id === selectedDataset()?.id">
               <div class="confirm" data-confirm="transfer">
+                <p x-show="transferReview.plan.account">
+                  <strong x-text="transferReview.plan.account"></strong> ·
+                  <span x-text="T.hubVisibility[transferReview.plan.visibility]"></span>
+                </p>
                 <p class="mono" x-text="transferReview.plan.destination"></p>
+                <p x-show="transferReview.plan.remote_status"
+                  x-text="T.remoteStates[transferReview.plan.remote_status?.state]"></p>
+                <details open x-show="transferReview.plan.changed_same_size?.length">
+                  <summary x-text="T.sameSize"></summary>
+                  <ul><template x-for="file in transferReview.plan.changed_same_size || []" :key="file">
+                    <li class="mono" x-text="file"></li>
+                  </template></ul>
+                </details>
                 <details open>
                   <summary x-text="`Send ${transferReview.plan.files.length} files (${transferReview.plan.bytes.toLocaleString()} bytes)`"></summary>
                   <ul><template x-for="file in transferReview.plan.files" :key="file"><li class="mono" x-text="file"></li></template></ul>

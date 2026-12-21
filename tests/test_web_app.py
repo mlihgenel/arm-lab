@@ -547,3 +547,24 @@ def test_api_hub_cache_and_refresh(client, monkeypatch):
     assert client.get("/api/hub").json()["user"] == "1"
     assert client.get("/api/hub").json()["user"] == "1"
     assert client.get("/api/hub?refresh=1").json()["user"] == "2"
+
+
+def test_account_change_between_preview_and_upload_rejects_approval(worker, monkeypatch):
+    from types import SimpleNamespace
+
+    worker.job_params = lambda kind, dataset, params: params
+    jobs = SimpleNamespace(
+        store=SimpleNamespace(folder=Path("/jobs")),
+        submit=lambda *args: pytest.fail("stale approval queued"),
+    )
+    app = webapp.create_app(worker, sessions=None, jobs=jobs)
+    plan = dict(account="me", visibility="private", approval="a" * 64)
+    monkeypatch.setattr(webapp.hub, "preview", lambda params: plan)
+    body = dict(kind="hub_push", dataset="demo", params={"repo_id": "me/demo"})
+    with TestClient(app, base_url="http://localhost") as c:
+        shown = c.post("/api/jobs/preview", json=body).json()["plan"]
+        assert shown["account"] == "me" and shown["visibility"] == "private"
+        body["params"]["approval"] = shown["approval"]
+        plan.update(account="other", approval="b" * 64)
+        response = c.post("/api/jobs", json=body)
+        assert response.status_code == 409 and "review again" in response.json()["error"]

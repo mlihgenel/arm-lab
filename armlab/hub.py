@@ -239,13 +239,15 @@ def _inspect(api, repo_id: str, private: bool, entries) -> tuple[Any, dict]:
         user = api.whoami().get("name")
     if not user:
         raise RuntimeError(LOGIN_HINT)
-    return existing, transfer_plan(
+    plan = transfer_plan(
         destination,
         files,
         current,
         revision=revision,
-        fingerprints={"account": user, "digest": content_digest(entries)},
+        fingerprints={"account": user, "digest": content_digest(entries), "private": str(private)},
     )
+    plan.update(account=user, visibility=visibility)
+    return existing, plan
 
 
 def preview(params: dict) -> dict:

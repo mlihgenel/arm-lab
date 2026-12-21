@@ -544,7 +544,18 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
 
             def submit() -> dict:
                 with runtime.operation() as worker:
-                    return jobs.submit(kind, dataset, worker.job_params(kind, dataset, params))
+                    options = worker.job_params(kind, dataset, params)
+                    if kind == "hub_push" and "approval" in options:
+                        approval = options["approval"]
+                        try:
+                            current = hub.preview(options)
+                        except (RuntimeError, OSError, ValueError, ImportError):
+                            raise Refused(
+                                "Could not confirm account or destination — review again"
+                            ) from None
+                        if current["approval"] != approval:
+                            raise Refused("The account or destination changed — review again")
+                    return jobs.submit(kind, dataset, options)
 
             record = await run_in_threadpool(submit)
         except ValueError as exc:

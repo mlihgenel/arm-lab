@@ -1931,3 +1931,9 @@ def test_settings_hub_account_card():
     assert "hubAccount.computer" in html and "hubAccount.orgs" in html
     assert "loadHubAccount(true)" in html and "hubAccount.checked_at" in html
     assert "token_source" in html and 'type="password"' not in html
+
+
+def test_transfer_review_shows_account_visibility_and_changed_files():
+    html = (STATIC / "index.html").read_text()
+    for field in ("account", "visibility", "remote_status", "changed_same_size"):
+        assert f"transferReview.plan.{field}" in html

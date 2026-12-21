@@ -2,6 +2,13 @@
 // Every user-facing string of the panel.
 
 const T = {
+  reviewAgain: "The account or destination may have changed. Review the new preview before approving.",
+  hubVisibility: { private: "Private", public: "Public" },
+  sameSize: "Same size, different content",
+  remoteStates: {
+    hub_verified: "Verified on Hub", hub_differs: "Hub differs", unreachable: "Could not check",
+    no_login: "Not signed in", unverified: "Verification needed",
+  },
   hubTitle: "Hugging Face",
   hubStates: {
     signed_in: "Signed in",

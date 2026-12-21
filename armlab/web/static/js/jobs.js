@@ -116,13 +116,14 @@ const jobsMixin = {
       await this.loadJobs();
     },
     // Starts a job and shows the Jobs page; returns the reason when it was refused.
-    async submitJob(kind, row, params) {
+    async submitJob(kind, row, params, onConflict) {
       try {
         const r = await panelFetch(JOBS_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind, dataset: row.name, dataset_id: row.id, params }),
         });
+        if (r.status === 409 && onConflict) return await onConflict();
         if (!r.ok) return await refusalReason(r);
       } catch (e) {
         return e.message;
@@ -196,7 +197,14 @@ const jobsMixin = {
       const action = kind === "hub_push" ? "upload" : "send";
       this.setDatasetError(row.id, action, "");
       try {
-        const why = await this.submitJob(kind, row, { ...params, approval: plan.approval });
+        const refresh = async () => {
+          if (this.selectedDataset()?.id !== row.id) return "";
+          this.transferChecking = false;
+          const error = await this.reviewTransfer(kind, row, params);
+          return error || T.reviewAgain;
+        };
+        const why = await this.submitJob(kind, row, { ...params, approval: plan.approval },
+          kind === "hub_push" ? refresh : null);
         this.setDatasetError(row.id, action, why ? T.jobRefused(why) : "");
       } finally {
         this.transferChecking = false;
