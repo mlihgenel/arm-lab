@@ -7,6 +7,7 @@ no password prompts; rsync when both sides have it (it resumes), otherwise tar o
 
 from __future__ import annotations
 
+import binascii
 import io
 import re
 import shlex
@@ -22,10 +23,14 @@ from pydantic import Field, field_validator
 
 from armlab import oscompat, paths
 from armlab.config import _Strict
+from armlab.dataset_revision import content_digest, manifest
 from armlab.datasets_tools import TRASH
 from armlab.hub import ready_dataset, save_transfer_sidecar
+from armlab.jobs import lock_dataset
 from armlab.transfer_files import (
-    dataset_files,
+    SAFE_REMOTE_NAME,
+    SIDECARS,
+    _sidecar_bytes,
     require_approval,
     stage_dataset,
     transfer_plan,
@@ -169,6 +174,60 @@ def remote_fingerprints(t: Target, folder: str, names: list[str]) -> dict[str, s
     return result
 
 
+def remote_digests(t: Target, folder: str, names: list[str]) -> tuple[dict[str, str], str]:
+    if not names:
+        return {}, "sha256"
+    if any(not SAFE_REMOTE_NAME.fullmatch(n) or set(n.split("/")) & {".", ".."} for n in names):
+        raise ValueError("unsafe remote file name")
+    quoted = " ".join(shlex.quote("./" + n) for n in names)
+    command = (
+        f"cd {_remote_path(folder)} || exit 1; set -- {quoted}; "
+        'if command -v sha256sum >/dev/null; then echo sha256; sha256sum "$@"; '
+        'elif command -v shasum >/dev/null; then echo sha256; shasum -a 256 "$@"; '
+        'else echo cksum; cksum "$@"; fi'
+    )
+    done = _ssh(t, command, timeout=FINGERPRINT_TIMEOUT_S)
+    method, _, output = done.stdout.partition("\n")
+    if done.returncode or method not in ("sha256", "cksum"):
+        raise RuntimeError("cannot read remote content hashes")
+    result = {}
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) != (3 if method == "cksum" else 2):
+            raise RuntimeError("invalid remote content hash")
+        result[fields[-1].removeprefix("*").removeprefix("./")] = fields[0]
+    if result.keys() != set(names):
+        raise RuntimeError("incomplete remote content hashes")
+    return result, method
+
+
+# POSIX cksum uses the opposite bit order from crc32 and appends the byte count.
+_REVERSE = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
+
+
+def _cksum(path: Path, name: str) -> str:
+    source = path / name
+    crc = 0xFFFFFFFF
+    size = 0
+    stream = io.BytesIO(_sidecar_bytes(source)) if name in SIDECARS else source.open("rb")
+    with stream:
+        while chunk := stream.read(1024 * 1024):
+            size += len(chunk)
+            crc = binascii.crc32(chunk.translate(_REVERSE), crc)
+    length = size.to_bytes((size.bit_length() + 7) // 8, "little")
+    crc = binascii.crc32(length.translate(_REVERSE), crc)
+    return str(int(f"{crc:032b}"[::-1], 2))
+
+
+def _compare(t, folder, path, entries, names):
+    hashes, method = remote_digests(t, folder, names)
+    expected = {e["path"]: e["sha256"] for e in entries}
+    changed = [
+        n for n in names if hashes[n] != (_cksum(path, n) if method == "cksum" else expected[n])
+    ]
+    return changed, hashes, method
+
+
 def _protected_guard() -> str:
     """Shell: the local-only folders may exist at the destination only as real folders.
 
@@ -298,7 +357,7 @@ def _copy_with_tar(
 
 
 def _rsync_command(t: Target, path: Path, folder: str) -> list[str]:
-    command = ["rsync", "-a", "--partial", "-e", shlex.join(["ssh", *SSH_OPTIONS])]
+    command = ["rsync", "-a", "--checksum", "--partial", "-e", shlex.join(["ssh", *SSH_OPTIONS])]
     for name in SKIP:
         command += ["--exclude", f"/{name}/"]
     return [*command, f"{path}/", f"{t.ssh}:{_remote_path(folder + '/')}"]
@@ -311,7 +370,8 @@ def _destination(path: Path, name: str) -> tuple[Target, str]:
     return t, f"{t.datasets_dir.rstrip('/')}/{path.name}"
 
 
-def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict, dict[str, str]]:
+def _inspect(t: Target, folder: str, path: Path, entries) -> tuple[str, dict, dict[str, str]]:
+    files = {e["path"]: e["bytes"] for e in entries}
     probe = _ssh(
         t,
         f"dest={_remote_path(folder)}"
@@ -332,16 +392,26 @@ def _inspect(t: Target, folder: str, files: dict[str, int]) -> tuple[str, dict, 
     existing = remote_files(t, folder) if flags == "existing" else {}
     doomed = sorted(existing.keys() - files.keys())
     fingerprints = remote_fingerprints(t, folder, doomed)
-    plan = transfer_plan(f"{t.ssh}:{folder}", files, existing, fingerprints=fingerprints)
+    same = sorted(n for n in files if existing.get(n) == files[n])
+    changed, hashes, method = _compare(t, folder, path, entries, same)
+    plan = transfer_plan(
+        f"{t.ssh}:{folder}",
+        files,
+        existing,
+        revision=content_digest(entries),
+        fingerprints={**fingerprints, **hashes, ":method": method},
+    )
+    plan["changed_same_size"] = changed
     return mode, plan, fingerprints
 
 
 def preview(params: dict) -> dict:
     path = Path(params["path"])
     t, folder = _destination(path, params["target"])
-    files = dataset_files(path)
-    ready_dataset(path)  # read-only check; the job checks its staged copy again
-    return _inspect(t, folder, files)[1]
+    with lock_dataset(path):
+        entries = manifest(path)
+        ready_dataset(path)
+        return _inspect(t, folder, path, entries)[1]
 
 
 def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, Any]:
@@ -350,7 +420,8 @@ def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, A
     ctx.progress(None, "checking")
     with stage_dataset(path, getattr(ctx, "transfer_path", None)) as (staged, files):
         ready_dataset(staged)
-        mode, plan, fingerprints = _inspect(t, folder, files)
+        entries = manifest(staged)
+        mode, plan, fingerprints = _inspect(t, folder, staged, entries)
         require_approval(plan, approval)
         created = _ssh(t, f"mkdir -p {_remote_path(t.datasets_dir)}")
         if created.returncode:
@@ -364,19 +435,27 @@ def send(path: Path, name: str, ctx, approval: str | None = None) -> dict[str, A
                 raise RuntimeError("rsync failed (see the log)")
         else:
             _copy_with_tar(t, staged, folder, files, ctx)
-    ctx.progress(None, "verifying")
-    copied = remote_files(t, folder)
-    wrong = [f for f, size in files.items() if copied.get(f) != size]
-    extra = sorted(copied.keys() - files.keys())
-    problems = []
-    if wrong:
-        problems.append(f"{len(wrong)} file(s) did not arrive whole, e.g. {wrong[0]}")
-    if extra:
-        problems.append(f"{len(extra)} unexpected remote file(s), e.g. {extra[0]}")
-    if problems:
-        raise RuntimeError(". ".join(problems))
+        ctx.progress(None, "verifying")
+        copied = remote_files(t, folder)
+        wrong = [f for f, size in files.items() if copied.get(f) != size]
+        extra = sorted(copied.keys() - files.keys())
+        problems = []
+        if wrong:
+            problems.append(f"{len(wrong)} file(s) did not arrive whole, e.g. {wrong[0]}")
+        if extra:
+            problems.append(f"{len(extra)} unexpected remote file(s), e.g. {extra[0]}")
+        if problems:
+            raise RuntimeError(". ".join(problems))
+        changed, _, method = _compare(t, folder, staged, entries, sorted(files))
+        if changed:
+            raise RuntimeError(f"remote content mismatch: {changed[0]}")
+        if method == "cksum":
+            ctx.log("warning: weak verification (POSIX cksum only)")
     where = f"{t.ssh}:{folder}"
     entry = {"target": name, "where": where, "at": datetime.now().isoformat(timespec="seconds")}
+    entry.update(
+        digest=content_digest(entries), verified=True, method=method, weak=method == "cksum"
+    )
     save_transfer_sidecar(
         ctx,
         path,

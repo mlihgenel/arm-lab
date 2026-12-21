@@ -386,6 +386,8 @@ def test_windows_builds_the_tar_command_even_when_rsync_is_available(tmp_path, m
     def copy(t, path, folder, files, ctx):
         commands.append(targets._tar_command(t, folder))
         copied.update(files)
+        hashes = {e["path"]: e["sha256"] for e in targets.manifest(path)}
+        monkeypatch.setattr(targets, "remote_digests", lambda *args: (hashes, "sha256"))
 
     monkeypatch.setattr(targets, "_copy_with_tar", copy)
     monkeypatch.setattr(targets, "remote_files", lambda *args: copied)
