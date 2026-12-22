@@ -5,16 +5,32 @@
         <button class="btn quiet small" :class="audioOn ? 'active' : ''" @click="toggleAudio()" :title="T.soundTitle"
           :aria-pressed="audioOn" x-text="audioOn ? T.soundOn : T.soundOff"></button>
       </div>
-      <ul class="preflight" x-show="!recordingActive()">
-        <template x-for="c in preflight()" :key="c.key">
-          <li :class="c.ok && !recordError('record_start', c.key) ? 'ok' : (c.optional ? 'optional' : 'bad')">
-            <span class="mark mono" x-text="c.ok && !recordError('record_start', c.key) ? '✔' : (c.optional ? '–' : '✘')"></span>
-            <span><span x-text="c.label"></span><small class="bad field-error" x-show="recordError('record_start', c.key)"
-              x-text="recordError('record_start', c.key)"></small></span></li>
-        </template>
-      </ul>
-      <p class="hint" x-show="!recordingActive() && status.state === 'DISCONNECTED'">
-        <a href="#/control" x-text="T.connectFirst"></a></p>
+      <div class="result" role="status" x-show="!recordingActive() && recordResult">
+        <p><strong x-text="recordResult?.name"></strong> <span x-text="recordResult?.text"></span></p>
+        <div class="buttons">
+          <button class="btn small" x-show="recordResult?.id" @click="openDataset(recordResult.id)" x-text="T.resultOpen"></button>
+          <button class="btn small" x-show="resultRow()?.canContinue" @click="recordMore()" x-text="T.resultMore"></button>
+          <button class="btn small" @click="newRecording()" x-text="T.resultNew"></button>
+        </div>
+      </div>
+      <div class="checks" x-show="!recordingActive()">
+        <div class="checks-head">
+          <h3 :class="{ ok: preflightReady() }" x-text="preflightReady() ? `✔ ${T.readyToRecord}` : T.checksTitle"></h3>
+          <button class="btn quiet small" x-show="preflightReady()" @click="checksOpen = !checksOpen" :aria-expanded="checksShown()"
+            x-text="checksOpen ? T.hideChecks : T.showChecks"></button>
+        </div>
+        <ul class="preflight" x-show="checksShown()">
+          <template x-for="c in preflight()" :key="c.key">
+            <li :class="c.ok && !recordError('record_start', c.key) ? 'ok' : (c.optional || c.waits ? 'optional' : 'bad')">
+              <span class="mark mono" x-text="c.ok && !recordError('record_start', c.key) ? '✔' : (c.optional || c.waits ? '–' : '✘')"></span>
+              <span class="what"><span x-text="c.label"></span> <small x-show="c.hint" x-text="c.hint"></small><small class="bad field-error" x-show="recordError('record_start', c.key)"
+                x-text="recordError('record_start', c.key)"></small></span>
+              <button class="btn small" x-show="c.fix?.command" :disabled="!c.fix?.enabled" @click="runFix(c, $event)" x-text="c.fix?.label"></button>
+              <a class="btn small" x-show="c.fix?.href" :href="c.fix?.href" x-text="c.fix?.label"></a></li>
+          </template>
+        </ul>
+<!-- include: parts/confirm-rest.html -->
+      </div>
       <div class="record" x-show="!recordingActive()">
         <form class="recform" @submit.prevent="recordStart()" @input="recordFormChanged(); saveForm()" @change="recordFormChanged(); saveForm()">
           <div class="confirm" x-show="form.append">
@@ -23,10 +39,11 @@
               x-text="T.appendCancel"></button></div>
           </div>
           <label for="rec-dataset"><span x-text="T.datasetName"></span>
-            <input id="rec-dataset" :aria-invalid="Boolean(recordFieldError('dataset'))" aria-describedby="rec-dataset-error" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off" :readonly="form.append"
-              spellcheck="false" :class="recordFieldError('dataset') ? 'invalid' : ''">
-            <small id="rec-dataset-error" :class="recordFieldError('dataset') ? 'bad' : 'hint'"
-              x-text="recordFieldError('dataset') || T.datasetHint"></small></label>
+            <input id="rec-dataset" :aria-invalid="Boolean(nameError())" aria-describedby="rec-dataset-error" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off" :readonly="form.append"
+              spellcheck="false" :class="nameError() ? 'invalid' : ''">
+            <small id="rec-dataset-error" :class="nameError() ? 'bad' : 'hint'"
+              x-text="nameError() || nameHint()"></small></label>
+          <div class="addto" x-show="appendableRow() && nameError()"><button type="button" class="btn small" @click="continueRecording(appendableRow())" x-text="T.addToIt"></button></div>
           <label for="rec-task"><span x-text="T.taskLabel"></span>
             <input id="rec-task" :aria-invalid="Boolean(recordFieldError('task'))" aria-describedby="rec-task-error" type="text" x-model="form.task" maxlength="200" :class="recordFieldError('task') ? 'invalid' : ''">
             <small id="rec-task-error" class="bad" x-show="recordFieldError('task')" x-text="recordFieldError('task')"></small></label>
@@ -46,12 +63,13 @@
                 x-text="recordFieldError('countdown_s') || T.countdownHint"></small></label>
           </div>
           <p class="bad" x-show="recordError('record_start', 'form')" x-text="recordError('record_start', 'form')"></p>
+          <p class="hint" x-show="recordEstimate()" x-text="recordEstimate()"></p>
           <button type="submit" class="btn primary big wide" :disabled="!recordStartEnabled()" x-text="T.recordStart"></button>
         </form>
       </div>
       <div class="record active" x-show="recordingActive()">
-        <div class="recline"><strong x-text="recEpisodeText()"></strong>
-          <span class="recphase" :class="phase()" x-text="recPhaseText()"></span></div>
+        <div class="recline"><span class="recphase" :class="phase()" x-text="recPhaseText()"></span>
+          <strong x-text="recEpisodeText()"></strong></div>
         <p class="rectask" x-text="(status.job || {}).dataset + ' · ' + ((status.job || {}).task || '')"></p>
         <!-- Elements with an id are written by the requestAnimationFrame clock (no x-text). -->
         <div class="recstage" :class="phase()">
@@ -72,7 +90,10 @@
             x-text="lastEpisodeText()"></p>
           <p class="stage bad" x-show="job().stop_requested" x-text="T.stopRequested"></p>
         </div>
-        <div class="buttons">
+        <p class="bad" x-show="recordError('record_next', 'camera')" x-text="recordError('record_next', 'camera')"></p>
+        <p class="bad" x-show="recordError('record_next', 'disk')" x-text="recordError('record_next', 'disk')"></p>
+        <p class="bad" x-show="recordError('record_next', 'next')" x-text="recordError('record_next', 'next')"></p>
+        <div class="buttons" x-show="!rerecordConfirming && !stopConfirming">
           <button class="btn primary big" @click="recordNext($event)" :disabled="!recNextEnabled()"
             x-text="recNextLabel()"></button>
           <button class="btn big" @click="askRerecord()" x-show="phase() === 'recording'" :disabled="!rerecordEnabled()"
@@ -80,9 +101,6 @@
           <button class="btn stop big" @click="askStop()" :disabled="!stopEnabledRec()" :title="T.recordStopTitle"
             x-text="recordStopLabel()"></button>
         </div>
-        <p class="bad" x-show="recordError('record_next', 'camera')" x-text="recordError('record_next', 'camera')"></p>
-        <p class="bad" x-show="recordError('record_next', 'disk')" x-text="recordError('record_next', 'disk')"></p>
-        <p class="bad" x-show="recordError('record_next', 'next')" x-text="recordError('record_next', 'next')"></p>
         <div class="confirm" data-confirm="rerecord" x-show="rerecordConfirming">
           <p x-text="T.confirmRerecord"></p>
           <div class="buttons">

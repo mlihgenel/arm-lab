@@ -66,7 +66,11 @@ const healthMixin = {
       const status = this.status;
       const samples = status.health_samples;
       const ready = this.statusReady;
-      return memoized(status, `healthRows:${ready}`, () => ARMS.map((arm) => {
+      const limits = JSON.stringify([this.tempLimits(), ...ARMS.map((arm) => this.voltLimits(arm))]);
+      return memoized(status, `healthRows:${ready}:${limits}`, () => ARMS.map((arm) => {
+        const voltLevel = this.voltRow(arm).level;
+        const levels = this.tempCells(arm).map((cell) => cell.level);
+        const hotLevel = levels.includes("stop") ? "stop" : levels.includes("warn") ? "warn" : "";
         const v = status.voltage_v?.[arm];
         const temps = Object.entries(status.temp_c?.[arm] || {}).filter(([, value]) => Number.isFinite(value));
         const hottest = temps.reduce((best, entry) => !best || entry[1] > best[1] ? entry : best, null);
@@ -74,8 +78,12 @@ const healthMixin = {
         const age = typeof sample?.age_ms === "number" ? `${(sample.age_ms / 1000).toFixed(1)} s` : "";
         const last = sample?.live === false || !ready;
         return {
-          arm,
+          arm, voltLevel, hotLevel,
+          voltWord: T.voltWords[voltLevel] || "",
+          hotWord: T.hotWords[hotLevel] || "",
           volt: typeof v === "number" ? `${v.toFixed(1)} V` : T.none,
+          hotShort: hottest ? `${hottest[1].toFixed(0)} °C` : T.none,
+          hotJoint: hottest ? T.jointLabels[hottest[0]] || hottest[0] : "",
           hot: hottest ? `${hottest[0]} · ${hottest[1].toFixed(1)} °C` : T.none,
           age: age && last ? `${T.lastMeasurement} · ${age}` : age,
           suspect: sample?.suspect_joints?.join(", ") || "",

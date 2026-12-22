@@ -1,0 +1,7 @@
+      <div class="confirm" data-confirm="rest-save" x-show="restSaveConfirming">
+        <p x-text="T.confirmRestSave"></p>
+        <div class="buttons">
+          <button class="btn primary" @click="confirmRestSave()" :disabled="!allowed('rest_save')" x-text="T.yesSave"></button>
+          <button class="btn quiet" @click="restSaveConfirming = false" x-text="T.cancel"></button>
+        </div>
+      </div>
