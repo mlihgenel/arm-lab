@@ -68,6 +68,7 @@ const jobsMixin = {
         if (mine !== this.jobsLoop) return; // a newer load took over
         this.jobs = jobs;
         this.jobsError = false;
+        await this.observeImportJob?.();
         this.tellFinishedJobs();
         if (this.jobLog) await this.loadJobLog(this.jobLog.id);
       } catch (e) {
@@ -76,7 +77,8 @@ const jobsMixin = {
       }
       if (mine !== this.jobsLoop) return;
       clearTimeout(this.jobsTimer);
-      const wait = this.page === "activity" ? JOBS_POLL_MS : this.activeJobs() ? JOBS_COUNT_MS : 0;
+      const wait = this.page === "activity" || (this.datasetAdd && this.importJobActive?.())
+        ? JOBS_POLL_MS : this.activeJobs() ? JOBS_COUNT_MS : 0;
       // a hidden tab stops here; tabShown() goes on
       if (wait) this.jobsTimer = setTimeout(() => { if (!document.hidden) this.loadJobs(); }, wait);
     },
@@ -91,6 +93,7 @@ const jobsMixin = {
       this.jobsTold = this.jobsTold ? [...this.jobsTold, ...news.map((j) => j.id)] : ended.map((j) => j.id);
       if (!news.length || this.page === "activity") return;
       if (this.page === "datasets") this.loadDatasets(); // it may have changed one of them
+      if (this.datasetAdd && news.every((j) => j.id === this.importJobId)) return;
       const text = news.map((j) => T.jobEnded(T.jobNames[j.kind] || T.jobKinds[j.kind] || j.kind,
         T.jobEnds[j.state] || j.state, j.dataset)).join(" \u00b7 ");
       this.showToast(text, { kind: news.every((j) => j.state === "done") ? "success" : "error" });
