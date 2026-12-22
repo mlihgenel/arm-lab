@@ -38,6 +38,10 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
 _HTTP_AUTH = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+")
 _URL_LOGIN = re.compile(r"(https?://)[^\s/@]+@")
+# Who has a signed link can read the file behind it, without any login.
+_SIGNED = re.compile(
+    r"""(?i)(https?://[^\s?"'<>]+\?)(?=[^\s"'<>]*(?:signature|x-amz-credential)=)[^\s"'<>]+"""
+)
 _SECRET_FIELD = re.compile(
     r"""(?ix)
     (\b(?:[\w-]*token|[\w-]*password|[\w-]*secret|[\w-]*api[-_]?key)['"]?\s*[:=]\s*)
@@ -62,6 +66,7 @@ def mask(text: str) -> str:
     text = _TOKEN.sub("hf_***", text)
     text = _HTTP_AUTH.sub(r"\1***", text)
     text = _URL_LOGIN.sub(r"\1***@", text)
+    text = _SIGNED.sub(r"\1***", text)
     return _SECRET_FIELD.sub(r"\1***", text)
 
 

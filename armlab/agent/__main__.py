@@ -122,6 +122,13 @@ def _setup_logging(log_dir: Path | None) -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         handlers=handlers,
     )
+    _quiet_http_clients()
+
+
+def _quiet_http_clients() -> None:
+    """They log the address of every request, and downloads are redirected to signed links."""
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def add_serve_arguments(p: argparse.ArgumentParser) -> None:
