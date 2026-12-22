@@ -217,6 +217,7 @@ const T = {
   trainLocalChanges: "The local copy changed since the upload. The uploaded version is trained.",
   trainLogin: "The Hugging Face login of the robot computer is given to the training machine.",
   trainUnavailable: (why) => `Training is not available: ${why}`,
+  trainMaybeRunning: (ids) => `Training ${ids.join(", ")} got no answer and is not listed by Hugging Face. If it was started after all, both cost money.`,
   trainNoAnswer: "No answer from the agent: the training may have started. Look at the Jobs page before starting it again.",
   trainReviewAgain: "Something changed. Review the new cost before approving.",
   trainTitle: "Training",

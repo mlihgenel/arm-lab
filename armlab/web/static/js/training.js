@@ -58,7 +58,7 @@ const trainingMixin = {
         const r = await this.postTraining("preview", request);
         if (!r.ok) throw new Error(await refusalReason(r));
         const { plan } = await r.json();
-        if (this.selectedDataset()?.id === form.id && this.trainForm === form) this.trainReview = { request, plan };
+        if (this.operator && this.selectedDataset()?.id === form.id && this.trainForm === form) this.trainReview = { request, plan };
       } catch (e) {
         this.setDatasetError(form.id, "train", T.jobRefused(e.message));
       } finally {
@@ -81,7 +81,7 @@ const trainingMixin = {
         }
         const { why, review: changed } = await refusal(r);
         again = changed;
-        this.setDatasetError(id, "train", T.jobRefused(why));
+        this.setDatasetError(id, "train", r.status === 500 ? why : T.jobRefused(why)); // 500: it may be running
       } catch (e) {
         // the request may have arrived: the list tells, a second start would cost again
         this.setDatasetError(id, "train", T.trainNoAnswer);
@@ -99,12 +99,15 @@ const trainingMixin = {
       const take = async (r) => {
         if (!r.ok) throw new Error(String(r.status));
         const { runs } = await r.json();
-        if (mine === this.trainLoop) this.training = runs || [];
+        if (mine !== this.trainLoop) return;
+        this.training = runs || [];
+        const asked = this.training.find((run) => run.id === this.trainCancelAsk);
+        if (asked && !TRAINING_ACTIVE.includes(asked.state)) this.trainCancelAsk = null; // it ended meanwhile
       };
       try {
         await take(await panelFetch(TRAINING_URL));
         const open = this.training.some((r) => r.open);
-        if (mine === this.trainLoop && this.operator && open) await take(await this.postTraining("refresh"));
+        if (mine === this.trainLoop && this.page === "jobs" && this.operator && open) await take(await this.postTraining("refresh"));
         if (mine === this.trainLoop) this.trainingError = false;
       } catch (e) {
         if (mine === this.trainLoop) this.trainingError = true;
@@ -152,6 +155,10 @@ const trainingMixin = {
       } catch (e) {
         if (this.trainLog?.id === id) this.trainErrors[id] = T.jobLogFailed(e.message);
       }
+    },
+    lostControl() {
+      this.trainReview = null;
+      this.trainCancelAsk = null;
     },
     askCancelTraining(id) { this.trainCancelAsk = id; },
     async cancelTraining(id) {

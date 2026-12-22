@@ -88,6 +88,9 @@ def _show(args: argparse.Namespace) -> tuple[Path, dict[str, Any], str] | None:
     if plan["local_changes"]:
         print("          The local copy changed since: the uploaded version is trained.")
     print(f"Training  ACT, {plan['steps']} steps, batch size {plan['batch_size']}")
+    for run_id in plan["maybe_running"]:
+        print(f"          Training {run_id} got no answer and is not listed by Hugging Face.")
+        print("          If it was started after all, both cost money.")
     print(f"Model     {plan['output']} (new private repository)")
     print(f"Machine   {plan['hardware']}, ${plan['usd_per_minute']} per minute")
     print(f"Cost      at most ${plan['max_usd']}: stopped after {plan['minutes']} minutes")
@@ -97,8 +100,9 @@ def _show(args: argparse.Namespace) -> tuple[Path, dict[str, Any], str] | None:
 
 def _start(args: argparse.Namespace) -> int:
     from armlab import trainruns
+    from armlab.training import ACTIVE
 
-    if not sys.stdin.isatty():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):  # the cost must be seen
         print("error: starting costs money and needs a yes in a terminal", file=sys.stderr)
         return 2
     shown = _show(args)
@@ -120,17 +124,19 @@ def _start(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    _describe(run)
-    print(
-        "It goes on when this computer is off. Follow it: `armlab train status " + run["id"] + "`"
-    )
-    return 0
+    code = _describe(run)
+    if run["state"] in ACTIVE:
+        print(f"It goes on when this computer is off. Follow it: `armlab train status {run['id']}`")
+    return code
 
 
 def _list(args: argparse.Namespace) -> int:
     from armlab.training import RunStore
 
-    runs = RunStore().list()
+    store = RunStore()
+    runs = store.list()
+    for name in store.unreadable():
+        print(f"warning: {store.folder / name} cannot be read", file=sys.stderr)
     if not runs:
         print("No trainings yet.")
     for r in runs[:20]:

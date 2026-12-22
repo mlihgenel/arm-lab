@@ -93,6 +93,18 @@ def _ask(call: Callable[[], Any], timeout: float | None = None) -> Any:
         raise NoAnswer(f"no clear answer from Hugging Face ({type(exc).__name__})") from None
 
 
+def check_client() -> None:
+    """Whether a paid job can be sent from this process without giving the login away."""
+    try:
+        from huggingface_hub import constants
+    except ImportError:
+        raise Rejected("huggingface_hub is not installed") from None
+    if constants.HF_DEBUG:  # both clients print the body of a request, secrets included
+        raise Rejected("HF_DEBUG is on and would print the login: start arm-lab without it")
+    if constants.ENDPOINT.rstrip("/") != HUB:
+        raise Rejected(f"training works only with {HUB}: start arm-lab without HF_ENDPOINT")
+
+
 def _api() -> Any:
     try:
         from huggingface_hub import HfApi, get_token
@@ -170,15 +182,19 @@ def submit(
     *, run_id: str, image: str, command: list[str], flavor: str, minutes: int, namespace: str
 ) -> RemoteJob:
     """Start one paid job. Asks exactly once, whatever happens."""
+    check_client()
     api = _api()
     from huggingface_hub import get_token
+
+    token = get_token()
 
     def ask() -> Any:
         return api.run_job(
             image=image,
             command=command,
             env={RUN_ID: run_id},
-            secrets={"HF_TOKEN": get_token()},
+            secrets={"HF_TOKEN": token},
+            token=token,
             flavor=flavor,
             timeout=minutes * 60,
             namespace=namespace,
@@ -198,8 +214,11 @@ def find(run_id: str, namespace: str) -> RemoteJob | None:
     if not _follows_only(api):
         jobs = _ask(lambda: list(api.list_jobs(namespace=namespace)))
     else:
-        for row in _ask(lambda: _all_jobs(namespace)):
-            if isinstance(row, dict) and (row.get("environment") or {}).get(RUN_ID) == run_id:
+        rows = _ask(lambda: _all_jobs(namespace))
+        if not all(isinstance(row, dict) for row in rows):
+            raise NoAnswer("Hugging Face answered without a list of jobs")
+        for row in rows:
+            if (row.get("environment") or {}).get(RUN_ID) == run_id:
                 return inspect(str(row.get("id")), namespace)
         return None
     for info in jobs:
@@ -255,11 +274,10 @@ def _stream_tail(job_id: str, namespace: str, lines: int) -> list[str]:
     try:
         response.raise_for_status()
         try:
-            for raw in response.iter_lines():
-                if raw.startswith(b"data: {"):
-                    text = str(json.loads(raw[len(b"data: ") :]).get("data", ""))
-                    if not text.startswith("===== Job started"):
-                        found.append(text)
+            rest = b""
+            for piece in response.iter_content(1024):  # not by line: one may never end
+                *whole, rest = (rest + piece).split(b"\n")
+                found.extend(text for raw in whole if (text := _log_text(raw)) is not None)
                 if time.monotonic() > until:
                     break
         except Exception:  # noqa: BLE001 - quiet (a read timeout) or cut: what came is the answer
@@ -267,6 +285,16 @@ def _stream_tail(job_id: str, namespace: str, lines: int) -> list[str]:
     finally:
         response.close()
     return list(found)
+
+
+def _log_text(raw: bytes) -> str | None:
+    if not raw.startswith(b"data: {"):
+        return None
+    try:
+        text = str(json.loads(raw[len(b"data: ") :]).get("data", ""))
+    except ValueError:
+        return None
+    return None if text.startswith("===== Job started") else text
 
 
 def dataset_info(repo_id: str, revision: str) -> dict[str, Any]:
@@ -297,5 +325,8 @@ def model_revision(repo_id: str) -> str | None:
     """The commit of a finished model, or None while files are missing."""
     api = _api()
     info = _ask(lambda: api.repo_info(repo_id, repo_type="model"))
-    names = {getattr(item, "rfilename", None) for item in getattr(info, "siblings", None) or []}
-    return commit_id(getattr(info, "sha", None)) if MODEL_FILES <= names else None
+    files, commit = getattr(info, "siblings", None), commit_id(getattr(info, "sha", None))
+    if files is None or commit is None:  # says nothing about what is there
+        raise NoAnswer("Hugging Face answered without the files of the model")
+    names = {getattr(item, "rfilename", None) for item in files}
+    return commit if MODEL_FILES <= names else None

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from armlab import oscompat, paths
 from armlab.config import _Strict
@@ -119,36 +120,81 @@ def limits_file() -> Path:
 
 def load_limits() -> Limits:
     try:
-        data = yaml.safe_load(limits_file().read_text(encoding="utf-8")) or {}
-        return Limits.model_validate(data)
+        data = yaml.safe_load(limits_file().read_text(encoding="utf-8"))
+        return Limits.model_validate({} if data is None else data)
     except FileNotFoundError:
         return Limits()
     except (yaml.YAMLError, UnicodeError, ValidationError):
         raise ValueError("training.yaml must hold only `max_job_usd: <US dollars>`") from None
 
 
+def _size(feature: Any, kinds: tuple[str, ...], length: int) -> list[int] | None:
+    """The shape of a feature as LeRobot reads it, or None when it could not."""
+    if not isinstance(feature, dict) or feature.get("dtype") not in kinds:
+        return None
+    shape = feature.get("shape")
+    if not isinstance(shape, list) or len(shape) != length:
+        return None
+    return shape if all(type(n) is int and n > 0 for n in shape) else None
+
+
 def dataset_problems(info: Any) -> list[str]:
-    """Why ACT cannot learn from a dataset with this ``meta/info.json`` (empty: it can)."""
+    """Why ACT cannot learn from a dataset with this ``meta/info.json`` (empty: it can). What
+    LeRobot would stumble over must be found here: there it has already cost money."""
     if not isinstance(info, dict) or info.get("codebase_version") != "v3.0":
         return ["the dataset is not in the LeRobot v3.0 format"]
     problems = []
     features = info.get("features")
     features = features if isinstance(features, dict) else {}
-    if not info.get("total_frames"):
+    counts = [info.get("total_frames"), info.get("total_episodes")]
+    if not all(type(n) is int and n > 0 for n in counts):
         problems.append("the dataset is empty")
     for name in ("observation.state", "action"):
-        if not isinstance(features.get(name), dict):
+        if name not in features:
             problems.append(f"the dataset has no {name}")
-    shapes = [
-        feature.get("shape")
-        for name, feature in features.items()
-        if name.startswith("observation.image") and isinstance(feature, dict)
-    ]
-    if not shapes:
+        elif _size(features[name], ("float32", "float64"), 1) is None:
+            problems.append(f"{name} has no usable type and shape")
+    sizes = []
+    for name, feature in features.items():
+        if not name.startswith("observation.image"):
+            continue
+        sizes.append(_size(feature, ("video", "image"), 3))
+        names = feature.get("names") if isinstance(feature, dict) else None
+        if sizes[-1] is None or not isinstance(names, list) or len(names) != 3:
+            problems.append(f"{name} has no usable type, shape and names")
+    if not sizes:
         problems.append("the dataset has no camera")
-    elif any(shape != shapes[0] for shape in shapes):
+    elif any(size != sizes[0] for size in sizes):
         problems.append("ACT needs all cameras to record the same size")
     return problems
+
+
+class _Record(BaseModel):
+    """What the rest of the code relies on in the record of a run."""
+
+    id: str
+    dataset: str
+    account: str
+    spec: TrainSpec
+    flavor: str
+    minutes: int
+    max_usd: str | None
+    state: Literal["submitting", "submission_unknown", "scheduling", "running",
+                   "done", "failed", "cancelled"]  # fmt: skip
+    lost: bool
+    empty_lookups: int
+    empty_unix: float | None
+    message: str | None
+    job_id: str | None = Field(pattern=r"^[0-9a-f]{24}$")
+    url: str | None = Field(pattern=r"^https://huggingface\.co/jobs/[A-Za-z0-9._/-]+$")
+    step: int | None
+    output_state: Literal["pending", "verified", "missing"]
+    output_revision: str | None
+    created_at: str
+    finished_unix: float | None
+    checked_at: str | None
+    check_error: str | None
+    finished_at: str | None
 
 
 class RunStore:
@@ -193,6 +239,7 @@ class RunStore:
             "state": "submitting",
             "lost": False,  # failed only because Hugging Face lists no such job
             "empty_lookups": 0,
+            "empty_unix": None,
             "message": None,
             "job_id": None,
             "url": None,
@@ -200,8 +247,7 @@ class RunStore:
             "output_state": "pending",
             "output_revision": None,
             "created_at": now(),
-            "created_unix": time.time(),  # ages: local time jumps with the clock change
-            "finished_unix": None,
+            "finished_unix": None,  # for ages: local time jumps with the clock change
             "checked_at": None,
             "check_error": None,
             "finished_at": None,
@@ -222,6 +268,10 @@ class RunStore:
             if run["state"] in FINISHED and "job_id" not in changes:
                 for key in ("state", "message", "finished_at", "finished_unix"):
                     changes.pop(key, None)
+            if run["state"] == "running" and changes.get("state") == "scheduling":
+                del changes["state"]
+            if (changes.get("step") or 0) < (run["step"] or 0):
+                changes.pop("step", None)
             if run["output_state"] == "verified":
                 changes.pop("output_state", None)
                 changes.pop("output_revision", None)
@@ -234,31 +284,32 @@ class RunStore:
         for attempt in range(10):
             try:
                 run = json.loads(file.read_text(encoding="utf-8"))
-            except FileNotFoundError:
+                if _Record.model_validate(run).id == run_id:
+                    return run
+                break
+            except (FileNotFoundError, ValidationError):
                 break
             except (OSError, ValueError):  # Windows refuses a read while the file is replaced
                 time.sleep(0.01 * (attempt + 1))
-            else:
-                known = isinstance(run, dict) and run.get("id") == run_id
-                if (
-                    known
-                    and isinstance(run.get("spec"), dict)
-                    and run.get("state")
-                    in (
-                        *ACTIVE,
-                        *FINISHED,
-                    )
-                ):
-                    return run
-                break
         raise KeyError(run_id)
+
+    def _read(self) -> tuple[list[dict[str, Any]], list[str]]:
+        try:
+            names = sorted(n for n in os.listdir(self.folder) if n.endswith(".json"))
+        except FileNotFoundError:
+            names = []
+        runs, damaged = [], []
+        for name in names:
+            try:
+                runs.append(self.get(name.removesuffix(".json")))
+            except KeyError:
+                damaged.append(name)
+        return sorted(runs, key=lambda r: (r["created_at"], r["id"]), reverse=True), damaged
 
     def list(self) -> list[dict[str, Any]]:
         """All runs that can be read, newest first."""
-        runs = []
-        for file in self.folder.glob("*.json") if self.folder.is_dir() else []:
-            try:
-                runs.append(self.get(file.stem))
-            except KeyError:
-                continue
-        return sorted(runs, key=lambda r: (str(r.get("created_at")), r["id"]), reverse=True)
+        return self._read()[0]
+
+    def unreadable(self) -> list[str]:
+        """Files of runs that cannot be read: a paid job may be behind each."""
+        return self._read()[1]

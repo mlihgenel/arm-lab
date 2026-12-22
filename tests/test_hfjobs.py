@@ -65,6 +65,7 @@ def hf(monkeypatch):
 
     module, utils = ModuleType("huggingface_hub"), ModuleType("huggingface_hub.utils")
     module.HfApi, module.get_token = HfApi, lambda: SECRET
+    module.constants = SimpleNamespace(HF_DEBUG=False, ENDPOINT="https://huggingface.co")
     utils.build_hf_headers = lambda **kw: {}
     utils.get_session = lambda: SimpleNamespace(get=lambda url, **kw: Response())
     module.utils = utils
@@ -130,7 +131,8 @@ def test_a_job_is_sent_once_with_the_login_only_as_a_secret(hf):
     assert remote.id == job().id and remote.stage == "running"
     ((name, sent),) = hf.calls
     assert name == "run_job"
-    assert sent.pop("secrets") == {"HF_TOKEN": SECRET}
+    # one login for the request and for the job, even if it changes in between
+    assert sent.pop("secrets") == {"HF_TOKEN": SECRET} and sent.pop("token") == SECRET
     assert sent["env"] == {"ARMLAB_RUN_ID": "0123456789ab"} and sent["timeout"] == 1200
     assert SECRET not in str(sent) and SECRET not in repr(remote)
 
@@ -220,10 +222,10 @@ def test_the_log_of_the_old_client_ends_when_the_job_is_quiet(hf, monkeypatch):
     class Stream:
         status_code = 200
 
-        def iter_lines(self, **kw):
-            yield b'data: {"data": "===== Job started at x"}'
-            yield b": keep-alive"
-            yield b'data: {"data": "step 1"}'
+        def iter_content(self, *a, **kw):
+            yield b'data: {"data": "===== Job started at x"}\n\n: keep-'
+            yield b'alive\ndata: {broken\ndata: {"data": "st'
+            yield b'ep 1"}\n'
             raise TimeoutError("nothing for a while")
 
         def raise_for_status(self):
@@ -248,10 +250,12 @@ def test_an_old_client_log_that_never_goes_quiet_is_left(hf, monkeypatch):
     closed = []
 
     class Endless:
-        def iter_lines(self, **kw):
-            for n in range(10**9):
+        def iter_content(self, *a, **kw):
+            for n in range(5):
+                yield f'data: {{"data": "step {n}"}}\n'.encode()
+            for _ in range(10**9):  # and then a line that never ends
                 time.sleep(0.01)
-                yield f'data: {{"data": "step {n}"}}'.encode()
+                yield b"."
 
         def raise_for_status(self):
             pass
@@ -277,6 +281,9 @@ def test_the_old_client_looks_at_every_page_of_the_job_list(hf, monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub.utils._pagination", pages)
     assert hfjobs.find("0123456789ab", "me").id == job().id
     assert hfjobs.find("ffffffffffff", "me") is None
+    rows[:] = ["error"]  # not a list of jobs: says nothing about ours
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs.find("ffffffffffff", "me")
 
 
 def test_the_data_is_looked_up_on_the_hub_and_not_only_in_the_cache(hf, monkeypatch, tmp_path):
@@ -320,3 +327,39 @@ def test_the_hub_time_limit_is_shared(monkeypatch):
     monkeypatch.setattr(hub, "HUB_TIMEOUT_S", 0.05)
     with pytest.raises(hfjobs.NoAnswer):
         hfjobs._ask(lambda: time.sleep(0.5))
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "word"),
+    [("HF_DEBUG", True, "HF_DEBUG"), ("ENDPOINT", "https://hub.example.invalid", "HF_ENDPOINT")],
+)
+def test_no_job_is_sent_where_the_login_or_the_price_would_go_wrong(hf, setting, value, word):
+    """HF_DEBUG prints request bodies, with the job's secrets. Another endpoint would get the
+    login while the price shown comes from huggingface.co."""
+    hfjobs.check_client()
+    setattr(sys.modules["huggingface_hub"].constants, setting, value)
+    for call in (hfjobs.check_client, submit):
+        with pytest.raises(hfjobs.Rejected, match=word):
+            call()
+    assert not hf.calls
+
+
+def test_the_installed_client_has_these_switches():
+    constants = pytest.importorskip("huggingface_hub").constants
+    assert isinstance(constants.HF_DEBUG, bool) and constants.ENDPOINT.startswith("https://")
+
+
+def test_a_model_answer_without_a_file_list_is_no_answer(hf):
+    files = [SimpleNamespace(rfilename=name) for name in hfjobs.MODEL_FILES]
+    answers = [
+        SimpleNamespace(sha="c" * 40, siblings=files),
+        SimpleNamespace(sha="c" * 40, siblings=files[:1]),
+        SimpleNamespace(sha="c" * 40),
+        SimpleNamespace(siblings=files),
+    ]
+    hf.api.repo_info = lambda self, repo_id, **kw: answers.pop(0)
+    assert hfjobs.model_revision("me/m") == "c" * 40
+    assert hfjobs.model_revision("me/m") is None
+    for _ in range(2):
+        with pytest.raises(hfjobs.NoAnswer):
+            hfjobs.model_revision("me/m")

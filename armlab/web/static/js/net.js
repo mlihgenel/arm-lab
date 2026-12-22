@@ -160,6 +160,7 @@ const netMixin = {
           } else ws.send("ping");
           lastPingAt = now;
         }
+        if (this.operator && next.operator !== true) this.lostControl();
         this.operator = next.operator === true;
         if (next.v !== undefined && next.v !== SUPPORTED_SCHEMA && !versionWarned) {
           versionWarned = true;

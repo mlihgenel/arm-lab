@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -91,17 +92,30 @@ def test_the_limit_comes_from_training_yaml(tmp_path, monkeypatch):
     file = paths.config_dir() / "training.yaml"
     file.write_text("max_job_usd: 2.5\n")
     assert training.load_limits().max_job_usd == Decimal("2.5")
-    for bad in ("max_job_usd: -1\n", "max_job_usd: .inf\n", "other: 1\n", "- 1\n", "a: [\n"):
+    for bad in (
+        "max_job_usd: -1\n",
+        "max_job_usd: .inf\n",
+        "other: 1\n",
+        "- 1\n",
+        "a: [\n",
+        "false\n",
+        "0\n",
+    ):
         file.write_text(bad)
         with pytest.raises(ValueError, match="training.yaml"):
             training.load_limits()
+
+
+def camera(height, width, **changes):
+    names = ["height", "width", "channels"]
+    return {"dtype": "video", "shape": [height, width, 3], "names": names, **changes}
 
 
 def info(**features):
     base = {
         "action": {"dtype": "float32", "shape": [6]},
         "observation.state": {"dtype": "float32", "shape": [6]},
-        "observation.images.front": {"dtype": "video", "shape": [480, 640, 3]},
+        "observation.images.front": camera(480, 640),
     }
     base.update(features)
     return {
@@ -114,7 +128,7 @@ def info(**features):
 
 def test_a_normal_recording_can_be_trained():
     assert training.dataset_problems(info()) == []
-    two = {"observation.images.wrist": {"dtype": "video", "shape": [480, 640, 3]}}
+    two = {"observation.images.wrist": camera(480, 640)}
     assert training.dataset_problems(info(**two)) == []
 
 
@@ -122,7 +136,16 @@ def test_a_normal_recording_can_be_trained():
     ("damaged", "word"),
     [
         (info(**{"observation.images.front": None}), "camera"),
-        (info(**{"observation.images.w": {"dtype": "video", "shape": [240, 320, 3]}}), "same size"),
+        (info(**{"observation.images.w": camera(240, 320)}), "same size"),
+        (info(**{"observation.images.front": {"dtype": "video"}}), "observation.images.front"),
+        (info(**{"observation.images.front": camera(0, 640)}), "observation.images.front"),
+        (info(**{"observation.images.front": camera(480, 640, names=None)}), "images.front"),
+        (info(**{"observation.images.front": camera(480, 640, dtype="x")}), "images.front"),
+        (info(**{"observation.state": {"dtype": "float32"}}), "observation.state"),
+        (info(action={"shape": [6]}), "action"),
+        (info(action={"dtype": "float32", "shape": [0]}), "action"),
+        ({**info(), "total_frames": "500"}, "empty"),
+        ({**info(), "total_episodes": 0}, "empty"),
         (info(**{"observation.state": None}), "observation.state"),
         (info(action=None), "action"),
         ({**info(), "codebase_version": "v2.1"}, "v3.0"),
@@ -162,3 +185,27 @@ def test_damaged_and_foreign_files_do_not_break_the_list(store):
 def test_a_run_id_is_never_a_path(store, run_id):
     with pytest.raises(KeyError):
         store.get(run_id)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"spec": {}},
+        {"account": None},
+        {"output_state": "x"},
+        {"finished_unix": "now"},
+        {"url": "javascript:alert(1)"},
+        {"job_id": "../x"},
+    ],
+)
+def test_a_record_with_damaged_fields_is_named_and_not_used(store, damage):
+    run = store.new(spec=spec(), dataset="demo", account="me", flavor="t4-small", minutes=20)
+    bad = {**run, "id": "0123456789ab", **damage}
+    (store.folder / "0123456789ab.json").write_text(json.dumps(bad))
+    assert [r["id"] for r in store.list()] == [run["id"]]
+    assert store.unreadable() == ["0123456789ab.json"]
+
+
+def test_a_real_dataset_can_be_trained():
+    file = Path(__file__).parent / "fixtures" / "lr044_tiny" / "meta" / "info.json"
+    assert training.dataset_problems(json.loads(file.read_text())) == []

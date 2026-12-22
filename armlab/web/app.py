@@ -612,8 +612,17 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
             return reply(409, error=str(exc))
         except ValueError as exc:
             return reply(400, error=str(exc))
+        except trainruns.MaybeStarted as exc:
+            return reply(500, error=str(exc))
         except (RuntimeError, OSError) as exc:
             return reply(409, error=str(exc))
+
+    asked: dict[str, float] = {}  # when each unfinished training was last asked about
+
+    def listed() -> list[dict]:
+        """The newest ones, and older ones that are still open: they cost money."""
+        runs = training.RunStore().list()
+        return [r for n, r in enumerate(runs) if n < 50 or trainruns.needs_refresh(r)]
 
     async def training_request(request: Request, *more: str) -> dict:
         body = _parse_json(await request.body())
@@ -633,9 +642,7 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
 
     @app.get("/api/training")
     async def list_trainings() -> JSONResponse:
-        return await answer(
-            lambda: {"runs": [trainruns.public(run) for run in training.RunStore().list()[:50]]}
-        )
+        return await answer(lambda: {"runs": [trainruns.public(run) for run in listed()]})
 
     @app.get("/api/training/hardware")
     async def training_hardware() -> JSONResponse:
@@ -688,15 +695,18 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     @app.post("/api/training/refresh")
     async def refresh_trainings() -> JSONResponse:
         def refresh() -> dict:
-            shown, until = [], time.monotonic() + TRAINING_REFRESH_S
-            for run in training.RunStore().list()[:50]:
-                if trainruns.needs_refresh(run) and time.monotonic() < until:
-                    try:
-                        run = trainruns.refresh(run["id"])
-                    except (KeyError, OSError) as exc:  # the others can still be asked about
-                        log.warning("training %s: %s", run["id"], type(exc).__name__)
-                shown.append(trainruns.public(run))
-            return {"runs": shown}
+            until = time.monotonic() + TRAINING_REFRESH_S
+            runs = {run["id"]: run for run in listed()}
+            waiting = [i for i, run in runs.items() if trainruns.needs_refresh(run)]
+            for run_id in sorted(waiting, key=lambda i: asked.get(i, 0.0)):
+                try:
+                    runs[run_id] = trainruns.refresh(run_id)
+                except (KeyError, OSError) as exc:  # the others can still be asked about
+                    log.warning("training %s: %s", run_id, type(exc).__name__)
+                asked[run_id] = time.monotonic()
+                if asked[run_id] >= until:
+                    break
+            return {"runs": [trainruns.public(run) for run in runs.values()]}
 
         return await answer(refresh)
 

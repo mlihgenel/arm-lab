@@ -536,6 +536,7 @@
                   <dt x-text="T.trainModel"></dt><dd class="mono path" x-text="trainReview.plan.output"></dd>
                 </dl>
                 <small class="bad" x-show="trainReview.plan.local_changes" x-text="T.trainLocalChanges"></small>
+                <small class="bad" x-show="trainReview.plan.maybe_running?.length" x-text="T.trainMaybeRunning(trainReview.plan.maybe_running || [])"></small>
                 <small x-text="T.trainLogin"></small>
                 <div>
                   <button type="button" class="btn small primary" @click="approveTraining()" x-text="T.approveTraining"></button>

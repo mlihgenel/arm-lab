@@ -17,6 +17,7 @@ PLAN = {
     "episodes": 2,
     "frames": 500,
     "local_changes": False,
+    "maybe_running": [],
     "output": "me/demo-act-…",
     "steps": 2000,
     "batch_size": 8,
@@ -69,6 +70,7 @@ def flow(tmp_path, monkeypatch):
 
 def terminal(monkeypatch, answer):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda prompt="": answer)
 
 
@@ -101,6 +103,28 @@ def test_a_script_cannot_start_a_paid_job(flow, monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
     assert main(["train", "start", flow.path]) == 2
     assert flow.calls == [] and "terminal" in capsys.readouterr().err
+
+
+def test_nothing_is_started_when_the_cost_goes_to_a_file(flow, monkeypatch, capsys):
+    terminal(monkeypatch, "yes")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False, raising=False)
+    assert main(["train", "start", flow.path]) == 2
+    assert flow.calls == [] and "terminal" in capsys.readouterr().err
+
+
+def test_a_training_that_failed_at_once_is_not_said_to_go_on(flow, monkeypatch, capsys):
+    terminal(monkeypatch, "yes")
+    flow("start", {**RUN, "state": "failed", "message": "image not found"})
+    assert main(["train", "start", flow.path]) == 1
+    out = capsys.readouterr().out
+    assert "image not found" in out and "goes on" not in out
+
+
+def test_an_earlier_training_that_may_be_running_is_said(flow, capsys):
+    flow("preview", {**PLAN, "maybe_running": ["0123456789ab"]})
+    main(["train", "plan", flow.path])
+    out = capsys.readouterr().out
+    assert "0123456789ab" in out and "both cost" in out
 
 
 def test_an_unknown_submission_says_not_to_start_again(flow, monkeypatch, capsys):

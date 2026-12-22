@@ -18,9 +18,13 @@ INFO = {
     "total_episodes": 2,
     "total_frames": 500,
     "features": {
-        "action": {"shape": [6]},
-        "observation.state": {"shape": [6]},
-        "observation.images.front": {"dtype": "video", "shape": [480, 640, 3]},
+        "action": {"dtype": "float32", "shape": [6]},
+        "observation.state": {"dtype": "float32", "shape": [6]},
+        "observation.images.front": {
+            "dtype": "video",
+            "shape": [480, 640, 3],
+            "names": ["height", "width", "channels"],
+        },
     },
 }
 
@@ -59,6 +63,7 @@ def cloud(monkeypatch):
     flavors = lambda: [hfjobs.Flavor("t4-small", "T4", "T4", "16 GB", c.price, True)]  # noqa: E731
     monkeypatch.setattr(hub, "account", lambda: {"state": "signed_in", "user": c.user})
     monkeypatch.setattr(hfjobs, "hardware", flavors)
+    monkeypatch.setattr(hfjobs, "check_client", lambda: None)
     monkeypatch.setattr(hfjobs, "dataset_info", lambda repo, revision: c.info)
     monkeypatch.setattr(hfjobs, "create_model", create)
     monkeypatch.setattr(hfjobs, "submit", submit)
@@ -240,7 +245,7 @@ def test_a_lost_job_that_already_ended_shows_its_model_at_once(data, cloud):
 def test_a_job_that_never_shows_up_was_not_started(data, cloud, monkeypatch):
     cloud.submit = fails(hfjobs.NoAnswer("timeout"))
     run = begin(data)
-    monkeypatch.setattr(trainruns, "LOST_AFTER_S", -1)
+    monkeypatch.setattr(trainruns, "LOOKUP_GAP_S", -1)
     cloud.find = fails(hfjobs.NoAnswer("offline"))
     for _ in range(5):  # no answer is not "no such job"
         assert trainruns.refresh(run["id"])["state"] == "submission_unknown"
@@ -258,7 +263,8 @@ def test_a_clock_that_jumps_does_not_make_a_job_lost(data, cloud, monkeypatch):
     cloud.submit = fails(hfjobs.NoAnswer("timeout"))
     run = begin(data)
     monkeypatch.setattr(trainruns.time, "time", lambda: 4e9)
-    assert trainruns.refresh(run["id"])["state"] == "submission_unknown"
+    for _ in range(5):  # one jump is not three answers that lie minutes apart
+        assert trainruns.refresh(run["id"])["state"] == "submission_unknown"
 
 
 def test_a_refused_job_is_not_looked_for(data, cloud):
@@ -404,3 +410,88 @@ def test_model_names_are_valid_repositories(name):
     repo = trainruns.output_name("me", name, "0123456789ab")
     assert hub.REPO_ID.fullmatch(repo) and "--" not in repo and ".." not in repo
     assert repo.endswith("-act-0123456789ab")
+
+
+def lose(data, cloud, monkeypatch):
+    """A training that Hugging Face did not answer for and then never listed."""
+    cloud.submit = fails(hfjobs.NoAnswer("timeout"))
+    run = begin(data)
+    with monkeypatch.context() as m:
+        m.setattr(trainruns, "LOOKUP_GAP_S", -1)
+        for _ in range(3):
+            run = trainruns.refresh(run["id"])
+    assert run["state"] == "failed" and run["lost"]
+    cloud.submit = lambda: remote()
+    return run
+
+
+def test_a_record_that_cannot_be_read_does_not_free_a_used_approval(data, cloud, monkeypatch):
+    approval = trainruns.preview(data, OPTIONS)["approval"]
+    first = trainruns.start(data, OPTIONS, approval)
+    file = training.RunStore().folder / f"{first['id']}.json"
+    kept = file.read_text()
+    file.write_text("{")
+    with pytest.raises(Refused, match=file.name):
+        trainruns.start(data, OPTIONS, approval)
+    with pytest.raises(Refused, match=file.name):
+        trainruns.preview(data, OPTIONS)
+    assert len(cloud.submitted) == 1
+    file.write_text(kept)
+    assert trainruns.preview(data, OPTIONS)["approval"] != approval
+
+
+def test_a_lost_training_is_looked_for_again_before_the_next_one(data, cloud, monkeypatch):
+    lost = lose(data, cloud, monkeypatch)
+    assert "most likely" in lost["message"]
+    plan = trainruns.preview(data, OPTIONS)
+    assert plan["maybe_running"] == [lost["id"]]  # the user is told before paying again
+    cloud.find = lambda: remote("running")
+    with pytest.raises(ReviewAgain):  # it did start: that approval was given without knowing it
+        trainruns.start(data, OPTIONS, plan["approval"])
+    assert len(cloud.submitted) == 1
+    assert training.RunStore().get(lost["id"])["state"] == "running"
+    assert trainruns.preview(data, OPTIONS)["maybe_running"] == []
+
+
+def test_no_new_training_while_a_lost_one_cannot_be_looked_for(data, cloud, monkeypatch):
+    lost = lose(data, cloud, monkeypatch)
+    cloud.find = fails(hfjobs.NoAnswer("offline"))
+    with pytest.raises(Refused, match=lost["id"]):
+        trainruns.preview(data, OPTIONS)
+
+
+def test_a_full_disk_after_a_lost_answer_says_that_it_may_be_running(data, cloud, monkeypatch):
+    def no_answer():
+        full = fails(OSError("no space"))
+        monkeypatch.setattr(training.oscompat, "atomic_write_text", lambda *a, **kw: full())
+        raise hfjobs.NoAnswer("timeout")
+
+    cloud.submit = no_answer
+    with pytest.raises(RuntimeError, match="may be running.*settings/jobs"):
+        begin(data)
+
+
+def test_a_full_disk_does_not_hide_why_a_job_was_refused(data, cloud, monkeypatch):
+    def refused():
+        full = fails(OSError("no space"))
+        monkeypatch.setattr(training.oscompat, "atomic_write_text", lambda *a, **kw: full())
+        raise hfjobs.Rejected("not enough credit")
+
+    cloud.submit = refused
+    with pytest.raises(hfjobs.Rejected, match="credit"):
+        begin(data)
+
+
+def test_a_late_answer_does_not_turn_progress_back(data, cloud):
+    run = trainruns.refresh(begin(data)["id"])
+    assert (run["state"], run["step"]) == ("running", 920)
+    store = training.RunStore()
+    late = store.change(run["id"], state="scheduling", step=300)
+    assert (late["state"], late["step"]) == ("running", 920)
+
+
+def test_a_client_that_is_not_safe_stops_before_anything_is_made(data, cloud, monkeypatch):
+    monkeypatch.setattr(hfjobs, "check_client", fails(hfjobs.Rejected("HF_DEBUG is on")))
+    with pytest.raises(hfjobs.Rejected, match="HF_DEBUG"):
+        trainruns.preview(data, OPTIONS)
+    assert not cloud.created and not cloud.submitted

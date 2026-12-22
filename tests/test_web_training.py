@@ -166,6 +166,44 @@ def test_one_broken_run_does_not_hide_the_others(client, monkeypatch):
     assert shown[0]["open"] is True
 
 
+def test_a_start_that_could_not_be_saved_is_not_called_not_started(client, monkeypatch):
+    monkeypatch.setattr(trainruns, "start", raises(trainruns.MaybeStarted("it may be running")))
+    answer = client.post("/api/training/start", json={**BODY, "approval": APPROVAL})
+    assert answer.status_code == 500 and answer.json()["error"] == "it may be running"
+    _run_panel_script(
+        SETUP
+        + """
+    answer = { "/hardware": respond(hardware), "/preview": respond(cheap),
+      "/start": respond({ error: "it may be running" }, 500) };
+    await view.prepareTraining(row);
+    await view.reviewTraining();
+    await view.approveTraining();
+    assert.equal(view.datasetError("d1", "train"), "it may be running");
+    """
+    )
+
+
+def test_every_open_training_gets_its_turn(client, monkeypatch):
+    """Slow answers must not keep the older ones from being asked, nor 50 newer ones hide them."""
+    ended = dict(RUN, state="done", output_state="verified")
+    runs = [dict(RUN, id=f"{n:012x}") for n in range(2)]
+    runs += [dict(ended, id=f"{n:012x}") for n in range(2, 62)] + [dict(RUN, id="e" * 12)]
+    monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: runs))
+    monkeypatch.setattr(webapp, "TRAINING_REFRESH_S", -1)  # each question uses up all the time
+    asked = []
+
+    def refresh(run_id):
+        asked.append(run_id)
+        return next(r for r in runs if r["id"] == run_id)
+
+    monkeypatch.setattr(trainruns, "refresh", refresh)
+    for _ in range(3):
+        shown = client.post("/api/training/refresh").json()["runs"]
+    assert sorted(asked) == sorted([runs[0]["id"], runs[1]["id"], "e" * 12])
+    assert len(shown) == 51 and shown[-1]["id"] == "e" * 12
+    assert client.get("/api/training").json()["runs"][-1]["id"] == "e" * 12
+
+
 def test_log_and_cancel(client, monkeypatch):
     monkeypatch.setattr(trainruns, "log_tail", lambda i, n: f"{i} {n}")
     monkeypatch.setattr(trainruns, "cancel", lambda i: dict(RUN, state="cancelled"))
@@ -299,6 +337,54 @@ def test_editing_leaving_or_losing_control_drops_the_review():
     )
 
 
+def test_an_answer_after_control_was_lost_opens_no_question():
+    _run_panel_script(
+        SETUP
+        + """
+    answer = { "/hardware": respond(hardware), "/preview": respond(cheap) };
+    await view.prepareTraining(row);
+    const waiting = view.reviewTraining();
+    view.operator = false;
+    await waiting;
+    assert.equal(view.confirmKey(), "");
+    view.operator = true;
+    await view.reviewTraining();
+    view.askCancelTraining("1");
+    view.lostControl();
+    assert.equal(view.confirmKey(), "");
+    """
+    )
+
+
+def test_leaving_the_jobs_page_stops_asking():
+    _run_panel_script(
+        SETUP
+        + """
+    const run = { id: "1", dataset: "demo", state: "running", steps: 2000, open: true };
+    view.page = "jobs";
+    answer = { "/api/training": respond({ runs: [run] }), "/refresh": respond({ runs: [run] }) };
+    const waiting = view.loadTraining();
+    view.page = "control";
+    await waiting;
+    assert.ok(!calls.some(([url]) => url.endsWith("/refresh")));
+    """
+    )
+
+
+def test_the_question_to_stop_a_training_closes_when_it_ends():
+    _run_panel_script(
+        SETUP
+        + """
+    const run = { id: "1", dataset: "demo", state: "done", steps: 2000, open: false };
+    view.page = "jobs";
+    view.askCancelTraining("1");
+    answer = { "/api/training": respond({ runs: [run] }) };
+    await view.loadTraining();
+    assert.equal(view.confirmKey(), "");
+    """
+    )
+
+
 def test_the_training_list_says_what_is_known_and_when():
     _run_panel_script(
         SETUP
@@ -357,5 +443,13 @@ def test_send_and_train_are_open_steps_of_the_workflow():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     for part in ("prepareTraining(", "reviewTraining()", "approveTraining()", "trainingRows()"):
         assert part in html
-    for field in ("account", "revision", "output", "max_usd", "local_changes", "minutes"):
+    for field in (
+        "account",
+        "revision",
+        "output",
+        "max_usd",
+        "local_changes",
+        "maybe_running",
+        "minutes",
+    ):
         assert f"trainReview.plan.{field}" in html
