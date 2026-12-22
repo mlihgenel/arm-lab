@@ -143,20 +143,105 @@ function renderDiagnostics(now) {
   if (!view || !diagnosticsVisible(view) || now - lastDiagnosticRender < 1000) return;
   lastDiagnosticRender = now;
   view.diagnosticNow = now;
+  if (view.diagnosticTab === "log") {
+    view.diagnosticPaths = {};
+    return;
+  }
   const samples = diagnosticHistory.window(now);
   const keys = new Set(samples.flatMap((slot) => Object.keys(slot || {})));
-  keys.delete("rttAt");
-  view.diagnosticPaths = Object.fromEntries([...keys].map((key) => [key, diagnosticPath(samples, key)]));
+  const visible = view.diagnosticTab === "arms"
+    ? ARMS.flatMap((arm) => view.diagnosticRobotRows(arm))
+    : view.visibleDiagnosticSections().flatMap((section) => section.rows);
+  const keysToDraw = visible.filter((row) => row.chart !== false && keys.has(row.key));
+  view.diagnosticPaths = Object.fromEntries(keysToDraw.map(({ key }) => [key, diagnosticPath(samples, key)]));
 }
 
 const diagnosticsMixin = {
+    diagnosticTab: null, // set by route before the page opens
+    diagnosticErrors: false,
+    diagnosticLog() {
+      return this.diagnosticErrors ? this.log.filter((entry) => entry.kind === "error") : this.log;
+    },
+    diagnosticFresh() {
+      const age = this.diagnosticSnapshotAge();
+      return this.connected && this.statusReady && !this.status.worker_stale && !this.status.transitioning &&
+        age !== null && age <= STATUS_TIMEOUT_MS;
+    },
+    diagnosticArmsLive() {
+      return this.diagnosticFresh() && Boolean(BADGE[this.status.state]) && !NOT_CONNECTED.includes(this.status.state) &&
+        !ARMS.some((arm) => this.status.health_samples?.[arm]?.live === false);
+    },
+    diagnosticIssueTab() {
+      const s = this.status;
+      if (s.failure_hint === "save_failed") return "computer";
+      if (s.failure_hint === "link_lost" || s.worker_stale) return "connection";
+      if (s.failure_hint) return "arms";
+      if (s.camera?.problem || Object.values(s.cameras || {}).some((c) => c.problem)) return "cameras";
+      return "arms";
+    },
+    diagnosticSummary() {
+      const s = this.status, d = T.diagnostics;
+      const single = (level, text, tab) => ({ level, items: [{ text, tab }] });
+      if (!this.diagnosticFresh()) return single("unknown", d.unknown, "connection");
+      const danger = [], warn = [];
+      const hint = s.failure_hint;
+      if (hint || s.state === "ERROR" || s.state === "ESTOP") {
+        const fallback = s.state === "ESTOP" ? T.estopActive : d.error;
+        danger.push({ text: T.hints[hint] || s.message || fallback, tab: this.diagnosticIssueTab() });
+      }
+      const disconnected = NOT_CONNECTED.includes(s.state);
+      if (!disconnected || danger.length) {
+        const cameras = Object.entries(s.cameras || {});
+        if (s.camera?.problem && !cameras.some(([, cam]) => cam.primary || cam.problem)) {
+          danger.push({ text: d.noFrames, tab: "cameras" });
+        }
+        for (const [name, cam] of cameras) {
+          if (cam.problem || (cam.primary && s.camera?.problem)) {
+            danger.push({ text: d.cameraProblem(name), tab: "cameras" });
+          } else if (cam.ready === false && !disconnected) {
+            warn.push({ text: d.cameraWaiting(name), tab: "cameras" });
+          }
+        }
+        for (const arm of ARMS) {
+          if (s.calibration?.[arm]?.match === false && hint !== "calib_mismatch") {
+            danger.push({ text: d.mismatch(arm), tab: "arms" });
+          }
+          if (s.health_samples?.[arm]?.live === false) continue;
+          const voltage = this.voltRow(arm);
+          if (voltage.level && hint !== "undervolt") {
+            (voltage.level === "stop" ? danger : warn).push({ text: d.low(arm, voltage.text), tab: "arms" });
+          }
+          const hot = this.tempCells(arm).filter((cell) => cell.level);
+          const cell = hot.find((c) => c.level === "stop") || hot[0];
+          if (cell && hint !== "overtemp") {
+            (cell.level === "stop" ? danger : warn).push({ text: d.hot(arm, cell.label, cell.text), tab: "arms" });
+          }
+        }
+      }
+      if (this.doctorReport?.failed || this.doctorReport?.warnings) {
+        const when = this.doctorCheckedAt ? " · " + T.doctor.checked(this.doctorCheckedAt) : "";
+        warn.push({ text: T.doctor.title + " · " + T.doctor.summary(this.doctorReport) + when, tab: "computer" });
+      }
+      if (danger.length || warn.length) {
+        return { level: danger.length ? "danger" : "warn", items: [...danger, ...warn] };
+      }
+      if (disconnected) return single("unknown", d.connect, "arms");
+      if (!this.diagnosticArmsLive()) return single("unknown", d.unknown, "arms");
+      return single("ok", d.fine, "arms");
+    },
+    visibleDiagnosticSections() {
+      if (this.diagnosticTab === "arms" || this.diagnosticTab === "log") return [];
+      const sections = this.diagnosticSections();
+      return this.diagnosticTab ? sections.filter((section) => section.tab === this.diagnosticTab) : sections;
+    },
     diagnosticNow: 0,
     diagnosticPaths: {},
     diagnosticSnapshotAge() {
       return diagnosticAge(0, diagnosticClock.snapshot, this.diagnosticNow);
     },
     diagnosticSnapshotText() {
-      return T.diagnostics.snapshotAge(diagnosticValue(this.diagnosticSnapshotAge(), "ms"));
+      const age = this.diagnosticSnapshotAge();
+      return age === null ? T.diagnostics.unknown : T.diagnostics.snapshotAge(diagnosticValue(age, "ms"));
     },
     diagnosticHealthAge(arm) {
       const sample = this.status.health_samples?.[arm];
@@ -204,11 +289,11 @@ const diagnosticsMixin = {
       const rttAge = diagnosticAge(0, diagnosticClock.rttAt, this.diagnosticNow);
       const rtt = rttAge === null || rttAge > 3000 ? null : diagnosticClock.rtt;
       return [
-        { key: "control", title: T.pages.control, rows: [
+        { key: "control", tab: "loop", title: T.loop, rows: [
           row("hz", d.loopRate, s.hz, "Hz"), ...metrics(T.metrics),
         ] },
-        { key: "cameras", title: T.camList, rows: [...cameras, ...metrics(T.cameraMetrics)] },
-        { key: "system", title: d.system, detail: this.machineName() || T.none, rows: [
+        { key: "cameras", tab: "cameras", title: T.camList, rows: [...cameras, ...metrics(T.cameraMetrics)] },
+        { key: "system", tab: "computer", title: d.system, detail: this.machineName() || T.none, rows: [
           row("cpu_agent_pct", T.cpuAgent, host.cpu_agent_pct, "%"),
           { key: "cpu_total_pct", label: d.cpuTotal, value: Number.isFinite(host.cpu_total_pct)
             ? diagnosticValue(host.cpu_total_pct, "%") : d.linuxOnly },
@@ -216,7 +301,7 @@ const diagnosticsMixin = {
           row("temp_c", d.hostTemperature, host.temp_c, "°C"),
           row("disk_free_gb", d.diskFree, host.disk_free_gb, "GB"),
         ] },
-        { key: "connection", title: d.connection, rows: [
+        { key: "connection", tab: "connection", title: d.connection, rows: [
           { key: "ws", label: d.websocket, value: this.connected ? T.connected : T.disconnected },
           row("rtt", d.rtt, rtt, "ms"),
           row("rttAge", d.rttAge, rttAge, "ms"),
