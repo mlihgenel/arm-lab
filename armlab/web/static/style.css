@@ -861,7 +861,8 @@
      Here, not in layout: it must win over the ratio that the components give a picture. */
   @media (min-width: 1081px) {
     .main { display: flex; flex-direction: column; min-height: 100dvh; }
-    .page-control, .page-record { flex: 1; width: 100%; align-items: stretch; padding-bottom: 20px; }
+    .content { width: 100%; }  /* in a flex column the auto margins would shrink it to its text */
+    .page-control, .page-record { flex: 1; align-items: stretch; padding-bottom: 20px; }
     .page-control, .is-recording { grid-template-rows: minmax(240px, 1fr) auto; }
     .page-record:not(.is-recording) { grid-template-rows: repeat(2, minmax(200px, 1fr)); }
     .page-record:not(.is-recording) .session { overflow: auto; contain: size; }
