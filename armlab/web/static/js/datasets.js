@@ -37,6 +37,21 @@ function datasetStatus(d) {
   return d.hub_revision ? is("unverified", "") : is("local", "");
 }
 
+// The episodes with a timing problem, each with what was measured. Empty when the agent does not
+// tell all of them.
+function timingEpisodes(d) {
+  const list = d.timing_episodes || [];
+  if (list.length !== d.timing_problems) return [];
+  return list.map((e) => ({ index: e.index, text: T.timingEpisode(e) }));
+}
+
+function timingText(d, episodes) {
+  if (!d.timing_problems) return "";
+  if (!episodes.length) return T.timingProblems(d.timing_problems);
+  if (episodes.length === 1) return episodes[0].text;
+  return `${T.timingProblems(episodes.length)}: ${episodesText(episodes.map((e) => e.index))}`;
+}
+
 // [1, 4, 5, 6] (from 0) -> "2, 5-7" (from 1), what parseEpisodes reads back
 function episodesText(episodes) {
   const runs = [];
@@ -240,11 +255,15 @@ const datasetsMixin = {
       const typed = this.episodesToDelete.trim();
       const parsed = typed ? parseEpisodes(typed) : [];
       const chosen = new Set(parsed || []);
+      const marks = new Map((d.timingEpisodes || []).map((e) => [e.index, e.text]));
       const outside = total > 0 && [...chosen].some((n) => n >= total);
       const why = !parsed ? T.episodesBad : outside ? T.episodesRange(total)
         : total > 0 && chosen.size >= total ? T.episodesAll : "";
       return {
-        boxes: Array.from({ length: total }, (_, n) => ({ n: n + 1, on: chosen.has(n) })),
+        boxes: Array.from({ length: total }, (_, n) => {
+          const why = marks.get(n) || "";
+          return { n: n + 1, on: chosen.has(n), why, name: why || T.episodeName(n + 1) };
+        }),
         count: chosen.size,
         text: total > 0 && !why ? T.episodesChosen(chosen.size, total - chosen.size) : "",
         why,
@@ -306,6 +325,7 @@ const datasetsMixin = {
       const datasets = this.datasets;
       return memoized(datasets, "datasetRows", () => datasets.map((d) => {
         const status = datasetStatus(d);
+        const timing = timingEpisodes(d);
         const attention = ["linked", "incomplete", "invalid", "timing"].includes(status.key);
         return {
           id: d.dataset_id,
@@ -344,7 +364,8 @@ const datasetsMixin = {
           canEdit: canEdit(d),
           canDelete: !d.linked && d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
           problems: (d.problems || []).join(" · "),
-          timing: d.timing_problems ? T.timingProblems(d.timing_problems) : "",
+          timing: timingText(d, timing),
+          timingEpisodes: timing,
           date: d.created_at ? shortDate(d.created_at) : T.none,
           day: dayText(d.created_at),
           root: T.rootKinds[d.root_kind] || d.root_kind || T.none,

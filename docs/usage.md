@@ -448,8 +448,8 @@ with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset
 
 While a session runs, the panel shows how the last episode went: its frames and how many reused
 the previous camera frame. An episode is marked with a **timing problem** when it has over 3%
-fewer frames than its duration needs, or over 5% reused camera frames; the Datasets page counts
-those episodes.
+fewer frames than its duration needs, or over 5% reused camera frames. The page of a dataset
+says which episode it was and what was measured, and the **Edit** tab marks it.
 
 While an episode is recorded, its camera frames are stored uncompressed and encoded into video
 afterwards: a 640×480 camera needs about 1.7 GB per minute of episode. The Record page shows the

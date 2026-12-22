@@ -747,6 +747,9 @@
   .file-list li + li { border-top: 1px solid var(--line); }
   .episode-boxes { display: flex; flex-wrap: wrap; gap: 8px; max-height: 292px; overflow: auto; padding: 4px; }
   .episode-boxes button { width: 54px; height: 44px; font: 500 15px var(--sans); color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+  .episode-boxes button.marked { border: 2px solid var(--warn); }
+  .episode-boxes button.marked::after { content: " !"; font-weight: 700; color: var(--warn); }
+  .episode-marks ul { max-height: 160px; margin: 4px 0 0; padding-left: 20px; overflow: auto; }
   .episode-boxes button[aria-pressed="true"] { font-weight: 700; text-decoration: line-through; color: var(--danger); background: var(--danger-bg); border: 2px solid var(--danger); }
   .episode-boxes button:disabled { color: var(--ink-3); cursor: not-allowed; }
   /* training: the Training and Activity pages */

@@ -7,8 +7,14 @@
                   <fieldset :disabled="!operator" aria-describedby="edit-why">
                     <div class="episode-boxes" role="group" :aria-label="T.colEpisodes">
                       <template x-for="b in episodeChoice(d).boxes" :key="b.n">
-                        <button type="button" :aria-pressed="b.on" :aria-label="T.episodeName(b.n)" @click="toggleEpisode(d, b.n)" x-text="b.n"></button>
+                        <button type="button" :class="{ marked: b.why }" :aria-pressed="b.on" :aria-label="b.name" :title="b.why" @click="toggleEpisode(d, b.n)" x-text="b.n"></button>
                       </template>
+                    </div>
+                    <div class="episode-marks" x-show="d.timingEpisodes.length">
+                      <p class="hint" x-text="T.timingMarks"></p>
+                      <ul>
+                        <template x-for="e in d.timingEpisodes" :key="e.index"><li x-text="e.text"></li></template>
+                      </ul>
                     </div>
                     <div class="row">
                       <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>

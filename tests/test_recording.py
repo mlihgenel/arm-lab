@@ -547,6 +547,31 @@ def test_list_datasets_shows_check_results_and_timing_problems(tmp_path):
     row = list_datasets(tmp_path, [])[0]
     assert row["recording_status"] == "invalid" and row["problems"] == ["bad video"]
     assert row["timing_problems"] == 1
+    assert row["timing_episodes"] == [], "without its number it cannot be named"
+
+
+def test_list_datasets_names_the_episodes_with_timing_problems(tmp_path):
+    ds = MockDataset(tmp_path / "demo", "local/demo", "t", 30)
+    ds.close()
+    info = ds.path / "meta" / "info.json"
+    meta = json.loads(info.read_text(encoding="utf-8"))
+    info.write_text(json.dumps({**meta, "fps": 30, "total_episodes": 5}), encoding="utf-8")
+    good = {"timing_ok": True, "index": 0, "frames": 300, "wall_s": 10.0, "dup_frames": 9}
+    reused = {"timing_ok": False, "index": 4, "frames": 434, "wall_s": 14.45, "dup_frames": 23}
+    short = {"timing_ok": False, "index": 1, "frames": 280, "wall_s": 10.0, "dup_frames": 2}
+    damaged = [
+        {"timing_ok": False, "index": "<b>", "frames": 1, "wall_s": 1, "dup_frames": 1},
+        {"timing_ok": False, "index": 5, "frames": 1, "wall_s": 1, "dup_frames": 1},
+        {"timing_ok": False, "index": 2, "frames": None, "wall_s": "x"},
+    ]
+    write_sidecar(ds.path, {"episodes": [good, reused, short, *damaged]})
+    row = list_datasets(tmp_path, [])[0]
+    assert row["timing_episodes"] == [
+        {"index": 1, "frames": 280, "dup_frames": 2, "missing": 20},
+        {"index": 2, "frames": None, "dup_frames": None, "missing": None},
+        {"index": 4, "frames": 434, "dup_frames": 23, "missing": 0},
+    ]
+    assert row["timing_problems"] == 5
 
 
 def continue_recording(rig, name="demo", episodes=1, task="pick the cube"):
