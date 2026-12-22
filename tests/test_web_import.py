@@ -547,3 +547,118 @@ def test_failed_import_try_again_keeps_inputs_and_review_again_drops_plan():
     assert.equal(view.importName, "pick_cube");
     """
     )
+
+
+def test_typing_while_folders_load_does_not_block_them():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script("""
+    view.operator = true;
+    view.datasetAdd = true;
+    let resolveFolders;
+    globalThis.fetch = (url) => {
+      if (url === "/api/import/folders") {
+        return new Promise((resolve) => { resolveFolders = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    };
+    const loading = view.loadImportFolders();
+    assert.equal(view.importFolderLoading, true);
+    // Typing a path invalidates preview, NOT folder loading.
+    view.importPath = "/data/u/other";
+    view.importSourceChanged();
+    resolveFolders({
+      ok: true,
+      json: async () => ({
+        ok: true, path: "/data/u", parent: null, shortcuts: [], folders: [], truncated: false,
+      }),
+    });
+    await loading;
+    assert.equal(view.importFolderLoading, false);
+    assert.equal(view.importFolder.path, "/data/u");
+    """)
+
+
+def test_browsing_during_a_check_does_not_block_it():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    view.operator = true;
+    view.datasetAdd = true;
+    view.importSource = "folder";
+    view.importPath = "/data/u/pick_cube";
+    let resolvePreview;
+    globalThis.fetch = (url) => {
+      if (url === "/api/import/preview") {
+        return new Promise((resolve) => { resolvePreview = resolve; });
+      }
+      if (url === "/api/import/folders") {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            ok: true, path: "/data/u/sub", parent: "/data/u",
+            shortcuts: [], folders: [], truncated: false,
+          }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    };
+    const checking = view.previewImport();
+    assert.equal(view.importChecking, true);
+    await view.loadImportFolders("/data/u/sub");
+    resolvePreview({ ok: true, json: async () => ({ ok: true, plan: samplePlan() }) });
+    await checking;
+    assert.equal(view.importChecking, false);
+    assert.equal(view.importStep, "check");
+    """
+    )
+
+
+def test_leaving_during_both_requests_leaves_nothing_loading():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    globalThis.location = { hash: "#/datasets/add" };
+    globalThis.history = { replaceState() {} };
+    view.$refs = {};
+    view.operator = true;
+    view.page = "datasets";
+    view.datasetAdd = true;
+    view.importSource = "folder";
+    view.importPath = "/data/u/pick_cube";
+    let resolveFolders, resolvePreview;
+    globalThis.fetch = (url) => {
+      if (url === "/api/import/folders") {
+        return new Promise((resolve) => { resolveFolders = resolve; });
+      }
+      if (url === "/api/import/preview") {
+        return new Promise((resolve) => { resolvePreview = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ datasets: [], targets: [] }) });
+    };
+    const p1 = view.loadImportFolders();
+    const p2 = view.previewImport();
+    assert.equal(view.importFolderLoading, true);
+    assert.equal(view.importChecking, true);
+    location.hash = "#/control";
+    view.route();
+    assert.equal(view.importFolderLoading, false);
+    assert.equal(view.importChecking, false);
+    resolveFolders({
+      ok: true,
+      json: async () => ({
+        ok: true, path: "/data/u", parent: null, shortcuts: [], folders: [], truncated: false,
+      }),
+    });
+    resolvePreview({ ok: true, json: async () => ({ ok: true, plan: samplePlan() }) });
+    await Promise.all([p1, p2]);
+    assert.equal(view.importFolderLoading, false);
+    assert.equal(view.importChecking, false);
+    assert.equal(view.importPlan, null);
+    assert.equal(view.importFolder, null);
+    """
+    )
