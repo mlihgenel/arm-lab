@@ -55,7 +55,11 @@ class AgentRuntime:
         self._build = build
         self._on_mode_change = on_mode_change
         self._managed = safety is not None or build is not None
-        self.jobs = JobManager(recording=self.recording_dataset) if self._managed else None
+        self.jobs = (
+            JobManager(recording=self.recording_dataset, write_root=self._import_root)
+            if self._managed
+            else None
+        )
         self._clients = 0
         self._client_gone_pending = False
         self._operations = 0
@@ -70,6 +74,10 @@ class AgentRuntime:
         self._generation = 0
         self._saved: tuple[dict, dict] | None = None
         self._setup_profile: dict | None = None
+
+    def _import_root(self):
+        device = getattr(self._worker, "device", None)
+        return device.datasets.write_root if device is not None else None
 
     @classmethod
     def running(
