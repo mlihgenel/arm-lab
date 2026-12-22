@@ -714,6 +714,10 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     async def training_log(run_id: str, tail: int = 200) -> JSONResponse:
         return await answer(lambda: {"log": trainruns.log_tail(run_id, tail)})
 
+    @app.get("/api/training/{run_id}/metrics")
+    async def training_metrics(run_id: str) -> JSONResponse:
+        return await answer(lambda: trainruns.metrics(run_id))
+
     @app.post("/api/training/{run_id}/cancel")
     async def cancel_training(run_id: str) -> JSONResponse:
         return await answer(lambda: {"run": trainruns.public(trainruns.cancel(run_id))})

@@ -107,6 +107,10 @@ function panel() {
     trainLoop: 0, // generation of the polling loop; older loops stop
     trainLog: null, // {id, text} of the opened log
     trainErrors: {},
+    trainCharts: {}, // what /metrics answered, by training
+    trainChartOpen: {}, // a running one starts open, and stays so when it ends
+    trainChartErrors: {},
+    trainChartLoop: 0, // the newest round of questions; older ones stop
     trainCancelAsk: null, // training waiting for "stop it"
     routed: false,
 
@@ -263,9 +267,9 @@ function panel() {
         this.closeDataset();
         return;
       }
-      // Focus inside the dataset drawer (or an open box) is not on the recording: Enter, the
-      // arrows and Esc there must not advance, redo or stop an episode.
-      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm")) return;
+      // Focus inside the dataset drawer, the trainings or an open box is not on the recording: Enter,
+      // the arrows and Esc there must not advance, redo or stop an episode.
+      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm, .trainings")) return;
       if (!this.recordingActive()) return;
       // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.
       if (ev.key === "Enter" && (tag === "button" || tag === "a")) return;

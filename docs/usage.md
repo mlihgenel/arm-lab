@@ -273,7 +273,8 @@ the account or the data changed meanwhile, review again. From a terminal:
 armlab train hardware           # GPUs and prices now
 armlab train plan <name>        # what it would use and cost; starts nothing
 armlab train start <name> --steps 50000 --gpu t4-small --minutes 300   # asks first
-armlab train list               # also: status, logs and cancel, with the ID
+armlab train list               # the trainings with their IDs
+armlab train status <id>        # step, loss, time and cost; also: logs and cancel
 ```
 
 - Training uses the uploaded commit, not later local changes.
@@ -288,6 +289,16 @@ armlab train list               # also: status, logs and cancel, with the ID
   while `HF_DEBUG` is set, because the Hugging Face client would then print it.
 - A training goes on when the panel, the agent or the computer is off. The Jobs page asks for news
   every 30 seconds while it is open and shows when the state was last confirmed.
+- **Loss** in the Jobs page shows the loss by step, on a log or a linear scale. The history is kept
+  on this computer; what was missed while nobody looked is read from the training's log. A falling
+  loss means that the model repeats the recordings better. It does not tell whether the arm will
+  succeed.
+- The time left is an estimate from the last printed losses, and is left out when the training has
+  not moved on for five minutes. The cost is the run time by this computer's clock at the price of
+  the start, without storage; the
+  [billing page](https://huggingface.co/settings/billing) has the real one. A training that will
+  not finish within its time limit at the current speed is marked, and so is one whose loss is no
+  longer a number.
 - **Not confirmed** means that Hugging Face did not answer the start. arm-lab looks for the job and
   never sends it again by itself. Until the state is clear this computer starts no other training
   for the account. After at least five to ten minutes without a trace of the job the training counts

@@ -31,10 +31,23 @@ def job(**changes):
     return SimpleNamespace(**{**values, **changes})
 
 
+def row(**changes):
+    """A job as the service itself describes it."""
+    values = dict(
+        id="6b2a577eb24e6835cb5f5c14",
+        environment={"ARMLAB_RUN_ID": "0123456789ab", "ARMLAB_RECIPE": "{}"},
+        createdAt="2026-12-22T11:20:47.952Z",
+        startedAt="2026-12-22T11:20:51.418Z",
+        status={"stage": "RUNNING", "message": None, "failureCount": 0},
+    )
+    return {**values, **changes}
+
+
 @pytest.fixture
 def hf(monkeypatch):
     """A `huggingface_hub` of our own, so the tests also run where the real one is missing."""
     state = SimpleNamespace(calls=[], error=None, jobs=[job()], logs=["a\n", "b\n"], price=[])
+    state.rows = [row()]
 
     def record(name, result):
         def call(self, **kwargs):
@@ -47,8 +60,6 @@ def hf(monkeypatch):
 
     class HfApi:
         run_job = record("run_job", lambda: state.jobs[0])
-        inspect_job = record("inspect_job", lambda: state.jobs[0])
-        list_jobs = record("list_jobs", lambda: iter(state.jobs))
         cancel_job = record("cancel_job", lambda: None)
 
         def fetch_job_logs(self, *, job_id, namespace=None, follow=False, tail=None):
@@ -56,21 +67,37 @@ def hf(monkeypatch):
             return iter(state.logs)
 
     class Response:
+        def __init__(self, url):
+            self.url = url
+
         def raise_for_status(self):
             if state.error:
                 raise state.error
 
         def json(self):
-            return state.price
+            if self.url.endswith("/api/jobs/hardware"):
+                return state.price
+            assert self.url.startswith("https://huggingface.co/api/jobs/me/")
+            state.calls.append(("inspect", self.url.rsplit("/", 1)[1]))
+            return state.rows[0]
+
+    def paginate(path, params, headers):
+        assert path == "https://huggingface.co/api/jobs/me"
+        if state.error:
+            raise state.error
+        yield from state.rows
 
     module, utils = ModuleType("huggingface_hub"), ModuleType("huggingface_hub.utils")
     module.HfApi, module.get_token = HfApi, lambda: SECRET
     module.constants = SimpleNamespace(HF_DEBUG=False, ENDPOINT="https://huggingface.co")
     utils.build_hf_headers = lambda **kw: {}
-    utils.get_session = lambda: SimpleNamespace(get=lambda url, **kw: Response())
+    utils.get_session = lambda: SimpleNamespace(get=lambda url, **kw: Response(url))
     module.utils = utils
+    pages = ModuleType("huggingface_hub.utils._pagination")
+    pages.paginate = paginate
     monkeypatch.setitem(sys.modules, "huggingface_hub", module)
     monkeypatch.setitem(sys.modules, "huggingface_hub.utils", utils)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.utils._pagination", pages)
     state.api = HfApi
     return state
 
@@ -122,6 +149,7 @@ def submit(**changes):
         flavor="t4-small",
         minutes=20,
         namespace="me",
+        recipe='{"steps": 1}',
     )
     return hfjobs.submit(**{**values, **changes})
 
@@ -133,7 +161,10 @@ def test_a_job_is_sent_once_with_the_login_only_as_a_secret(hf):
     assert name == "run_job"
     # one login for the request and for the job, even if it changes in between
     assert sent.pop("secrets") == {"HF_TOKEN": SECRET} and sent.pop("token") == SECRET
-    assert sent["env"] == {"ARMLAB_RUN_ID": "0123456789ab"} and sent["timeout"] == 1200
+    assert (
+        sent["env"] == {"ARMLAB_RUN_ID": "0123456789ab", "ARMLAB_RECIPE": '{"steps": 1}'}
+        and sent["timeout"] == 1200
+    )
     assert SECRET not in str(sent) and SECRET not in repr(remote)
 
 
@@ -190,22 +221,66 @@ def test_without_a_login_nothing_is_sent(hf, monkeypatch):
 )
 def test_stages(hf, stage, expected):
     hf.jobs = [job(status=SimpleNamespace(stage=stage, message="why"))]
-    remote = hfjobs.inspect("6b2a577eb24e6835cb5f5c14", "me")
+    remote = submit()
     assert remote.stage == expected and remote.message == "why"
+    if isinstance(stage, str):
+        hf.rows = [row(status={"stage": stage, "message": "why"})]
+        remote = hfjobs.inspect("6b2a577eb24e6835cb5f5c14", "me")
+        assert remote.stage == expected and remote.message == "why"
 
 
 def test_a_lost_job_is_found_by_its_run_id(hf):
-    hf.jobs = [job(id="1" * 24, environment=None), job(id="2" * 24, environment={}), job()]
-    assert hfjobs.find("0123456789ab", "me").id == job().id
+    """On every page: "not on the first one" is not "there is no such job"."""
+    hf.rows = [row(id="1" * 24, environment=None), row(id="2" * 24, environment={}), row()]
+    found = hfjobs.find("0123456789ab", "me")
+    assert found.id == row()["id"] and found.stage == "running"
     assert hfjobs.find("ffffffffffff", "me") is None
+    hf.rows = ["error"]  # not a list of jobs: says nothing about ours
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs.find("ffffffffffff", "me")
     hf.error = OSError("offline")
     with pytest.raises(hfjobs.NoAnswer):  # offline is not "there is no such job"
         hfjobs.find("0123456789ab", "me")
 
 
+@pytest.mark.parametrize("wrong", [{"owner": {"name": "someone"}}, {"environment": "x"}])
+def test_a_row_that_contradicts_itself_says_nothing_about_a_paid_job(hf, wrong):
+    """Taking it for ours, or ours for lost, could let a second job be paid for."""
+    hf.rows = [row(**wrong)]
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs.find("0123456789ab", "me")
+    hf.rows = [row(owner={"name": "Me"})]
+    assert hfjobs.find("0123456789ab", "me").id == row()["id"]
+
+
 def test_a_link_that_is_not_the_job_page_is_dropped(hf):
     hf.jobs = [job(url="https://evil.example/jobs/me/x")]
-    assert hfjobs.inspect("6b2a577eb24e6835cb5f5c14", "me").url is None
+    assert submit().url is None
+    assert hfjobs.inspect(row()["id"], "me").url == job().url
+
+
+def test_when_a_job_started_and_ended(hf):
+    remote = hfjobs.inspect(row()["id"], "me")
+    assert remote.started_unix == pytest.approx(1797938451.418)
+    # a cancelled job has no time of its end, a waiting one none of its start
+    assert remote.finished_unix is None
+    hf.rows = [row(startedAt=None, finishedAt="2026-12-22T11:22:55.970Z")]
+    remote = hfjobs.inspect(row()["id"], "me")
+    assert remote.started_unix is None
+    assert remote.finished_unix == pytest.approx(1797938575.970)
+
+
+@pytest.mark.parametrize("time", ["yesterday", 5, "", "2026-13-45T00:00:00Z", {}])
+def test_a_time_that_cannot_be_read_is_not_known(hf, time):
+    hf.rows = [row(startedAt=time)]
+    assert hfjobs.inspect(row()["id"], "me").started_unix is None
+
+
+@pytest.mark.parametrize("answer", [[], "x", {}, {"id": "../x"}, row(id="1" * 24)])
+def test_an_answer_about_something_else_is_no_answer(hf, answer):
+    hf.rows = [answer]
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs.inspect(row()["id"], "me")
 
 
 def test_the_log_is_masked_and_short(hf):
@@ -213,6 +288,38 @@ def test_the_log_is_masked_and_short(hf):
     text = hfjobs.log_tail("6b2a577eb24e6835cb5f5c14", "me", 10)
     assert text.splitlines()[0] == "line 41" and SECRET not in text
     assert hf.calls == [("logs", dict(follow=False, tail=10))]
+
+
+def test_the_whole_log_as_it_was_printed(hf):
+    """The loss is read from it: the progress bar before it, overwritten on a screen, counts."""
+    hf.logs = ["Training: 1/2 [\rTraining: 2/2 [INFO step:2", "end"]
+    assert hfjobs.log_lines("6b2a577eb24e6835cb5f5c14", "me") == hf.logs
+    assert hf.calls == [("logs", dict(follow=False, tail=None))]
+
+
+def test_the_old_client_asks_only_for_the_tail(hf, monkeypatch):
+    asked = []
+
+    class Stream:
+        def iter_content(self, *a, **kw):
+            yield b'data: {"data": "x"}\n'
+
+        def raise_for_status(self):
+            pass
+
+        def close(self):
+            pass
+
+    def get(url, **kw):
+        asked.append(kw.get("params"))
+        return Stream()
+
+    monkeypatch.setattr(hf.api, "fetch_job_logs", lambda self, *, job_id, namespace=None: None)
+    session = SimpleNamespace(get=get)
+    monkeypatch.setattr(sys.modules["huggingface_hub.utils"], "get_session", lambda: session)
+    assert hfjobs.log_lines("6b2a577eb24e6835cb5f5c14", "me", 20) == ["x"]
+    assert hfjobs.log_lines("6b2a577eb24e6835cb5f5c14", "me") == ["x"]
+    assert asked == [{"tail": 20}, {}]
 
 
 def test_the_log_of_the_old_client_ends_when_the_job_is_quiet(hf, monkeypatch):
@@ -271,21 +378,6 @@ def test_an_old_client_log_that_never_goes_quiet_is_left(hf, monkeypatch):
     assert closed
 
 
-def test_the_old_client_looks_at_every_page_of_the_job_list(hf, monkeypatch):
-    """0.35 `list_jobs` reads one page: "not on it" is not "there is no such job"."""
-    monkeypatch.setattr(hf.api, "fetch_job_logs", lambda self, *, job_id, namespace=None: None)
-    monkeypatch.setattr(hf.api, "list_jobs", lambda self, **kw: [])  # the first page
-    pages = ModuleType("huggingface_hub.utils._pagination")
-    rows = [{"id": "1" * 24, "environment": {}}, {"id": job().id, "environment": job().environment}]
-    pages.paginate = lambda path, params, headers: iter(rows)
-    monkeypatch.setitem(sys.modules, "huggingface_hub.utils._pagination", pages)
-    assert hfjobs.find("0123456789ab", "me").id == job().id
-    assert hfjobs.find("ffffffffffff", "me") is None
-    rows[:] = ["error"]  # not a list of jobs: says nothing about ours
-    with pytest.raises(hfjobs.NoAnswer):
-        hfjobs.find("ffffffffffff", "me")
-
-
 def test_the_data_is_looked_up_on_the_hub_and_not_only_in_the_cache(hf, monkeypatch, tmp_path):
     (tmp_path / "info.json").write_text('{"total_frames": 1}')
     module = sys.modules["huggingface_hub"]
@@ -314,13 +406,14 @@ def test_the_installed_client_takes_these_arguments():
     api = pytest.importorskip("huggingface_hub").HfApi
     names = {
         "run_job": {"image", "command", "env", "secrets", "flavor", "timeout", "namespace"},
-        "inspect_job": {"job_id", "namespace"},
-        "list_jobs": {"namespace"},
         "cancel_job": {"job_id", "namespace"},
         "fetch_job_logs": {"job_id", "namespace"},
     }
     for name, arguments in names.items():
         assert arguments <= set(inspect.signature(getattr(api, name)).parameters), name
+    from huggingface_hub.utils._pagination import paginate
+
+    assert {"path", "params", "headers"} <= set(inspect.signature(paginate).parameters)
 
 
 def test_the_hub_time_limit_is_shared(monkeypatch):

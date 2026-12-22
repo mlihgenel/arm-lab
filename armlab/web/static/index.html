@@ -20,6 +20,8 @@
 <script defer src="/static/js/record.js"></script>
 <script defer src="/static/js/datasets.js"></script>
 <script defer src="/static/js/jobs.js"></script>
+<script defer src="/static/js/lossplot.js"></script>
+<script defer src="/static/js/losschart.js"></script>
 <script defer src="/static/js/training.js"></script>
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
@@ -635,7 +637,7 @@
         <p class="bad" x-show="trainingError" x-text="T.trainingError"></p>
         <p class="dim" x-show="!trainingError && training.length === 0" x-text="T.noTraining"></p>
         <p class="hint" x-show="training.length" x-text="T.trainNote"></p>
-        <ul class="jobs">
+        <ul class="jobs trainings">
           <template x-for="r in trainingRows()" :key="r.id">
             <li>
               <span class="tag" :class="{ bad: r.bad }" x-text="r.state"></span>
@@ -644,6 +646,7 @@
               <span class="hint" x-text="r.note"></span>
               <a x-show="r.url" :href="r.url || null" target="_blank" rel="noopener noreferrer" x-text="T.trainJobPage"></a>
               <a class="mono" x-show="r.model" :href="r.model ? r.modelUrl : null" target="_blank" rel="noopener noreferrer" x-text="r.model"></a>
+              <button class="btn quiet small" :aria-expanded="r.chartOpen" @click="toggleTrainingChart(r.id)" x-text="T.lossButton"></button>
               <button class="btn quiet small" @click="toggleTrainingLog(r.id)" x-text="T.jobLogButton"></button>
               <button class="btn small stop" x-show="operator && r.canCancel" @click="askCancelTraining(r.id)" x-text="T.cancel"></button>
               <div class="confirm" :data-confirm="'train-cancel:' + r.id" x-show="operator && trainCancelAsk === r.id">
@@ -653,8 +656,39 @@
                   <button type="button" class="btn small quiet" @click="trainCancelAsk = null" x-text="T.trainCancelNo"></button>
                 </div>
               </div>
-              <p class="job-error" :class="r.bad ? 'bad' : 'hint'" x-show="r.problem" x-text="r.problem"></p>
+              <p class="job-error" :class="r.bad ? 'bad' : r.late ? 'late' : 'hint'" x-show="r.problem" x-text="r.problem"></p>
               <p class="bad job-error" x-show="trainErrors[r.id]" x-text="trainErrors[r.id]"></p>
+              <p class="hint job-error" x-show="r.noLoss" x-text="r.noLoss"></p>
+              <template x-if="r.chart">
+                <figure class="loss" x-data="lossChart(() => r.chart || { points: [] })" x-effect="redraw()">
+                  <figcaption><b x-text="T.lossTitle"></b>
+                    <span class="mono hint" aria-hidden="true" x-text="readout()"></span>
+                    <span class="seg" role="group" :aria-label="T.lossScale">
+                      <template x-for="(label, key) in T.lossScales" :key="key">
+                        <button type="button" :class="{ active: chart?.scale === key }" :aria-pressed="chart?.scale === key"
+                          :disabled="key === 'log' && noLog()" :title="key === 'log' && noLog() ? T.lossNoLog : ''" @click="scale = key" x-text="label"></button>
+                      </template>
+                    </span></figcaption>
+                  <div class="loss-plot" x-ref="plot" tabindex="0" role="slider" :aria-label="T.lossTitle"
+                    aria-valuemin="0" :aria-valuemax="Math.max(0, shown.length - 1)" :aria-valuenow="index()" :aria-valuetext="readout()"
+                    :aria-describedby="'loss-note-' + r.id"
+                    @pointermove="point($event)" @pointerdown="point($event)" @pointerleave="choose(null)" @blur="choose(null)" @keydown="key($event)">
+                    <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" aria-hidden="true">
+                      <path class="grid" :d="grid()"></path>
+                      <path class="line" :d="chart?.path || ''"></path>
+                      <path class="dot" :d="marks(chart?.dots)"></path>
+                      <path class="cross" :d="hit ? `M${hit.x} ${chart.plot.top}V${chart.plot.bottom}` : ''"></path>
+                      <path class="ring" :d="marks(hit || chart?.end)"></path>
+                      <path class="now" :d="marks(hit || chart?.end)"></path>
+                    </svg>
+                    <div class="loss-ticks mono" aria-hidden="true">
+                      <template x-for="t in chart?.yTicks || []" :key="t.value"><span class="y" :style="`top:${t.y}px;width:${chart.plot.left - 8}px`" x-text="lossLabel(t.value)"></span></template>
+                      <template x-for="t in chart?.xTicks || []" :key="t.value"><span class="x" :style="`left:${t.x}px;top:${chart.plot.bottom + 6}px`" x-text="stepLabel(t.value)"></span></template>
+                    </div>
+                  </div>
+                  <p class="hint" :id="'loss-note-' + r.id" x-text="summary()"></p>
+                </figure>
+              </template>
               <pre class="log" x-show="trainLog?.id === r.id && trainLog?.text" x-text="trainLog?.text"></pre>
             </li>
           </template>
