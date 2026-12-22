@@ -113,7 +113,7 @@ never used for control.
 | Button | What it does |
 |---|---|
 | Connect | Opens the buses and checks ports, voltage and calibration. Motors do not move. `DISCONNECTED` to `IDLE`. LeRobot loads on the first connect |
-| Teleop start | The follower first moves smoothly to the leader's pose, then follows it |
+| Start teleop | The follower first moves smoothly to the leader's pose, then follows it |
 | Stop | Ends teleoperation (the arm holds position). During recording it stops the recording and discards the running episode |
 | Save rest pose | Stores the follower's current pose as the rest pose (after a confirmation) |
 | Go to rest pose | Moves smoothly to the saved rest pose. Needs a saved pose |
@@ -174,19 +174,19 @@ goes on meanwhile. If it cannot, it tries again after 2, 5, 10 and then every 30
 **Reconnect camera** button tries at once. The Diagnostics page counts the drops; a camera that drops
 repeatedly usually has a bad cable.
 
-### Health, calibration, log
+### Arms, calibration and log (Diagnostics)
 
-- **Health**: voltage and temperature per arm with the warning and stop levels from
+- **Arms (health)**: voltage and temperature per arm with the warning and stop levels from
   `safety.yaml`, the hottest servo, and a count of suspicious readings (see
   [configuration.md](configuration.md#safetyyaml)).
-- **Calibration**: for each arm, the file and motor values that differ. If they differ the arm is
+- **Arms (calibration)**: for each arm, the file and motor values that differ. If they differ the arm is
   not configured and not moved. A button writes the file's calibration to the motors, after a
   confirmation. Writing to the follower turns its torque off first, so support the arm or bring
   it to rest before you press it; the agent reconnects afterwards. A hint explains common failures: swapped ports (`port_swap`), calibration
   mismatch, low voltage, overtemperature, lost link.
 - **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
   (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
-- The bottom of the sidebar shows software versions.
+- The bottom of the sidebar shows the short version; full software versions are in **Settings → General**.
 
 ### Datasets
 
