@@ -63,7 +63,7 @@
                   <button type="button" class="btn small quiet" x-show="!trainForm" @click="openTrainForm(true)" x-text="T.tryAgain"></button></p>
               </section>
               <section class="panel" x-show="trainForm">
-                <p x-text="T.trainLimit(trainForm?.max_job_usd)"></p>
+                <p><span x-text="T.trainLimit(trainForm?.max_job_usd)"></span> <a href="#/settings/training" x-text="T.settingsChangeLimit"></a></p>
                 <template x-if="operator && trainReview?.id === trainOwner()">
                   <!-- include: parts/confirm-train.html -->
                 </template>
