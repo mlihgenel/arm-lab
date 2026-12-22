@@ -233,12 +233,39 @@ def test_a_double_click_does_not_pass_two_calibration_steps():
         """
     view.setupCalOpen("follower");
     s.cal.held = true;
-    view.setupApi = async (method, path) => { calls.push(path); return cal("ready", {}, { ok: true }); };
+    view.setupApi = async (method, path) => {
+      calls.push(path);
+      return cal("ready", {}, { ok: true });
+    };
     await view.setupCalNext({ detail: 1 });
     await view.setupCalNext({ detail: 2 });
     assert.deepEqual(calls, ["/api/setup/calibrate/start"]);
     clearTimeout(calPoll);
-    """.replace("return cal(", "\n      return cal(")
+    """
+    )
+
+
+def test_leaving_waits_for_a_calibration_that_is_starting():
+    """The answer can say that the arm is limp: its window must still be there."""
+    run(
+        """
+    s.roles = { follower: port("a"), leader: port("b") };
+    s.step = "calibration";
+    view.setupCalOpen("follower");
+    s.cal.held = true;
+    let answer;
+    view.setupApi = () => new Promise((done) => { answer = done; });
+    const start = view.setupCalNext();
+    assert(view.setupSteps().every((x) => x.closed));
+    await view.setupGo("ports");
+    await view.setupCalClose();
+    assert.equal(s.step, "calibration");
+    assert.equal(s.cal.role, "follower");
+    answer(cal("ready", {}, { ok: true }));
+    await start;
+    assert.equal(view.setupCalView(), "middle");
+    clearTimeout(calPoll);
+    """
     )
 
 

@@ -357,6 +357,7 @@ const words = (e) => [e.textContent, ...e.children.flatMap(words)].filter(Boolea
 const location = { hash: "#pair=t", pathname: "/", went: [], reloads: 0,
   assign(url) { this.went.push(url); }, reload() { this.reloads++; } };
 let auto = null, last = null, answer = () => null;
+const local = { id: "local:so101", kind: "local", label: "so101", detail: "", source: "" };
 let choices = [{ id: "demo:mock", kind: "demo", label: "Demo", detail: "", source: "" }];
 const context = vm.createContext({ location, AbortSignal, console,
   document: { getElementById: byId, createElement: element, querySelectorAll: buttons },
@@ -425,7 +426,7 @@ def test_launcher_error_keeps_the_list():
 
 def test_launcher_first_start_without_devices():
     run_page("""
-  const setup = { id: "setup:new", kind: "setup", label: "Set up a device", detail: "", source: "" };
+  const setup = { ...choices[0], id: "setup:new", kind: "setup", label: "Set up a device" };
   choices = [setup, ...choices];
   let sent;
   answer = (path, options) => {
@@ -443,7 +444,7 @@ def test_launcher_first_start_without_devices():
   assert.equal(byId("notice").textContent, "port in use");
   assert.equal(byId("start-setup").textContent, "Try again");
   // With a device the page is a list, and setup is one row of it.
-  choices = [{ id: "local:so101", kind: "local", label: "so101", detail: "", source: "" }, ...choices];
+  choices = [local, ...choices];
   byId("reload-btn").on.click();
   await tick();
   assert.equal(byId("first").hidden, true);
@@ -455,7 +456,7 @@ def test_launcher_first_start_without_devices():
 
 def test_launcher_marks_last_used_device():
     run_page("""
-  choices = [{ id: "local:so101", kind: "local", label: "so101", detail: "", source: "" }, ...choices];
+  choices = [local, ...choices];
   last = "local:so101";
   await start();
   assert.ok(words(rows()[0]).includes("Last used"));

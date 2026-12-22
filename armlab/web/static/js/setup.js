@@ -444,7 +444,8 @@ const setupMixin = {
     // --- calibrate an arm in the page (LeRobot's steps; see armlab/calibsession.py) ------------
     setupCalActive() { return Boolean(this.setup.cal.role); },
     setupCalState() { return (this.setup.cal.status && this.setup.cal.status.state) || "idle"; },
-    setupCalLive() { return this.setupCalActive() && CAL_LIVE.includes(this.setupCalState()); },
+    // The arm is limp and its port is held, or an answer that can say so is still on its way.
+    setupCalLive() { return this.setupCalActive() && (this.setup.cal.busy || CAL_LIVE.includes(this.setupCalState())); },
     // prepare, middle, range, save, saved or stopped
     setupCalView() {
       return { idle: "prepare", ready: "middle", recording: "range", recorded: "save", saved: "saved" }[this.setupCalState()] || "stopped";
