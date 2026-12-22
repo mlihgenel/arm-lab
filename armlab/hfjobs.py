@@ -42,7 +42,7 @@ STAGES = {
     "ERROR": "failed",
     "DELETED": "failed",
 }
-MODEL_FILES = {"config.json", "model.safetensors", "train_config.json"}
+MODEL_FILES = frozenset({"config.json", "model.safetensors", "train_config.json"})
 
 
 class JobsError(RuntimeError):
@@ -75,6 +75,18 @@ class RemoteJob:
     message: str | None
     started_unix: float | None = None
     finished_unix: float | None = None  # a cancelled job has none
+
+
+@dataclass(frozen=True)
+class Training:
+    """A job that arm-lab started, on whatever computer. What it says is not checked yet."""
+
+    job: RemoteJob
+    run_id: str
+    recipe: str
+    flavor: str
+    minutes: int | None
+    created_unix: float | None
 
 
 def _refusal(status: int) -> Rejected:
@@ -275,6 +287,33 @@ def find(run_id: str, namespace: str) -> RemoteJob | None:
     return None
 
 
+def trainings(namespace: str) -> list[Training]:
+    """The jobs that carry the recipe of a training, newest first as the service lists them."""
+    found = []
+    for row in _all_jobs(namespace):
+        environment = row.get("environment")
+        environment = environment if isinstance(environment, dict) else {}
+        run_id, recipe = environment.get(RUN_ID), environment.get(RECIPE)
+        if not isinstance(run_id, str) or not isinstance(recipe, str):
+            continue
+        flavor, seconds = row.get("flavor"), row.get("timeout")
+        try:
+            job = _described(row, namespace)
+        except NoAnswer:  # one odd row must not hide the others
+            job = RemoteJob("", None, None, None)
+        found.append(
+            Training(
+                job=job,
+                run_id=run_id,
+                recipe=recipe,
+                flavor=flavor if isinstance(flavor, str) and FLAVOR.fullmatch(flavor) else "",
+                minutes=seconds // 60 if type(seconds) is int and seconds >= 60 else None,
+                created_unix=_unix(row.get("createdAt")),
+            )
+        )
+    return found
+
+
 def _jobs(namespace: str) -> str:
     return f"{HUB}/api/jobs/{quote(namespace, safe='')}"
 
@@ -359,18 +398,25 @@ def _log_text(raw: bytes) -> str | None:
 
 def dataset_info(repo_id: str, revision: str) -> dict[str, Any]:
     """``meta/info.json`` of the data at exactly this commit."""
+    return _json(repo_id, revision, "dataset", "meta/info.json")
+
+
+def model_json(repo_id: str, revision: str, name: str) -> dict[str, Any]:
+    """A JSON file of a model at exactly this commit."""
+    return _json(repo_id, revision, "model", name)
+
+
+def _json(repo_id: str, revision: str, kind: str, name: str) -> dict[str, Any]:
     api = _api()
     from huggingface_hub import hf_hub_download
 
     # The download alone may answer from the cache, for data that is gone or not ours to read.
-    _ask(lambda: api.repo_info(repo_id, revision=revision, repo_type="dataset"))
-    file = _ask(
-        lambda: hf_hub_download(repo_id, "meta/info.json", repo_type="dataset", revision=revision)
-    )
+    _ask(lambda: api.repo_info(repo_id, revision=revision, repo_type=kind))
+    file = _ask(lambda: hf_hub_download(repo_id, name, repo_type=kind, revision=revision))
     try:
         info = json.loads(Path(file).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise Rejected("the dataset's meta/info.json cannot be read") from None
+        raise Rejected(f"the {kind}'s {name} cannot be read") from None
     return info if isinstance(info, dict) else {}
 
 
@@ -381,12 +427,13 @@ def create_model(repo_id: str) -> None:
     _ask(lambda: api.create_repo(repo_id, repo_type="model", private=True, exist_ok=False))
 
 
-def model_revision(repo_id: str) -> str | None:
-    """The commit of a finished model, or None while files are missing."""
+def model_files(repo_id: str, revision: str | None = None) -> tuple[str, frozenset[str]]:
+    """The newest commit of a model (or this one) and its files. Finished: all of
+    ``MODEL_FILES`` are there."""
     api = _api()
-    info = _ask(lambda: api.repo_info(repo_id, repo_type="model"))
+    info = _ask(lambda: api.repo_info(repo_id, revision=revision, repo_type="model"))
     files, commit = getattr(info, "siblings", None), commit_id(getattr(info, "sha", None))
     if files is None or commit is None:  # says nothing about what is there
         raise NoAnswer("Hugging Face answered without the files of the model")
-    names = {getattr(item, "rfilename", None) for item in files}
-    return commit if MODEL_FILES <= names else None
+    names = (getattr(item, "rfilename", None) for item in files)
+    return commit, frozenset(name for name in names if isinstance(name, str))

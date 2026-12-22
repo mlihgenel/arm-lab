@@ -253,6 +253,27 @@ def test_a_row_that_contradicts_itself_says_nothing_about_a_paid_job(hf, wrong):
     assert hfjobs.find("0123456789ab", "me").id == row()["id"]
 
 
+def test_the_trainings_of_an_account_come_with_their_recipe(hf):
+    recipe = {"ARMLAB_RUN_ID": "0123456789ab", "ARMLAB_RECIPE": "{}"}
+    old = row(id="1" * 24, environment={"ARMLAB_RUN_ID": "0" * 12})  # from before it was sent
+    hf.rows = [row(flavor="t4-small", timeout=600), row(environment={"A": "b"}), old]
+    (found,) = hfjobs.trainings("me")
+    assert (found.run_id, found.recipe) == (recipe["ARMLAB_RUN_ID"], recipe["ARMLAB_RECIPE"])
+    assert (found.flavor, found.minutes, found.job.stage) == ("t4-small", 10, "running")
+    assert found.created_unix == pytest.approx(1797938447.952)
+    hf.rows = [row(flavor=5, timeout="x", createdAt=None)]
+    (found,) = hfjobs.trainings("me")
+    assert (found.flavor, found.minutes, found.created_unix) == ("", None, None)
+    hf.rows = [row(flavor=SECRET)]
+    assert hfjobs.trainings("me")[0].flavor == ""
+
+
+def test_one_odd_row_does_not_hide_the_other_trainings(hf):
+    hf.rows = [row(id="../x", flavor="t4-small", timeout=600), row(flavor="t4-small", timeout=600)]
+    odd, good = hfjobs.trainings("me")
+    assert odd.job.stage is None and good.job.id == row()["id"]
+
+
 def test_a_link_that_is_not_the_job_page_is_dropped(hf):
     hf.jobs = [job(url="https://evil.example/jobs/me/x")]
     assert submit().url is None
@@ -442,6 +463,40 @@ def test_the_installed_client_has_these_switches():
     assert isinstance(constants.HF_DEBUG, bool) and constants.ENDPOINT.startswith("https://")
 
 
+def test_the_settings_of_a_model_come_from_exactly_one_commit(hf, tmp_path):
+    asked = []
+    (tmp_path / "config.json").write_text('{"type": "act"}')
+
+    def download(repo_id, name, repo_type, revision):
+        asked.append((repo_id, name, repo_type, revision))
+        return str(tmp_path / name)
+
+    def info(self, repo_id, **kw):
+        if hf.error:
+            raise hf.error
+
+    hf.api.repo_info = info
+    sys.modules["huggingface_hub"].hf_hub_download = download
+    assert hfjobs.model_json("me/m", "c" * 40, "config.json") == {"type": "act"}
+    assert asked == [("me/m", "config.json", "model", "c" * 40)]
+    hf.error = http_error(404)  # it may still be in the cache here
+    with pytest.raises(hfjobs.Rejected):
+        hfjobs.model_json("me/m", "c" * 40, "config.json")
+
+
+def test_the_files_of_a_model_at_a_commit(hf):
+    asked = []
+
+    def info(self, repo_id, **kw):
+        asked.append((repo_id, kw["repo_type"], kw["revision"]))
+        return SimpleNamespace(sha="c" * 40, siblings=[SimpleNamespace(rfilename="a")])
+
+    hf.api.repo_info = info
+    assert hfjobs.model_files("me/m", "c" * 40) == ("c" * 40, {"a"})
+    hfjobs.model_files("me/m")
+    assert asked == [("me/m", "model", "c" * 40), ("me/m", "model", None)]
+
+
 def test_a_model_answer_without_a_file_list_is_no_answer(hf):
     files = [SimpleNamespace(rfilename=name) for name in hfjobs.MODEL_FILES]
     answers = [
@@ -451,8 +506,8 @@ def test_a_model_answer_without_a_file_list_is_no_answer(hf):
         SimpleNamespace(siblings=files),
     ]
     hf.api.repo_info = lambda self, repo_id, **kw: answers.pop(0)
-    assert hfjobs.model_revision("me/m") == "c" * 40
-    assert hfjobs.model_revision("me/m") is None
+    assert hfjobs.model_files("me/m") == ("c" * 40, hfjobs.MODEL_FILES)
+    assert len(hfjobs.model_files("me/m")[1]) == 1
     for _ in range(2):
         with pytest.raises(hfjobs.NoAnswer):
-            hfjobs.model_revision("me/m")
+            hfjobs.model_files("me/m")

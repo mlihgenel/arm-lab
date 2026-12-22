@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -29,6 +30,30 @@ INFO = {
         },
     },
 }
+
+
+CONFIG = {
+    "type": "act",
+    "input_features": {
+        "observation.state": {"type": "STATE", "shape": [6]},
+        "observation.images.front": {"type": "VISUAL", "shape": [3, 480, 640]},
+    },
+    "output_features": {"action": {"type": "ACTION", "shape": [6]}},
+}
+
+
+STATS = "normalizer.safetensors"  # what both processors name
+PROCESSOR = {"steps": [{"registry_name": "rename"}, {"registry_name": "norm", "state_file": STATS}]}
+FINISHED_MODEL = hfjobs.MODEL_FILES | {
+    "policy_preprocessor.json",
+    "policy_postprocessor.json",
+    STATS,
+}
+
+
+def checkpoint(step):
+    names = [*training.CHECKPOINT_FILES, f"pretrained_model/{STATS}"]
+    return frozenset(f"checkpoints/{step:06d}/{name}" for name in names)
 
 
 def remote(stage="scheduling", message=None, started=None, finished=None):
@@ -58,6 +83,10 @@ def cloud(monkeypatch):
         inspect=lambda: remote("running"),
         find=lambda: None,
         model=lambda: MODEL,
+        files=FINISHED_MODEL | checkpoint(2000),
+        config=lambda: CONFIG,
+        processor=PROCESSOR,
+        trained={},  # what differs in the settings that a checkpoint was saved with
         asked=[],  # how many lines of the log
         log="Training:  46%|##  | 920/2000 [00:51<00:42,  3.87step/s]",
     )
@@ -82,7 +111,24 @@ def cloud(monkeypatch):
     monkeypatch.setattr(hfjobs, "inspect", lambda *a: c.inspect())
     monkeypatch.setattr(hfjobs, "find", lambda *a: c.find())
     monkeypatch.setattr(hfjobs, "cancel", lambda *a: c.cancelled.append(a))
-    monkeypatch.setattr(hfjobs, "model_revision", lambda repo: c.model())
+
+    def model_files(repo, revision=None):
+        commit = c.model()
+        return (commit, c.files) if commit else (MODEL, frozenset())
+
+    monkeypatch.setattr(hfjobs, "model_files", model_files)
+
+    def model_json(repo, revision, name):
+        if name == "config.json":
+            return c.config()
+        if name.endswith("processor.json"):
+            return c.processor
+        spec = next(r["spec"] for r in training.RunStore().list() if r["spec"]["output"] == repo)
+        data = {"repo_id": spec["dataset"], "revision": spec["revision"]}
+        kept = {key: spec[key] for key in ("steps", "batch_size")}
+        return {"dataset": data, "policy": {"type": "act"}, **kept, **c.trained}
+
+    monkeypatch.setattr(hfjobs, "model_json", model_json)
 
     def log_lines(job_id, namespace, lines=None):
         c.asked.append(lines)
@@ -826,3 +872,414 @@ def test_the_points_of_a_chart(data, cloud):
     assert chart["bad"] == 0
     with pytest.raises(KeyError):
         trainruns.metrics("0123456789ab")
+
+
+OTHER = "0a1b2c3d4e5f"
+
+
+def elsewhere(run_id=OTHER, stage="done", recipe=None, **changes):
+    """A training that another computer started, as Hugging Face lists it."""
+    if recipe is None:
+        output = f"me/cups-act-{run_id}"
+        spec = training.TrainSpec(
+            dataset="me/cups", revision=COMMIT, output=output, steps=2000, log_freq=50
+        )
+        recipe = spec.model_dump_json()
+    values = dict(
+        run_id=run_id,
+        recipe=recipe,
+        flavor="t4-small",
+        minutes=60,
+        created_unix=1_797_936_000.0,
+        job=remote(stage, started=1_797_936_010.0, finished=1_797_936_610.0),
+    )
+    return hfjobs.Training(**{**values, **changes})
+
+
+def test_a_training_of_another_computer_appears_once(data, cloud, monkeypatch):
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [elsewhere(), elsewhere()])
+    assert trainruns.discover() == 0
+    assert trainruns.discover() == 0
+    (run,) = training.RunStore().list()
+    assert run["imported"] and run["job_id"] == JOB and run["account"] == "me"
+    assert (run["dataset"], run["state"], run["minutes"]) == ("cups", "done", 60)
+    assert datetime.fromisoformat(run["created_at"]).timestamp() == 1_797_936_000
+    cloud.log = "\n".join(lines_of(*WHOLE))
+    shown = trainruns.public(trainruns.refresh(run["id"]))
+    assert shown["output_state"] == "verified" and shown["loss_step"] == 2000
+    assert shown["elapsed_s"] == 600
+    assert shown["cost"] is shown["max_usd"] is None  # its price is not known here
+    assert not shown["open"]
+
+
+def test_an_existing_record_is_never_changed(data, cloud, monkeypatch):
+    run = begin(data)
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [elsewhere(run["id"])])
+    trainruns.discover()
+    assert training.RunStore().get(run["id"]) == run
+    # nor one that cannot be read: a paid job may be behind it
+    file = training.RunStore().folder / f"{run['id']}.json"
+    file.write_text("{")
+    trainruns.discover()
+    assert file.read_text() == "{"
+
+
+NEWER = json.dumps({"steps": 5, "something": "new"})
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"recipe": NEWER},
+        {"recipe": "{"},
+        {"recipe": "[" * 100_000},
+        {"run_id": "../../x", "recipe": elsewhere().recipe},
+        {"minutes": None},
+        {"job": remote(None)},
+    ],
+    ids=["newer", "cut", "deep", "path", "minutes", "stage"],
+)
+def test_a_recipe_that_cannot_be_read_is_counted_not_shown(data, monkeypatch, changes):
+    odd = elsewhere(**{"run_id": "e" * 12, **changes})
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [odd, elsewhere()])
+    assert trainruns.discover() == 1
+    assert [run["id"] for run in training.RunStore().list()] == [OTHER]
+
+
+def test_a_model_of_another_account_is_not_taken_over(data, monkeypatch):
+    spec = json.loads(elsewhere().recipe)
+    foreign = elsewhere(recipe=json.dumps({**spec, "output": "you/cups-act-x"}))
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [foreign])
+    assert trainruns.discover() == 1 and training.RunStore().list() == []
+
+
+def test_a_recipe_that_names_the_model_of_another_training_is_not_taken(data, monkeypatch):
+    spec = json.loads(elsewhere().recipe)
+    odd = elsewhere(recipe=json.dumps({**spec, "output": "me/another-model"}))
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [odd])
+    assert trainruns.discover() == 1 and training.RunStore().list() == []
+
+
+def test_two_processes_discover_at_once(data, monkeypatch):
+    many = [elsewhere(f"{n:012x}") for n in range(20)]
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: many)
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(lambda _: trainruns.discover(), range(4))) == [0] * 4
+    assert len(training.RunStore().list()) == 20 and not training.RunStore().unreadable()
+
+
+def test_nothing_is_discovered_without_a_login(data, cloud, monkeypatch):
+    monkeypatch.setattr(hub, "account", lambda: {"state": "signed_out"})
+    monkeypatch.setattr(hfjobs, "trainings", fails(AssertionError("asked")))
+    with pytest.raises(Refused):
+        trainruns.discover()
+
+
+def test_a_training_of_another_computer_does_not_free_or_block_a_start(data, cloud, monkeypatch):
+    lost = elsewhere(stage="running")
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [lost])
+    trainruns.discover()
+    begin(data)
+    assert len(cloud.submitted) == 1
+
+
+MORE = {**OPTIONS, "steps": 4000}
+
+
+def finished(data, cloud, stage="done"):
+    """A training of 2000 steps that is over."""
+    run = begin(data)
+    cloud.inspect = lambda: remote(stage)
+    cloud.log = "\n".join(lines_of(*WHOLE))
+    run = trainruns.refresh(run["id"])
+    cloud.submitted.clear()
+    cloud.created.clear()
+    return run
+
+
+def follow(path, old, options=MORE):
+    approval = trainruns.preview(path, options, parent=old["id"])["approval"]
+    return trainruns.start(path, options, approval, parent=old["id"])
+
+
+def test_a_finished_training_goes_on_in_a_new_model(data, cloud):
+    old = finished(data, cloud)
+    plan = trainruns.preview(None, MORE, parent=old["id"])
+    assert (plan["start"], plan["base_step"], plan["steps"]) == ("resume", 2000, 4000)
+    assert (plan["parent"], plan["parent_model"]) == (old["id"], old["spec"]["output"])
+    assert plan["revision"] == old["spec"]["revision"] and not plan["local_changes"]
+    run = follow(None, old)
+    (job,) = cloud.submitted
+    spec = run["spec"]
+    assert spec["output"] == cloud.created[0] != old["spec"]["output"]
+    assert (spec["parent"], spec["parent_revision"]) == (old["spec"]["output"], MODEL)
+    assert f"--config_path={old['spec']['output']}" in job["command"]
+    assert run["dataset"] == old["dataset"] and json.loads(job["recipe"]) == spec
+
+
+def test_resume_without_the_local_dataset(data, cloud):
+    old = finished(data, cloud)
+    (data / "meta" / "armlab.json").unlink()
+    assert follow(None, old)["spec"]["dataset"] == "me/demo"
+
+
+def test_a_continued_training_keeps_the_batch_size(data, cloud):
+    options = {**OPTIONS, "batch_size": 4}
+    cloud.model = lambda: MODEL
+    run = trainruns.start(data, options, trainruns.preview(data, options)["approval"])
+    cloud.inspect = lambda: remote("done")
+    trainruns.refresh(run["id"])
+    assert trainruns.preview(None, MORE, parent=run["id"])["batch_size"] == 4
+    with pytest.raises(ValueError, match="batch_size"):
+        trainruns.preview(None, {**MORE, "batch_size": 8}, parent=run["id"])
+
+
+@pytest.mark.parametrize("stage", ["failed", "cancelled"])
+def test_a_training_that_was_cut_off_goes_on_from_its_last_checkpoint(data, cloud, stage):
+    cloud.files = checkpoint(500) | checkpoint(1000)
+    old = finished(data, cloud, stage)
+    assert trainruns.preview(None, OPTIONS, parent=old["id"])["base_step"] == 1000
+
+
+def test_incomplete_latest_checkpoint_is_refused(data, cloud):
+    old = finished(data, cloud)
+    lost = "checkpoints/003000/training_state/optimizer_state.safetensors"
+    cloud.files |= checkpoint(3000) - {lost}
+    with pytest.raises(Refused, match="not complete"):
+        trainruns.preview(None, MORE, parent=old["id"])
+    cloud.files = FINISHED_MODEL
+    with pytest.raises(Refused, match="no checkpoint"):
+        trainruns.preview(None, MORE, parent=old["id"])
+    assert not cloud.created and not cloud.submitted
+
+
+@pytest.mark.parametrize("name", [STATS, "policy_preprocessor.json", "policy_postprocessor.json"])
+def test_a_model_without_its_statistics_is_refused_before_paying(data, cloud, name):
+    """LeRobot stops at the missing file, on a machine that is paid for."""
+    old = finished(data, cloud)
+    cloud.files -= {name, f"checkpoints/002000/pretrained_model/{name}"}
+    for path in (None, data):
+        with pytest.raises(Refused, match=name):
+            trainruns.preview(path, MORE, parent=old["id"])
+    assert not cloud.created and not cloud.submitted
+
+
+@pytest.mark.parametrize("processor", [{"steps": "x"}, {"steps": [{"state_file": STATS}]}])
+def test_a_processor_that_cannot_be_read_is_refused(data, cloud, processor):
+    old = finished(data, cloud)
+    cloud.processor = processor
+    for path in (None, data):
+        with pytest.raises(Refused, match="policy_preprocessor.json"):
+            trainruns.preview(path, MORE, parent=old["id"])
+
+
+def test_resume_checks_the_root_settings_lerobot_reads_first(data, cloud, monkeypatch):
+    old = finished(data, cloud)
+    read = hfjobs.model_json
+
+    def model_json(repo, revision, name):
+        config = read(repo, revision, name)
+        return (
+            {**config, "policy": {"type": "diffusion"}} if name == "train_config.json" else config
+        )
+
+    monkeypatch.setattr(hfjobs, "model_json", model_json)
+    with pytest.raises(Refused, match="policy"):
+        trainruns.preview(None, MORE, parent=old["id"])
+    assert not cloud.created and not cloud.submitted
+
+
+@pytest.mark.parametrize(
+    "trained",
+    [
+        {"dataset": {"repo_id": "me/else", "revision": COMMIT}},
+        {"dataset": {"repo_id": "me/demo", "revision": "e" * 40}},
+        {"dataset": None},
+        {"policy": {"type": "diffusion"}},
+        {"batch_size": 16},
+        {"steps": 1000},
+    ],
+    ids=["data", "revision", "nothing", "policy", "batch", "steps"],
+)
+def test_a_checkpoint_of_another_training_is_not_continued(data, cloud, trained):
+    """The recipe may come from another computer, and the repository can be written to."""
+    old = finished(data, cloud)
+    cloud.trained = trained
+    with pytest.raises(Refused, match="another training"):
+        trainruns.preview(None, MORE, parent=old["id"])
+    assert not cloud.created and not cloud.submitted
+
+
+def test_discovery_skips_a_seed_lerobot_cannot_use(data, monkeypatch):
+    recipe = json.loads(elsewhere().recipe)
+    odd = elsewhere(recipe=json.dumps({**recipe, "seed": 2**32}))
+    monkeypatch.setattr(hfjobs, "trainings", lambda account: [odd])
+    assert trainruns.discover() == 1
+    assert not training.RunStore().list()
+
+
+def test_an_already_imported_bad_seed_blocks_only_its_resume(data, cloud):
+    old = finished(data, cloud)
+    store = training.RunStore()
+    store.change(old["id"], spec={**old["spec"], "seed": 2**32}, imported=True)
+    assert not store.unreadable()
+    with pytest.raises(Refused, match="seed"):
+        trainruns.preview(None, MORE, parent=old["id"])
+    assert not cloud.created and not cloud.submitted
+
+
+def test_a_continued_training_keeps_the_seed(data, cloud):
+    old = finished(data, cloud)
+    training.RunStore().change(old["id"], spec={**old["spec"], "seed": 42})
+    follow(None, old)
+    assert "--seed=42" in cloud.submitted[0]["command"]
+
+
+@pytest.mark.parametrize("steps", [1000, 2000])
+def test_steps_must_exceed_the_checkpoint(data, cloud, steps):
+    old = finished(data, cloud)
+    with pytest.raises(ValueError, match="2000"):
+        trainruns.preview(None, {**OPTIONS, "steps": steps}, parent=old["id"])
+
+
+def test_a_running_training_is_not_continued(data, cloud):
+    old = begin(data)
+    cloud.inspect = lambda: remote("running")
+    for path in (None, data):
+        with pytest.raises(Refused, match="still running|not over"):
+            trainruns.preview(path, MORE, parent=old["id"])
+
+
+def test_other_data_starts_from_the_finished_model(data, cloud):
+    old = finished(data, cloud)
+    record(data, repo_id="me/other", revision="d" * 40)
+    plan = trainruns.preview(data, OPTIONS, parent=old["id"])
+    assert (plan["start"], plan["base_step"], plan["dataset"]) == ("finetune", 0, "me/other")
+    run = follow(data, old, OPTIONS)
+    command = cloud.submitted[0]["command"]
+    assert f"--policy.path={old['spec']['output']}" in command
+    assert f"--policy.pretrained_revision={MODEL}" in command
+    assert run["spec"]["output"] == cloud.created[0] != old["spec"]["output"]
+
+
+def test_other_cameras_are_refused_before_paying(data, cloud):
+    old = finished(data, cloud)
+    camera = {**INFO["features"]["observation.images.front"], "shape": [720, 1280, 3]}
+    cloud.info = {**INFO, "features": {**INFO["features"], "observation.images.front": camera}}
+    with pytest.raises(Refused, match="1280x720"):
+        trainruns.preview(data, OPTIONS, parent=old["id"])
+    assert not cloud.created and not cloud.submitted
+
+
+def test_a_model_that_is_not_finished_or_gone_is_no_start(data, cloud):
+    old = finished(data, cloud)
+    cloud.config = fails(hfjobs.Rejected("gone"))
+    with pytest.raises(hfjobs.JobsError):
+        trainruns.preview(data, OPTIONS, parent=old["id"])
+
+
+def test_a_training_without_a_finished_model_gives_no_start(data, cloud, monkeypatch):
+    cloud.files = checkpoint(1000)
+    old = finished(data, cloud, "failed")
+    monkeypatch.setattr(trainruns, "MODEL_WAIT_S", -1)
+    with pytest.raises(Refused, match="no finished model"):
+        trainruns.preview(data, OPTIONS, parent=old["id"])
+
+
+@pytest.mark.parametrize("what", ["commit", "checkpoint", "kind", "parent"])
+def test_an_approval_is_only_for_the_model_that_was_shown(data, cloud, what):
+    old = finished(data, cloud)
+    path, parent = None, old["id"]
+    approval = trainruns.preview(path, MORE, parent=parent)["approval"]
+    if what == "commit":
+        cloud.model = lambda: "e" * 40
+    elif what == "checkpoint":
+        cloud.files |= checkpoint(3000)
+    elif what == "kind":
+        path = data
+    else:
+        path, parent = data, None
+    with pytest.raises(ReviewAgain):
+        trainruns.start(path, MORE, approval, parent=parent)
+    assert not cloud.created and not cloud.submitted
+
+
+def test_a_second_click_does_not_continue_twice(data, cloud):
+    old = finished(data, cloud)
+    approval = trainruns.preview(None, MORE, parent=old["id"])["approval"]
+    trainruns.start(None, MORE, approval, parent=old["id"])
+    with pytest.raises(ReviewAgain):
+        trainruns.start(None, MORE, approval, parent=old["id"])
+    assert len(cloud.submitted) == 1
+
+
+def test_the_limit_and_a_lost_answer_hold_for_a_continued_training(data, cloud):
+    old = finished(data, cloud)
+    with pytest.raises(Refused, match="limit"):
+        trainruns.preview(None, {**MORE, "minutes": 1440}, parent=old["id"])
+    cloud.submit = fails(hfjobs.NoAnswer("timeout"))
+    cloud.find = lambda: remote("running")
+    run = follow(None, old)
+    assert run["state"] == "running" and len(cloud.submitted) == 1
+
+
+def test_the_training_of_another_account_is_not_continued(data, cloud):
+    old = finished(data, cloud)
+    cloud.user = "you"
+    with pytest.raises(Refused, match="account"):
+        trainruns.preview(None, MORE, parent=old["id"])
+
+
+def test_neither_data_nor_a_training_is_nothing_to_do(data):
+    with pytest.raises(ValueError):
+        trainruns.preview(None, OPTIONS)
+    with pytest.raises(KeyError):
+        trainruns.preview(None, OPTIONS, parent="f" * 12)
+
+
+def test_a_continued_training_counts_from_its_checkpoint(data, cloud, monkeypatch):
+    run = follow(None, finished(data, cloud))
+    every = run["spec"]["log_freq"]
+    steps = list(range(2000 + every, 4001, every))
+
+    def line(step):  # its bar starts at zero and ends at what is left
+        return printed(step, total=4000).replace(f"{step - 3}/4000", f"{step - 2003}/2000")
+
+    cloud.log = "\n".join(line(s) for s in steps[:10])
+    cloud.inspect = lambda: remote("running")
+    shown = trainruns.refresh(run["id"])
+    assert shown["loss_step"] == shown["read_to"] == steps[9]
+    assert trainruns.metrics(run["id"])["first"] == 2000
+    cloud.log = "\n".join(line(s) for s in steps)
+    cloud.inspect = lambda: remote("done")
+    shown = trainruns.refresh(run["id"])
+    assert shown["loss_step"] == 4000 and not shown["history_open"]
+    assert len(trainruns.metrics(run["id"])["points"]) == len(steps)
+
+
+def test_a_rest_without_a_loss_closes_its_history(data, cloud):
+    cloud.files = FINISHED_MODEL | checkpoint(2010)
+    run = follow(None, finished(data, cloud), {**MORE, "steps": 2040})
+    cloud.log = "Training: 100%|##| 30/30 [00:51<00:00,  4.00step/s]"
+    cloud.inspect = lambda: remote("done")
+    assert not trainruns.refresh(run["id"])["history_open"]
+
+
+def test_a_cut_off_training_remembers_its_checkpoint(data, cloud, monkeypatch):
+    cloud.files = checkpoint(1000)
+    run = finished(data, cloud, "failed")
+    monkeypatch.setattr(trainruns, "MODEL_WAIT_S", -1)
+    run = trainruns.refresh(run["id"])
+    assert (run["output_state"], run["checkpoint_step"]) == ("missing", 1000)
+
+
+def test_what_the_hub_holds_of_a_model(data, cloud):
+    old = finished(data, cloud)
+    known = {"id": old["id"], "commit": MODEL, "finished": True}
+    assert trainruns.model(old["id"]) == {**known, "checkpoint_step": 2000}
+    cloud.files = checkpoint(1000) - {"checkpoints/001000/training_state/rng_state.safetensors"}
+    changed = {**known, "finished": False, "checkpoint_step": None}
+    assert trainruns.model(old["id"]) == changed
+    cloud.model = fails(hfjobs.Rejected("gone"))
+    with pytest.raises(hfjobs.Rejected):
+        trainruns.model(old["id"])

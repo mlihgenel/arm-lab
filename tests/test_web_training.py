@@ -19,7 +19,14 @@ RUN = {
     "id": "0123456789ab",
     "dataset": "demo",
     "account": "me",
-    "spec": {"steps": 2000, "output": "me/demo-act-0123456789ab", "revision": "a" * 40},
+    "spec": {
+        "steps": 2000,
+        "output": "me/demo-act-0123456789ab",
+        "revision": "a" * 40,
+        "start": "scratch",
+        "parent": None,
+        "base_step": 0,
+    },
     "flavor": "t4-small",
     "minutes": 60,
     "max_usd": "0.41",
@@ -89,8 +96,8 @@ def test_preview_and_start_use_the_dataset_from_the_list(client, worker, monkeyp
     r = client.post("/api/training/start", json={**BODY, "approval": APPROVAL})
     assert r.status_code == 202 and r.json()["run"]["id"] == RUN["id"]
     assert seen == [
-        (Path("/data/demo"), {"steps": 2000}),
-        (Path("/data/demo"), {"steps": 2000}, APPROVAL),
+        (Path("/data/demo"), {"steps": 2000}, None),
+        (Path("/data/demo"), {"steps": 2000}, APPROVAL, None),
     ]
     assert worker.asked[0] == ("train", "demo", {"dataset_id": "d1"})
 
@@ -104,11 +111,61 @@ def test_preview_and_start_use_the_dataset_from_the_list(client, worker, monkeyp
         {**BODY, "hf_token": "hf_secret123456789"},
         {**BODY, "options": []},
         {**BODY, "dataset_id": 1},
+        {"options": {}},
+        {"options": {}, "dataset_id": "d1", "parent": "0123456789ab"},
+        {"options": {}, "parent": "../x"},
+        {"options": {}, "parent": None},
     ],
 )
 def test_other_bodies_are_refused(client, monkeypatch, body):
     monkeypatch.setattr(trainruns, "preview", raises(AssertionError("asked")))
     assert client.post("/api/training/preview", json=body).status_code == 400
+
+
+def test_a_training_goes_on_with_or_without_other_data(client, worker, monkeypatch):
+    seen = []
+    monkeypatch.setattr(trainruns, "preview", lambda *a: seen.append(a) or {})
+    monkeypatch.setattr(trainruns, "start", lambda *a: seen.append(a) or dict(RUN))
+    again = {"parent": RUN["id"], "options": {"steps": 4000}}
+    assert client.post("/api/training/preview", json=again).status_code == 200
+    assert not worker.asked  # the local copy may be gone
+    start = {**again, "approval": APPROVAL}
+    assert client.post("/api/training/start", json=start).status_code == 202
+    other = {**BODY, "parent": RUN["id"]}
+    assert client.post("/api/training/preview", json=other).status_code == 200
+    assert seen == [
+        (None, {"steps": 4000}, RUN["id"]),
+        (None, {"steps": 4000}, APPROVAL, RUN["id"]),
+        (Path("/data/demo"), {"steps": 2000}, RUN["id"]),
+    ]
+
+
+def test_no_training_is_prepared_while_a_recording_runs(client, jobs, monkeypatch):
+    monkeypatch.setattr(trainruns, "preview", raises(AssertionError("asked")))
+    jobs.ensure_ready = raises(Refused("recording"))
+    again = {"parent": RUN["id"], "options": {}}
+    assert client.post("/api/training/preview", json=again).status_code == 409
+
+
+def test_what_the_hub_holds_of_a_model(client, monkeypatch):
+    monkeypatch.setattr(trainruns, "model", lambda i: {"id": i, "checkpoint_step": 50})
+    answer = client.get(f"/api/training/{RUN['id']}/model")
+    assert answer.json()["model"] == {"id": RUN["id"], "checkpoint_step": 50}
+    monkeypatch.setattr(trainruns, "model", raises(hfjobs.Rejected("not found")))
+    assert client.get(f"/api/training/{RUN['id']}/model").status_code == 409
+    monkeypatch.setattr(trainruns, "model", raises(KeyError("x")))
+    assert client.get("/api/training/x/model").status_code == 404
+
+
+def test_an_old_model_stays_in_the_list(client, monkeypatch):
+    runs = [
+        {**RUN, "id": f"{n:012x}", "state": "failed", "output_state": "missing"} for n in range(60)
+    ]
+    runs[55] = {**runs[55], "state": "done", "output_state": "verified"}
+    runs[57] = {**runs[57], "checkpoint_step": 1000}
+    monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: runs))
+    ids = [r["id"] for r in client.get("/api/training").json()["runs"]]
+    assert ids[50:] == [runs[55]["id"], runs[57]["id"]]
 
 
 def test_a_start_needs_an_approval(client, monkeypatch):
@@ -161,6 +218,22 @@ def test_the_list_is_local_and_refresh_asks(client, monkeypatch):
     assert asked == [RUN["id"]]  # the finished one is not asked about again
 
 
+def test_trainings_of_other_computers_are_looked_for_now_and_then(client, monkeypatch):
+    monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: []))
+    asked = []
+    monkeypatch.setattr(trainruns, "discover", lambda: asked.append(1) or 2)
+    assert client.get("/api/training").json()["look"] is True and not asked
+    answer = client.post("/api/training/refresh").json()
+    assert answer["unknown"] == 2 and answer["look"] is False
+    client.post("/api/training/refresh")
+    assert len(asked) == 1 and client.get("/api/training").json()["unknown"] == 2
+    monkeypatch.setattr(webapp, "TRAINING_LOOK_S", -1)
+    offline = hfjobs.NoAnswer("offline")
+    monkeypatch.setattr(trainruns, "discover", lambda: (_ for _ in ()).throw(offline))
+    answer = client.post("/api/training/refresh")
+    assert answer.status_code == 200 and answer.json()["unknown"] == 2  # as last known
+
+
 def test_one_broken_run_does_not_hide_the_others(client, monkeypatch):
     runs = [dict(RUN), dict(RUN, id="e" * 12)]
     monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: runs))
@@ -195,7 +268,7 @@ def test_a_start_that_could_not_be_saved_is_not_called_not_started(client, monke
 
 def test_every_open_training_gets_its_turn(client, monkeypatch):
     """Slow answers must not keep the older ones from being asked, nor 50 newer ones hide them."""
-    ended = dict(RUN, state="done", output_state="verified")
+    ended = dict(RUN, state="done", output_state="missing")
     runs = [dict(RUN, id=f"{n:012x}") for n in range(2)]
     runs += [dict(ended, id=f"{n:012x}") for n in range(2, 62)] + [dict(RUN, id="e" * 12)]
     monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: runs))
@@ -530,6 +603,29 @@ def test_a_chart_that_cannot_be_read_is_said_and_asked_for_again():
     )
 
 
+def test_the_panel_looks_for_trainings_of_other_computers():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    answer["/api/training"] = respond({ runs: [], look: true, unknown: 0 });
+    const cost = { max_usd: null, cost: null, minutes: 60 };
+    const found = { ...run, ...cost, imported: true };
+    answer["/refresh"] = respond({ runs: [found], look: false, unknown: 1 });
+    await view.loadTraining();
+    assert.equal(view.training.length, 1);
+    assert.equal(view.trainUnknown, 1);
+    const { note } = view.trainingRows()[0];
+    assert.ok(note.includes(T.trainElsewhere) && !note.includes("null") && !note.includes("$"));
+    const posts = () => calls.filter(([, method]) => method === "POST").length;
+    const before = posts();
+    answer["/api/training"] = respond({ runs: [{ ...run, open: false }], look: false, unknown: 1 });
+    await view.loadTraining();
+    assert.equal(posts(), before); // nothing open and nothing to look for
+    """
+    )
+
+
 def test_a_history_that_was_repaired_is_drawn_again():
     _run_panel_script(
         SETUP
@@ -743,12 +839,227 @@ def test_send_and_train_are_open_steps_of_the_workflow():
     for part in ("prepareTraining(", "reviewTraining()", "approveTraining()", "trainingRows()"):
         assert part in html
     for field in (
-        "account",
-        "revision",
-        "output",
         "max_usd",
         "local_changes",
         "maybe_running",
         "minutes",
     ):
         assert f"trainReview.plan.{field}" in html
+    # in the drawer of a dataset and in the one of a model
+    assert html.count("f in trainingFacts(trainReview.plan)") == 2
+
+
+def test_the_review_names_the_account_the_data_and_the_models():
+    _run_panel_script(
+        SETUP
+        + """
+    const plan = { account: "me", dataset: "me/demo", revision: "abcdef0".padEnd(40, "0"),
+      episodes: 2, frames: 500, steps: 4000, batch_size: 8, base_step: 0, hardware: "T4",
+      start: "scratch", parent_model: null, parent_revision: null, output: "me/demo-act-…" };
+    const shown = (more) => view.trainingFacts({ ...plan, ...more })
+      .map(({ label, value }) => label + ": " + value).join(" | ");
+    for (const word of ["me/demo ", "abcdef0", "2 episodes", "4000 steps", "T4", "me/demo-act-…"]) {
+      assert.ok(shown().includes(word), word);
+    }
+    const old = { parent_model: "me/old", parent_revision: "1234567".padEnd(40, "0") };
+    const more = shown({ ...old, start: "resume", base_step: 2000 });
+    assert.ok(more.includes("step 2000 of: me/old (1234567)") && more.includes("2000 done"), more);
+    assert.ok(shown({ ...old, start: "finetune" }).includes("me/old (1234567)"));
+    """
+    )
+
+
+MODELS = (
+    SETUP
+    + """
+    const made = (id, changes) => ({ id, dataset: "demo", dataset_repo: "me/demo",
+      state: "done", steps: 2000, step: 2000, batch_size: 4, revision: "a".repeat(40),
+      output: "me/demo-act-" + id, output_url: "u", output_state: "verified",
+      output_revision: "c".repeat(40), checkpoint_step: 2000, loss: 0.25, loss_step: 2000,
+      created_at: "2026-12-22T14:00:00", start: "scratch", parent_model: null, base_step: 0,
+      ...changes });
+    const holds = (id, checkpoint_step) =>
+      respond({ model: { id, commit: "c".repeat(40), finished: true, checkpoint_step } });
+    const list = (...runs) => respond({ runs, look: false, unknown: 0 });
+    const go = async (hash) => { location.hash = hash; view.route(); await settle(); };
+    const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+    view.operator = true;
+    view.$refs = {};
+    """
+)
+
+
+def test_the_models_page_lists_what_can_be_used_again():
+    _run_panel_script(
+        MODELS
+        + """
+    answer = { "/api/training": list(
+      made("1"),
+      made("2", { state: "failed", output_state: "missing", checkpoint_step: 1000, steps: 4000 }),
+      made("3", { state: "failed", output_state: "missing", checkpoint_step: null }),
+      made("4", { state: "running", output_state: "pending", checkpoint_step: null }),
+      made("5", { start: "finetune", parent_model: "me/demo-act-1" })) };
+    await go("#/models");
+    const rows = view.modelRows();
+    assert.equal(rows.map((r) => r.id).join(), "1,2,5");
+    assert.equal(rows[0].steps, "2000");
+    assert.ok(rows[1].state.includes("1000"));
+    assert.equal(rows[2].parentHref, "#/models/1");
+    assert.equal(rows[0].parentHref, "");
+    """
+    )
+
+
+def test_a_training_is_continued_from_the_models_page():
+    _run_panel_script(
+        MODELS
+        + """
+    answer = { "/api/training": list(made("1")), "/hardware": respond(hardware),
+      "/1/model": holds("1", 2000),
+      "/preview": respond({ plan: { max_usd: "1.00", approval: "b" } }),
+      "/start": respond({ run: { id: "9" } }, 202) };
+    await go("#/models/1");
+    const model = view.selectedModel();
+    assert.equal(model.id, "1");
+    assert.ok(view.canResume(model) && view.canFinetune(model));
+    await view.prepareModelTraining(model, "resume");
+    assert.equal(view.trainForm.batch_size, 4);
+    assert.ok(view.trainForm.steps > 2000);
+    view.trainForm.steps = 4000;
+    await view.reviewTraining();
+    assert.equal(view.confirmKey(), "train");
+    await view.approveTraining();
+    const sent = calls.filter(([, method]) => method === "POST")
+      .map(([url, , body]) => [url.split("/").pop(), body]);
+    assert.equal(sent.map(([url]) => url).join(), "preview,start");
+    const options = { steps: 4000, flavor: "t4-small", minutes: 300 };
+    assert.equal(JSON.stringify(sent[0][1]), JSON.stringify({ parent: "1", options }));
+    assert.equal(location.hash, "#/jobs");
+    """
+    )
+
+
+def test_a_model_is_trained_on_other_data():
+    _run_panel_script(
+        MODELS
+        + """
+    view.datasets = [{ dataset_id: "d1", name: "demo", hub_revision: "a".repeat(40) },
+      { dataset_id: "d2", name: "local" }];
+    answer = { "/api/training": list(made("1")), "/hardware": respond(hardware),
+      "/api/datasets": respond({ datasets: view.datasets }),
+      "/1/model": holds("1", null),
+      "/preview": respond({ error: "the dataset has 1280x720" }, 409) };
+    await go("#/models/1");
+    const model = view.selectedModel();
+    assert.ok(!view.canResume(model) && view.canFinetune(model));
+    assert.equal(view.trainableDatasets().map((d) => d.id).join(), "d1"); // only what is on the Hub
+    await view.prepareModelTraining(model, "finetune");
+    view.trainForm.dataset_id = "d1";
+    await view.reviewTraining();
+    const [, , body] = calls.find(([url]) => url.endsWith("/preview"));
+    assert.equal([body.dataset_id, body.dataset, body.parent].join(), "d1,demo,1");
+    assert.equal(body.options.batch_size, 8);
+    assert.ok(view.datasetError("model:1", "train").includes("1280x720"));
+    assert.equal(view.trainReview, null);
+    """
+    )
+
+
+def test_a_model_that_is_gone_offers_nothing():
+    _run_panel_script(
+        MODELS
+        + """
+    answer = { "/api/training": list(made("1")), "/1/model": respond({ error: "not found" }, 409) };
+    await go("#/models/1");
+    const model = view.selectedModel();
+    assert.ok(!view.canResume(model) && !view.canFinetune(model));
+    assert.ok(view.modelProblem(model).includes("not found"));
+    """
+    )
+
+
+def test_leaving_a_model_drops_its_form_and_a_late_answer():
+    _run_panel_script(
+        MODELS
+        + """
+    answer = { "/api/training": list(made("1"), made("2")), "/hardware": respond(hardware),
+      "/1/model": holds("1", 2000), "/2/model": holds("2", 2000), "/preview": respond(cheap) };
+    await go("#/models/1");
+    const waiting = view.prepareModelTraining(view.selectedModel(), "resume");
+    await go("#/models/2");
+    await waiting;
+    assert.equal(view.trainForm, null);
+    await view.prepareModelTraining(view.selectedModel(), "resume");
+    await view.reviewTraining();
+    assert.ok(view.trainReview);
+    view.onKey({ key: "Escape", target: {}, preventDefault() {} });
+    assert.equal(view.trainReview, null);
+    view.onKey({ key: "Escape", target: {}, preventDefault() {} });
+    assert.equal(location.hash, "#/models");
+    view.route();
+    assert.equal(view.selectedModel(), null);
+    assert.equal(view.trainForm, null);
+    """
+    )
+
+
+def test_a_link_to_a_model_that_is_found_later_works():
+    """Opened on a new computer: the list learns of the model only from Hugging Face."""
+    _run_panel_script(
+        MODELS
+        + """
+    answer = { "/api/training": list(), "/1/model": respond({ error: "no training" }, 404) };
+    await go("#/models/1");
+    assert.ok(view.modelInfo.error);
+    answer = { "/api/training": list(made("1")), "/1/model": holds("1", 2000) };
+    await view.loadTraining();
+    await settle();
+    assert.ok(view.canResume(view.selectedModel()));
+    const asked = () => calls.filter(([url]) => url.endsWith("/1/model")).length;
+    const before = asked();
+    await view.loadTraining();
+    await settle();
+    assert.equal(asked(), before); // not at every look
+    """
+    )
+
+
+def test_an_older_answer_about_a_model_does_not_replace_a_newer_one():
+    _run_panel_script(
+        MODELS
+        + """
+    let late;
+    answer = { "/api/training": list(made("1"), made("2")), "/2/model": holds("2", 5),
+      "/1/model": new Promise((done) => { late = done; }) };
+    await go("#/models/1");
+    await go("#/models/2");
+    answer["/1/model"] = holds("1", 3000);
+    await go("#/models/1");
+    late(holds("1", 2000));
+    await settle();
+    assert.equal(view.modelInfo.checkpoint_step, 3000);
+    """
+    )
+
+
+def test_keys_in_the_list_of_models_are_not_for_the_recording_but_space_stops():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert html.count('<table class="datasets">') == 2  # of the datasets, and of the models
+    _run_panel_script(
+        SETUP
+        + """
+    const done = [];
+    for (const name of ["recordNext", "askRerecord", "askStop", "estop"]) {
+      view[name] = () => done.push(name);
+    }
+    view.recordingActive = () => true;
+    const closest = (list) => (list.split(", ").includes("table.datasets") ? {} : null);
+    const target = { tagName: "A", closest };
+    for (const key of ["ArrowLeft", "ArrowRight", "Enter", "Escape"]) {
+      view.onKey({ key, target, preventDefault() {} });
+    }
+    assert.equal(done.join(), "");
+    view.onKey({ key: " ", code: "Space", target, preventDefault() {} });
+    assert.equal(done.join(), "estop");
+    """
+    )

@@ -23,6 +23,7 @@
 <script defer src="/static/js/lossplot.js"></script>
 <script defer src="/static/js/losschart.js"></script>
 <script defer src="/static/js/training.js"></script>
+<script defer src="/static/js/models.js"></script>
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
 <script defer src="/static/js/diagnostics.js"></script>
@@ -55,6 +56,8 @@
     :title="T.pages.record"><span class="icon" aria-hidden="true">●</span><span class="label" x-text="T.pages.record"></span></a>
   <a class="navlink" href="#/datasets" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
     :title="T.pages.datasets"><span class="icon" aria-hidden="true">▤</span><span class="label" x-text="T.pages.datasets"></span></a>
+  <a class="navlink" href="#/models" :class="{ active: page === 'models' }" :aria-current="page === 'models' ? 'page' : false"
+    :title="T.pages.models"><span class="icon" aria-hidden="true">◆</span><span class="label" x-text="T.pages.models"></span></a>
   <a class="navlink" href="#/jobs" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
     :title="T.pages.jobs"><span class="icon" aria-hidden="true">⟳</span><span class="label" x-text="T.pages.jobs"></span></a>
   <a class="navlink" href="#/diagnostics" :class="{ active: page === 'diagnostics' }" :aria-current="page === 'diagnostics' ? 'page' : false"
@@ -524,18 +527,14 @@
               </form>
             </template>
             <p class="bad" role="status" x-show="datasetError(selectedDataset().id, 'train')" x-text="datasetError(selectedDataset().id, 'train')"></p>
-            <template x-if="operator && trainReview?.request.dataset_id === selectedDataset()?.id">
+            <template x-if="operator && trainReview?.id === selectedDataset()?.id">
               <div class="confirm" data-confirm="train">
                 <p x-text="T.trainMax(trainReview.plan.max_usd)"></p>
                 <small x-text="T.trainMaxNote(trainReview.plan.minutes)"></small>
                 <dl class="facts">
-                  <dt x-text="T.trainAccount"></dt><dd x-text="trainReview.plan.account"></dd>
-                  <dt x-text="T.trainData"></dt><dd><span class="mono path" x-text="trainReview.plan.dataset"></span>
-                    <code x-text="trainReview.plan.revision.slice(0, 7)" :title="trainReview.plan.revision"></code><br>
-                    <span x-text="T.trainDataSize(trainReview.plan)"></span></dd>
-                  <dt x-text="T.trainRecipe"></dt><dd x-text="T.trainRecipeText(trainReview.plan)"></dd>
-                  <dt x-text="T.trainMachine"></dt><dd x-text="trainReview.plan.hardware"></dd>
-                  <dt x-text="T.trainModel"></dt><dd class="mono path" x-text="trainReview.plan.output"></dd>
+                  <template x-for="f in trainingFacts(trainReview.plan)" :key="f.label">
+                    <div><dt x-text="f.label"></dt><dd :class="{ 'mono path': f.mono }" x-text="f.value"></dd></div>
+                  </template>
                 </dl>
                 <small class="bad" x-show="trainReview.plan.local_changes" x-text="T.trainLocalChanges"></small>
                 <small class="bad" x-show="trainReview.plan.maybe_running?.length" x-text="T.trainMaybeRunning(trainReview.plan.maybe_running || [])"></small>
@@ -630,6 +629,116 @@
     </div>
   </template>
 
+  <template x-if="page === 'models'">
+    <div class="pagebody datasets-page">
+      <section class="panel datasets-panel">
+        <div class="panel-head"><h2 x-text="T.pages.models"></h2></div>
+        <p class="bad" x-show="trainingError" x-text="T.trainingError"></p>
+        <p class="dim" x-show="!trainingError && modelRows().length === 0" x-text="T.noModels"></p>
+        <p class="hint" x-show="modelRows().length" x-text="T.modelsNote"></p>
+        <p class="hint" x-show="trainUnknown" x-text="T.trainUnread(trainUnknown)"></p>
+        <div class="scroll" x-show="modelRows().length">
+          <table class="datasets">
+            <thead><tr><th x-text="T.modelName"></th><th x-text="T.modelState"></th><th class="num" x-text="T.modelSteps"></th>
+              <th class="num" x-text="T.modelLoss"></th><th x-text="T.modelData"></th><th x-text="T.modelOrigin"></th><th x-text="T.colDate"></th></tr></thead>
+            <tbody>
+              <template x-for="m in modelRows()" :key="m.id">
+                <tr class="clickable" :class="{ selected: modelId === m.id }" @click="openModel(m.id, $event.currentTarget.querySelector('a'))">
+                  <td><a class="mono" :href="`#/models/${m.id}`" x-text="m.name"></a>
+                    <small class="tag" x-show="m.imported" x-text="T.trainElsewhere"></small></td>
+                  <td x-text="m.state"></td><td class="num" x-text="m.steps"></td><td class="num" x-text="m.loss"></td>
+                  <td class="mono" x-text="m.data"></td><td x-text="m.origin"></td><td class="mono nowrap" x-text="m.date"></td></tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <aside class="panel drawer" x-show="selectedModel()" :aria-label="T.modelDetails">
+        <div class="panel-head"><h2 x-text="T.modelDetails"></h2>
+          <button class="btn quiet small" @click="closeModel()" x-text="T.close"></button></div>
+        <template x-if="selectedModel()">
+          <div>
+            <p class="mono path" x-text="selectedModel().name"></p>
+            <dl class="facts">
+              <dt x-text="T.modelState"></dt><dd x-text="selectedModel().state"></dd>
+              <dt x-text="T.modelSteps"></dt><dd class="mono" x-text="selectedModel().steps"></dd>
+              <dt x-text="T.modelLoss"></dt><dd class="mono" x-text="selectedModel().loss"></dd>
+              <dt x-text="T.modelData"></dt><dd><span class="mono path" x-text="selectedModel().data"></span>
+                <code x-text="selectedModel().dataRevision.slice(0, 7)" :title="selectedModel().dataRevision"></code></dd>
+              <dt x-text="T.modelOrigin"></dt><dd><span x-text="selectedModel().origin"></span>
+                <a class="mono path" x-show="selectedModel().parentHref" :href="selectedModel().parentHref || null" x-text="selectedModel().parent"></a>
+                <span class="mono path" x-show="selectedModel().parent && !selectedModel().parentHref" x-text="selectedModel().parent"></span></dd>
+              <dt x-show="selectedModel().revision" x-text="T.revisionLabel"></dt>
+              <dd x-show="selectedModel().revision"><code x-text="selectedModel().revision.slice(0, 7)" :title="selectedModel().revision"></code></dd>
+              <dt x-text="T.colDate"></dt><dd class="mono" x-text="selectedModel().date"></dd>
+            </dl>
+            <p><a :href="selectedModel().url" target="_blank" rel="noopener noreferrer" x-text="T.modelOnHub"></a></p>
+            <p class="bad" role="status" x-show="modelProblem(selectedModel())" x-text="modelProblem(selectedModel())"></p>
+            <div class="soon-actions">
+              <button class="btn small primary" :disabled="!operator || trainBusy || !canResume(selectedModel())"
+                @click="prepareModelTraining(selectedModel(), 'resume')" x-text="T.modelResume"></button>
+              <button class="btn small" :disabled="!operator || trainBusy || !canFinetune(selectedModel())"
+                @click="prepareModelTraining(selectedModel(), 'finetune')" x-text="T.modelFinetune"></button>
+            </div>
+            <template x-if="operator && trainForm && trainForm.id === trainOwner()">
+              <form class="upload train-form" @submit.prevent="reviewTraining()" @input="trainingEdited()" @change="trainingEdited()">
+                <p class="hint" x-text="trainForm.kind === 'resume' ? T.modelResumeNote(trainForm.done, trainForm.batch_size) : T.modelFinetuneNote"></p>
+                <p class="hint" x-text="T.trainLimit(trainForm.max_job_usd)"></p>
+                <template x-if="trainForm.kind === 'finetune'">
+                  <label for="model-data"><span x-text="T.modelChoose"></span>
+                    <select id="model-data" required x-model="trainForm.dataset_id" :disabled="trainBusy">
+                      <option value="" x-text="T.modelChooseNone"></option>
+                      <template x-for="d in trainableDatasets()" :key="d.id">
+                        <option :value="d.id" x-text="d.name"></option>
+                      </template>
+                    </select>
+                    <small class="bad" x-show="!trainableDatasets().length" x-text="T.modelNoData"></small></label>
+                </template>
+                <label for="model-gpu"><span x-text="T.trainGpu"></span>
+                  <select id="model-gpu" x-model="trainForm.flavor" :disabled="trainBusy">
+                    <template x-for="h in trainForm.hardware" :key="h.name">
+                      <option :value="h.name" :selected="h.name === trainForm.flavor" x-text="T.trainGpuOption(h)"></option>
+                    </template>
+                  </select></label>
+                <label for="model-steps"><span x-text="trainForm.kind === 'resume' ? T.modelTotal : T.trainSteps"></span>
+                  <input id="model-steps" type="number" :min="(trainForm.done || 0) + 1" max="500000" step="1" required x-model="trainForm.steps" :disabled="trainBusy"></label>
+                <template x-if="trainForm.kind === 'finetune'">
+                  <label for="model-batch"><span x-text="T.trainBatch"></span>
+                    <input id="model-batch" type="number" min="1" max="256" step="1" required x-model="trainForm.batch_size" :disabled="trainBusy"></label>
+                </template>
+                <label for="model-minutes"><span x-text="T.trainMinutes"></span>
+                  <input id="model-minutes" type="number" min="10" max="1440" step="1" required x-model="trainForm.minutes" :disabled="trainBusy"></label>
+                <div>
+                  <button type="submit" class="btn small primary" :disabled="trainBusy" x-text="T.reviewTraining"></button>
+                  <button type="button" class="btn small quiet" :disabled="trainBusy" @click="trainForm = null; trainReview = null" x-text="T.cancel"></button>
+                </div>
+              </form>
+            </template>
+            <p class="bad" role="status" x-show="datasetError(trainOwner(), 'train')" x-text="datasetError(trainOwner(), 'train')"></p>
+            <template x-if="operator && trainReview?.id === trainOwner()">
+              <div class="confirm" data-confirm="train">
+                <p x-text="T.trainMax(trainReview.plan.max_usd)"></p>
+                <small x-text="T.trainMaxNote(trainReview.plan.minutes)"></small>
+                <dl class="facts">
+                  <template x-for="f in trainingFacts(trainReview.plan)" :key="f.label">
+                    <div><dt x-text="f.label"></dt><dd :class="{ 'mono path': f.mono }" x-text="f.value"></dd></div>
+                  </template>
+                </dl>
+                <small class="bad" x-show="trainReview.plan.local_changes" x-text="T.trainLocalChanges"></small>
+                <small class="bad" x-show="trainReview.plan.maybe_running?.length" x-text="T.trainMaybeRunning(trainReview.plan.maybe_running || [])"></small>
+                <small x-text="T.trainLogin"></small>
+                <div>
+                  <button type="button" class="btn small primary" @click="approveTraining()" x-text="T.approveTraining"></button>
+                  <button type="button" class="btn small quiet" @click="trainReview = null" x-text="T.cancel"></button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </template>
+      </aside>
+    </div>
+  </template>
+
   <template x-if="page === 'jobs'">
     <div class="pagebody">
       <section class="panel jobs-panel">
@@ -637,6 +746,7 @@
         <p class="bad" x-show="trainingError" x-text="T.trainingError"></p>
         <p class="dim" x-show="!trainingError && training.length === 0" x-text="T.noTraining"></p>
         <p class="hint" x-show="training.length" x-text="T.trainNote"></p>
+        <p class="hint" x-show="trainUnknown" x-text="T.trainUnread(trainUnknown)"></p>
         <ul class="jobs trainings">
           <template x-for="r in trainingRows()" :key="r.id">
             <li>
@@ -645,6 +755,7 @@
               <span class="dim mono" x-text="r.date"></span>
               <span class="hint" x-text="r.note"></span>
               <a x-show="r.url" :href="r.url || null" target="_blank" rel="noopener noreferrer" x-text="T.trainJobPage"></a>
+              <a x-show="r.modelPage" :href="r.modelPage || null" x-text="T.modelPage"></a>
               <a class="mono" x-show="r.model" :href="r.model ? r.modelUrl : null" target="_blank" rel="noopener noreferrer" x-text="r.model"></a>
               <button class="btn quiet small" :aria-expanded="r.chartOpen" @click="toggleTrainingChart(r.id)" x-text="T.lossButton"></button>
               <button class="btn quiet small" @click="toggleTrainingLog(r.id)" x-text="T.jobLogButton"></button>

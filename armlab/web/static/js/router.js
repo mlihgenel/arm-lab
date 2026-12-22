@@ -2,7 +2,7 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["setup", "control", "record", "datasets", "jobs", "diagnostics", "settings"];
+const PAGES = ["setup", "control", "record", "datasets", "models", "jobs", "diagnostics", "settings"];
 const CAMERA_PAGES = ["control", "record"];
 
 function parseHash(hash) {
@@ -31,12 +31,14 @@ const routerMixin = {
       this.page = page;
       diagnosticOwner = page === "diagnostics" ? this : null;
       this.selected = page === "datasets" ? item : null;
+      this.modelId = page === "models" ? item : null;
       this.upload = null;
       this.trainForm = null;
       this.trainReview = null;
       this.deleteConfirm = null;
       this.episodesToDelete = "";
       this.pinDataset();
+      this.loadModel();
       if (!changed) return;
       this.closeConfirms();
       if (page === "datasets") {
@@ -46,10 +48,9 @@ const routerMixin = {
       if (page === "settings") {
         this.loadDoctor();
       }
-      if (page === "jobs") {
-        this.loadJobs();
-        this.loadTraining();
-      }
+      if (page === "models") this.loadDatasets(); // to choose one to train with
+      if (page === "jobs") this.loadJobs();
+      if (page === "jobs" || page === "models") this.loadTraining();
       this.syncCamera(); // no stream on pages without the camera
     },
     // Tab title: the page, the device and its computer, and a red dot while a session records, so it shows from another tab.

@@ -25,6 +25,11 @@ PLAN = {
     "flavor": "t4-small",
     "hardware": "Nvidia T4 - small",
     "minutes": 60,
+    "start": "scratch",
+    "parent": None,
+    "parent_model": None,
+    "parent_revision": None,
+    "base_step": 0,
     "usd_per_minute": "0.006667",
     "max_usd": "0.41",
     "approval": "b" * 64,
@@ -34,7 +39,14 @@ RUN = {
     "dataset": "demo",
     "state": "running",
     "step": 920,
-    "spec": {"steps": 2000, "output": "me/demo-act-0123456789ab", "revision": "a" * 40},
+    "spec": {
+        "steps": 2000,
+        "output": "me/demo-act-0123456789ab",
+        "revision": "a" * 40,
+        "start": "scratch",
+        "parent": None,
+        "base_step": 0,
+    },
     "job_id": "6" * 24,
     "minutes": 60,
     "price": "0.006667",
@@ -90,7 +102,8 @@ def test_plan_shows_the_cost_and_starts_nothing(flow, capsys):
     assert main(["train", "plan", flow.path, *arguments]) == 0
     out = capsys.readouterr().out
     assert "at most $0.41" in out and "a" * 40 in out and "me/demo-act-" in out
-    ((name, _, options),) = flow.calls
+    ((name, _, options, parent),) = flow.calls
+    assert parent is None
     assert name == "preview"
     assert options == {"steps": 2000, "batch_size": 8, "flavor": "t4-small", "minutes": 60}
 
@@ -101,6 +114,112 @@ def test_start_asks_and_sends_the_approval_of_what_was_shown(flow, monkeypatch, 
     assert [c[0] for c in flow.calls] == ["preview", "start"]
     assert flow.calls[1][3] == PLAN["approval"] and flow.calls[1][2] == flow.calls[0][2]
     assert RUN["id"] in capsys.readouterr().out
+
+
+def test_a_training_goes_on_from_its_checkpoint(flow, monkeypatch, capsys):
+    terminal(monkeypatch, "yes")
+    more = {"start": "resume", "parent_model": "me/demo-act-1", "base_step": 2000, "steps": 4000}
+    flow("preview", {**PLAN, **more, "parent_revision": "c" * 40})
+    assert main(["train", "start", "--from", RUN["id"], "--steps", "4000"]) == 0
+    (_, path, options, parent), (_, *sent) = flow.calls
+    assert path is None and parent == RUN["id"] and "batch_size" not in options
+    assert sent == [None, options, PLAN["approval"], RUN["id"]]
+    out = capsys.readouterr().out
+    assert "me/demo-act-1" in out and "step 2000" in out
+
+
+def test_other_data_starts_from_a_model(flow, capsys):
+    other = {"start": "finetune", "parent_model": "me/demo-act-1", "parent_revision": "c" * 40}
+    flow("preview", {**PLAN, **other})
+    assert main(["train", "plan", flow.path, "--from", RUN["id"]]) == 0
+    ((_, path, options, parent),) = flow.calls
+    assert str(path) == flow.path and parent == RUN["id"] and options["batch_size"] == 8
+    assert "c" * 40 in capsys.readouterr().out
+
+
+def test_a_plan_needs_data_or_a_training(flow, capsys):
+    assert main(["train", "plan"]) == 2
+    assert flow.calls == [] and "--from" in capsys.readouterr().err
+    flow("preview", KeyError("x"))
+    assert main(["train", "plan", "--from", "nope"]) == 2
+    assert "'nope'" in capsys.readouterr().err
+
+
+def test_models_lists_what_can_be_used_again(tmp_path, monkeypatch, capsys):
+    from armlab.training import RunStore
+    from tests.test_training import spec
+
+    monkeypatch.setattr(trainruns, "discover", lambda: 0)
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
+    assert main(["train", "models"]) == 0
+    assert "No models" in capsys.readouterr().out
+    store = RunStore()
+    new = dict(spec=spec(), dataset="demo", account="me", flavor="t4-small", minutes=60)
+    for run_id, found in (
+        ("a" * 12, {"output_state": "verified", "output_revision": "c" * 40}),
+        ("b" * 12, {"output_state": "missing", "checkpoint_step": 1000}),
+        ("d" * 12, {"output_state": "missing"}),
+    ):
+        store.new(run_id=run_id, **new)
+        store.change(run_id, state="done", **found)
+    assert main(["train", "models"]) == 0
+    out = capsys.readouterr().out
+    assert "a" * 12 in out and "b" * 12 in out and "1000" in out and "d" * 12 not in out
+
+
+def test_models_rechecks_a_run_that_was_running_at_discovery(tmp_path, monkeypatch, capsys):
+    from armlab.training import RunStore
+    from tests.test_training import spec
+
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(trainruns, "discover", lambda: 0)
+    store = RunStore()
+    run = store.new(
+        spec=spec(),
+        dataset="demo",
+        account="me",
+        flavor="t4-small",
+        minutes=60,
+        imported=True,
+        job_id="6" * 24,
+        state="running",
+    )
+
+    def refresh(run_id):
+        return store.change(run_id, state="done", output_state="verified", output_revision="c" * 40)
+
+    monkeypatch.setattr(trainruns, "refresh", refresh)
+    assert main(["train", "models"]) == 0
+    assert run["id"] in capsys.readouterr().out
+
+
+def test_models_asks_about_those_that_were_just_found(tmp_path, monkeypatch, capsys):
+    """On a new computer the first call finds them, and must not say that there is nothing."""
+    from armlab.training import RunStore
+    from tests.test_training import spec
+
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(trainruns, "discover", lambda: 0)
+    store, ids = RunStore(), ["a" * 12, "b" * 12]
+    new = dict(spec=spec(), dataset="demo", account="me", flavor="t4-small", minutes=60)
+    for run_id in ids:
+        store.new(run_id=run_id, imported=True, job_id="6" * 24, state="done", **new)
+
+    def refresh(run_id):
+        if run_id == ids[1]:
+            return store.change(run_id, check_error="offline")
+        return store.change(run_id, output_state="verified", output_revision="c" * 40)
+
+    monkeypatch.setattr(trainruns, "refresh", refresh)
+    assert main(["train", "models"]) == 0
+    shown = capsys.readouterr()
+    assert ids[0] in shown.out and ids[1] not in shown.out
+    assert "1 more" in shown.err
+    monkeypatch.setattr(trainruns, "refresh", lambda run_id: store.get(run_id))
+    store.change(ids[0], output_state="missing")
+    assert main(["train", "models"]) == 0
+    shown = capsys.readouterr()
+    assert "No models" not in shown.out and "1 more" in shown.err
 
 
 @pytest.mark.parametrize("answer", ["", "y", "no"])
@@ -197,9 +316,19 @@ def test_an_unknown_run(flow, capsys):
 
 
 def test_list_needs_no_network(tmp_path, monkeypatch, capsys):
+    offline = hfjobs.NoAnswer("offline")
+    monkeypatch.setattr(trainruns, "discover", lambda: (_ for _ in ()).throw(offline))
     monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
     assert main(["train", "list"]) == 0
-    assert "No trainings" in capsys.readouterr().out
+    shown = capsys.readouterr()
+    assert "No trainings" in shown.out and "offline" in shown.err
+
+
+def test_list_says_what_it_cannot_read(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(trainruns, "discover", lambda: 2)
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
+    assert main(["train", "list"]) == 0
+    assert "2 more on Hugging Face" in capsys.readouterr().err
 
 
 def test_hardware_shows_hourly_prices(monkeypatch, capsys):

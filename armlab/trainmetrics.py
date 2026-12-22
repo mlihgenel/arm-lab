@@ -45,7 +45,9 @@ def _number(text: str | None) -> float | None:
 
 
 def parse(lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int) -> list[Point]:
-    """Use only the last redraw on the measurement line, never a bar from a previous line."""
+    """The losses. A step from a thousand on is printed rounded: the bar on the same line, never
+    one from a previous line, tells which it was. The bar is drawn about once a second at most, so
+    smaller steps, which are exact, count without one."""
     if log_freq <= 0:
         raise ValueError("log_freq must be positive")
     points: list[Point] = []
@@ -57,21 +59,28 @@ def parse(lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int
             if not stamp:
                 continue
             bar = _BAR.search(redraw, 0, stamp.start())
-            if not bar:
-                continue
-            done, total = map(int, bar.groups())
-            if total != steps - base_step or not 0 < done <= total:
-                continue
+            if not bar and "Training:" in redraw[: stamp.start()]:
+                continue  # one that is damaged
+            if not bar and not re.match(r"\s+\S*ot_train\.py:\d+\s+step:", redraw[stamp.end() :]):
+                continue  # only the LeRobot trainer's own lines count without a bar
+            if bar:
+                done, total = map(int, bar.groups())
+                if total != steps - base_step or not 0 < done <= total:
+                    continue
             fields = dict(
                 word.split(":", 1) for word in redraw[stamp.end() :].split() if ":" in word
             )
             label = fields.get("step", "")
             # The bar is relative, and a few steps behind: it is not redrawn at each one.
-            seen = base_step + done
+            seen = base_step + done if bar else None
             if label.isascii() and label.isdigit() and len(label) < 4:
                 step = int(label)  # exact below a thousand
-                if step % log_freq or not 0 <= step - seen < max(log_freq, _BEHIND):
+                if step % log_freq or step <= base_step:
                     continue
+                if seen is not None and not 0 <= step - seen < max(log_freq, _BEHIND):
+                    continue
+            elif seen is None:
+                continue
             else:
                 step = ((seen + log_freq - 1) // log_freq) * log_freq
             if step > steps or label != _label(step) or "loss" not in fields:

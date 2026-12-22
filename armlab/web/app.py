@@ -17,7 +17,7 @@ import re
 import secrets
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -70,6 +70,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 # 290 MB and stalled the control loop for 290 ms; pairing needs far less than the rest.
 MAX_BODY_BYTES = 64 * 1024
 SMALL_BODY_BYTES = 4 * 1024
+TRAINING_LOOK_S = 300.0  # between two looks for trainings that other computers started
 TRAINING_REFRESH_S = 30.0  # without a network each training would wait on its own
 SMALL_BODY_PATHS = frozenset({"/api/session", "/api/pairing"})
 
@@ -619,30 +620,54 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
 
     asked: dict[str, float] = {}  # when each unfinished training was last asked about
 
+    # Trainings of other computers: when they were looked for, and how many could not be read.
+    look: dict[str, Any] = {"at": None, "unknown": 0}
+
+    def shown(runs: Iterable[dict]) -> dict:
+        due = look["at"] is None or time.monotonic() - look["at"] > TRAINING_LOOK_S
+        runs = [trainruns.public(run) for run in runs]
+        return {"runs": runs, "look": due, "unknown": look["unknown"]}
+
     def listed() -> list[dict]:
-        """The newest ones, and older ones that are still open: they cost money."""
-        runs = training.RunStore().list()
-        return [r for n, r in enumerate(runs) if n < 50 or trainruns.needs_refresh(r)]
+        """The newest ones, and older ones that are still open (they cost money) or left a model."""
+
+        def kept(run: dict) -> bool:
+            model = run["output_state"] == "verified" or run.get("checkpoint_step")
+            return bool(model) or trainruns.needs_refresh(run)
+
+        return [r for n, r in enumerate(training.RunStore().list()) if n < 50 or kept(r)]
 
     async def training_request(request: Request, *more: str) -> dict:
         body = _parse_json(await request.body())
-        if not isinstance(body, dict) or body.keys() != {"dataset", "options", *more} | (
-            body.keys() & {"dataset_id"}
+        if not isinstance(body, dict):
+            raise ValueError
+        extra = body.keys() - {"options", *more}
+        if not {"options", *more} <= body.keys() or extra not in (
+            {"dataset"},
+            {"dataset", "dataset_id"},
+            {"parent"},
+            {"dataset", "parent"},
+            {"dataset", "dataset_id", "parent"},
         ):
+            raise ValueError
+        parent = body.get("parent", "0" * 12)
+        if not isinstance(parent, str) or not re.fullmatch(r"[0-9a-f]{12}", parent):
             raise ValueError
         if not isinstance(body["options"], dict) or not isinstance(body.get("dataset_id", ""), str):
             raise ValueError
         return body
 
-    def dataset_path(body: dict) -> Path:
+    def dataset_path(body: dict) -> Path | None:
         jobs.ensure_ready()  # not while a recording runs
+        if "dataset" not in body:  # goes on with the data of its parent, from the Hub
+            return None
         params = {"dataset_id": body["dataset_id"]} if body.get("dataset_id") else {}
         with runtime.operation() as worker:
             return Path(worker.job_params("train", body["dataset"], params)["path"])
 
     @app.get("/api/training")
     async def list_trainings() -> JSONResponse:
-        return await answer(lambda: {"runs": [trainruns.public(run) for run in listed()]})
+        return await answer(lambda: shown(listed()))
 
     @app.get("/api/training/hardware")
     async def training_hardware() -> JSONResponse:
@@ -670,10 +695,13 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
         try:
             body = await training_request(request)
         except ValueError:
-            return reply(400, error="body must be {dataset, options}")
-        return await answer(
-            lambda: {"plan": trainruns.preview(dataset_path(body), body["options"])}
-        )
+            return reply(400, error="body must be {options} with dataset, parent or both")
+
+        def preview() -> dict:
+            path = dataset_path(body)
+            return {"plan": trainruns.preview(path, body["options"], body.get("parent"))}
+
+        return await answer(preview)
 
     @app.post("/api/training/start")
     async def start_training(request: Request) -> JSONResponse:
@@ -686,7 +714,8 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
             return reply(400, error="review the training before approving it")
 
         def start() -> dict:
-            run = trainruns.start(dataset_path(body), body["options"], approval)
+            path = dataset_path(body)
+            run = trainruns.start(path, body["options"], approval, body.get("parent"))
             log.info("training %s started: %s", run["id"], run["state"])
             return {"run": trainruns.public(run)}
 
@@ -696,6 +725,12 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     async def refresh_trainings() -> JSONResponse:
         def refresh() -> dict:
             until = time.monotonic() + TRAINING_REFRESH_S
+            if look["at"] is None or time.monotonic() - look["at"] > TRAINING_LOOK_S:
+                look["at"] = time.monotonic()
+                try:
+                    look["unknown"] = trainruns.discover()
+                except (Refused, hfjobs.JobsError, OSError) as exc:  # those here still count
+                    log.info("trainings of other computers: %s", type(exc).__name__)
             runs = {run["id"]: run for run in listed()}
             waiting = [i for i, run in runs.items() if trainruns.needs_refresh(run)]
             for run_id in sorted(waiting, key=lambda i: asked.get(i, 0.0)):
@@ -706,7 +741,7 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
                 asked[run_id] = time.monotonic()
                 if asked[run_id] >= until:
                     break
-            return {"runs": [trainruns.public(run) for run in runs.values()]}
+            return shown(runs.values())
 
         return await answer(refresh)
 
@@ -717,6 +752,10 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     @app.get("/api/training/{run_id}/metrics")
     async def training_metrics(run_id: str) -> JSONResponse:
         return await answer(lambda: trainruns.metrics(run_id))
+
+    @app.get("/api/training/{run_id}/model")
+    async def training_model(run_id: str) -> JSONResponse:
+        return await answer(lambda: {"model": trainruns.model(run_id)})
 
     @app.post("/api/training/{run_id}/cancel")
     async def cancel_training(run_id: str) -> JSONResponse:

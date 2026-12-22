@@ -10,7 +10,7 @@ Linux.
 |---|---|---|---|---|---|
 | Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `%APPDATA%\armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `targets.yaml`, `training.yaml`, `devices/` |
 | Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `%LOCALAPPDATA%\armlab` | `datasets/` |
-| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `%LOCALAPPDATA%\armlab` | `logs/`, `jobs/` (background job records), `training/` (trainings started from this computer), the pid file of a background agent, `panel-<port>.key` (the local key `armlab panel` uses) |
+| State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `%LOCALAPPDATA%\armlab` | `logs/`, `jobs/` (background job records), `training/` (trainings of this computer, and those found on Hugging Face), the pid file of a background agent, `panel-<port>.key` (the local key `armlab panel` uses) |
 
 `armlab doctor` prints the folders in use.
 

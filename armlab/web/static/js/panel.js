@@ -98,8 +98,11 @@ function panel() {
     sendTarget: "",
     transferReview: null,
     transferChecking: false,
+    modelId: null, // training whose model is open in the drawer of the Models page
+    modelLoads: 0,
+    modelInfo: null, // {id, ...what Hugging Face holds of it now} or {id, error}
     trainForm: null, // the drawer's training form
-    trainReview: null, // {request, plan} waiting for "Approve and start"
+    trainReview: null, // {id, request, plan} waiting for "Approve and start"
     trainBusy: false,
     training: [],
     trainingError: false,
@@ -107,6 +110,7 @@ function panel() {
     trainLoop: 0, // generation of the polling loop; older loops stop
     trainLog: null, // {id, text} of the opened log
     trainErrors: {},
+    trainUnknown: 0, // trainings at Hugging Face that this version cannot read
     trainCharts: {}, // what /metrics answered, by training
     trainChartOpen: {}, // a running one starts open, and stays so when it ends
     trainChartErrors: {},
@@ -136,7 +140,7 @@ function panel() {
         if (now === was) return;
         this.focusFor("confirm", Boolean(now), () => this.visibleConfirm(now), Boolean(was));
       });
-      this.$watch(() => this.selectedDataset()?.id || "", (now, was) => {
+      this.$watch(() => this.drawerKey(), (now, was) => {
         if (now === was) return;
         this.focusFor("drawer", Boolean(now), () => document.querySelector(".drawer"), Boolean(was));
       });
@@ -214,6 +218,8 @@ function panel() {
       }
     },
 
+    drawerKey() { return this.selectedDataset()?.id || this.selectedModel()?.id || ""; },
+
     restoreFocus(key) {
       const saved = this.focusBack[key];
       const box = this.focusIn[key];
@@ -228,7 +234,7 @@ function panel() {
       if (!lost) return;
       // Closing a drawer can also close its nested confirmation. The drawer's own restoration
       // knows the row opener, so let it handle the return once the entire drawer is gone.
-      if (key === "confirm" && this.focusBack.drawer && box && this.focusIn.drawer?.contains(box) && !this.selectedDataset()) return;
+      if (key === "confirm" && this.focusBack.drawer && box && this.focusIn.drawer?.contains(box) && !this.drawerKey()) return;
       let opener = saved?.el;
       if (key === "setup" && this.setupConnectHint) {
         opener = document.querySelector("[data-connect]");
@@ -267,9 +273,13 @@ function panel() {
         this.closeDataset();
         return;
       }
-      // Focus inside the dataset drawer, the trainings or an open box is not on the recording: Enter,
+      if (ev.key === "Escape" && this.modelId) {
+        this.closeModel();
+        return;
+      }
+      // Focus inside a drawer, a list (trainings, datasets, models) or an open box is not on the recording: Enter,
       // the arrows and Esc there must not advance, redo or stop an episode.
-      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm, .trainings")) return;
+      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm, .trainings, table.datasets")) return;
       if (!this.recordingActive()) return;
       // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.
       if (ev.key === "Enter" && (tag === "button" || tag === "a")) return;
@@ -284,5 +294,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, trainingMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, setupMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, trainingMixin, modelsMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, setupMixin, routerMixin);
 }
