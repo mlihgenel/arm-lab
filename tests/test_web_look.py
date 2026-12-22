@@ -96,7 +96,7 @@ class Primaries(HTMLParser):
 TAKE_TURNS = {
     "control.html": 2,  # the main button, and the link to a running recording
     "record.html": 2,  # the form before a recording, "next" during it
-    "datasets.html": 2,  # continue recording, the upload form
+    "datasets.html": 2,  # record the first dataset, the action of an open one
 }
 
 

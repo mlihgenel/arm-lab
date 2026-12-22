@@ -29,7 +29,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 |---|---|
 | Control | Camera, arm view, arm controls, joints, a health summary |
 | Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
-| Datasets | The dataset list; click a name for its details |
+| Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
 | Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
@@ -191,14 +191,23 @@ repeatedly usually has a bad cable.
 ### Datasets
 
 Lists datasets under `datasets.write_root` (writable) and `datasets.read_roots` (read-only), with
-episodes, frames, fps, cameras, task, date and folder. Four labels matter:
+name, task, episodes, length, cameras, date and state. Search looks in the name and the task; the
+filter shows the datasets that are ready to train, not uploaded, or need attention. Each dataset has
+one label, for what matters most:
 
 - **Open session**: a recording session is open.
+- **Linked folder**: a link to a folder outside the configured ones. Select the original dataset.
 - **Not completed**: the session ended without closing the dataset, or the episode counters do
   not match. Run `armlab dataset repair <name>` before you train on it.
-- **Repaired**: what an interrupted or failed save left behind was removed.
-- **Check failed**: the dataset is not consistent (hover the label for the first findings, or run
-  `armlab dataset validate <name>`).
+- **Check failed**: the dataset is not consistent (its page shows the first findings; run
+  `armlab dataset validate <name>` for all).
+- **Timing problems**: camera frames came late or were used twice in some episodes.
+- **Local changes**, **Uploaded**, **Verification needed**, **Not uploaded**: how this copy compares
+  with the one on Hugging Face ([Check a dataset revision](#check-a-dataset-revision)).
+
+Click a dataset for its page. The button at the top is the next step: **Upload**, or **Train** once it
+is uploaded. When it cannot be used, the reason is written below. **Overview** shows its size, what is
+known of its quality (also whether it was repaired), its state on Hugging Face, and its folder.
 
 Every dataset is checked when its session closes: episode and frame counts, joint values that are
 not numbers, and the number of frames in every video. A video with more frames than its episodes
@@ -206,8 +215,8 @@ is how datasets recorded before the re-record fix show that problem.
 
 ### Continue a dataset, delete one
 
-Select a dataset on the Datasets page. If multiple rows have the same name, check the device
-and folder in the details before sending or editing. Each row has its own link. If the folder
+Select a dataset on the Datasets page. If multiple rows have the same name, the list shows their
+folders; check them before sending or editing. Each row has its own link. If the folder
 disappears or is replaced, refresh and select the intended dataset again. For a linked folder,
 add the original parent directory to `datasets.read_roots` and select the original row.
 
@@ -217,7 +226,7 @@ add the original parent directory to `datasets.read_roots` and select the origin
   It also refuses a dataset without episodes, or one whose episode count disagrees with
   arm-lab's own record of it (run `armlab dataset repair <name>` first). A recording session that
   saved no episode does not leave an empty dataset behind.
-- **Delete** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
+- **Edit → Move to trash** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
   empty the trash:
 
 ```bash
@@ -274,7 +283,7 @@ cache or upload record is missing. Run the revision command above to refresh the
 
 Opening the list makes no Hub requests. The operator can choose **Check on Hub**
 to compare the repository's current branch head and visibility with the recorded upload.
-The row shows the time of the last check. **Could not check** means the remote state
+The dataset's page shows the time of the last check. **Could not check** means the remote state
 is unknown, even if the local files still match.
 
 ### Upload to Hugging Face
@@ -289,7 +298,7 @@ account, organizations and last check. Choose **Refresh** after changing the log
 An environment variable can override a saved login. The card shows only the source.
 When using a tunnel, check the computer name before signing in.
 
-On the Datasets page, **Upload to Hugging Face** starts a job with the repository
+On the dataset's page, **Upload & copy** starts a job with the repository
 `<your user>/<name>`, private unless you say otherwise. A public dataset shows your camera video
 to everyone. Review the account, destination and visibility before approving.
 If the account or destination changes, review the updated preview and approve again.
@@ -402,8 +411,8 @@ armlab train plan <name> --from <id>                 # train on other data; star
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
-robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Send** on the
-Datasets page, or `armlab send <name> --to <target>`. The transfer preview lists files
+robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Upload & copy → Review copy** on the
+dataset's page, or `armlab send <name> --to <target>`. The transfer preview lists files
 whose contents differ despite having the same size. After copying, arm-lab checks paths,
 sizes and content with `sha256sum` or `shasum -a 256`. If neither is available, it records
 a warning and marks the weaker POSIX `cksum` check in the transfer history. Missing,
@@ -418,8 +427,8 @@ stops and tells you to approve the transfer in the panel.
 
 ### Delete episodes
 
-In the same place, **Delete episodes** takes numbers as the panel shows them (from 1), such as
-`2, 5-7`. It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
+On the dataset's page, choose the episodes under **Edit → Delete episodes**: click their numbers
+or type them, such as `2, 5-7` (from 1). It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
 copy is checked, and only then is the original moved to the trash. Datasets whose episodes share
 video files (recorded by earlier versions) cannot be edited this way on the LeRobot 0.4 line.
 

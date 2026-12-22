@@ -1,0 +1,14 @@
+                <dl class="fact-grid" x-show="d.hub || d.revision">
+                  <div><dt x-text="T.repository"></dt><dd><a class="mono path" :href="d.hub || null" target="_blank" rel="noopener noreferrer" x-text="d.repo"></a></dd></div>
+                  <div x-show="d.revision"><dt x-text="T.revisionLabel" :title="T.revisionTitle"></dt>
+                    <dd class="revision"><code x-text="revisionText('dataset:' + d.id, d.revision)"></code>
+                      <button type="button" class="btn small quiet" :title="T.copyRevision" :aria-label="T.copyRevision"
+                        @click="copyRevision('dataset:' + d.id, d.revision)"><span aria-live="polite" x-text="copyLabel('dataset:' + d.id)"></span></button></dd></div>
+                  <div><dt x-text="T.thisCopy"></dt><dd x-text="d.revisionStatus"></dd></div>
+                  <div><dt x-text="T.hubChecked"></dt><dd aria-live="polite" x-text="d.hubCheck || T.none"></dd></div>
+                </dl>
+                <p class="hint" x-show="!d.hub && !d.revision" x-text="T.notOnHub"></p>
+                <p class="bad" role="alert" x-show="datasetError(d.id, 'hub')" x-text="datasetError(d.id, 'hub')"></p>
+                <div class="buttons" x-show="d.hub && d.canSend">
+                  <button type="button" class="btn small" :disabled="!operator || !!hubPending[d.id]" @click="checkHub(d)"
+                    x-text="hubPending[d.id] ? T.hubChecking : T.checkHub"></button></div>

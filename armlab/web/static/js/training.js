@@ -44,7 +44,6 @@ const trainingMixin = {
     routeTraining(item, changed) {
       const { view, kind, id } = trainingView(item);
       const model = view === "model" || (kind && kind !== "dataset") ? id : null;
-      this.trainMoved = !changed;
       this.trainView = view;
       this.runId = view === "run" ? id : null;
       this.trainFrom = kind ? { kind, id } : null;
@@ -63,11 +62,7 @@ const trainingMixin = {
     },
     // The title of a view that took the place of another: a keyboard user goes on from there.
     focusTitle(el) {
-      if (!this.trainMoved) return;
-      this.$nextTick(() => {
-        const active = document.activeElement;
-        if (!active || active === document.body || !isShown(active)) el.focus({ preventScroll: true });
-      });
+      if (this.viewMoved) this.$nextTick(() => this.focusIfLost(el, { preventScroll: true }));
     },
     // The new training of the address: a form and its review belong to it alone.
     trainOwner() { return this.trainFrom ? `${this.trainFrom.kind}:${this.trainFrom.id}` : undefined; },

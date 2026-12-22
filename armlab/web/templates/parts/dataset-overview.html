@@ -1,0 +1,34 @@
+          <template x-if="datasetTab === 'overview'">
+            <div class="dataset-view">
+              <section class="panel dataset-sizes" :aria-label="T.datasetTabs.overview">
+                <div><b x-text="d.episodes"></b><span x-text="T.datasetSizes.episodes"></span></div>
+                <div><b x-text="d.duration"></b><span x-text="T.datasetSizes.length"></span></div>
+                <div><b x-text="d.frames"></b><span x-text="T.datasetSizes.frames"></span></div>
+                <div><b x-text="d.fps"></b><span x-text="T.datasetSizes.fps"></span></div>
+                <div><b x-text="d.cameraCount"></b><span x-text="T.datasetSizes.cameras + (d.cameraCount > 0 ? ': ' + d.cameras : '')"></span></div>
+              </section>
+              <div class="dataset-columns">
+                <section class="panel">
+                  <h2 x-text="T.checksTitle"></h2>
+                  <ul class="dataset-checks">
+                    <template x-for="c in datasetChecks(d)" :key="c.text">
+                      <li><span :class="c.tone" aria-hidden="true" x-text="c.mark"></span>
+                        <div><strong x-text="c.text"></strong><p class="hint" x-show="c.note" x-text="c.note"></p></div></li>
+                    </template>
+                  </ul>
+                </section>
+                <section class="panel">
+                  <h2 x-text="T.hubTitle"></h2>
+                  <!-- include: parts/dataset-hub.html -->
+                </section>
+              </div>
+              <section class="panel">
+                <h2 x-text="T.details"></h2>
+                <dl class="fact-grid">
+                  <template x-for="f in datasetDetails(d)" :key="f.label">
+                    <div :class="{ wide: f.mono }"><dt x-text="f.label"></dt><dd :class="{ mono: f.mono }" x-text="f.value"></dd></div>
+                  </template>
+                </dl>
+              </section>
+            </div>
+          </template>

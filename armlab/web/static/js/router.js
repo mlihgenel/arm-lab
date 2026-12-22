@@ -57,11 +57,8 @@ const routerMixin = {
           if (tab === "computer") this.loadDoctor();
         }
       }
-      this.selected = page === "datasets" ? item : null;
-      this.upload = null;
-      this.deleteConfirm = null;
-      this.episodesToDelete = "";
-      this.pinDataset();
+      this.viewMoved = !changed;
+      this.routeDataset(page === "datasets" ? item : null, page === "datasets" && !changed);
       this.routeTraining(page === "training" ? item : null, changed);
       if (!changed) return;
       this.recordResult = null;
@@ -88,16 +85,25 @@ const routerMixin = {
       this.routed = true;
       if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
     },
-    openDataset(id, opener = null) {
-      if (opener && this.selected !== `id:${id}`) this.drawerOpener = opener;
-      location.hash = `#/datasets/id:${id}`;
+    // The tab of a dataset is not in the address: every dataset opens with its overview.
+    routeDataset(item, here) {
+      const open = this.selected?.startsWith("id:") ? this.selected.slice(3) : null;
+      this.datasetBack = here && !item ? open || this.datasetBack : null;
+      this.selected = item;
+      this.datasetTab = "overview";
+      this.upload = null;
+      this.dropDatasetDrafts();
+      if (here && item) globalThis.scrollTo?.(0, 0); // the list may have been far down
+      this.pinDataset();
     },
+    openDataset(id) { location.hash = `#/datasets/id:${id}`; },
     closeDataset() { location.hash = "#/datasets"; },
     // Resolve old name-only bookmarks once. Never pick the first of several matches.
     pinDataset() {
       if (!this.selected || this.selected.startsWith("id:") || !this.datasetsLoaded) return;
       const matches = this.datasets.filter((d) => d.name === this.selected);
       if (matches.length === 1) this.openDataset(matches[0].dataset_id);
+      else if (!matches.length) this.datasetGone();
       else this.closeDataset();
     },
     selectedDataset() {
