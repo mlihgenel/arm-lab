@@ -269,6 +269,15 @@ function panel() {
         if (ev.key === "Escape") this.closeConfirms(); // Esc cancels an open confirm box
         return;
       }
+      const menu = document.querySelector(".menu[open]");
+      if (menu) { // its own keys, wherever the focus is: none of them is for a dataset, a model or the recording
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          menu.open = false;
+          menu.firstElementChild.focus();
+        }
+        return;
+      }
       if (ev.key === "Escape" && this.selected) {
         this.closeDataset();
         return;
@@ -282,7 +291,7 @@ function panel() {
       if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm, .trainings, table.datasets")) return;
       if (!this.recordingActive()) return;
       // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.
-      if (ev.key === "Enter" && (tag === "button" || tag === "a")) return;
+      if (ev.key === "Enter" && ["button", "a", "summary"].includes(tag)) return;
       if (ev.key === "Enter" || ev.key === "ArrowRight") {
         ev.preventDefault(); // also keeps Enter from clicking a focused button
         this.recordNext();

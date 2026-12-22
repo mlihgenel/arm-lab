@@ -1,0 +1,27 @@
+<div class="banners">
+  <div class="banner warn" role="status" x-show="!pairingPending && !paired">
+    Open a new link with <code>armlab panel</code> or <code>armlab connect</code> to reconnect.
+  </div>
+  <div class="banner warn" x-show="paired && !connected" x-text="T.connLost"></div>
+  <div class="banner warn" x-show="connected && !statusReady" x-text="T.waitingStatus"></div>
+  <div class="banner warn" x-show="status.worker_stale || status.seq && !statusReady"
+    x-text="status.worker_stale ? T.workerOffline : T.lastStatus"></div>
+  <div class="banner info" role="status" x-show="pendingCommand" x-text="T.cmdPending"></div>
+  <div class="banner danger" x-show="status.state === 'ESTOP'">
+    <span x-text="T.estopActive"></span>
+    <button class="btn small" x-show="!setupMode()" @click="cmd('estop_reset')" :disabled="!allowed('estop_reset')" x-text="T.unlock"></button>
+  </div>
+  <div class="banner" :class="bannerClass()" x-show="bannerShown()">
+    <span x-text="errorText()"></span>
+    <a class="btn small" href="#/diagnostics" x-show="status.failure_hint === 'calib_mismatch' && page !== 'diagnostics'"
+      x-text="T.openDiagnostics"></a>
+    <button class="btn small" x-show="cameraReconnectShown()" @click="cmd('camera_reconnect')"
+      :disabled="!allowed('camera_reconnect')" x-text="T.cameraReconnect"></button>
+  </div>
+  <div class="banner info" x-show="phaseBanner()" x-text="phaseBanner()"></div>
+  <div class="banner" :class="toastKind === 'success' ? 'success' : 'danger'" x-show="toast">
+    <span x-text="toast"></span>
+    <span class="dim" x-show="toastCount > 1" x-text="T.repeated(toastCount)"></span>
+    <button class="btn small" @click="dismissToast()" x-text="T.dismiss"></button>
+  </div>
+</div>

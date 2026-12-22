@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests import panel_page
+
 STATIC = Path(__file__).resolve().parent.parent / "armlab/web/static"
 
 
@@ -21,8 +23,8 @@ def own_files(*suffixes: str) -> list[Path]:
 
 
 def panel_scripts() -> list[Path]:
-    """The panel's classic scripts, in the order index.html loads them (Alpine excluded)."""
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    """The panel's classic scripts, in the order the page loads them (Alpine excluded)."""
+    html = panel_page.html()
     paths = re.findall(r'<script defer src="/static/([^"]+)"', html)
     return [STATIC / p for p in paths if not p.startswith("alpine")]
 
@@ -38,7 +40,7 @@ def test_init_is_not_called_twice():
     The second socket replaced the first one's ping timer, so the server dropped it after 2 s and
     the page flapped between connected and disconnected.
     """
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     js = panel_js()
     assert re.search(r"\binit\s*\(\)\s*\{", js), "panel() defines init()"
     assert not re.search(r'x-init\s*=\s*"\s*init\(\)', html)
@@ -101,7 +103,7 @@ def test_allowed_mirror_matches_state_table():
 
 def test_m2_camera_preview_referenced():
     js = panel_js()
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "/api/camera.mjpg" in js
     assert re.search(r"""["']preview_set["']""", js)
     # The stream URL is set imperatively on one x-ref'd <img>, never through a reactive :src.
@@ -121,7 +123,7 @@ def test_m4_recording_referenced():
 
 def test_user_paced_recording_referenced():
     js = panel_js()
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     for name in (
         "countdown_s",
         "timer_running",
@@ -234,7 +236,7 @@ def test_package_data_includes_subfolders():
 
 
 def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     for name in ("arm-light.png", "arm-dark.png", "favicon.png", "apple-touch-icon.png"):
         assert f"/static/assets/brand/{name}" in html
@@ -255,7 +257,7 @@ PAGES = ("control", "record", "datasets", "models", "jobs", "diagnostics", "sett
 
 
 def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     for page in PAGES:
         assert f'href="#/{page}"' in html, page
         assert f"page === '{page}'" in html, page
@@ -325,7 +327,7 @@ assert(sent.every(([url, method]) => method === "GET"), JSON.stringify(sent));
 def test_the_camera_streams_only_on_pages_that_show_it():
     js = panel_js()
     assert re.search(r"camWanted\(\)\s*\{\s*return CAMERA_PAGES\.includes\(this\.page\)", js)
-    assert (STATIC / "index.html").read_text(encoding="utf-8").count('x-ref="cam"') == 1
+    assert panel_page.html().count('x-ref="cam"') == 1
 
 
 def test_joint_values_map_to_urdf_angles():
@@ -471,7 +473,7 @@ vm.runInContext(`
 def test_the_panel_names_the_device_and_its_computer():
     """The header, the tab title and Settings say which device and which computer this is."""
     js = panel_js()
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "machineName()" in html and "machineName()" in js
     assert "T.machine" in html  # the full text stays available as a tooltip
     title = js[js.index("tabTitle() {") : js.index("followRecording(state)")]
@@ -481,7 +483,7 @@ def test_the_panel_names_the_device_and_its_computer():
 
 def test_the_camera_card_lists_every_camera_by_name():
     js = panel_js()
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "cameraKeys()" in html and "cameraChip(" in html and "status.cameras" in html
     assert "cameraChip(key)" in js and "T.camNoFrames" in js
 
@@ -508,6 +510,7 @@ const replies = [];  // what the next POSTs answer: "ack", "down" (network failu
 const context = vm.createContext({
   crypto: require("node:crypto").webcrypto,
   performance, AbortSignal,
+  document: { querySelector: () => null },
   setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
   clearTimeout: () => {},
   fetch: async () => {
@@ -636,7 +639,7 @@ def test_estop_shows_only_how_the_attempts_ended():
 
 
 def test_hardware_alerts_are_announced_to_screen_readers():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert 'aria-live="assertive" aria-atomic="false" aria-relevant="additions"' in html
     assert 'aria-live="polite" aria-atomic="false" aria-relevant="additions"' in html
     assert 'x-for="notice in criticalAnnouncements"' in html
@@ -801,6 +804,41 @@ def test_enter_inside_the_drawer_never_advances_a_recording():
     assert.deepEqual(calls, ["next"]);
     """
     )
+
+
+def test_an_open_menu_keeps_the_keys_and_a_closed_one_gives_them_back():
+    _run_panel_script(
+        """
+    const calls = [];
+    view.recordingActive = () => true;
+    view.recordNext = () => calls.push("next");
+    view.askRerecord = () => calls.push("rerecord");
+    view.askStop = () => calls.push("stop");
+    view.estop = () => calls.push("estop");
+    const menu = { open: true, firstElementChild: { focus: () => calls.push("focus") } };
+    const find = document.querySelector;
+    document.querySelector = (q) => (q === ".menu[open]" ? (menu.open ? menu : null) : find(q));
+    let kept = 0;
+    const key = (target, k, code = k) =>
+      view.onKey({ key: k, code, target, repeat: false, preventDefault() { kept += 1; } });
+    const summary = { tagName: "SUMMARY", closest: () => null };
+    const body = { tagName: "BODY", closest: () => null };
+    for (const target of [summary, body])
+      for (const k of ["Enter", "ArrowRight", "ArrowLeft"]) key(target, k);
+    assert.deepEqual(calls, [], "an open menu has the keys, wherever the focus is");
+    assert.equal(kept, 0, "the browser still gets them");
+    key(body, " ", "Space");
+    assert.deepEqual(calls, ["estop"], "Space is always the emergency stop");
+    key(body, "Escape");
+    assert.deepEqual([menu.open, calls.pop()], [false, "focus"], "Esc only closes the menu");
+    assert.deepEqual(calls, ["estop"]);
+    key(summary, "Enter");
+    assert.deepEqual(calls, ["estop"], "Enter opens the menu");
+    key(summary, "Escape");
+    assert.deepEqual(calls, ["estop", "stop"], "with the menu closed Esc asks to finish again");
+    """
+    )
+    assert "keydown" not in panel_page.html().split('class="menu control-menu"')[1].split(">")[0]
 
 
 def test_a_late_opening_never_takes_the_focus_from_a_field_the_user_went_to():
@@ -1123,7 +1161,7 @@ def test_diagnostics_inactive_preview_has_no_age_or_fps_samples():
     assert.equal(rows()["camera:front:preview"].value, T.diagnostics.notStreaming);
     """
     )
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert 'x-show="m.chart !== false && diagnosticPaths[m.key]"' in html
 
 
@@ -1148,7 +1186,7 @@ def test_diagnostics_camera_warnings_highlight_unready_and_stale_values():
     assert.equal(rows["camera:broken:ready"].level, "danger");
     """
     )
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     assert ":class=\"m.level || ''\"" in html
     assert ".diagnostic-tiles .tile.warn" in css
@@ -1174,7 +1212,7 @@ def test_diagnostics_rtt_path_bridges_clock_slot_jitter_but_not_real_gaps():
 
 
 def test_diagnostics_snapshot_age_and_history_are_page_wide():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert html.count('x-text="diagnosticSnapshotText()"') == 1
     assert html.count('x-text="T.diagnostics.history"') == 1
     assert html.index('class="diagnostics-summary hint"') < html.index(
@@ -1583,7 +1621,7 @@ def test_doctor_panel_reads_cache_then_runs_checks_on_explicit_click():
     assert.equal(view.doctorReport, null);
     """
     )
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert 'x-text="check.fix"' in html
     assert 'x-html="check.fix"' not in html
     assert '@click="loadDoctor(true)"' in html
@@ -1593,7 +1631,7 @@ def test_doctor_panel_reads_cache_then_runs_checks_on_explicit_click():
 
 
 def test_setup_is_a_modal_with_its_own_safety_and_control_actions():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     js = panel_js()
     assert 'role="dialog" aria-modal="true"' in html
     assert ":inert=\"setupMode() ? '' : null\"" in html
@@ -1806,7 +1844,7 @@ def test_change_device_goes_back_to_the_list_only_with_the_arms_disconnected():
     assert.equal(went.length, 1);
     """
     )
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert html.count('@click="changeDevice()"') == 2  # Settings and the first-setup window
     assert 'x-text="T.chooseCommand"' in html
 
@@ -1845,7 +1883,7 @@ def test_opening_a_calibration_brings_it_into_view():
     assert.equal(shown, 1);
     """
     )
-    assert 'class="setup-cal' in (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'class="setup-cal' in panel_page.html()
 
 
 def test_setup_texts_point_to_the_calibration_on_the_page():
@@ -1855,7 +1893,7 @@ def test_setup_texts_point_to_the_calibration_on_the_page():
 
 def test_camera_rows_survive_a_camera_list_that_just_became_empty():
     """Alpine re-evaluates a row once more before it removes it."""
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "status.cameras[key]." not in html
 
 
@@ -1927,24 +1965,20 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
 
 
 def test_settings_hub_account_card():
-    html = (
-        (STATIC / "index.html")
-        .read_text(encoding="utf-8")
-        .split('class="pagebody settings-page"')[1]
-    )
+    html = panel_page.html().split('class="pagebody settings-page"')[1]
     assert "hubAccount.computer" in html and "hubAccount.orgs" in html
     assert "loadHubAccount(true)" in html and "hubAccount.checked_at" in html
     assert "token_source" in html and 'type="password"' not in html
 
 
 def test_transfer_review_shows_account_visibility_and_changed_files():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     for field in ("account", "visibility", "remote_status", "changed_same_size"):
         assert f"transferReview.plan.{field}" in html
 
 
 def test_dataset_revision_badges_and_hub_check():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "d.revisionStatus" in html and "checkHub(d)" in html
     _run_panel_script("""
     view.datasets=[{dataset_id:"one",name:"demo",revision_status:"uploaded",hub_state:{state:"unreachable",checked_at:"2026-12-22T14:20:00"}}];
@@ -1966,7 +2000,7 @@ def test_dataset_revision_badges_and_hub_check():
 
 
 def test_the_uploaded_commit_is_shown_and_copied():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "copyRevision('dataset:' + d.id, d.revision)" in html
     assert "copyRevision('job:' + j.id, j.revision)" in html
     _run_panel_script("""
@@ -1998,7 +2032,7 @@ def test_the_uploaded_commit_is_shown_and_copied():
 
 
 def test_an_upload_refusal_shows_its_real_reason():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "<code @click.stop x-text=\"revisionText('dataset:'" in html  # selecting is not opening
     _run_panel_script("""
     let answer;

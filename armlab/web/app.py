@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -53,6 +53,7 @@ from armlab.protocol import (
 from armlab.recording import DatasetConflict
 from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
+from armlab.web import page
 from armlab.web.doctor import DoctorCache
 from armlab.web.sessions import (
     BROWSER_HEADER,
@@ -790,12 +791,12 @@ def create_app(
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
-    policy = content_security_policy((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    panel = page.render()
+    policy = content_security_policy(panel)
 
     @app.get("/")
-    async def index() -> FileResponse:
-        headers = {**_NO_STORE, "Content-Security-Policy": policy}
-        return FileResponse(STATIC_DIR / "index.html", headers=headers)
+    async def index() -> HTMLResponse:
+        return HTMLResponse(panel, headers={**_NO_STORE, "Content-Security-Policy": policy})
 
     @app.get("/api/health")
     async def health() -> JSONResponse:

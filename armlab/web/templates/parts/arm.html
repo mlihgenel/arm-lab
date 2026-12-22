@@ -1,0 +1,63 @@
+    <!-- Arm: schematic and dials. Elements with an id are drawn by the requestAnimationFrame
+         loop in js/telemetry.js (no Alpine bindings on their values). -->
+    <section class="panel arm" x-show="page === 'control' || page === 'record'">
+      <div class="panel-head">
+        <h2 x-text="T.pose"></h2>
+        <div class="legend">
+          <span class="key follower" x-text="T.follower"></span>
+          <span class="key leader" x-text="T.leader"></span>
+        </div>
+      </div>
+      <!-- Filled by js/arm3d/viewer.mjs; the 2D drawing below stays when 3D cannot run. -->
+      <div class="view3d" id="view3d">
+        <div class="seg views" role="group" :aria-label="T.viewLabel">
+          <button data-view="home" x-text="T.views.home"></button>
+          <button data-view="side" x-text="T.views.side"></button>
+          <button data-view="front" x-text="T.views.front"></button>
+          <button data-view="top" x-text="T.views.top"></button>
+        </div>
+      </div>
+      <div class="pose">
+        <svg class="schematic" viewBox="-104 -100 680 380" role="img" :aria-label="T.pose">
+          <defs>
+            <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="8" class="hatch-line"></line>
+            </pattern>
+          </defs>
+          <line class="grid" x1="-104" y1="226" x2="576" y2="226"></line>
+          <line class="grid faint" x1="236" y1="-92" x2="236" y2="226"></line>
+          <rect class="ground" x="-104" y="250" width="680" height="30" fill="url(#hatch)"></rect>
+          <path class="base" d="M200 250 L206 236 L266 236 L272 250 Z"></path>
+          <rect class="base" x="222" y="222" width="28" height="16" rx="3"></rect>
+          <g x-show="poseShown()">
+            <path id="pose-link-leader" class="link leader" d=""></path>
+            <path id="pose-jaw-leader" class="jaw leader" d=""></path>
+            <path id="pose-link-follower" class="link follower" d=""></path>
+            <path id="pose-jaw-follower" class="jaw follower" d=""></path>
+            <circle id="pose-joint-0" class="joint" r="7" cx="-100" cy="-100"></circle>
+            <circle id="pose-joint-1" class="joint" r="6" cx="-100" cy="-100"></circle>
+            <circle id="pose-joint-2" class="joint" r="5" cx="-100" cy="-100"></circle>
+          </g>
+          <text class="empty" x="236" y="90" text-anchor="middle" x-show="!poseShown()" x-text="T.poseEmpty"></text>
+        </svg>
+        <div class="dials">
+          <template x-for="d in [{ j: 'shoulder_pan', t: T.pan }, { j: 'wrist_roll', t: T.roll }]" :key="d.j">
+            <figure class="dial">
+              <svg viewBox="-30 -30 60 60" aria-hidden="true">
+                <circle class="dial-face" r="26"></circle>
+                <line class="dial-tick" x1="0" y1="-26" x2="0" y2="-20"></line>
+                <line class="dial-tick minor" x1="26" y1="0" x2="21" y2="0"></line>
+                <line class="dial-tick minor" x1="-26" y1="0" x2="-21" y2="0"></line>
+                <line class="needle leader" :id="`dial-${d.j}-leader`" x1="0" y1="0" x2="0" y2="-22"
+                  x-show="dialShown('leader', d.j)"></line>
+                <line class="needle follower" :id="`dial-${d.j}-follower`" x1="0" y1="0" x2="0" y2="-22"
+                  x-show="dialShown('follower', d.j)"></line>
+                <circle class="dial-hub" r="3"></circle>
+              </svg>
+              <figcaption x-text="d.t"></figcaption>
+            </figure>
+          </template>
+        </div>
+      </div>
+      <p class="note" x-text="T.poseNote"></p>
+    </section>

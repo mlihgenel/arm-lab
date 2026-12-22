@@ -1,0 +1,190 @@
+  <template x-if="page === 'datasets'">
+    <div class="pagebody datasets-page">
+  <section class="panel datasets-panel">
+    <div class="panel-head">
+      <h2 x-text="T.datasets"></h2>
+      <button class="btn quiet small" @click="loadDatasets()" x-text="T.refresh"></button>
+    </div>
+    <p class="bad" x-show="datasetsError" x-text="T.datasetsError"></p>
+    <p class="dim" x-show="datasetsLoaded && !datasetsError && datasets.length === 0" x-text="T.noDatasets"></p>
+    <div class="scroll" x-show="datasets.length > 0">
+      <table class="datasets">
+        <thead><tr><th x-text="T.colName"></th><th class="num" x-text="T.colEpisodes"></th><th class="num" x-text="T.colFrames"></th>
+          <th class="num" x-text="T.colFps"></th><th x-text="T.colCameras"></th><th x-text="T.colTask"></th>
+          <th x-text="T.colDate"></th><th x-text="T.colRoot"></th>
+          <th x-text="T.colCalib" :title="T.calibNote"></th></tr></thead>
+        <tbody>
+          <template x-for="d in datasetRows()" :key="d.key">
+            <tr class="clickable" :class="{ selected: selected === 'id:' + d.id }" @click="openDataset(d.id, $event.currentTarget.querySelector('a'))">
+              <td :title="d.path"><a class="mono" :href="`#/datasets/id:${d.id}`" x-text="d.name"></a>
+                <small class="tag" :class="{ bad: d.incomplete }" x-show="d.recordingState" :title="d.problems"
+                  x-text="d.recordingState"></small>
+                <small class="tag bad" x-show="d.timing" x-text="d.timing"></small>
+                <div class="revision-info">
+                  <small class="tag" x-text="d.revisionStatus"></small>
+                  <span class="revision" x-show="d.revision" :title="T.revisionTitle"><span x-text="T.revisionLabel"></span>
+                    <code @click.stop x-text="revisionText('dataset:' + d.id, d.revision)"></code>
+                    <button class="btn small quiet" :title="T.copyRevision" :aria-label="T.copyRevision + ' ' + d.name"
+                      @click.stop="copyRevision('dataset:' + d.id, d.revision)"><span aria-live="polite" x-text="copyLabel('dataset:' + d.id)"></span></button></span>
+                  <small class="hint" aria-live="polite" x-show="d.hubCheck && !datasetError(d.id, 'hub')" x-text="d.hubCheck"></small>
+                  <button class="btn small quiet" x-show="operator && d.hub && d.canSend"
+                    :disabled="!!hubPending[d.id]" :aria-label="T.checkHub + ' ' + d.name"
+                    @click.stop="checkHub(d)" x-text="hubPending[d.id] ? T.hubChecking : T.checkHub"></button>
+                  <small class="bad" role="alert" x-show="datasetError(d.id, 'hub')" x-text="datasetError(d.id, 'hub')"></small>
+                </div>
+                <small class="bad field-error" x-show="selected !== 'id:' + d.id && datasetRowError(d.id)" x-text="datasetRowError(d.id)"></small></td>
+              <td class="num" x-text="d.episodes"></td>
+              <td class="num" x-text="d.frames"></td><td class="num" x-text="d.fps"></td>
+              <td x-text="d.cameras"></td><td class="task" :title="d.task" x-text="d.task"></td>
+              <td class="mono nowrap" x-text="d.date"></td><td x-text="d.root"></td>
+              <td><small class="tag" :class="{ bad: d.calibBad }" x-text="d.calib"
+                  :title="T.calibNote"></small></td></tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+      <aside class="panel drawer" x-show="selectedDataset()" :aria-label="T.datasetDetails">
+        <div class="panel-head"><h2 x-text="T.datasetDetails"></h2>
+          <button class="btn quiet small" @click="closeDataset()" x-text="T.close"></button></div>
+        <template x-if="selectedDataset()">
+          <div>
+            <p class="mono bignum" x-text="selectedDataset().name"></p>
+            <dl class="facts">
+              <dt x-text="T.colTask"></dt><dd x-text="selectedDataset().task"></dd>
+              <dt x-text="T.colEpisodes"></dt><dd class="mono" x-text="selectedDataset().episodes"></dd>
+              <dt x-text="T.colFrames"></dt><dd class="mono" x-text="selectedDataset().frames"></dd>
+              <dt x-text="T.colFps"></dt><dd class="mono" x-text="selectedDataset().fps"></dd>
+              <dt x-text="T.colCameras"></dt><dd x-text="selectedDataset().cameras"></dd>
+              <dt x-text="T.colDate"></dt><dd class="mono" x-text="selectedDataset().date"></dd>
+              <dt x-text="T.colCalib"></dt><dd x-text="selectedDataset().calib"></dd>
+              <dt x-text="T.colRoot"></dt><dd x-text="selectedDataset().root"></dd>
+              <dt x-text="T.device"></dt><dd x-text="cfg?.name || T.none"></dd>
+              <dt x-text="T.folder"></dt><dd class="mono path" x-text="selectedDataset().path"></dd>
+            </dl>
+            <p class="bad" x-show="selectedDataset().problems" x-text="selectedDataset().problems"></p>
+            <div class="soon-actions">
+              <button class="btn small primary" :disabled="!operator || !selectedDataset().canContinue" :title="T.datasetContinueTitle"
+                @click="continueRecording(selectedDataset())" x-text="T.datasetContinue"></button>
+              <button class="btn small stop" :disabled="!operator || !selectedDataset().canDelete"
+                @click="deleteConfirm = selectedDataset().id" x-text="T.datasetDelete"></button>
+              <button class="btn small" :disabled="!operator || trainBusy || !selectedDataset().revision"
+                :title="selectedDataset().revision ? '' : T.trainNeedsUpload"
+                @click="prepareTraining(selectedDataset())" x-text="T.trainOpen"></button>
+            </div>
+            <div class="confirm" :data-confirm="'delete:' + deleteConfirm" x-show="deleteConfirm === selectedDataset()?.id">
+              <p x-text="T.confirmDelete(selectedDataset().name)"></p>
+              <div>
+                <button class="btn stop" @click="deleteDataset(selectedDataset())" x-text="T.yesDelete"></button>
+                <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
+              </div>
+            </div>
+            <p class="hint" x-show="!selectedDataset().revision" x-text="T.trainNeedsUpload"></p>
+            <template x-if="operator && trainForm?.id === selectedDataset()?.id">
+              <form class="upload train-form" @submit.prevent="reviewTraining()" @input="trainingEdited()" @change="trainingEdited()">
+                <p class="hint" x-text="T.trainLimit(trainForm.max_job_usd)"></p>
+                <label for="train-gpu"><span x-text="T.trainGpu"></span>
+                  <select id="train-gpu" x-model="trainForm.flavor" :disabled="trainBusy">
+                    <template x-for="h in trainForm.hardware" :key="h.name">
+                      <option :value="h.name" :selected="h.name === trainForm.flavor" x-text="T.trainGpuOption(h)"></option>
+                    </template>
+                  </select></label>
+                <label for="train-steps"><span x-text="T.trainSteps"></span>
+                  <input id="train-steps" type="number" min="1" max="500000" step="1" required x-model="trainForm.steps" :disabled="trainBusy"></label>
+                <label for="train-batch"><span x-text="T.trainBatch"></span>
+                  <input id="train-batch" type="number" min="1" max="256" step="1" required x-model="trainForm.batch_size" :disabled="trainBusy"></label>
+                <label for="train-minutes"><span x-text="T.trainMinutes"></span>
+                  <input id="train-minutes" type="number" min="10" max="1440" step="1" required x-model="trainForm.minutes" :disabled="trainBusy"></label>
+                <div>
+                  <button type="submit" class="btn small primary" :disabled="trainBusy" x-text="T.reviewTraining"></button>
+                  <button type="button" class="btn small quiet" :disabled="trainBusy" @click="trainForm = null; trainReview = null" x-text="T.cancel"></button>
+                </div>
+              </form>
+            </template>
+            <p class="bad" role="status" x-show="datasetError(selectedDataset().id, 'train')" x-text="datasetError(selectedDataset().id, 'train')"></p>
+            <template x-if="operator && trainReview?.id === selectedDataset()?.id">
+              <!-- include: parts/confirm-train.html -->
+            </template>
+            <p class="bad" x-show="datasetError(selectedDataset().id, 'delete')" x-text="datasetError(selectedDataset().id, 'delete')"></p>
+            <p x-show="selectedDataset().hub"><span x-text="T.onHub"></span>
+              <a :href="selectedDataset().hub" target="_blank" rel="noopener noreferrer" x-text="selectedDataset().hub"></a></p>
+            <div x-show="operator && selectedDataset().canSend">
+              <button class="btn small" x-show="!upload" @click="prepareUpload(selectedDataset())" x-text="T.uploadOpen"></button>
+              <template x-if="upload">
+                <form class="upload" @submit.prevent="startUpload()">
+                  <p class="hint" x-show="upload.reason" x-text="upload.reason"></p>
+                  <label for="upload-repo"><span x-text="T.uploadRepo"></span>
+                    <input id="upload-repo" aria-describedby="upload-error" :aria-invalid="Boolean(datasetError(upload.id, 'upload'))" type="text" class="mono" x-model="upload.repo_id" autocomplete="off"
+                      spellcheck="false" :disabled="transferChecking" :placeholder="`user/${upload.name}`" @input="transferReview = null; setDatasetError(upload.id, 'upload', '')"></label>
+                  <label class="check"><input type="checkbox" x-model="upload.private" :disabled="transferChecking" @change="transferReview = null; setDatasetError(upload.id, 'upload', '')">
+                    <span x-text="T.uploadPrivate"></span></label>
+                  <p class="bad" x-show="!upload.private" x-text="T.uploadPublicWarning"></p>
+                  <div>
+                    <button type="submit" class="btn small primary" :disabled="transferChecking || !upload.repo_id.includes('/')"
+                      x-text="T.reviewUpload"></button>
+                    <button type="button" class="btn small quiet" :disabled="transferChecking" @click="upload = null; transferReview = null" x-text="T.cancel"></button>
+                  </div>
+                </form>
+              </template>
+            </div>
+            <p id="upload-error" class="bad" x-show="datasetError(selectedDataset().id, 'upload')" x-text="datasetError(selectedDataset().id, 'upload')"></p>
+            <form class="episodes-delete" x-show="operator && selectedDataset().canSend && targets.length"
+              @submit.prevent="sendToTarget(selectedDataset())">
+              <label for="send-target"><span x-text="T.sendToLabel"></span>
+                <select id="send-target" aria-describedby="send-target-error" :aria-invalid="Boolean(datasetError(selectedDataset().id, 'send'))" x-model="sendTarget" :disabled="transferChecking" @change="transferReview = null; setDatasetError(selectedDataset().id, 'send', '')">
+                  <template x-for="t in targets" :key="t.name">
+                    <option :value="t.name" x-text="`${t.name} (${t.ssh})`"></option>
+                  </template>
+                </select></label>
+              <button type="submit" class="btn small" :disabled="transferChecking || !sendTarget" x-text="T.reviewSend"></button>
+            </form>
+            <p id="send-target-error" class="bad" x-show="datasetError(selectedDataset().id, 'send')" x-text="datasetError(selectedDataset().id, 'send')"></p>
+            <template x-if="operator && transferReview?.row.id === selectedDataset()?.id">
+              <div class="confirm" data-confirm="transfer">
+                <p x-show="transferReview.plan.account">
+                  <strong x-text="transferReview.plan.account"></strong> ·
+                  <span x-text="T.hubVisibility[transferReview.plan.visibility]"></span>
+                </p>
+                <p class="mono" x-text="transferReview.plan.destination"></p>
+                <p x-show="transferReview.plan.remote_status"
+                  x-text="T.remoteStates[transferReview.plan.remote_status?.state]"></p>
+                <details open x-show="transferReview.plan.changed_same_size?.length">
+                  <summary x-text="T.sameSize"></summary>
+                  <ul><template x-for="file in transferReview.plan.changed_same_size || []" :key="file">
+                    <li class="mono" x-text="file"></li>
+                  </template></ul>
+                </details>
+                <details open>
+                  <summary x-text="`Send ${transferReview.plan.files.length} files (${transferReview.plan.bytes.toLocaleString()} bytes)`"></summary>
+                  <ul><template x-for="file in transferReview.plan.files" :key="file"><li class="mono" x-text="file"></li></template></ul>
+                </details>
+                <details x-show="transferReview.plan.replace.length">
+                  <summary x-text="`Replace ${transferReview.plan.replace.length} files`"></summary>
+                  <ul><template x-for="file in transferReview.plan.replace" :key="file"><li class="mono" x-text="file"></li></template></ul>
+                </details>
+                <details open class="bad" x-show="transferReview.plan.remove.length">
+                  <summary x-text="`Delete ${transferReview.plan.remove.length} files at the destination`"></summary>
+                  <ul><template x-for="file in transferReview.plan.remove" :key="file"><li class="mono" x-text="file"></li></template></ul>
+                </details>
+                <div>
+                  <button type="button" class="btn small primary" @click="approveTransfer()"
+                    x-text="transferReview.plan.remove.length ? T.approveDeleteSend : T.approveSend"></button>
+                  <button type="button" class="btn small quiet" @click="transferReview = null" x-text="T.cancel"></button>
+                </div>
+              </div>
+            </template>
+            <form class="episodes-delete" x-show="operator && selectedDataset().canContinue"
+              @submit.prevent="deleteEpisodes(selectedDataset())">
+              <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>
+                <input id="episodes-delete" aria-describedby="episodes-delete-error" :aria-invalid="Boolean(datasetError(selectedDataset().id, 'episodes'))" type="text" class="mono" x-model="episodesToDelete" @input="setDatasetError(selectedDataset().id, 'episodes', '')" autocomplete="off"
+                  :placeholder="T.episodesPlaceholder"></label>
+              <button type="submit" class="btn small stop" :disabled="!episodesToDelete.trim()"
+                x-text="T.episodesDeleteButton"></button>
+              <small class="hint" x-text="T.episodesDeleteHint"></small>
+            </form>
+            <p id="episodes-delete-error" class="bad" x-show="datasetError(selectedDataset().id, 'episodes')" x-text="datasetError(selectedDataset().id, 'episodes')"></p>
+          </div>
+        </template>
+      </aside>
+    </div>
+  </template>

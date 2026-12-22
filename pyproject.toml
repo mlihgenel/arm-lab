@@ -75,7 +75,7 @@ build-backend = "setuptools.build_meta"
 include = ["armlab*"]
 
 [tool.setuptools.package-data]
-armlab = ["web/static/*", "web/static/**/*", "devices/*.yaml"]
+armlab = ["web/static/*", "web/static/**/*", "web/templates/**/*", "devices/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

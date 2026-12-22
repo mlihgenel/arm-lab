@@ -19,10 +19,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Follow a training in Jobs: its loss chart, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
 - See the models of your trainings on the new Models page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
 
+### Changed
+
+- The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
+
 ### Fixed
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 - A trained model that was deleted from the Hub is no longer checked again and again.
+- The emergency stop button stays on the screen in narrow windows and with large text.
 
 ## 0.1.1 (2026-12-21)
 
