@@ -147,11 +147,33 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _time(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "less than a minute"
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+
+
 def _describe(run: dict[str, Any]) -> int:
+    from armlab import trainruns
+
+    shown = trainruns.public(run)
     step = f"  step {run['step']}/{run['spec']['steps']}" if run["step"] else ""
     print(f"{run['id']}  {run['state']}{step}")
     if run["message"]:
         print(run["message"])
+    if shown["loss_broken"]:
+        print(f"Loss: not a number at step {run['loss_step']}. The training has gone wrong.")
+    elif run["loss_step"] is not None:
+        print(f"Loss: {run['loss']:g} at step {run['loss_step']}")
+    if shown["elapsed_s"] is not None:
+        cost = f", about ${shown['cost']}" if shown["cost"] else ""
+        left = shown["left_s"]
+        left = "" if left is None else f"; about {_time(left)} left (estimate)"
+        over = "" if shown["left_s"] is None and run["ended_unix"] else " so far"
+        print(f"Time: {_time(shown['elapsed_s'])}{over}{cost}{left}")
+    if shown["late"]:
+        print(f"At this speed it will not finish within its {run['minutes']} minutes.")
     if run["check_error"]:
         print(f"Could not check now: {run['check_error']}")
     print(f"Last confirmed: {run['checked_at'] or 'never'}")

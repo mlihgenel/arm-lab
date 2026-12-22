@@ -78,6 +78,33 @@ def test_the_digest_names_the_recipe_and_not_its_output():
     assert spec().digest() != spec(revision="b" * 40).digest()
 
 
+def test_the_digest_of_a_recipe_stays_what_it_was():
+    """Records of earlier trainings hold it. How often the loss is printed changes no model."""
+    recipe = spec(dataset="me/data", output="me/model")
+    if (training.LEROBOT, training.PACKAGES_BEFORE) != ("lerobot[training]==0.7.1", "2026-12-20"):
+        pytest.skip("the packages changed, and the digest with them")
+    assert recipe.digest() == "bf3f1309b8919f92c7dfbcfdf9ca01e3d968d2c24e27864644adb866832a4f8f"
+    assert spec(log_freq=1).digest() == spec(log_freq=200).digest()
+
+
+@pytest.mark.parametrize(
+    ("steps", "every"),
+    [
+        (1, 1),
+        (50, 1),
+        (300, 6),
+        (999, 19),
+        (1000, 50),
+        (10_000, 200),
+        (50_000, 200),
+        (500_000, 200),
+    ],
+)
+def test_even_a_short_training_prints_its_loss(steps, every):
+    assert training.log_every(steps) == every
+    assert spec(log_freq=every).command().count(f"--log_freq={every}") == 1
+
+
 def test_the_cost_is_the_whole_time_limit_rounded_up_to_a_cent():
     assert training.cost_cap(20, Decimal("0.006667")) == Decimal("0.14")
     assert training.cost_cap(60, Decimal("0.01")) == Decimal("0.60")
@@ -174,6 +201,28 @@ def test_a_run_is_written_and_read_back(store):
     assert [r["id"] for r in store.list()] == [run["id"]]
 
 
+def test_a_record_of_an_earlier_version_is_still_read(store):
+    run = store.new(spec=spec(), dataset="demo", account="me", flavor="t4-small", minutes=20)
+    old = json.loads(json.dumps(run))
+    for name in ("price", "started_unix", "environment"):
+        del old[name]
+    del old["spec"]["log_freq"]
+    store.write(old)
+    read = store.get(run["id"])
+    assert store.unreadable() == [] and read["digest"] == run["digest"]
+    assert read["price"] is read["started_unix"] is read["environment"] is None
+    assert read["spec"]["log_freq"] == 200  # what LeRobot does when it is not told
+    assert store.change(run["id"], state="running")["state"] == "running"
+
+
+def test_a_record_says_what_the_training_runs_on(store):
+    run = store.new(
+        spec=spec(), dataset="demo", account="me", flavor="t4-small", minutes=20, price="0.006667"
+    )
+    assert training.LEROBOT in run["environment"] and run["price"] == "0.006667"
+    assert store.get(run["id"]) == run
+
+
 def test_damaged_and_foreign_files_do_not_break_the_list(store):
     run = store.new(spec=spec(), dataset="demo", account="me", flavor="t4-small", minutes=20)
     (store.folder / "0123456789ab.json").write_text("{")
@@ -194,6 +243,8 @@ def test_a_run_id_is_never_a_path(store, run_id):
         {"account": None},
         {"output_state": "x"},
         {"finished_unix": "now"},
+        {"started_unix": float("nan")},
+        {"price": "a lot"},
         {"url": "javascript:alert(1)"},
         {"job_id": "../x"},
     ],

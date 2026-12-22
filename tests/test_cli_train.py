@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from decimal import Decimal
 
 import pytest
@@ -33,7 +34,17 @@ RUN = {
     "dataset": "demo",
     "state": "running",
     "step": 920,
-    "spec": {"steps": 2000, "output": "me/demo-act-0123456789ab"},
+    "spec": {"steps": 2000, "output": "me/demo-act-0123456789ab", "revision": "a" * 40},
+    "job_id": "6" * 24,
+    "minutes": 60,
+    "price": "0.006667",
+    "started_unix": None,
+    "ended_unix": None,
+    "loss": None,
+    "loss_step": None,
+    "seconds_left": None,
+    "measured_unix": None,
+    "history_open": False,
     "message": None,
     "url": "https://huggingface.co/jobs/me/1",
     "output_state": "pending",
@@ -156,6 +167,21 @@ def test_status_logs_and_cancel(flow, capsys):
     assert "line 1" in capsys.readouterr().out and flow.calls[-1] == ("log_tail", RUN["id"], 5)
     assert main(["train", "cancel", RUN["id"]]) == 0
     assert "cancelled" in capsys.readouterr().out
+
+
+def test_status_shows_the_loss_and_the_time(flow, capsys):
+    now = time.time()
+    measured = dict(started_unix=now - 3965, measured_unix=now, seconds_left=4830.0)
+    flow("refresh", {**RUN, **measured, "minutes": 100, "loss": 0.41, "loss_step": 900})
+    assert main(["train", "status", RUN["id"]]) == 0
+    out = capsys.readouterr().out
+    assert "Loss: 0.41 at step 900" in out
+    assert "1 h 6 min so far, about $0.41; about 1 h 20 min left (estimate)" in out
+    assert "will not finish within its 100 minutes" in out
+    flow("refresh", {**RUN, "loss_step": 900})
+    assert main(["train", "status", RUN["id"]]) == 0
+    out = capsys.readouterr().out
+    assert "not a number" in out and "left" not in out and "so far" not in out
 
 
 def test_a_finished_run_without_a_model_is_a_failure(flow, capsys):

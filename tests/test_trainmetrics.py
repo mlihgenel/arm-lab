@@ -1,0 +1,203 @@
+"""Offline LeRobot training logs, including progress redraws and resumed runs."""
+
+import json
+import multiprocessing
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from armlab import trainmetrics as tm
+
+RUN = "0123456789ab"
+
+
+def line(done, label, total=300, loss="1.25"):
+    return (
+        f"Training:  10%|## | {done}/{total} [00:01<01:00, 3.69step/s]"
+        f"INFO 2026-12-22 10:58:55 ot_train.py:887 step:{label} loss:{loss} lr:1e-5"
+    )
+
+
+def point(step):
+    return tm.Point(step=step, time=float(step), loss=0.5, l1=None, lr=None)
+
+
+def test_the_real_log():
+    path = Path(__file__).parent / "fixtures" / "train_log.txt"
+    with path.open(encoding="utf-8", newline="") as stream:
+        raw = stream.read()
+    assert raw.count("\r") > 12
+    points = tm.parse(raw.split("\n"), steps=300, log_freq=25)
+    assert [p["step"] for p in points] == list(range(25, 301, 25))
+    assert points[0] == {
+        "step": 25,
+        "time": datetime(2026, 12, 22, 10, 58, 55, tzinfo=timezone.utc).timestamp(),
+        "loss": 22.250,
+        "l1": 0.725,
+        "lr": 1e-5,
+    }
+    assert points[-1]["loss"] == 2.960
+    assert tm.parse(iter(raw.splitlines()), steps=300, log_freq=25) == points
+    assert tm.parse([raw.replace("\n", "\r\n")], steps=300, log_freq=25) == points
+    assert tm.last_step(raw.splitlines(), steps=300) == 300
+
+
+def test_exact_step_above_a_thousand():
+    lines = [line(i, "2K", 5000) for i in (1498, 2197, 2500)]
+    assert [p["step"] for p in tm.parse(lines, steps=5000, log_freq=100)] == [1500, 2200, 2500]
+
+
+def test_steps_of_a_resumed_run():
+    lines = [line(21, 150, 173), line(46, 175, 173)]
+    points = tm.parse(lines, steps=300, base_step=127, log_freq=25)
+    assert [p["step"] for p in points] == [150, 175]
+    assert tm.last_step(lines, steps=300, base_step=127) == 173
+    assert tm.last_step(lines, steps=300) is None
+    assert not tm.has_gap(points, base_step=127, log_freq=25)
+
+
+def test_a_step_that_does_not_match_is_dropped():
+    lines = [line(26, 25), line(24, 25, 301), line(24, 25).split("]")[1], line(0, 0)]
+    assert tm.parse(lines, steps=300, log_freq=25) == []
+    assert tm.parse([line(298, 300, 299)], steps=299, log_freq=25) == []
+
+
+def test_a_bar_that_is_more_than_one_loss_behind():
+    """It is redrawn every few steps, and a short training prints its loss at each. Below a
+    thousand the printed step is exact; the bar then only has to agree with it."""
+    lines = [line(45, n, 50) for n in (46, 47, 48)]
+    assert [p["step"] for p in tm.parse(lines, steps=50, log_freq=1)] == [46, 47, 48]
+    assert tm.parse([line(1, 200)], steps=300, log_freq=1) == []  # a line of something else
+
+
+def test_same_step_and_wrong_order():
+    lines = [line(48, 50), line(25, 25), line(50, 50, loss="9")]
+    points = tm.parse(lines, steps=300, log_freq=25)
+    assert [(p["step"], p["loss"]) for p in points] == [(25, 1.25), (50, 1.25)]
+    assert tm.merge([point(50)], points) == [points[0], point(50)]
+    assert tm.last_step(lines[::-1], steps=300) == 50
+
+
+def test_cut_and_damaged_lines():
+    row = line(24, 25)
+    broken = [
+        row[:31],
+        row.split(" loss:")[0],
+        row.replace("12-22", "13-44"),
+        line(24, 25, loss="oops"),
+        line(301, 325),
+        line("9" * 5000, 25),
+    ]
+    assert tm.parse(broken, steps=300, log_freq=25) == []
+    assert tm.last_step(broken[-2:], steps=300) is None
+    assert tm.parse([row.split(" lr:")[0]], steps=300, log_freq=25)[0]["lr"] is None
+
+
+@pytest.mark.parametrize("value", ["nan", "+inf", "-Inf", "1e999"])
+def test_nan_loss_is_kept_without_a_number(value, tmp_path):
+    points = tm.parse([line(23, 25, loss=value) + " l1_loss:nan"], steps=300, log_freq=25)
+    assert points[0]["loss"] is None and points[0]["l1"] is None
+    store = tm.MetricsStore(tmp_path)
+    store.add(RUN, points)
+    assert store.load(RUN) == points
+    assert "null" in (tmp_path / f"{RUN}.json").read_text()
+
+
+def test_thin_keeps_first_and_last():
+    points = [point(i) for i in range(1, 1002)]
+    small, stride = tm.thin(points)
+    assert 2 <= len(small) <= 500
+    assert small == points[:-1:stride] + [points[-1]]
+    assert tm.thin(points, 2) == ([points[0], points[-1]], 1000)
+    assert tm.thin(points[:4]) == (points[:4], 1)
+    assert tm.thin([]) == ([], 1)
+    with pytest.raises(ValueError):
+        tm.thin(points, 1)
+
+
+def test_thin_keeps_that_a_loss_was_not_a_number():
+    points = [point(i) for i in range(1, 1002)]
+    points[4] = {**points[4], "loss": None}  # not among those that are chosen
+    small, stride = tm.thin(points)
+    assert stride == 3 and [p["step"] for p in small[:5]] == [1, 4, 5, 7, 10]
+    # where all are broken one mark is enough
+    small, _ = tm.thin([{**p, "loss": None} if p["step"] > 500 else p for p in points])
+    assert len(small) <= 501
+
+
+def test_a_history_with_an_impossible_time_is_damaged(tmp_path):
+    store = tm.MetricsStore(tmp_path)
+    for time in (-1e308, 1e308, 0):
+        (tmp_path / f"{RUN}.json").write_text(json.dumps([{**point(1), "time": time}]))
+        assert store.load(RUN) == []
+
+
+def test_gap():
+    assert tm.has_gap([], log_freq=25)
+    assert tm.has_gap([point(50)], log_freq=25)
+    assert tm.has_gap([point(25), point(75)], log_freq=25)
+    assert not tm.has_gap([point(50), point(75)], base_step=25, log_freq=25)
+
+
+def test_no_estimate_from_one_point():
+    assert tm.seconds_left([], 50) is None
+    assert tm.seconds_left([point(25)], 50) is None
+    assert tm.seconds_left([point(50)], 50) == 0.0
+    assert tm.seconds_left([point(25), dict(point(50), time=25)], 75) is None
+    earlier = dict(point(1), time=-100)
+    assert tm.seconds_left([earlier] + [point(i) for i in range(20, 30)], 39) == 10
+    assert tm.seconds_left([point(10), dict(point(20), time=15)], 40) == 10
+
+
+@pytest.mark.parametrize("content", ["{", "{}", "[{}]", '[{"step":1}]', "null"])
+def test_damaged_file_is_rebuilt(tmp_path, content):
+    store = tm.MetricsStore(tmp_path)
+    assert store.load(RUN) == []
+    (tmp_path / f"{RUN}.json").write_text(content)
+    assert store.load(RUN) == []
+    assert store.add(RUN, [point(2)]) == [point(2)]
+    assert store.load(RUN) == [point(2)]
+
+
+@pytest.mark.parametrize(
+    "changes", [{"step": True}, {"time": None}, {"loss": float("nan")}, {"lr": "1"}]
+)
+def test_wrong_field_types(tmp_path, changes):
+    (tmp_path / f"{RUN}.json").write_text(json.dumps([{**point(1), **changes}]))
+    assert tm.MetricsStore(tmp_path).load(RUN) == []
+
+
+def test_unchanged_history_is_not_rewritten(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
+    store = tm.MetricsStore()
+    store.add(RUN, [point(1)])
+    assert (tmp_path / "training" / "metrics" / f"{RUN}.json").exists()
+    monkeypatch.setattr(tm.oscompat, "atomic_write_text", lambda *a, **kw: pytest.fail("rewrite"))
+    assert store.add(RUN, [dict(point(1), loss=99)]) == [point(1)]
+
+
+def _add(folder, barrier, step):
+    barrier.wait(timeout=15)
+    tm.MetricsStore(folder).add(RUN, [point(step)])
+
+
+def test_two_processes_add_at_once(tmp_path):
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    writers = [ctx.Process(target=_add, args=(tmp_path, barrier, step)) for step in (2, 1)]
+    for writer in writers:
+        writer.start()
+    for writer in writers:
+        writer.join(timeout=20)
+        assert writer.exitcode == 0
+    assert tm.MetricsStore(tmp_path).load(RUN) == [point(1), point(2)]
+
+
+@pytest.mark.parametrize("bad", ["", "../x", "A" * 12, "a" * 13, "1" * 11, None])
+def test_strange_run_ids(tmp_path, bad):
+    store = tm.MetricsStore(tmp_path)
+    with pytest.raises(KeyError):
+        store.load(bad)
+    with pytest.raises(KeyError):
+        store.add(bad, [])

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import time
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
-from armlab import hfjobs, hub, training, trainruns
+from armlab import hfjobs, hub, training, trainmetrics, trainruns
 from armlab.jobs.manager import Refused, ReviewAgain
 
 COMMIT, MODEL, JOB = "a" * 40, "c" * 40, "6b2a577eb24e6835cb5f5c14"
@@ -29,8 +31,17 @@ INFO = {
 }
 
 
-def remote(stage="scheduling", message=None):
-    return hfjobs.RemoteJob(JOB, f"https://huggingface.co/jobs/me/{JOB}", stage, message)
+def remote(stage="scheduling", message=None, started=None, finished=None):
+    url = f"https://huggingface.co/jobs/me/{JOB}"
+    return hfjobs.RemoteJob(JOB, url, stage, message, started, finished)
+
+
+def printed(step, loss="1.500", total=2000, first=1_797_937_000):
+    """A line of the log as LeRobot prints it; four steps a second."""
+    clock = datetime.fromtimestamp(first + step / 4, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    shown = str(step) if step < 1000 else f"{step / 1000:.0f}K"
+    bar = f"Training:  9%|#  | {step - 3}/{total} [00:51<00:42,  4.00step/s]"
+    return f"\r{bar}INFO {clock} ot_train.py:887 step:{shown} loss:{loss} lr:1.0e-05 l1_loss:0.4"
 
 
 @pytest.fixture
@@ -47,6 +58,7 @@ def cloud(monkeypatch):
         inspect=lambda: remote("running"),
         find=lambda: None,
         model=lambda: MODEL,
+        asked=[],  # how many lines of the log
         log="Training:  46%|##  | 920/2000 [00:51<00:42,  3.87step/s]",
     )
 
@@ -71,7 +83,12 @@ def cloud(monkeypatch):
     monkeypatch.setattr(hfjobs, "find", lambda *a: c.find())
     monkeypatch.setattr(hfjobs, "cancel", lambda *a: c.cancelled.append(a))
     monkeypatch.setattr(hfjobs, "model_revision", lambda repo: c.model())
-    monkeypatch.setattr(hfjobs, "log_tail", lambda *a: c.log)
+
+    def log_lines(job_id, namespace, lines=None):
+        c.asked.append(lines)
+        return c.log.split("\n")[-lines if lines else 0 :]
+
+    monkeypatch.setattr(hfjobs, "log_lines", log_lines)
     return c
 
 
@@ -292,12 +309,12 @@ def test_a_slow_question_never_takes_a_run_back(data, cloud, monkeypatch):
     run = begin(data)
 
     def log_while_another_tab_sees_the_end(*args):
-        monkeypatch.setattr(hfjobs, "log_tail", lambda *a: "")
+        monkeypatch.setattr(hfjobs, "log_lines", lambda *a: [])
         cloud.inspect = lambda: remote("done")
         assert trainruns.refresh(run["id"])["output_state"] == "verified"
-        return ""
+        return []
 
-    monkeypatch.setattr(hfjobs, "log_tail", log_while_another_tab_sees_the_end)
+    monkeypatch.setattr(hfjobs, "log_lines", log_while_another_tab_sees_the_end)
     shown = trainruns.refresh(run["id"])
     for state in (shown, training.RunStore().get(run["id"])):
         assert (state["state"], state["output_state"]) == ("done", "verified")
@@ -495,3 +512,317 @@ def test_a_client_that_is_not_safe_stops_before_anything_is_made(data, cloud, mo
     with pytest.raises(hfjobs.Rejected, match="HF_DEBUG"):
         trainruns.preview(data, OPTIONS)
     assert not cloud.created and not cloud.submitted
+
+
+def history(run):
+    return [(p["step"], p["loss"]) for p in trainmetrics.MetricsStore().load(run["id"])]
+
+
+def test_the_recipe_travels_with_the_job(data, cloud):
+    run = begin(data)
+    assert json.loads(cloud.submitted[0]["recipe"]) == run["spec"]
+    assert run["spec"]["log_freq"] == 50 and run["price"] == "0.006667"
+
+
+def test_the_loss_is_kept_while_the_training_runs(data, cloud):
+    run = begin(data)
+    cloud.log = "\n".join(printed(n, f"{4000 / n:.3f}") for n in (50, 100, 150))
+    run = trainruns.refresh(run["id"])
+    assert history(run) == [(50, 80.0), (100, 40.0), (150, 26.667)]
+    # the bar of the last line is a little behind the loss that was printed after it
+    assert (run["loss"], run["loss_step"], run["step"]) == (26.667, 150, 150)
+    cloud.log += "\n" + printed(200, "9.000")
+    trainruns.refresh(run["id"])
+    assert len(history(run)) == 4
+    assert cloud.asked == [trainruns.LOG_LINES] * 2  # one small question each time
+
+
+def test_history_is_complete_after_the_panel_was_closed(data, cloud, monkeypatch):
+    run, now = begin(data), time.time()
+    cloud.log = printed(50)
+    trainruns.refresh(run["id"])
+    cloud.log = "\n".join(printed(n) for n in range(50, 1601, 50))  # far more than one page
+    trainruns.refresh(run["id"])
+    assert [step for step, _ in history(run)] == list(range(50, 1601, 50))
+    assert cloud.asked == [trainruns.LOG_LINES, trainruns.LOG_LINES, None]
+    # a line that cannot be read leaves a hole for good: no reason to ask for everything again
+    cloud.log += "\n" + printed(1700)
+    for later in (1, 2):
+        after = now + later * (trainruns.WHOLE_LOG_GAP_S + 1)
+        monkeypatch.setattr(trainruns.time, "time", lambda after=after: after)
+        trainruns.refresh(run["id"])
+    assert cloud.asked[3:] == [trainruns.LOG_LINES, None, trainruns.LOG_LINES]
+
+
+def test_the_whole_log_is_read_once_when_the_training_ended(data, cloud):
+    run = begin(data)
+    cloud.inspect = lambda: remote("done")
+    lines = "\n".join(printed(n) for n in range(50, 2001, 50))
+
+    cloud.log, failing = lines, fails(hfjobs.NoAnswer("offline"))
+    real, hfjobs.log_lines = hfjobs.log_lines, lambda *a: failing()
+    try:
+        run = trainruns.refresh(run["id"])
+    finally:
+        hfjobs.log_lines = real
+    assert run["state"] == "done" and run["output_state"] == "verified" and run["history_open"]
+    assert trainruns.needs_refresh(run)  # the log may be gone later: ask again
+    run = trainruns.refresh(run["id"])
+    assert len(history(run)) == 40 and not run["history_open"]
+    assert cloud.asked == [trainruns.LOG_LINES, None]
+    assert not trainruns.needs_refresh(run)
+
+
+def test_a_log_that_is_gone_is_not_asked_for_forever(data, cloud, monkeypatch):
+    run = begin(data)
+    cloud.inspect = lambda: remote("done")
+    monkeypatch.setattr(hfjobs, "log_lines", lambda *a: fails(hfjobs.Rejected("404"))())
+    run = trainruns.refresh(run["id"])
+    assert trainruns.needs_refresh(run) and run["check_error"] is None  # may be "too many requests"
+    monkeypatch.setattr(trainruns, "SEARCH_FOR_S", -1)
+    assert not trainruns.needs_refresh(trainruns.refresh(run["id"]))
+
+
+def test_a_failed_log_leaves_everything_else_as_it_is(data, cloud, monkeypatch):
+    run = begin(data)
+    cloud.log = printed(50)
+    trainruns.refresh(run["id"])
+    monkeypatch.setattr(hfjobs, "log_lines", lambda *a: fails(hfjobs.NoAnswer("offline"))())
+    later = trainruns.refresh(run["id"])
+    assert later["state"] == "running" and later["loss"] == 1.5 and history(run) == [(50, 1.5)]
+
+
+def test_a_history_that_cannot_be_saved_does_not_hide_the_training(data, cloud, monkeypatch):
+    run = begin(data)
+    cloud.log = printed(50)
+    full = fails(OSError("no space"))
+    monkeypatch.setattr(trainmetrics.MetricsStore, "add", lambda *a: full())
+    assert trainruns.refresh(run["id"])["state"] == "running"
+
+
+def answers(monkeypatch, *texts):
+    """What the log says at each question in turn; an error is raised. Returns the questions."""
+    asked, left = [], list(texts)
+
+    def log_lines(job_id, namespace, lines=None):
+        asked.append(lines)
+        text = left.pop(0)
+        if isinstance(text, Exception):
+            raise text
+        return text
+
+    monkeypatch.setattr(hfjobs, "log_lines", log_lines)
+    return asked
+
+
+def lines_of(*steps):
+    return [printed(n) for n in steps]
+
+
+WHOLE = range(50, 2001, 50)
+
+
+@pytest.mark.parametrize("whole", [hfjobs.NoAnswer("slow"), lines_of(50, 100, 150), []])
+def test_a_whole_log_that_fails_or_is_cut_does_not_hide_the_newest_lines(
+    data, cloud, monkeypatch, whole
+):
+    run, now = begin(data), time.time()
+    end = lines_of(1500, 1550, 1600)
+    asked = answers(monkeypatch, end, whole, end, end, lines_of(*range(50, 1601, 50)))
+    run = trainruns.refresh(run["id"])
+    assert (run["step"], run["loss_step"]) == (1600, 1600)
+    run = trainruns.refresh(run["id"])
+    assert asked == [trainruns.LOG_LINES, None, trainruns.LOG_LINES]  # not at every question
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    trainruns.refresh(run["id"])
+    assert asked[3:] == [trainruns.LOG_LINES, None]  # the hole is still known
+    assert [step for step, _ in history(run)] == list(range(50, 1601, 50))
+
+
+def test_a_damaged_history_is_read_again(data, cloud, monkeypatch):
+    run = begin(data)
+    cloud.log = "\n".join(lines_of(*range(50, 1601, 50)))
+    trainruns.refresh(run["id"])
+    (file,) = trainmetrics.MetricsStore().folder.glob("*.json")
+    file.write_text("{", encoding="utf-8")
+    now = time.time()
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    trainruns.refresh(run["id"])
+    assert len(history(run)) == 32
+
+
+@pytest.mark.parametrize("state", ["done", "failed", "cancelled"])
+@pytest.mark.parametrize(
+    "cut",
+    [([], []), (lines_of(1950, 2000), lines_of(50, 100)), (lines_of(*WHOLE[20:]),) * 2],
+    ids=["empty", "cut", "twice-the-end"],
+)
+def test_an_empty_or_cut_log_does_not_close_the_history(data, cloud, monkeypatch, state, cut):
+    run, now = begin(data), time.time()
+    cloud.inspect = lambda: remote(state)
+    whole = lines_of(*WHOLE)
+    asked = answers(monkeypatch, *cut, whole[-20:], whole)
+    run = trainruns.refresh(run["id"])
+    assert run["history_open"] and trainruns.needs_refresh(run)
+    assert trainruns.refresh(run["id"])["history_open"] and len(asked) == 2  # not at once
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    run = trainruns.refresh(run["id"])
+    assert not run["history_open"] and len(history(run)) == 40
+
+
+def test_the_last_lines_may_come_after_the_end(data, cloud, monkeypatch):
+    run, now = begin(data), time.time()
+    cloud.inspect = lambda: remote("done")
+    late = lines_of(*range(50, 1901, 50))
+    answers(monkeypatch, *[late[-20:], late] * 3)
+    assert trainruns.refresh(run["id"])["history_open"]  # the losses up to 2000 are missing
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    assert trainruns.refresh(run["id"])["history_open"]
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.HISTORY_WAIT_S + 1)
+    assert not trainruns.refresh(run["id"])["history_open"]  # there will be no more
+
+
+@pytest.mark.parametrize("text", [None, "{"])
+def test_a_history_lost_after_the_end_is_read_again(data, cloud, monkeypatch, text):
+    run, now = begin(data), time.time()
+    cloud.inspect = lambda: remote("done")
+    cloud.log = "\n".join(lines_of(*WHOLE))
+    run = trainruns.refresh(run["id"])
+    assert not trainruns.needs_refresh(run)
+    (file,) = trainmetrics.MetricsStore().folder.glob("*.json")
+    file.unlink() if text is None else file.write_text(text, encoding="utf-8")
+    assert trainruns.needs_refresh(run)
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    run = trainruns.refresh(run["id"])
+    assert len(history(run)) == 40 and not trainruns.needs_refresh(run)
+    file.unlink()
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.SEARCH_FOR_S + 1)
+    assert not trainruns.needs_refresh(run)  # the log may be gone by then
+
+
+def test_a_late_answer_does_not_open_a_complete_history(data, cloud):
+    run = begin(data)
+    store = training.RunStore()
+    store.change(run["id"], state="done", history_open=False)
+    assert store.change(run["id"], history_open=True)["history_open"] is False
+
+
+def test_points_of_something_else_do_not_move_the_training(data, cloud):
+    """A damaged or foreign file must never make the record of a paid job wrong."""
+    run = begin(data)
+    odd = [
+        {"step": step, "time": 1_797_937_000.0, "loss": 1.0, "l1": None, "lr": None}
+        for step in (50, 77, 7777)
+    ]
+    trainmetrics.MetricsStore().add(run["id"], odd)
+    cloud.log = "\n".join(lines_of(50, 100))
+    run = trainruns.refresh(run["id"])
+    assert (run["step"], run["loss_step"]) == (100, 100)
+    assert [p["step"] for p in trainruns.metrics(run["id"])["points"]] == [50, 100]
+
+
+def test_a_history_that_was_not_saved_is_not_complete(data, cloud, monkeypatch):
+    run = begin(data)
+    cloud.inspect = lambda: remote("done")
+    cloud.log = "\n".join(lines_of(*WHOLE))
+    full = fails(OSError("no space"))
+    monkeypatch.setattr(trainmetrics.MetricsStore, "add", lambda *a: full())
+    assert trainruns.refresh(run["id"])["history_open"]
+
+
+def test_a_training_without_a_loss_is_not_asked_about_forever(data, cloud, monkeypatch):
+    run, now = begin(data, steps=40), time.time()
+    cloud.inspect = lambda: remote("failed")
+    cloud.log = "Traceback: out of memory"
+    trainruns.refresh(run["id"])
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    assert not trainruns.refresh(run["id"])["history_open"]
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_a_training_that_stands_still_has_no_time_left(data, cloud, monkeypatch, silent):
+    run, now = watch(data, cloud, monkeypatch)
+    if silent:
+        cloud.log = ""
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.ESTIMATE_FOR_S + 60)
+    run = trainruns.refresh(run["id"])
+    assert trainruns.public(run)["left_s"] is None and run["loss_step"] == 1200
+
+
+def test_a_damaged_price_limit_is_a_damaged_record(data, cloud):
+    run = begin(data)
+    store = training.RunStore()
+    store.write({**run, "max_usd": "abc"})
+    with pytest.raises(KeyError):
+        store.get(run["id"])
+    store.list()
+
+
+def test_a_loss_that_is_not_a_number_is_said(data, cloud):
+    run = begin(data)
+    cloud.log = "\n".join([printed(50), printed(100, "nan"), printed(150, "nan")])
+    run = trainruns.refresh(run["id"])
+    assert run["loss"] is None and run["loss_step"] == 150
+    assert trainruns.public(run)["loss_broken"] is True
+
+
+def watch(data, cloud, monkeypatch, *, minutes=60, ago=600):
+    """A training that started ``ago`` seconds ago and is seen now, at step 1200 of 2000."""
+    now = time.time()
+    run = begin(data, minutes=minutes)
+    cloud.inspect = lambda: remote("running", started=now - ago)
+    cloud.log = "\n".join(printed(n) for n in range(800, 1201, 50))
+    return trainruns.refresh(run["id"]), now
+
+
+def test_the_time_that_is_left_is_an_estimate_from_the_last_steps(data, cloud, monkeypatch):
+    run, now = watch(data, cloud, monkeypatch)
+    shown = trainruns.public(run)
+    assert shown["left_s"] == pytest.approx(803 / 4, abs=2)  # four steps a second, from step 1197
+    assert shown["elapsed_s"] == pytest.approx(600, abs=5) and shown["late"] is False
+    assert shown["cost"] == "0.07"  # 10 to 11 minutes, begun ones count
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + 60)
+    assert trainruns.public(run)["left_s"] == pytest.approx(803 / 4 - 60, abs=5)
+
+
+@pytest.mark.parametrize("jump", [-3600, trainruns.ESTIMATE_FOR_S + 60])
+def test_an_old_estimate_is_not_shown(data, cloud, monkeypatch, jump):
+    run, now = watch(data, cloud, monkeypatch)
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + jump)
+    shown = trainruns.public(run)
+    assert shown["left_s"] is None and shown["late"] is False
+    assert shown["elapsed_s"] is None or shown["elapsed_s"] >= 0
+
+
+def test_a_training_that_will_not_make_its_time_limit(data, cloud, monkeypatch):
+    run, _ = watch(data, cloud, monkeypatch, minutes=12)
+    assert trainruns.public(run)["late"] is True
+
+
+def test_the_cost_never_shows_more_than_the_limit(data, cloud):
+    run = begin(data)
+    now = time.time()
+    cloud.inspect = lambda: remote("done", started=now - 9000, finished=now - 100)
+    shown = trainruns.public(trainruns.refresh(run["id"]))
+    assert shown["elapsed_s"] == pytest.approx(8900, abs=5) and shown["cost"] == shown["max_usd"]
+    assert shown["left_s"] is None
+
+
+def test_what_is_not_known_is_not_shown(data, cloud):
+    """A cancelled job has no time of its end; a record of an earlier version no price."""
+    run = begin(data)
+    cloud.inspect = lambda: remote("cancelled", started=time.time() - 60)
+    shown = trainruns.public(trainruns.refresh(run["id"]))
+    assert shown["elapsed_s"] is shown["cost"] is shown["left_s"] is None
+
+
+def test_the_points_of_a_chart(data, cloud):
+    run = begin(data)
+    cloud.log = "\n".join(printed(n) for n in range(50, 1601, 50))
+    trainruns.refresh(run["id"])
+    chart = trainruns.metrics(run["id"], limit=10)
+    assert len(chart["points"]) <= 10 and chart["points"][-1]["step"] == 1600
+    assert chart["spacing"] == 50 * 4 and chart["steps"] == 2000 and chart["first"] == 0
+    assert chart["bad"] == 0
+    with pytest.raises(KeyError):
+        trainruns.metrics("0123456789ab")

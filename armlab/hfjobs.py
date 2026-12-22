@@ -15,16 +15,19 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from armlab import hub
 from armlab.dataset_revision import commit_id
 from armlab.jobs import _readable, mask
 
 HUB = "https://huggingface.co"
-RUN_ID = "ARMLAB_RUN_ID"  # an environment variable of the job: how a lost one is found again
+# Environment variables of a job: how a lost one is found again, and what it trains.
+RUN_ID, RECIPE = "ARMLAB_RUN_ID", "ARMLAB_RECIPE"
 SUBMIT_TIMEOUT_S = 60.0
 LOG_QUIET_S = 5.0  # an old client's log stream that is silent this long has no more for now
 LOG_TOTAL_S = 8.0  # and it is left after this, silent or not: a progress bar never is
@@ -70,6 +73,8 @@ class RemoteJob:
     url: str | None
     stage: str | None  # None: a stage this version does not know
     message: str | None
+    started_unix: float | None = None
+    finished_unix: float | None = None  # a cancelled job has none
 
 
 def _refusal(status: int) -> Rejected:
@@ -161,25 +166,64 @@ def _flavor(row: Any) -> Flavor | None:
     )
 
 
-def _remote(info: Any) -> RemoteJob:
+def _submitted(info: Any) -> RemoteJob:
+    """The client's own description of the job it just sent."""
     job_id = getattr(info, "id", None)
     if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
         raise NoAnswer("Hugging Face answered without a job ID")
     url = getattr(info, "url", None)
     status = getattr(info, "status", None)
     stage = getattr(status, "stage", None)
-    message = getattr(status, "message", None)
     page = re.fullmatch(rf"{re.escape(HUB)}/jobs/[A-Za-z0-9._-]+/{job_id}", str(url))
     return RemoteJob(
         id=job_id,
         url=url if page else None,
         stage=STAGES.get(str(getattr(stage, "value", stage))),
-        message=mask(str(message))[:300] if message else None,
+        message=_message(getattr(status, "message", None)),
     )
 
 
+def _described(row: Any, namespace: str) -> RemoteJob:
+    """A job as the service describes it. Not through the client: 0.35 leaves the times out."""
+    job_id = row.get("id") if isinstance(row, dict) else None
+    if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+        raise NoAnswer("Hugging Face answered without a job")
+    owner = row.get("owner")
+    name = owner.get("name") if isinstance(owner, dict) else None
+    if isinstance(name, str) and name.casefold() != namespace.casefold():
+        raise NoAnswer("Hugging Face answered about a job of another account")
+    status = row.get("status")
+    status = status if isinstance(status, dict) else {}
+    return RemoteJob(
+        id=job_id,
+        url=f"{HUB}/jobs/{quote(namespace, safe='')}/{job_id}",
+        stage=STAGES.get(str(status.get("stage"))),
+        message=_message(status.get("message")),
+        started_unix=_unix(row.get("startedAt")),
+        finished_unix=_unix(row.get("finishedAt")),
+    )
+
+
+def _message(text: Any) -> str | None:
+    return mask(str(text))[:300] if text else None
+
+
+def _unix(text: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def submit(
-    *, run_id: str, image: str, command: list[str], flavor: str, minutes: int, namespace: str
+    *,
+    run_id: str,
+    image: str,
+    command: list[str],
+    flavor: str,
+    minutes: int,
+    namespace: str,
+    recipe: str,
 ) -> RemoteJob:
     """Start one paid job. Asks exactly once, whatever happens."""
     check_client()
@@ -192,7 +236,7 @@ def submit(
         return api.run_job(
             image=image,
             command=command,
-            env={RUN_ID: run_id},
+            env={RUN_ID: run_id, RECIPE: recipe},
             secrets={"HF_TOKEN": token},
             token=token,
             flavor=flavor,
@@ -200,43 +244,51 @@ def submit(
             namespace=namespace,
         )
 
-    return _remote(_ask(ask, SUBMIT_TIMEOUT_S))
+    return _submitted(_ask(ask, SUBMIT_TIMEOUT_S))
 
 
 def inspect(job_id: str, namespace: str) -> RemoteJob:
-    api = _api()
-    return _remote(_ask(lambda: api.inspect_job(job_id=job_id, namespace=namespace)))
+    _api()  # a login is needed
+    from huggingface_hub.utils import build_hf_headers, get_session
+
+    def ask() -> Any:
+        response = get_session().get(
+            f"{_jobs(namespace)}/{job_id}", headers=build_hf_headers(), timeout=hub.HUB_TIMEOUT_S
+        )
+        response.raise_for_status()
+        return response.json()
+
+    remote = _described(_ask(ask), namespace)
+    if remote.id != job_id:
+        raise NoAnswer("Hugging Face answered about another job")
+    return remote
 
 
 def find(run_id: str, namespace: str) -> RemoteJob | None:
     """The job that carries this run ID; None when Hugging Face answers and lists none."""
-    api = _api()
-    if not _follows_only(api):
-        jobs = _ask(lambda: list(api.list_jobs(namespace=namespace)))
-    else:
-        rows = _ask(lambda: _all_jobs(namespace))
-        if not all(isinstance(row, dict) for row in rows):
-            raise NoAnswer("Hugging Face answered without a list of jobs")
-        for row in rows:
-            if (row.get("environment") or {}).get(RUN_ID) == run_id:
-                return inspect(str(row.get("id")), namespace)
-        return None
-    for info in jobs:
-        if (getattr(info, "environment", None) or {}).get(RUN_ID) == run_id:
-            return _remote(info)
+    for row in _all_jobs(namespace):
+        environment = row.get("environment") or {}
+        if not isinstance(environment, dict):  # it may be the one that is looked for
+            raise NoAnswer("Hugging Face answered with a job that cannot be read")
+        if environment.get(RUN_ID) == run_id:
+            return _described(row, namespace)
     return None
 
 
-def _follows_only(api: Any) -> bool:
-    """The 0.35 client: its log never ends before the job, and its job list is one page."""
-    return "follow" not in signatures.signature(api.fetch_job_logs).parameters
+def _jobs(namespace: str) -> str:
+    return f"{HUB}/api/jobs/{quote(namespace, safe='')}"
 
 
-def _all_jobs(namespace: str) -> list[Any]:
+def _all_jobs(namespace: str) -> list[dict[str, Any]]:
+    """On every page: `list_jobs` of the 0.35 client reads only the first."""
+    _api()
     from huggingface_hub.utils import build_hf_headers
     from huggingface_hub.utils._pagination import paginate
 
-    return list(paginate(f"{HUB}/api/jobs/{namespace}", params={}, headers=build_hf_headers()))
+    rows = _ask(lambda: list(paginate(_jobs(namespace), params={}, headers=build_hf_headers())))
+    if not all(isinstance(row, dict) for row in rows):
+        raise NoAnswer("Hugging Face answered without a list of jobs")
+    return rows
 
 
 def cancel(job_id: str, namespace: str) -> None:
@@ -245,20 +297,27 @@ def cancel(job_id: str, namespace: str) -> None:
 
 
 def log_tail(job_id: str, namespace: str, lines: int) -> str:
-    """The last lines a job printed so far, without waiting for more."""
+    """The last lines a job printed so far, to be shown."""
+    text = "\n".join(log_lines(job_id, namespace, lines))
+    return mask("\n".join(_readable(text)[-lines:]))
+
+
+def log_lines(job_id: str, namespace: str, lines: int | None = None) -> list[str]:
+    """What a job printed so far (its last lines, or all), without waiting for more. As it was
+    printed: with the overwritten progress bars, and with whatever secret is in it."""
     api = _api()
-    if not _follows_only(api):
-        found = _ask(
-            lambda: list(
-                api.fetch_job_logs(job_id=job_id, namespace=namespace, follow=False, tail=lines)
-            )
-        )
-    else:
-        found = _ask(lambda: _stream_tail(job_id, namespace, lines))
-    return mask("\n".join(_readable("\n".join(found))[-lines:]))
+    if _follows_only(api):
+        return _ask(lambda: _stream(job_id, namespace, lines))
+    ask = {"job_id": job_id, "namespace": namespace, "follow": False, "tail": lines}
+    return _ask(lambda: list(api.fetch_job_logs(**ask)))
 
 
-def _stream_tail(job_id: str, namespace: str, lines: int) -> list[str]:
+def _follows_only(api: Any) -> bool:
+    """The 0.35 client: its log never ends before the job."""
+    return "follow" not in signatures.signature(api.fetch_job_logs).parameters
+
+
+def _stream(job_id: str, namespace: str, lines: int | None) -> list[str]:
     """The 0.35 client follows a log until the job ends, hours later: read the stream here, and
     stop when it goes quiet."""
     from huggingface_hub.utils import build_hf_headers, get_session
@@ -266,7 +325,8 @@ def _stream_tail(job_id: str, namespace: str, lines: int) -> list[str]:
     found: deque[str] = deque(maxlen=lines)
     until = time.monotonic() + LOG_TOTAL_S
     response = get_session().get(
-        f"{HUB}/api/jobs/{namespace}/{job_id}/logs",
+        f"{_jobs(namespace)}/{job_id}/logs",
+        params={} if lines is None else {"tail": lines},
         headers=build_hf_headers(),
         stream=True,
         timeout=LOG_QUIET_S,

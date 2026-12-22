@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 import uuid
 from contextlib import nullcontext, suppress
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from pydantic import Field, ValidationError
 
-from armlab import hfjobs, hub, training
+from armlab import hfjobs, hub, training, trainmetrics
 from armlab.config import _Strict
 from armlab.dataset_revision import commit_id, quick_status, transfer_history
 from armlab.hfjobs import JobsError, NoAnswer, Rejected
@@ -33,9 +35,13 @@ from armlab.training import FINISHED, RunStore, TrainSpec
 LOST_LOOKUPS = 3
 LOOKUP_GAP_S = 300
 SEARCH_FOR_S = 25 * 3600
+WHOLE_LOG_GAP_S = 300
+HISTORY_WAIT_S = 3600  # how long losses that should be in the log of an ended job are looked for
 MODEL_WAIT_S = 120  # the files of a model may show up a moment after its job ended
 JOBS_PAGE = f"{hfjobs.HUB}/settings/jobs"
-STEP = re.compile(r"Training:[^\r\n]*?\|\s*(\d+)/(\d+)\s*\[")
+LOG_LINES = 20  # each question; the whole log only when these do not follow on what is known
+ESTIMATE_FOR_S = 300  # how long what was measured says anything about the time that is left
+ENDING_S = 60  # after the last step the model is still to be sent to the Hub
 
 
 class MaybeStarted(RuntimeError):
@@ -98,6 +104,7 @@ def _plan(
         output=output_name(who["user"], path.name, "0" * 12),  # its ID is known at the start
         steps=chosen.steps,
         batch_size=chosen.batch_size,
+        log_freq=training.log_every(chosen.steps),
     )
     plan = {
         "account": who["user"],
@@ -174,6 +181,7 @@ def start(path: Path, options: dict[str, Any], approval: str) -> dict[str, Any]:
             flavor=plan["flavor"],
             minutes=plan["minutes"],
             max_usd=plan["max_usd"],
+            price=plan["usd_per_minute"],
         )
         try:
             remote = hfjobs.submit(
@@ -183,6 +191,7 @@ def start(path: Path, options: dict[str, Any], approval: str) -> dict[str, Any]:
                 flavor=plan["flavor"],
                 minutes=plan["minutes"],
                 namespace=plan["account"],
+                recipe=spec.model_dump_json(),
             )
         except Rejected as exc:
             with suppress(OSError, KeyError):  # why it was refused matters more
@@ -225,11 +234,13 @@ def _attach(store: RunStore, run_id: str, remote: hfjobs.RemoteJob) -> dict[str,
 
 
 def _update(
-    store: RunStore, run_id: str, remote: hfjobs.RemoteJob, step: int | None = None
+    store: RunStore, run_id: str, remote: hfjobs.RemoteJob, **learned: Any
 ) -> dict[str, Any]:
-    known = {"message": remote.message, "checked_at": now(), "check_error": None}
-    if step:
-        known["step"] = step
+    known = {"message": remote.message, "checked_at": now(), "check_error": None, **learned}
+    if remote.started_unix is not None:
+        known["started_unix"] = remote.started_unix
+    if remote.finished_unix is not None:
+        known["ended_unix"] = remote.finished_unix
     if remote.stage in FINISHED:
         return _finish(store, run_id, remote.stage, **known)
     if remote.stage:
@@ -264,7 +275,9 @@ def _look_up(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
 def needs_refresh(run: dict[str, Any]) -> bool:
     if run["job_id"] is None and run["state"] in FINISHED:
         return run["lost"] and _age_s(run["finished_unix"]) < SEARCH_FOR_S
-    return run["state"] not in FINISHED or run["output_state"] == "pending"
+    if run["state"] not in FINISHED or run["output_state"] == "pending":
+        return True
+    return _history_due(run)
 
 
 def refresh(run_id: str, starting: bool = False) -> dict[str, Any]:
@@ -287,19 +300,126 @@ def refresh(run_id: str, starting: bool = False) -> dict[str, Any]:
             remote = hfjobs.inspect(run["job_id"], run["account"])
         except JobsError as exc:
             return store.change(run_id, check_error=str(exc))
-        run = _update(store, run_id, remote, None if remote.stage == "scheduling" else _step(run))
+        learned: dict[str, Any] = {}
+        if remote.stage not in ("scheduling", *FINISHED):
+            with suppress(JobsError):  # the state is known, and that is what costs money
+                learned, _ = _read_log(run)
+        run = _update(store, run_id, remote, **learned)
+    if run["state"] in FINISHED and _history_due(run):
+        run = _close_history(store, run)
     if run["state"] in FINISHED and run["output_state"] == "pending":
         run = _check_model(store, run)
     return run
 
 
-def _step(run: dict[str, Any]) -> int | None:
+def _own(run: dict[str, Any], points: list[trainmetrics.Point]) -> list[trainmetrics.Point]:
+    """Without points that this training cannot have printed, from a damaged file."""
+    steps, every = run["spec"]["steps"], run["spec"]["log_freq"]
+    return [p for p in points if p["step"] <= steps and p["step"] % every == 0]
+
+
+def _history(run: dict[str, Any]) -> list[trainmetrics.Point]:
     try:
-        text = hfjobs.log_tail(run["job_id"], run["account"], 20)
+        return _own(run, trainmetrics.MetricsStore().load(run["id"]))
+    except OSError:
+        return []
+
+
+def _history_due(run: dict[str, Any]) -> bool:
+    """Whether the log of an ended training is still to be read: its history is not complete, or
+    the file is gone or damaged."""
+    if run["history_open"] or run["loss_step"] is None:
+        return run["history_open"]
+    return _age_s(run["finished_unix"]) < SEARCH_FOR_S and not _history(run)
+
+
+def _whole_log_due(run: dict[str, Any]) -> bool:
+    """The whole log may be many megabytes: not at every question."""
+    asked = run["whole_unix"]
+    if asked is None or (run["state"] in FINISHED and asked < (run["finished_unix"] or 0)):
+        return True
+    return not 0 <= _age_s(asked) < WHOLE_LOG_GAP_S
+
+
+def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Keep the losses the log shows. Returns what the record says about them, and whether the
+    history now holds everything that the log has."""
+    spec, base = run["spec"], 0
+
+    def losses(text: list[str]) -> list[trainmetrics.Point]:
+        return trainmetrics.parse(
+            text, steps=spec["steps"], base_step=base, log_freq=spec["log_freq"]
+        )
+
+    def hole() -> bool:
+        after = [p for p in known if p["step"] > read_to]
+        return bool(after) and trainmetrics.has_gap(
+            after, base_step=read_to, log_freq=spec["log_freq"]
+        )
+
+    known = _history(run)
+    read_to = run["read_to"] if known else base
+    learned: dict[str, Any] = {}
+    text = hfjobs.log_lines(run["job_id"], run["account"], LOG_LINES)
+    known = trainmetrics.merge(known, losses(text))
+    complete = saved = False
+    if run["state"] in FINISHED or (hole() and _whole_log_due(run)):
+        learned["whole_unix"] = time.time()
+        with suppress(JobsError):  # the newest lines are known all the same
+            whole = hfjobs.log_lines(run["job_id"], run["account"])
+            # an answer may be cut short without an error: then it lacks the newest lines
+            complete = any(text) and set(text) <= set(whole)
+            text = [*whole, *text]
+            known = trainmetrics.merge(known, losses(whole))
+    with suppress(OSError):  # a full disk must not hide how a paid job is doing
+        known = _own(run, trainmetrics.MetricsStore().add(run["id"], known))
+        saved = True
+    if saved and known and (complete or not hole()):
+        read_to = known[-1]["step"]
+    learned["read_to"] = read_to
+
+    step = trainmetrics.last_step(text, steps=spec["steps"], base_step=base) or 0
+    if known:  # a loss is printed before the bar is drawn again
+        end = known[-1]
+        step = max(step, end["step"])
+        learned.update(loss=end["loss"], loss_step=end["step"])
+        if step > (run["step"] or 0) or end["step"] > (run["loss_step"] or 0):
+            left = trainmetrics.seconds_left(known, spec["steps"])
+            if left and step > end["step"]:  # it went on since the last loss
+                left *= (spec["steps"] - step) / (spec["steps"] - end["step"])
+            learned.update(seconds_left=left, measured_unix=time.time())
+    if step:
+        learned["step"] = step
+    return learned, complete and saved
+
+
+def _close_history(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
+    """After the end, read the whole log: how long Hugging Face keeps it is not known."""
+    if not _whole_log_due(run):
+        return run
+    try:
+        learned, complete = _read_log(run)
     except JobsError:
-        return None
-    steps = [int(done) for done, total in STEP.findall(text) if int(total) == run["spec"]["steps"]]
-    return max(steps, default=None)
+        learned, complete = {}, False
+    age = _age_s(run["finished_unix"])
+    every, known = run["spec"]["log_freq"], _history(run)
+    whole = not known or not trainmetrics.has_gap(known, log_freq=every)
+    if learned.get("loss_step", 0) < run["spec"]["steps"] // every * every:
+        # the last lines may come after the end; a training that was stopped has no more
+        whole = whole and run["state"] != "done" and age > MODEL_WAIT_S
+    # a line that cannot be read is missing for good
+    done = complete and (whole or age > HISTORY_WAIT_S) or age > SEARCH_FOR_S
+    return store.change(run["id"], **learned, history_open=not done)
+
+
+def metrics(run_id: str, limit: int = 500) -> dict[str, Any]:
+    """The losses of a run for a chart, ``spacing`` steps apart: at most ``limit``, and marks where
+    a loss between them was not a number. ``bad``: how many of all were not."""
+    run = RunStore().get(run_id)
+    spec, known = run["spec"], _history(run)
+    points, every = trainmetrics.thin(known, limit)
+    spacing, bad = every * spec["log_freq"], sum(p["loss"] is None for p in known)
+    return {"points": points, "spacing": spacing, "first": 0, "steps": spec["steps"], "bad": bad}
 
 
 def _check_model(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
@@ -318,13 +438,37 @@ def _check_model(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
     return run
 
 
+def _progress(run: dict[str, Any]) -> dict[str, Any]:
+    """How long a run took and may still take, and about what it cost. None: not known."""
+    clock, started = time.time(), run["started_unix"]
+    shown: dict[str, Any] = {"elapsed_s": None, "left_s": None, "late": False, "cost": None}
+    end = run["ended_unix"] if run["state"] in FINISHED else clock
+    if started is not None and end is not None and end >= started:
+        shown["elapsed_s"] = round(end - started)
+        if run["price"] and run["max_usd"]:
+            cost = min(
+                Decimal(run["price"]) * math.ceil((end - started) / 60), Decimal(run["max_usd"])
+            )
+            shown["cost"] = str(cost.quantize(Decimal("0.01")))
+    age = clock - (run["measured_unix"] or 0)
+    if run["state"] == "running" and run["seconds_left"] is not None and 0 <= age < ESTIMATE_FOR_S:
+        left = max(0.0, run["seconds_left"] - age)
+        shown["left_s"] = round(left)
+        if started is not None:
+            shown["late"] = clock + left + ENDING_S > started + run["minutes"] * 60
+    return shown
+
+
 def public(run: dict[str, Any]) -> dict[str, Any]:
     """What the panel shows of a run."""
     keys = "id dataset account flavor minutes max_usd state message url step output_state"
-    keys += " output_revision created_at checked_at check_error finished_at"
+    keys += " output_revision created_at checked_at check_error finished_at loss loss_step"
+    keys += " read_to history_open"
     spec = run["spec"]
     return {
         **{key: run.get(key) for key in keys.split()},
+        **_progress(run),
+        "loss_broken": run["loss_step"] is not None and run["loss"] is None,
         "open": needs_refresh(run),
         "steps": spec["steps"],
         "revision": spec["revision"],

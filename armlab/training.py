@@ -48,6 +48,8 @@ class TrainSpec(_Strict):
     batch_size: int = Field(default=8, strict=True, ge=1, le=256)
     save_freq: int = Field(default=0, strict=True, ge=1)
     seed: int = Field(default=1000, strict=True, ge=0)
+    # Steps between two printed losses. The default is LeRobot's: runs from before this was sent.
+    log_freq: int = Field(default=200, strict=True, ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -86,6 +88,7 @@ class TrainSpec(_Strict):
             f"--save_freq={self.save_freq}",
             "--save_checkpoint_to_hub=true",  # what a run that hits its time limit leaves behind
             f"--seed={self.seed}",
+            f"--log_freq={self.log_freq}",
             "--trackio.enable=false",  # on by default: opens a Space in the user's account
         ]
 
@@ -96,9 +99,16 @@ class TrainSpec(_Strict):
 
     def digest(self) -> str:
         """Same data, settings and packages: same digest, wherever it runs or is stored."""
-        recipe = self.model_dump(exclude={"output"})
+        recipe = self.model_dump(exclude={"output", "log_freq"})
         text = json.dumps([recipe, LEROBOT, PACKAGES_BEFORE], sort_keys=True)
         return hashlib.sha256(text.encode()).hexdigest()
+
+
+def log_every(steps: int) -> int:
+    """Often enough for a curve of a short training, and never less often than LeRobot does. From
+    a thousand steps on the log rounds the step, and only the bar beside it, which may be some
+    steps behind, tells which one it was: the losses must be further apart than that."""
+    return max(50 if steps >= 1000 else 1, min(200, steps // 50))
 
 
 def cost_cap(minutes: int, usd_per_minute: Decimal) -> Decimal:
@@ -178,7 +188,7 @@ class _Record(BaseModel):
     spec: TrainSpec
     flavor: str
     minutes: int
-    max_usd: str | None
+    max_usd: str | None = Field(pattern=r"^\d+(\.\d+)?$")
     state: Literal["submitting", "submission_unknown", "scheduling", "running",
                    "done", "failed", "cancelled"]  # fmt: skip
     lost: bool
@@ -195,6 +205,19 @@ class _Record(BaseModel):
     checked_at: str | None
     check_error: str | None
     finished_at: str | None
+    # From here on: not in the records of earlier versions, so each has a default.
+    price: str | None = Field(default=None, pattern=r"^\d+(\.\d+)?$")  # US dollars a minute
+    started_unix: float | None = Field(default=None, allow_inf_nan=False)
+    ended_unix: float | None = Field(default=None, allow_inf_nan=False)  # as the service says
+    environment: str | None = None
+    # What the log said last. A loss of None at a known step: it was not a number.
+    loss: float | None = Field(default=None, allow_inf_nan=False)
+    loss_step: int | None = None
+    seconds_left: float | None = Field(default=None, allow_inf_nan=False)  # at measured_unix
+    measured_unix: float | None = Field(default=None, allow_inf_nan=False)
+    history_open: bool = False  # the whole log is still to be read once, after the end
+    whole_unix: float | None = Field(default=None, allow_inf_nan=False)  # when last asked for
+    read_to: int = 0  # up to this step the history holds every loss that the log has
 
 
 class RunStore:
@@ -226,6 +249,7 @@ class RunStore:
         minutes: int,
         run_id: str | None = None,
         max_usd: str | None = None,
+        price: str | None = None,
     ) -> dict[str, Any]:
         run = {
             "id": run_id or uuid.uuid4().hex[:12],
@@ -236,6 +260,8 @@ class RunStore:
             "flavor": flavor,
             "minutes": minutes,
             "max_usd": max_usd,
+            "price": price,
+            "environment": f"{LEROBOT}, packages before {PACKAGES_BEFORE}",
             "state": "submitting",
             "lost": False,  # failed only because Hugging Face lists no such job
             "empty_lookups": 0,
@@ -247,6 +273,15 @@ class RunStore:
             "output_state": "pending",
             "output_revision": None,
             "created_at": now(),
+            "started_unix": None,
+            "ended_unix": None,
+            "loss": None,
+            "loss_step": None,
+            "seconds_left": None,
+            "measured_unix": None,
+            "history_open": True,
+            "whole_unix": None,
+            "read_to": 0,
             "finished_unix": None,  # for ages: local time jumps with the clock change
             "checked_at": None,
             "check_error": None,
@@ -272,6 +307,11 @@ class RunStore:
                 del changes["state"]
             if (changes.get("step") or 0) < (run["step"] or 0):
                 changes.pop("step", None)
+            if (changes.get("loss_step") or 0) < (run["loss_step"] or 0):
+                for key in ("loss", "loss_step", "seconds_left", "measured_unix"):
+                    changes.pop(key, None)
+            if not run["history_open"]:
+                changes.pop("history_open", None)
             if run["output_state"] == "verified":
                 changes.pop("output_state", None)
                 changes.pop("output_revision", None)
@@ -284,8 +324,9 @@ class RunStore:
         for attempt in range(10):
             try:
                 run = json.loads(file.read_text(encoding="utf-8"))
-                if _Record.model_validate(run).id == run_id:
-                    return run
+                known = _Record.model_validate(run).model_dump()
+                if known["id"] == run_id:
+                    return {**run, **known}  # with what an earlier version did not write
                 break
             except (FileNotFoundError, ValidationError):
                 break
