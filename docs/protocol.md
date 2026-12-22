@@ -300,7 +300,10 @@ not loaded.
 `host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
 `max_tick_late_ms`, `camera_wait_max_ms`, `timing_ok`). `/api/datasets` entries also carry
-`problems` (dataset findings) and `timing_problems` (episodes marked).
+`problems` (dataset findings), `timing_problems` (how many episodes are marked) and
+`timing_episodes`: of each marked episode its `index` (from 0), `frames`, `dup_frames` and
+`missing`, the frames that its duration needed but that were not recorded. A number that the
+dataset's own record does not have is null; an episode without a usable index is left out.
 
 Use the opaque `dataset_id` from that list together with the dataset name. Pass it at the
 top level of a job request, in the delete query, or in the `record_start` arguments for

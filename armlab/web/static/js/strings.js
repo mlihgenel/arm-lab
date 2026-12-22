@@ -799,13 +799,19 @@ const T = {
   checkRepairedNote: "What an interrupted save left behind was removed.",
   checkNone: "Not checked by arm-lab",
   checkTiming: "No timing problems",
-  checkTimingNote: "Camera frames came late or were used twice there.",
+  checkTimingNote: "Camera frames came late or were used twice there. The Edit tab marks these episodes.",
   checkCalibSame: "Recorded with the calibration in use now",
   checkCalibOther: "Recorded with another calibration",
   checkCalibOtherNote: "Episodes recorded now would not fit it.",
   checkCalibNone: "Calibration not compared",
   checkCalibNoneNote: "Connect the arms to compare it.",
   timingProblems: (n) => `${n} ${n === 1 ? "episode" : "episodes"} with timing problems`,
+  timingEpisode: ({ index, frames, dup_frames: reused, missing }) => {
+    const name = `Episode ${index + 1}: `;
+    if (missing > 0 && missing >= (reused || 0)) return `${name}${missing} of ${frames + missing} frames missing`;
+    return name + (reused > 0 ? `${reused} of ${frames} camera frames repeated` : "timing problem");
+  },
+  timingMarks: "Marked with ! for a timing problem:",
   lastEpisode: (e) => `Episode ${e.index + 1} saved: ${e.frames} frames, ${e.dup_frames} reused camera frames` +
     (e.timing_ok ? "" : " · timing problem"),
   // status.failure_hint -> user-facing explanation

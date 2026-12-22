@@ -684,3 +684,53 @@ def test_check_on_hub_shows_problem_detail_in_error_style():
     assert.ok(!b.hubCheck.includes("Revision and visibility match"));
     """
     )
+
+
+TIMING = """
+    const late = (index, more) => ({ index, frames: 434, dup_frames: 23, missing: 0, ...more });
+    const marked = (...list) => ({ timing_problems: list.length, timing_episodes: list });
+"""
+
+
+def test_checks_name_the_episode_with_a_timing_problem():
+    _run_panel_script(
+        SETUP
+        + TIMING
+        + """
+    const check = (more) => view.datasetChecks(only(more)).find((c) => c.mark === "!");
+    const one = check(marked(late(9)));
+    assert.equal(one.text, "Episode 10: 23 of 434 camera frames repeated");
+    assert.ok(one.note.length > 0);
+    assert.equal(check(marked(late(1, { frames: 280, dup_frames: 2, missing: 20 }))).text,
+      "Episode 2: 20 of 300 frames missing");
+    assert.equal(check(marked(late(2, { frames: null, dup_frames: null, missing: null }))).text,
+      "Episode 3: timing problem");
+    assert.equal(check(marked(late(1), late(4), late(5), late(6))).text,
+      "4 episodes with timing problems: 2, 5-7");
+    // an agent or a file that does not tell which ones
+    assert.equal(check({ timing_problems: 1 }).text, "1 episode with timing problems");
+    assert.equal(check({ timing_problems: 2, timing_episodes: [late(1)] }).text,
+      "2 episodes with timing problems");
+    """
+    )
+
+
+def test_the_edit_view_marks_episodes_with_timing_problems():
+    _run_panel_script(
+        SETUP
+        + TIMING
+        + """
+    const d = only(marked(late(1), late(9, { frames: 280, dup_frames: 2, missing: 20 })));
+    const boxes = view.episodeChoice(d).boxes;
+    assert.equal(boxes.filter((b) => b.why).map((b) => b.n).join(), "2,10");
+    assert.equal(boxes[1].name, "Episode 2: 23 of 434 camera frames repeated");
+    assert.equal(boxes[0].name, "Episode 1");
+    assert.equal(boxes[1].on, false, "a mark chooses nothing");
+    assert.equal(view.episodesToDelete, "");
+    assert.equal(d.timingEpisodes.map((e) => e.text).join("; "),
+      "Episode 2: 23 of 434 camera frames repeated; Episode 10: 20 of 300 frames missing");
+    assert.equal(only({}).timingEpisodes.length, 0);
+    """
+    )
+    edit = panel_page.html().split('class="episode-boxes"')[1].split("</form>")[0]
+    assert "b.why" in edit and 'class="episode-marks"' in edit
