@@ -1,0 +1,322 @@
+"""HF Jobs with the Hub client faked: nothing here can reach the network or start a paid job."""
+
+from __future__ import annotations
+
+import inspect
+import sys
+import time
+from decimal import Decimal
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+from armlab import hfjobs, hub
+
+SECRET = "hf_secret123456789"
+
+
+def http_error(status):
+    error = OSError(f"refused with {SECRET}")
+    error.response = SimpleNamespace(status_code=status)
+    return error
+
+
+def job(**changes):
+    values = dict(
+        id="6b2a577eb24e6835cb5f5c14",
+        url="https://huggingface.co/jobs/me/6b2a577eb24e6835cb5f5c14",
+        environment={"ARMLAB_RUN_ID": "0123456789ab"},
+        status=SimpleNamespace(stage="RUNNING", message=None),
+    )
+    return SimpleNamespace(**{**values, **changes})
+
+
+@pytest.fixture
+def hf(monkeypatch):
+    """A `huggingface_hub` of our own, so the tests also run where the real one is missing."""
+    state = SimpleNamespace(calls=[], error=None, jobs=[job()], logs=["a\n", "b\n"], price=[])
+
+    def record(name, result):
+        def call(self, **kwargs):
+            state.calls.append((name, kwargs))
+            if state.error:
+                raise state.error
+            return result()
+
+        return call
+
+    class HfApi:
+        run_job = record("run_job", lambda: state.jobs[0])
+        inspect_job = record("inspect_job", lambda: state.jobs[0])
+        list_jobs = record("list_jobs", lambda: iter(state.jobs))
+        cancel_job = record("cancel_job", lambda: None)
+
+        def fetch_job_logs(self, *, job_id, namespace=None, follow=False, tail=None):
+            state.calls.append(("logs", dict(follow=follow, tail=tail)))
+            return iter(state.logs)
+
+    class Response:
+        def raise_for_status(self):
+            if state.error:
+                raise state.error
+
+        def json(self):
+            return state.price
+
+    module, utils = ModuleType("huggingface_hub"), ModuleType("huggingface_hub.utils")
+    module.HfApi, module.get_token = HfApi, lambda: SECRET
+    utils.build_hf_headers = lambda **kw: {}
+    utils.get_session = lambda: SimpleNamespace(get=lambda url, **kw: Response())
+    module.utils = utils
+    monkeypatch.setitem(sys.modules, "huggingface_hub", module)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.utils", utils)
+    state.api = HfApi
+    return state
+
+
+def flavor(**changes):
+    values = dict(
+        name="t4-small",
+        prettyName="Nvidia T4 - small",
+        accelerator=dict(type="gpu", model="T4", quantity="1", vram="16 GB"),
+        unitCostMicroUSD=6667,
+        unitLabel="minute",
+        availability="available",
+    )
+    return {**values, **changes}
+
+
+def test_hardware_lists_single_gpus_with_a_usable_price(hf):
+    hf.price = [
+        flavor(),
+        flavor(name="cpu-basic", accelerator=None),
+        flavor(name="a10g-largex2", accelerator=dict(type="gpu", model="A10G", quantity="2")),
+        flavor(name="hourly", unitLabel="hour"),
+        flavor(name="free", unitCostMicroUSD=0),
+        flavor(name="text", unitCostMicroUSD="6667"),
+        flavor(name="bad name; rm"),
+        flavor(name="noprice", unitCostMicroUSD=None),
+        "nonsense",
+    ]
+    assert [f.name for f in hfjobs.hardware()] == ["t4-small"]
+    only = hfjobs.hardware()[0]
+    assert only.usd_per_minute == Decimal("0.006667") and only.gpu == "T4" and only.vram == "16 GB"
+
+
+@pytest.mark.parametrize("broken", ["error", "shape"])
+def test_no_price_list_is_an_error_not_an_empty_list(hf, broken):
+    if broken == "error":
+        hf.error = http_error(500)
+    else:
+        hf.price = {"error": "x"}
+    with pytest.raises(hfjobs.JobsError, match="price"):
+        hfjobs.hardware()
+
+
+def submit(**changes):
+    values = dict(
+        run_id="0123456789ab",
+        image="img:1",
+        command=["true"],
+        flavor="t4-small",
+        minutes=20,
+        namespace="me",
+    )
+    return hfjobs.submit(**{**values, **changes})
+
+
+def test_a_job_is_sent_once_with_the_login_only_as_a_secret(hf):
+    remote = submit()
+    assert remote.id == job().id and remote.stage == "running"
+    ((name, sent),) = hf.calls
+    assert name == "run_job"
+    assert sent.pop("secrets") == {"HF_TOKEN": SECRET}
+    assert sent["env"] == {"ARMLAB_RUN_ID": "0123456789ab"} and sent["timeout"] == 1200
+    assert SECRET not in str(sent) and SECRET not in repr(remote)
+
+
+@pytest.mark.parametrize(
+    ("status", "word"), [(402, "credit"), (401, "permission"), (403, "permission"), (400, "400")]
+)
+def test_a_refusal_means_no_job_was_started(hf, status, word):
+    hf.error = http_error(status)
+    with pytest.raises(hfjobs.Rejected, match=word) as error:
+        submit()
+    assert SECRET not in str(error.value) and len(hf.calls) == 1
+
+
+@pytest.mark.parametrize("error", [http_error(500), http_error(408), TimeoutError(), OSError("x")])
+def test_no_clear_answer_is_not_a_refusal(hf, error):
+    hf.error = error
+    with pytest.raises(hfjobs.NoAnswer):
+        submit()
+    assert len(hf.calls) == 1  # never sent again
+
+
+def test_an_answer_that_cannot_be_read_is_no_answer(hf):
+    hf.jobs = [job(id="../../x")]
+    with pytest.raises(hfjobs.NoAnswer):
+        submit()
+
+
+def test_a_hanging_submission_is_given_up_as_no_answer(hf, monkeypatch):
+    monkeypatch.setattr(hfjobs, "SUBMIT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(hf.api, "run_job", lambda self, **kw: time.sleep(0.5))
+    with pytest.raises(hfjobs.NoAnswer):
+        submit()
+
+
+def test_without_a_login_nothing_is_sent(hf, monkeypatch):
+    monkeypatch.setattr(sys.modules["huggingface_hub"], "get_token", lambda: None)
+    with pytest.raises(hfjobs.Rejected, match="log"):
+        submit()
+    assert hf.calls == []
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        ("SCHEDULING", "scheduling"),
+        ("RUNNING", "running"),
+        ("COMPLETED", "done"),
+        ("CANCELED", "cancelled"),
+        ("ERROR", "failed"),
+        ("DELETED", "failed"),
+        (SimpleNamespace(value="RUNNING"), "running"),
+        ("SOMETHING_NEW", None),
+    ],
+)
+def test_stages(hf, stage, expected):
+    hf.jobs = [job(status=SimpleNamespace(stage=stage, message="why"))]
+    remote = hfjobs.inspect("6b2a577eb24e6835cb5f5c14", "me")
+    assert remote.stage == expected and remote.message == "why"
+
+
+def test_a_lost_job_is_found_by_its_run_id(hf):
+    hf.jobs = [job(id="1" * 24, environment=None), job(id="2" * 24, environment={}), job()]
+    assert hfjobs.find("0123456789ab", "me").id == job().id
+    assert hfjobs.find("ffffffffffff", "me") is None
+    hf.error = OSError("offline")
+    with pytest.raises(hfjobs.NoAnswer):  # offline is not "there is no such job"
+        hfjobs.find("0123456789ab", "me")
+
+
+def test_a_link_that_is_not_the_job_page_is_dropped(hf):
+    hf.jobs = [job(url="https://evil.example/jobs/me/x")]
+    assert hfjobs.inspect("6b2a577eb24e6835cb5f5c14", "me").url is None
+
+
+def test_the_log_is_masked_and_short(hf):
+    hf.logs = [f"line {n}\n" for n in range(50)] + [f"token {SECRET}\n"]
+    text = hfjobs.log_tail("6b2a577eb24e6835cb5f5c14", "me", 10)
+    assert text.splitlines()[0] == "line 41" and SECRET not in text
+    assert hf.calls == [("logs", dict(follow=False, tail=10))]
+
+
+def test_the_log_of_the_old_client_ends_when_the_job_is_quiet(hf, monkeypatch):
+    """0.35 only follows: a running job's log would never end, so the page is read directly."""
+    closed = []
+
+    class Stream:
+        status_code = 200
+
+        def iter_lines(self, **kw):
+            yield b'data: {"data": "===== Job started at x"}'
+            yield b": keep-alive"
+            yield b'data: {"data": "step 1"}'
+            raise TimeoutError("nothing for a while")
+
+        def raise_for_status(self):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    def old(self, *, job_id, namespace=None, token=None):
+        raise AssertionError("would follow for hours")
+
+    monkeypatch.setattr(hf.api, "fetch_job_logs", old)
+    session = SimpleNamespace(get=lambda url, **kw: Stream())
+    monkeypatch.setattr(sys.modules["huggingface_hub.utils"], "get_session", lambda: session)
+    assert hfjobs.log_tail("6b2a577eb24e6835cb5f5c14", "me", 10) == "step 1"
+    assert closed
+
+
+def test_an_old_client_log_that_never_goes_quiet_is_left(hf, monkeypatch):
+    """The progress bar prints more often than the quiet time: without an end of its own every
+    question would leave a thread reading until the job is over."""
+    closed = []
+
+    class Endless:
+        def iter_lines(self, **kw):
+            for n in range(10**9):
+                time.sleep(0.01)
+                yield f'data: {{"data": "step {n}"}}'.encode()
+
+        def raise_for_status(self):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(hf.api, "fetch_job_logs", lambda self, *, job_id, namespace=None: None)
+    session = SimpleNamespace(get=lambda url, **kw: Endless())
+    monkeypatch.setattr(sys.modules["huggingface_hub.utils"], "get_session", lambda: session)
+    monkeypatch.setattr(hfjobs, "LOG_TOTAL_S", 0.1)
+    assert "step 1" in hfjobs.log_tail("6b2a577eb24e6835cb5f5c14", "me", 100)
+    assert closed
+
+
+def test_the_old_client_looks_at_every_page_of_the_job_list(hf, monkeypatch):
+    """0.35 `list_jobs` reads one page: "not on it" is not "there is no such job"."""
+    monkeypatch.setattr(hf.api, "fetch_job_logs", lambda self, *, job_id, namespace=None: None)
+    monkeypatch.setattr(hf.api, "list_jobs", lambda self, **kw: [])  # the first page
+    pages = ModuleType("huggingface_hub.utils._pagination")
+    rows = [{"id": "1" * 24, "environment": {}}, {"id": job().id, "environment": job().environment}]
+    pages.paginate = lambda path, params, headers: iter(rows)
+    monkeypatch.setitem(sys.modules, "huggingface_hub.utils._pagination", pages)
+    assert hfjobs.find("0123456789ab", "me").id == job().id
+    assert hfjobs.find("ffffffffffff", "me") is None
+
+
+def test_the_data_is_looked_up_on_the_hub_and_not_only_in_the_cache(hf, monkeypatch, tmp_path):
+    (tmp_path / "info.json").write_text('{"total_frames": 1}')
+    module = sys.modules["huggingface_hub"]
+    module.hf_hub_download = lambda *a, **kw: str(tmp_path / "info.json")
+    asked = []
+
+    def repo_info(self, repo_id, **kw):
+        asked.append((repo_id, kw["revision"], kw["repo_type"]))
+        if hf.error:
+            raise hf.error
+
+    hf.api.repo_info = repo_info
+    assert hfjobs.dataset_info("me/demo", "a" * 40) == {"total_frames": 1}
+    assert asked == [("me/demo", "a" * 40, "dataset")]
+    hf.error = http_error(404)
+    with pytest.raises(hfjobs.Rejected):
+        hfjobs.dataset_info("me/demo", "a" * 40)
+
+
+def test_cancel_names_the_job_and_its_owner(hf):
+    hfjobs.cancel("6b2a577eb24e6835cb5f5c14", "me")
+    assert hf.calls == [("cancel_job", dict(job_id=job().id, namespace="me"))]
+
+
+def test_the_installed_client_takes_these_arguments():
+    api = pytest.importorskip("huggingface_hub").HfApi
+    names = {
+        "run_job": {"image", "command", "env", "secrets", "flavor", "timeout", "namespace"},
+        "inspect_job": {"job_id", "namespace"},
+        "list_jobs": {"namespace"},
+        "cancel_job": {"job_id", "namespace"},
+        "fetch_job_logs": {"job_id", "namespace"},
+    }
+    for name, arguments in names.items():
+        assert arguments <= set(inspect.signature(getattr(api, name)).parameters), name
+
+
+def test_the_hub_time_limit_is_shared(monkeypatch):
+    monkeypatch.setattr(hub, "HUB_TIMEOUT_S", 0.05)
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs._ask(lambda: time.sleep(0.5))

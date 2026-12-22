@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from armlab.hw import lerobot_compat
+from armlab.training import TrainSpec
 
 FIXTURE = Path(__file__).parent / "fixtures" / "lr044_tiny"
 
@@ -30,21 +31,25 @@ def test_the_0_7_line_trains_on_it(tmp_path):
     pytest.importorskip("accelerate")
     root = tmp_path / "dataset"
     shutil.copytree(FIXTURE, root)
+    # The options of a real training, except what needs a GPU or the Hub.
+    recipe = TrainSpec(
+        dataset="local/lr044_tiny", revision="a" * 40, output="local/out", steps=2, batch_size=2
+    )
+    elsewhere = ("revision", "device", "push_to_hub", "repo_id", "private", "save_checkpoint")
+    kept = [a for a in recipe.train_args() if not a.split("=")[0].endswith(elsewhere)]
+    kept = [a for a in kept if not a.startswith("--save_")]
+    kept.append(f"--dataset.repo_id={recipe.dataset}")
     command = [
         sys.executable,
         "-m",
         "lerobot.scripts.lerobot_train",
-        "--dataset.repo_id=local/lr044_tiny",
+        *kept,
         f"--dataset.root={root}",
-        "--dataset.video_backend=pyav",
-        "--policy.type=act",
         "--policy.device=cpu",
         "--policy.push_to_hub=false",
         "--policy.pretrained_backbone_weights=null",  # no download
         "--policy.chunk_size=8",
         "--policy.n_action_steps=8",
-        "--steps=2",
-        "--batch_size=2",
         "--num_workers=0",
         "--log_freq=1",
         "--save_checkpoint=false",
