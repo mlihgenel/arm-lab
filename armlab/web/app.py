@@ -327,6 +327,88 @@ def content_security_policy(html: str) -> str:
     )
 
 
+def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
+    from armlab import recording, settings
+
+    async def answer(call, request=None):
+        try:
+            args = ()
+            if request is not None:
+                body = _parse_json(await request.body())
+                if not isinstance(body, dict):
+                    raise ValueError
+                args = (body,)
+            return _json({"ok": True, **await run_in_threadpool(call, *args)})
+        except settings.Conflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        except FileExistsError:
+            return _json({"ok": False, "error": "A dataset with this name already exists."}, 409)
+        except FileNotFoundError:
+            return _json({"ok": False, "error": "The entry no longer exists."}, 404)
+        except (ValueError, OverflowError):
+            return _json({"ok": False, "error": "Check the settings and selected folders."}, 400)
+        except OSError:
+            return _json({"ok": False, "error": "Could not access the local files."}, 409)
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return await answer(runtime.read_settings)
+
+    @app.post("/api/settings/device")
+    async def save_device(request: Request):
+        def save(body):
+            if body.keys() != {"changes", "revision"}:
+                raise ValueError
+            return runtime.save_settings(body["changes"], body["revision"])
+
+        return await answer(save, request)
+
+    @app.post("/api/settings/training")
+    async def save_training(request: Request):
+        def save(body):
+            if body.keys() - {"max_job_usd", "revision", "confirm_increase"}:
+                raise ValueError
+            return runtime.save_training_limit(
+                body.get("max_job_usd"), body.get("revision"), body.get("confirm_increase")
+            )
+
+        return await answer(save, request)
+
+    @app.post("/api/trash/restore")
+    async def restore(request: Request):
+        def move(body):
+            if body.keys() != {"entry"}:
+                raise ValueError
+            with runtime.operation() as worker:
+                root = Path(worker.device.datasets.write_root).expanduser()
+                _, name, _ = settings.trash_entry(root, body["entry"])
+                if not runtime.jobs:
+                    raise RuntimeConflict("Restore requires a managed agent.")
+                with runtime.jobs.exclusive(name, thorough=True) as free:
+                    if not free or (worker.recording_dataset() or "").casefold() == name.casefold():
+                        raise RuntimeConflict("The dataset is busy.")
+                    if (root / name).is_symlink():
+                        raise FileExistsError
+                    recording.restore_dataset(root, body["entry"])
+                    return {"name": name}
+
+        return await answer(move, request)
+
+    @app.post("/api/trash/empty")
+    async def empty(request: Request):
+        def delete(body):
+            entries = body.get("entries")
+            if body.keys() != {"entries"} or not isinstance(entries, list):
+                raise ValueError
+            with runtime.operation() as worker:
+                root = Path(worker.device.datasets.write_root).expanduser()
+                for entry in entries:
+                    settings.trash_entry(root, entry)
+                return {"deleted": recording.empty_trash(root, list(dict.fromkeys(entries)))}
+
+        return await answer(delete, request)
+
+
 def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     """The first-run wizard (setup mode only). Reads need a paired tab; every POST needs the
     operator's tab, like any other change (see ``refusal``)."""
@@ -1222,6 +1304,7 @@ def create_app(
         _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
     _add_setup_routes(app, runtime)
+    _add_settings_routes(app, runtime)
 
     account_lock = asyncio.Lock()
     account_cache = None

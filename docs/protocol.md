@@ -45,6 +45,11 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | Method | Path | Description |
 |---|---|---|
 | GET | `/` | The panel |
+| GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
+| POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
+| POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
+| POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
+| POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
 | GET | `/api/status` | Current `StatusSnapshot` |
 | GET | `/api/benchmark/samples?after=0` | Read-only buffered control-loop tick samples after `after` (`{generation, next_seq, dropped, rss_current_mb, rss_peak_mb, samples}`); requires a paired viewer tab |
 | POST | `/api/cmd` | Send a command; returns `ack`, `error`, or `pending` for a tracked command |
@@ -91,6 +96,30 @@ as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `
 `report` and `age_s` are `null`. The server runs only one check at a time, caches the result or
 failure for 30 seconds, and never runs the checks on the control thread. The agent's own bound port
 is a successful check. The cache is refreshed when the agent changes mode.
+
+### Local settings and trash
+
+Paired viewers can read settings. All four POSTs require the operator. Saving either
+settings file requires a managed, disconnected agent with no recording or queued or
+running jobs. Send back the corresponding opaque file revision. Invalid input returns
+400. A changed file or busy agent returns 409.
+
+`device` includes `editable`, `reason`, `path`, `revision`, `teleop_hz`, `vcodec` and
+`values`. Both `values` and `changes` use dotted keys. Only `preview.fps`, `preview.width`,
+`preview.quality`, `preview.during_recording`, `loop.record_hz`, `record.streaming_encode`,
+`datasets.write_root` and `datasets.read_roots` are editable. Choose existing folders
+within the folder browser's roots. Changing the write root keeps the previous root
+readable unless an explicit list replaces it. No datasets move. The agent backs up
+the file before restarting the worker. The response names the backup or returns null
+for an unchanged file. The built-in demo and files outside the devices folder are read-only.
+
+`training` includes `max_job_usd` as a decimal string, `revision` and `error`. An increase
+returns 409 unless the operator separately confirms it with `confirm_increase: true`.
+Targets expose only `name` and `ssh`. Safety settings are read-only.
+
+`storage` includes `free_bytes`, `dataset_count` and `trash`. Each row gives `entry`, `name`,
+local ISO time `deleted_at` and `bytes`. Use the exact entry names shown at confirmation.
+Missing entries return 404. A restore with an occupied name returns 409.
 
 ## Commands (`POST /api/cmd`)
 
