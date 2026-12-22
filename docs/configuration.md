@@ -20,7 +20,7 @@ Linux.
 | `<config>/safety.yaml` | Safety limits; overrides the built-in defaults field by field |
 | `<config>/remotes.yaml` | Per-host settings for `armlab connect` |
 | `<config>/targets.yaml` | Computers `armlab send --to` copies to over SSH |
-| `<config>/training.yaml` | `max_job_usd`: the most one paid training may cost, in US dollars (default 5) |
+| `<config>/training.yaml` | `max_job_usd`: the most one paid training may cost, in US dollars and without storage (default 5) |
 | `<config>/devices/<name>.yaml` | One device file per arm pair |
 | `<config>/devices/<name>.rest.yaml` | The saved rest pose of that device |
 | `<data>/datasets/<name>/` | Recorded datasets (default `datasets.write_root`) |

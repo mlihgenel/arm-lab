@@ -260,7 +260,8 @@ visibility again. A failed upload or verification leaves the previous upload rec
 
 An uploaded dataset can be trained on a rented Hugging Face GPU. This is paid: the account needs
 credit ([billing](https://huggingface.co/settings/billing)), and the login needs the right to
-write repositories and run Jobs. The policy is ACT, with LeRobot 0.7.1 and fixed package versions.
+write repositories and run Jobs. The policy is ACT, with LeRobot 0.7.1 and no package newer than a
+fixed date.
 
 Open the dataset on the Datasets page and choose **Train**, set the GPU, the steps and the time
 limit, then **Review training**. The review shows the account, the exact data commit, the new
@@ -283,11 +284,15 @@ armlab train list               # also: status, logs and cancel, with the ID
 - One training may cost at most 5 US dollars; change it with `max_job_usd` in
   [training.yaml](configuration.md).
 - The Hugging Face login of the computer is passed to the training machine as a job secret, so it
-  can read the data and save the model. arm-lab does not store it or show it.
+  can read the data and save the model. arm-lab does not store it or show it, and starts nothing
+  while `HF_DEBUG` is set, because the Hugging Face client would then print it.
 - A training goes on when the panel, the agent or the computer is off. The Jobs page asks for news
   every 30 seconds while it is open and shows when the state was last confirmed.
 - **Not confirmed** means that Hugging Face did not answer the start. arm-lab looks for the job and
-  never sends it again by itself. Until the state is clear no other training can be started.
+  never sends it again by itself. Until the state is clear this computer starts no other training
+  for the account. After at least five to ten minutes without a trace of the job the training counts
+  as failed, most likely never started. arm-lab goes on looking for it for a day, and says so
+  before the next training is approved.
 - **Done** alone does not prove that there is a model: the link appears once its files are found.
 
 ### Copy to another computer over SSH
