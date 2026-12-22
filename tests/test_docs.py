@@ -13,6 +13,11 @@ DOC = (Path(__file__).resolve().parents[1] / "docs" / "protocol.md").read_text(e
 WORKER = (Path(__file__).resolve().parents[1] / "armlab" / "worker.py").read_text(encoding="utf-8")
 
 
+def test_training_model_response_names_its_wrapper():
+    row = next(line for line in DOC.splitlines() if "`/api/training/{id}/model`" in line)
+    assert "model: {" in row
+
+
 def mentioned(name: str) -> bool:
     """In backticks (also as ``group.name``) or as a key of the JSON example."""
     return re.search(rf'(`|"|\.){re.escape(name)}(`|")', DOC) is not None

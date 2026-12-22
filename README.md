@@ -144,7 +144,7 @@ Use Python **3.12** for new installs (`pip install ".[lerobot]"` installs LeRobo
 | `armlab panel [--url]` | Open or print a one-time pairing link for the running agent |
 | `armlab dataset list \| validate \| repair \| delete \| restore` | Inspect, verify, recover after a crash, or trash/restore datasets |
 | `armlab send NAME --hub \| --to TARGET` | Preview diff and upload to Hugging Face Hub or copy over SSH/rsync |
-| `armlab train plan \| start \| status \| cancel` | Train ACT on Hugging Face Jobs (paid) after approving the highest cost |
+| `armlab train plan \| start \| status \| models \| cancel` | Train ACT on Hugging Face Jobs (paid) after approving the highest cost; go on from an earlier model with `--from` |
 | `armlab benchmark [--attach] [--compare A B]` | Read-only control-loop timing report (isolated mock by default) |
 
 ---

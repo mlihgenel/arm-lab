@@ -29,7 +29,8 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Control | Workflow steps, camera, arm view, robot controls, joints, a health summary |
 | Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
 | Datasets | The dataset list; click a name for its details |
-| Jobs | Background jobs (uploads, copies, episode edits): state, progress, output and cancel |
+| Models | Models that your trainings left on Hugging Face; click one to train it further |
+| Jobs | Trainings and background jobs (uploads, copies, episode edits): state, progress, output and cancel |
 | Diagnostics | Robot health, calibration, loop timing, camera, system and connection measurements, the log |
 | Settings | Colour theme, sound, the device configuration and versions |
 
@@ -305,6 +306,39 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
   as failed, most likely never started. arm-lab goes on looking for it for a day, and says so
   before the next training is approved.
 - **Done** alone does not prove that there is a model: the link appears once its files are found.
+
+#### Train a model further
+
+The Models page lists finished models and trainings that were cut off after a checkpoint was saved,
+also those started with arm-lab on another computer with the same Hugging Face account. Click one to
+see its data, last loss and what it was started from. The page does not run a model on the arm.
+
+- **Continue training** goes on from the newest checkpoint with the same data and batch size. Give
+  the new total of steps: 12,000 for a model with 6,000 steps trains 6,000 more. The dataset does
+  not have to be on this computer.
+- **Train on other data** starts at step 0 with what a finished model learned, on another uploaded
+  dataset. The cameras, their sizes and the joints must be the same; a dataset that does not fit
+  is refused before anything is paid.
+
+Both are paid trainings with the same review, approval and cost limit as above. The result always
+goes to a new private repository and the old model is not changed. In a terminal:
+
+```bash
+armlab train models                                  # models and their IDs
+armlab train plan --from <id> --steps 12000          # continue; starts nothing
+armlab train plan <name> --from <id>                 # train on other data; starts nothing
+```
+
+`armlab train start` takes the same options and asks before it starts.
+
+- LeRobot always continues from the newest checkpoint in the repository. arm-lab reads it again
+  right before the start and asks for a new review if the repository changed. Do not write to that
+  repository until the training has loaded it.
+- A training that was cut off before its first checkpoint cannot be continued.
+- Trainings of other computers are looked for when Jobs or Models is opened, at most every five
+  minutes, as long as Hugging Face lists the job. Trainings started before arm-lab kept their
+  settings with the job show up only on the computer that started them. One that this version
+  cannot read is counted, not shown.
 
 ### Copy to another computer over SSH
 
