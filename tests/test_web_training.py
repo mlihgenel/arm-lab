@@ -34,6 +34,16 @@ RUN = {
     "checked_at": "2026-12-22T14:05:00",
     "check_error": None,
     "finished_at": None,
+    "price": "0.006667",
+    "started_unix": None,
+    "ended_unix": None,
+    "loss": 1.5,
+    "loss_step": 900,
+    "seconds_left": None,
+    "measured_unix": None,
+    "history_open": False,
+    "read_to": 0,
+    "finished_unix": 0.0,  # long ago, where it ended
 }
 BODY = {"dataset": "demo", "dataset_id": "d1", "options": {"steps": 2000}}
 APPROVAL = "b" * 64
@@ -214,6 +224,16 @@ def test_log_and_cancel(client, monkeypatch):
     assert client.post(url + "/cancel").status_code == 409
     monkeypatch.setattr(trainruns, "cancel", raises(KeyError("x")))
     assert client.post(url + "/cancel").status_code == 404
+
+
+def test_the_losses_for_a_chart(client, monkeypatch):
+    chart = {"points": [], "spacing": 50, "first": 0, "steps": 2000}
+    monkeypatch.setattr(trainruns, "metrics", lambda i: {**chart, "id": i})
+    answer = client.get(f"/api/training/{RUN['id']}/metrics")
+    assert answer.status_code == 200 and answer.json()["spacing"] == 50
+    assert answer.json()["id"] == RUN["id"]
+    monkeypatch.setattr(trainruns, "metrics", raises(KeyError("x")))
+    assert client.get("/api/training/x/metrics").status_code == 404
 
 
 def test_hardware_has_prices_the_limit_and_defaults(client, monkeypatch, tmp_path):
@@ -412,6 +432,285 @@ def test_the_training_list_says_what_is_known_and_when():
     calls.length = 0;
     await view.loadTraining();
     assert.ok(!calls.some(([url]) => url.endsWith("/refresh")));
+    """
+    )
+
+
+RUNNING = """
+    const run = { id: "1", dataset: "demo", state: "running", step: 920, steps: 2000, open: true,
+      output_state: "pending", created_at: "2026-12-22T14:00:00", checked_at: null,
+      check_error: null, message: null, max_usd: "0.41", minutes: 60,
+      elapsed_s: 3960, left_s: 4830, late: false, cost: "0.07",
+      loss: 1.5, loss_step: 900, loss_broken: false };
+    const points = [{ step: 900, loss: 1.5 }];
+    const chart = { ok: true, points, spacing: 50, first: 0, steps: 2000, bad: 0 };
+    view.page = "jobs";
+    const list = (r) => { answer["/api/training"] = answer["/refresh"] = respond({ runs: [r] }); };
+    answer["/1/metrics"] = respond(chart);
+    const asked = () => calls.filter(([url]) => url.endsWith("/metrics")).length;
+    list(run);
+"""
+
+
+def test_a_running_training_shows_its_time_cost_and_loss():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    await view.loadTraining();
+    let shown = view.trainingRows()[0];
+    for (const part of ["920 / 2000 (46%)", "1 h 6 min so far", "about 1 h 21 min left (estimate)",
+      "about $0.07 of at most $0.41"]) assert.ok(shown.note.includes(part), shown.note);
+    assert.equal(shown.problem, "");
+    assert.equal(JSON.stringify(shown.chart),
+      JSON.stringify({ id: "1", points: chart.points, spacing: 50, first: 0, last: 2000, bad: 0 }));
+    // what is not known is left out, and never written as a number
+    view.training = [{ ...run, elapsed_s: null, left_s: null, cost: null }];
+    shown = view.trainingRows()[0];
+    assert.ok(!/left|so far|null|NaN/.test(shown.note) && shown.note.includes("at most $0.41"));
+    view.training = [{ ...run, late: true }];
+    shown = view.trainingRows()[0];
+    assert.ok(shown.problem.includes("60 minutes") && shown.late && !shown.bad);
+    view.training = [{ ...run, loss: null, loss_step: 950, loss_broken: true }];
+    shown = view.trainingRows()[0];
+    assert.ok(shown.bad && shown.problem.includes("950") && shown.problem.includes("not a number"));
+    view.training = [{ ...run, left_s: 20 }];
+    assert.ok(view.trainingRows()[0].note.includes("less than a minute left"));
+    """
+    )
+
+
+def test_the_chart_is_asked_for_only_when_it_is_shown_and_has_news():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    await view.loadTraining();
+    await view.loadTraining();
+    assert.equal(asked(), 1);
+    list({ ...run, loss_step: 950 });
+    await view.loadTraining();
+    assert.equal(asked(), 2);
+    await view.toggleTrainingChart("1"); // closed: no more questions
+    list({ ...run, loss_step: 1000 });
+    await view.loadTraining();
+    assert.equal(asked(), 2);
+    assert.equal(view.trainingRows()[0].chart, null);
+    // open when it ends: it stays open
+    view.trainChartOpen = {};
+    await view.loadTraining();
+    list({ ...run, state: "done", output_state: "verified", open: false });
+    await view.loadTraining();
+    assert.ok(view.trainingRows()[0].chart);
+    // one that ended before starts closed, and opens when asked to
+    view.trainChartOpen = {};
+    list({ ...run, state: "done", output_state: "verified", open: false });
+    await view.loadTraining();
+    assert.equal(view.trainingRows()[0].chart, null);
+    await view.toggleTrainingChart("1");
+    assert.equal(view.trainingRows()[0].chart.points.length, 1);
+    """
+    )
+
+
+def test_a_chart_that_cannot_be_read_is_said_and_asked_for_again():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    answer["/1/metrics"] = respond({ error: "x" }, 409);
+    await view.loadTraining();
+    assert.equal(view.trainingError, false);
+    assert.ok(view.trainingRows()[0].problem.includes(T.lossFailed));
+    answer["/1/metrics"] = respond(chart);
+    await view.loadTraining();
+    assert.equal(view.trainingRows()[0].problem, "");
+    assert.equal(view.trainingRows()[0].chart.points.length, 1);
+    """
+    )
+
+
+def test_a_history_that_was_repaired_is_drawn_again():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    answer["/1/metrics"] = respond({ ...chart, points: [] }); // the disk was full
+    await view.loadTraining();
+    assert.ok(view.trainingRows()[0].problem.includes(T.lossFailed));
+    answer["/1/metrics"] = respond(chart); // the same last loss, but now it could be kept
+    await view.loadTraining();
+    assert.equal(view.trainingRows()[0].problem, "");
+    assert.equal(view.trainingRows()[0].chart.points.length, 1);
+    const before = asked();
+    list({ ...run, read_to: 900 }); // an older hole was filled
+    await view.loadTraining();
+    list({ ...run, read_to: 900, history_open: false });
+    await view.loadTraining();
+    await view.loadTraining();
+    assert.equal(asked(), before + 2);
+    """
+    )
+
+
+def test_a_slow_chart_does_not_replace_a_newer_one():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    await view.loadTraining();
+    const waiting = [];
+    fetch = () => new Promise((done) => waiting.push(done));
+    const reply = (step) => respond({ ...chart, points: [{ step, loss: 1 }] });
+    view.training = [{ ...run, loss_step: 950 }];
+    const slow = view.loadCharts();
+    view.training = [{ ...run, loss_step: 1000 }];
+    const fast = view.loadCharts();
+    waiting[1](reply(1000));
+    await fast;
+    waiting[0](reply(950));
+    await slow;
+    assert.equal(view.trainingRows()[0].chart.points[0].step, 1000);
+    """
+    )
+
+
+def test_a_training_without_a_loss_says_so():
+    _run_panel_script(
+        SETUP
+        + RUNNING
+        + """
+    list({ ...run, loss: null, loss_step: null });
+    answer["/1/metrics"] = respond({ ...chart, points: [] });
+    await view.loadTraining();
+    assert.equal(asked(), 0); // nothing to draw yet
+    assert.equal(view.trainingRows()[0].noLoss, T.lossNone);
+    list({ ...run, state: "done", output_state: "verified", loss: null, loss_step: null });
+    await view.loadTraining();
+    assert.equal(view.trainingRows()[0].noLoss, T.lossNever);
+    // no loss was a number: the row says so, and there is no empty chart
+    view.trainCharts = {};
+    list({ ...run, loss: null, loss_step: 100, loss_broken: true });
+    answer["/1/metrics"] = respond({ ...chart, points: [{ step: 100, loss: null }], bad: 1 });
+    await view.loadTraining();
+    assert.equal(view.trainingRows()[0].chart, null);
+    assert.ok(!view.trainingRows()[0].problem.includes(T.lossFailed));
+    // a history that could not be kept is not passed over in silence
+    list({ ...run, loss_step: 150 });
+    answer["/1/metrics"] = respond({ ...chart, points: [] });
+    await view.loadTraining();
+    assert.ok(view.trainingRows()[0].problem.includes(T.lossFailed));
+    """
+    )
+
+
+CHART = """
+    const points = [50, 100, 150, 200].map((step) => ({ step, loss: 1000 / step, l1: 1 }));
+    const c = lossChart(() => ({ id: "1", points, spacing: 50, first: 0, last: 400 }));
+    c.redraw();
+    const press = (key) => {
+      const seen = { prevented: 0, stopped: 0 };
+      c.key({ key, preventDefault: () => seen.prevented++, stopPropagation: () => seen.stopped++ });
+      return seen;
+    };
+"""
+
+
+def test_the_keys_of_the_chart_never_reach_the_recording_or_hold_back_the_stop():
+    _run_panel_script(
+        CHART
+        + """
+    assert.ok(c.readout().includes("200"));
+    const moves = [["ArrowLeft", 150], ["Home", 50], ["ArrowLeft", 50], ["End", 200]];
+    for (const [key, step] of moves) {
+      const seen = press(key);
+      assert.equal(seen.prevented, 1, key);
+      assert.ok(c.readout().startsWith("step " + step + ":"), key);
+    }
+    for (const key of [" ", "Tab", "Escape", "e"]) { // Space is the emergency stop
+      const seen = press(key);
+      assert.equal(seen.prevented + seen.stopped, 0, key);
+    }
+    for (const held of ["altKey", "ctrlKey", "metaKey"]) { // Alt+Left goes back in the browser
+      let prevented = 0;
+      c.key({ key: "ArrowLeft", [held]: true, preventDefault: () => prevented++ });
+      assert.equal(prevented, 0, held);
+    }
+    """
+    )
+
+
+def test_keys_in_a_chart_are_not_for_the_recording_but_space_stops():
+    _run_panel_script("""
+    const seen = [];
+    Object.assign(view, { estop: () => seen.push("STOP"), recordNext: () => seen.push("NEXT"),
+      askRerecord: () => seen.push("REDO"), askStop: () => seen.push("END"),
+      setupMode: () => false, recordingActive: () => true });
+    for (const tagName of ["DIV", "BUTTON"]) { // the plot, and the buttons of a training
+      const closest = (list) => (list.split(", ").includes(".trainings") ? {} : null);
+      const target = { tagName, closest };
+      for (const key of ["ArrowLeft", "ArrowRight", "Enter", "Escape"]) {
+        view.onKey({ key, code: key, target, preventDefault() {} });
+      }
+      assert.equal(seen.join(), "");
+      view.onKey({ key: " ", code: "Space", target, preventDefault() {} });
+      assert.equal(seen.splice(0).join(), "STOP");
+    }
+    """)
+
+
+def test_every_button_of_a_training_is_in_the_list_the_recording_leaves_alone():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    block = html[html.index('<ul class="jobs trainings">') :]
+    block = block[: block.index("</ul>")]
+    for part in ("toggleTrainingChart", "toggleTrainingLog", 'class="loss"', "askCancelTraining"):
+        assert part in block
+
+
+def test_a_chosen_point_stays_chosen_when_there_is_news():
+    _run_panel_script("""
+    let points = [50, 100, 150].map((step) => ({ step, loss: 1000 / step, l1: 1 }));
+    const c = lossChart(() => ({ id: "1", points, spacing: 50, first: 0, last: 400 }));
+    c.redraw();
+    const press = (key) => c.key({ key, preventDefault() {} });
+    press("ArrowLeft");
+    points = [...points, { step: 200, loss: 30, l1: 1 }]; // another range: it is drawn elsewhere
+    const before = c.hit.y;
+    c.redraw();
+    assert.ok(c.readout().startsWith("step 100:") && c.hit.y !== before);
+    points = points.filter((p) => p.step !== 100);
+    c.redraw();
+    assert.ok(c.readout().startsWith("step 200:"));
+    """)
+
+
+def test_the_scale_that_is_drawn_is_the_one_that_is_marked():
+    _run_panel_script("""
+    let points = [{ step: 50, loss: 1 }, { step: 100, loss: 0 }];
+    const c = lossChart(() => ({ id: "1", points, spacing: 50, first: 0, last: 400 }));
+    c.redraw();
+    assert.ok(c.noLog() && c.chart.scale === "linear");
+    points = [{ step: 50, loss: 1 }, { step: 100, loss: 2 }];
+    c.redraw();
+    assert.ok(!c.noLog() && c.chart.scale === "log");
+    assert.equal([0, 0.05, 20, 1000, 2e9, -5e37, 1e-12].map(c.lossLabel).join(),
+      "0,0.05,20,1000,2e9,-5e37,1e-12"); // room for six characters
+    """)
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "chart?.scale === key" in html and "noLog()" in html
+
+
+def test_the_summary_of_the_chart_says_what_a_loss_is_not():
+    _run_panel_script(
+        CHART
+        + """
+    assert.ok(/20 .*5/.test(c.summary()) && c.summary().includes("arm"));
+    c.scale = "linear";
+    c.redraw();
+    assert.equal(c.chart.scale, "linear");
+    const empty = lossChart(() => ({ id: "1", points: [], spacing: 50, first: 0, last: 400 }));
+    empty.redraw();
+    assert.equal(empty.summary() + empty.readout() + empty.grid(), "");
     """
     )
 

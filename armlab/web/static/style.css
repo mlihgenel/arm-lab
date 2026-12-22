@@ -593,12 +593,29 @@
   .jobs li > .tag { margin-left: 0; }
   .jobs li > button:first-of-type { margin-left: auto; }
   .jobs .job-error { flex-basis: 100%; overflow-wrap: anywhere; }
+  .jobs .late { color: var(--warn); }
   .jobs pre.log { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
   .upload { display: grid; gap: 8px; margin: 8px 0; }
   .upload .check { display: flex; align-items: center; gap: 8px; }
   .jobs-panel + .jobs-panel { margin-top: 20px; }
   .jobs li > a { color: inherit; overflow-wrap: anywhere; }
   .jobs li > .confirm { flex-basis: 100%; margin-top: 0; }
+  .loss { flex-basis: 100%; min-width: 0; margin: 4px 0; }
+  .loss figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .loss figcaption .seg { margin-left: auto; }
+  .loss-plot { position: relative; height: 200px; overflow: hidden; touch-action: pan-y; }
+  .loss-plot svg { position: absolute; inset: 0; }
+  .loss-plot path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .loss-plot .grid { stroke: var(--line); stroke-width: 1; }
+  .loss-plot .line { stroke: var(--info); stroke-width: 2; }
+  .loss-plot .cross { stroke: var(--line-2); stroke-width: 1; }
+  .loss-plot .dot { stroke: var(--info); stroke-width: 5; }
+  .loss-plot .ring { stroke: var(--raised); stroke-width: 12; }
+  .loss-plot .now { stroke: var(--info); stroke-width: 8; }
+  .loss-ticks span { position: absolute; font-size: 11px; line-height: 1; color: var(--ink-3); white-space: nowrap; }
+  .loss-ticks .y { left: 0; text-align: right; transform: translateY(-50%); }
+  .loss-ticks .x { transform: translateX(-50%); }
+  @media (forced-colors: active) { .loss-plot .line, .loss-plot .now, .loss-plot .dot { stroke: CanvasText; } }
   .train-form label { display: grid; gap: 4px; }
   .train-form select { max-width: 100%; }
   .confirm small { display: block; margin-bottom: 8px; }

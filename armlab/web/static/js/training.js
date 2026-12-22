@@ -108,13 +108,59 @@ const trainingMixin = {
         await take(await panelFetch(TRAINING_URL));
         const open = this.training.some((r) => r.open);
         if (mine === this.trainLoop && this.page === "jobs" && this.operator && open) await take(await this.postTraining("refresh"));
-        if (mine === this.trainLoop) this.trainingError = false;
+        if (mine !== this.trainLoop) return;
+        this.trainingError = false;
+        await this.loadCharts();
       } catch (e) {
         if (mine === this.trainLoop) this.trainingError = true;
       }
       if (mine !== this.trainLoop) return;
       clearTimeout(this.trainTimer);
       if (this.page === "jobs") this.trainTimer = setTimeout(() => this.loadTraining(), TRAINING_POLL_MS);
+    },
+    chartOpen(r) { return Boolean(this.trainChartOpen[r.id]); },
+    async toggleTrainingChart(id) {
+      const run = this.training.find((r) => r.id === id);
+      if (!run) return;
+      this.trainChartOpen[id] = !this.chartOpen(run);
+      await this.loadCharts();
+    },
+    // The losses of the shown charts, where there are newer ones than those already here.
+    async loadCharts() {
+      const mine = ++this.trainChartLoop;
+      for (const r of this.training) {
+        if (r.state === "running") this.trainChartOpen[r.id] ??= true;
+        const news = [r.loss_step, r.read_to, r.history_open].join(); // an older hole may be filled too
+        if (!this.chartOpen(r) || !r.loss_step || this.trainCharts[r.id]?.news === news) continue;
+        try {
+          const answer = await panelFetch(`${TRAINING_URL}/${encodeURIComponent(r.id)}/metrics`);
+          if (!answer.ok) throw new Error(String(answer.status));
+          const { points, spacing, first, steps, bad } = await answer.json();
+          if (mine !== this.trainChartLoop) return;
+          if (!points.length) throw new Error("printed, but it could not be kept");
+          this.trainCharts[r.id] = { news, points, spacing, first, last: steps, bad };
+          delete this.trainChartErrors[r.id];
+        } catch (e) {
+          if (mine !== this.trainChartLoop) return;
+          this.trainChartErrors[r.id] = true;
+        }
+      }
+    },
+    trainingChart(r) {
+      const chart = this.chartOpen(r) ? this.trainCharts[r.id] : null;
+      if (!chart || !lossDrawable(chart.points, chart.first, chart.last).length) return null;
+      const { points, spacing, first, last, bad } = chart;
+      return { id: r.id, points, spacing, first, last, bad };
+    },
+    trainingNote(r, active) {
+      const running = r.state === "running";
+      return [
+        r.step ? T.trainStep(r.step, r.steps) : "",
+        Number.isFinite(r.elapsed_s) ? T.trainElapsed(roughTime(r.elapsed_s), active) : "",
+        running && Number.isFinite(r.left_s) ? T.trainLeft(roughTime(r.left_s)) : "",
+        r.cost ? T.trainSpent(r.cost, r.max_usd) : T.trainCost(r.max_usd),
+        r.checked_at ? T.trainChecked(r.checked_at.replace("T", " ")) : "",
+      ].filter(Boolean).join(" \u00b7 ");
     },
     trainingRows() {
       return this.training.map((r) => {
@@ -125,12 +171,17 @@ const trainingMixin = {
           id: r.id,
           dataset: r.dataset,
           state: T.trainStates[r.state] || r.state,
-          bad: r.state === "failed" || r.state === "submission_unknown" || missing,
+          bad: r.state === "failed" || r.state === "submission_unknown" || missing || Boolean(r.loss_broken),
           active,
           canCancel: active && !["submitting", "submission_unknown"].includes(r.state),
-          note: [r.step ? T.trainStep(r.step, r.steps) : "", T.trainCost(r.max_usd),
-            r.checked_at ? T.trainChecked(r.checked_at.replace("T", " ")) : ""].filter(Boolean).join(" · "),
-          problem: [r.state === "submission_unknown" ? T.trainUnknown : "", r.message || "",
+          late: Boolean(r.late),
+          note: this.trainingNote(r, active),
+          chart: this.trainingChart(r),
+          chartOpen: this.chartOpen(r),
+          noLoss: this.chartOpen(r) && !r.loss_step ? (active ? T.lossNone : T.lossNever) : "",
+          problem: [r.loss_broken ? T.trainBroken(r.loss_step) : "", r.late ? T.trainLate(r.minutes) : "",
+            this.chartOpen(r) && this.trainChartErrors[r.id] ? T.lossFailed : "",
+            r.state === "submission_unknown" ? T.trainUnknown : "", r.message || "",
             r.check_error ? T.trainCheckFailed(r.check_error) : "", missing ? T.trainNoModel : "",
             waiting ? T.trainModelPending : ""].filter(Boolean).join(" · "),
           url: r.url || "",

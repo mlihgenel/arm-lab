@@ -23,6 +23,11 @@ const BADGE = {
 };
 const ARMS = ["follower", "leader"];
 const NOT_CONNECTED = ["DISCONNECTED", "CONNECTING", "ERROR"]; // states without working arms
+const roughTime = (seconds) => {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 1) return "less than a minute";
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
 // "2026-12-14T19:35:02" -> "2026-12-14 19:35"
 const shortDate = (iso) => String(iso || "").slice(0, 16).replace("T", " ");
 const DIAL_JOINTS = ["shoulder_pan", "wrist_roll"];
