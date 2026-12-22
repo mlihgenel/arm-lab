@@ -33,7 +33,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
 | Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
-| Settings | Colour theme, sound, the device configuration and versions |
+| Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams

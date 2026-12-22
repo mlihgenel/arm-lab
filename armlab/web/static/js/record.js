@@ -240,6 +240,8 @@ const recordMixin = {
       if (this.transferReview) return "transfer"; // the list of files to send or delete
       if (this.trainCancelAsk) return `train-cancel:${this.trainCancelAsk}`;
       if (this.trainReview) return "train"; // what a paid training costs
+      if (this.settingsLimitAsk) return "settings-limit";
+      if (this.trashEmptyAsk) return "trash-empty";
       if (this.setup && this.setup.writeAsk) return `setup-write:${this.setup.writeAsk.role}`;
       return "";
     },
@@ -253,6 +255,8 @@ const recordMixin = {
       this.transferReview = null;
       this.trainReview = null;
       this.trainCancelAsk = null;
+      this.settingsLimitAsk = null;
+      this.trashEmptyAsk = null;
       if (this.setup) this.setup.writeAsk = null;
     },
     toggleAudio() {

@@ -25,7 +25,8 @@ const importMixin = {
     importError: "",
     importPlan: null,
     importReviewed: null, // exact request body that produced importPlan
-    importAsk: 0, // generation for folder and preview requests
+    importFolderAsk: 0, // generation for folder browser requests
+    importAsk: 0, // generation for preview requests
     importName: "",
     importSubmitting: false,
     importJobId: null,
@@ -51,6 +52,7 @@ const importMixin = {
     leaveDatasetAdd() {
       if (!this.datasetAdd) return;
       this.datasetAdd = false;
+      this.importFolderAsk++;
       this.importAsk++;
       this.importChecking = false;
       this.importFolderLoading = false;
@@ -92,7 +94,7 @@ const importMixin = {
     },
     async loadImportFolders(path = "") {
       if (!this.operator) return;
-      const mine = ++this.importAsk;
+      const mine = ++this.importFolderAsk;
       this.importFolderLoading = true;
       this.importFolderError = "";
       try {
@@ -102,17 +104,24 @@ const importMixin = {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
-        if (mine !== this.importAsk || !this.datasetAdd) return;
+        if (mine !== this.importFolderAsk || (!this.datasetAdd && !this.settingsPicker)) return;
         if (!r.ok) {
           this.importFolderError = await refusalReason(r);
           return;
         }
         this.importFolder = await r.json();
       } catch (e) {
-        if (mine === this.importAsk && this.datasetAdd) this.importFolderError = T.netError;
+        if (mine === this.importFolderAsk && (this.datasetAdd || this.settingsPicker)) this.importFolderError = T.netError;
       } finally {
-        if (mine === this.importAsk) this.importFolderLoading = false;
+        if (mine === this.importFolderAsk) this.importFolderLoading = false;
       }
+    },
+    folderBrowserSelected(path) {
+      return this.settingsPicker ? this.settingsPickerSelected(path) : this.importPath === path;
+    },
+    folderBrowserPick(entry) {
+      if (this.settingsPicker) this.pickSettingsFolder(entry);
+      else this.pickImportFolder(entry);
     },
     pickImportFolder(entry) {
       this.importSourceChanged();

@@ -289,7 +289,7 @@ function panel() {
       }
       // Focus on the Datasets, Training or Activity page, in a list or an open box is not on the recording: Enter,
       // the arrows and Esc there must not advance, redo or stop an episode.
-      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".confirm, .datasets-page, .training-page, .activity-page, table.datasets")) return;
+      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".confirm, .datasets-page, .training-page, .activity-page, .settings-page, table.datasets")) return;
       if (!this.recordingActive()) return;
       // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.
       if (ev.key === "Enter" && ["button", "a", "summary"].includes(tag)) return;
@@ -304,5 +304,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, importMixin, jobsMixin, trainingMixin, modelsMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, setupMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, importMixin, jobsMixin, trainingMixin, modelsMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, settingsMixin, setupMixin, routerMixin);
 }

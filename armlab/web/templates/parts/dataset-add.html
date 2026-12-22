@@ -32,37 +32,7 @@
             </div>
 
             <div class="import-folder-wrap" x-show="importSource === 'folder'">
-              <section class="panel import-browser" :aria-label="T.importFoldersLabel">
-                <div class="import-shortcuts">
-                  <template x-for="s in importFolder?.shortcuts || []" :key="s.path">
-                    <button type="button" class="btn quiet" :class="{ active: importFolder?.path === s.path }"
-                      :disabled="!operator || importFolderLoading" @click="loadImportFolders(s.path)" x-text="s.name"></button>
-                  </template>
-                </div>
-                <div class="import-entries">
-                  <div class="import-pathbar">
-                    <button type="button" class="btn small" :disabled="!operator || importFolderLoading || !importFolder?.parent"
-                      :aria-label="T.importUp" @click="importFolder?.parent && loadImportFolders(importFolder.parent)">↑</button>
-                    <span class="mono" x-text="importFolder?.path || T.none"></span>
-                  </div>
-                  <p class="bad" role="alert" x-show="importFolderError" x-text="importFolderError"></p>
-                  <p class="hint" x-show="importFolderLoading" x-text="T.loading"></p>
-                  <p class="hint" x-show="!importFolderLoading && importFolder && !importFolder.folders.length" x-text="T.importNoFolders"></p>
-                  <ul class="folder-list" x-show="importFolder?.folders?.length">
-                    <template x-for="f in importFolder?.folders || []" :key="f.path">
-                      <li>
-                        <button type="button" :class="{ active: importPath === f.path }" :aria-pressed="importPath === f.path"
-                          :disabled="!operator" @click="pickImportFolder(f)">
-                          <span class="folder-name" x-text="f.name"></span>
-                          <span class="tag ok" x-show="f.dataset" x-text="T.importDatasetTag"></span>
-                          <span class="dim" aria-hidden="true" x-show="!f.dataset">›</span>
-                        </button>
-                      </li>
-                    </template>
-                  </ul>
-                  <p class="hint" x-show="importFolder?.truncated" x-text="T.importTruncated"></p>
-                </div>
-              </section>
+              <!-- include: parts/folder-browser.html -->
               <div class="dataset-form import-manual">
                 <label for="import-path"><span x-text="T.importTypePath"></span>
                   <input id="import-path" type="text" class="mono" x-model="importPath" :disabled="!operator"

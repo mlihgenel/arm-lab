@@ -57,6 +57,20 @@ const routerMixin = {
           if (tab === "computer") this.loadDoctor();
         }
       }
+      if (page === "settings") {
+        const tab = SETTINGS_TABS.includes(item) ? item : "general";
+        if (changed || tab !== this.settingsTab) {
+          this.settingsTab = tab;
+          this.settingsPicker = null;
+          this.settingsLimitAsk = null;
+          this.trashEmptyAsk = null;
+          this.settingsNotice = "";
+        }
+        if (changed || !this.settingsData) this.loadSettings();
+        if (tab === "hub") this.loadHubAccount();
+      } else {
+        this.settingsPicker = null;
+      }
       this.viewMoved = !changed;
       this.routeDataset(page === "datasets" ? item : null, page === "datasets" && !changed);
       this.routeTraining(page === "training" ? item : null, changed);
