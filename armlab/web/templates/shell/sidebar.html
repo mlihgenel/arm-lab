@@ -9,10 +9,11 @@
     :title="T.pages.record"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg><span class="label" x-text="T.pages.record"></span></a>
   <a class="navlink" href="#/datasets" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
     :title="T.pages.datasets"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/></svg><span class="label" x-text="T.pages.datasets"></span></a>
-  <a class="navlink" href="#/models" :class="{ active: page === 'models' }" :aria-current="page === 'models' ? 'page' : false"
-    :title="T.pages.models"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3.5v17h18"/><path d="M7 8c2 6 5 8 13 8.5"/></svg><span class="label" x-text="T.pages.models"></span></a>
-  <a class="navlink" href="#/jobs" :class="{ active: page === 'jobs' }" :aria-current="page === 'jobs' ? 'page' : false"
-    :title="T.pages.jobs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="label" x-text="T.pages.jobs"></span></a>
+  <a class="navlink" href="#/training" :class="{ active: page === 'training' }" :aria-current="page === 'training' ? 'page' : false"
+    :title="T.pages.training"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3.5v17h18"/><path d="M7 8c2 6 5 8 13 8.5"/></svg><span class="label" x-text="T.pages.training"></span></a>
+  <a class="navlink" href="#/activity" :class="{ active: page === 'activity' }" :aria-current="page === 'activity' ? 'page' : false"
+    :title="T.pages.activity"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="label" x-text="T.pages.activity"></span>
+    <span class="count" x-show="activeJobs()"><span aria-hidden="true" x-text="activeJobs()"></span><span class="sr-only" x-text="T.jobsActive(activeJobs())"></span></span></a>
   <div class="navgap" aria-hidden="true"></div>
   <a class="navlink" href="#/diagnostics" :class="{ active: page === 'diagnostics' }" :aria-current="page === 'diagnostics' ? 'page' : false"
     :title="T.pages.diagnostics"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l7.5 3v5.2c0 4.4-3 7.6-7.5 9.3-4.5-1.7-7.5-4.9-7.5-9.3V6.5z"/><path d="M9 12l2.2 2.2 4-4.2"/></svg><span class="label" x-text="T.pages.diagnostics"></span></a>

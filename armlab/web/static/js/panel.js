@@ -98,13 +98,21 @@ function panel() {
     sendTarget: "",
     transferReview: null,
     transferChecking: false,
-    modelId: null, // training whose model is open in the drawer of the Models page
+    jobsTold: null, // finished jobs that need no notice; null until the first answer
+    trainView: "runs", // view of the Training page, see trainingView()
+    trainMoved: false, // the view was reached from another one: its title takes the focus
+    runId: null, // training that is open
+    modelId: null, // training whose model is open, or that a new training goes on from
+    trainFrom: null, // {kind, id} that a new training starts from
+    trainFormError: "",
+    trainFormAsked: "", // the owner of the form that was asked for last
     modelLoads: 0,
     modelInfo: null, // {id, ...what Hugging Face holds of it now} or {id, error}
-    trainForm: null, // the drawer's training form
+    trainForm: null, // the form of a new training
     trainReview: null, // {id, request, plan} waiting for "Approve and start"
     trainBusy: false,
     training: [],
+    trainingLoaded: false, // the list was read once
     trainingError: false,
     trainTimer: null,
     trainLoop: 0, // generation of the polling loop; older loops stop
@@ -112,7 +120,6 @@ function panel() {
     trainErrors: {},
     trainUnknown: 0, // trainings at Hugging Face that this version cannot read
     trainCharts: {}, // what /metrics answered, by training
-    trainChartOpen: {}, // a running one starts open, and stays so when it ends
     trainChartErrors: {},
     trainChartLoop: 0, // the newest round of questions; older ones stop
     trainCancelAsk: null, // training waiting for "stop it"
@@ -152,6 +159,7 @@ function panel() {
         this.open();
         this.loadDatasets();
         this.loadConfig();
+        if (this.page !== "activity") this.loadJobs(); // for the count in the menu
       }
       if (!rafStarted) {
         rafStarted = true;
@@ -218,7 +226,7 @@ function panel() {
       }
     },
 
-    drawerKey() { return this.selectedDataset()?.id || this.selectedModel()?.id || ""; },
+    drawerKey() { return this.selectedDataset()?.id || ""; },
 
     restoreFocus(key) {
       const saved = this.focusBack[key];
@@ -270,7 +278,7 @@ function panel() {
         return;
       }
       const menu = document.querySelector(".menu[open]");
-      if (menu) { // its own keys, wherever the focus is: none of them is for a dataset, a model or the recording
+      if (menu) { // its own keys, wherever the focus is: none of them is for a dataset or the recording
         if (ev.key === "Escape") {
           ev.preventDefault();
           menu.open = false;
@@ -282,13 +290,9 @@ function panel() {
         this.closeDataset();
         return;
       }
-      if (ev.key === "Escape" && this.modelId) {
-        this.closeModel();
-        return;
-      }
-      // Focus inside a drawer, a list (trainings, datasets, models) or an open box is not on the recording: Enter,
+      // Focus inside a drawer, a list, the Training or Activity page or an open box is not on the recording: Enter,
       // the arrows and Esc there must not advance, redo or stop an episode.
-      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm, .trainings, table.datasets")) return;
+      if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".drawer, .confirm, .training-page, .activity-page, table.datasets")) return;
       if (!this.recordingActive()) return;
       // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.
       if (ev.key === "Enter" && ["button", "a", "summary"].includes(tag)) return;

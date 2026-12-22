@@ -30,8 +30,8 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Control | Workflow steps, camera, arm view, robot controls, joints, a health summary |
 | Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
 | Datasets | The dataset list; click a name for its details |
-| Models | Models that your trainings left on Hugging Face; click one to train it further |
-| Jobs | Trainings and background jobs (uploads, copies, episode edits): state, progress, output and cancel |
+| Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
+| Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
 | Diagnostics | Robot health, calibration, loop timing, camera, system and connection measurements, the log |
 | Settings | Colour theme, sound, the device configuration and versions |
 
@@ -274,7 +274,7 @@ the task, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
 The terminal prints the data commit ID after arm-lab checks file names and sizes at
-that commit, plus SHA-256 hashes where Git LFS provides them. Datasets and Jobs show the
+that commit, plus SHA-256 hashes where Git LFS provides them. Datasets and Activity show the
 same ID in short; **Copy** takes the full one. Keep this ID to identify
 the uploaded data. Updating the dataset card can advance the branch separately.
 Previewing another upload to the same repository checks the expected branch head and
@@ -287,9 +287,9 @@ credit ([billing](https://huggingface.co/settings/billing)), and the login needs
 write repositories and run Jobs. The policy is ACT, with LeRobot 0.7.1 and no package newer than a
 fixed date.
 
-Open the dataset on the Datasets page and choose **Train**, set the GPU, the steps and the time
-limit, then **Review training**. The review shows the account, the exact data commit, the new
-model repository and the most it can cost: the whole time limit at the current price. Storage
+On the Training page choose **New training** and a dataset, or open the dataset on the Datasets
+page and choose **Train**. Set the GPU, the steps and the time limit, then **Review training**.
+The review shows the account, the exact data commit, the new model repository and the most it can cost: the whole time limit at the current price. Storage
 on Hugging Face is not included. Nothing is started before **Approve and start**. If the price,
 the account or the data changed meanwhile, review again. From a terminal:
 
@@ -311,12 +311,16 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
 - The Hugging Face login of the computer is passed to the training machine as a job secret, so it
   can read the data and save the model. arm-lab does not store it or show it, and starts nothing
   while `HF_DEBUG` is set, because the Hugging Face client would then print it.
-- A training goes on when the panel, the agent or the computer is off. The Jobs page asks for news
-  every 30 seconds while it is open and shows when the state was last confirmed.
-- **Loss** in the Jobs page shows the loss by step, on a log or a linear scale. The history is kept
-  on this computer; what was missed while nobody looked is read from the training's log. A falling
-  loss means that the model repeats the recordings better. It does not tell whether the arm will
-  succeed.
+- A training goes on when the panel, the agent or the computer is off. The Training page asks
+  for news every 30 seconds while it is open in the tab that has control, and shows when the state
+  was last confirmed.
+- Click a training to see its page: how far it is, about how long it still takes, what it has cost,
+  its settings and its log. The bar is full only when the training is done; in a continued training
+  a thin line marks the step it went on from.
+- The charts there show the loss and the L1 loss by step, on a log or a linear scale. The learning
+  rate is a line of text unless it changes. The history is kept on this computer; what was missed
+  while nobody looked is read from the training's log. A falling loss means that the model repeats
+  the recordings better. It does not tell whether the arm will succeed.
 - The time left is an estimate from the last printed losses, and is left out when the training has
   not moved on for five minutes. The cost is the run time by this computer's clock at the price of
   the start, without storage; the
@@ -332,9 +336,9 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
 
 #### Train a model further
 
-The Models page lists finished models and trainings that were cut off after a checkpoint was saved,
-also those started with arm-lab on another computer with the same Hugging Face account. Click one to
-see its data, last loss and what it was started from. The page does not run a model on the arm.
+**Models** on the Training page lists finished models and trainings that were cut off after a
+checkpoint was saved, also those started with arm-lab on another computer with the same Hugging Face account. Click one to
+see its data, last loss and what it was started from. The panel does not run a model on the arm.
 
 - **Continue training** goes on from the newest checkpoint with the same data and batch size. Give
   the new total of steps: 12,000 for a model with 6,000 steps trains 6,000 more. The dataset does
@@ -358,7 +362,7 @@ armlab train plan <name> --from <id>                 # train on other data; star
   right before the start and asks for a new review if the repository changed. Do not write to that
   repository until the training has loaded it.
 - A training that was cut off before its first checkpoint cannot be continued.
-- Trainings of other computers are looked for when Jobs or Models is opened, at most every five
+- Trainings of other computers are looked for when the Training page is opened, at most every five
   minutes, as long as Hugging Face lists the job. Trainings started before arm-lab kept their
   settings with the job show up only on the computer that started them. One that this version
   cannot read is counted, not shown.
@@ -387,10 +391,11 @@ In the same place, **Delete episodes** takes numbers as the panel shows them (fr
 copy is checked, and only then is the original moved to the trash. Datasets whose episodes share
 video files (recorded by earlier versions) cannot be edited this way on the LeRobot 0.4 line.
 
-### Jobs
+### Activity
 
 Long tasks run as separate processes, one at a time, at low priority, so teleoperation is not
-slowed. The Jobs page shows their state and output and can cancel them; `armlab jobs list`,
+slowed. The Activity page shows their state and output and can cancel them, the menu
+shows how many are waiting or running, and other pages tell when one ends; `armlab jobs list`,
 `logs <id>` and `cancel <id>` do the same. A running job goes on when the agent stops. No job
 starts while a recording session is open (a queued job waits for it to close), and a dataset
 with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset revision`, `dataset validate` and

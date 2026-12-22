@@ -30,6 +30,8 @@ const roughTime = (seconds) => {
 };
 // "2026-12-14T19:35:02" -> "2026-12-14 19:35"
 const shortDate = (iso) => String(iso || "").slice(0, 16).replace("T", " ");
+// Only the time when it is from today.
+const recentTime = (iso) => shortDate(iso).slice(new Date(iso).toDateString() === new Date().toDateString() ? 11 : 0);
 const DIAL_JOINTS = ["shoulder_pan", "wrist_roll"];
 const SNAPSHOT_URL = "/api/camera/snapshot.jpg";
 const STREAM_URL = "/api/camera.mjpg";

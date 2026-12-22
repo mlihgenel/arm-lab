@@ -253,7 +253,7 @@ def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
     assert "Content-Security-Policy" not in html  # images stay same-origin files, no data: needed
 
 
-PAGES = ("control", "record", "datasets", "models", "jobs", "diagnostics", "settings")
+PAGES = ("control", "record", "datasets", "training", "activity", "diagnostics", "settings")
 
 
 def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
