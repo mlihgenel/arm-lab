@@ -166,6 +166,18 @@ def test_a_queued_job_waits_until_the_recording_stops(jobs):
     wait(jobs, record["id"], "done")
 
 
+def test_no_job_starts_while_a_model_drives_the_arm(jobs):
+    running = True
+    busy = JobManager(jobs.store, model_running=lambda: running, kinds=("sleep",))
+    with pytest.raises(Refused, match="running model"):
+        busy.submit("sleep", None, {})
+    record = jobs.store.new("sleep", None, {"steps": 1})
+    busy.poll()
+    assert not busy._procs and jobs.store.get(record["id"])["state"] == "queued"
+    running = False
+    wait(busy, record["id"], "done")
+
+
 @pytest.mark.parametrize("launcher_alive", [False, True])
 def test_a_reused_pid_does_not_hold_the_dataset_or_queue(jobs, monkeypatch, launcher_alive):
     record = jobs.store.new("sleep", "a", {})

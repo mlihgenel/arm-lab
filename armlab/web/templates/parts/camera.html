@@ -1,4 +1,4 @@
-    <section class="panel camera" x-show="page === 'control' || page === 'record'">
+    <section class="panel camera" x-show="CAMERA_PAGES.includes(page)">
       <div class="panel-head">
         <h2 x-text="T.camera"></h2>
         <div class="camhead">

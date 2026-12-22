@@ -41,6 +41,7 @@ const modelsMixin = {
       const id = this.modelId, mine = ++this.modelLoads;
       this.modelInfo = null;
       if (!id) return;
+      this.loadRun(); // how its tries on the arm went
       let info;
       try {
         const r = await panelFetch(`${TRAINING_URL}/${encodeURIComponent(id)}/model`);

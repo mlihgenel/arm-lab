@@ -3,7 +3,8 @@
               <div class="work-head"><h2 class="view-title mono" tabindex="-1" x-init="focusTitle($el)" x-text="m.name"></h2>
                 <span class="tag" :class="{ ok: m.finished }" x-text="m.state"></span></div>
               <div class="model-actions">
-                <div><button type="button" class="btn primary" :disabled="Boolean(modelWhy(m, 'resume'))" aria-describedby="resume-why"
+                <div x-show="m.finished"><a class="btn primary" :href="'#/run/' + m.id" x-text="T.run.open"></a></div>
+                <div><button type="button" class="btn" :disabled="Boolean(modelWhy(m, 'resume'))" aria-describedby="resume-why"
                     @click="location.hash = '#/training/new/resume/' + m.id" x-text="T.modelResume"></button>
                   <p class="why" id="resume-why" role="status" x-text="modelWhy(m, 'resume')"></p></div>
                 <div><button type="button" class="btn" :disabled="Boolean(modelWhy(m, 'finetune'))" aria-describedby="finetune-why"
@@ -15,6 +16,8 @@
                 <dl class="facts">
                   <dt x-text="T.modelSteps"></dt><dd class="mono" x-text="m.steps"></dd>
                   <dt x-text="T.modelLoss"></dt><dd class="mono" x-text="m.loss"></dd>
+                  <dt x-show="runScore(runRows.find((r) => r.id === m.id))" x-text="T.run.tries"></dt>
+                  <dd x-show="runScore(runRows.find((r) => r.id === m.id))" x-text="runScore(runRows.find((r) => r.id === m.id))"></dd>
                   <dt x-text="T.modelData"></dt><dd><span class="mono path" x-text="m.data"></span>
                     <code x-text="(m.dataRevision || '').slice(0, 7)" :title="m.dataRevision"></code></dd>
                   <dt x-text="T.modelOrigin"></dt><dd><span x-text="m.origin"></span>

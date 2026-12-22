@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from armlab import hfjobs, hub, targets, training, trainruns
+from armlab import hfjobs, hub, policymodels, targets, training, trainruns
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import SafetyConfig
@@ -824,6 +824,160 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
         return await answer(request, "start")
 
 
+def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
+    """Trained models that this arm can run. Only the control thread moves the arm: these routes
+    fetch a model, hand its process to the worker, and note how a try went."""
+
+    def reply(status: int, **body) -> JSONResponse:
+        if "error" in body:
+            body["error"] = mask_job(body["error"], {}, jobs.store.folder)
+        return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
+
+    async def answer(call: Callable[[], dict], status: int = 200) -> JSONResponse:
+        try:
+            return reply(status, **await run_in_threadpool(call))
+        except KeyError:
+            return reply(404, error="no such model")
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
+            return reply(409, error=str(exc))
+
+    def trained() -> dict[str, dict]:
+        """The finished trainings whose model was seen whole on Hugging Face, newest first."""
+        return {
+            run["id"]: run
+            for run in training.RunStore().list()
+            if run["output_state"] == "verified" and run["output_revision"]
+        }
+
+    def here(run: dict) -> dict | None:
+        found = policymodels.read(run["id"])
+        return found if found and found["revision"] == run["output_revision"] else None
+
+    def downloads() -> dict[str, dict]:
+        """The newest download of each model."""
+        found: dict[str, dict] = {}
+        for record in jobs.store.list():
+            if record["kind"] == "pull_model":
+                found.setdefault(str((record.get("params") or {}).get("id")), record)
+        return found
+
+    def listed() -> dict:
+        with runtime.operation() as worker:
+            device = worker.device
+        rows, pulled = [], downloads()
+        for run_id, run in trained().items():
+            found, job = here(run), pulled.get(run_id)
+            problems = policymodels.device_problems(found, device) if found else []
+            rows.append(
+                {
+                    "id": run_id,
+                    "dataset": run["dataset"],
+                    "steps": run["spec"]["steps"],
+                    "finished_at": run["finished_at"],
+                    "downloaded": found is not None,
+                    "problem": problems[0] if problems else None,
+                    "calibration_known": not found or found["calibration"] is not None,
+                    "job": job
+                    and {
+                        **{k: job.get(k) for k in ("id", "state", "progress")},
+                        "message": mask_job(job.get("message") or "", job, jobs.store.folder),
+                    },
+                    "tries": policymodels.tries(run_id),
+                }
+            )
+        if policymodels.has_practice(device):
+            rows.append(
+                {
+                    "id": policymodels.PRACTICE,
+                    "dataset": None,
+                    "steps": None,
+                    "finished_at": None,
+                    "downloaded": True,
+                    "problem": None,
+                    "calibration_known": True,
+                    "job": None,
+                    "tries": policymodels.tries(policymodels.PRACTICE),
+                }
+            )
+        return {"models": rows}
+
+    def download(run_id: str) -> dict:
+        run = trained()[run_id]
+        last = downloads().get(run_id)
+        if last and last["state"] in ("queued", "running"):
+            raise Refused("This model is being downloaded already.")
+        spec = run["spec"]
+        params = {
+            "id": run_id,
+            "repo": spec["output"],
+            "revision": run["output_revision"],
+            "dataset": spec["dataset"],
+            "dataset_revision": spec["revision"],
+        }
+        return {"job": jobs.submit("pull_model", None, params)["id"]}
+
+    def load(run_id: str) -> dict:
+        jobs.ensure_ready()  # loading takes the processor that a recording needs
+        with runtime.operation() as worker:
+            if run_id == policymodels.PRACTICE and policymodels.has_practice(worker.device):
+                model = policymodels.practice(runtime.faults)
+            else:
+                run = trained()[run_id]
+                found = here(run)
+                if found is None:
+                    raise Refused("Download this model first.")
+                if problems := policymodels.device_problems(found, worker.device):
+                    raise Refused(problems[0])
+                model = policymodels.runnable(run_id, run["dataset"], found)
+            try:
+                worker.set_model(model)
+            except BaseException:
+                model.client.close()  # nobody else knows its process
+                raise
+        return {}
+
+    def unload() -> dict:
+        with runtime.operation() as worker:
+            worker.set_model(None)
+        return {}
+
+    def note(run_id: str, body: Any) -> dict:
+        if not isinstance(body, dict) or body.keys() != {"attempt", "worked"}:
+            raise ValueError("body must be {attempt, worked}")
+        if not isinstance(body["attempt"], str) or not isinstance(body["worked"], bool):
+            raise ValueError("body must be {attempt, worked}")
+        with runtime.operation() as worker:
+            policy = worker.snapshot().policy
+        if policy.model != run_id or policy.attempt != body["attempt"]:
+            raise Refused("Only the last run can be noted.")
+        end = policy.attempt_end
+        policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end)
+        return {}
+
+    @app.get("/api/models")
+    async def list_models() -> JSONResponse:
+        return await answer(listed)
+
+    @app.post("/api/models/unload")
+    async def unload_model() -> JSONResponse:
+        return await answer(unload)
+
+    @app.post("/api/models/{run_id}/download")
+    async def download_model(run_id: str) -> JSONResponse:
+        return await answer(lambda: download(run_id), 202)
+
+    @app.post("/api/models/{run_id}/load")
+    async def load_model(run_id: str) -> JSONResponse:
+        return await answer(lambda: load(run_id))
+
+    @app.post("/api/models/{run_id}/try")
+    async def note_try(run_id: str, request: Request) -> JSONResponse:
+        raw = await request.body()
+        return await answer(lambda: note(run_id, _parse_json(raw)))
+
+
 def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     """Trainings on Hugging Face Jobs. They run elsewhere: the agent only starts and asks."""
 
@@ -1303,6 +1457,7 @@ def create_app(
         _add_job_routes(app, runtime, jobs)
         _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
+        _add_model_routes(app, runtime, jobs)
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)
 

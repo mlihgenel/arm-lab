@@ -31,6 +31,7 @@ READ_ATTEMPTS = 10
 KINDS = {
     "import_hub": "armlab.jobs.import_hub",
     "import_folder": "armlab.jobs.import_folder",
+    "pull_model": "armlab.jobs.pull_model",
     "sleep": "armlab.jobs.sleep",  # for tests
     "delete_episodes": "armlab.jobs.delete_episodes",
     "hub_push": "armlab.hub",

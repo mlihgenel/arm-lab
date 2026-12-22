@@ -114,22 +114,22 @@ def review(source, root):
     return plan, sizes, extra
 
 
-def snapshot(stage, repo, sha, names):
+def snapshot(stage, repo, sha, names, repo_type="dataset"):
     from huggingface_hub import snapshot_download
 
     snapshot_download(
-        repo_id=repo, repo_type="dataset", revision=sha, local_dir=stage, allow_patterns=names
+        repo_id=repo, repo_type=repo_type, revision=sha, local_dir=stage, allow_patterns=names
     )
 
 
-def _download(ctx, stage, repo, sha, sizes):
+def _download(ctx, stage, repo, sha, sizes, repo_type="dataset"):
     # Use a stoppable process. A timed-out thread could keep writing into a removed folder.
     command = [sys.executable, "-m", "armlab.jobs.import_hub"]
     # Xet can cache chunks outside the monitored directory before assembling a file.
     env = dict(os.environ, HF_HUB_DISABLE_XET="1")
     with ctx.child(command, stdin=subprocess.PIPE, env=env) as child:
         try:
-            child.stdin.write(json.dumps([str(stage), repo, sha, list(sizes)]).encode())
+            child.stdin.write(json.dumps([str(stage), repo, sha, list(sizes), repo_type]).encode())
             child.stdin.close()
             last = time.monotonic()
             previous = 0
@@ -222,5 +222,5 @@ def run(params, ctx):
 
 
 if __name__ == "__main__":
-    folder, repo_id, commit, names = json.load(sys.stdin)
-    snapshot(Path(folder), repo_id, commit, names)
+    folder, repo_id, commit, names, kind = json.load(sys.stdin)
+    snapshot(Path(folder), repo_id, commit, names, kind)

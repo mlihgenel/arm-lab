@@ -32,6 +32,7 @@ def test_main_action_for_every_state():
       IDLE: ["teleop_start", "Start teleop", true], TELEOP: [null, "Teleop running", false],
       RECORDING: [null, "Go to recording", true], RESETTING: [null, "Go to recording", true],
       SAVING: [null, "Go to recording", true], PARKING: [null, "Parking…", false],
+      POLICY: [null, "Model running", false],
       REPLAY: [null, "Replay running", false], ERROR: ["connect", "Connect", true],
       ESTOP: [null, "Start teleop", false],
     };
@@ -286,7 +287,7 @@ def test_a_finished_checklist_folds():
 def test_recording_hides_the_form_and_keeps_camera_and_arm():
     assert "'is-recording': page === 'record' && recordingActive()" in HTML
     for name in ("camera", "arm"):
-        assert "x-show=\"page === 'control' || page === 'record'\"" in card(name).split(">")[0]
+        assert 'x-show="CAMERA_PAGES.includes(page)"' in card(name).split(">")[0]
 
 
 def test_recording_ids_are_in_the_page():

@@ -46,7 +46,7 @@ browser ──(SSH tunnel or local)──▶ agent: armlab serve          (one p
 ## State machine
 
 States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`, `SAVING`,
-`REPLAY`, `PARKING`, `ERROR`, `ESTOP`. Allowed commands and transitions are defined in
+`REPLAY`, `PARKING`, `POLICY`, `ERROR`, `ESTOP`. Allowed commands and transitions are defined in
 `armlab/state.py`; a command that is not allowed in the current state is answered with
 `error{code: "busy"}` and changes nothing. `stop` and `estop` are accepted in every state.
 
@@ -56,6 +56,8 @@ States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`
 | IDLE | `teleop_start` | TELEOP | follower ramps smoothly to the leader pose |
 | IDLE | `record_start` | RECORDING (user-paced phases) | |
 | IDLE | `rest_go` / `park` | PARKING → IDLE / DISCONNECTED | needs a saved rest pose |
+| IDLE | `policy_home` | PARKING → IDLE | to the start pose of the loaded model |
+| IDLE | `policy_start` | POLICY → IDLE | ends after its time, with `stop`, or when the model, the camera or the operator is gone |
 | IDLE | `disconnect {park}` | PARKING → DISCONNECTED, or DISCONNECTED | park only from IDLE |
 | TELEOP | `stop` | IDLE | hold position, torque on |
 | RECORDING | episode end / `record_next` | SAVING or RESETTING | |
@@ -97,6 +99,7 @@ The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts a
 | IDLE | unchanged |
 | TELEOP | continues (a person is at the leader arm) |
 | RECORDING / RESETTING | the episode being recorded is discarded, the dataset is finalised |
+| POLICY | the arm is held at once, without the grace period of a recording |
 | SAVING | finishes |
 
 ## Safety
@@ -126,6 +129,26 @@ no CDN, so it works offline through a tunnel. Two update paths keep it smooth:
 
 Colour carries meaning only (green ok, amber warning, red danger); the emergency stop is always
 visible and bound to the Space key.
+
+## Trained models
+
+A model runs in a process of its own (`armlab/policy_server.py`), so PyTorch never shares the
+interpreter with the control loop, and a model that crashes or hangs cannot delay a stop.
+
+```
+worker (60 Hz) ── camera + joints ──▶ model process
+               ◀── plan: 100 steps ──
+plan → speed limit → joint limits, max_relative_target → write_goal
+```
+
+- `armlab/policy.py`: `PolicyClient` talks to the process from threads of its own; the control loop
+  only hands over an observation and picks up a finished plan. `ChunkPlayer` plays a plan by the
+  time its observation was taken, between the 30 Hz steps too, and blends into the next one.
+  `PolicyRun` is one attempt and decides when it is over.
+- `armlab/hw/lerobot_policy.py` loads the model with LeRobot (0.4 and 0.7), without network access.
+- `armlab/jobs/pull_model.py` downloads a model at the commit of its training, and
+  `armlab/policymodels.py` reads the start pose, the frame rate, the cameras and the calibration
+  from its recordings. Models are in `<data>/models/`, the results of the tries in `<state>/tries/`.
 
 ## Background jobs
 

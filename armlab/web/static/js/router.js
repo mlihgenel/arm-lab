@@ -2,8 +2,8 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["setup", "control", "record", "datasets", "training", "activity", "diagnostics", "settings"];
-const CAMERA_PAGES = ["control", "record"];
+const PAGES = ["setup", "control", "record", "datasets", "training", "run", "activity", "diagnostics", "settings"];
+const CAMERA_PAGES = ["control", "record", "run"];
 
 function parseHash(hash) {
   const match = /^#\/([a-z]+)(?:\/(.*))?$/.exec(hash || "");
@@ -74,6 +74,7 @@ const routerMixin = {
       this.viewMoved = !changed;
       this.routeDataset(page === "datasets" ? item : null, page === "datasets" && !changed);
       this.routeTraining(page === "training" ? item : null, changed);
+      this.routeRun(page === "run" ? item : null);
       if (!changed) return;
       this.recordResult = null;
       this.recordEnds += 1;
@@ -84,6 +85,7 @@ const routerMixin = {
       }
       if (page === "training") this.loadDatasets(); // to choose one to train with
       if (page === "activity") this.loadJobs();
+      if (page === "run") this.loadRun();
       if (this.trainingShown()) this.loadTraining();
       this.syncCamera(); // no stream on pages without the camera
     },
@@ -93,11 +95,12 @@ const routerMixin = {
       const where = this.deviceName() ? ` \u00b7 ${this.deviceName()}${this.machineName() ? ` @ ${this.machineName()}` : ""}` : "";
       return `${recording ? "\u25cf REC \u00b7 " : ""}${T.pages[this.page] || T.pages.control}${where} \u00b7 ${T.title}`;
     },
-    // Opening the panel while a recording session runs goes to it.
+    // Opening the panel while a recording session or a model runs goes to it.
     followRecording(state) {
       if (this.routed) return;
       this.routed = true;
       if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
+      if (state === "POLICY" && this.page !== "run") location.hash = "#/run";
     },
     // The tab of a dataset is not in the address: every dataset opens with its overview.
     routeDataset(item, here) {

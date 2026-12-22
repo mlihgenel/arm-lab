@@ -1,6 +1,6 @@
     <!-- Arm: schematic and dials. Elements with an id are drawn by the requestAnimationFrame
          loop in js/telemetry.js (no Alpine bindings on their values). -->
-    <section class="panel arm" x-show="page === 'control' || page === 'record'">
+    <section class="panel arm" x-show="CAMERA_PAGES.includes(page)">
       <div class="panel-head">
         <h2 x-text="T.pose"></h2>
         <div class="legend">

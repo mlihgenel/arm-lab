@@ -88,9 +88,13 @@ def _ended(old: dict[str, Any], starting: bool) -> dict[str, Any]:
     return old
 
 
-def _loadable(repo: str, commit: str, names: frozenset[str], folder: str = "") -> None:
-    """LeRobot also loads the statistics that the processors of a model name. Without them it
-    stops, on a machine that is paid for."""
+def loadable(repo: str, commit: str, names: frozenset[str], folder: str = "") -> list[str]:
+    """The files that make up a model. LeRobot also loads the statistics that the processors of a
+    model name. Without them it stops, on a machine that is paid for."""
+    files = [folder + "config.json", folder + "model.safetensors"]
+    for path in files:
+        if path not in names:
+            raise Refused(f"The model in {repo} is not complete: {path} is missing")
     for name in training.PROCESSOR_FILES:
         path = folder + name
         if path not in names:
@@ -101,6 +105,8 @@ def _loadable(repo: str, commit: str, names: frozenset[str], folder: str = "") -
         for state in states:
             if folder + state not in names:
                 raise Refused(f"The model in {repo} is not complete: {folder + state} is missing")
+        files += [path, *(folder + state for state in states)]
+    return files
 
 
 def _resume(old: dict[str, Any], steps: int) -> dict[str, Any]:
@@ -118,7 +124,7 @@ def _resume(old: dict[str, Any], steps: int) -> dict[str, Any]:
     if steps <= step:
         raise ValueError(f"steps: {step} are done already; choose a higher total")
     folder += "/pretrained_model/"
-    _loadable(output, commit, names, folder)
+    loadable(output, commit, names, folder)
     # LeRobot prefers the root settings when present, even for a nested checkpoint.
     for path in (folder + "train_config.json", "train_config.json"):
         if path in names:
@@ -142,7 +148,7 @@ def _finetune(old: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
     output, commit = old["spec"]["output"], old["output_revision"]
     if old["output_state"] != "verified" or commit is None:
         raise Refused(f"There is no finished model in {output} to start from")
-    _loadable(output, commit, hfjobs.model_files(output, commit)[1])
+    loadable(output, commit, hfjobs.model_files(output, commit)[1])
     if problems := training.model_problems(hfjobs.model_json(output, commit, "config.json"), info):
         raise Refused(f"This dataset does not fit the model: {'; '.join(problems)}")
     return {"start": "finetune", "parent": output, "parent_revision": commit}

@@ -1,0 +1,67 @@
+    <section class="panel runner" x-show="page === 'run'">
+      <div class="panel-head"><h2 x-text="T.run.title"></h2>
+        <span class="tag" x-show="runScore(runRow())" x-text="runScore(runRow())"></span></div>
+      <p class="bad" role="status" x-show="runError"><span x-text="T.run.listFailed"></span>
+        <button type="button" class="btn small quiet" @click="loadRun()" x-text="T.tryAgain"></button></p>
+      <p class="hint loading" x-show="!runLoaded && !runError" x-text="T.loading"></p>
+      <div class="empty" x-show="runLoaded && !runRows.length"><p x-text="T.run.none"></p>
+        <a class="btn" href="#/training" x-text="T.pages.training"></a></div>
+
+      <div class="run-body" x-show="runRows.length">
+        <fieldset :disabled="runLocked()">
+          <label for="run-model"><span x-text="T.run.choose"></span>
+            <select id="run-model" @change="location.hash = '#/run/' + $el.value">
+              <template x-for="r in runRows" :key="r.id">
+                <option :value="r.id" :selected="r.id === runPick" x-text="runName(r)"></option>
+              </template>
+            </select></label>
+          <label for="run-seconds"><span x-text="T.run.seconds"></span>
+            <input id="run-seconds" type="number" min="1" max="300" step="1" x-model="runSeconds" :aria-invalid="!runSecondsOk()"></label>
+        </fieldset>
+
+        <!-- Stop keeps its name and place; only the main button changes with the step. -->
+        <div class="mainrow">
+          <button type="button" class="btn primary big" @click="runNext($event)" :disabled="!runStep().enabled"
+            aria-describedby="run-why" x-text="runStep().label"></button>
+          <button type="button" class="btn stop big" @click="stop()" :disabled="!stopEnabled()" x-text="T.stop"></button>
+        </div>
+        <p class="why" id="run-why" role="status" :class="{ bad: runPolicy()?.state === 'failed' }" x-show="runStep().why" x-text="runStep().why"></p>
+        <p class="why" x-show="!runStep().why && T.run.notes[runStep().key]" x-text="T.run.notes[runStep().key]"></p>
+
+        <p class="late" x-show="runUnchecked()" x-text="T.run.unchecked"></p>
+
+        <div class="confirm" data-confirm="run-move" x-show="runMoveAsk">
+          <p x-text="T.run.safe"></p>
+          <div class="buttons">
+            <button type="button" class="btn primary" @click="confirmRunMove()" x-text="T.run.safeYes"></button>
+            <button type="button" class="btn quiet" @click="runMoveAsk = null" x-text="T.cancel"></button>
+          </div>
+        </div>
+
+        <div class="run-time" x-show="runTime()">
+          <div class="progress big" aria-hidden="true"><span :style="`width:${100 * (runTime()?.share || 0)}%`"></span></div>
+          <p class="mono" x-text="runTime()?.text"></p>
+        </div>
+
+        <p class="run-ended" role="status" x-show="runEnded()" x-text="runEnded()"></p>
+        <div class="run-result" x-show="runAsked() && !runLocked()">
+          <h3 x-text="T.run.ask"></h3>
+          <div class="buttons">
+            <button type="button" class="btn" @click="noteRun(true)" :disabled="runBusy" x-text="T.run.worked"></button>
+            <button type="button" class="btn" @click="noteRun(false)" :disabled="runBusy" x-text="T.run.didNot"></button>
+          </div>
+        </div>
+
+        <details class="run-more">
+          <summary x-text="T.run.more"></summary>
+          <label for="run-look"><span x-text="T.run.look"></span>
+            <select id="run-look" x-model="runLook" :disabled="runLocked()">
+              <template x-for="s in RUN_LOOKS" :key="s"><option :value="s" x-text="T.run.lookOption(s)"></option></template>
+            </select>
+            <small class="hint" x-text="T.run.lookNote"></small></label>
+          <p class="hint mono" x-show="runPolicy()?.device" x-text="T.run.computer(runPolicy()?.device, runPolicy()?.answer_ms)"></p>
+          <button type="button" class="btn small" x-show="status.policy?.model" :disabled="!operator || runLocked()"
+            @click="unloadRun()" x-text="T.run.unload"></button>
+        </details>
+      </div>
+    </section>

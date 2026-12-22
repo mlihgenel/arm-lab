@@ -194,6 +194,9 @@ class SafetyConfig(_Strict):
     approach_max_s: float = Field(3.0, gt=0, le=60)
     rest_speed: float = Field(30, gt=0, allow_inf_nan=False)  # rest_go / park
     rest_max_s: float = Field(4.0, gt=0, le=60)
+    # A trained model: no joint is sent anywhere faster than this (people move the leader at up
+    # to about 140 in recordings).
+    policy_max_speed: float = Field(150, gt=0, allow_inf_nan=False)
 
 
 def port_number(text: str) -> int:

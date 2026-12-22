@@ -47,6 +47,7 @@ class JobManager:
         store: Store | None = None,
         *,
         recording: Callable[[], str | None] = lambda: None,  # dataset being recorded
+        model_running: Callable[[], bool] = lambda: False,  # a trained model drives the arm
         write_root: Callable[[], str | Path | None] = lambda: None,
         kinds: tuple[str, ...] = tuple(k for k in KINDS if k != "sleep"),
     ) -> None:
@@ -54,6 +55,7 @@ class JobManager:
         self.store = store or Store()
         self.kinds = kinds
         self._recording = recording
+        self._model_running = model_running
         self._lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
         # dataset of every queued or live job (job id -> name), for the worker thread
@@ -105,11 +107,13 @@ class JobManager:
                 log.exception("job poll failed")
 
     def ensure_ready(self) -> None:
-        """Raise ``Refused`` while setup or a recording keeps jobs from starting."""
+        """Raise ``Refused`` while setup, a recording or a running model holds jobs back."""
         if self._paused:
             raise Refused("Finish setup before starting jobs.")
         if self._recording() is not None:
             raise Refused("finish the recording first")
+        if self._model_running():
+            raise Refused("stop the running model first")
 
     def submit(self, kind: str, dataset: str | None, params: dict[str, Any]) -> dict[str, Any]:
         if kind not in self.kinds:
@@ -243,7 +247,7 @@ class JobManager:
     def _start_next(self, records: list[dict[str, Any]] | None = None) -> None:
         """Start at most one job while idle. Caller holds the manager and store locks.
         ``records`` is the list the caller just worked from, newest first."""
-        if self._paused or self._recording() is not None:
+        if self._paused or self._recording() is not None or self._model_running():
             return
         if records is None:
             records, unreadable = self.store.scan()

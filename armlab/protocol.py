@@ -30,6 +30,7 @@ class State(str, Enum):
     SAVING = "SAVING"
     REPLAY = "REPLAY"
     PARKING = "PARKING"
+    POLICY = "POLICY"  # a trained model drives the follower
     ERROR = "ERROR"
     ESTOP = "ESTOP"
 
@@ -50,6 +51,8 @@ class CommandType(str, Enum):
     RECORD_RERECORD = "record_rerecord"
     RECORD_STOP = "record_stop"
     REPLAY_START = "replay_start"
+    POLICY_HOME = "policy_home"
+    POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
     CAMERA_RECONNECT = "camera_reconnect"
 
@@ -133,6 +136,8 @@ class EpisodeStats(BaseModel):
 class JobStatus(BaseModel):
     """Current job. ``phase``:
     teleop: "approach" | "follow"; rest/park: "parking";
+    a trained model: "to_start" (PARKING, on the way to its start pose), then "thinking" (POLICY,
+    waits for the first plan) and "running" (POLICY, ends by itself after ``duration_s``);
     recording (user-paced, no reset timer):
       "approach"   RECORDING  ramp to the leader, nothing recorded
       "ready"      RESETTING  waits for the user (record_next) as long as needed, teleop runs
@@ -171,6 +176,23 @@ class RestStatus(BaseModel):
     valid: bool = False  # ...and it was saved with the current calibration (sha matches)
     saved_at: str | None = None
     positions: dict[str, float] = Field(default_factory=dict)
+
+
+class ModelStatus(BaseModel):
+    """The trained model that is loaded, and how its last run ended."""
+
+    model: str | None = None  # id of its training
+    name: str | None = None
+    state: Literal["none", "loading", "ready", "failed"] = "none"
+    message: str | None = None  # why it failed, or why the last run ended early
+    device: str | None = None  # what it runs on, for example "mps"
+    answer_ms: float | None = None  # how long its last answer took
+    at_start: bool = False  # the arm is where the recordings began
+    # why `policy_start` would be refused now, although a model is ready
+    start_problem: Literal["calibration", "camera", "not_at_start"] | None = None
+    attempt: str | None = None  # the last run that moved the arm: its result can be noted
+    attempt_end: Literal["time", "stop", "estop", "problem"] | None = None
+    attempt_s: float | None = None
 
 
 class CameraStatus(BaseModel):
@@ -234,6 +256,7 @@ class StatusSnapshot(BaseModel):
     # job.phase: "approach" (teleop ramp), "follow" (teleop), "parking" (going to rest pose)
     job: JobStatus = Field(default_factory=JobStatus)
     rest: RestStatus = Field(default_factory=RestStatus)
+    policy: ModelStatus = Field(default_factory=ModelStatus)
     # follower torque currently enabled (None when disconnected)
     torque: bool | None = None
     camera: CameraStatus = Field(default_factory=CameraStatus)

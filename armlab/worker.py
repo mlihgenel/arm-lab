@@ -34,6 +34,7 @@ from armlab.hw.base import (
     Positions,
 )
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
+from armlab.policy import PolicyRun, RunnableModel
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
 from armlab.protocol import (
     Ack,
@@ -49,6 +50,7 @@ from armlab.protocol import (
     HealthSampleStatus,
     HostStatus,
     JobStatus,
+    ModelStatus,
     RestStatus,
     State,
     StatusSnapshot,
@@ -91,11 +93,19 @@ TIMING_SLACK = 0.03  # share of frames an episode may miss before it is marked
 DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
 REC_STATES = frozenset({State.RECORDING, State.RESETTING, State.SAVING})
 MONITORED = (
-    frozenset({State.IDLE, State.TELEOP, State.PARKING, State.ESTOP, State.ERROR}) | REC_STATES
+    frozenset({State.IDLE, State.TELEOP, State.PARKING, State.POLICY, State.ESTOP, State.ERROR})
+    | REC_STATES
 )
 # Control runs at teleop_hz in all of these, recording included (frames are taken every 2nd tick).
 FAST_STATES = frozenset(
-    {State.TELEOP, State.PARKING, State.RECORDING, State.RESETTING, State.SAVING}
+    {
+        State.TELEOP,
+        State.PARKING,
+        State.POLICY,
+        State.RECORDING,
+        State.RESETTING,
+        State.SAVING,
+    }
 )
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
 HOLD_FAILED = (
@@ -148,9 +158,21 @@ MOTION_COMMANDS = frozenset(
         CommandType.PARK,
         CommandType.RECORD_START,
         CommandType.REPLAY_START,
+        CommandType.POLICY_HOME,
+        CommandType.POLICY_START,
         CommandType.DISCONNECT,  # with park=true it is a move
     }
 )
+POLICY_SECONDS = (1.0, 300.0)  # how long one run of a model may take
+POLICY_LOOK_S = (0.3, 10.0)  # how often it may look at the camera again
+# "The arm is where the recordings began": degrees, and 0..100 for the gripper.
+AT_START = {"gripper": 10.0}
+AT_START_DEG = 5.0
+START_PROBLEMS = {
+    "calibration": "the follower was calibrated again after the model's data was recorded",
+    "camera": "a camera sends no fresh pictures",
+    "not_at_start": "the arm is not at the start pose; use policy_home first",
+}
 PUBLISH_MIN_INTERVAL_S = 0.05  # snapshots are rebuilt at most 20 Hz
 Result = Ack | ErrorMsg
 
@@ -323,6 +345,10 @@ class Worker:
         self._motion_from: float | None = None  # when a slow command's motion really began
         self._rec: RecSession | None = None
         self._client_gone_at: float | None = None
+        self._model: RunnableModel | None = None  # set by other threads, see set_model
+        self._policy: PolicyRun | None = None
+        self._policy_note: str | None = None  # why the last run ended early
+        self._attempt: tuple[str, str, float] | None = None  # id, how it ended, seconds
         self._dup_base = 0
         self._snap = StatusSnapshot(versions=self._versions)
 
@@ -346,6 +372,10 @@ class Worker:
         if self._preload is not None and self._preload.running():
             # A mode change or exit must not run into a half-done import.
             self._preload.wait(timeout)
+        with self._lock:
+            model, self._model = self._model, None
+        if model is not None:
+            model.client.close()
         preview_stopped = self._preview_enc.stop()
         return (
             preview_stopped
@@ -437,6 +467,21 @@ class Worker:
         # progress and stops; the worker acts on the flag in its own thread.
         log.info("last web client gone (state=%s)", self._state.value)
         self._client_gone_at = time.perf_counter()
+
+    def policy_running(self) -> bool:
+        return self._state is State.POLICY
+
+    def set_model(self, model: RunnableModel | None) -> None:
+        """Take over a model (its process may still be loading) and end the one before."""
+        with self._lock:
+            if self._policy is not None:
+                raise RuntimeError("Stop the running model first.")
+            if self._quit.is_set():
+                raise RuntimeError("The agent is shutting down.")
+            old, self._model = self._model, model
+        self._policy_note = self._attempt = None
+        if old is not None:
+            old.client.close()
 
     def camera_jpeg(self) -> bytes | None:
         """JPEG of the newest frame, or None. Safe from any thread: ``read_latest`` only peeks
@@ -738,6 +783,8 @@ class Worker:
                 self._teleop_step(now, lead)
             elif self._state == State.PARKING:
                 foll = self._parking_step(now)
+            elif self._state == State.POLICY:
+                self._policy_step(now)
             elif self._state in REC_STATES:
                 foll = self._record_step(now, lead)
             observed = self._state == State.RECORDING and foll is not None
@@ -864,6 +911,10 @@ class Worker:
             return self._start_rest_move(cmd, then="idle")
         if t == CommandType.PARK:
             return self._start_rest_move(cmd, then="disconnect")
+        if t == CommandType.POLICY_HOME:
+            return self._policy_home(cmd)
+        if t == CommandType.POLICY_START:
+            return self._policy_start(cmd)
         if t == CommandType.ESTOP_RESET:
             problem = self._do_estop_reset()
             return self._err(cmd, ErrorCode.BUSY, problem) if problem else self._ack(cmd)
@@ -912,6 +963,8 @@ class Worker:
         if dst != self._state:
             self._tick_stamps.clear()  # Hz must describe the current mode, not a blend
             self._percentiles_at = 0.0  # and so must the p99 values
+        if self._policy is not None and dst != State.POLICY:
+            self._close_policy(dst)
         if dst not in MOTION_STATES:
             self._move = None
             self._phase = None
@@ -1662,7 +1715,7 @@ class Worker:
         if err > SETTLE_TOLERANCE:
             log.warning("rest pose not fully reached (max error %.1f)", err)
         then = mv.then
-        log.info("rest pose reached (then=%s)", then)
+        log.info("move finished (then=%s)", then)
         if then == "disconnect":
             self.follower.torque(False)
             self._do_disconnect()
@@ -1711,16 +1764,155 @@ class Worker:
                 else "rest pose was saved with another calibration"
             )
             return self._err(cmd, ErrorCode.RANGE, f"{why}; use rest_save first")
+        self._start_move(self._rest.positions, "parking", then)  # type: ignore[union-attr]
+        return self._ack(cmd)
+
+    def _start_move(self, positions: Positions, phase: str, then: str) -> None:
+        """Move slowly to a known pose: torque on in place, then a ramp."""
         self.follower.torque(True)
         self._torque = True
         start = self.follower.read_positions()
-        target = dict(self._rest.positions)  # type: ignore[union-attr]
+        target = dict(positions)
         dur = move_duration(start, target, self.safety.rest_speed, self.safety.rest_max_s)
         self._set_state(State.PARKING)
         self._move = Move("parking", start, target, time.perf_counter(), dur, then)
-        self._phase = "parking"
-        log.info("moving to rest pose over %.2f s (then=%s)", dur, then)
+        self._phase = phase
+        log.info("%s: moving over %.2f s (then=%s)", phase, dur, then)
+
+    # ------------------------------------------------------------------ a trained model
+
+    def _start_target(self, model: RunnableModel) -> Positions:
+        return clip(model.start, self._limits)[0]  # a goal is clipped the same way
+
+    def _at_start(self, model: RunnableModel) -> bool:
+        now = self._joints.get("follower") or {}
+        return all(
+            j in now and abs(now[j] - v) <= AT_START.get(j, AT_START_DEG)
+            for j, v in self._start_target(model).items()
+        )
+
+    def _start_problem(self, model: RunnableModel) -> str | None:
+        if model.calibration and model.calibration != self._rest_sha():
+            return "calibration"
+        if self._camera_job is not None or not self._camera_fresh():
+            return "camera"
+        return None if self._at_start(model) else "not_at_start"
+
+    def _ready_model(self, cmd: Command) -> RunnableModel | ErrorMsg:
+        model = self._model
+        if model is None:
+            return self._err(cmd, ErrorCode.BUSY, "no model is loaded")
+        if cmd.args.get("model") != model.id:
+            return self._err(cmd, ErrorCode.RANGE, "another model is loaded")
+        status = model.client.status(time.perf_counter())
+        if status.state != "ready":
+            return self._err(
+                cmd, ErrorCode.BUSY, status.message or f"the model is not ready ({status.state})"
+            )
+        return model
+
+    def _policy_home(self, cmd: Command) -> Result:
+        model = self._ready_model(cmd)
+        if isinstance(model, ErrorMsg):
+            return model
+        if self._start_problem(model) == "calibration":
+            return self._err(cmd, ErrorCode.BUSY, START_PROBLEMS["calibration"])
+        self._start_move(model.start, "to_start", "idle")
         return self._ack(cmd)
+
+    def _policy_start(self, cmd: Command) -> Result:
+        model = self._ready_model(cmd)
+        if isinstance(model, ErrorMsg):
+            return model
+        values = []
+        for name, (low, high) in (("seconds", POLICY_SECONDS), ("look_every_s", POLICY_LOOK_S)):
+            value = cmd.args.get(name)
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                return self._err(cmd, ErrorCode.RANGE, f"{name} must be a number")
+            if not low <= value <= high:  # NaN too
+                return self._err(cmd, ErrorCode.RANGE, f"{name} must be {low:g} to {high:g}")
+            values.append(float(value))
+        if self._clients == 0:
+            return self._err(cmd, ErrorCode.BUSY, "no panel is open to stop the arm")
+        self.follower.torque(True)
+        self._torque = True
+        position = self.follower.read_positions()
+        self._joints = {**self._joints, "follower": position}
+        if problem := self._start_problem(model):
+            return self._err(cmd, ErrorCode.BUSY, START_PROBLEMS[problem])
+        run = PolicyRun(
+            model,
+            seconds=values[0],
+            look_every_s=values[1],
+            max_speed=self.safety.policy_max_speed,
+            position=position,
+            now=time.perf_counter(),
+        )
+        with self._lock:
+            if self._model is not model:  # replaced this very moment
+                return self._err(cmd, ErrorCode.BUSY, "another model is being loaded")
+            self._policy = run
+        self._policy_note = self._attempt = None
+        if self._clients > 0:
+            self._client_gone_at = None  # of a tab that left before this
+        self._set_state(State.POLICY)
+        self._phase = run.phase
+        log.info("model %s: run %s for %g s", model.name, run.id, run.seconds)
+        return self._ack(cmd)
+
+    def _policy_observation(self) -> dict:
+        if self._camera_job is not None:
+            raise TimeoutError("the camera is reconnecting")
+        return self.follower.observe()
+
+    def _policy_step(self, now: float) -> None:
+        run = self._policy
+        if run is None:  # should not happen
+            self._do_stop()
+            return
+        goal = run.step(now, self._policy_observation)
+        if self._trip_control_timeout(time.perf_counter()):
+            return
+        self._phase = run.phase
+        if run.ended is not None:
+            self._do_stop()
+        elif goal is not None:
+            run.sent(self._send(goal))
+
+    def _close_policy(self, dst: State) -> None:
+        """The run is over, whatever ended it: nothing the model still says counts any more."""
+        with self._lock:
+            run, self._policy = self._policy, None
+        assert run is not None
+        run.model.client.forget()
+        how = run.ended or {State.IDLE: "stop", State.ESTOP: "estop"}.get(dst, "problem")
+        seconds = round(run.elapsed(time.perf_counter()), 1)
+        self._policy_note = run.problem
+        if run.began is not None:
+            self._attempt = (run.id, how, seconds)
+        log.info("model run %s ended after %.1f s: %s %s", run.id, seconds, how, run.problem or "")
+
+    def _model_status(self, now: float) -> ModelStatus:
+        model, status = self._model, None
+        if model is not None:
+            status = model.client.status(now)
+        if model is None or status is None or status.state == "closed":
+            return ModelStatus()
+        attempt, how, seconds = self._attempt or (None, None, None)
+        connected = self._hw_connected and self._state is State.IDLE
+        return ModelStatus(
+            model=model.id,
+            name=model.name,
+            state=status.state,
+            message=status.message or self._policy_note,
+            device=status.device,
+            answer_ms=status.answer_ms,
+            at_start=self._hw_connected and self._at_start(model),
+            start_problem=self._start_problem(model) if connected else None,
+            attempt=attempt,
+            attempt_end=how,
+            attempt_s=seconds,
+        )
 
     # ------------------------------------------------------------------ recording
 
@@ -2375,6 +2567,11 @@ class Worker:
         """Act on "last web client gone" only after CLIENT_GONE_GRACE_S without a reconnect."""
         if self._client_gone_at is None:
             return
+        if self._policy is not None:
+            # No grace: the arm moves by itself, and whoever could stop it has just left.
+            self._client_gone_at = None
+            self._policy.fail("The panel that had control was closed or lost its connection.")
+            return  # the step of this tick stops the arm
         if self._clients > 0:
             rec = self._rec
             if rec is not None and not rec.stop_requested:
@@ -2520,7 +2717,14 @@ class Worker:
         return f"{rec.id}:{rec.index}:{self._phase}:{rec.phase_t0}"
 
     def _job_status(self, now: float) -> JobStatus:
-        rec = self._rec
+        rec, run = self._rec, self._policy
+        if run is not None:
+            return JobStatus(
+                phase=self._phase,
+                elapsed_s=round(run.elapsed(now), 3),
+                duration_s=run.seconds,
+                timer_running=run.began is not None,
+            )
         if rec is None:
             return JobStatus(phase=self._phase)
         phase = self._phase
@@ -2612,6 +2816,7 @@ class Worker:
             calibration=dict(self._calib),
             job=self._job_status(now),
             rest=self._rest_status(),
+            policy=self._model_status(now),
             torque=self._torque,
             camera=self._camera_status(),
             cameras=self._cameras_status(),

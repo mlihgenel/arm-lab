@@ -32,6 +32,10 @@ FAULTS: frozenset[str] = frozenset(
         "camera_open_fails",  # the cameras after the first cannot be opened
         "port_swap",
         "slow_save",
+        "policy_dies",  # these four belong to the practice model, see policy_server
+        "policy_hangs",
+        "policy_nan",
+        "policy_slow",
     }
 )
 
