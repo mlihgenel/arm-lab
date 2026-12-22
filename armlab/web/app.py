@@ -502,6 +502,10 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
             row["revision"] = (
                 commit_id(result.get("revision")) if isinstance(result, dict) else None
             )
+            # and the one part of a request: which dataset to open; never its path or target
+            params = record.get("params")
+            dataset_id = params.get("dataset_id") if isinstance(params, dict) else None
+            row["dataset_id"] = dataset_id if isinstance(dataset_id, str) else None
             visible.append(row)
         return reply(200, jobs=visible)
 

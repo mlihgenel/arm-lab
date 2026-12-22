@@ -34,7 +34,7 @@
 <script defer src="/static/alpine.min.js"></script>
 <script type="module" src="/static/js/arm3d/viewer.mjs"></script>
 </head>
-<body x-data="panel()" @keydown.window="onKey($event)" @hashchange.window="route()" :data-state="status.state" :class="{ 'setup-open': setupMode() }">
+<body x-data="panel()" @keydown.window="onKey($event)" @hashchange.window="route()" @visibilitychange.document="tabShown()" :data-state="status.state" :class="{ 'setup-open': setupMode() }">
 
   <div class="sr-only" aria-live="assertive" aria-atomic="false" aria-relevant="additions">
     <template x-for="notice in criticalAnnouncements" :key="notice.id"><span x-text="notice.text"></span></template>
@@ -67,9 +67,9 @@
 
 <!-- include: pages/datasets.html -->
 
-<!-- include: pages/models.html -->
+<!-- include: pages/training.html -->
 
-<!-- include: pages/jobs.html -->
+<!-- include: pages/activity.html -->
 
 <!-- include: pages/diagnostics.html -->
 

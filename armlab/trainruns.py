@@ -255,7 +255,7 @@ def _unconfirmed(account: str, starting: bool) -> list[str]:
         if run["state"] not in FINISHED or run["check_error"]:
             raise Refused(
                 f"It is not confirmed yet whether training {run['id']} was started. Wait a few "
-                f"minutes and check it on the Jobs page, or look at {JOBS_PAGE}"
+                f"minutes and check it on the Training page, or look at {JOBS_PAGE}"
             )
         lost.append(run["id"])
     return lost

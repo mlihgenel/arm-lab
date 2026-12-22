@@ -1,0 +1,28 @@
+                  <figure class="loss" x-data="lossChart(() => c || { points: [] }, c.scale)" x-effect="redraw()">
+                    <figcaption><b x-text="T.chartTitles[c.name]"></b>
+                      <span class="mono hint" aria-hidden="true" x-text="readout()"></span>
+                      <span class="seg" role="group" :aria-label="T.chartScale(T.chartTitles[c.name])">
+                        <template x-for="(label, key) in T.lossScales" :key="key">
+                          <button type="button" :class="{ active: chart?.scale === key }" :aria-pressed="chart?.scale === key"
+                            :disabled="key === 'log' && noLog()" :title="key === 'log' && noLog() ? T.lossNoLog : ''" @click="scale = key" x-text="label"></button>
+                        </template>
+                      </span></figcaption>
+                    <div class="loss-plot" x-ref="plot" tabindex="0" role="slider" :aria-label="T.chartTitles[c.name]"
+                      aria-valuemin="0" :aria-valuemax="Math.max(0, shown.length - 1)" :aria-valuenow="index()" :aria-valuetext="readout()"
+                      :aria-describedby="'chart-note-' + c.name"
+                      @pointermove="point($event)" @pointerdown="point($event)" @pointerleave="choose(null)" @blur="choose(null)" @keydown="key($event)">
+                      <svg :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" aria-hidden="true">
+                        <path class="grid" :d="grid()"></path>
+                        <path class="line" :d="chart?.path || ''"></path>
+                        <path class="dot" :d="marks(chart?.dots)"></path>
+                        <path class="cross" :d="hit ? `M${hit.x} ${chart.plot.top}V${chart.plot.bottom}` : ''"></path>
+                        <path class="ring" :d="marks(hit || chart?.end)"></path>
+                        <path class="now" :d="marks(hit || chart?.end)"></path>
+                      </svg>
+                      <div class="loss-ticks mono" aria-hidden="true">
+                        <template x-for="t in chart?.yTicks || []" :key="t.value"><span class="y" :style="`top:${t.y}px;width:${chart.plot.left - 8}px`" x-text="lossLabel(t.value)"></span></template>
+                        <template x-for="t in chart?.xTicks || []" :key="t.value"><span class="x" :style="`left:${t.x}px;top:${chart.plot.bottom + 6}px`" x-text="stepLabel(t.value)"></span></template>
+                      </div>
+                    </div>
+                    <p class="hint" :id="'chart-note-' + c.name" x-text="summary()"></p>
+                  </figure>

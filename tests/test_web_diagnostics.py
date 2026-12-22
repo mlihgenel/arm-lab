@@ -143,6 +143,7 @@ def test_installation_checks_moved_from_settings():
 def test_old_health_link_opens_arms():
     _run_panel_script("""
     globalThis.location = {hash:"#/health"};
+    globalThis.history = {replaceState: (a, b, url) => { location.hash = url; }};
     view.$refs={};
     for (const hash of ["#/health","#/diagnostics","#/diagnostics/invalid"]) {
       view.diagnosticTab="loop"; location.hash=hash; view.route();

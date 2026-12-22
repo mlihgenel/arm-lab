@@ -2,20 +2,39 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["setup", "control", "record", "datasets", "models", "jobs", "diagnostics", "settings"];
+const PAGES = ["setup", "control", "record", "datasets", "training", "activity", "diagnostics", "settings"];
 const CAMERA_PAGES = ["control", "record"];
 
 function parseHash(hash) {
   const match = /^#\/([a-z]+)(?:\/(.*))?$/.exec(hash || "");
-  if (match?.[1] === "health") return { page: "diagnostics", item: null };
   if (!match || !PAGES.includes(match[1])) return { page: "control", item: null };
   let item = null;
   try { item = match[2] ? decodeURIComponent(match[2]) : null; } catch (e) { /* bad escape */ }
   return { page: match[1], item };
 }
 
+// Where the pages of older versions went: bookmarks and open tabs still have their addresses.
+function movedHash(hash) {
+  const model = /^#\/models\/(.+)$/.exec(hash || "");
+  if (model) return `#/training/model/${model[1]}`;
+  if (/^#\/models\/?$/.test(hash || "")) return "#/training/models";
+  if (/^#\/health(\/|$)/.test(hash || "")) return "#/diagnostics";
+  return /^#\/jobs(\/|$)/.test(hash || "") ? "#/activity" : "";
+}
+
+// The views of the Training page: runs, models, run/<id>, model/<id>, new and new/<kind>/<id>.
+function trainingView(item) {
+  const [view, first, second] = (item || "").split("/");
+  if (view === "models") return { view };
+  if (["run", "model"].includes(view) && first) return { view, id: first };
+  if (view !== "new") return { view: "runs" };
+  return TRAIN_KINDS.includes(first) && second ? { view, kind: first, id: second } : { view };
+}
+
 const routerMixin = {
     route() {
+      const moved = movedHash(location.hash);
+      if (moved) history.replaceState(null, "", moved); // Back does not lead into the old address again
       const { page, item } = parseHash(location.hash);
       // The setup modal keeps the current page behind it. Its hash cannot dismiss it.
       if (this.setupMode()) {
@@ -26,7 +45,6 @@ const routerMixin = {
         if (this.cfg || this.statusReady) location.hash = "#/control";
         return;
       }
-      if (page === "diagnostics" && location.hash.startsWith("#/health")) location.hash = "#/diagnostics";
       const changed = page !== this.page;
       this.page = page;
       diagnosticOwner = page === "diagnostics" ? this : null;
@@ -40,14 +58,11 @@ const routerMixin = {
         }
       }
       this.selected = page === "datasets" ? item : null;
-      this.modelId = page === "models" ? item : null;
       this.upload = null;
-      this.trainForm = null;
-      this.trainReview = null;
       this.deleteConfirm = null;
       this.episodesToDelete = "";
       this.pinDataset();
-      this.loadModel();
+      this.routeTraining(page === "training" ? item : null, changed);
       if (!changed) return;
       this.recordResult = null;
       this.recordEnds += 1;
@@ -56,9 +71,9 @@ const routerMixin = {
         this.loadDatasets();
         this.loadTargets();
       }
-      if (page === "models") this.loadDatasets(); // to choose one to train with
-      if (page === "jobs") this.loadJobs();
-      if (page === "jobs" || page === "models") this.loadTraining();
+      if (page === "training") this.loadDatasets(); // to choose one to train with
+      if (page === "activity") this.loadJobs();
+      if (this.trainingShown()) this.loadTraining();
       this.syncCamera(); // no stream on pages without the camera
     },
     // Tab title: the page, the device and its computer, and a red dot while a session records, so it shows from another tab.

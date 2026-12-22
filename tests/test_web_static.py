@@ -253,7 +253,7 @@ def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
     assert "Content-Security-Policy" not in html  # images stay same-origin files, no data: needed
 
 
-PAGES = ("control", "record", "datasets", "models", "jobs", "diagnostics", "settings")
+PAGES = ("control", "record", "datasets", "training", "activity", "diagnostics", "settings")
 
 
 def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
@@ -281,8 +281,9 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const sent = [];
 const location = { hash: "" };
+const history = { replaceState: (a, b, url) => { location.hash = url; } };
 const context = vm.createContext({
-  assert, location, setTimeout, clearTimeout,
+  assert, location, history, setTimeout, clearTimeout,
   fetch: async (url, options) => {
     sent.push([url, options?.method || "GET"]);
     return { ok: false };
@@ -430,8 +431,9 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const sent = [];
 const location = { hash: "" };
+const history = { replaceState: (a, b, url) => { location.hash = url; } };
 const context = vm.createContext({
-  assert, location, setTimeout, clearTimeout, assert,
+  assert, location, history, setTimeout, clearTimeout, assert,
   fetch: async (url, options) => {
     if (options?.body) sent.push(JSON.parse(options.body));
     return {ok: true, json: async () => ({user: "tester"})};

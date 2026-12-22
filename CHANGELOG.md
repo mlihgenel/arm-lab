@@ -15,14 +15,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - Record the exact Hub data commit and check the uploaded files at that revision.
-- See and copy an upload's data commit in Datasets and Jobs.
+- See and copy an upload's data commit in Datasets and Activity.
 - Verify SSH copies by content and flag same-size changes in transfer previews.
 - Train ACT on Hugging Face Jobs from an uploaded dataset, in the panel or with `armlab train`: the most it can cost is shown and approved first, and the model is checked on the Hub.
-- Follow a training in Jobs: its loss chart, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
-- See the models of your trainings on the new Models page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
+- Follow a training on its own page: a progress bar, its loss and L1 charts, the learning rate, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
+- See the models of your trainings on the Training page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
 
 ### Changed
 
+- The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.
+- The menu shows how many background tasks are waiting or running, and a notice tells when one ends while another page is open.
 - The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
 
 - Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.

@@ -645,24 +645,59 @@
   .doctor-check-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .doctor-detail, .doctor-checks .hint { margin-top: 5px; overflow-wrap: anywhere; }
 
-  /* jobs */
-  .panel > .hint + .scroll, .panel > .hint + .jobs { margin-top: 12px; }
-  .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .jobs li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: var(--bw) solid var(--line); border-radius: var(--r); }
-  .jobs li > .tag { margin-left: 0; }
-  .jobs li > button:first-of-type { margin-left: auto; }
-  .jobs .job-error { flex-basis: 100%; overflow-wrap: anywhere; }
-  .jobs .late { color: var(--warn); }
-  .jobs pre.log { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
+  .panel > .hint + .scroll { margin-top: 12px; }
   .upload { display: grid; gap: 8px; margin: 8px 0; }
   .upload .check { display: flex; align-items: center; gap: 8px; }
-  .jobs-panel + .jobs-panel { margin-top: 16px; }
-  .jobs li > a { color: inherit; overflow-wrap: anywhere; }
-  .jobs li > .confirm { flex-basis: 100%; margin-top: 0; }
-  .loss { flex-basis: 100%; min-width: 0; margin: 4px 0; }
-  .loss figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  /* training: the Training and Activity pages */
+  .training-page, .activity-page { display: grid; gap: 14px; }
+  .training-page > *, .activity-page > *, .training-page article { min-width: 0; }
+  .training-page article { display: grid; gap: 14px; }
+  .training-page .hint, .activity-page .hint { color: var(--ink-2); }
+  .training-page .hint .ink { color: var(--ink); }
+  .training-page .scroll { margin-top: 12px; }
+  .train-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 20px; }
+  .train-head .tabs { flex: 1 1 auto; }
+  .back { justify-self: start; padding: 6px 0; }
+  .view-title { font-size: 20px; overflow-wrap: anywhere; }
+  .work-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+  .work-list > li { display: grid; gap: 8px; min-width: 0; padding: 12px 16px; background: var(--raised); border: var(--bw) solid var(--line); border-radius: var(--r); }
+  .work-list p, .run-step { overflow-wrap: anywhere; }
+  .work-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .work-head .tag { margin-left: 0; }
+  .work-name { font-weight: 600; overflow-wrap: anywhere; }
+  .work-end { margin-left: auto; }
+  .work-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; }
+  .work-actions .revision { margin-right: auto; }
+  .work-list pre.log, .training-page pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .training-page .btn + pre.log { margin-top: 10px; }
+  .late { color: var(--warn); }
+  .links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+  .progress { position: relative; }
+  .progress.big { height: 16px; border-radius: 8px; }
+  .progress.warn > span { background: var(--warn-mark); }
+  .progress.bad > span { background: var(--danger); }
+  .progress.off > span { background: var(--ink-3); }
+  .progress > i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; }
+  .model-actions { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+  .model-actions > div { max-width: 340px; }
+  .train-new { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; align-items: start; }
+  .train-form fieldset { display: grid; gap: 14px; min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+  .train-form select, .train-form input { width: 100%; }
+  .choices { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+  .choices a { display: inline-block; padding: 8px 0; overflow-wrap: anywhere; }
+  .strip-link { padding: 10px 16px; background: var(--info-bg); border-radius: var(--r); }
+  .loading { animation: appear 1ms 300ms both; }  /* a quick answer shows no "Loading" */
+  @keyframes appear { from { opacity: 0; } }
+  .navlink .count { min-width: 22px; margin-left: auto; padding: 1px 6px; font: 600 12px/18px var(--sans); text-align: center; color: var(--ink); background: var(--line); border-radius: 11px; }
+  @media (max-width: 900px) {
+    .navlink { position: relative; }
+    .navlink .count { position: absolute; top: 1px; left: calc(50% + 4px); min-width: 18px; padding: 0 4px; line-height: 16px; }
+  }
+  .loss { min-width: 0; margin: 0; padding: 12px 16px; background: var(--raised); border: var(--bw) solid var(--line); border-radius: var(--r); }
+  .loss figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
   .loss figcaption .seg { margin-left: auto; }
-  .loss-plot { position: relative; height: 200px; overflow: hidden; touch-action: pan-y; }
+  .loss-plot { position: relative; height: 240px; overflow: hidden; touch-action: pan-y; }
   .loss-plot svg { position: absolute; inset: 0; }
   .loss-plot path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   .loss-plot .grid { stroke: var(--line); stroke-width: 1; }

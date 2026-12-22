@@ -1,0 +1,31 @@
+          <template x-for="m in [selectedModel()].filter(Boolean)" :key="m.id">
+            <article>
+              <div class="work-head"><h2 class="view-title mono" tabindex="-1" x-init="focusTitle($el)" x-text="m.name"></h2>
+                <span class="tag" :class="{ ok: m.finished }" x-text="m.state"></span></div>
+              <div class="model-actions">
+                <div><button type="button" class="btn primary" :disabled="Boolean(modelWhy(m, 'resume'))" aria-describedby="resume-why"
+                    @click="location.hash = '#/training/new/resume/' + m.id" x-text="T.modelResume"></button>
+                  <p class="why" id="resume-why" role="status" x-text="modelWhy(m, 'resume')"></p></div>
+                <div><button type="button" class="btn" :disabled="Boolean(modelWhy(m, 'finetune'))" aria-describedby="finetune-why"
+                    @click="location.hash = '#/training/new/finetune/' + m.id" x-text="T.modelFinetune"></button>
+                  <p class="why" id="finetune-why" x-text="modelWhy(m, 'finetune')"></p></div>
+              </div>
+              <section class="panel">
+                <h3 x-text="T.details"></h3>
+                <dl class="facts">
+                  <dt x-text="T.modelSteps"></dt><dd class="mono" x-text="m.steps"></dd>
+                  <dt x-text="T.modelLoss"></dt><dd class="mono" x-text="m.loss"></dd>
+                  <dt x-text="T.modelData"></dt><dd><span class="mono path" x-text="m.data"></span>
+                    <code x-text="(m.dataRevision || '').slice(0, 7)" :title="m.dataRevision"></code></dd>
+                  <dt x-text="T.modelOrigin"></dt><dd><span x-text="m.origin"></span>
+                    <a class="mono path" x-show="m.parentHref" :href="m.parentHref || null" x-text="m.parent"></a>
+                    <span class="mono path" x-show="m.parent && !m.parentHref" x-text="m.parent"></span></dd>
+                  <dt x-show="m.revision" x-text="T.revisionLabel"></dt>
+                  <dd x-show="m.revision"><code x-text="m.revision.slice(0, 7)" :title="m.revision"></code></dd>
+                  <dt x-text="T.trainStarted"></dt><dd class="mono" x-text="m.date"></dd>
+                </dl>
+                <p class="links"><a :href="m.run" x-text="T.modelRun"></a>
+                  <a :href="m.url" target="_blank" rel="noopener noreferrer" x-text="T.modelOnHub"></a></p>
+              </section>
+            </article>
+          </template>

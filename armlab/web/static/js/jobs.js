@@ -1,11 +1,13 @@
 "use strict";
-// Background jobs: the Jobs page and the actions that start one.
+// Background jobs: the Activity page, their count in the menu and the actions that start one.
 
 const JOBS_URL = "/api/jobs";
 const HUB_URL = "/api/hub";
 const TARGETS_URL = "/api/targets";
 const JOB_ACTIVE = ["queued", "running"];
-const JOBS_POLL_MS = 2000;
+const JOBS_POLL_MS = 2000; // while the Activity page is open
+const JOBS_COUNT_MS = 10000; // elsewhere, and only while one is waiting or running
+const JOBS_KEEP_DATA = ["delete_episodes", "import_folder", "import_hub"]; // the source is only read
 
 // "2, 5-7" as shown in the panel (from 1) -> [1, 4, 5, 6] (from 0); null when not understood.
 function parseEpisodes(text) {
@@ -66,6 +68,7 @@ const jobsMixin = {
         if (mine !== this.jobsLoop) return; // a newer load took over
         this.jobs = jobs;
         this.jobsError = false;
+        this.tellFinishedJobs();
         if (this.jobLog) await this.loadJobLog(this.jobLog.id);
       } catch (e) {
         if (mine !== this.jobsLoop) return;
@@ -73,20 +76,57 @@ const jobsMixin = {
       }
       if (mine !== this.jobsLoop) return;
       clearTimeout(this.jobsTimer);
-      if (this.page === "jobs") this.jobsTimer = setTimeout(() => this.loadJobs(), JOBS_POLL_MS);
+      const wait = this.page === "activity" ? JOBS_POLL_MS : this.activeJobs() ? JOBS_COUNT_MS : 0;
+      // a hidden tab stops here; tabShown() goes on
+      if (wait) this.jobsTimer = setTimeout(() => { if (!document.hidden) this.loadJobs(); }, wait);
+    },
+    tabShown() {
+      if (!document.hidden && this.paired && (this.page === "activity" || this.activeJobs())) this.loadJobs();
+    },
+    activeJobs() { return this.jobs.filter((j) => JOB_ACTIVE.includes(j.state)).length; },
+    // A notice for each job that ended while another page was open.
+    tellFinishedJobs() {
+      const ended = this.jobs.filter((j) => !JOB_ACTIVE.includes(j.state));
+      const news = this.jobsTold ? ended.filter((j) => !this.jobsTold.includes(j.id)) : [];
+      this.jobsTold = this.jobsTold ? [...this.jobsTold, ...news.map((j) => j.id)] : ended.map((j) => j.id);
+      if (!news.length || this.page === "activity") return;
+      const text = news.map((j) => T.jobEnded(T.jobNames[j.kind] || T.jobKinds[j.kind] || j.kind,
+        T.jobEnds[j.state] || j.state, j.dataset)).join(" \u00b7 ");
+      this.showToast(text, { kind: news.every((j) => j.state === "done") ? "success" : "error" });
     },
     jobRows() {
-      return this.jobs.map((j) => ({
-        id: j.id,
-        kind: T.jobKinds[j.kind] || j.kind,
-        dataset: j.dataset || T.none,
-        state: T.jobStates[j.state] || j.state,
-        bad: j.state === "failed" || j.state === "lost",
-        active: JOB_ACTIVE.includes(j.state),
-        note: j.state === "running" ? j.phase || "" : j.message || "",
-        date: shortDate(j.created_at),
-        revision: j.revision || "",
-      }));
+      return this.jobs.map((j) => {
+        const running = j.state === "running";
+        // finished only when the job says so: a full bar would promise too much
+        const fraction = running && Number.isFinite(j.progress)
+          ? Math.min(99, Math.max(0, Math.floor(100 * j.progress))) / 100 : null;
+        const safe = j.state === "lost" && JOBS_KEEP_DATA.includes(j.kind) ? T.jobDataSafe : "";
+        const bad = j.state === "failed" || j.state === "lost";
+        return {
+          id: j.id,
+          kind: T.jobKinds[j.kind] || j.kind,
+          dataset: j.dataset || T.none,
+          href: j.dataset_id ? `#/datasets/id:${j.dataset_id}` : "",
+          group: running ? "running" : j.state === "queued" ? "queued" : "finished",
+          state: T.jobStates[j.state] || j.state,
+          mark: j.state === "done" ? "\u2713" : bad ? "\u2717" : "",
+          bad,
+          active: JOB_ACTIVE.includes(j.state),
+          running,
+          fraction,
+          note: running ? [fraction === null ? "" : T.percent(fraction), j.phase].filter(Boolean).join(" \u00b7 ")
+            : j.state === "queued" ? (this.recordingActive() ? T.jobAfterRecording : "")
+              : [j.message, safe].filter(Boolean).join(" \u00b7 "),
+          date: shortDate(j.created_at),
+          revision: j.revision || "",
+        };
+      });
+    },
+    jobGroups() {
+      const rows = this.jobRows();
+      return Object.entries(T.jobGroups)
+        .map(([key, title]) => ({ key, title, rows: rows.filter((r) => r.group === key) }))
+        .filter((group) => group.rows.length);
     },
     async loadJobLog(id) {
       const mine = ++this.jobLogRequest;
@@ -121,7 +161,7 @@ const jobsMixin = {
       }
       await this.loadJobs();
     },
-    // Starts a job and shows the Jobs page; returns the reason when it was refused.
+    // Starts a job and shows the Activity page; returns the reason when it was refused.
     async submitJob(kind, row, params, onConflict) {
       try {
         const r = await panelFetch(JOBS_URL, {
@@ -136,7 +176,8 @@ const jobsMixin = {
       } catch (e) {
         return e.message;
       }
-      if (this.selectedDataset()?.id === row.id) location.hash = "#/jobs";
+      if (this.selectedDataset()?.id === row.id) location.hash = "#/activity";
+      else this.loadJobs(); // for the count in the menu
       return "";
     },
     // The upload form of the drawer: who is logged in, and the suggested repository name.
