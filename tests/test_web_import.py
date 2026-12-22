@@ -175,3 +175,375 @@ def test_device_roots_and_home_are_allowed(tmp_path, monkeypatch):
     assert {tmp_path.resolve(), (tmp_path / "out").resolve(), (tmp_path / "old").resolve()} <= set(
         roots
     )
+
+
+# ------------------------------------------------------------------ panel import UI
+
+
+_PLAN = """
+const samplePlan = (more = {}) => ({
+  name: "pick_cube", name_free: true, episodes: 10, frames: 6000, fps: 30, duration_s: 200,
+  robot_type: "so101_follower", cameras: [{ name: "front", width: 640, height: 480 }],
+  tasks: ["Pick up the cube"], tasks_more: 0, files: 12, skipped: 1,
+  bytes: 212_000_000, free_bytes: 210_000_000_000, license: null, private: null, revision: null,
+  problems: [], warnings: [], training_problems: [], approval: "a".repeat(64), ...more,
+});
+"""
+
+
+def test_add_address_is_not_a_dataset_name():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script("""
+    globalThis.location = { hash: "#/datasets/add" };
+    globalThis.history = { replaceState() {} };
+    view.$refs = {};
+    view.operator = true;
+    view.datasetsLoaded = true;
+    view.datasets = [{ dataset_id: "id-add", name: "add", root_kind: "write" }];
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      calls.push(url);
+      return { ok: true, json: async () => ({
+        ok: true, path: "/data/u", parent: null, shortcuts: [], folders: [], truncated: false,
+      }) };
+    };
+    view.route();
+    assert.equal(view.page, "datasets");
+    assert.equal(view.datasetAdd, true);
+    assert.equal(view.selected, null);
+    assert.equal(location.hash, "#/datasets/add");
+    // A real dataset literally named "add" still opens by its id.
+    location.hash = "#/datasets/id:id-add";
+    view.route();
+    assert.equal(view.datasetAdd, false);
+    assert.equal(view.selectedDataset().id, "id-add");
+    """)
+
+
+def test_source_names_the_agent_computer():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script("""
+    view.cfg = { name: "bench", host: "orin-nano" };
+    assert.ok(view.importComputerLabel().includes("orin-nano"));
+    assert.ok(view.importOtherComputerNote().includes("orin-nano"));
+    view.cfg = { name: "bench" };
+    assert.ok(view.importComputerLabel().length > 0);
+    """)
+
+
+def test_import_steps_and_messages():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    globalThis.location = { hash: "#/datasets/add" };
+    globalThis.history = { replaceState() {} };
+    view.$refs = {};
+    view.operator = true;
+    view.cfg = { name: "bench", host: "lab-pc" };
+    const calls = [];
+    let jobs = [];
+    let datasets = [];
+    globalThis.fetch = async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      calls.push([url, body]);
+      if (url === "/api/import/folders") {
+        return { ok: true, json: async () => ({
+          ok: true, path: "/data/u", parent: null,
+          shortcuts: [{ name: "Home", path: "/data/u" }],
+          folders: [{ name: "pick_cube", path: "/data/u/pick_cube", dataset: true }],
+          truncated: false,
+        }) };
+      }
+      if (url === "/api/import/preview") {
+        return { ok: true, json: async () => ({ ok: true, plan: samplePlan() }) };
+      }
+      if (url === "/api/import") {
+        jobs = [{ id: "j1", kind: "import_folder", dataset: "pick_cube", state: "running",
+          progress: 0.4, phase: "copying", created_at: "2026-12-22T20:00:00" }];
+        return { ok: true, status: 202, json: async () => ({ ok: true, id: "j1" }) };
+      }
+      if (url === "/api/jobs") return { ok: true, json: async () => ({ jobs }) };
+      if (url === "/api/datasets") return { ok: true, json: async () => ({ datasets }) };
+      return { ok: true, json: async () => ({}) };
+    };
+    view.route();
+    await view.loadImportFolders();
+    assert.equal(view.importStep, "choose");
+    assert.equal(view.importFolder.folders.length, 1);
+    view.pickImportFolder(view.importFolder.folders[0]);
+    assert.equal(view.importPath, "/data/u/pick_cube");
+    await view.previewImport();
+    assert.equal(view.importStep, "check");
+    assert.equal(view.importName, "pick_cube");
+    assert.equal(view.importCanStart(), true);
+    await view.startImport();
+    assert.equal(view.importStep, "copy");
+    assert.equal(view.importJobId, "j1");
+    assert.equal(view.importJob().state, "running");
+    // Finish the job: dataset list refreshes and next step points to Upload (folder import).
+    jobs = [{ id: "j1", kind: "import_folder", dataset: "pick_cube", state: "done",
+      progress: 1, phase: "done", message: "added", created_at: "2026-12-22T20:00:00" }];
+    datasets = [{ dataset_id: "new-1", name: "pick_cube", root_kind: "write",
+      recording_status: "complete", imported: { source: "folder" } }];
+    await view.loadJobs();
+    assert.equal(view.importJob().state, "done");
+    assert.equal(view.importResultDataset().id, "new-1");
+    assert.equal(view.importNextStep().command, "upload");
+    """
+    )
+
+
+def test_add_is_closed_while_there_are_problems():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    view.operator = true;
+    view.datasetAdd = true;
+    view.importStep = "check";
+    view.importName = "pick_cube";
+    view.importReviewed = { source: "folder", path: "/data/u/pick_cube" };
+    view.importPlan = samplePlan({ problems: ["Not enough free space"] });
+    assert.equal(view.importCanStart(), false);
+    assert.ok(view.importStartWhy().includes("Not enough free space"));
+    // Clearing blocking problems but giving an invalid name still keeps Add closed.
+    view.importPlan = samplePlan({ problems: [] });
+    view.importName = "Bad Name!";
+    assert.equal(view.importCanStart(), false);
+    assert.ok(view.importStartWhy().length > 0);
+    // Existing writable dataset name also blocks Add.
+    view.datasets = [{ dataset_id: "d1", name: "pick_cube", root_kind: "write" }];
+    view.importName = "pick_cube";
+    assert.equal(view.importCanStart(), false);
+    view.importName = "pick_cube-2";
+    assert.equal(view.importCanStart(), true);
+    """
+    )
+
+
+def test_leaving_the_page_keeps_the_job_running():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script("""
+    globalThis.location = { hash: "#/datasets/add" };
+    globalThis.history = { replaceState() {} };
+    view.$refs = {};
+    view.operator = true;
+    view.datasetAdd = true;
+    view.importStep = "copy";
+    view.importJobId = "j9";
+    view.importJobName = "pick_cube";
+    view.jobs = [{ id: "j9", kind: "import_folder", dataset: "pick_cube", state: "running",
+      progress: 0.5, phase: "copying", created_at: "2026-12-22T20:00:00" }];
+    const cancelled = [];
+    globalThis.fetch = async (url) => {
+      if (url.includes("/cancel")) cancelled.push(url);
+      return { ok: true, json: async () => ({ jobs: view.jobs, datasets: [], targets: [] }) };
+    };
+    location.hash = "#/control";
+    view.route();
+    assert.equal(cancelled.length, 0);
+    assert.equal(view.importJobId, "j9");
+    // Returning to #/datasets/add shows the running job again.
+    location.hash = "#/datasets/add";
+    view.route();
+    assert.equal(view.datasetAdd, true);
+    assert.equal(view.importStep, "copy");
+    assert.equal(view.importJob().id, "j9");
+    """)
+
+
+def test_a_late_preview_opens_nothing():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    globalThis.location = { hash: "#/datasets/add" };
+    globalThis.history = { replaceState() {} };
+    view.$refs = {};
+    view.operator = true;
+    view.page = "datasets";
+    view.datasetAdd = true;
+    view.importSource = "folder";
+    view.importPath = "/data/u/a";
+    let resolvePreview;
+    globalThis.fetch = (url) => {
+      if (url === "/api/import/preview") {
+        return new Promise((resolve) => { resolvePreview = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ datasets: [], targets: [] }) });
+    };
+    const pending = view.previewImport();
+    // 1. User switches source before preview finishes -> late reply must be ignored.
+    view.setImportSource("hub");
+    resolvePreview({ ok: true, json: async () => ({ ok: true, plan: samplePlan() }) });
+    await pending;
+    assert.equal(view.importPlan, null);
+    assert.equal(view.importStep, "choose");
+
+    // 2. User leaves #/datasets/add before preview finishes -> late reply must be ignored.
+    view.importRepo = "me/demo";
+    const pending2 = view.previewImport();
+    location.hash = "#/control";
+    view.route();
+    resolvePreview({ ok: true, json: async () => ({ ok: true, plan: samplePlan() }) });
+    await pending2;
+    assert.equal(view.importPlan, null);
+    assert.equal(view.importStep, "choose");
+    """
+    )
+
+
+def test_what_was_previewed_is_what_is_sent():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    view.operator = true;
+    view.datasetAdd = true;
+    view.importSource = "hub";
+    view.importRepo = "me/demo";
+    view.importRevision = "main";
+    const sent = [];
+    globalThis.fetch = async (url, opts) => {
+      const body = opts?.body ? JSON.parse(opts.body) : null;
+      sent.push([url, body]);
+      if (url === "/api/import/preview") {
+        return { ok: true, json: async () => ({
+          ok: true, plan: samplePlan({ revision: "c".repeat(40), approval: "d".repeat(64) }),
+        }) };
+      }
+      if (url === "/api/import") {
+        return { ok: true, status: 202, json: async () => ({ ok: true, id: "j2" }) };
+      }
+      return { ok: true, json: async () => ({ jobs: [] }) };
+    };
+    await view.previewImport();
+    // Mutating the input fields after preview drops the preview so stale source is never sent.
+    view.importSourceChanged();
+    assert.equal(view.importPlan, null);
+    // Preview again and submit: exact previewed source + approval are sent.
+    await view.previewImport();
+    view.importName = "my_demo";
+    await view.startImport();
+    const startCall = sent.find(([url]) => url === "/api/import");
+    assert.deepEqual(JSON.parse(JSON.stringify(startCall[1])), {
+      source: "hub", repo_id: "me/demo", revision: "main",
+      name: "my_demo", approval: "d".repeat(64),
+    });
+    """
+    )
+
+
+def test_double_click_starts_one_import():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    view.operator = true;
+    view.datasetAdd = true;
+    view.importStep = "check";
+    view.importName = "pick_cube";
+    view.importPlan = samplePlan();
+    view.importReviewed = { source: "folder", path: "/data/u/pick_cube" };
+    const starts = [];
+    let finish;
+    globalThis.fetch = (url) => {
+      if (url === "/api/import") {
+        starts.push(url);
+        return new Promise((resolve) => { finish = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ jobs: [] }) });
+    };
+    // detail > 1 is ignored.
+    assert.equal(await view.startImport({ detail: 2 }), undefined);
+    assert.equal(starts.length, 0);
+    // Concurrent clicks send only one request.
+    const first = view.startImport({ detail: 1 });
+    const second = view.startImport({ detail: 1 });
+    finish({ ok: true, status: 202, json: async () => ({ ok: true, id: "j3" }) });
+    await Promise.all([first, second]);
+    assert.equal(starts.length, 1);
+    """
+    )
+
+
+def test_viewer_cannot_add():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    view.operator = false;
+    view.datasetAdd = true;
+    view.importPath = "/data/u/pick_cube";
+    view.importPlan = samplePlan();
+    view.importReviewed = { source: "folder", path: "/data/u/pick_cube" };
+    view.importName = "pick_cube";
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      calls.push(url);
+      return { ok: true, json: async () => ({}) };
+    };
+    assert.equal(view.importCanCheck(), false);
+    assert.equal(view.importCanStart(), false);
+    assert.equal(view.importStartWhy(), T.viewOnlyWhy);
+    await view.loadImportFolders();
+    await view.previewImport();
+    await view.startImport();
+    assert.equal(calls.length, 0);
+    """
+    )
+
+
+def test_folder_names_are_shown_as_text():
+    from armlab.web import page as panel_page
+
+    html = panel_page.render()
+    assert "x-html" not in html
+    assert 'href="#/datasets/add"' in html or "openDatasetAdd" in html
+    assert "importFolder" in html
+    assert "importPlan" in html
+
+
+def test_failed_import_try_again_keeps_inputs_and_review_again_drops_plan():
+    from tests.test_web_static import _run_panel_script
+
+    _run_panel_script(
+        _PLAN
+        + """
+    view.operator = true;
+    view.datasetAdd = true;
+    view.importSource = "folder";
+    view.importPath = "/data/u/pick_cube";
+    view.importName = "pick_cube";
+    view.importStep = "check";
+    view.importPlan = samplePlan();
+    view.importReviewed = { source: "folder", path: "/data/u/pick_cube" };
+    globalThis.fetch = async () => ({
+      ok: false, status: 409, json: async () => ({ error: "The source changed.", review: true }),
+    });
+    await view.startImport({ detail: 1 });
+    assert.equal(view.importError, "The source changed.");
+    assert.equal(view.importPlan, null);
+    assert.equal(view.importStep, "choose");
+    assert.equal(view.importPath, "/data/u/pick_cube");
+    // Try again after a failed job keeps the typed path and name.
+    view.importJobId = "j-fail";
+    view.importJobName = "pick_cube";
+    view.importStep = "copy";
+    view.importTryAgain();
+    assert.equal(view.importStep, "choose");
+    assert.equal(view.importJobId, null);
+    assert.equal(view.importPath, "/data/u/pick_cube");
+    assert.equal(view.importName, "pick_cube");
+    """
+    )

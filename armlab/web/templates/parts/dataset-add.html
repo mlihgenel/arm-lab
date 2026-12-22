@@ -1,0 +1,180 @@
+      <template x-if="datasetAdd">
+        <article class="import-flow" x-effect="operator && importStep === 'choose' && importSource === 'folder' && !importFolder && !importFolderLoading && !importFolderError && loadImportFolders()">
+          <a class="back" href="#/datasets"><span aria-hidden="true">←</span> <span x-text="T.datasetsBack"></span></a>
+          <div class="import-head">
+            <h2 class="view-title" tabindex="-1" x-init="focusTitle($el)" x-text="T.importTitle"></h2>
+            <ol class="import-steps" :aria-label="T.importStepsLabel">
+              <template x-for="(label, i) in T.importSteps" :key="label">
+                <li :class="{ done: importStepIndex() > i, current: importStepIndex() === i }" :aria-current="importStepIndex() === i ? 'step' : false">
+                  <span class="step-num" x-text="importStepIndex() > i ? '✓' : (i + 1)"></span>
+                  <span x-text="label"></span>
+                </li>
+              </template>
+            </ol>
+          </div>
+
+          <p class="bad" role="alert" x-show="!operator" x-text="T.viewOnlyWhy"></p>
+          <p class="bad" role="alert" x-show="importError" x-text="importError"></p>
+
+          <!-- Step 1: Choose source and location -->
+          <div class="import-stage" x-show="importStep === 'choose'">
+            <div class="import-sources" role="group" :aria-label="T.importSourceLabel">
+              <button type="button" class="source-card" :class="{ active: importSource === 'folder' }" :aria-pressed="importSource === 'folder'"
+                :disabled="!operator" @click="setImportSource('folder')">
+                <strong x-text="importComputerLabel()"></strong>
+                <span class="hint" x-text="T.importFolderNote"></span>
+              </button>
+              <button type="button" class="source-card" :class="{ active: importSource === 'hub' }" :aria-pressed="importSource === 'hub'"
+                :disabled="!operator" @click="setImportSource('hub')">
+                <strong x-text="T.hubTitle"></strong>
+                <span class="hint" x-text="T.importHubNote"></span>
+              </button>
+            </div>
+
+            <div class="import-folder-wrap" x-show="importSource === 'folder'">
+              <section class="panel import-browser" :aria-label="T.importFoldersLabel">
+                <div class="import-shortcuts">
+                  <template x-for="s in importFolder?.shortcuts || []" :key="s.path">
+                    <button type="button" class="btn quiet" :class="{ active: importFolder?.path === s.path }"
+                      :disabled="!operator || importFolderLoading" @click="loadImportFolders(s.path)" x-text="s.name"></button>
+                  </template>
+                </div>
+                <div class="import-entries">
+                  <div class="import-pathbar">
+                    <button type="button" class="btn small" :disabled="!operator || importFolderLoading || !importFolder?.parent"
+                      :aria-label="T.importUp" @click="importFolder?.parent && loadImportFolders(importFolder.parent)">↑</button>
+                    <span class="mono" x-text="importFolder?.path || T.none"></span>
+                  </div>
+                  <p class="bad" role="alert" x-show="importFolderError" x-text="importFolderError"></p>
+                  <p class="hint" x-show="importFolderLoading" x-text="T.loading"></p>
+                  <p class="hint" x-show="!importFolderLoading && importFolder && !importFolder.folders.length" x-text="T.importNoFolders"></p>
+                  <ul class="folder-list" x-show="importFolder?.folders?.length">
+                    <template x-for="f in importFolder?.folders || []" :key="f.path">
+                      <li>
+                        <button type="button" :class="{ active: importPath === f.path }" :aria-pressed="importPath === f.path"
+                          :disabled="!operator" @click="pickImportFolder(f)">
+                          <span class="folder-name" x-text="f.name"></span>
+                          <span class="tag ok" x-show="f.dataset" x-text="T.importDatasetTag"></span>
+                          <span class="dim" aria-hidden="true" x-show="!f.dataset">›</span>
+                        </button>
+                      </li>
+                    </template>
+                  </ul>
+                  <p class="hint" x-show="importFolder?.truncated" x-text="T.importTruncated"></p>
+                </div>
+              </section>
+              <div class="dataset-form import-manual">
+                <label for="import-path"><span x-text="T.importTypePath"></span>
+                  <input id="import-path" type="text" class="mono" x-model="importPath" :disabled="!operator"
+                    @input="importSourceChanged()" autocomplete="off" spellcheck="false" :placeholder="T.importPathPlaceholder"></label>
+                <p class="hint" x-text="importOtherComputerNote()"></p>
+              </div>
+            </div>
+
+            <div class="panel dataset-form" x-show="importSource === 'hub'">
+              <fieldset :disabled="!operator">
+                <label for="import-repo"><span x-text="T.importRepoLabel"></span>
+                  <input id="import-repo" type="text" class="mono" x-model="importRepo" @input="importSourceChanged()"
+                    autocomplete="off" spellcheck="false" :placeholder="T.importRepoPlaceholder"></label>
+                <label for="import-rev"><span x-text="T.importRevLabel"></span>
+                  <input id="import-rev" type="text" class="mono" x-model="importRevision" @input="importSourceChanged()"
+                    autocomplete="off" spellcheck="false" :placeholder="T.importRevPlaceholder"></label>
+              </fieldset>
+            </div>
+
+            <div class="import-bar">
+              <p class="hint" x-text="importSource === 'folder' ? T.importReadOnlyNote : T.importHubReadNote"></p>
+              <p class="why" id="import-check-why" x-show="importCheckWhy()" x-text="importCheckWhy()"></p>
+              <button type="button" class="btn primary big" :disabled="!importCanCheck()" aria-describedby="import-check-why"
+                @click="previewImport($event)" x-text="importChecking ? T.importChecking : T.importCheckBtn"></button>
+            </div>
+          </div>
+
+          <!-- Step 2: Check preview and pick name -->
+          <div class="import-stage" x-show="importStep === 'check' && importPlan">
+            <div class="dataset-columns">
+              <section class="panel">
+                <h3 x-text="T.importFoundTitle"></h3>
+                <dl class="fact-grid">
+                  <template x-for="f in importFacts()" :key="f.label">
+                    <div :class="{ wide: f.mono }"><dt x-text="f.label"></dt><dd :class="{ mono: f.mono }" x-text="f.value"></dd></div>
+                  </template>
+                </dl>
+              </section>
+              <section class="panel">
+                <h3 x-text="T.checksTitle"></h3>
+                <ul class="dataset-checks">
+                  <template x-for="(c, i) in importChecks()" :key="i">
+                    <li><span :class="c.tone" aria-hidden="true" x-text="c.mark"></span>
+                      <div><strong x-text="c.text"></strong><p class="hint" x-show="c.note" x-text="c.note"></p></div></li>
+                  </template>
+                </ul>
+              </section>
+            </div>
+
+            <section class="panel dataset-form">
+              <div class="row">
+                <label for="import-name"><span x-text="T.importNameLabel"></span>
+                  <input id="import-name" type="text" class="mono" x-model="importName" maxlength="64"
+                    @input="importError = ''" :disabled="!operator || importSubmitting" :aria-invalid="Boolean(importNameError())"
+                    aria-describedby="import-name-hint" autocomplete="off" spellcheck="false"></label>
+                <p id="import-name-hint" :class="importNameError() ? 'bad' : 'hint'"
+                  x-text="importNameError() || (importPlan?.name_free ? T.importNameFree : T.importNameSuggested)"></p>
+              </div>
+            </section>
+
+            <div class="import-bar">
+              <button type="button" class="btn big" :disabled="importSubmitting" @click="importBackToChoose()" x-text="T.setup.back"></button>
+              <p class="why" id="import-start-why" x-show="importStartWhy()" x-text="importStartWhy()"></p>
+              <button type="button" class="btn primary big" :disabled="!importCanStart()" aria-describedby="import-start-why"
+                @click="startImport($event)" x-text="importSubmitting ? T.importStarting : T.importAdd"></button>
+            </div>
+          </div>
+
+          <!-- Step 3: Copying / Done / Failed -->
+          <div class="import-stage" x-show="importStep === 'copy'">
+            <section class="panel import-progress" x-show="importJobActive()">
+              <div class="work-head">
+                <strong class="work-name" x-text="importJobName || importJob()?.dataset"></strong>
+                <span class="tag busy" x-text="T.jobStates[importJob()?.state] || T.jobStates.running"></span>
+              </div>
+              <div class="progress big" :class="{ indeterminate: importJobFraction() === null }">
+                <span :style="importJobFraction() === null ? {} : { width: (importJobFraction() * 100) + '%' }"></span>
+              </div>
+              <p class="hint" x-text="[importJobFraction() === null ? '' : T.percent(importJobFraction()), importJob()?.phase].filter(Boolean).join(' · ') || T.importCopyingNote"></p>
+              <p class="hint" x-text="T.importLeaveNote"></p>
+              <div class="buttons">
+                <a class="btn" href="#/activity" x-text="T.importOpenActivity"></a>
+                <button type="button" class="btn stop" x-show="operator && importJobId" @click="cancelJob(importJobId)" x-text="T.cancel"></button>
+              </div>
+              <p class="bad" x-show="importJobId && jobActionErrors[importJobId]" x-text="jobActionErrors[importJobId]"></p>
+            </section>
+
+            <section class="panel import-result" x-show="importJob()?.state === 'done'">
+              <div class="work-head">
+                <span class="tag ok" x-text="T.importAddedTag"></span>
+                <strong class="work-name" x-text="importJobName"></strong>
+              </div>
+              <p x-show="importNextStep().note" x-text="importNextStep().note"></p>
+              <div class="buttons">
+                <button type="button" class="btn primary big" x-show="importResultDataset()" :disabled="!operator" @click="runImportNext()" x-text="importNextStep().label"></button>
+                <button type="button" class="btn big" @click="openImportResult()" x-text="T.jobOpenDataset"></button>
+                <button type="button" class="btn quiet big" :disabled="!operator" @click="importTryAgain()" x-text="T.importAnother"></button>
+              </div>
+            </section>
+
+            <section class="panel import-result" x-show="['failed', 'cancelled', 'lost'].includes(importJob()?.state)">
+              <div class="work-head">
+                <span class="tag bad" x-text="T.jobStates[importJob()?.state] || importJob()?.state"></span>
+                <strong class="work-name" x-text="importJobName"></strong>
+              </div>
+              <p class="bad" x-text="importJob()?.message || T.importFailedFallback"></p>
+              <p class="hint" x-show="importJob()?.state === 'lost'" x-text="T.jobDataSafe"></p>
+              <div class="buttons">
+                <button type="button" class="btn primary big" @click="importTryAgain()" x-text="T.tryAgain"></button>
+                <a class="btn big" href="#/datasets" x-text="T.datasetsBack"></a>
+              </div>
+            </section>
+          </div>
+        </article>
+      </template>

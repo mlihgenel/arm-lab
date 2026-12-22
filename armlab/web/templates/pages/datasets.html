@@ -5,12 +5,17 @@
         <button type="button" class="btn small quiet" @click="loadDatasets()" x-text="T.tryAgain"></button></p>
       <p class="hint loading" x-show="!datasetsLoaded && !datasetsError" x-text="T.loading"></p>
 
-      <template x-if="!selected">
+      <template x-if="!selected && !datasetAdd">
         <section class="dataset-list" x-init="focusRow()">
           <div class="empty" x-show="datasetsLoaded && !datasets.length">
             <h2 x-text="T.noDatasets"></h2>
             <p x-text="T.noDatasetsNote"></p>
-            <a class="btn primary" href="#/record" x-text="T.recordFirst"></a>
+            <div class="buttons">
+              <a class="btn primary" href="#/record" x-text="T.recordFirst"></a>
+              <button type="button" class="btn" :disabled="!operator" aria-describedby="dataset-add-why"
+                @click="openDatasetAdd()" x-text="T.importAdd"></button>
+            </div>
+            <p class="why" id="dataset-add-why" x-show="!operator" x-text="T.viewOnlyWhy"></p>
           </div>
           <div class="dataset-tools" x-show="datasets.length">
             <input type="search" id="dataset-search" x-model="datasetQuery" autocomplete="off" spellcheck="false" :aria-label="T.datasetSearch" :placeholder="T.datasetSearch">
@@ -20,7 +25,10 @@
                   @click="datasetFilter = f.key"><span x-text="f.label"></span> <span class="n" x-text="f.count"></span></button>
               </template>
             </div>
+            <button type="button" class="btn primary dataset-add-btn" :disabled="!operator" aria-describedby="dataset-list-add-why"
+              @click="openDatasetAdd()" x-text="T.importAdd"></button>
           </div>
+          <p class="why" id="dataset-list-add-why" x-show="datasets.length && !operator" x-text="T.viewOnlyWhy"></p>
           <div class="panel" x-show="shownDatasets().length">
             <table class="datasets">
               <thead><tr><th scope="col" x-text="T.colName"></th><th scope="col" class="num" x-text="T.colEpisodes"></th>
@@ -81,5 +89,6 @@
         </article>
       </template>
       <!-- end -->
+      <!-- include: parts/dataset-add.html -->
     </div>
   </template>
