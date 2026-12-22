@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from armlab import paths
+from armlab import paths, settings
 from armlab.config import SafetyConfig, load_device
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
@@ -507,6 +507,79 @@ class AgentRuntime:
                     f"Device saved, but could not start it: {exc}. Try Save again."
                 ) from exc
             return {**saved, "mode": "run"}
+
+    @contextlib.contextmanager
+    def _settings_change(self):
+        self._require_managed()
+        with self._transition(setup=False):
+            if not self.jobs.pause_if_idle():
+                raise RuntimeConflict("Finish queued or running jobs before changing settings.")
+            try:
+                yield
+            finally:
+                if not self._blocked and not self._closing:
+                    self.jobs.resume()
+
+    def save_training_limit(self, amount, revision, confirm_increase):
+        with self._settings_change():
+            settings.save_limit(amount, revision, confirm_increase=confirm_increase)
+            return {}
+
+    def read_settings(self):
+        with self.operation() as worker:
+            if not hasattr(worker, "device"):
+                raise RuntimeConflict("Device settings are unavailable.")
+            result = settings.read(self.entry, worker.device, self.safety or worker.safety)
+            if not self._managed:
+                result["device"].update(editable=False, reason="This agent cannot restart.")
+            elif reason := worker.setup_refusal():
+                result["device"].update(editable=False, reason=reason)
+            result["storage"]["dataset_count"] = len(worker.datasets())
+            return result
+
+    def save_settings(self, changes: dict, revision: str) -> dict:
+        with self._settings_change():
+            entry = self.entry
+            if reason := settings.refusal(entry):
+                raise RuntimeConflict(reason)
+            stopped = False
+
+            def stop():
+                nonlocal stopped
+                if not self._stop_worker(self._worker):
+                    with self._lock:
+                        self._blocked = True
+                    raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
+                stopped = True
+
+            backup = None
+            try:
+                backup, changed = settings.save_device(
+                    entry.path, changes, revision, before_write=stop
+                )
+                if stopped:
+                    self._start_run(entry)
+            except Exception as exc:
+                if not stopped:
+                    raise
+                try:
+                    if backup:
+                        settings.restore_backup(entry.path, backup)
+                    if self._blocked:
+                        raise RuntimeConflict("Worker shutdown failed.")
+                    self._start_run(entry)
+                except Exception as recovery:
+                    with self._lock:
+                        self._blocked = True
+                    raise RuntimeConflict(
+                        "Recovery failed. Check the device file and restart the agent."
+                    ) from recovery
+                if backup:
+                    raise RuntimeConflict(
+                        "Could not start. The previous settings were restored."
+                    ) from exc
+                raise
+            return {"backup": backup.name if backup else None, "changed": changed}
 
     def begin_setup(self) -> dict:
         self._require_managed()
