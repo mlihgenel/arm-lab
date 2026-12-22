@@ -1,0 +1,168 @@
+"use strict";
+// Training on Hugging Face Jobs: the form in the dataset drawer and the list on the Jobs page.
+
+const TRAINING_URL = "/api/training";
+const TRAINING_POLL_MS = 30000;
+const TRAINING_ACTIVE = ["submitting", "submission_unknown", "scheduling", "running"];
+
+const trainingMixin = {
+    async postTraining(path, body) {
+      return panelFetch(`${TRAINING_URL}/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+    },
+    async prepareTraining({ name, id }) {
+      if (this.trainBusy) return;
+      this.trainReview = null;
+      this.trainForm = null;
+      this.setDatasetError(id, "train", "");
+      this.trainBusy = true;
+      try {
+        const r = await panelFetch(`${TRAINING_URL}/hardware`);
+        if (!r.ok) throw new Error(await refusalReason(r));
+        const { hardware, max_job_usd, defaults } = await r.json();
+        if (this.selectedDataset()?.id === id) this.trainForm = { name, id, hardware, max_job_usd, ...defaults };
+      } catch (e) {
+        this.setDatasetError(id, "train", T.trainUnavailable(e.message));
+      } finally {
+        this.trainBusy = false;
+      }
+    },
+    trainingRequest(form) {
+      return {
+        dataset: form.name,
+        dataset_id: form.id,
+        options: {
+          steps: Number(form.steps),
+          batch_size: Number(form.batch_size),
+          flavor: form.flavor,
+          minutes: Number(form.minutes),
+        },
+      };
+    },
+    // What was reviewed no longer matches the form.
+    trainingEdited() {
+      this.trainReview = null;
+      if (this.trainForm) this.setDatasetError(this.trainForm.id, "train", "");
+    },
+    async reviewTraining() {
+      const form = this.trainForm;
+      if (this.trainBusy || !form || form.id !== this.selectedDataset()?.id) return;
+      this.trainReview = null;
+      this.trainBusy = true;
+      this.setDatasetError(form.id, "train", "");
+      const request = this.trainingRequest(form);
+      try {
+        const r = await this.postTraining("preview", request);
+        if (!r.ok) throw new Error(await refusalReason(r));
+        const { plan } = await r.json();
+        if (this.selectedDataset()?.id === form.id && this.trainForm === form) this.trainReview = { request, plan };
+      } catch (e) {
+        this.setDatasetError(form.id, "train", T.jobRefused(e.message));
+      } finally {
+        this.trainBusy = false;
+      }
+    },
+    async approveTraining() {
+      const review = this.trainReview;
+      const id = review?.request.dataset_id;
+      if (!this.operator || this.trainBusy || !review || id !== this.selectedDataset()?.id) return;
+      this.trainReview = null;
+      this.trainBusy = true;
+      let again = false;
+      try {
+        const r = await this.postTraining("start", { ...review.request, approval: review.plan.approval });
+        if (r.ok) {
+          this.trainForm = null;
+          if (this.selectedDataset()?.id === id) location.hash = "#/jobs";
+          return;
+        }
+        const { why, review: changed } = await refusal(r);
+        again = changed;
+        this.setDatasetError(id, "train", T.jobRefused(why));
+      } catch (e) {
+        // the request may have arrived: the list tells, a second start would cost again
+        this.setDatasetError(id, "train", T.trainNoAnswer);
+      } finally {
+        this.trainBusy = false;
+      }
+      if (again) {
+        await this.reviewTraining();
+        if (this.trainReview) this.setDatasetError(id, "train", T.trainReviewAgain);
+      }
+    },
+    async loadTraining() {
+      clearTimeout(this.trainTimer);
+      const mine = ++this.trainLoop;
+      const take = async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const { runs } = await r.json();
+        if (mine === this.trainLoop) this.training = runs || [];
+      };
+      try {
+        await take(await panelFetch(TRAINING_URL));
+        const open = this.training.some((r) => r.open);
+        if (mine === this.trainLoop && this.operator && open) await take(await this.postTraining("refresh"));
+        if (mine === this.trainLoop) this.trainingError = false;
+      } catch (e) {
+        if (mine === this.trainLoop) this.trainingError = true;
+      }
+      if (mine !== this.trainLoop) return;
+      clearTimeout(this.trainTimer);
+      if (this.page === "jobs") this.trainTimer = setTimeout(() => this.loadTraining(), TRAINING_POLL_MS);
+    },
+    trainingRows() {
+      return this.training.map((r) => {
+        const active = TRAINING_ACTIVE.includes(r.state);
+        const waiting = r.state === "done" && r.output_state === "pending";
+        const missing = r.state === "done" && r.output_state === "missing";
+        return {
+          id: r.id,
+          dataset: r.dataset,
+          state: T.trainStates[r.state] || r.state,
+          bad: r.state === "failed" || r.state === "submission_unknown" || missing,
+          active,
+          canCancel: active && !["submitting", "submission_unknown"].includes(r.state),
+          note: [r.step ? T.trainStep(r.step, r.steps) : "", T.trainCost(r.max_usd),
+            r.checked_at ? T.trainChecked(r.checked_at.replace("T", " ")) : ""].filter(Boolean).join(" · "),
+          problem: [r.state === "submission_unknown" ? T.trainUnknown : "", r.message || "",
+            r.check_error ? T.trainCheckFailed(r.check_error) : "", missing ? T.trainNoModel : "",
+            waiting ? T.trainModelPending : ""].filter(Boolean).join(" · "),
+          url: r.url || "",
+          model: r.output_state === "verified" ? r.output : "",
+          modelUrl: r.output_url,
+          date: shortDate(r.created_at),
+        };
+      });
+    },
+    async toggleTrainingLog(id) {
+      delete this.trainErrors[id];
+      if (this.trainLog?.id === id) {
+        this.trainLog = null;
+        return;
+      }
+      this.trainLog = { id, text: "" };
+      try {
+        const r = await panelFetch(`${TRAINING_URL}/${encodeURIComponent(id)}/log`);
+        if (!r.ok) throw new Error(await refusalReason(r));
+        const text = (await r.json()).log || T.jobNoOutput;
+        if (this.trainLog?.id === id) this.trainLog = { id, text };
+      } catch (e) {
+        if (this.trainLog?.id === id) this.trainErrors[id] = T.jobLogFailed(e.message);
+      }
+    },
+    askCancelTraining(id) { this.trainCancelAsk = id; },
+    async cancelTraining(id) {
+      this.trainCancelAsk = null;
+      delete this.trainErrors[id];
+      try {
+        const r = await this.postTraining(`${encodeURIComponent(id)}/cancel`);
+        if (!r.ok) this.trainErrors[id] = T.jobCancelRefused(await refusalReason(r));
+      } catch (e) {
+        this.trainErrors[id] = T.jobCancelRefused(T.netError);
+      }
+      await this.loadTraining();
+    },
+};

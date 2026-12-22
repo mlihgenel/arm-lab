@@ -32,6 +32,8 @@ const routerMixin = {
       diagnosticOwner = page === "diagnostics" ? this : null;
       this.selected = page === "datasets" ? item : null;
       this.upload = null;
+      this.trainForm = null;
+      this.trainReview = null;
       this.deleteConfirm = null;
       this.episodesToDelete = "";
       this.pinDataset();
@@ -44,7 +46,10 @@ const routerMixin = {
       if (page === "settings") {
         this.loadDoctor();
       }
-      if (page === "jobs") this.loadJobs();
+      if (page === "jobs") {
+        this.loadJobs();
+        this.loadTraining();
+      }
       this.syncCamera(); // no stream on pages without the camera
     },
     // Tab title: the page, the device and its computer, and a red dot while a session records, so it shows from another tab.
@@ -83,8 +88,8 @@ const routerMixin = {
       return T.flow.map((label, i) => ({
         number: String(i + 1).padStart(2, "0"),
         label,
-        state: i >= 3 ? "soon" : i < current ? "done" : i === current ? "current" : "todo",
-        href: i === 2 ? "#/record" : "#/control",
+        state: i < current ? "done" : i === current ? "current" : "todo",
+        href: i >= 3 ? "#/datasets" : i === 2 ? "#/record" : "#/control",
       }));
     },
     preflight() {

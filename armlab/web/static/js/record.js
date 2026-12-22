@@ -187,6 +187,8 @@ const recordMixin = {
       if (this.stopConfirming) return "stop";
       if (this.deleteConfirm) return `delete:${this.deleteConfirm}`;
       if (this.transferReview) return "transfer"; // the list of files to send or delete
+      if (this.trainCancelAsk) return `train-cancel:${this.trainCancelAsk}`;
+      if (this.trainReview) return "train"; // what a paid training costs
       if (this.setup && this.setup.writeAsk) return `setup-write:${this.setup.writeAsk.role}`;
       return "";
     },
@@ -198,6 +200,8 @@ const recordMixin = {
       this.stopConfirming = false;
       this.deleteConfirm = null;
       this.transferReview = null;
+      this.trainReview = null;
+      this.trainCancelAsk = null;
       if (this.setup) this.setup.writeAsk = null;
     },
     toggleAudio() {

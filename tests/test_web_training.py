@@ -1,0 +1,361 @@
+"""The /api/training routes and the panel script behind them; nothing here reaches the network."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from armlab import hfjobs, trainruns
+from armlab.jobs.manager import Refused, ReviewAgain
+from armlab.web import app as webapp
+from tests.test_web_app import FakeWorker
+from tests.test_web_static import STATIC, _run_panel_script
+
+RUN = {
+    "id": "0123456789ab",
+    "dataset": "demo",
+    "account": "me",
+    "spec": {"steps": 2000, "output": "me/demo-act-0123456789ab", "revision": "a" * 40},
+    "flavor": "t4-small",
+    "minutes": 60,
+    "max_usd": "0.41",
+    "state": "running",
+    "message": None,
+    "job_id": "6" * 24,
+    "url": "https://huggingface.co/jobs/me/" + "6" * 24,
+    "step": 920,
+    "output_state": "pending",
+    "output_revision": None,
+    "created_at": "2026-12-22T14:00:00",
+    "checked_at": "2026-12-22T14:05:00",
+    "check_error": None,
+    "finished_at": None,
+}
+BODY = {"dataset": "demo", "dataset_id": "d1", "options": {"steps": 2000}}
+APPROVAL = "b" * 64
+
+
+@pytest.fixture
+def worker():
+    w = FakeWorker()
+    w.asked = []
+
+    def job_params(kind, dataset, params):
+        w.asked.append((kind, dataset, params))
+        return {"path": "/data/demo", "dataset_id": "d1"}
+
+    w.job_params = job_params
+    return w
+
+
+@pytest.fixture
+def jobs():
+    return SimpleNamespace(store=SimpleNamespace(folder=Path("/jobs")), ensure_ready=lambda: None)
+
+
+@pytest.fixture
+def client(worker, jobs):
+    app = webapp.create_app(worker, sessions=None, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as c:
+        yield c
+
+
+def raises(error):
+    def call(*args, **kwargs):
+        raise error
+
+    return call
+
+
+def test_preview_and_start_use_the_dataset_from_the_list(client, worker, monkeypatch):
+    seen = []
+    monkeypatch.setattr(trainruns, "preview", lambda *a: seen.append(a) or {"max_usd": "0.41"})
+    monkeypatch.setattr(trainruns, "start", lambda *a: seen.append(a) or dict(RUN))
+    assert client.post("/api/training/preview", json=BODY).json()["plan"] == {"max_usd": "0.41"}
+    r = client.post("/api/training/start", json={**BODY, "approval": APPROVAL})
+    assert r.status_code == 202 and r.json()["run"]["id"] == RUN["id"]
+    assert seen == [
+        (Path("/data/demo"), {"steps": 2000}),
+        (Path("/data/demo"), {"steps": 2000}, APPROVAL),
+    ]
+    assert worker.asked[0] == ("train", "demo", {"dataset_id": "d1"})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        {"dataset": "demo"},
+        {**BODY, "path": "/x"},
+        {**BODY, "hf_token": "hf_secret123456789"},
+        {**BODY, "options": []},
+        {**BODY, "dataset_id": 1},
+    ],
+)
+def test_other_bodies_are_refused(client, monkeypatch, body):
+    monkeypatch.setattr(trainruns, "preview", raises(AssertionError("asked")))
+    assert client.post("/api/training/preview", json=body).status_code == 400
+
+
+def test_a_start_needs_an_approval(client, monkeypatch):
+    monkeypatch.setattr(trainruns, "start", raises(AssertionError("started")))
+    for approval in (None, "", "x", 1):
+        r = client.post("/api/training/start", json={**BODY, "approval": approval})
+        assert r.status_code == 400
+    assert client.post("/api/training/start", json=BODY).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "review"),
+    [
+        (ReviewAgain("changed"), 409, True),
+        (Refused("over the limit"), 409, None),
+        (hfjobs.Rejected("not enough credit"), 409, None),
+        (hfjobs.NoAnswer("no clear answer"), 409, None),
+        (ValueError("bad steps"), 400, None),
+        (OSError("disk full hf_secret123456789"), 409, None),
+    ],
+)
+def test_failures_are_told(client, monkeypatch, error, status, review):
+    monkeypatch.setattr(trainruns, "start", raises(error))
+    r = client.post("/api/training/start", json={**BODY, "approval": APPROVAL})
+    assert r.status_code == status and r.json().get("review") is review
+    assert "hf_secret" not in r.text
+
+
+def test_nothing_is_asked_while_a_recording_runs(client, jobs, monkeypatch):
+    jobs.ensure_ready = raises(Refused("finish the recording first"))
+    monkeypatch.setattr(trainruns, "preview", raises(AssertionError("asked")))
+    monkeypatch.setattr(trainruns, "start", raises(AssertionError("asked")))
+    for path in ("preview", "start"):
+        body = {**BODY, "approval": APPROVAL} if path == "start" else BODY
+        assert client.post(f"/api/training/{path}", json=body).status_code == 409
+
+
+def test_the_list_is_local_and_refresh_asks(client, monkeypatch):
+    done = {**RUN, "id": "f" * 12, "state": "done", "output_state": "verified"}
+    runs = [dict(RUN), done]
+    store = SimpleNamespace(list=lambda: runs, get=lambda i: runs[0])
+    monkeypatch.setattr(webapp.training, "RunStore", lambda: store)
+    asked = []
+    monkeypatch.setattr(trainruns, "refresh", lambda i: asked.append(i) or dict(RUN, step=1000))
+    shown = client.get("/api/training").json()["runs"]
+    assert asked == [] and shown[0]["step"] == 920 and shown[0]["steps"] == 2000
+    assert shown[0]["output_url"] == "https://huggingface.co/me/demo-act-0123456789ab"
+    assert "job_id" not in shown[0] and "spec" not in shown[0]
+    assert client.post("/api/training/refresh").status_code == 200
+    assert asked == [RUN["id"]]  # the finished one is not asked about again
+
+
+def test_one_broken_run_does_not_hide_the_others(client, monkeypatch):
+    runs = [dict(RUN), dict(RUN, id="e" * 12)]
+    monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: runs))
+
+    def refresh(run_id):
+        if run_id == RUN["id"]:
+            raise OSError("disk full")
+        return dict(runs[1], step=1500)
+
+    monkeypatch.setattr(trainruns, "refresh", refresh)
+    shown = client.post("/api/training/refresh").json()["runs"]
+    assert [r["step"] for r in shown] == [920, 1500]
+    assert shown[0]["open"] is True
+
+
+def test_log_and_cancel(client, monkeypatch):
+    monkeypatch.setattr(trainruns, "log_tail", lambda i, n: f"{i} {n}")
+    monkeypatch.setattr(trainruns, "cancel", lambda i: dict(RUN, state="cancelled"))
+    url = f"/api/training/{RUN['id']}"
+    assert client.get(url + "/log?tail=5").json()["log"] == f"{RUN['id']} 5"
+    assert client.post(url + "/cancel").json()["run"]["state"] == "cancelled"
+    monkeypatch.setattr(trainruns, "cancel", raises(Refused("this training is over")))
+    assert client.post(url + "/cancel").status_code == 409
+    monkeypatch.setattr(trainruns, "cancel", raises(KeyError("x")))
+    assert client.post(url + "/cancel").status_code == 404
+
+
+def test_hardware_has_prices_the_limit_and_defaults(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path))
+    row = hfjobs.Flavor("t4-small", "Nvidia T4 - small", "T4", "16 GB", Decimal("0.006667"), True)
+    monkeypatch.setattr(hfjobs, "hardware", lambda: [row])
+    body = client.get("/api/training/hardware").json()
+    assert body["hardware"][0] == {
+        "name": "t4-small", "title": "Nvidia T4 - small", "vram": "16 GB",
+        "usd_per_hour": "0.40", "available": True,
+    }  # fmt: skip
+    assert body["max_job_usd"] == "5"
+    assert body["defaults"]["flavor"] == "t4-small" and body["defaults"]["steps"] > 0
+    monkeypatch.setattr(hfjobs, "hardware", raises(hfjobs.NoAnswer("no price list")))
+    assert client.get("/api/training/hardware").status_code == 409
+
+
+def test_a_viewer_can_look_but_not_start_ask_or_cancel(worker, jobs, monkeypatch, tmp_path):
+    from tests.test_panel_sessions import ORIGIN, PanelSessions, issue, socket_for, tab
+
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path))
+    for name in ("preview", "start", "refresh", "cancel"):
+        monkeypatch.setattr(trainruns, name, raises(AssertionError(name)))
+    sessions = PanelSessions()
+    with TestClient(webapp.create_app(worker, sessions=sessions, jobs=jobs), base_url=ORIGIN) as c:
+        owner = tab(c, issue(c, sessions))
+        with socket_for(c, owner):
+            viewer = tab(c)
+            assert c.get("/api/training", headers=viewer).status_code == 200
+            for path in ("preview", "start", "refresh", f"{RUN['id']}/cancel"):
+                r = c.post(f"/api/training/{path}", json=BODY, headers=viewer)
+                assert r.status_code == 403, path
+
+
+# ---------------------------------------------------------------- the panel
+
+SETUP = """
+    const calls = [];
+    let answer = {};
+    const respond = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
+    fetch = async (url, options = {}) => {
+      const sent = options.body ? JSON.parse(options.body) : null;
+      calls.push([String(url), options.method || "GET", sent]);
+      const key = Object.keys(answer).find((k) => String(url).endsWith(k));
+      return key ? answer[key] : respond({});
+    };
+    globalThis.location = { hash: "" };
+    view.operator = true;
+    view.datasets = [{ dataset_id: "d1", name: "demo", hub_revision: "a".repeat(40) }];
+    view.page = "datasets";
+    view.selected = "id:d1";
+    const row = view.datasetRows()[0];
+    const hardware = { hardware: [{ name: "t4-small", title: "T4", usd_per_hour: "0.40" }],
+      max_job_usd: "5",
+      defaults: { steps: 50000, batch_size: 8, flavor: "t4-small", minutes: 300 } };
+    const cheap = { plan: { max_usd: "1.00", approval: "b" } };
+"""
+
+
+def test_the_panel_reviews_before_it_starts_and_starts_once():
+    _run_panel_script(
+        SETUP
+        + """
+    answer = { "/hardware": respond(hardware),
+      "/preview": respond({ plan: { max_usd: "2.01", approval: "b".repeat(64) } }),
+      "/start": respond({ run: { id: "1" } }, 202) };
+    await view.prepareTraining(row);
+    assert.equal(view.trainForm.steps, 50000);
+    view.trainForm.steps = "2000"; // number inputs may hand over text
+    await view.reviewTraining();
+    assert.equal(view.trainReview.plan.max_usd, "2.01");
+    assert.equal(view.confirmKey(), "train");
+    assert.ok(!calls.some(([url]) => url.endsWith("/start")));
+    await Promise.all([view.approveTraining(), view.approveTraining()]);
+    const starts = calls.filter(([url]) => url.endsWith("/start"));
+    assert.equal(starts.length, 1);
+    const options = { steps: 2000, batch_size: 8, flavor: "t4-small", minutes: 300 };
+    assert.equal(JSON.stringify(starts[0][2]), JSON.stringify(
+      { dataset: "demo", dataset_id: "d1", options, approval: "b".repeat(64) }));
+    assert.equal(location.hash, "#/jobs");
+    """
+    )
+
+
+def test_a_changed_price_is_shown_again_instead_of_started():
+    _run_panel_script(
+        SETUP
+        + """
+    answer = { "/hardware": respond(hardware), "/preview": respond(cheap),
+      "/start": respond({ error: "changed", review: true }, 409) };
+    await view.prepareTraining(row);
+    await view.reviewTraining();
+    answer["/preview"] = respond({ plan: { max_usd: "3.00", approval: "c" } });
+    await view.approveTraining();
+    assert.equal(view.trainReview.plan.max_usd, "3.00");
+    assert.ok(view.datasetError("d1", "train"));
+    assert.equal(location.hash, "");
+    """
+    )
+
+
+def test_editing_leaving_or_losing_control_drops_the_review():
+    _run_panel_script(
+        SETUP
+        + """
+    answer = { "/hardware": respond(hardware), "/preview": respond(cheap) };
+    await view.prepareTraining(row);
+    await view.reviewTraining();
+    view.closeConfirms();
+    assert.equal(view.trainReview, null);
+    await view.reviewTraining();
+    view.operator = false;
+    await view.approveTraining();
+    assert.ok(!calls.some(([url]) => url.endsWith("/start")));
+    answer["/preview"] = respond({ error: "over the limit" }, 409);
+    view.operator = true;
+    await view.reviewTraining();
+    assert.equal(view.trainReview, null);
+    assert.ok(view.datasetError("d1", "train").includes("over the limit"));
+    """
+    )
+
+
+def test_the_training_list_says_what_is_known_and_when():
+    _run_panel_script(
+        SETUP
+        + """
+    const run = { id: "1", dataset: "demo", state: "running", step: 920, steps: 2000, open: true,
+      output_state: "pending", created_at: "2026-12-22T14:00:00",
+      checked_at: "2026-12-22T14:05:00", check_error: null, message: null };
+    view.page = "jobs";
+    answer = { "/api/training": respond({ runs: [run] }),
+      "/refresh": respond({ runs: [{ ...run, step: 1000 }] }) };
+    await view.loadTraining();
+    assert.equal(view.training[0].step, 1000);
+    assert.equal(timers.filter((t) => t.ms === 30000).length, 1);
+    const row1 = view.trainingRows()[0];
+    assert.ok(row1.active && row1.note.includes("1000 / 2000"));
+    view.training = [{ ...run, check_error: "offline" }];
+    assert.ok(view.trainingRows()[0].problem.includes("offline"));
+    view.training = [{ ...run, state: "done", output_state: "missing" }];
+    assert.ok(view.trainingRows()[0].bad);
+    view.training = [{ ...run, state: "done", output_state: "pending" }];
+    assert.ok(view.trainingRows()[0].problem.includes("not confirmed"));
+    view.training = [{ ...run, state: "submission_unknown" }];
+    assert.ok(view.trainingRows()[0].bad && !view.trainingRows()[0].canCancel);
+    view.operator = false; // a viewer sees the list but asks nothing
+    calls.length = 0;
+    await view.loadTraining();
+    assert.ok(!calls.some(([url]) => url.endsWith("/refresh")));
+    """
+    )
+
+
+def test_a_training_is_cancelled_only_after_a_second_look():
+    _run_panel_script(
+        SETUP
+        + """
+    view.page = "jobs";
+    view.askCancelTraining("1");
+    assert.equal(view.confirmKey(), "train-cancel:1");
+    assert.equal(calls.length, 0);
+    view.closeConfirms();
+    assert.equal(view.confirmKey(), "");
+    view.askCancelTraining("1");
+    await view.cancelTraining("1");
+    assert.equal(calls.filter(([url]) => url.endsWith("/1/cancel")).length, 1);
+    assert.equal(view.confirmKey(), "");
+    """
+    )
+
+
+def test_send_and_train_are_open_steps_of_the_workflow():
+    _run_panel_script("""
+    const steps = view.flowSteps();
+    assert.ok(steps.every((s) => s.state !== "soon"));
+    assert.equal(steps[4].href, "#/datasets");
+    """)
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for part in ("prepareTraining(", "reviewTraining()", "approveTraining()", "trainingRows()"):
+        assert part in html
+    for field in ("account", "revision", "output", "max_usd", "local_changes", "minutes"):
+        assert f"trainReview.plan.{field}" in html

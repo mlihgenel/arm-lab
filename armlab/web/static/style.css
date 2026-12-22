@@ -596,6 +596,14 @@
   .jobs pre.log { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
   .upload { display: grid; gap: 8px; margin: 8px 0; }
   .upload .check { display: flex; align-items: center; gap: 8px; }
+  .jobs-panel + .jobs-panel { margin-top: 20px; }
+  .jobs li > a { color: inherit; overflow-wrap: anywhere; }
+  .jobs li > .confirm { flex-basis: 100%; margin-top: 0; }
+  .train-form label { display: grid; gap: 4px; }
+  .train-form select { max-width: 100%; }
+  .confirm small { display: block; margin-bottom: 8px; }
+  .confirm .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .confirm .facts dd { margin-bottom: 8px; overflow-wrap: anywhere; }
   .episodes-delete { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
   .episodes-delete small { flex-basis: 100%; }
 
@@ -634,7 +642,6 @@
   .flow .current .n { color: var(--on-accent); }
   .flow .done a { background: var(--ok-bg); }
   .flow .todo a { color: var(--ink-2); }
-  .flow .soon a { color: var(--ink-3); border-style: dashed; border-color: var(--line-2); cursor: default; }
 
   .bignum { font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }
   .preflight { display: grid; gap: 4px; margin-bottom: 14px; font-size: 13px; }

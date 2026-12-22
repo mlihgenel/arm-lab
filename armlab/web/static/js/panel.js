@@ -98,6 +98,16 @@ function panel() {
     sendTarget: "",
     transferReview: null,
     transferChecking: false,
+    trainForm: null, // the drawer's training form
+    trainReview: null, // {request, plan} waiting for "Approve and start"
+    trainBusy: false,
+    training: [],
+    trainingError: false,
+    trainTimer: null,
+    trainLoop: 0, // generation of the polling loop; older loops stop
+    trainLog: null, // {id, text} of the opened log
+    trainErrors: {},
+    trainCancelAsk: null, // training waiting for "stop it"
     routed: false,
 
     setTheme(theme) {
@@ -270,5 +280,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, setupMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, jobsMixin, trainingMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, setupMixin, routerMixin);
 }

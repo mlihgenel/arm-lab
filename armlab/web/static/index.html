@@ -20,6 +20,7 @@
 <script defer src="/static/js/record.js"></script>
 <script defer src="/static/js/datasets.js"></script>
 <script defer src="/static/js/jobs.js"></script>
+<script defer src="/static/js/training.js"></script>
 <script defer src="/static/js/camera.js"></script>
 <script defer src="/static/js/health.js"></script>
 <script defer src="/static/js/diagnostics.js"></script>
@@ -126,7 +127,7 @@
 
   <ol class="flow" x-show="page === 'control'" :aria-label="T.workflow">
     <template x-for="s in flowSteps()" :key="s.number">
-      <li :class="s.state"><a :href="s.state === 'soon' ? null : s.href" :title="s.state === 'soon' ? T.coming : ''">
+      <li :class="s.state"><a :href="s.href">
         <span class="mono n" x-text="s.number"></span> <span x-text="s.label"></span></a></li>
     </template>
   </ol>
@@ -487,9 +488,9 @@
                 @click="continueRecording(selectedDataset())" x-text="T.datasetContinue"></button>
               <button class="btn small stop" :disabled="!operator || !selectedDataset().canDelete"
                 @click="deleteConfirm = selectedDataset().id" x-text="T.datasetDelete"></button>
-              <template x-for="a in T.datasetActions" :key="a">
-                <button class="btn small" disabled :title="T.coming" x-text="a"></button>
-              </template>
+              <button class="btn small" :disabled="!operator || trainBusy || !selectedDataset().revision"
+                :title="selectedDataset().revision ? '' : T.trainNeedsUpload"
+                @click="prepareTraining(selectedDataset())" x-text="T.trainOpen"></button>
             </div>
             <div class="confirm" :data-confirm="'delete:' + deleteConfirm" x-show="deleteConfirm === selectedDataset()?.id">
               <p x-text="T.confirmDelete(selectedDataset().name)"></p>
@@ -498,6 +499,50 @@
                 <button class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
               </div>
             </div>
+            <p class="hint" x-show="!selectedDataset().revision" x-text="T.trainNeedsUpload"></p>
+            <template x-if="operator && trainForm?.id === selectedDataset()?.id">
+              <form class="upload train-form" @submit.prevent="reviewTraining()" @input="trainingEdited()" @change="trainingEdited()">
+                <p class="hint" x-text="T.trainLimit(trainForm.max_job_usd)"></p>
+                <label for="train-gpu"><span x-text="T.trainGpu"></span>
+                  <select id="train-gpu" x-model="trainForm.flavor" :disabled="trainBusy">
+                    <template x-for="h in trainForm.hardware" :key="h.name">
+                      <option :value="h.name" :selected="h.name === trainForm.flavor" x-text="T.trainGpuOption(h)"></option>
+                    </template>
+                  </select></label>
+                <label for="train-steps"><span x-text="T.trainSteps"></span>
+                  <input id="train-steps" type="number" min="1" max="500000" step="1" required x-model="trainForm.steps" :disabled="trainBusy"></label>
+                <label for="train-batch"><span x-text="T.trainBatch"></span>
+                  <input id="train-batch" type="number" min="1" max="256" step="1" required x-model="trainForm.batch_size" :disabled="trainBusy"></label>
+                <label for="train-minutes"><span x-text="T.trainMinutes"></span>
+                  <input id="train-minutes" type="number" min="10" max="1440" step="1" required x-model="trainForm.minutes" :disabled="trainBusy"></label>
+                <div>
+                  <button type="submit" class="btn small primary" :disabled="trainBusy" x-text="T.reviewTraining"></button>
+                  <button type="button" class="btn small quiet" :disabled="trainBusy" @click="trainForm = null; trainReview = null" x-text="T.cancel"></button>
+                </div>
+              </form>
+            </template>
+            <p class="bad" role="status" x-show="datasetError(selectedDataset().id, 'train')" x-text="datasetError(selectedDataset().id, 'train')"></p>
+            <template x-if="operator && trainReview?.request.dataset_id === selectedDataset()?.id">
+              <div class="confirm" data-confirm="train">
+                <p x-text="T.trainMax(trainReview.plan.max_usd)"></p>
+                <small x-text="T.trainMaxNote(trainReview.plan.minutes)"></small>
+                <dl class="facts">
+                  <dt x-text="T.trainAccount"></dt><dd x-text="trainReview.plan.account"></dd>
+                  <dt x-text="T.trainData"></dt><dd><span class="mono path" x-text="trainReview.plan.dataset"></span>
+                    <code x-text="trainReview.plan.revision.slice(0, 7)" :title="trainReview.plan.revision"></code><br>
+                    <span x-text="T.trainDataSize(trainReview.plan)"></span></dd>
+                  <dt x-text="T.trainRecipe"></dt><dd x-text="T.trainRecipeText(trainReview.plan)"></dd>
+                  <dt x-text="T.trainMachine"></dt><dd x-text="trainReview.plan.hardware"></dd>
+                  <dt x-text="T.trainModel"></dt><dd class="mono path" x-text="trainReview.plan.output"></dd>
+                </dl>
+                <small class="bad" x-show="trainReview.plan.local_changes" x-text="T.trainLocalChanges"></small>
+                <small x-text="T.trainLogin"></small>
+                <div>
+                  <button type="button" class="btn small primary" @click="approveTraining()" x-text="T.approveTraining"></button>
+                  <button type="button" class="btn small quiet" @click="trainReview = null" x-text="T.cancel"></button>
+                </div>
+              </div>
+            </template>
             <p class="bad" x-show="datasetError(selectedDataset().id, 'delete')" x-text="datasetError(selectedDataset().id, 'delete')"></p>
             <p x-show="selectedDataset().hub"><span x-text="T.onHub"></span>
               <a :href="selectedDataset().hub" target="_blank" rel="noopener noreferrer" x-text="selectedDataset().hub"></a></p>
@@ -576,7 +621,6 @@
               <small class="hint" x-text="T.episodesDeleteHint"></small>
             </form>
             <p id="episodes-delete-error" class="bad" x-show="datasetError(selectedDataset().id, 'episodes')" x-text="datasetError(selectedDataset().id, 'episodes')"></p>
-            <p class="hint" x-text="`${T.datasetActions.join(', ')}: ${T.coming}`"></p>
           </div>
         </template>
       </aside>
@@ -585,6 +629,36 @@
 
   <template x-if="page === 'jobs'">
     <div class="pagebody">
+      <section class="panel jobs-panel">
+        <div class="panel-head"><h2 x-text="T.trainTitle"></h2></div>
+        <p class="bad" x-show="trainingError" x-text="T.trainingError"></p>
+        <p class="dim" x-show="!trainingError && training.length === 0" x-text="T.noTraining"></p>
+        <p class="hint" x-show="training.length" x-text="T.trainNote"></p>
+        <ul class="jobs">
+          <template x-for="r in trainingRows()" :key="r.id">
+            <li>
+              <span class="tag" :class="{ bad: r.bad }" x-text="r.state"></span>
+              <b class="mono" x-text="r.dataset"></b>
+              <span class="dim mono" x-text="r.date"></span>
+              <span class="hint" x-text="r.note"></span>
+              <a x-show="r.url" :href="r.url || null" target="_blank" rel="noopener noreferrer" x-text="T.trainJobPage"></a>
+              <a class="mono" x-show="r.model" :href="r.model ? r.modelUrl : null" target="_blank" rel="noopener noreferrer" x-text="r.model"></a>
+              <button class="btn quiet small" @click="toggleTrainingLog(r.id)" x-text="T.jobLogButton"></button>
+              <button class="btn small stop" x-show="operator && r.canCancel" @click="askCancelTraining(r.id)" x-text="T.cancel"></button>
+              <div class="confirm" :data-confirm="'train-cancel:' + r.id" x-show="operator && trainCancelAsk === r.id">
+                <p x-text="T.trainCancelAsk"></p>
+                <div>
+                  <button type="button" class="btn small stop" @click="cancelTraining(r.id)" x-text="T.trainCancelYes"></button>
+                  <button type="button" class="btn small quiet" @click="trainCancelAsk = null" x-text="T.trainCancelNo"></button>
+                </div>
+              </div>
+              <p class="job-error" :class="r.bad ? 'bad' : 'hint'" x-show="r.problem" x-text="r.problem"></p>
+              <p class="bad job-error" x-show="trainErrors[r.id]" x-text="trainErrors[r.id]"></p>
+              <pre class="log" x-show="trainLog?.id === r.id && trainLog?.text" x-text="trainLog?.text"></pre>
+            </li>
+          </template>
+        </ul>
+      </section>
       <section class="panel jobs-panel">
         <div class="panel-head"><h2 x-text="T.pages.jobs"></h2></div>
         <p class="bad" x-show="jobsError" x-text="T.jobsError"></p>
