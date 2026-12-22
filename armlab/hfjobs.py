@@ -442,3 +442,22 @@ def model_files(repo_id: str, revision: str | None = None) -> tuple[str, frozens
         raise NoAnswer("Hugging Face answered without the files of the model")
     names = (getattr(item, "rfilename", None) for item in files)
     return commit, frozenset(name for name in names if isinstance(name, str))
+
+
+def file_sizes(repo_id: str, revision: str, kind: str) -> dict[str, tuple[int, str | None]]:
+    """Size of every file of a model or dataset at exactly this commit, and the SHA-256 of the
+    large ones (Hugging Face gives none for small files)."""
+    api = _api()
+    info = _ask(
+        lambda: api.repo_info(repo_id, revision=revision, repo_type=kind, files_metadata=True)
+    )
+    if commit_id(getattr(info, "sha", None)) != revision or not info.siblings:
+        raise NoAnswer(f"Hugging Face answered without the files of the {kind}")
+    found = {}
+    for item in info.siblings:
+        if type(item.size) is not int:
+            raise NoAnswer(f"Hugging Face did not say how large the files of the {kind} are")
+        lfs = item.lfs
+        digest = lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)
+        found[item.rfilename] = (item.size, digest)
+    return found

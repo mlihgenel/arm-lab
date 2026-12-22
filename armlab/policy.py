@@ -201,7 +201,12 @@ class PolicyClient:
                         return
                     (number, obs), self._question = self._question, None
                 state = np.array([obs[f"{j}.pos"] for j in JOINTS], dtype=np.float32)
-                images = {k: v for k, v in obs.items() if not k.endswith(".pos")}
+                known = self._status.cameras  # the arm may have more; a practice model names none
+                images = {
+                    k: v
+                    for k, v in obs.items()
+                    if not k.endswith(".pos") and (not known or k in known)
+                }
                 shapes = {k: list(v.shape) for k, v in images.items()}
                 message = {"id": number, "joints": len(JOINTS), "images": shapes}
                 policy_server.send(stream, message, state, *images.values())

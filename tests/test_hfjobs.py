@@ -429,6 +429,26 @@ def test_the_data_is_looked_up_on_the_hub_and_not_only_in_the_cache(hf, monkeypa
         hfjobs.dataset_info("me/demo", "a" * 40)
 
 
+def test_sizes_and_digests_are_those_of_the_asked_commit(hf):
+    sha = "a" * 40
+    files = [
+        SimpleNamespace(rfilename="config.json", size=5, lfs=None),
+        SimpleNamespace(rfilename="m.safetensors", size=9, lfs=SimpleNamespace(sha256="d" * 64)),
+    ]
+    answer = SimpleNamespace(sha=sha, siblings=files)
+    hf.api.repo_info = lambda self, repo_id, **kw: answer
+    assert hfjobs.file_sizes("me/demo", sha, "model") == {
+        "config.json": (5, None),
+        "m.safetensors": (9, "d" * 64),
+    }
+    files[0].size = None
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs.file_sizes("me/demo", sha, "model")
+    files[0].size, answer.sha = 5, "b" * 40
+    with pytest.raises(hfjobs.NoAnswer):
+        hfjobs.file_sizes("me/demo", sha, "model")
+
+
 def test_cancel_names_the_job_and_its_owner(hf):
     hfjobs.cancel("6b2a577eb24e6835cb5f5c14", "me")
     assert hf.calls == [("cancel_job", dict(job_id=job().id, namespace="me"))]
