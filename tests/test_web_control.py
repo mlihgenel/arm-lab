@@ -128,7 +128,7 @@ def test_stop_button_is_separate_and_always_present():
 def test_control_has_no_workflow_steps():
     scripts = "".join(p.read_text(encoding="utf-8") for p in (STATIC / "js").glob("*.js"))
     assert "flowSteps" not in HTML + scripts
-    assert 'class="setup-steps"' in HTML.split('class="setup-overlay"')[1], "the setup keeps its steps"
+    assert 'class="setup-steps"' in HTML.split('class="setup-overlay"')[1]
     assert 'class="setup-steps"' not in HTML.split('class="setup-overlay"')[0]
 
 
