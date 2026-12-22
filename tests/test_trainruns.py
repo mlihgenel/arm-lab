@@ -376,6 +376,85 @@ def test_a_refused_question_does_not_make_the_model_missing(data, cloud, monkeyp
     assert trainruns.refresh(run["id"])["output_state"] == "verified"
 
 
+def hub_answers(status):
+    """The Hub's answer, through the code that tells a refusal from no answer."""
+    error = OSError("hub")
+    error.response = SimpleNamespace(status_code=status)
+    return lambda: hfjobs._ask(fails(error))
+
+
+@pytest.fixture
+def gone(data, cloud, monkeypatch):
+    """A training that ended a while ago and whose model the Hub answers 404 for."""
+    run = begin(data)
+    monkeypatch.setattr(trainruns, "MODEL_WAIT_S", -1)
+    cloud.inspect, cloud.model = lambda: remote("done"), hub_answers(404)
+    cloud.who, cloud.accounts = {"state": "signed_in", "user": "me"}, 0
+
+    def account():
+        cloud.accounts += 1
+        return cloud.who
+
+    monkeypatch.setattr(hub, "account", account)
+    return run["id"]
+
+
+@pytest.mark.parametrize("user", ["me", "Me"])  # the Hub ignores the case of a name
+def test_a_model_deleted_from_the_hub_is_missing(gone, cloud, user):
+    cloud.who["user"] = user
+    every = training.RunStore().get(gone)["spec"]["log_freq"]
+    cloud.log = "\n".join(printed(step) for step in range(every, 2001, every))
+    run = trainruns.refresh(gone)
+    assert run["output_state"] == "missing" and run["check_error"] is None
+    assert not trainruns.needs_refresh(run)  # nothing is left to ask about
+
+
+@pytest.mark.parametrize(
+    "who",
+    [
+        pytest.param({"state": "signed_in", "user": "you"}, id="another account"),
+        pytest.param({"state": "no_login", "user": None}, id="no login"),
+        pytest.param({"state": "unreachable", "user": None}, id="offline"),
+        pytest.param({"state": "denied", "user": None}, id="denied"),
+    ],
+)
+def test_a_404_for_a_login_that_may_not_see_the_model_leaves_it_open(gone, cloud, who):
+    cloud.who = who
+    run = trainruns.refresh(gone)
+    assert run["output_state"] == "pending" and "may not see it" in run["check_error"]
+    assert cloud.accounts == 1
+    cloud.who = {"state": "signed_in", "user": "me"}
+    cloud.model = lambda: MODEL
+    assert trainruns.refresh(gone)["output_state"] == "verified"
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 503, 408])
+def test_only_a_404_can_make_an_unread_model_missing(gone, cloud, status):
+    cloud.model = hub_answers(status)
+    run = trainruns.refresh(gone)
+    assert run["output_state"] == "pending" and run["check_error"]
+    assert cloud.accounts == 0
+
+
+def test_a_timeout_does_not_make_the_model_missing(gone, cloud):
+    cloud.model = lambda: hfjobs._ask(fails(TimeoutError()))
+    assert trainruns.refresh(gone)["output_state"] == "pending"
+    assert cloud.accounts == 0
+
+
+def test_a_404_right_after_the_end_leaves_the_model_open(gone, cloud, monkeypatch):
+    monkeypatch.setattr(trainruns, "MODEL_WAIT_S", 120)
+    run = trainruns.refresh(gone)
+    assert run["output_state"] == "pending" and run["check_error"]
+    assert cloud.accounts == 0
+
+
+def test_a_model_that_can_be_read_needs_no_question_about_the_account(gone, cloud):
+    cloud.model = lambda: MODEL
+    assert trainruns.refresh(gone)["output_state"] == "verified"
+    assert cloud.accounts == 0
+
+
 def test_a_started_job_that_cannot_be_recorded_is_said(data, cloud, monkeypatch):
     approval = trainruns.preview(data, OPTIONS)["approval"]
 

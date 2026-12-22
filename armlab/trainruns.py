@@ -25,7 +25,7 @@ from pydantic import Field, ValidationError
 from armlab import hfjobs, hub, training, trainmetrics
 from armlab.config import _Strict
 from armlab.dataset_revision import commit_id, quick_status, transfer_history
-from armlab.hfjobs import JobsError, NoAnswer, Rejected
+from armlab.hfjobs import JobsError, NoAnswer, NotFound, Rejected
 from armlab.jobs import now
 from armlab.jobs.manager import Refused, ReviewAgain
 from armlab.training import FINISHED, RunStore, TrainSpec
@@ -590,18 +590,28 @@ def metrics(run_id: str, limit: int = 500) -> dict[str, Any]:
     return {"points": points, "spacing": spacing, "first": first, "steps": steps, "bad": bad}
 
 
+def _signed_in_as(account: str) -> bool:
+    who = hub.account()
+    return who["state"] == "signed_in" and who["user"].casefold() == account.casefold()
+
+
 def _check_model(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
     """A job may end well and still leave no model behind: only the Hub can tell. ``missing`` is
-    final, so it needs a repository that was read; no answer or a refusal leaves it open."""
+    final, so it needs a repository that was read, or one that is not found by the account that
+    owns it: to others the Hub hides it the same way. No answer or another refusal leaves it open.
+    """
+    late = _age_s(run["finished_unix"]) > MODEL_WAIT_S
     try:
         revision, names = hfjobs.model_files(run["spec"]["output"])
     except JobsError as exc:
+        if isinstance(exc, NotFound) and late and _signed_in_as(run["account"]):
+            return store.change(run["id"], output_state="missing", check_error=None)
         return store.change(run["id"], check_error=str(exc))
     found = training.latest_checkpoint(names)
     seen = {"checkpoint_step": found[1] if found and not found[2] else None, "check_error": None}
     if hfjobs.MODEL_FILES <= names:
         return store.change(run["id"], output_state="verified", output_revision=revision, **seen)
-    if _age_s(run["finished_unix"]) > MODEL_WAIT_S:
+    if late:
         return store.change(run["id"], output_state="missing", **seen)
     return run
 

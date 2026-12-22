@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
+- A trained model that was deleted from the Hub is no longer checked again and again.
 
 ## 0.1.1 (2026-12-21)
 
