@@ -126,7 +126,13 @@ class Controller:
         auto, self._auto = self._auto, None
         if auto not in [row["id"] for row in rows]:
             auto = None
-        return {"choices": rows, "current": open_now, "auto": auto}
+        last = launcher.last_choice()
+        return {
+            "choices": rows,
+            "current": open_now,
+            "auto": auto,
+            "last": choice_id(last.kind, last.name) if last else None,
+        }
 
     @staticmethod
     def _alive(connection: Connection) -> bool:

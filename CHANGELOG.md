@@ -30,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.
 - Record shows what is missing with the button that solves it, enlarges camera and arm while recording, and says at the end how many episodes the dataset has.
 
+- Setup is one window that fits the screen: each step says what is missing, the arms are shown as pictures, and an emergency stop is on every step.
+- Calibration compares both arms with their files by itself, shows the joint you are moving in orange, and will not finish before every joint has moved.
+- The device list marks the device used last, and starts with setup when there is no device yet. When a device cannot be opened, the list stays and offers to try again.
+
 ### Fixed
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.

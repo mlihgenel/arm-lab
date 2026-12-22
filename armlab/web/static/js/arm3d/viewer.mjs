@@ -46,7 +46,9 @@ function assemble(info, scene) {
     placed.get(joint.parent).add(frame);
     placed.set(joint.child, child);
     if (joint.type !== "fixed") {
-      turning[joint.name] = { group: child, axis: new THREE.Vector3().fromArray(joint.axis).normalize(), joint, angle: 0 };
+      const meshes = []; // its own only: the links further out are added to it later
+      child.traverse((object) => { if (object.isMesh) meshes.push(object); });
+      turning[joint.name] = { group: child, meshes, axis: new THREE.Vector3().fromArray(joint.axis).normalize(), joint, angle: 0 };
     }
   }
   return { root, turning };
@@ -61,7 +63,7 @@ function paint(arm, materials) {
 }
 
 // Draw the arms into ``host`` from ``source()`` (``{follower, leader}`` joint values, the same units
-// as the status). ``card`` gets the class that gives the canvas its size. Returns a stop function.
+// as the status, and optionally ``moving``: the joint to show in orange). ``card`` gets the class that gives the canvas its size. Returns a stop function.
 async function start(host, card, source) {
   const info = await (await fetch(`${ASSETS}so101.json`)).json();
   const loader = new GLTFLoader();
@@ -90,6 +92,19 @@ async function start(host, card, source) {
   const ghost = new THREE.MeshStandardMaterial({ flatShading: true, transparent: true, opacity: 0.28, depthWrite: false });
   paint(follower, materials.follower);
   paint(leader, { print: ghost, motor: ghost });
+  const orange = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.6 });
+  let marked = "";
+  function mark(name) {
+    if (name === marked) return false;
+    for (const [joint, on] of [[marked, false], [name, true]]) {
+      for (const mesh of follower.turning[joint]?.meshes || []) {
+        if (on) mesh.userData.plain = mesh.material;
+        mesh.material = on ? orange : mesh.userData.plain;
+      }
+    }
+    marked = name;
+    return true;
+  }
   const world = new THREE.Group();
   world.rotation.x = -Math.PI / 2; // the URDF is Z-up
   world.add(follower.root, leader.root);
@@ -105,6 +120,7 @@ async function start(host, card, source) {
     materials.follower.print.color.setHex(colors.print);
     materials.follower.motor.color.setHex(colors.motor);
     ghost.color.setHex(colors.ghost);
+    orange.color.setHex(colors.ghost);
     light.color.setHex(colors.sky);
     light.groundColor.setHex(colors.ground);
     if (grid) scene.remove(grid);
@@ -146,9 +162,12 @@ async function start(host, card, source) {
   view("home");
   resize();
   controls.addEventListener("change", () => { dirty = true; });
-  new ResizeObserver(resize).observe(host);
-  new MutationObserver(recolor).observe(document.documentElement, { attributeFilter: ["data-theme"] });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", recolor);
+  const sizes = new ResizeObserver(resize);
+  sizes.observe(host);
+  const themes = new MutationObserver(recolor);
+  themes.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  scheme.addEventListener("change", recolor);
   for (const button of host.querySelectorAll("[data-view]")) {
     button.addEventListener("click", () => view(button.dataset.view));
   }
@@ -163,7 +182,7 @@ async function start(host, card, source) {
     const shown = source();
     const ghostShown = Number.isFinite(shown.leader.shoulder_pan);
     if (leader.root.visible !== ghostShown) { leader.root.visible = ghostShown; dirty = true; }
-    const moved = [pose(follower, shown.follower), pose(leader, shown.leader)].some(Boolean);
+    const moved = [pose(follower, shown.follower), pose(leader, shown.leader), mark(shown.moving || "")].some(Boolean);
     if (!moved && !dirty) return;
     last = now;
     dirty = false;
@@ -174,7 +193,16 @@ async function start(host, card, source) {
     card.classList.remove("has-3d"); // back to the 2D drawing
   });
   requestAnimationFrame(frame);
-  return () => { running = false; renderer.dispose(); };
+  return () => {
+    running = false;
+    sizes.disconnect();
+    themes.disconnect();
+    scheme.removeEventListener("change", recolor);
+    controls.dispose();
+    renderer.dispose();
+    renderer.forceContextLoss(); // a browser gives a page only a few of these
+    renderer.domElement.remove();
+  };
 }
 
 if (mainHost && mainCard) {

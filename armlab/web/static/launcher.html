@@ -15,21 +15,30 @@
     <section class="panel"></section><section class="panel"></section></div>
 </div>
 <main class="launcher-dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="title">
-  <h1 id="title" tabindex="-1">Choose a device</h1>
-  <p class="hint">The panel opens in this tab. No arm moves until you press Connect there.</p>
-  <div id="notice" class="banner warn" role="alert" hidden></div>
-  <p id="progress" class="hint" role="status"></p>
-  <section id="current-box" hidden>
+  <span class="logo" role="img" aria-label="ARM LAB"><span class="logo-a">ARM</span><span class="logo-b">LAB<img class="logo-arm for-light" src="/static/assets/brand/arm-light.png" alt="" width="139" height="128"><img class="logo-arm for-dark" src="/static/assets/brand/arm-dark.png" alt="" width="139" height="128"></span></span>
+  <div><h1 id="title" tabindex="-1">Choose a device</h1>
+    <p class="dim">The panel opens in this tab. No arm moves until you press Connect there.</p></div>
+  <div id="notice" class="banner danger" role="alert" hidden></div>
+  <p id="progress" class="dim" role="status"></p>
+  <section id="current-box" class="launcher-tunnel" hidden>
     <p>SSH tunnel: <strong id="current-label"></strong></p>
     <button class="btn small" id="close-btn" type="button">Close connection</button>
   </section>
-  <h2>This computer</h2>
-  <ul id="local-list" class="launcher-list"></ul>
-  <h2>Remote device</h2>
-  <ul id="remote-list" class="launcher-list"></ul>
-  <p id="remote-empty" class="hint" hidden>Add a host to your SSH config or to remotes.yaml.</p>
-  <h2>Try it without hardware</h2>
-  <ul id="demo-list" class="launcher-list"></ul>
+  <section id="first" class="launcher-first" hidden>
+    <div class="launcher-arms" aria-hidden="true"><span class="arm-pic leader"></span><span class="arm-pic follower"></span></div>
+    <div>
+      <p><b>Four steps: ports, cameras, calibration, save.</b></p>
+      <ul class="launcher-needs"><li>Both arms on USB</li><li>Power on</li><li>A camera, if you want video</li></ul>
+      <button class="btn big primary" id="start-setup" type="button">Start setup</button>
+    </div>
+  </section>
+  <section id="local-box"><h2>This computer</h2>
+    <ul id="local-list" class="launcher-list"></ul></section>
+  <section><h2>Remote device</h2>
+    <ul id="remote-list" class="launcher-list"></ul>
+    <p id="remote-empty" class="hint" hidden>Add a host to your SSH config or to remotes.yaml.</p></section>
+  <section><h2>Without hardware</h2>
+    <ul id="demo-list" class="launcher-list"></ul></section>
   <p class="launcher-foot"><button class="btn quiet small" id="reload-btn" type="button">Reload list</button>
     <button class="btn quiet small" id="exit-btn" type="button">Exit</button></p>
 </main>

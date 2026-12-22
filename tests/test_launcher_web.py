@@ -346,16 +346,19 @@ const ids = {}, handlers = {};
 function element() {
   const e = { hidden: false, textContent: "", dataset: {}, children: [], on: {}, className: "",
     append(...c) { e.children.push(...c); }, replaceChildren(...c) { e.children = c; }, focus() {},
-    addEventListener(name, fn) { e.on[name] = fn; } };
+    addEventListener(name, fn) { e.on[name] = fn; },
+    setAttribute(name, value) { e[name] = value; } };
   return e;
 }
 const byId = (id) => ids[id] ??= element();
-const buttons = () => ["local", "remote", "demo"].flatMap((n) =>
-  byId(n + "-list").children.map((li) => li.children[0]));
+const rows = () => ["local", "remote", "demo"].flatMap((n) => byId(n + "-list").children);
+const buttons = () => rows().map((li) => li.children.at(-1));
+const words = (e) => [e.textContent, ...e.children.flatMap(words)].filter(Boolean);
 const location = { hash: "#pair=t", pathname: "/", went: [], reloads: 0,
   assign(url) { this.went.push(url); }, reload() { this.reloads++; } };
-let auto = null, answer = () => null;
-const choices = [{ id: "demo:mock", kind: "demo", label: "Demo", detail: "", source: "" }];
+let auto = null, last = null, answer = () => null;
+const local = { id: "local:so101", kind: "local", label: "so101", detail: "", source: "" };
+let choices = [{ id: "demo:mock", kind: "demo", label: "Demo", detail: "", source: "" }];
 const context = vm.createContext({ location, AbortSignal, console,
   document: { getElementById: byId, createElement: element, querySelectorAll: buttons },
   history: { replaceState() { location.hash = ""; } },
@@ -363,7 +366,7 @@ const context = vm.createContext({ location, AbortSignal, console,
   addEventListener: (name, fn) => { handlers[name] = fn; },
   fetch: async (path, options) => {
     const r = path === "/api/session" ? { ok: true, body: { tab: "t", proof: "p" } }
-      : answer(path, options) ?? { ok: true, body: { choices, current: null, auto } };
+      : answer(path, options) ?? { ok: true, body: { choices, current: null, auto, last } };
     return { ok: r.ok, status: r.ok ? 200 : 400, json: async () => r.body };
   } });
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -402,17 +405,69 @@ def test_the_last_device_opens_by_itself_in_the_same_tab():
 """)
 
 
-def test_a_failed_open_shows_the_reason_and_gives_the_button_back():
+def test_launcher_error_keeps_the_list():
     run_page("""
   await start();
   answer = () => ({ ok: false, body: { error: "not paired" } });  // the list cannot be read either
+  assert.equal(buttons()[0].textContent, "Open");
+  assert.equal(buttons()[0]["aria-label"], "Open: Demo");
   buttons()[0].on.click();
+  assert.equal(buttons()[0].textContent, "Opening\u2026");
+  assert.equal(buttons()[0].disabled, true);
   await tick();
   assert.equal(byId("notice").textContent, "not paired");
-  assert.equal(buttons()[0].textContent, "Demo");
+  assert.ok(words(rows()[0]).includes("Demo"));
+  assert.equal(buttons()[0].textContent, "Try again");
+  assert.equal(buttons()[0]["aria-label"], "Try again: Demo");
   assert.equal(buttons()[0].disabled, false);
   assert.equal(location.went.length, 0);
 """)
+
+
+def test_launcher_first_start_without_devices():
+    run_page("""
+  const setup = { ...choices[0], id: "setup:new", kind: "setup", label: "Set up a device" };
+  choices = [setup, ...choices];
+  let sent;
+  answer = (path, options) => {
+    if (path !== "/api/open") return null;
+    sent = JSON.parse(options.body);
+    return { ok: false, body: { error: "port in use" } };
+  };
+  await start();
+  assert.equal(byId("first").hidden, false);
+  assert.equal(byId("local-box").hidden, true);      // the big button says it already
+  assert.equal(byId("title").textContent, "Set up your arms");
+  byId("start-setup").on.click();
+  await tick();
+  assert.deepEqual(sent, { id: "setup:new", auto: false });
+  assert.equal(byId("notice").textContent, "port in use");
+  assert.equal(byId("start-setup").textContent, "Try again");
+  // With a device the page is a list, and setup is one row of it.
+  choices = [local, ...choices];
+  byId("reload-btn").on.click();
+  await tick();
+  assert.equal(byId("first").hidden, true);
+  assert.equal(byId("local-box").hidden, false);
+  assert.equal(byId("title").textContent, "Choose a device");
+  assert.deepEqual(buttons().map((b) => b.textContent), ["Open", "Try again", "Open"]);
+""")
+
+
+def test_launcher_marks_last_used_device():
+    run_page("""
+  choices = [local, ...choices];
+  last = "local:so101";
+  await start();
+  assert.ok(words(rows()[0]).includes("Last used"));
+  assert.ok(!words(rows()[1]).includes("Last used"));
+""")
+
+
+def test_listing_names_the_last_used_choice(cfg):
+    assert web.Controller().listing()["last"] is None
+    launcher.remember("demo", "mock")
+    assert web.Controller().listing()["last"] == "demo:mock"
 
 
 def test_a_new_link_in_an_open_page_is_used():

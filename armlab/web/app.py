@@ -150,6 +150,7 @@ MIME_TYPES = {
     ".mjs": "text/javascript",
     ".css": "text/css",
     ".svg": "image/svg+xml",
+    ".webp": "image/webp",
     ".png": "image/png",
     ".json": "application/json",
     ".glb": "model/gltf-binary",

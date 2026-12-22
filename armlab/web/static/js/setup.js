@@ -4,11 +4,18 @@
 // camera when asked, and writes the device file. Nothing here moves an arm.
 
 const SETUP_STEPS = ["ports", "cameras", "calibration", "save"];
-const CAL_JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"];
+const CAL_JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "gripper", "wrist_roll"];
+const CAL_FULL_TURN = ["wrist_roll"]; // turns all the way round: nothing to record
 // What the calibration 3D box draws: the middle pose (all zero) before homing, then the arm live.
 // Read by the 3D view every frame, so it lives outside Alpine's reactive proxy.
-let calPose = { follower: Object.create(null), leader: Object.create(null) };
+let calPose = { follower: Object.create(null), leader: Object.create(null), moving: "" };
 let calPoll = null;
+let cal3d = null; // resolves to the function that ends the 3D box
+let calMoved = { raw: {}, name: "", at: 0 }; // the joint that moved most between two answers
+const CAL_LIVE = ["ready", "recording", "recorded"]; // the arm's port is held and its torque is off
+const CAL_MIN_RANGE = 100; // calibsession.MIN_RANGE: a smaller sweep is suspicious
+const CAL_MOVED = 8; // motor steps between two answers that are more than noise
+const CAL_MOVED_MS = 700; // a joint that just stopped stays marked this long
 
 // A camera typed by hand (the Advanced part). Found cameras come ready from the agent.
 function blankCamera(index) {
@@ -22,10 +29,11 @@ function newSetup() {
   return {
     step: "ports", ports: [], roles: {}, pending: null, removed: {}, error: "", busy: false,
     cameras: { found: [], listed: false, hint: "" }, drafts: [], finding: false, findDone: false, findErrors: [],
+    portError: { follower: "", leader: "" },
     calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
     check: { follower: null, leader: null }, checking: { follower: false, leader: false },
     checkError: { follower: "", leader: "" }, extraDir: "", extraError: "",
-    cal: { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false },
+    cal: { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false, moving: "" },
     writing: { follower: false, leader: false }, writeAsk: null,
     name: "so101", saved: null, devices: [], mode: "new", updateName: "",
   };
@@ -124,7 +132,7 @@ const setupMixin = {
     resetSetup() {
       if (calPoll) clearTimeout(calPoll);
       calPoll = null;
-      calPose = { follower: Object.create(null), leader: Object.create(null) };
+      this.setupEnd3d();
       this.setup = newSetup();
     },
 
@@ -165,11 +173,60 @@ const setupMixin = {
       if (!cancelled) this.showToast(saved ? T.setup.doneTitle : T.setup.finished, { kind: "success" });
     },
 
+    // The fields and buttons work only in the tab that has control of a running setup.
+    setupLocked() {
+      return !this.operator || !this.connected || !this.statusReady || this.status.worker_stale ||
+        !this.setupConfigReady() || this.status.transitioning || Boolean(this.setupExit);
+    },
     setupStepNo() { return SETUP_STEPS.indexOf(this.setup.step); },
-    setupGo(step) {
+    setupSteps() {
+      return SETUP_STEPS.map((key, i) => ({
+        key, n: i + 1, label: T.setup.steps[key], current: key === this.setup.step,
+        done: i < this.setupStepNo(), closed: this.setupCalLive(),
+      }));
+    },
+    async setupGo(step) {
+      if (this.setupCalLive()) return; // finish or cancel it first: the arm is limp
+      this.setupCalClose();
       this.setup.error = "";
+      this.setup.writeAsk = null;
       this.setup.step = step;
+      document.querySelector(".setup-scroll")?.scrollTo?.(0, 0);
       if (step === "save") this.setupLoadDevices();
+      if (step === "calibration") await this.setupReadArms();
+    },
+    setupBack() { this.setupGo(SETUP_STEPS[Math.max(0, this.setupStepNo() - 1)]); },
+    // One place for all steps: a second click was meant for the step before.
+    async setupNext(event) {
+      if (event?.detail > 1 || this.setupNextReason()) return;
+      if (this.setup.step === "save") await this.setupSave();
+      else await this.setupGo(SETUP_STEPS[this.setupStepNo() + 1]);
+    },
+    // Why Next (or Save) is closed; "" when it is open.
+    setupNextReason() {
+      const s = this.setup;
+      if (this.connected && this.statusReady && !this.operator) return T.setup.noControl;
+      const missing = ["follower", "leader"].filter((role) => !s.roles[role]);
+      if (s.step === "ports" || s.step === "save") {
+        if (missing.length) return T.setup.needArms(missing);
+      }
+      if (s.step !== "save") return "";
+      if (s.busy) return T.setup.saving;
+      const name = s.mode === "update" ? s.updateName : s.name.trim();
+      if (!name) return T.setup.needName;
+      if (!s.followerId.trim()) return T.setup.needId("follower");
+      if (!s.leaderId.trim()) return T.setup.needId("leader");
+      if (this.setupCameraRefused()) return T.setup.cameraRefused;
+      if (this.setupRequestBusy()) return T.setup.stillBusy;
+      return this.setupCanSave() ? "" : T.setup.notNow;
+    },
+    // What to know before going on, when nothing keeps Next closed.
+    setupNextNote() {
+      const s = this.setup;
+      if (s.step === "cameras") return T.setup.cameraCount(s.drafts.length);
+      if (s.step !== "calibration") return "";
+      const role = this.setupNeedsCalibration();
+      return role ? T.setup.calibrateFirst(role) : "";
     },
     // Device files of this computer. The one already using these arms is offered for update, so
     // its other settings (dataset folders, loop rates, camera fourcc) are kept.
@@ -202,17 +259,31 @@ const setupMixin = {
     // role: follower|leader. step: start, removed, returned (one USB cable out, then back in).
     async setupIdentify(role, step) {
       if (this.setup.busy) return;
-      this.setup.busy = true;
-      this.setup.error = "";
+      const s = this.setup;
+      s.busy = true;
+      s.portError[role] = "";
       const r = await this.setupApi("POST", "/api/setup/ports/identify", { role, step });
-      this.setup.busy = false;
+      s.busy = false;
+      if (this.setup !== s) return;
       if (r.ok) this.setupApply(r);
-      else this.setup.error = r.error;
+      else s.portError[role] = r.error;
+    },
+    // One card per arm: {state: found|pull|back|missing, chip, tone, main}. `main`: its button is
+    // the one to press now.
+    setupPort(role) {
+      const s = this.setup;
+      const looking = s.pending === role;
+      const state = looking ? (s.removed[role] ? "back" : "pull") : s.roles[role] ? "found" : "missing";
+      const next = ["follower", "leader"].find((r) => !s.roles[r]);
+      return {
+        state, chip: T.setup.portChips[state], tone: state === "found" ? "ok" : looking ? "soft" : "",
+        main: looking || (!s.pending && role === next),
+      };
     },
     async setupResetPorts() {
       const r = await this.setupApi("POST", "/api/setup/ports/reset");
       this.setup.error = r.ok ? "" : r.error;
-      if (r.ok) this.setupApply(r);
+      if (r.ok) { this.setup.portError = { follower: "", leader: "" }; this.setupApply(r); }
     },
     // What the page tells the user to do next for a role.
     setupPortPrompt(role) {
@@ -270,7 +341,7 @@ const setupMixin = {
       d.facts = { width: r.width, height: r.height, fps: r.fps, requested: r.requested };
     },
     setupCameraFacts(d) {
-      if (!d.facts) return "";
+      if (!d.facts) return d.auto ? T.setup.savedFacts(d.width, d.height, d.fps) : "";
       return d.facts.measured
         ? T.setup.measuredFacts(d.facts.width, d.facts.height, d.facts.fps) + (d.facts.fourcc ? ` · ${d.facts.fourcc}` : "")
         : T.setup.cameraFacts(d.facts.width, d.facts.height, d.facts.fps);
@@ -282,6 +353,12 @@ const setupMixin = {
       if (l.ok === true) return T.setup.lerobotOk;
       if (l.ok === false) return T.setup.lerobotFailed(l.error || "");
       return l.error || T.setup.lerobotUnchecked;
+    },
+    // The result of one camera in a word: {text, tone}.
+    setupCameraChip(d) {
+      if (d.lerobot?.ok === false || d.error) return { text: T.setup.cameraBad, tone: "bad" };
+      if (d.lerobot?.ok || d.facts) return { text: T.setup.cameraWorks, tone: "ok" };
+      return { text: d.auto ? T.setup.cameraSaved : T.setup.cameraUntried, tone: "" };
     },
     setupCameraRefused() {
       return this.setup.drafts.some((d) => String(d.path).trim() && d.lerobot && d.lerobot.ok === false);
@@ -303,6 +380,35 @@ const setupMixin = {
       s.calib = r;
       if (!s.followerId) s.followerId = r.follower[0] || "follower_arm";
       if (!s.leaderId) s.leaderId = r.leader[0] || "leader_arm";
+    },
+    // Compare both arms with the files as the step opens. Reading moves nothing, but it never takes
+    // the control from another tab: there the user presses Read.
+    async setupReadArms() {
+      const s = this.setup;
+      for (const role of ["follower", "leader"]) {
+        if (!this.operator || this.setup !== s || s.step !== "calibration" || this.setupCalActive()) return;
+        if (s.roles[role] && !s.check[role] && !s.checkError[role] && !s.checking[role]) await this.setupCheckCalibration(role);
+      }
+    },
+    // The arm that must be calibrated before the first Connect, if there is one.
+    setupNeedsCalibration() {
+      return ["follower", "leader"].find((role) => this.setup.check[role]?.matches.length === 0) || "";
+    },
+    // One card per arm with one result: state unplugged|reading|error|unread|needs|choose|ready.
+    setupArm(role) {
+      const s = this.setup;
+      const id = (role === "follower" ? s.followerId : s.leaderId).trim();
+      const check = s.check[role];
+      const as = (state, text, tone = "") => ({
+        state, text, tone, chip: T.setup.armChips[state], main: state === "needs" && this.setupNeedsCalibration() === role,
+      });
+      if (!s.roles[role]) return as("unplugged", T.setup.needArms([role]));
+      if (s.checking[role]) return as("reading", T.setup.readingText);
+      if (s.checkError[role]) return as("error", s.checkError[role], "bad");
+      if (!check) return as("unread", this.setupCalibrationMissing(role) ? T.setup.calibMissing : T.setup.calibFound);
+      if (!check.matches.length) return as("needs", T.setup.calibNoMatch, "warn");
+      if (!check.matches.includes(id)) return as("choose", T.setup.calibNotThis(id), "warn");
+      return as("ready", T.setup.calibMatch(id), "ok");
     },
     // Read the arm's calibration from its motors (read only) and pick the file that holds the same
     // values: the one Connect will accept. No guessing by name or date.
@@ -338,6 +444,32 @@ const setupMixin = {
     // --- calibrate an arm in the page (LeRobot's steps; see armlab/calibsession.py) ------------
     setupCalActive() { return Boolean(this.setup.cal.role); },
     setupCalState() { return (this.setup.cal.status && this.setup.cal.status.state) || "idle"; },
+    // The arm is limp and its port is held, or an answer that can say so is still on its way.
+    setupCalLive() { return this.setupCalActive() && (this.setup.cal.busy || CAL_LIVE.includes(this.setupCalState())); },
+    // prepare, middle, range, save, saved or stopped
+    setupCalView() {
+      return { idle: "prepare", ready: "middle", recording: "range", recorded: "save", saved: "saved" }[this.setupCalState()] || "stopped";
+    },
+    setupCalStep() { return { prepare: 1, middle: 2, range: 3, save: 4 }[this.setupCalView()] || 0; },
+    // The one main button of the calibration: {label, reason}; the reason tells why it is closed.
+    setupCalMain() {
+      const c = this.setup.cal, view = this.setupCalView();
+      const reason = view === "prepare" && !c.held ? T.setup.calHoldFirst
+        : view === "range" ? this.setupCalProgress().reason
+          : view !== "save" ? "" : !c.id.trim() ? T.setup.calNeedName
+            : this.setupCalExists() && !c.overwrite ? T.setup.calNameTaken : "";
+      return { label: T.setup.calMain[view] || T.setup.calAgain, reason };
+    },
+    async setupCalNext(event) {
+      if (event?.detail > 1 || this.setup.cal.busy || this.setupCalMain().reason) return;
+      const view = this.setupCalView();
+      if (view === "prepare") await this.setupCalStart();
+      else if (view === "middle") await this.setupCalHome();
+      else if (view === "range") await this.setupCalFinish();
+      else if (view === "save") await this.setupCalSave();
+      else if (view === "saved") await this.setupCalClose();
+      else this.setupCalOpen(this.setup.cal.role); // from the first step
+    },
     async setupCalCall(path, body) {
       const c = this.setup.cal;
       c.busy = true;
@@ -351,6 +483,8 @@ const setupMixin = {
     },
     setupCalShow(status) {
       const c = this.setup.cal;
+      const live = CAL_LIVE.includes(status?.state);
+      this.setupCalMoving(status);
       c.status = status;
       const pose = Object.create(null);
       if (status && status.joints && status.homed) {
@@ -363,11 +497,13 @@ const setupMixin = {
       } else {
         for (const name of CAL_JOINTS) pose[name] = name === "gripper" ? 50 : 0; // the middle pose
       }
-      calPose = { follower: pose, leader: Object.create(null) };
+      calPose = { follower: pose, leader: Object.create(null), moving: c.moving };
       // Ask again while the arm is live: one request at a time, never a setInterval (hidden tabs
-      // throttle timers, and a slow answer must not pile requests up).
-      const live = ["ready", "recording"].includes(status && status.state);
-      if (live && !calPoll) calPoll = setTimeout(() => { calPoll = null; this.setupCalRefresh(); }, 100);
+      // throttle timers, and a slow answer must not pile requests up). Once recorded nothing is
+      // drawn any more, but an emergency stop still ends it.
+      if (live && !calPoll) {
+        calPoll = setTimeout(() => { calPoll = null; this.setupCalRefresh(); }, status.state === "recorded" ? 1000 : 100);
+      }
       if (status && status.state === "saved" && status.result) {
         const role = status.role;
         if (role === "follower") this.setup.followerId = status.result.id;
@@ -375,6 +511,19 @@ const setupMixin = {
         this.setupLoadCalibration();
         this.setupCheckCalibration(role); // the motors now hold the new file: show it matching
       }
+    },
+    // The joint in the user's hand: the one that moved most since the last answer.
+    setupCalMoving(status) {
+      const now = Date.now(), raw = {};
+      let most = CAL_MOVED, name = "";
+      for (const [joint, j] of Object.entries((status?.state === "recording" && status.joints) || {})) {
+        raw[joint] = j.raw;
+        const by = Math.abs(j.raw - calMoved.raw[joint]); // NaN the first time
+        if (by >= most) { most = by; name = joint; }
+      }
+      if (name) calMoved = { raw, name, at: now };
+      else calMoved = { ...calMoved, raw, name: status?.state === "recording" && now - calMoved.at < CAL_MOVED_MS ? calMoved.name : "" };
+      this.setup.cal.moving = calMoved.name;
     },
     async setupCalRefresh() {
       const c = this.setup.cal;
@@ -404,42 +553,65 @@ const setupMixin = {
       await this.setupCalCall("/api/setup/calibrate/save", { id: c.id.trim(), overwrite: c.overwrite });
     },
     async setupCalCancel() {
-      if (["ready", "recording", "recorded"].includes(this.setupCalState())) {
-        await this.setupCalCall("/api/setup/calibrate/cancel");
-      }
+      if (this.setupCalLive()) await this.setupCalCall("/api/setup/calibrate/cancel");
+      // Before the middle pose nothing changed in the motors: nothing to tell.
+      if (!this.setupCalLive() && !this.setup.cal.status?.homed) await this.setupCalClose();
     },
-    setupCalClose() {
-      if (["ready", "recording", "recorded"].includes(this.setupCalState())) return;
+    async setupCalClose() {
+      const c = this.setup.cal, role = c.role;
+      if (!role || this.setupCalLive()) return;
       if (calPoll) { clearTimeout(calPoll); calPoll = null; }
-      this.setup.cal.role = null;
+      const stopped = this.setupCalView() === "stopped" && c.status?.homed;
+      this.setupEnd3d();
+      c.role = null;
+      c.status = null;
+      if (stopped && this.operator) await this.setupCheckCalibration(role); // what the motors hold now
     },
     setupCalExists() {
       const c = this.setup.cal;
       return Boolean(c.role && (this.setup.calib[c.role] || []).includes(c.id.trim()));
     },
+    // state: still (never moved: Done would be refused), small, ok or skip (the wrist roll).
     setupCalRows() {
       const st = this.setup.cal.status;
       return CAL_JOINTS.map((name) => {
         const j = (st && st.joints && st.joints[name]) || {};
-        const full = st && (st.full_turn || []).includes(name);
+        const full = CAL_FULL_TURN.includes(name) || Boolean(st && (st.full_turn || []).includes(name));
+        const span = Number.isFinite(j.max) ? j.max - j.min : 0;
+        const state = full ? "skip" : span <= 0 ? "still" : span < CAL_MIN_RANGE ? "small" : "ok";
+        const moving = this.setupCalState() === "recording" && this.setup.cal.moving === name;
         return {
-          name, full,
-          now: Number.isFinite(j.deg) ? `${j.deg.toFixed(1)}°` : "–",
-          min: full ? "0" : (Number.isFinite(j.min_deg) ? `${j.min_deg.toFixed(1)}°` : "–"),
-          max: full ? "360" : (Number.isFinite(j.max_deg) ? `${j.max_deg.toFixed(1)}°` : "–"),
-          steps: full ? "4095" : (Number.isFinite(j.max) ? String(j.max - j.min) : "–"),
+          name, full, state, moving, label: T.jointLabels[name],
+          said: moving && state !== "ok" && !full ? T.setup.calMovingNow : T.setup.calStates[state],
+          range: span > 0 && !full ? T.setup.calRange(j.min_deg, j.max_deg) : "–",
           // where the bar shows the recorded range (percent of the -180..180 scale)
-          left: full || !Number.isFinite(j.min_deg) ? 0 : (j.min_deg + 180) / 3.6,
-          width: full ? 100 : (Number.isFinite(j.max_deg) ? Math.max(0.5, (j.max_deg - j.min_deg) / 3.6) : 0),
+          left: Number.isFinite(j.min_deg) ? (j.min_deg + 180) / 3.6 : 50,
+          width: Number.isFinite(j.max_deg) ? Math.max(0.5, (j.max_deg - j.min_deg) / 3.6) : 0,
           at: Number.isFinite(j.deg) ? (j.deg + 180) / 3.6 : null,
         };
       });
     },
+    setupCalProgress() {
+      const rows = this.setupCalRows().filter((r) => r.state !== "skip");
+      const labels = (state) => rows.filter((r) => r.state === state).map((r) => r.label);
+      return {
+        done: labels("ok").length, total: rows.length,
+        reason: labels("still").length ? T.setup.calStill(labels("still")) : "",
+        small: labels("small").length ? T.setup.calSmall(labels("small")) : "",
+      };
+    },
     setupMount3d(el) {
-      if (el.dataset.mounted) return;
+      if (el.dataset.mounted || !this.setupCalActive()) return;
       if (typeof window.armlabMount3d !== "function") { setTimeout(() => this.setupMount3d(el), 300); return; }
       el.dataset.mounted = "1";
-      window.armlabMount3d(el, () => calPose);
+      cal3d = window.armlabMount3d(el, () => calPose);
+    },
+    // Each open box holds a WebGL context, and a browser gives only a few.
+    setupEnd3d() {
+      cal3d?.then((stop) => stop());
+      cal3d = null;
+      calMoved = { raw: {}, name: "", at: 0 };
+      calPose = { follower: Object.create(null), leader: Object.create(null), moving: "" };
     },
     // K3a: write a calibration file to the motors (the follower goes limp while torque is off).
     async setupWriteFile(role, id) {
@@ -452,22 +624,31 @@ const setupMixin = {
       if (!r.ok) { s.checkError[role] = r.error; return; }
       await this.setupCheckCalibration(role);
     },
-    setupCheckText(role) {
-      const c = this.setup.check[role];
-      if (!c) return "";
-      if (c.matches.length === 1) return T.setup.calibMatch(c.matches[0]);
-      if (c.matches.length > 1) return T.setup.calibSeveralMatch(c.matches.join(", "));
-      return T.setup.calibNoMatch;
-    },
-    // The chosen id is not the one the motors hold: Connect would refuse it.
-    setupCheckWarning(role) {
-      const c = this.setup.check[role];
-      const id = (role === "follower" ? this.setup.followerId : this.setup.leaderId).trim();
-      return c && c.matches.length && !c.matches.includes(id) ? T.setup.calibNotThis(id) : "";
-    },
     setupCalibrationMissing(role) {
       const id = role === "follower" ? this.setup.followerId : this.setup.leaderId;
       return !this.setup.calib[role].includes(id.trim());
+    },
+
+    // What will be saved, one row each, and the step that changes it.
+    setupSummary() {
+      const s = this.setup;
+      const arms = ["follower", "leader"].map((role) => {
+        const arm = this.setupArm(role);
+        return {
+          key: role, step: s.roles[role] ? "calibration" : "ports", image: "",
+          title: T.setup[role], detail: this.setupPortLabel(s.roles[role]), extra: role === "follower" ? s.followerId : s.leaderId,
+          chip: arm.state === "ready" ? T.setup.calibrated : arm.chip, tone: arm.tone,
+        };
+      });
+      const cameras = s.drafts.filter((d) => String(d.path).trim()).map((d, i) => {
+        const chip = this.setupCameraChip(d);
+        return {
+          key: `camera${i}`, step: "cameras", image: d.image || "", title: T.setup.cameraNamed(d.name),
+          detail: d.label ? `${d.label} \u00b7 ${d.path}` : String(d.path), extra: T.setup.savedFacts(d.width, d.height, d.fps),
+          chip: chip.text, tone: chip.tone,
+        };
+      });
+      return [...arms, ...cameras];
     },
 
     setupCanSave() {
