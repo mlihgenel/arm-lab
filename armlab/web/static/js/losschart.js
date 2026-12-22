@@ -1,9 +1,13 @@
 "use strict";
-// The loss chart of one training: draws what lossplot.js works out. `row` returns
-// {id, points, spacing, first, last, bad}. Its keys never reach the recording: see onKey.
+// One chart of a training: draws what lossplot.js works out. `row` returns
+// {name, points, spacing, first, last, bad}. Its keys never reach the recording: see onKey.
 
-const lossChart = (row, chosen = {}) => ({ // chosen.step: apart, or a choice would draw all again
-  width: 600, height: 200, scale: "log",
+// Another value of the points as lossplot.js wants it. One that was not printed is left out.
+const metricPoints = (points, key) => points.filter((p) => Number.isFinite(p[key]))
+  .map((p) => ({ step: p.step, loss: p[key] }));
+
+const lossChart = (row, scale = "log", chosen = {}) => ({ // chosen.step: apart, or a choice would draw all again
+  width: 600, height: 240, scale,
   chart: null,
   shown: [], // the points that can be drawn
   hit: null, // the point under the pointer or chosen with the keys
@@ -58,11 +62,15 @@ const lossChart = (row, chosen = {}) => ({ // chosen.step: apart, or a choice wo
   lossLabel: (loss) => (String(loss).length > 6 ? loss.toExponential() : String(loss)).replace("+", ""),
   readout() {
     const p = this.hit || this.chart?.end;
-    return p ? T.lossAt(p.step, Number(p.loss.toPrecision(3))) : "";
+    if (!p) return "";
+    const value = Number(p.loss.toPrecision(3));
+    return T.lossAt(p.step, row().name === "lr" ? this.lossLabel(value) : value);
   },
   summary() {
     if (!this.chart) return "";
     const losses = this.shown.map((p) => p.loss);
-    return T.lossSummary(losses[0], losses.at(-1), Math.min(...losses), row().bad || 0);
+    const said = [losses[0], losses.at(-1), Math.min(...losses)];
+    return row().name === "lr" ? T.valueSummary(...said.map(this.lossLabel))
+      : row().name === "l1" ? T.valueSummary(...said) : T.lossSummary(...said, row().bad || 0);
   },
 });

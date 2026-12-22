@@ -15,7 +15,6 @@ import datetime
 import glob
 import os
 import re
-import shutil
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -597,38 +596,10 @@ def update_device_file(
             cameras[d.name] = base
         new["cameras"] = cameras
 
-    changed = _changed_keys(old, new)
-    if not changed:
-        return path, None, []
-    try:
-        DeviceConfig.model_validate(new)
-    except Exception as exc:
-        raise SetupError(f"the updated file would not be valid: {exc}") from exc
-    stamp = (now or datetime.datetime.now()).strftime("%Y%m%d-%H%M%S")
-    backup = path.with_name(f"{path.name}.bak-{stamp}")
-    shutil.copy2(path, backup)
-    header = (
-        f"# Updated by `armlab setup` ({stamp}): ports, calibration ids and cameras.\n"
-        f"# The previous version, with its comments, is {backup.name}.\n"
-    )
-    oscompat.atomic_write_text(
-        path, header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
-    )
-    try:
-        from armlab.config import load_device
+    from armlab.settings import write_device
 
-        load_device(path)
-    except Exception as exc:  # never leave a device that does not load
-        shutil.copy2(backup, path)
-        raise SetupError(f"the updated file did not load ({exc}); the old one is back") from exc
+    try:
+        backup, changed = write_device(path, old, new, now=now)
+    except ValueError as exc:
+        raise SetupError(str(exc)) from exc
     return path, backup, changed
-
-
-def _changed_keys(old, new, prefix: str = "") -> list[str]:
-    """Dotted keys whose value differs (``robot.port``, ``cameras.front.fps``)."""
-    if isinstance(old, dict) and isinstance(new, dict):
-        out: list[str] = []
-        for key in list(old) + [k for k in new if k not in old]:
-            out += _changed_keys(old.get(key), new.get(key), f"{prefix}{key}.")
-        return out
-    return [] if old == new else [prefix.rstrip(".")]

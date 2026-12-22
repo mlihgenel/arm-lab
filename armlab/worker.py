@@ -562,7 +562,9 @@ class Worker:
                 params.get("private", True),
                 params.get("license", "apache-2.0"),
             )
-            return {**source, "repo_id": repo_id, "private": private, "license": license_}
+            if "license" in params:
+                source["license"] = license_
+            return {**source, "repo_id": repo_id, "private": private}
         name = params.get("target")
         if not isinstance(name, str) or not name:
             raise ValueError("select a configured SSH target")

@@ -53,6 +53,10 @@ class Rejected(JobsError):
     """Hugging Face refused: nothing was started or changed."""
 
 
+class NotFound(Rejected):
+    """It is not there, or this login may not see it: Hugging Face does not say which."""
+
+
 class NoAnswer(JobsError):
     """No clear answer: what was asked for may or may not have happened."""
 
@@ -97,7 +101,8 @@ def _refusal(status: int) -> Rejected:
         429: "Hugging Face asks to wait: too many requests",
     }
     reasons[403] = reasons[401]
-    return Rejected(reasons.get(status, f"Hugging Face refused the request (HTTP {status})"))
+    kind = NotFound if status == 404 else Rejected
+    return kind(reasons.get(status, f"Hugging Face refused the request (HTTP {status})"))
 
 
 def _ask(call: Callable[[], Any], timeout: float | None = None) -> Any:

@@ -186,6 +186,17 @@ def test_no_clear_answer_is_not_a_refusal(hf, error):
     assert len(hf.calls) == 1  # never sent again
 
 
+def test_only_a_404_says_that_it_is_not_there(hf):
+    hf.error = http_error(404)
+    with pytest.raises(hfjobs.NotFound, match="or this login may not see it"):
+        submit()
+    for status in (400, 401, 402, 403, 409, 429):
+        hf.error = http_error(status)
+        with pytest.raises(hfjobs.Rejected) as error:
+            submit()
+        assert not isinstance(error.value, hfjobs.NotFound), status
+
+
 def test_an_answer_that_cannot_be_read_is_no_answer(hf):
     hf.jobs = [job(id="../../x")]
     with pytest.raises(hfjobs.NoAnswer):

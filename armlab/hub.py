@@ -271,6 +271,16 @@ def _inspect(api, repo_id: str, private: bool, entries) -> tuple[Any, dict]:
     return existing, plan
 
 
+def card_license(path: Path, requested: str, *, explicit=False) -> str | None:
+    if explicit:
+        return requested
+    imported = read_sidecar(path).get("imported")
+    if not isinstance(imported, dict):
+        return requested
+    value = imported.get("license")
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z0-9.-]{1,40}", value) else None
+
+
 def preview(params: dict) -> dict:
     from huggingface_hub import HfApi
 
@@ -283,6 +293,8 @@ def preview(params: dict) -> dict:
         ready_dataset(path)
         api = HfApi()
         plan = _inspect(api, repo_id, private, entries)[1]
+        if not private and read_sidecar(path).get("imported"):
+            plan.setdefault("warnings", []).append("Share it only if its owner allows it.")
         previous = transfer_history(path).get("hub")
         if isinstance(previous, dict) and previous.get("repo_id") == repo_id:
             plan["remote_status"] = _check_upload(path, api)
@@ -317,7 +329,7 @@ def run(params: dict, ctx) -> dict:
         card = create_lerobot_dataset_card(
             tags=list(dict.fromkeys(DEFAULT_TAGS + list(params.get("tags") or []))),
             dataset_info=dataset.meta.info,
-            license=license_,
+            license=card_license(path, license_, explicit="license" in params),
             repo_id=repo_id,
         )
         with _hub_errors():

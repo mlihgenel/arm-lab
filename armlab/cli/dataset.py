@@ -11,6 +11,14 @@ from armlab.jobs import DatasetBusy, lock_dataset
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     sub = p.add_subparsers(dest="action", metavar="<action>", required=True)
+    s = sub.add_parser("import", help="review and add a LeRobot v3.0 dataset")
+    choice = s.add_mutually_exclusive_group(required=True)
+    choice.add_argument("folder", nargs="?")
+    choice.add_argument("--hub", metavar="USER/NAME")
+    s.add_argument("--revision", help="Hub branch, tag or commit")
+    s.add_argument("--name", help="name for the local copy")
+    s.add_argument("--yes", action="store_true", help="accept the preview without prompting")
+    s.add_argument("--device", help="device name or YAML path")
     s = sub.add_parser("list", help="show the datasets of a device")
     s.add_argument("--device", default=None, help="device name or YAML path")
     s = sub.add_parser("validate", help="check that a dataset is complete and consistent")
@@ -290,10 +298,73 @@ def _empty_trash(args: argparse.Namespace) -> int:
     return 0
 
 
+def _import_dataset(args: argparse.Namespace) -> int:
+    import uuid
+
+    from armlab import dataset_import as imports
+    from armlab.cli import daemon
+    from armlab.cli.send import QuietCopy
+    from armlab.jobs.import_hub import parse
+
+    class Console(QuietCopy):
+        record = {"id": uuid.uuid4().hex[:12]}
+
+        def begin_commit(self):
+            pass
+
+    cfg = _device(args.device).datasets
+    root = Path(cfg.write_root).expanduser().resolve()
+    try:
+        if args.hub:
+            source = parse(args.hub, args.revision)
+        else:
+            if args.revision:
+                raise ValueError("--revision requires --hub")
+            source = imports.Source("folder", Path(args.folder).expanduser().resolve())
+        plan = imports.inspect(source, root, read_roots=cfg.read_roots)
+        name = args.name if args.name is not None else plan["name"]
+        imports.check_target(root, name)
+        print(f"{name}: {plan['episodes']} episodes, {plan['frames']} frames, {plan['fps']} fps")
+        print(f"{plan['files']} files, {plan['bytes']} bytes, {plan['skipped']} skipped")
+        if plan["revision"]:
+            print(
+                f"{source.repo_id} at {plan['revision']} (license: {plan['license'] or 'unknown'})"
+            )
+        for key in ("robot_type", "cameras", "tasks", "free_bytes"):
+            if plan[key]:
+                print(f"{key}: {plan[key]}")
+        for warning in plan["warnings"]:
+            print(warning)
+        for problem in plan["training_problems"]:
+            print(f"Cannot be trained here: {problem}")
+        if plan["problems"]:
+            raise ValueError(plan["problems"][0])
+        if not args.yes and input("Add dataset? [y/N] ").strip().lower() not in ("y", "yes"):
+            return 0
+        params = dict(name=name, write_root=str(root), approval=plan["approval"])
+        with lock_dataset(root / name):
+            if daemon._read_pid() and _recording_path(args) is not None:
+                raise ValueError("Finish the recording first.")
+            if args.hub:
+                params.update(repo_id=source.repo_id, revision=plan["revision"])
+                imports.run_hub(params, Console())
+            else:
+                params.update(path=str(source.path))
+                imports.run_folder(params, Console(), read_roots=cfg.read_roots)
+        print(f"Added {name}")
+        return 0
+    except AgentSilent:
+        print("error: the agent is not responding", file=sys.stderr)
+    except (ValueError, RuntimeError, ImportError, DatasetBusy, OSError, EOFError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+    return 2
+
+
 def run(args: argparse.Namespace) -> int:
     from armlab import paths
 
     actions = {
+        "import": _import_dataset,
         "list": _list,
         "revision": _revision,
         "validate": _validate,

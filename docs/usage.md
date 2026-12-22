@@ -12,10 +12,11 @@ using `serve --no-open`, run `armlab panel` to open a tab. Pass `--port` when se
 non-default port. From another computer, use `armlab connect` ([remote guide](remote.md)).
 
 Select **Take control** to run the robot or change datasets. A paired tab starts in **View only**.
-Use **Release control** before handing over to another tab. If the live connection drops, the
-same tab can recover control after reconnecting unless another operator has taken it. Reloading
-creates a fresh viewer. Any paired tab can send **E-STOP**, even while its live status connection
-is reconnecting. A disconnected network can still prevent delivery, so check the confirmation.
+Use **You have control → Release control** in the top bar before handing over to another tab. If
+the live connection drops, the same tab can recover control after reconnecting unless another
+operator has taken it. Reloading creates a fresh viewer. Any paired tab can send **E-STOP**, even
+while its live status connection is reconnecting. A disconnected network can still prevent
+delivery, so check the confirmation.
 
 ## Panel tour
 
@@ -26,17 +27,33 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 
 | Page | What is there |
 |---|---|
-| Control | Workflow steps, camera, arm view, robot controls, joints, a health summary |
-| Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
-| Datasets | The dataset list; click a name for its details |
-| Models | Models that your trainings left on Hugging Face; click one to train it further |
-| Jobs | Trainings and background jobs (uploads, copies, episode edits): state, progress, output and cancel |
-| Diagnostics | Robot health, calibration, loop timing, camera, system and connection measurements, the log |
-| Settings | Colour theme, sound, the device configuration and versions |
+| Control | Camera, arm view, arm controls, joints, a health summary |
+| Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
+| Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
+| Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
+| Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
+| Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
+| Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams
 only on the Control and Record pages.
+
+### Diagnostics
+
+Follow an issue in the summary to see its measurements. **Not measured right now** means
+the panel has no fresh status. The last 60 seconds of graphs stay available as you switch
+tabs. Bookmark a tab directly, for example `#/diagnostics/cameras`.
+
+- **Arms** shows both ports, supply voltage, servo temperatures and calibration differences.
+  Writing calibration to the motors still requires confirmation.
+- **Cameras** shows frame age and recording readiness for each camera. A preview that is
+  not streaming has no current preview rate.
+- **Control loop** shows timing, jitter and the last emergency stop latency.
+- **Computer** shows processor and disk measurements. Open **Installation checks** here
+  to see the cached result. Select **Run checks** to request a new check.
+- **Connection** shows message age, round-trip time and the number of open panels.
+- **Log** keeps the latest 50 entries. Choose **Errors** to hide other entries.
 
 ### Command bar
 
@@ -54,17 +71,25 @@ only on the Control and Record pages.
   never moved automatically afterwards. By default the arm holds its
   position with torque on (`estop_mode: hold`, [configuration.md](configuration.md#safetyyaml)).
 
+### Arm controls
+
+The large button is the next step: **Connect**, then **Start teleop**. While something runs it only
+names it, and during a recording it is a link to it. **Stop** has its own place beside it and
+never moves. Right after the large button changes it takes no click for 0.8 seconds, so a double
+click on **Connect** cannot start teleop. **Save rest pose** and **Disconnect** are in the **⋯** menu.
+
 ### Camera
 
-Shows the first configured camera. The header has a preview rate (off, 2, 10, 15, 30 fps) and a
-width (320 or 640 px), and a button that opens a single frame in a new tab.
+Shows the first configured camera. **Snapshot** opens a single frame in a new
+tab. On the Control page the **Preview** menu has the preview rate (off, 2, 10, 15, 30 fps) and the
+width (320 or 640 px).
 
 - The rate is an upper limit. A slower camera sets the pace.
 - Lower rates and 320 px cost less CPU and bandwidth. 30 fps needs roughly three times the
   bandwidth of 10 fps. Pick 10 or 2 fps on a slow link or when the device CPU is high.
 - The choice does not affect recorded datasets. It returns to the device file's `preview.fps` and
   `preview.width` when the agent restarts.
-- The line under the picture shows the preview rate, the age of the newest camera frame and the
+- The menu also shows the measured preview rate, the age of the newest camera frame and the
   age of the preview frame. A CPU readout shows the load on the device: *agent* is the arm-lab
   process (100 means one full core, like `top`); *device* is the share of all cores (Linux only).
 - During recording the preview follows `preview.during_recording` (`off`, `low`, `normal`).
@@ -88,7 +113,7 @@ never used for control.
 | Button | What it does |
 |---|---|
 | Connect | Opens the buses and checks ports, voltage and calibration. Motors do not move. `DISCONNECTED` to `IDLE`. LeRobot loads on the first connect |
-| Teleop start | The follower first moves smoothly to the leader's pose, then follows it |
+| Start teleop | The follower first moves smoothly to the leader's pose, then follows it |
 | Stop | Ends teleoperation (the arm holds position). During recording it stops the recording and discards the running episode |
 | Save rest pose | Stores the follower's current pose as the rest pose (after a confirmation) |
 | Go to rest pose | Moves smoothly to the saved rest pose. Needs a saved pose |
@@ -104,11 +129,16 @@ Fill in the form while connected and idle:
 
 | Field | Meaning |
 |---|---|
-| Dataset name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit. An existing name is refused |
+| Dataset name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit. An existing name is refused, but you can add episodes to that dataset |
 | Task | Free text, 1 to 200 characters, stored with the dataset |
 | Episodes | 1 to 500 |
 | Episode length | 1 to 600 seconds |
 | Countdown | 0 to 10 seconds before each episode; 0 turns it off |
+
+The list above the form shows what a recording needs. A line that is not met has the button that
+solves it, for example **Connect** or **Reconnect camera**; when nothing is missing the list folds to
+**Ready to record**. For a finished dataset that was
+recorded here, **Add to it** appears under its name; an imported one does not take new episodes.
 
 Press **Start recording** on the Record page. The follower moves to the leader's pose, then you pace the episodes:
 
@@ -119,7 +149,8 @@ Press **Start recording** on the Record page. The follower moves to the leader's
    the next episode so it starts as soon as saving ends.
 5. After the last episode the dataset is closed (**Finalizing**).
 
-Keyboard shortcuts while a recording is active (not while typing in a field):
+Keyboard shortcuts while a recording is active, on the Control, Record and Diagnostics pages (not
+while typing in a field). Space works on every page:
 
 | Key | Action |
 |---|---|
@@ -132,40 +163,52 @@ Keyboard shortcuts while a recording is active (not while typing in a field):
 dataset. The **Stop** button during recording discards the running episode instead. The sound
 toggle turns the countdown and recording beeps on or off.
 
+When the recording ends, the page shows how many episodes the dataset now has, and leads to it, to
+more episodes or to a new recording.
+
 If the camera stops during an episode, that episode is discarded and the session stays open in
 **Ready**; episodes already saved are kept. Record the episode again once the picture is back. A
 new episode does not start while the camera sends no frames.
 
 The agent reopens a camera that went silent by itself, without touching the arms: teleoperation
 goes on meanwhile. If it cannot, it tries again after 2, 5, 10 and then every 30 seconds, and the
-**Reconnect camera** button tries at once. The Health page counts the drops; a camera that drops
+**Reconnect camera** button tries at once. The Diagnostics page counts the drops; a camera that drops
 repeatedly usually has a bad cable.
 
-### Health, calibration, log
+### Arms, calibration and log (Diagnostics)
 
-- **Health**: voltage and temperature per arm with the warning and stop levels from
+- **Arms (health)**: voltage and temperature per arm with the warning and stop levels from
   `safety.yaml`, the hottest servo, and a count of suspicious readings (see
   [configuration.md](configuration.md#safetyyaml)).
-- **Calibration**: for each arm, the file and motor values that differ. If they differ the arm is
+- **Arms (calibration)**: for each arm, the file and motor values that differ. If they differ the arm is
   not configured and not moved. A button writes the file's calibration to the motors, after a
   confirmation. Writing to the follower turns its torque off first, so support the arm or bring
   it to rest before you press it; the agent reconnects afterwards. A hint explains common failures: swapped ports (`port_swap`), calibration
   mismatch, low voltage, overtemperature, lost link.
 - **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
   (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
-- The bottom of the sidebar shows software versions.
+- The bottom of the sidebar shows the short version; full software versions are in **Settings → General**.
 
 ### Datasets
 
 Lists datasets under `datasets.write_root` (writable) and `datasets.read_roots` (read-only), with
-episodes, frames, fps, cameras, task, date and folder. Four labels matter:
+name, task, episodes, length, cameras, date and state. Search looks in the name and the task; the
+filter shows the datasets that are ready to train, not uploaded, or need attention. Each dataset has
+one label, for what matters most:
 
 - **Open session**: a recording session is open.
+- **Linked folder**: a link to a folder outside the configured ones. Select the original dataset.
 - **Not completed**: the session ended without closing the dataset, or the episode counters do
   not match. Run `armlab dataset repair <name>` before you train on it.
-- **Repaired**: what an interrupted or failed save left behind was removed.
-- **Check failed**: the dataset is not consistent (hover the label for the first findings, or run
-  `armlab dataset validate <name>`).
+- **Check failed**: the dataset is not consistent (its page shows the first findings; run
+  `armlab dataset validate <name>` for all).
+- **Timing problems**: camera frames came late or were used twice in some episodes.
+- **Local changes**, **Uploaded**, **Verification needed**, **Not uploaded**: how this copy compares
+  with the one on Hugging Face ([Check a dataset revision](#check-a-dataset-revision)).
+
+Click a dataset for its page. The button at the top is the next step: **Upload**, or **Train** once it
+is uploaded. When it cannot be used, the reason is written below. **Overview** shows its size, what is
+known of its quality (also whether it was repaired), its state on Hugging Face, and its folder.
 
 Every dataset is checked when its session closes: episode and frame counts, joint values that are
 not numbers, and the number of frames in every video. A video with more frames than its episodes
@@ -173,8 +216,8 @@ is how datasets recorded before the re-record fix show that problem.
 
 ### Continue a dataset, delete one
 
-Select a dataset on the Datasets page. If multiple rows have the same name, check the device
-and folder in the details before sending or editing. Each row has its own link. If the folder
+Select a dataset on the Datasets page. If multiple rows have the same name, the list shows their
+folders; check them before sending or editing. Each row has its own link. If the folder
 disappears or is replaced, refresh and select the intended dataset again. For a linked folder,
 add the original parent directory to `datasets.read_roots` and select the original row.
 
@@ -184,7 +227,7 @@ add the original parent directory to `datasets.read_roots` and select the origin
   It also refuses a dataset without episodes, or one whose episode count disagrees with
   arm-lab's own record of it (run `armlab dataset repair <name>` first). A recording session that
   saved no episode does not leave an empty dataset behind.
-- **Delete** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
+- **Edit → Move to trash** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
   empty the trash:
 
 ```bash
@@ -193,6 +236,28 @@ armlab dataset restore              # what is in the trash
 armlab dataset restore <entry>
 armlab dataset empty-trash          # deletes for good; asks first
 ```
+
+### Add an existing dataset
+
+Use **Datasets → Add dataset** on the agent computer. When connected through a tunnel,
+the folder picker shows the agent's files. Copy the folder there first or choose Hugging Face.
+The same review is available from the command line.
+
+```bash
+armlab dataset import ~/Downloads/pick_cube --name pick_cube
+armlab dataset import --hub user/pick_cube --revision main
+```
+
+Use an unpacked LeRobot v3.0 dataset. Check the name, file count, skipped items, free
+space and training warnings before confirming. Use `--yes` to skip the prompt. The Hub
+source also accepts a dataset URL and downloads the reviewed commit. For restricted
+repositories, sign in on the agent computer and accept any required terms on Hugging Face.
+
+The original stays untouched. The local copy appears after validation. You can delete
+episodes, but cannot continue recording into it. A verified Hub copy is ready for training
+if its features are compatible. For a folder or a repository with extra dataset files,
+upload your copy first. Share it only with permission. Imported datasets keep the known
+license. An unknown license is omitted unless you specify `armlab send ... --license`.
 
 ### Check a dataset revision
 
@@ -219,7 +284,7 @@ cache or upload record is missing. Run the revision command above to refresh the
 
 Opening the list makes no Hub requests. The operator can choose **Check on Hub**
 to compare the repository's current branch head and visibility with the recorded upload.
-The row shows the time of the last check. **Could not check** means the remote state
+The dataset's page shows the time of the last check. **Could not check** means the remote state
 is unknown, even if the local files still match.
 
 ### Upload to Hugging Face
@@ -234,7 +299,7 @@ account, organizations and last check. Choose **Refresh** after changing the log
 An environment variable can override a saved login. The card shows only the source.
 When using a tunnel, check the computer name before signing in.
 
-On the Datasets page, **Upload to Hugging Face** starts a job with the repository
+On the dataset's page, **Upload & copy** starts a job with the repository
 `<your user>/<name>`, private unless you say otherwise. A public dataset shows your camera video
 to everyone. Review the account, destination and visibility before approving.
 If the account or destination changes, review the updated preview and approve again.
@@ -251,7 +316,7 @@ the task, versions and calibration hashes), `data/` and `videos/`. An existing
 public repository is never used for a private upload.
 
 The terminal prints the data commit ID after arm-lab checks file names and sizes at
-that commit, plus SHA-256 hashes where Git LFS provides them. Datasets and Jobs show the
+that commit, plus SHA-256 hashes where Git LFS provides them. Datasets and Activity show the
 same ID in short; **Copy** takes the full one. Keep this ID to identify
 the uploaded data. Updating the dataset card can advance the branch separately.
 Previewing another upload to the same repository checks the expected branch head and
@@ -264,9 +329,9 @@ credit ([billing](https://huggingface.co/settings/billing)), and the login needs
 write repositories and run Jobs. The policy is ACT, with LeRobot 0.7.1 and no package newer than a
 fixed date.
 
-Open the dataset on the Datasets page and choose **Train**, set the GPU, the steps and the time
-limit, then **Review training**. The review shows the account, the exact data commit, the new
-model repository and the most it can cost: the whole time limit at the current price. Storage
+On the Training page choose **New training** and a dataset, or open the dataset on the Datasets
+page and choose **Train**. Set the GPU, the steps and the time limit, then **Review training**.
+The review shows the account, the exact data commit, the new model repository and the most it can cost: the whole time limit at the current price. Storage
 on Hugging Face is not included. Nothing is started before **Approve and start**. If the price,
 the account or the data changed meanwhile, review again. From a terminal:
 
@@ -288,12 +353,16 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
 - The Hugging Face login of the computer is passed to the training machine as a job secret, so it
   can read the data and save the model. arm-lab does not store it or show it, and starts nothing
   while `HF_DEBUG` is set, because the Hugging Face client would then print it.
-- A training goes on when the panel, the agent or the computer is off. The Jobs page asks for news
-  every 30 seconds while it is open and shows when the state was last confirmed.
-- **Loss** in the Jobs page shows the loss by step, on a log or a linear scale. The history is kept
-  on this computer; what was missed while nobody looked is read from the training's log. A falling
-  loss means that the model repeats the recordings better. It does not tell whether the arm will
-  succeed.
+- A training goes on when the panel, the agent or the computer is off. The Training page asks
+  for news every 5 seconds while a training is open in the tab that has control (every 30 seconds
+  otherwise), and shows when the state was last confirmed.
+- Click a training to see its page: how far it is, about how long it still takes, what it has cost,
+  its settings and its log. The bar is full only when the training is done; in a continued training
+  a thin line marks the step it went on from.
+- The charts there show the loss and the L1 loss by step, on a log or a linear scale. The learning
+  rate is a line of text unless it changes. The history is kept on this computer; what was missed
+  while nobody looked is read from the training's log. A falling loss means that the model repeats
+  the recordings better. It does not tell whether the arm will succeed.
 - The time left is an estimate from the last printed losses, and is left out when the training has
   not moved on for five minutes. The cost is the run time by this computer's clock at the price of
   the start, without storage; the
@@ -309,9 +378,9 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
 
 #### Train a model further
 
-The Models page lists finished models and trainings that were cut off after a checkpoint was saved,
-also those started with arm-lab on another computer with the same Hugging Face account. Click one to
-see its data, last loss and what it was started from. The page does not run a model on the arm.
+**Models** on the Training page lists finished models and trainings that were cut off after a
+checkpoint was saved, also those started with arm-lab on another computer with the same Hugging Face account. Click one to
+see its data, last loss and what it was started from. The panel does not run a model on the arm.
 
 - **Continue training** goes on from the newest checkpoint with the same data and batch size. Give
   the new total of steps: 12,000 for a model with 6,000 steps trains 6,000 more. The dataset does
@@ -335,7 +404,7 @@ armlab train plan <name> --from <id>                 # train on other data; star
   right before the start and asks for a new review if the repository changed. Do not write to that
   repository until the training has loaded it.
 - A training that was cut off before its first checkpoint cannot be continued.
-- Trainings of other computers are looked for when Jobs or Models is opened, at most every five
+- Trainings of other computers are looked for when the Training page is opened, at most every five
   minutes, as long as Hugging Face lists the job. Trainings started before arm-lab kept their
   settings with the job show up only on the computer that started them. One that this version
   cannot read is counted, not shown.
@@ -343,8 +412,8 @@ armlab train plan <name> --from <id>                 # train on other data; star
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
-robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Send** on the
-Datasets page, or `armlab send <name> --to <target>`. The transfer preview lists files
+robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Upload & copy → Review copy** on the
+dataset's page, or `armlab send <name> --to <target>`. The transfer preview lists files
 whose contents differ despite having the same size. After copying, arm-lab checks paths,
 sizes and content with `sha256sum` or `shasum -a 256`. If neither is available, it records
 a warning and marks the weaker POSIX `cksum` check in the transfer history. Missing,
@@ -359,15 +428,16 @@ stops and tells you to approve the transfer in the panel.
 
 ### Delete episodes
 
-In the same place, **Delete episodes** takes numbers as the panel shows them (from 1), such as
-`2, 5-7`. It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
+On the dataset's page, choose the episodes under **Edit → Delete episodes**: click their numbers
+or type them, such as `2, 5-7` (from 1). It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
 copy is checked, and only then is the original moved to the trash. Datasets whose episodes share
 video files (recorded by earlier versions) cannot be edited this way on the LeRobot 0.4 line.
 
-### Jobs
+### Activity
 
 Long tasks run as separate processes, one at a time, at low priority, so teleoperation is not
-slowed. The Jobs page shows their state and output and can cancel them; `armlab jobs list`,
+slowed. The Activity page shows their state and output and can cancel them, the menu
+shows how many are waiting or running, and other pages tell when one ends; `armlab jobs list`,
 `logs <id>` and `cancel <id>` do the same. A running job goes on when the agent stops. No job
 starts while a recording session is open (a queued job waits for it to close), and a dataset
 with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset revision`, `dataset validate` and
@@ -378,8 +448,8 @@ with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset
 
 While a session runs, the panel shows how the last episode went: its frames and how many reused
 the previous camera frame. An episode is marked with a **timing problem** when it has over 3%
-fewer frames than its duration needs, or over 5% reused camera frames; the Datasets page counts
-those episodes.
+fewer frames than its duration needs, or over 5% reused camera frames. The page of a dataset
+says which episode it was and what was measured, and the **Edit** tab marks it.
 
 While an episode is recorded, its camera frames are stored uncompressed and encoded into video
 afterwards: a 640×480 camera needs about 1.7 GB per minute of episode. The Record page shows the

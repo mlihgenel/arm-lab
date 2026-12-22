@@ -160,8 +160,10 @@ const netMixin = {
           } else ws.send("ping");
           lastPingAt = now;
         }
+        const becameOperator = !this.operator && next.operator === true;
         if (this.operator && next.operator !== true) this.lostControl();
         this.operator = next.operator === true;
+        if (becameOperator && this.page === "training") this.loadTraining();
         if (next.v !== undefined && next.v !== SUPPORTED_SCHEMA && !versionWarned) {
           versionWarned = true;
           this.showToast(T.unknownVersion(next.v, SUPPORTED_SCHEMA));
@@ -189,6 +191,8 @@ const netMixin = {
         if (next.mode) this.loadConfig();
         if (!["DISCONNECTED", "ESTOP"].includes(next.state)) this.setupConnectHint = false;
         this.observeStatusEvents(next);
+        this.observeMainAction();
+        this.dropStaleRestQuestion();
         if (fresh) this.clearResolvedRecordErrors();
         this.followRecording(next.state);
         if (next.worker_stale) {
@@ -208,7 +212,9 @@ const netMixin = {
           this.stopConfirming = false;
         }
         // Finalization can finish after the worker has already entered ERROR or ESTOP.
-        if ((prevDataset || null) !== (this.job().dataset || null)) this.loadDatasets();
+        if ((prevDataset || null) !== (this.job().dataset || null)) {
+          this.observeRecordingEnd({ state: prev, dataset: prevDataset }, this.loadDatasets());
+        }
       };
       ws.onclose = (ev) => {
         if (mine !== sockSeq) return;

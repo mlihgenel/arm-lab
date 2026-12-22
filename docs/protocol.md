@@ -45,6 +45,11 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | Method | Path | Description |
 |---|---|---|
 | GET | `/` | The panel |
+| GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
+| POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
+| POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
+| POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
+| POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
 | GET | `/api/status` | Current `StatusSnapshot` |
 | GET | `/api/benchmark/samples?after=0` | Read-only buffered control-loop tick samples after `after` (`{generation, next_seq, dropped, rss_current_mb, rss_peak_mb, samples}`); requires a paired viewer tab |
 | POST | `/api/cmd` | Send a command; returns `ack`, `error`, or `pending` for a tracked command |
@@ -54,9 +59,12 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/datasets/{name}/delete?dataset_id=...` | Move a writable dataset to its trash. Returns `{ok, moved_to}` or `{ok: false, error}` with 400 (bad name), 404 (missing), 409 (busy, ambiguous or stale selection) or 500 (move failed). |
 | GET | `/api/hub` | Agent account status `{state, user, orgs, token_source, computer, checked_at, reason}`. Cached for 30 seconds unless `?refresh=1`. Only the credential source is exposed. |
 | POST | `/api/datasets/{name}/hub-check?dataset_id=...` | Operator only. Check the recorded upload and return `{state, checked_at, detail}`. A stale or ambiguous selection returns 409. |
+| POST | `/api/import/folders` | Operator only. Optional `path`. Returns `path`, `parent`, `shortcuts`, up to 500 `folders` with name, path and dataset flag, and `truncated`. Forbidden paths return 403, missing folders 404. |
+| POST | `/api/import/preview` | Operator only. Send `{source: "folder", path}` or `{source: "hub", repo_id, revision?}`. Returns `plan` with name suggestion, counts, sizes, cameras, tasks, warnings, training problems, blocking problems, pinned revision and approval. Unreadable sources return 409. |
+| POST | `/api/import` | Operator only. Repeat the preview request with `name` and `approval`. Returns 202 with job `id` for `import_folder` or `import_hub`. Invalid names return 400, conflicts 409. Preview again on `review: true`. Use the job log and cancel endpoints below. |
 | POST | `/api/jobs/preview` | Preview a transfer before submission. The plan includes `approval`, Hub `account`, `visibility` and optional `remote_status`, or SSH `changed_same_size`. Pass the approval in `params.approval` when submitting. A changed Hub approval returns 409. |
 | GET | `/api/targets` | The SSH targets of `targets.yaml`: `{targets: [{name, ssh}], error?}` |
-| GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `revision` (the Hub data commit an upload created, or null), `created_at` |
+| GET | `/api/jobs?limit=50` | Background jobs, newest first: `id`, `kind`, `dataset`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`, `lost`), `progress`, `phase`, `message`, `revision` (the Hub data commit an upload created, or null), `dataset_id` (the dataset it was started for, or null), `created_at` |
 | POST | `/api/jobs` | `{kind, dataset, dataset_id, params}` starts one: 202 `{id}`, 400 for a bad request, 409 for a selection conflict or a busy dataset. A 409 with `review: true` means that what was approved has changed: preview again. Kinds: `delete_episodes` (`params.episodes`: numbers from 0), `hub_push` (`params.repo_id`, `private` (default true), `license`), `ssh_send` (`params.target`) |
 | GET | `/api/jobs/{id}/log?tail=200` | The end of a job's output |
 | POST | `/api/jobs/{id}/cancel` | Stop a waiting or running job |
@@ -88,6 +96,30 @@ as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `
 `report` and `age_s` are `null`. The server runs only one check at a time, caches the result or
 failure for 30 seconds, and never runs the checks on the control thread. The agent's own bound port
 is a successful check. The cache is refreshed when the agent changes mode.
+
+### Local settings and trash
+
+Paired viewers can read settings. All four POSTs require the operator. Saving either
+settings file requires a managed, disconnected agent with no recording or queued or
+running jobs. Send back the corresponding opaque file revision. Invalid input returns
+400. A changed file or busy agent returns 409.
+
+`device` includes `editable`, `reason`, `path`, `revision`, `teleop_hz`, `vcodec` and
+`values`. Both `values` and `changes` use dotted keys. Only `preview.fps`, `preview.width`,
+`preview.quality`, `preview.during_recording`, `loop.record_hz`, `record.streaming_encode`,
+`datasets.write_root` and `datasets.read_roots` are editable. Choose existing folders
+within the folder browser's roots. Changing the write root keeps the previous root
+readable unless an explicit list replaces it. No datasets move. The agent backs up
+the file before restarting the worker. The response names the backup or returns null
+for an unchanged file. The built-in demo and files outside the devices folder are read-only.
+
+`training` includes `max_job_usd` as a decimal string, `revision` and `error`. An increase
+returns 409 unless the operator separately confirms it with `confirm_increase: true`.
+Targets expose only `name` and `ssh`. Safety settings are read-only.
+
+`storage` includes `free_bytes`, `dataset_count` and `trash`. Each row gives `entry`, `name`,
+local ISO time `deleted_at` and `bytes`. Use the exact entry names shown at confirmation.
+Missing entries return 404. A restore with an occupied name returns 409.
 
 ## Commands (`POST /api/cmd`)
 
@@ -268,7 +300,10 @@ not loaded.
 `host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
 `max_tick_late_ms`, `camera_wait_max_ms`, `timing_ok`). `/api/datasets` entries also carry
-`problems` (dataset findings) and `timing_problems` (episodes marked).
+`problems` (dataset findings), `timing_problems` (how many episodes are marked) and
+`timing_episodes`: of each marked episode its `index` (from 0), `frames`, `dup_frames` and
+`missing`, the frames that its duration needed but that were not recorded. A number that the
+dataset's own record does not have is null; an episode without a usable index is left out.
 
 Use the opaque `dataset_id` from that list together with the dataset name. Pass it at the
 top level of a job request, in the delete query, or in the `record_start` arguments for

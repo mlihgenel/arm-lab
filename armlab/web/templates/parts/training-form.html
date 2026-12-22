@@ -1,0 +1,72 @@
+          <template x-if="!trainFrom">
+            <div class="train-new">
+              <section class="panel">
+                <h2 tabindex="-1" x-init="focusTitle($el)" x-text="T.trainChooseData"></h2>
+                <p class="hint" x-text="T.trainChooseDataNote"></p>
+                <p class="hint" x-show="datasetsLoaded && !trainableDatasets().length"><span x-text="T.modelNoData"></span> <a href="#/datasets" x-text="T.pages.datasets"></a></p>
+                <ul class="choices"><template x-for="d in trainableDatasets()" :key="d.id">
+                  <li><a class="mono" :href="'#/training/new/dataset/' + d.id" x-text="d.name"></a></li></template></ul>
+              </section>
+              <section class="panel">
+                <h2 x-text="T.trainChooseModel"></h2>
+                <p class="hint" x-text="T.trainChooseModelNote"></p>
+                <p class="hint" x-show="trainingLoaded && !modelRows().length" x-text="T.noModels"></p>
+                <ul class="choices"><template x-for="m in modelRows()" :key="m.id">
+                  <li><a class="mono" :href="m.href" x-text="m.name"></a> <span class="hint" x-text="m.state"></span></li></template></ul>
+              </section>
+            </div>
+          </template>
+          <template x-if="trainFrom">
+            <div class="train-new">
+              <section class="panel">
+                <h2 tabindex="-1" x-init="focusTitle($el)" x-text="T.trainNewFrom[trainFrom.kind]"></h2>
+                <p x-show="trainSource()?.name"><span class="dim" x-text="T.trainSource"></span> <a class="mono path" :href="trainSource()?.href || null" x-text="trainSource()?.name"></a></p>
+                <p class="hint loading" x-show="trainSource()?.loading || (!trainForm && !trainFormError && !trainSource()?.problem)" x-text="T.loading"></p>
+                <p class="bad" role="status" x-show="!trainSource()?.loading && trainSource()?.problem" x-text="trainSource()?.problem"></p>
+                <template x-for="draft in [trainForm].filter((f) => f && !trainSource()?.problem)" :key="draft.id">
+                  <form class="train-form" @submit.prevent="reviewTraining()" @input="trainingEdited()" @change="trainingEdited()">
+                    <fieldset :disabled="!operator || trainBusy" aria-describedby="train-why">
+                      <p class="hint" x-show="draft.kind !== 'dataset'" x-text="draft.kind === 'resume' ? T.modelResumeNote(draft.done, draft.batch_size) : T.modelFinetuneNote"></p>
+                      <template x-if="draft.kind === 'finetune'">
+                        <label for="train-data"><span x-text="T.modelChoose"></span>
+                          <select id="train-data" required x-model="draft.dataset_id">
+                            <option value="" x-text="T.modelChooseNone"></option>
+                            <template x-for="d in trainableDatasets()" :key="d.id">
+                              <option :value="d.id" x-text="d.name"></option>
+                            </template>
+                          </select>
+                          <small class="bad" x-show="!trainableDatasets().length" x-text="T.modelNoData"></small></label>
+                      </template>
+                      <label for="train-gpu"><span x-text="T.trainGpu"></span>
+                        <select id="train-gpu" x-model="draft.flavor">
+                          <template x-for="h in draft.hardware" :key="h.name">
+                            <option :value="h.name" :selected="h.name === draft.flavor" x-text="T.trainGpuOption(h)"></option>
+                          </template>
+                        </select></label>
+                      <label for="train-steps"><span x-text="draft.kind === 'resume' ? T.modelTotal : T.trainSteps"></span>
+                        <input id="train-steps" type="number" :min="(draft.done || 0) + 1" max="500000" step="1" required x-model="draft.steps"></label>
+                      <template x-if="draft.kind !== 'resume'">
+                        <label for="train-batch"><span x-text="T.trainBatch"></span>
+                          <input id="train-batch" type="number" min="1" max="256" step="1" required x-model="draft.batch_size"></label>
+                      </template>
+                      <label for="train-minutes"><span x-text="T.trainMinutes"></span>
+                        <input id="train-minutes" type="number" min="10" max="1440" step="1" required x-model="draft.minutes"></label>
+                      <div class="buttons" x-show="!trainReview">
+                        <button type="submit" class="btn primary" x-text="T.reviewTraining"></button>
+                        <a class="btn quiet" :href="trainSource()?.href || '#/training'" x-text="T.cancel"></a>
+                      </div>
+                    </fieldset>
+                    <p class="why" id="train-why" x-show="!operator" x-text="T.viewOnlyWhy"></p>
+                  </form>
+                </template>
+                <p class="bad" role="status" x-show="trainFormError"><span x-text="trainFormError"></span>
+                  <button type="button" class="btn small quiet" x-show="!trainForm" @click="openTrainForm(true)" x-text="T.tryAgain"></button></p>
+              </section>
+              <section class="panel" x-show="trainForm">
+                <p><span x-text="T.trainLimit(trainForm?.max_job_usd)"></span> <a href="#/settings/training" x-text="T.settingsChangeLimit"></a></p>
+                <template x-if="operator && trainReview?.id === trainOwner()">
+                  <!-- include: parts/confirm-train.html -->
+                </template>
+              </section>
+            </div>
+          </template>

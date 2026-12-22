@@ -2,20 +2,39 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["setup", "control", "record", "datasets", "models", "jobs", "diagnostics", "settings"];
+const PAGES = ["setup", "control", "record", "datasets", "training", "activity", "diagnostics", "settings"];
 const CAMERA_PAGES = ["control", "record"];
 
 function parseHash(hash) {
   const match = /^#\/([a-z]+)(?:\/(.*))?$/.exec(hash || "");
-  if (match?.[1] === "health") return { page: "diagnostics", item: null };
   if (!match || !PAGES.includes(match[1])) return { page: "control", item: null };
   let item = null;
   try { item = match[2] ? decodeURIComponent(match[2]) : null; } catch (e) { /* bad escape */ }
   return { page: match[1], item };
 }
 
+// Where the pages of older versions went: bookmarks and open tabs still have their addresses.
+function movedHash(hash) {
+  const model = /^#\/models\/(.+)$/.exec(hash || "");
+  if (model) return `#/training/model/${model[1]}`;
+  if (/^#\/models\/?$/.test(hash || "")) return "#/training/models";
+  if (/^#\/health(\/|$)/.test(hash || "")) return "#/diagnostics";
+  return /^#\/jobs(\/|$)/.test(hash || "") ? "#/activity" : "";
+}
+
+// The views of the Training page: runs, models, run/<id>, model/<id>, new and new/<kind>/<id>.
+function trainingView(item) {
+  const [view, first, second] = (item || "").split("/");
+  if (view === "models") return { view };
+  if (["run", "model"].includes(view) && first) return { view, id: first };
+  if (view !== "new") return { view: "runs" };
+  return TRAIN_KINDS.includes(first) && second ? { view, kind: first, id: second } : { view };
+}
+
 const routerMixin = {
     route() {
+      const moved = movedHash(location.hash);
+      if (moved) history.replaceState(null, "", moved); // Back does not lead into the old address again
       const { page, item } = parseHash(location.hash);
       // The setup modal keeps the current page behind it. Its hash cannot dismiss it.
       if (this.setupMode()) {
@@ -26,31 +45,46 @@ const routerMixin = {
         if (this.cfg || this.statusReady) location.hash = "#/control";
         return;
       }
-      if (page === "diagnostics" && location.hash.startsWith("#/health")) location.hash = "#/diagnostics";
       const changed = page !== this.page;
       this.page = page;
       diagnosticOwner = page === "diagnostics" ? this : null;
-      this.selected = page === "datasets" ? item : null;
-      this.modelId = page === "models" ? item : null;
-      this.upload = null;
-      this.trainForm = null;
-      this.trainReview = null;
-      this.deleteConfirm = null;
-      this.episodesToDelete = "";
-      this.pinDataset();
-      this.loadModel();
+      if (page === "diagnostics") {
+        const tab = Object.keys(T.diagnostics.tabs).includes(item) ? item : "arms";
+        if (changed || tab !== this.diagnosticTab) {
+          this.calibConfirmArm = null;
+          this.diagnosticTab = tab;
+          this.diagnosticPaths = {};
+          if (tab === "computer") this.loadDoctor();
+        }
+      }
+      if (page === "settings") {
+        const tab = SETTINGS_TABS.includes(item) ? item : "general";
+        if (changed || tab !== this.settingsTab) {
+          this.settingsTab = tab;
+          this.settingsPicker = null;
+          this.settingsLimitAsk = null;
+          this.trashEmptyAsk = null;
+          this.settingsNotice = "";
+        }
+        if (changed || !this.settingsData) this.loadSettings();
+        if (tab === "hub") this.loadHubAccount();
+      } else {
+        this.settingsPicker = null;
+      }
+      this.viewMoved = !changed;
+      this.routeDataset(page === "datasets" ? item : null, page === "datasets" && !changed);
+      this.routeTraining(page === "training" ? item : null, changed);
       if (!changed) return;
+      this.recordResult = null;
+      this.recordEnds += 1;
       this.closeConfirms();
       if (page === "datasets") {
         this.loadDatasets();
         this.loadTargets();
       }
-      if (page === "settings") {
-        this.loadDoctor();
-      }
-      if (page === "models") this.loadDatasets(); // to choose one to train with
-      if (page === "jobs") this.loadJobs();
-      if (page === "jobs" || page === "models") this.loadTraining();
+      if (page === "training") this.loadDatasets(); // to choose one to train with
+      if (page === "activity") this.loadJobs();
+      if (this.trainingShown()) this.loadTraining();
       this.syncCamera(); // no stream on pages without the camera
     },
     // Tab title: the page, the device and its computer, and a red dot while a session records, so it shows from another tab.
@@ -65,54 +99,90 @@ const routerMixin = {
       this.routed = true;
       if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
     },
-    openDataset(id, opener = null) {
-      if (opener && this.selected !== `id:${id}`) this.drawerOpener = opener;
-      location.hash = `#/datasets/id:${id}`;
+    // The tab of a dataset is not in the address: every dataset opens with its overview.
+    routeDataset(item, here) {
+      if (item === "add") {
+        this.selected = null;
+        this.datasetBack = null;
+        this.datasetTab = "overview";
+        this.upload = null;
+        this.dropDatasetDrafts();
+        if (here) globalThis.scrollTo?.(0, 0);
+        this.enterDatasetAdd();
+        return;
+      }
+      this.leaveDatasetAdd();
+      const open = this.selected?.startsWith("id:") ? this.selected.slice(3) : null;
+      this.datasetBack = here && !item ? open || this.datasetBack : null;
+      this.selected = item;
+      this.datasetTab = "overview";
+      this.upload = null;
+      this.dropDatasetDrafts();
+      if (here && item) globalThis.scrollTo?.(0, 0); // the list may have been far down
+      this.pinDataset();
     },
+    openDataset(id) { location.hash = `#/datasets/id:${id}`; },
     closeDataset() { location.hash = "#/datasets"; },
     // Resolve old name-only bookmarks once. Never pick the first of several matches.
     pinDataset() {
       if (!this.selected || this.selected.startsWith("id:") || !this.datasetsLoaded) return;
       const matches = this.datasets.filter((d) => d.name === this.selected);
       if (matches.length === 1) this.openDataset(matches[0].dataset_id);
+      else if (!matches.length) this.datasetGone();
       else this.closeDataset();
     },
     selectedDataset() {
       return this.selected ? this.datasetRows().find((d) => "id:" + d.id === this.selected) || null : null;
     },
-    // 01 connect .. 05 train: where the user is in the workflow.
-    flowSteps() {
-      const state = this.status.state;
-      const connected = !NOT_CONNECTED.includes(state);
-      const recording = RECORD_STATES.includes(state);
-      const current = !connected ? 0 : recording ? 2 : 1;
-      return T.flow.map((label, i) => ({
-        number: String(i + 1).padStart(2, "0"),
-        label,
-        state: i < current ? "done" : i === current ? "current" : "todo",
-        href: i >= 3 ? "#/datasets" : i === 2 ? "#/record" : "#/control",
-      }));
-    },
+    // What a recording needs. ``fix`` is the button that solves it; ``waits``: not known before Connect.
     preflight() {
       const calib = Object.values(this.status.calibration || {});
       const camera = this.status.camera || {};
+      const connected = !NOT_CONNECTED.includes(this.status.state);
       // Every camera must deliver frames: a silent second camera is named, not hidden.
       // `ready` is the agent's own decision (a fresh frame for a recording observation), so the
       // checklist and the record command can never disagree.
       const silent = Object.entries(this.status.cameras || {})
         .filter(([, c]) => c.problem || c.ready === false).map(([key]) => key);
-      return [
-        { key: "arms", label: T.checkArms, ok: !NOT_CONNECTED.includes(this.status.state) },
-        { key: "calibration", label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
+      // Names only: Alpine calls any function that a template expression gives.
+      const command = (type, label) => ({ label, command: type, enabled: this.allowed(type) });
+      const link = (href, label) => ({ label, href, enabled: true });
+      const checks = [
+        ...(this.status.state === "ESTOP"
+          ? [{ key: "estop", label: T.checkEstop, ok: false, fix: command("estop_reset", T.unlock) }] : []),
+        { key: "arms", label: T.checkArms, ok: connected,
+          fix: this.status.state === "CONNECTING" ? null : command("connect", T.connect) },
+        { key: "calibration", label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true),
+          waits: !connected && !calib.some((c) => c.match === false),
+          fix: link("#/diagnostics/arms", T.openDiagnostics) },
         {
           key: "camera",
           label: silent.length ? T.checkCameraNamed(silent) : T.checkCamera,
           ok: this.cameraReachable() && !camera.problem && !silent.length,
+          waits: !connected && !camera.problem,
+          fix: this.cameraReconnectShown() ? command("camera_reconnect", T.cameraReconnect) : null,
+          hint: T.checkCable,
         },
-        { key: "rest", label: T.checkRest, ok: this.restValid(), optional: true },
-        this.diskCheck(),
+        { ...this.diskCheck(), fix: link("#/datasets", T.openDatasets) },
+        { key: "rest", label: T.checkRest, ok: this.restValid(), optional: true, waits: !connected,
+          fix: command("rest_save", T.restSave) },
       ];
+      return checks.map((c) => {
+        const waits = !c.ok && Boolean(c.waits);
+        return { ...c, waits, fix: c.ok || waits ? null : c.fix, hint: c.ok || waits || c.fix ? "" : c.hint || "" };
+      });
     },
+    runFix(check, event) {
+      if (event?.detail > 1) return; // the second click of a double click
+      if (!check.fix?.command || !check.fix.enabled) return;
+      if (check.fix.command === "rest_save") this.askRestSave(); // asks first
+      else this.cmd(check.fix.command);
+    },
+    preflightReady() {
+      if (!this.statusReady || this.status.worker_stale || this.status.transitioning) return false;
+      return this.preflight().every((c) => c.optional || (c.ok && !this.recordError("record_start", c.key)));
+    },
+    checksShown() { return this.checksOpen || !this.preflightReady(); },
     // Room for the temporary frames of an episode this long (the agent applies the same rule).
     diskCheck() {
       const free = (this.status.host || {}).disk_free_gb;

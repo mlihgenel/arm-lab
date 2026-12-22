@@ -1,0 +1,86 @@
+    <section class="panel control" x-show="page === 'control'">
+      <div class="panel-head"><h2 x-text="T.armControls"></h2>
+        <details class="menu more-menu" @click.outside="$el.open = false">
+          <summary class="btn small quiet" :aria-label="T.moreActions" :title="T.moreActions"><svg class="chevron dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
+          <div>
+            <button class="btn small" @click="$el.closest('details').open = false; askRestSave()" :disabled="!allowed('rest_save')" x-text="T.restSave"></button>
+            <button class="btn small" @click="$el.closest('details').open = false; askDisconnect()" :disabled="!allowed('disconnect')" x-text="T.disconnect"></button>
+          </div>
+        </details>
+      </div>
+      <!-- Stop keeps its name and place; only the main button changes with the state. -->
+      <div class="mainrow">
+        <button class="btn primary big" data-connect x-show="!mainAction().href" @click="runMainAction($event)"
+          :disabled="!mainAction().enabled" x-text="mainAction().label"></button>
+        <a class="btn primary big" href="#/record" x-show="mainAction().href" x-text="T.goToRecording"></a>
+        <button class="btn stop big" @click="stop()" :disabled="!stopEnabled()" :title="stopTitle()" x-text="stopLabel()"></button>
+      </div>
+      <p class="why" x-show="mainAction().note" x-text="mainAction().note"></p>
+      <p class="ports" x-show="portsShown()">
+        <template x-for="p in portRows()" :key="p.role">
+          <span class="port" :class="p.present ? 'ok' : 'missing'" x-text="p.text"></span>
+        </template>
+      </p>
+      <div class="armrest" x-show="!confirming && !restSaveConfirming">
+        <p class="rest" x-show="!restOffered()" :class="restClass()" x-text="restText()"></p>
+        <p class="rest offer" x-show="restOffered()"><span :class="restClass()" x-text="restOfferText()"></span>
+          <button class="btn small" @click="askRestSave()" :disabled="!allowed('rest_save')" x-text="T.restSave"></button></p>
+        <div class="buttons" x-show="!restOffered()">
+          <button class="btn" @click="restGo()" :disabled="!allowed('rest_go') || !restValid()"
+            :title="restValid() ? '' : T.needRest" x-text="T.restGo"></button>
+          <button class="btn" @click="park()" :disabled="!allowed('park') || !restValid()"
+            :title="restValid() ? T.parkTitle : T.needRest" x-text="T.park"></button>
+        </div>
+      </div>
+<!-- include: parts/confirm-rest.html -->
+      <div class="confirm" data-confirm="disconnect" x-show="confirming">
+        <p x-text="T.confirmDisconnect"></p>
+        <div class="buttons">
+          <button class="btn primary" @click="confirmDisconnect(true)" :disabled="!parkDisconnectAllowed()"
+            :title="parkDisconnectTitle()" x-text="T.parkAndDisconnect"></button>
+          <button class="btn" @click="confirmDisconnect(false)" :disabled="!allowed('disconnect')"
+            x-text="T.disconnectNow"></button>
+          <button class="btn quiet" @click="confirming = false" x-text="T.cancel"></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel joints" x-show="page === 'control'">
+      <div class="panel-head"><h2 x-text="T.jointsTitle"></h2></div>
+      <div class="strips" role="table">
+        <div class="strip head" role="row">
+          <span role="columnheader" x-text="T.joint"></span><span role="columnheader"></span>
+          <span role="columnheader" class="num" x-text="T.follower"></span>
+          <span role="columnheader" class="num" x-text="T.leader"></span>
+          <span role="columnheader" class="num" x-text="T.delta"></span>
+        </div>
+        <template x-for="name in jointNames()" :key="name">
+          <div class="strip" role="row" :id="`strip-${name}`">
+            <span class="jname" role="cell" :title="name" x-text="T.jointLabels[name] || name"></span>
+            <span class="track" role="cell">
+              <span class="fill" :id="`strip-fill-${name}`"></span>
+              <span class="rest-mark" :style="restMarkStyle(name)" :title="T.restMark"></span>
+              <span class="tick" :id="`strip-tick-${name}`"></span>
+            </span>
+            <span class="num" role="cell" :id="`strip-f-${name}`"></span>
+            <span class="num dim" role="cell" :id="`strip-l-${name}`"></span>
+            <span class="num delta" role="cell" :id="`strip-d-${name}`"></span>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <section class="panel healthmini" x-show="page === 'control'">
+      <div class="panel-head"><h2 x-text="T.health"></h2>
+        <a class="btn quiet small" href="#/diagnostics/arms" x-text="T.details"></a></div>
+      <template x-for="h in healthRows()" :key="h.arm">
+        <div class="arm-health">
+          <div class="arm-health-head"><strong x-text="h.arm"></strong><small class="hint" x-text="h.age"></small></div>
+          <p class="arm-health-values">
+            <span :class="h.voltLevel"><b x-text="h.volt"></b> <span class="tag" x-show="h.voltWord" x-text="h.voltWord"></span></span>
+            <span :class="h.hotLevel" :title="T.hottest"><b x-text="h.hotShort"></b> <span class="tag" x-show="h.hotWord" x-text="h.hotWord"></span>
+              <small x-text="h.hotJoint"></small></span>
+          </p>
+        </div>
+      </template>
+    </section>

@@ -129,6 +129,28 @@ def _list(value: Any) -> list:
     return value if isinstance(value, list) else []
 
 
+def _timing_episodes(episodes: list[Any], total: int | None, fps: float | None) -> list[dict]:
+    """The marked episodes with what was measured, by index. One without a usable index, from a
+    damaged file, cannot be named."""
+    found = {}
+    for e in episodes:
+        index = _number(e.get("index"), count=True)
+        if index is None or (total is not None and index >= total):
+            continue
+        frames, wall_s = _number(e.get("frames"), count=True), _number(e.get("wall_s"))
+        missing = None
+        if frames is not None and wall_s and fps:
+            missing = max(0, round(wall_s * fps) - frames)
+        reused = _number(e.get("dup_frames"), count=True)
+        found[index] = {
+            "index": index,
+            "frames": frames,
+            "dup_frames": reused,
+            "missing": missing,
+        }
+    return [found[index] for index in sorted(found)]
+
+
 NEW_META = ("info.json", "stats.json", SIDECAR, "tasks.parquet", "tasks.jsonl")
 
 
@@ -271,6 +293,8 @@ def append_problem(
     except (OSError, ValueError):
         return "there is no readable dataset with this name"
     side = read_sidecar(path)
+    if "imported" in side:
+        return "added datasets cannot be continued"
     if not side:
         return "only datasets recorded with arm-lab can be continued"
     status = side.get("recording_status")
@@ -457,11 +481,11 @@ def list_datasets(
                 if isinstance(v, dict) and v.get("dtype") in ("video", "image")
             ]
             side_sha = _dict(side.get("calibration")).get("follower")
-            problems = sum(
-                1
+            marked = [
+                e
                 for e in _list(side.get("episodes"))
                 if isinstance(e, dict) and e.get("timing_ok") is False
-            )
+            ]
             recording_status = side.get("recording_status")
             if recording_status == "in_progress" and ds != active_path:
                 recording_status = "incomplete"
@@ -476,6 +500,7 @@ def list_datasets(
                 {
                     "name": name,
                     "root_kind": kind,
+                    "imported": _dict(side.get("imported")) or None,
                     "dataset_id": identity,
                     "linked": linked,
                     "path": str(ds),
@@ -492,7 +517,12 @@ def list_datasets(
                         else []
                     )
                     + [p for p in _list(check.get("problems")) if isinstance(p, str)],
-                    "timing_problems": problems,
+                    "timing_problems": len(marked),
+                    "timing_episodes": _timing_episodes(
+                        marked,
+                        _number(meta.get("total_episodes"), count=True),
+                        _number(meta.get("fps")),
+                    ),
                     "hub": history.get("url"),
                     "hub_revision": commit_id(history.get("revision"))
                     if history.get("verified") is True

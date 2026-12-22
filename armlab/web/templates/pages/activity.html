@@ -1,0 +1,46 @@
+  <template x-if="page === 'activity'">
+    <div class="pagebody activity-page">
+      <p class="strip-link" x-show="activeTrainings()"><span x-text="T.trainingsActive(activeTrainings())"></span>
+        <a href="#/training"><span x-text="T.trainOpenPage"></span> <span aria-hidden="true">→</span></a></p>
+      <p class="bad" role="status" x-show="jobsError"><span x-text="T.jobsError"></span>
+        <span x-show="jobs.length" x-text="T.trainListOld"></span>
+        <button type="button" class="btn small quiet" @click="loadJobs()" x-text="T.tryAgain"></button></p>
+      <p class="hint loading" x-show="jobsTold === null && !jobsError" x-text="T.loading"></p>
+      <p class="empty" x-show="jobsTold !== null && !jobs.length" x-text="T.noJobs"></p>
+      <p class="why" id="job-why" x-show="!operator && activeJobs()" x-text="T.viewOnlyWhy"></p>
+      <template x-for="g in jobGroups()" :key="g.key">
+        <section>
+          <h2 x-text="g.title"></h2>
+          <ul class="work-list">
+            <template x-for="j in g.rows" :key="j.id">
+              <li>
+                <div class="work-head">
+                  <span :class="j.bad ? 'bad' : 'good'" x-show="j.mark" aria-hidden="true" x-text="j.mark"></span>
+                  <b x-text="j.kind"></b> <span class="mono work-name" x-text="j.dataset"></span>
+                  <span class="tag" :class="{ bad: j.bad, busy: j.running }" x-text="j.state"></span>
+                  <span class="dim mono work-end" x-text="j.date"></span></div>
+                <template x-if="j.running">
+                  <div class="progress" :class="{ unknown: j.fraction === null }" role="progressbar" :aria-label="j.kind + ' ' + j.dataset"
+                    aria-valuemin="0" aria-valuemax="100" :aria-valuenow="j.fraction === null ? null : Math.round(100 * j.fraction)" :aria-valuetext="j.note || j.state">
+                    <span :style="j.fraction === null ? '' : `width:${100 * j.fraction}%`"></span></div>
+                </template>
+                <p :class="j.bad ? 'bad' : 'hint'" x-show="j.note" x-text="j.note"></p>
+                <div class="work-actions">
+                  <span class="revision" x-show="j.revision" :title="T.revisionTitle"><span x-text="T.revisionLabel"></span>
+                    <code x-text="revisionText('job:' + j.id, j.revision)"></code>
+                    <button class="btn small quiet" :title="T.copyRevision" :aria-label="T.copyRevision + ' ' + j.dataset"
+                      @click.stop="copyRevision('job:' + j.id, j.revision)"><span aria-live="polite" x-text="copyLabel('job:' + j.id)"></span></button></span>
+                  <a class="btn small quiet" x-show="j.href && !j.active" :href="j.href || null" x-text="T.jobOpenDataset"></a>
+                  <button type="button" class="btn quiet small" :aria-expanded="jobLog?.id === j.id" @click="toggleJobLog(j.id)" x-text="T.jobLogButton"></button>
+                  <button type="button" class="btn small stop" x-show="j.active" :disabled="!operator" aria-describedby="job-why" @click="cancelJob(j.id)" x-text="T.cancel"></button>
+                </div>
+                <p class="bad" role="status" x-show="jobActionErrors[j.id]" x-text="jobActionErrors[j.id]"></p>
+                <p class="bad" x-show="jobLogErrors[j.id]" x-text="jobLogErrors[j.id]"></p>
+                <pre class="log" x-show="jobLog?.id === j.id && jobLog?.text" x-text="jobLog?.text"></pre>
+              </li>
+            </template>
+          </ul>
+        </section>
+      </template>
+    </div>
+  </template>

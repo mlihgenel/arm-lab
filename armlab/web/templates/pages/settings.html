@@ -1,0 +1,266 @@
+  <template x-if="page === 'settings'">
+    <div class="pagebody settings-page">
+      <nav class="settings-nav" :aria-label="T.pages.settings">
+        <template x-for="(label, key) in T.settingsTabs" :key="key">
+          <a :href="'#/settings/' + key" :class="{ active: settingsTab === key }"
+            :aria-current="settingsTab === key ? 'page' : false">
+            <span x-text="label"></span>
+            <span class="tag warn" x-show="settingsSectionDirty(key)" x-text="T.settingsNotSaved"></span>
+          </a>
+        </template>
+      </nav>
+
+      <div class="settings-body">
+        <p class="bad" role="alert" x-show="settingsError">
+          <span x-text="settingsError"></span>
+          <button type="button" class="btn small quiet" x-show="settingsConflict" @click="reloadSettings()" x-text="T.settingsReload"></button>
+        </p>
+        <p class="good" role="status" x-show="settingsNotice" x-text="settingsNotice"></p>
+        <p class="hint" role="status" x-show="settingsSaving" x-text="T.settingsRestarting"></p>
+
+        <!-- General -->
+        <section class="panel" x-show="settingsTab === 'general'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.general"></h2></div>
+          <p class="hint" x-text="T.settingsBrowserScope"></p>
+          <h3 x-text="T.appearance"></h3>
+          <p class="hint" x-text="T.themeTitle"></p>
+          <div class="seg" role="group" :aria-label="T.appearance">
+            <template x-for="t in THEMES" :key="t">
+              <button type="button" :class="theme === t ? 'active' : ''" :aria-pressed="theme === t" @click="setTheme(t)" x-text="T.themes[t]"></button>
+            </template>
+          </div>
+          <h3 x-text="T.record"></h3>
+          <button type="button" class="btn small" :aria-pressed="audioOn" @click="toggleAudio()" :title="T.soundTitle"
+            x-text="audioOn ? T.soundOn : T.soundOff"></button>
+          <h3 x-text="T.versions"></h3>
+          <p class="hint mono" x-text="versionText()"></p>
+        </section>
+
+        <!-- Device -->
+        <section class="panel" x-show="settingsTab === 'device'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.device"></h2></div>
+          <dl class="fact-grid">
+            <template x-for="r in configRows()" :key="r.label">
+              <div><dt x-text="r.label"></dt><dd class="mono" x-text="r.value"></dd></div>
+            </template>
+            <div class="wide" x-show="settingsData?.device?.path">
+              <dt x-text="T.settingsDeviceFile"></dt>
+              <dd class="mono" x-text="settingsData?.device?.path"></dd>
+            </div>
+          </dl>
+          <div class="btnrow">
+            <button type="button" class="btn" :disabled="!!rerunSetupReason()" @click="setupBegin($el)" x-text="T.setup.rerun"></button>
+            <button type="button" class="btn" x-show="launcherPort" :disabled="!!changeDeviceReason()" @click="changeDevice()" x-text="T.changeDevice"></button>
+          </div>
+          <p class="hint" x-show="!launcherPort"><span x-text="T.chooseCommand"></span> <code>armlab open --choose</code></p>
+          <p class="why" x-show="rerunSetupReason()" x-text="rerunSetupReason()"></p>
+          <p class="bad" role="alert" x-show="setupBeginError" x-text="setupBeginError"></p>
+        </section>
+
+        <!-- Preview & recording -->
+        <section class="panel" x-show="settingsTab === 'recording'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.recording"></h2></div>
+          <p class="hint" x-text="T.settingsDeviceScope(machineName() || T.importThisComputer)"></p>
+          <template x-if="settingsDraft">
+            <form class="dataset-form" @submit.prevent="saveDeviceSettings('recording', $event)">
+              <fieldset :disabled="!operator || !settingsData?.device?.editable || settingsSaving">
+                <div class="row">
+                  <label for="set-preview-fps"><span x-text="T.previewRate"></span>
+                    <input id="set-preview-fps" type="number" class="mono" min="1" max="60" step="1" x-model.number="settingsDraft['preview.fps']"></label>
+                  <label for="set-preview-width"><span x-text="T.previewWidth"></span>
+                    <select id="set-preview-width" x-model.number="settingsDraft['preview.width']">
+                      <template x-for="w in PREVIEW_WIDTHS" :key="w">
+                        <option :value="w" x-text="w + ' px'"></option>
+                      </template>
+                    </select></label>
+                  <label for="set-preview-quality"><span x-text="T.settingsPreviewQuality"></span>
+                    <input id="set-preview-quality" type="number" class="mono" min="10" max="100" step="1" x-model.number="settingsDraft['preview.quality']"></label>
+                </div>
+                <label for="set-preview-rec"><span x-text="T.settingsPreviewDuringRec"></span>
+                  <select id="set-preview-rec" x-model="settingsDraft['preview.during_recording']">
+                    <option value="low" x-text="T.settingsPreviewModes.low"></option>
+                    <option value="normal" x-text="T.settingsPreviewModes.normal"></option>
+                    <option value="off" x-text="T.settingsPreviewModes.off"></option>
+                  </select></label>
+                <div class="row">
+                  <label for="set-record-hz"><span x-text="T.settingsRecordRate"></span>
+                    <select id="set-record-hz" x-model.number="settingsDraft['loop.record_hz']">
+                      <template x-for="r in recordRateOptions()" :key="r">
+                        <option :value="r" x-text="r + ' Hz'"></option>
+                      </template>
+                    </select></label>
+                  <div><span class="hint" x-text="T.settingsCodec"></span>: <strong class="mono" x-text="settingsData?.device?.vcodec || T.none"></strong></div>
+                </div>
+                <p class="late" x-show="settingsKeyChanged('loop.record_hz')"
+                  x-text="T.settingsRecordRateNote(settingsData?.device?.values?.['loop.record_hz'])"></p>
+                <label class="check">
+                  <input type="checkbox" x-model="settingsDraft['record.streaming_encode']">
+                  <span x-text="T.settingsStreamingEncode"></span>
+                </label>
+                <p class="hint" x-text="T.settingsStreamingNote"></p>
+              </fieldset>
+              <div class="btnrow">
+                <button type="submit" class="btn" :class="{ primary: settingsCanSave('recording') }" :disabled="!settingsCanSave('recording')" aria-describedby="set-rec-why"
+                  x-text="T.settingsSave"></button>
+                <p class="why" id="set-rec-why" x-show="settingsSaveWhy('recording')" x-text="settingsSaveWhy('recording')"></p>
+              </div>
+            </form>
+          </template>
+        </section>
+
+        <!-- Storage -->
+        <section class="panel" x-show="settingsTab === 'storage'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.storage"></h2></div>
+          <p class="hint" x-text="T.settingsDeviceScope(machineName() || T.importThisComputer)"></p>
+          <dl class="fact-grid">
+            <div><dt x-text="T.diagnostics.diskFree"></dt><dd class="mono" x-text="formatBytes(settingsData?.storage?.free_bytes)"></dd></div>
+            <div><dt x-text="T.datasets"></dt><dd class="mono" x-text="String(datasets.length)"></dd></div>
+          </dl>
+          <template x-if="settingsDraft">
+            <form class="dataset-form" @submit.prevent="saveDeviceSettings('storage', $event)">
+              <fieldset :disabled="!operator || !settingsData?.device?.editable || settingsSaving">
+                <div class="row">
+                  <label for="set-write-root"><span x-text="T.settingsWriteRoot"></span>
+                    <input id="set-write-root" type="text" class="mono" x-model="settingsDraft['datasets.write_root']" autocomplete="off" spellcheck="false"></label>
+                  <button type="button" class="btn" @click="openSettingsPicker('write_root')" x-text="T.settingsChooseFolder"></button>
+                </div>
+                <label class="check" x-show="settingsKeyChanged('datasets.write_root')">
+                  <input type="checkbox" x-model="settingsKeepOldRoot">
+                  <span x-text="T.settingsKeepOldRoot"></span>
+                </label>
+                <p class="hint" x-show="settingsKeyChanged('datasets.write_root')" x-text="T.settingsFilesNotMoved"></p>
+
+                <h3 x-text="T.settingsReadRoots"></h3>
+                <ul class="settings-roots" x-show="settingsDraft['datasets.read_roots'].length">
+                  <template x-for="root in settingsDraft['datasets.read_roots']" :key="root">
+                    <li><span class="mono" x-text="root"></span>
+                      <button type="button" class="btn small quiet" @click="removeReadRoot(root)" x-text="T.setup.removeCamera"></button></li>
+                  </template>
+                </ul>
+                <p class="hint" x-show="!settingsDraft['datasets.read_roots'].length" x-text="T.settingsNoReadRoots"></p>
+                <div class="row">
+                  <label for="set-read-root"><span x-text="T.settingsAddReadRoot"></span>
+                    <input id="set-read-root" type="text" class="mono" x-model="settingsNewReadRoot" autocomplete="off" spellcheck="false"></label>
+                  <button type="button" class="btn" @click="openSettingsPicker('read_root')" x-text="T.settingsChooseFolder"></button>
+                  <button type="button" class="btn" :disabled="!settingsNewReadRoot.trim()" @click="addReadRoot()" x-text="T.settingsAddFolderBtn"></button>
+                </div>
+              </fieldset>
+
+              <div class="settings-picker" x-show="settingsPicker">
+                <!-- include: parts/folder-browser.html -->
+                <div class="btnrow">
+                  <button type="button" class="btn small" :disabled="!operator || !importFolder?.path" @click="useCurrentPickerFolder()" x-text="T.settingsUseFolder"></button>
+                  <button type="button" class="btn quiet small" @click="settingsPicker = null" x-text="T.cancel"></button>
+                </div>
+              </div>
+
+              <div class="btnrow">
+                <button type="submit" class="btn" :class="{ primary: settingsCanSave('storage') }" :disabled="!settingsCanSave('storage')" aria-describedby="set-storage-why"
+                  x-text="T.settingsSave"></button>
+                <p class="why" id="set-storage-why" x-show="settingsSaveWhy('storage')" x-text="settingsSaveWhy('storage')"></p>
+              </div>
+            </form>
+          </template>
+
+          <div class="settings-trash">
+            <div class="panel-head">
+              <h3 x-text="T.settingsTrashTitle"></h3>
+              <button type="button" class="btn small stop" x-show="(settingsData?.storage?.trash || []).length"
+                :disabled="!operator || trashBusy" @click="askEmptyTrash()" x-text="T.settingsEmptyTrash"></button>
+            </div>
+            <p class="bad" role="alert" x-show="trashError" x-text="trashError"></p>
+            <p class="hint" x-show="!(settingsData?.storage?.trash || []).length" x-text="T.settingsTrashEmpty"></p>
+            <ul class="settings-roots" x-show="(settingsData?.storage?.trash || []).length">
+              <template x-for="item in settingsData?.storage?.trash || []" :key="item.entry">
+                <li>
+                  <div><strong class="mono" x-text="item.name"></strong>
+                    <span class="hint" x-text="shortDate(item.deleted_at) + ' · ' + formatBytes(item.bytes)"></span></div>
+                  <button type="button" class="btn small" :disabled="!operator || trashBusy"
+                    @click="restoreTrashEntry(item.entry)" x-text="T.settingsRestore"></button>
+                </li>
+              </template>
+            </ul>
+            <div class="confirm" data-confirm="trash-empty" x-show="trashEmptyAsk">
+              <p x-text="T.settingsConfirmEmpty(trashEmptyAsk?.length || 0)"></p>
+              <p class="mono hint" x-show="trashEmptyNames().length" x-text="trashEmptyNames().join(', ')"></p>
+              <div class="buttons">
+                <button type="button" class="btn stop" :disabled="trashBusy" @click="confirmEmptyTrash()" x-text="T.settingsEmptyTrash"></button>
+                <button type="button" class="btn quiet" @click="trashEmptyAsk = null" x-text="T.cancel"></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Hugging Face -->
+        <section class="panel hub-account" x-show="settingsTab === 'hub'" x-init="loadHubAccount()" :aria-busy="hubBusy">
+          <div class="panel-head"><h2 x-text="T.hubTitle"></h2>
+            <button type="button" class="btn small" @click="loadHubAccount(true)" :disabled="hubBusy"
+              x-text="hubBusy ? T.hubChecking : T.refresh"></button>
+          </div>
+          <p class="bad" role="alert" x-show="hubError" x-text="hubError"></p>
+          <template x-if="hubAccount">
+            <div aria-live="polite">
+              <h3 class="mono" x-text="hubAccount.computer"></h3>
+              <p x-text="T.hubStates[hubAccount.state]"></p>
+              <strong x-text="hubAccount.user"></strong>
+              <span class="hint" x-text="T.hubSource[hubAccount.token_source] || ''"></span>
+              <p x-show="hubAccount.orgs.length"><span x-text="T.hubOrgs"></span> ·
+                <span x-text="hubAccount.orgs.join(', ')"></span></p>
+              <p class="hint"><span x-text="T.hubChecked"></span> ·
+                <time x-text="hubAccount.checked_at.replace('T', ' ')"></time></p>
+            </div>
+          </template>
+        </section>
+
+        <!-- Training limit -->
+        <section class="panel" x-show="settingsTab === 'training'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.training"></h2></div>
+          <p class="hint" x-text="T.settingsLimitNote"></p>
+          <p class="bad" role="alert" x-show="settingsData?.training?.error" x-text="settingsData?.training?.error"></p>
+          <template x-if="settingsDraft">
+            <form class="dataset-form" @submit.prevent="saveTrainingLimit($event)">
+              <fieldset :disabled="!operator || settingsSaving || Boolean(settingsData?.training?.error)">
+                <label for="set-limit-usd"><span x-text="T.settingsMaxJobUsd"></span>
+                  <input id="set-limit-usd" type="number" class="mono" min="0.01" max="1000" step="0.01" x-model="settingsDraft.max_job_usd" @input="onTrainingLimitInput()"></label>
+              </fieldset>
+              <div class="btnrow">
+                <button type="submit" class="btn" :class="{ primary: settingsCanSave('training') }" :disabled="!settingsCanSave('training')" aria-describedby="set-limit-why"
+                  x-text="T.settingsSave"></button>
+                <p class="why" id="set-limit-why" x-show="settingsSaveWhy('training')" x-text="settingsSaveWhy('training')"></p>
+              </div>
+              <div class="confirm" data-confirm="settings-limit" x-show="settingsLimitAsk">
+                <p x-text="T.settingsConfirmLimit(settingsLimitAsk?.amount)"></p>
+                <div class="buttons">
+                  <button type="button" class="btn primary" :disabled="settingsSaving" @click="confirmTrainingLimit($event)" x-text="T.settingsYesRaise"></button>
+                  <button type="button" class="btn quiet" @click="settingsLimitAsk = null" x-text="T.cancel"></button>
+                </div>
+              </div>
+            </form>
+          </template>
+        </section>
+
+        <!-- SSH targets (read-only) -->
+        <section class="panel" x-show="settingsTab === 'targets'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.targets"></h2></div>
+          <p class="hint" x-text="T.settingsTargetsReadOnly"></p>
+          <p class="hint" x-show="!(settingsData?.targets || []).length" x-text="T.settingsNoTargets"></p>
+          <dl class="fact-grid" x-show="(settingsData?.targets || []).length">
+            <template x-for="t in settingsData?.targets || []" :key="t.name">
+              <div><dt x-text="t.name"></dt><dd class="mono" x-text="t.ssh"></dd></div>
+            </template>
+          </dl>
+        </section>
+
+        <!-- Safety (read-only) -->
+        <section class="panel" x-show="settingsTab === 'safety'">
+          <div class="panel-head"><h2 x-text="T.settingsTabs.safety"></h2></div>
+          <p class="hint" x-text="T.settingsSafetyReadOnly"></p>
+          <dl class="fact-grid">
+            <template x-for="r in safetyRows()" :key="r.label">
+              <div><dt x-text="r.label"></dt><dd class="mono" x-text="r.value"></dd></div>
+            </template>
+          </dl>
+        </section>
+      </div>
+    </div>
+  </template>

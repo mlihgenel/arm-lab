@@ -7,7 +7,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab devices           list device files
     armlab serve             run the agent in the foreground (opens the panel)
     armlab start|stop|restart|status|logs   run the agent in the background
-    armlab dataset list|validate|repair|delete|restore|empty-trash
+    armlab dataset list|import|validate|repair|delete|restore|empty-trash
                              recorded datasets; check, repair after a crash, trash
     armlab jobs list|logs|cancel            background tasks
     armlab send NAME --hub|--to TARGET      upload or copy a dataset

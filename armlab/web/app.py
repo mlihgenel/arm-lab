@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -53,6 +53,7 @@ from armlab.protocol import (
 from armlab.recording import DatasetConflict
 from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
+from armlab.web import page
 from armlab.web.doctor import DoctorCache
 from armlab.web.sessions import (
     BROWSER_HEADER,
@@ -149,6 +150,7 @@ MIME_TYPES = {
     ".mjs": "text/javascript",
     ".css": "text/css",
     ".svg": "image/svg+xml",
+    ".webp": "image/webp",
     ".png": "image/png",
     ".json": "application/json",
     ".glb": "model/gltf-binary",
@@ -323,6 +325,88 @@ def content_security_policy(html: str) -> str:
             "frame-ancestors 'none'",  # no other page may frame the emergency stop and controls
         ]
     )
+
+
+def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
+    from armlab import recording, settings
+
+    async def answer(call, request=None):
+        try:
+            args = ()
+            if request is not None:
+                body = _parse_json(await request.body())
+                if not isinstance(body, dict):
+                    raise ValueError
+                args = (body,)
+            return _json({"ok": True, **await run_in_threadpool(call, *args)})
+        except settings.Conflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        except FileExistsError:
+            return _json({"ok": False, "error": "A dataset with this name already exists."}, 409)
+        except FileNotFoundError:
+            return _json({"ok": False, "error": "The entry no longer exists."}, 404)
+        except (ValueError, OverflowError):
+            return _json({"ok": False, "error": "Check the settings and selected folders."}, 400)
+        except OSError:
+            return _json({"ok": False, "error": "Could not access the local files."}, 409)
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return await answer(runtime.read_settings)
+
+    @app.post("/api/settings/device")
+    async def save_device(request: Request):
+        def save(body):
+            if body.keys() != {"changes", "revision"}:
+                raise ValueError
+            return runtime.save_settings(body["changes"], body["revision"])
+
+        return await answer(save, request)
+
+    @app.post("/api/settings/training")
+    async def save_training(request: Request):
+        def save(body):
+            if body.keys() - {"max_job_usd", "revision", "confirm_increase"}:
+                raise ValueError
+            return runtime.save_training_limit(
+                body.get("max_job_usd"), body.get("revision"), body.get("confirm_increase")
+            )
+
+        return await answer(save, request)
+
+    @app.post("/api/trash/restore")
+    async def restore(request: Request):
+        def move(body):
+            if body.keys() != {"entry"}:
+                raise ValueError
+            with runtime.operation() as worker:
+                root = Path(worker.device.datasets.write_root).expanduser()
+                _, name, _ = settings.trash_entry(root, body["entry"])
+                if not runtime.jobs:
+                    raise RuntimeConflict("Restore requires a managed agent.")
+                with runtime.jobs.exclusive(name, thorough=True) as free:
+                    if not free or (worker.recording_dataset() or "").casefold() == name.casefold():
+                        raise RuntimeConflict("The dataset is busy.")
+                    if (root / name).is_symlink():
+                        raise FileExistsError
+                    recording.restore_dataset(root, body["entry"])
+                    return {"name": name}
+
+        return await answer(move, request)
+
+    @app.post("/api/trash/empty")
+    async def empty(request: Request):
+        def delete(body):
+            entries = body.get("entries")
+            if body.keys() != {"entries"} or not isinstance(entries, list):
+                raise ValueError
+            with runtime.operation() as worker:
+                root = Path(worker.device.datasets.write_root).expanduser()
+                for entry in entries:
+                    settings.trash_entry(root, entry)
+                return {"deleted": recording.empty_trash(root, list(dict.fromkeys(entries)))}
+
+        return await answer(delete, request)
 
 
 def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
@@ -501,6 +585,10 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
             row["revision"] = (
                 commit_id(result.get("revision")) if isinstance(result, dict) else None
             )
+            # and the one part of a request: which dataset to open; never its path or target
+            params = record.get("params")
+            dataset_id = params.get("dataset_id") if isinstance(params, dict) else None
+            row["dataset_id"] = dataset_id if isinstance(dataset_id, str) else None
             visible.append(row)
         return reply(200, jobs=visible)
 
@@ -592,6 +680,148 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
         except Refused as exc:
             return reply(409, error=str(exc))
         return reply(202)
+
+
+def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
+    import threading
+    from collections import OrderedDict
+
+    from armlab import dataset_import as imports
+    from armlab.jobs.import_hub import parse
+
+    reviewed = OrderedDict()
+    review_lock = threading.Lock()
+
+    def reply(status, **data):
+        return JSONResponse(dict(ok=status < 300, **data), status_code=status, headers=_NO_STORE)
+
+    def handle(body, action):
+        with runtime.operation() as worker:
+            device = worker.device
+            spec = runtime.device_spec()
+            generation = runtime.generation
+        if action == "folders":
+            roots = imports.allowed_roots(device)
+            if body.keys() - {"path"}:
+                raise ValueError
+            return reply(
+                200,
+                **imports.list_folders(Path(body["path"]) if body.get("path") else None, roots),
+            )
+        start = action == "start"
+        fields = {"name", "approval"} if start else set()
+        if not fields.issubset(body):
+            raise ValueError
+        keys = body.keys() - fields
+        if body.get("source") == "folder" and keys == {"source", "path"} and body["path"]:
+            source = imports.Source(
+                "folder", imports.permitted(Path(body["path"]), imports.allowed_roots(device))
+            )
+        elif body.get("source") == "hub" and keys in (
+            {"source", "repo_id"},
+            {"source", "repo_id", "revision"},
+        ):
+            source = parse(body["repo_id"], body.get("revision"))
+        else:
+            raise ValueError
+        key = (generation, source)
+        cfg = device.datasets
+        root = Path(cfg.write_root).expanduser().resolve()
+        if start:
+            jobs.ensure_ready()
+            try:
+                imports.check_target(root, body["name"])
+            except ValueError as exc:
+                return reply(409 if str(exc) == imports.TAKEN else 400, error=str(exc))
+            with review_lock:
+                pinned = reviewed.get((key, body["approval"]))
+            if pinned is None:
+                raise ReviewAgain("Review the source before adding it.")
+            source = pinned
+        try:
+            plan = imports.inspect(source, root, read_roots=cfg.read_roots)
+        except PermissionError:
+            raise
+        except (ValueError, OSError, RuntimeError) as exc:
+            if start:
+                raise ReviewAgain("The source changed. Review it again.") from exc
+            return reply(
+                409,
+                error=str(exc) if isinstance(exc, ValueError) else "Cannot read this dataset.",
+            )
+        if not start:
+            pinned = source
+            if source.kind == "hub":
+                pinned = imports.Source("hub", repo_id=source.repo_id, revision=plan["revision"])
+            with review_lock:
+                reviewed[key, plan["approval"]] = pinned
+                if len(reviewed) > 128:
+                    reviewed.popitem(last=False)
+            return reply(200, plan=plan)
+        if body["approval"] != plan["approval"]:
+            raise ReviewAgain("The source changed. Review it again.")
+        if plan["problems"]:
+            raise Refused(plan["problems"][0])
+        params = dict(
+            name=body["name"],
+            write_root=str(root),
+            device=spec,
+            approval=plan["approval"],
+        )
+        if source.kind == "hub":
+            params.update(repo_id=source.repo_id, revision=source.revision)
+        else:
+            params["path"] = str(source.path)
+        with runtime.operation() as current:
+            if current is not worker or runtime.generation != generation:
+                raise ReviewAgain("The device changed. Review it again.")
+            record = jobs.submit("import_" + source.kind, body["name"], params)
+        return reply(202, id=record["id"])
+
+    async def answer(request, action):
+        try:
+            body = _parse_json(await request.body())
+            if not isinstance(body, dict) or not all(
+                isinstance(v, str) and chr(0) not in v for v in body.values()
+            ):
+                raise ValueError
+            return await run_in_threadpool(handle, body, action)
+        except ImportError:
+            return reply(409, error="Install the Hugging Face dependency on the agent computer.")
+        except imports.OutsideRoots:
+            return reply(403, error="Choose a folder in your home folder or on a connected drive.")
+        except PermissionError:
+            import sys
+
+            error = "You do not have permission to read this folder."
+            if sys.platform == "darwin":
+                error = (
+                    "macOS does not let arm-lab read this folder. Allow it in System Settings "
+                    "→ Privacy & Security → Files and Folders."
+                )
+            return reply(403, error=error)
+        except (FileNotFoundError, NotADirectoryError):
+            return reply(404, error="Folder not found.")
+        except ReviewAgain as exc:
+            return reply(409, error=str(exc), review=True)
+        except (Refused, RuntimeConflict) as exc:
+            return reply(409, error=str(exc))
+        except (ValueError, TypeError):
+            return reply(400, error="Invalid import request.")
+        except (OSError, RuntimeError):
+            return reply(409, error="Cannot read this dataset.")
+
+    @app.post("/api/import/folders")
+    async def folders(request: Request):
+        return await answer(request, "folders")
+
+    @app.post("/api/import/preview")
+    async def preview_import(request: Request):
+        return await answer(request, "preview")
+
+    @app.post("/api/import")
+    async def start_import(request: Request):
+        return await answer(request, "start")
 
 
 def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
@@ -790,12 +1020,12 @@ def create_app(
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
-    policy = content_security_policy((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    panel = page.render()
+    policy = content_security_policy(panel)
 
     @app.get("/")
-    async def index() -> FileResponse:
-        headers = {**_NO_STORE, "Content-Security-Policy": policy}
-        return FileResponse(STATIC_DIR / "index.html", headers=headers)
+    async def index() -> HTMLResponse:
+        return HTMLResponse(panel, headers={**_NO_STORE, "Content-Security-Policy": policy})
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -1071,8 +1301,10 @@ def create_app(
 
     if jobs is not None:
         _add_job_routes(app, runtime, jobs)
+        _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
     _add_setup_routes(app, runtime)
+    _add_settings_routes(app, runtime)
 
     account_lock = asyncio.Lock()
     account_cache = None

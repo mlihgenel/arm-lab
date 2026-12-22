@@ -1,5 +1,5 @@
 "use strict";
-// The Models page: what the trainings left behind, and a new training that starts from it.
+// The models of the Training page: what the trainings left behind, to start a new one from.
 
 const modelsMixin = {
     // A finished model, or a training that was cut off and can go on from its checkpoint.
@@ -12,6 +12,8 @@ const modelsMixin = {
         const parent = r.parent_model ? this.training.find((t) => t.output === r.parent_model && this.isModel(t)) : null;
         return {
           id: r.id,
+          href: `#/training/model/${r.id}`,
+          run: `#/training/run/${r.id}`,
           name: r.output,
           url: r.output_url,
           finished,
@@ -25,7 +27,7 @@ const modelsMixin = {
           revision: r.output_revision || "",
           origin: r.parent_model ? T.modelOrigins[r.start](r.base_step) : T.modelScratch,
           parent: r.parent_model || "",
-          parentHref: parent ? `#/models/${parent.id}` : "",
+          parentHref: parent ? `#/training/model/${parent.id}` : "",
           imported: Boolean(r.imported),
           date: shortDate(r.created_at),
         };
@@ -34,11 +36,6 @@ const modelsMixin = {
     selectedModel() {
       return this.modelId ? this.modelRows().find((m) => m.id === this.modelId) || null : null;
     },
-    openModel(id, opener = null) {
-      if (opener && this.modelId !== id) this.drawerOpener = opener;
-      location.hash = `#/models/${id}`;
-    },
-    closeModel() { location.hash = "#/models"; },
     // What Hugging Face holds of it now: the list may be older.
     async loadModel() {
       const id = this.modelId, mine = ++this.modelLoads;
@@ -51,22 +48,23 @@ const modelsMixin = {
       } catch (e) {
         info = { error: T.netError };
       }
-      if (mine === this.modelLoads) this.modelInfo = { ...info, id };
+      if (mine !== this.modelLoads) return;
+      this.modelInfo = { ...info, id };
+      this.openTrainForm(); // one that goes on from it was waiting
     },
     modelNow(m) { return m && this.modelInfo?.id === m.id && !this.modelInfo.error ? this.modelInfo : null; },
     canResume(m) { return Boolean(this.modelNow(m)?.checkpoint_step); },
     canFinetune(m) { return Boolean(m?.finished && this.modelNow(m)?.finished); },
-    modelProblem(m) {
-      if (this.modelInfo?.id !== m.id) return "";
+    // Why a training cannot start from it now; "" when it can.
+    modelWhy(m, kind) {
+      if (!this.operator) return T.viewOnlyWhy;
+      return this.modelLacks(m, kind);
+    },
+    modelLacks(m, kind) {
+      if (kind === "resume" ? this.canResume(m) : this.canFinetune(m)) return "";
+      if (this.modelInfo?.id !== m.id) return T.modelChecking;
       if (this.modelInfo.error) return T.modelUnavailable(this.modelInfo.error);
-      return this.modelInfo.checkpoint_step ? "" : T.modelNoCheckpoint;
+      return kind === "resume" ? T.modelNoCheckpoint : T.modelNotFinished;
     },
     trainableDatasets() { return this.datasetRows().filter((d) => d.revision); },
-    async prepareModelTraining(m, kind) {
-      const done = this.modelNow(m)?.checkpoint_step || 0;
-      await this.openTrainForm(`model:${m.id}`, (defaults) => (kind === "resume"
-        ? { kind, parent: m.id, done, batch_size: m.batch,
-          steps: Math.min(500000, m.total > done ? m.total : done + defaults.steps) }
-        : { kind, parent: m.id, dataset_id: "" }));
-    },
 };

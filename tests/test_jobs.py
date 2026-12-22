@@ -544,3 +544,24 @@ def test_the_job_list_shows_only_a_valid_data_revision(jobs, monkeypatch, result
     with TestClient(app, base_url="http://localhost") as client:
         row = client.get("/api/jobs").json()["jobs"][0]
     assert row["revision"] == shown and "result" not in row
+
+
+@pytest.mark.parametrize(
+    ("params", "shown"),
+    [
+        ({"dataset_id": "d1", "path": "/private/place", "target": "me@gpu"}, "d1"),
+        ({"path": "/private/place"}, None),
+        ({"dataset_id": 5}, None),
+        (None, None),
+    ],
+)
+def test_jobs_reply_has_the_dataset_id_and_no_path(jobs, params, shown):
+    record = jobs.store.new("ssh_send", "demo", {})
+    record.update(params=params)
+    jobs.store.write(record)
+    app = webapp.create_app(FakeWorker(), sessions=None, jobs=jobs)
+    with TestClient(app, base_url="http://localhost") as client:
+        answer = client.get("/api/jobs")
+    row = answer.json()["jobs"][0]
+    assert row["dataset_id"] == shown and "params" not in row
+    assert "/private/place" not in answer.text and "me@gpu" not in answer.text

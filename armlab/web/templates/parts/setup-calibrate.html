@@ -1,0 +1,67 @@
+          <div class="banner danger" role="alert" x-show="setupCalView() === 'stopped'">
+            <span><b x-text="T.setup.calStoppedEarly"></b> <span x-text="setup.cal.status && setup.cal.status.message"></span> <span x-text="T.setup.calUnchanged"></span></span></div>
+          <div class="setup-cal-head">
+            <h2 x-text="T.setup.calTitle(setup.cal.role)"></h2>
+            <p role="status" x-text="T.setup.calStepOf(setupCalStep(), T.setup.calSteps[setupCalView()])"></p>
+            <div class="setup-cal-dots" aria-hidden="true" x-show="setupCalStep()">
+              <template x-for="n in 4" :key="n"><i :class="{ done: n < setupCalStep(), current: n === setupCalStep() }"></i></template></div>
+          </div>
+          <div class="setup-cal-body">
+            <figure>
+              <div class="view3d calib3d" x-init="setupMount3d($el)"><p class="note" x-text="T.setup.calNo3d"></p></div>
+              <figcaption x-show="['prepare', 'middle', 'range'].includes(setupCalView())"><i class="setup-orange" aria-hidden="true" x-show="setupCalView() === 'range'"></i>
+                <span x-text="setupCalView() === 'range' ? T.setup.calLive : T.setup.calPoseCopy"></span></figcaption>
+            </figure>
+            <div class="setup-cal-task">
+              <template x-if="setupCalView() === 'prepare'"><div>
+                <h3 x-text="T.setup.calPrepareTitle[setup.cal.role]"></h3>
+                <p class="banner warn" x-text="T.setup.calLimp[setup.cal.role]"></p>
+                <ol class="setup-plan"><template x-for="text in T.setup.calPlan" :key="text"><li x-text="text"></li></template></ol>
+                <p class="dim" x-text="T.setup.calIntro"></p>
+                <label class="setup-hold"><input type="checkbox" x-model="setup.cal.held"> <span x-text="T.setup.calHold(setup.cal.role)"></span></label>
+              </div></template>
+              <template x-if="setupCalView() === 'middle'"><div>
+                <h3 x-text="T.setup.calMiddleTitle"></h3>
+                <ol class="setup-plan"><template x-for="text in T.setup.calMiddle" :key="text"><li x-text="text"></li></template></ol>
+                <p class="dim" x-text="T.setup.calMiddleNote"></p>
+                <p class="banner warn" x-text="T.setup.calHomedWarning"></p>
+              </div></template>
+              <template x-if="['range', 'save'].includes(setupCalView())"><div>
+                <h3 x-text="setupCalView() === 'range' ? T.setup.calRangeTitle : T.setup.calSaveTitle"></h3>
+                <p class="dim" x-show="setupCalView() === 'range'" x-text="T.setup.calRangeText"></p>
+                <table class="setup-cal-table">
+                  <thead><tr><template x-for="(label, key) in T.setup.calCols" :key="key"><th scope="col" :class="key" x-text="label"></th></template></tr></thead>
+                  <tbody>
+                    <template x-for="r in setupCalRows()" :key="r.name">
+                      <tr :class="{ moving: r.moving }">
+                        <th scope="row" x-text="r.label"></th>
+                        <td><div class="bar" x-show="!r.full" aria-hidden="true"><span class="range" :class="r.state" :style="{ left: `${r.left}%`, width: `${r.width}%` }"></span>
+                          <span class="at" x-show="r.at !== null" :style="{ left: `${r.at}%` }"></span></div></td>
+                        <td class="mono degrees" x-text="r.range"></td>
+                        <td><span :class="{ 'tag ok': r.state === 'ok', 'tag warn': r.state === 'small' && !r.moving, 'setup-moving': r.moving && r.state !== 'ok', dim: r.state === 'skip' }" x-text="r.said"></span></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+                <p class="setup-count" x-show="setupCalView() === 'range'"><b x-text="T.setup.calDoneOf(setupCalProgress().done, setupCalProgress().total)"></b>
+                  <span x-text="T.setup.calJointsDone"></span></p>
+                <p class="late" x-show="setupCalProgress().small && !setupCalProgress().reason" x-text="setupCalProgress().small"></p>
+                <template x-if="setupCalView() === 'save'"><div class="setup-cal-task">
+                  <div class="setup-fields"><label><span x-text="T.setup.calId"></span><input type="text" x-model="setup.cal.id" autocomplete="off" spellcheck="false"></label></div>
+                  <label class="setup-check" x-show="setupCalExists()"><input type="checkbox" x-model="setup.cal.overwrite"> <span x-text="T.setup.calOverwrite"></span></label>
+                  <p class="dim" x-text="T.setup.calSaveNote"></p>
+                </div></template>
+              </div></template>
+              <template x-if="setupCalView() === 'saved'"><div>
+                <h3 x-text="T.setup.calSavedTitle"></h3>
+                <p class="path" x-text="T.setup.calSaved(setup.cal.status?.result?.path || '')"></p>
+                <p class="hint path" x-show="setup.cal.status?.result?.backup" x-text="T.setup.calBackup(setup.cal.status?.result?.backup || '')"></p>
+              </div></template>
+              <template x-if="setupCalView() === 'stopped'"><div>
+                <h3 x-text="setup.cal.status?.homed ? T.setup.calStoppedTitle(setup.cal.role) : T.setup.calStoppedEarly"></h3>
+                <p x-show="setup.cal.status?.homed" x-text="T.setup.calStoppedText"></p>
+                <p class="banner warn" x-text="T.setup.calPutDown"></p>
+              </div></template>
+              <p class="bad" role="alert" x-show="setup.cal.error" x-text="setup.cal.error"></p>
+            </div>
+          </div>

@@ -30,6 +30,8 @@ const roughTime = (seconds) => {
 };
 // "2026-12-14T19:35:02" -> "2026-12-14 19:35"
 const shortDate = (iso) => String(iso || "").slice(0, 16).replace("T", " ");
+// Only the time when it is from today.
+const recentTime = (iso) => shortDate(iso).slice(new Date(iso).toDateString() === new Date().toDateString() ? 11 : 0);
 const DIAL_JOINTS = ["shoulder_pan", "wrist_roll"];
 const SNAPSHOT_URL = "/api/camera/snapshot.jpg";
 const STREAM_URL = "/api/camera.mjpg";
@@ -48,6 +50,7 @@ const CAM_RETRY_MS = 2000;
 const DATASET_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DATASETS_URL = "/api/datasets";
 const RECORD_STATES = ["RECORDING", "RESETTING", "SAVING"];
+const MAIN_ACTION_WAIT_MS = 800; // after the main button changed its meaning
 const FORM_KEY = "armlab.recordForm";
 const FORM_LIMITS = { episodes: [1, 500], episode_s: [1, 600], countdown_s: [0, 10] };
 const AUDIO_KEY = "armlab.audio";

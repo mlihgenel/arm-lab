@@ -1,0 +1,94 @@
+  <template x-if="page === 'datasets'">
+    <div class="pagebody datasets-page">
+      <p class="bad" role="status" x-show="datasetsError"><span x-text="T.datasetsError"></span>
+        <span x-show="datasets.length" x-text="T.trainListOld"></span>
+        <button type="button" class="btn small quiet" @click="loadDatasets()" x-text="T.tryAgain"></button></p>
+      <p class="hint loading" x-show="!datasetsLoaded && !datasetsError" x-text="T.loading"></p>
+
+      <template x-if="!selected && !datasetAdd">
+        <section class="dataset-list" x-init="focusRow()">
+          <div class="empty" x-show="datasetsLoaded && !datasets.length">
+            <h2 x-text="T.noDatasets"></h2>
+            <p x-text="T.noDatasetsNote"></p>
+            <div class="buttons">
+              <a class="btn primary" href="#/record" x-text="T.recordFirst"></a>
+              <button type="button" class="btn" :disabled="!operator" aria-describedby="dataset-add-why"
+                @click="openDatasetAdd()" x-text="T.importAdd"></button>
+            </div>
+            <p class="why" id="dataset-add-why" x-show="!operator" x-text="T.viewOnlyWhy"></p>
+          </div>
+          <div class="dataset-tools" x-show="datasets.length">
+            <input type="search" id="dataset-search" x-model="datasetQuery" autocomplete="off" spellcheck="false" :aria-label="T.datasetSearch" :placeholder="T.datasetSearch">
+            <div class="seg" role="group" :aria-label="T.datasetShow">
+              <template x-for="f in datasetFilters()" :key="f.key">
+                <button type="button" :class="{ active: datasetFilter === f.key }" :aria-pressed="datasetFilter === f.key"
+                  @click="datasetFilter = f.key"><span x-text="f.label"></span> <span class="n" x-text="f.count"></span></button>
+              </template>
+            </div>
+            <button type="button" class="btn primary dataset-add-btn" :disabled="!operator" aria-describedby="dataset-list-add-why"
+              @click="openDatasetAdd()" x-text="T.importAdd"></button>
+          </div>
+          <p class="why" id="dataset-list-add-why" x-show="datasets.length && !operator" x-text="T.viewOnlyWhy"></p>
+          <div class="panel" x-show="shownDatasets().length">
+            <table class="datasets">
+              <thead><tr><th scope="col" x-text="T.colName"></th><th scope="col" class="num" x-text="T.colEpisodes"></th>
+                <th scope="col" class="opt" x-text="T.colLength"></th><th scope="col" class="opt" x-text="T.colCameras"></th>
+                <th scope="col" class="opt" x-text="T.colRecorded"></th><th scope="col" x-text="T.colState"></th></tr></thead>
+              <tbody>
+                <template x-for="d in shownDatasets()" :key="d.id">
+                  <tr class="clickable" @click="openDataset(d.id)">
+                    <th scope="row"><a :href="`#/datasets/id:${d.id}`" x-text="d.name"></a>
+                      <span class="task" x-text="d.task"></span>
+                      <small class="mono task" x-show="d.twin" x-text="d.path"></small>
+                      <small class="bad" x-show="datasetRowError(d.id)" x-text="datasetRowError(d.id)"></small></th>
+                    <td class="num" x-text="d.episodes"></td><td class="opt nowrap" x-text="d.duration"></td>
+                    <td class="opt" x-text="d.cameras"></td><td class="opt nowrap" :title="d.date" x-text="d.day"></td>
+                    <td><span class="tag" :class="d.status.tone" x-text="d.status.label"></span></td></tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div class="empty" x-show="datasets.length && !shownDatasets().length"><p role="status" x-text="T.datasetNoMatch"></p>
+            <button type="button" class="btn" @click="clearDatasetFilter()" x-text="T.datasetClear"></button></div>
+          <div class="dataset-foot hint" x-show="datasets.length"><span x-text="datasetTotals()"></span>
+            <span x-text="T.datasetsAt(datasetsAt)"></span>
+            <button type="button" class="btn small quiet" @click="loadDatasets()" x-text="T.refresh"></button></div>
+        </section>
+      </template>
+
+      <template x-if="selected">
+        <a class="back" href="#/datasets"><span aria-hidden="true">←</span> <span x-text="T.datasetsBack"></span></a>
+      </template>
+      <template x-for="d in [selectedDataset()].filter(Boolean)" :key="d.id">
+        <article>
+          <div class="dataset-head">
+            <div class="dataset-title">
+              <div class="work-head"><h2 class="view-title" tabindex="-1" x-init="focusTitle($el)" x-text="d.name"></h2>
+                <span class="tag" :class="d.status.tone" x-text="d.status.label"></span></div>
+              <p class="task" x-text="d.task"></p>
+            </div>
+            <div class="buttons">
+              <button type="button" class="btn big" x-show="d.canContinue" :disabled="!operator" :title="T.datasetContinueTitle"
+                aria-describedby="dataset-why" @click="continueRecording(d)" x-text="T.datasetContinue"></button>
+              <button type="button" class="btn big" x-show="d.revision && d.status.key === 'changed' && datasetTab !== 'upload'"
+                @click="openDatasetTab('upload')" x-text="T.uploadChanges"></button>
+              <button type="button" class="btn big" :class="{ primary: datasetTab !== 'upload' }" x-show="datasetAction(d).command !== datasetTab"
+                :disabled="Boolean(datasetAction(d).why)" aria-describedby="dataset-why" @click="runDatasetAction(d)" x-text="datasetAction(d).label"></button>
+            </div>
+          </div>
+          <p class="why" id="dataset-why" x-show="datasetAction(d).why" x-text="datasetAction(d).why"></p>
+          <p class="late" x-show="d.revision && d.status.key === 'changed'" x-text="T.trainLocalChanges"></p>
+          <nav class="tabs" :aria-label="d.name">
+            <template x-for="(label, key) in T.datasetTabs" :key="key">
+              <button type="button" :aria-current="datasetTab === key ? 'page' : false" @click="openDatasetTab(key)" x-text="label"></button>
+            </template>
+          </nav>
+          <!-- include: parts/dataset-overview.html -->
+          <!-- include: parts/dataset-upload.html -->
+          <!-- include: parts/dataset-edit.html -->
+        </article>
+      </template>
+      <!-- end -->
+      <!-- include: parts/dataset-add.html -->
+    </div>
+  </template>

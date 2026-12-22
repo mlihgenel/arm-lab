@@ -1,0 +1,274 @@
+<template x-if="setupMode()">
+  <div class="setup-overlay">
+    <div class="setup-dialog" role="dialog" aria-modal="true" aria-labelledby="setup-dialog-title" tabindex="-1">
+      <header class="setup-modal-head">
+        <div class="setup-modal-title">
+          <div class="setup-name">
+            <h1 class="pagetitle" id="setup-dialog-title" x-text="T.setup.title"></h1>
+            <p x-text="T.setup.intro"></p>
+          </div>
+          <div class="setup-session">
+            <button class="btn quiet" x-show="cfg?.setup_cancel" :disabled="!setupCanCancel()"
+              @click="setupCancel()" x-text="T.setup.cancelSetup"></button>
+            <button class="btn quiet" x-show="launcherPort && cfg && !cfg.setup_cancel"
+              @click="changeDevice()" x-text="T.setup.chooseOther"></button>
+            <div class="viewonly" x-show="connected && statusReady && !operator">
+              <span x-text="T.viewOnly"></span>
+              <button class="btn small" :disabled="status.worker_stale" @click="changeControl('take')" x-text="T.takeControl"></button>
+            </div>
+            <details class="menu control-menu" x-show="connected && statusReady && operator" @click.outside="$el.open = false">
+              <summary class="btn small"><span x-text="T.haveControl"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+              <div><button class="btn small" @click="$el.closest('details').open = false; changeControl('release')" x-text="T.releaseControl"></button></div>
+            </details>
+          </div>
+          <button class="estop" :class="estopState" @click="estop()">
+            <span x-text="T.estop"></span><kbd>Space</kbd>
+            <span class="estop-state" x-show="estopState" x-text="estopText()"></span>
+          </button>
+        </div>
+        <ol class="setup-steps" :aria-label="T.setup.stepsLabel">
+          <template x-for="step in setupSteps()" :key="step.key">
+            <li :class="{ current: step.current, done: step.done }">
+              <button type="button" :aria-current="step.current ? 'step' : false" :disabled="step.closed || setupLocked()" @click="setupGo(step.key)">
+                <span class="n" x-text="step.done ? '\u2713' : step.n"></span> <span x-text="step.label"></span></button>
+              <i aria-hidden="true"></i>
+            </li>
+          </template>
+        </ol>
+        <div class="banner danger" x-show="status.state === 'ESTOP'" x-text="T.setup.estopCarry"></div>
+        <div class="banner warn" x-show="!paired && !pairingPending">Open a new link with <code>armlab panel</code> to reconnect.</div>
+        <div class="banner warn" x-show="paired && !connected" x-text="T.connLost"></div>
+        <div class="banner warn" x-show="status.worker_stale" x-text="T.workerOffline"></div>
+        <div class="banner danger" role="alert" x-show="setup.error" x-text="setup.error"></div>
+        <div class="banner info" x-show="status.transitioning || setupExit" x-text="T.setup.waitTransition"></div>
+        <div class="banner" :class="toastKind === 'success' ? 'success' : 'danger'" x-show="toast">
+          <span x-text="toast"></span>
+          <button class="btn small" @click="dismissToast()" x-text="T.dismiss"></button>
+        </div>
+      </header>
+
+      <div class="setup-scroll">
+        <p class="hint" x-show="!setupConfigReady()" x-text="T.setup.loading"></p>
+        <fieldset class="setup-wizard" :disabled="setupLocked()">
+
+      <section class="setup-part" x-show="setup.step === 'ports'">
+        <div><h2 x-text="T.setup.portsTitle"></h2><p x-text="T.setup.portsHelp"></p></div>
+        <div class="setup-cards">
+          <template x-for="role in ['follower', 'leader']" :key="role">
+            <section class="setup-card" :class="{ now: setup.pending === role }">
+              <span class="arm-pic" :class="role" aria-hidden="true"></span>
+              <div class="setup-card-body">
+                <div class="setup-card-head"><h3 x-text="T.setup[role]"></h3>
+                  <span class="tag" :class="setupPort(role).tone" x-text="setupPort(role).chip"></span></div>
+                <p class="dim" x-text="T.setup.armOf[role]"></p>
+                <p class="mono path" x-show="setupPort(role).state === 'found'" x-text="setupPortLabel(setup.roles[role])"></p>
+                <ol class="setup-do" x-show="setup.pending === role">
+                  <template x-for="(text, i) in T.setup.portSteps" :key="i">
+                    <li :class="{ current: (i === 1) === Boolean(setup.removed[role]) }"><b x-text="i + 1"></b> <span x-text="text"></span></li>
+                  </template>
+                </ol>
+                <p class="setup-say" role="status" x-show="setup.pending === role" x-text="setup.pending === role ? setupPortPrompt(role) : ''"></p>
+                <p class="bad" role="alert" x-show="setup.portError[role]" x-text="setup.portError[role]"></p>
+                <div class="setup-card-foot">
+                  <button class="btn" :class="{ primary: setupPort(role).main }" x-show="setupPort(role).state === 'missing'"
+                    :disabled="setup.busy || Boolean(setup.pending)" @click="setupIdentify(role, 'start')" x-text="T.setup.startFind"></button>
+                  <button class="btn big primary" x-show="setupPort(role).state === 'pull'" :disabled="setup.busy"
+                    @click="setupIdentify(role, 'removed')" x-text="setup.busy ? T.setup.checkingPort : T.setup.cableOut"></button>
+                  <button class="btn big primary" x-show="setupPort(role).state === 'back'" :disabled="setup.busy"
+                    @click="setupIdentify(role, 'returned')" x-text="setup.busy ? T.setup.checkingPort : T.setup.cableBack"></button>
+                  <button class="btn" x-show="setupPort(role).state === 'found'" :disabled="setup.busy || Boolean(setup.pending)"
+                    @click="setupIdentify(role, 'start')" x-text="T.setup.again"></button>
+                </div>
+              </div>
+            </section>
+          </template>
+        </div>
+        <div class="setup-more">
+          <details>
+            <summary x-text="T.setup.allPorts(setup.ports.length)"></summary>
+            <p class="dim" x-show="!setup.ports.length" x-text="T.setup.noPorts"></p>
+            <ul class="setup-list mono">
+              <template x-for="p in setup.ports" :key="p.device">
+                <li><span x-text="setupPortLabel(p)"></span> <span class="dim" x-text="p.description"></span></li>
+              </template>
+            </ul>
+          </details>
+          <div>
+            <button class="btn small quiet" @click="setupRefreshPorts()" x-text="T.setup.refresh"></button>
+            <button class="btn small quiet" @click="setupResetPorts()" x-text="T.setup.resetPorts"></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="setup-part" x-show="setup.step === 'cameras'">
+        <div class="setup-part-head">
+          <div><h2 x-text="T.setup.camerasTitle"></h2><p x-text="T.setup.camerasHelp"></p></div>
+          <button class="btn" x-show="setup.drafts.length || setup.findDone" :disabled="setup.finding" @click="setupFindCameras()"
+            x-text="setup.finding ? T.setup.searching : T.setup.findAgain"></button>
+        </div>
+        <div class="empty setup-card" x-show="!setup.drafts.length">
+          <p role="status" x-text="setup.findDone && !setup.finding ? T.setup.noneFound : T.setup.noCamera"></p>
+          <button class="btn big primary" x-show="!setup.findDone" :disabled="setup.finding" @click="setupFindCameras()"
+            x-text="setup.finding ? T.setup.searching : T.setup.findCameras"></button>
+          <p class="hint" x-text="T.setup.cameraPermission"></p>
+        </div>
+        <ul class="setup-list" x-show="setup.findErrors.length">
+          <template x-for="e in setup.findErrors" :key="e"><li class="bad" x-text="e"></li></template>
+        </ul>
+        <div class="setup-cards">
+          <template x-for="(d, i) in setup.drafts" :key="i">
+            <section class="setup-card" :class="{ wrong: setupCameraChip(d).tone === 'bad' }">
+              <div class="setup-shot"><img x-show="d.image" x-effect="d.image && ($el.src = d.image)" :alt="d.name"></div>
+              <div class="setup-card-body">
+                <div class="setup-card-head">
+                  <span class="tag" :class="setupCameraChip(d).tone" x-text="setupCameraChip(d).text"></span>
+                  <span class="tag soft" x-show="i === 0" x-text="T.setup.primary"></span>
+                  <button class="btn small quiet" @click="setupRemoveCamera(i)" :aria-label="T.setup.removeCamera + ' ' + d.name" x-text="T.setup.removeCamera"></button>
+                </div>
+                <div class="setup-fields">
+                  <label><span x-text="T.setup.cameraName"></span><input type="text" x-model="d.name" maxlength="32" autocomplete="off"></label>
+                  <template x-if="!d.auto">
+                    <label><span x-text="T.setup.cameraPath"></span><input type="text" x-model="d.path" list="setup-cameras" autocomplete="off" spellcheck="false"></label>
+                  </template>
+                  <template x-if="!d.auto">
+                    <label><span x-text="T.setup.cameraSize"></span>
+                      <span class="inline"><input type="number" x-model.number="d.width" min="16" max="4096"> × <input type="number" x-model.number="d.height" min="16" max="4096" :aria-label="T.setup.cameraSize"></span></label>
+                  </template>
+                  <template x-if="!d.auto">
+                    <label><span x-text="T.setup.cameraFps"></span><input type="number" x-model.number="d.fps" min="1" max="120"></label>
+                  </template>
+                </div>
+                <p class="dim" x-show="setupCameraFacts(d) || d.auto"><span class="mono" x-text="setupCameraFacts(d)"></span>
+                  <span class="path" x-show="d.auto" x-text="(d.label ? '\u00b7 ' + d.label : '') + ' \u00b7 ' + d.path"></span></p>
+                <p :class="d.lerobot && d.lerobot.ok === false ? 'bad' : 'hint'" x-show="setupLerobotText(d)"
+                  :role="d.lerobot && d.lerobot.ok === false ? 'alert' : null" x-text="setupLerobotText(d)"></p>
+                <p class="bad" role="alert" x-show="d.error" x-text="d.error"></p>
+                <p class="bad" role="alert" x-show="setupCameraMismatch(d)" x-text="setupCameraMismatch(d)"></p>
+                <div class="setup-card-foot" x-show="!d.auto">
+                  <button class="btn" :disabled="d.busy || !String(d.path).trim()" @click="setupPreview(i)" x-text="d.busy ? T.setup.previewing : T.setup.preview"></button></div>
+              </div>
+            </section>
+          </template>
+        </div>
+        <datalist id="setup-cameras"><template x-for="c in setup.cameras.found" :key="c"><option :value="c"></option></template></datalist>
+        <div class="setup-more">
+          <button class="btn small quiet" :disabled="setup.drafts.length >= (setup.cameras.max || 6)" @click="setupAddCamera()" x-text="T.setup.advanced"></button>
+          <p class="hint" x-show="setup.cameras.hint" x-text="setup.cameras.hint"></p>
+        </div>
+      </section>
+
+      <section class="setup-part" x-show="setup.step === 'calibration' && !setupCalActive()">
+        <div><h2 x-text="T.setup.calibrationTitle"></h2><p x-text="T.setup.calibrationHelp"></p></div>
+        <div class="setup-cards wide">
+          <template x-for="role in ['follower', 'leader']" :key="role">
+            <section class="setup-card" :class="{ now: setupArm(role).main }">
+              <div class="setup-arm">
+                <span class="arm-pic" :class="role" aria-hidden="true"></span>
+                <div class="setup-card-body">
+                  <div class="setup-card-head"><h3 x-text="T.setup[role]"></h3>
+                    <span class="tag" :class="setupArm(role).tone" x-text="setupArm(role).chip"></span></div>
+                  <p role="status" :class="{ bad: setupArm(role).state === 'error' }" x-text="setupArm(role).text"></p>
+                  <div class="setup-card-foot">
+                    <button class="btn" :class="{ primary: setupArm(role).main }" :disabled="!setup.roles[role] || setup.checking.follower || setup.checking.leader || setup.writing[role]"
+                      @click="setupCalOpen(role)" x-text="setupArm(role).state === 'ready' ? T.setup.calibrateAgain : T.setup.calibrate(role)"></button>
+                    <button class="btn" :disabled="!setup.roles[role] || setup.checking[role] || setup.writing[role]" @click="setupCheckCalibration(role)"
+                      x-text="setup.checking[role] ? T.setup.reading : setup.check[role] ? T.setup.readAgain : T.setup.readArm"></button>
+                  </div>
+                </div>
+              </div>
+              <details class="setup-files" x-effect="if (['needs', 'choose'].includes(setupArm(role).state) && setup.check[role].files.length) $el.open = true">
+                <summary x-text="T.setup.files((setup.check[role]?.files || setup.calib[role]).length)"></summary>
+                <ul class="setup-list">
+                  <template x-for="f in setup.check[role]?.files || []" :key="f.id">
+                    <li>
+                      <label><input type="radio" :name="'setup-id-' + role" :value="f.id" x-model="setup[role + 'Id']">
+                        <span><b x-text="f.id"></b><small :title="f.path" x-text="(f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))) + (setupFileWhere(f) ? ' \u00b7 ' + setupFileWhere(f) : '')"></small></span></label>
+                      <button class="btn small" x-show="!f.match && !f.error" :disabled="setup.writing[role] || setup.checking[role]"
+                        @click="setup.writeAsk = { role, id: f.id }" x-text="T.setup.writeToMotors"></button>
+                    </li>
+                  </template>
+                </ul>
+                <div class="confirm" :data-confirm="'setup-write:' + role" x-show="setup.writeAsk?.role === role">
+                  <p x-text="setup.writeAsk ? T.setup.writeAsk(setup.writeAsk.id, role) : ''"></p>
+                  <div class="btnrow">
+                    <button class="btn" @click="setup.writeAsk = null" x-text="T.setup.cancel"></button>
+                    <button class="btn primary" :disabled="setup.writing[role]" @click="setupWriteFile(role, setup.writeAsk.id)" x-text="T.setup.writeYes(role)"></button>
+                  </div>
+                </div>
+                <div class="setup-fields"><label><span x-text="T.setup[role + 'Id']"></span>
+                  <input type="text" x-model="setup[role + 'Id']" :list="'setup-ids-' + role" autocomplete="off" spellcheck="false"></label></div>
+                <datalist :id="'setup-ids-' + role"><template x-for="c in setup.calib[role]" :key="c"><option :value="c"></option></template></datalist>
+                <p class="hint" x-show="!setup.check[role] && setup.calib[role].length > 1" x-text="T.setup.severalCalib((setup.calib[role + '_in_use'] || [])[0])"></p>
+              </details>
+            </section>
+          </template>
+        </div>
+        <details>
+          <summary x-text="T.setup.extraTitle"></summary>
+          <p class="hint" x-text="T.setup.extraHelp"></p>
+          <p class="hint"><span x-text="T.setup.calibDir"></span>: <span class="mono path" x-text="setup.calib.dir"></span></p>
+          <div class="setup-fields"><label><span x-text="T.setup.calibDir"></span>
+            <input type="text" x-model="setup.extraDir" autocomplete="off" spellcheck="false" placeholder="~/old-lerobot/calibration"></label></div>
+          <button class="btn small" :disabled="!setup.extraDir.trim()" @click="setupAddCalibrationDir()" x-text="T.setup.extraAdd"></button>
+          <p class="bad" role="alert" x-show="setup.extraError" x-text="setup.extraError"></p>
+          <p class="hint mono" x-show="(setup.calib.extra || []).length" x-text="T.setup.extraList(setup.calib.extra || [])"></p>
+        </details>
+      </section>
+
+      <template x-if="setup.step === 'calibration' && setupCalActive()">
+        <section class="setup-part setup-cal">
+          <!-- include: parts/setup-calibrate.html -->
+        </section>
+      </template>
+
+      <section class="setup-part" x-show="setup.step === 'save'">
+        <div><h2 x-text="T.setup.saveTitle"></h2><p x-text="T.setup.saveHelp"></p></div>
+        <div class="seg" role="group" :aria-label="T.setup.saveTitle" x-show="setup.devices.length && !setupWasRerun">
+          <button :class="setup.mode === 'update' ? 'active' : ''" :aria-pressed="setup.mode === 'update'" @click="setup.mode = 'update'" x-text="T.setup.modeUpdate"></button>
+          <button :class="setup.mode === 'new' ? 'active' : ''" :aria-pressed="setup.mode === 'new'" @click="setup.mode = 'new'" x-text="T.setup.modeNew"></button>
+        </div>
+        <div x-show="setup.mode === 'update' && (setup.devices.length || setupWasRerun)">
+          <p class="setup-say" x-show="setupWasRerun" x-text="setup.updateName"></p>
+          <div class="setup-fields" x-show="!setupWasRerun"><label><span x-text="T.setup.updateWhich"></span>
+            <select x-model="setup.updateName">
+              <template x-for="d in setup.devices" :key="d.name">
+                <option :value="d.name" x-text="d.name + (d.same_arms ? ' · ' + T.setup.sameArms : '') + ' · ' + d.ids.join(' / ')"></option>
+              </template>
+            </select></label></div>
+          <p class="hint" x-text="T.setup.updateHelp"></p>
+          <p class="hint" x-show="!setup.drafts.some((c) => String(c.path).trim())" x-text="T.setup.noCameraKeep"></p>
+        </div>
+        <div class="setup-fields" x-show="!setupWasRerun && (setup.mode === 'new' || !setup.devices.length)"><label><span x-text="T.setup.deviceName"></span><input type="text" x-model="setup.name" maxlength="64" autocomplete="off" spellcheck="false"></label></div>
+        <div>
+          <h3 x-text="T.setup.summary"></h3>
+          <ul class="setup-card setup-summary">
+            <template x-for="r in setupSummary()" :key="r.key">
+              <li>
+                <span class="setup-thumb arm-pic" :class="r.key" aria-hidden="true"><img x-show="r.image" x-effect="r.image && ($el.src = r.image)" alt=""></span>
+                <div><b x-text="r.title"></b><small class="mono path" x-text="r.detail"></small></div>
+                <span class="dim path" x-text="r.extra"></span>
+                <span class="tag" :class="r.tone" x-text="r.chip"></span>
+                <button class="btn small quiet" :aria-label="T.setup.changeOf(r.title)" @click="setupGo(r.step)" x-text="T.setup.change"></button>
+              </li>
+            </template>
+          </ul>
+        </div>
+        <p class="hint" x-text="T.setup.changeLater"></p>
+      </section>
+
+        </fieldset>
+      </div>
+
+      <fieldset class="setup-foot" :disabled="setupLocked()">
+        <button class="btn" x-show="!setupCalActive() && setupStepNo() > 0" @click="setupBack()"><span aria-hidden="true">‹</span> <span x-text="T.setup.back"></span></button>
+        <button class="btn" x-show="setupCalActive() && setupCalView() !== 'saved'" :disabled="setup.cal.busy" @click="setupCalLive() ? setupCalCancel() : setupCalClose()"
+          x-text="setupCalView() === 'stopped' ? T.setup.calChooseFile : T.setup.cancel"></button>
+        <p id="setup-why" role="status" x-text="setupCalActive() ? setupCalMain().reason : (setupNextReason() || setupNextNote())"></p>
+        <button class="btn big" x-show="!setupCalActive()" :class="{ primary: setup.step !== 'calibration' || !setupNeedsCalibration() }" :disabled="Boolean(setupNextReason())" aria-describedby="setup-why"
+          @click="setupNext($event)" x-text="setup.step !== 'save' ? T.setup.next : setup.busy ? T.setup.saving : T.setup.save"></button>
+        <button class="btn big primary" x-show="setupCalActive()" :disabled="setup.cal.busy || Boolean(setupCalMain().reason)" aria-describedby="setup-why"
+          @click="setupCalNext($event)" x-text="setupCalMain().label"></button>
+      </fieldset>
+    </div>
+  </div>
+</template>

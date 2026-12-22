@@ -1,0 +1,23 @@
+<nav class="sidebar" :aria-label="T.navigation">
+  <div class="brand">
+    <span class="title logo" role="img" :aria-label="T.title"><span class="logo-a">ARM</span><span class="logo-b">LAB<img class="logo-arm for-light" src="/static/assets/brand/arm-light.png" alt="" width="139" height="128"><img class="logo-arm for-dark" src="/static/assets/brand/arm-dark.png" alt="" width="139" height="128"></span></span>
+    <span class="device" x-show="deviceName()" x-text="deviceName() + (machineName() ? ' @ ' + machineName() : '')" :title="deviceName() + (machineName() ? ' · ' + T.machine + ' ' + machineName() : '')"></span>
+  </div>
+  <a class="navlink" href="#/control" :class="{ active: page === 'control' }" :aria-current="page === 'control' ? 'page' : false"
+    :title="T.pages.control"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M9 21h6M12 17v4"/></svg><span class="label" x-text="T.pages.control"></span></a>
+  <a class="navlink" href="#/record" :class="{ active: page === 'record' }" :aria-current="page === 'record' ? 'page' : false"
+    :title="T.pages.record"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg><span class="label" x-text="T.pages.record"></span></a>
+  <a class="navlink" href="#/datasets" :class="{ active: page === 'datasets' }" :aria-current="page === 'datasets' ? 'page' : false"
+    :title="T.pages.datasets"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/></svg><span class="label" x-text="T.pages.datasets"></span></a>
+  <a class="navlink" href="#/training" :class="{ active: page === 'training' }" :aria-current="page === 'training' ? 'page' : false"
+    :title="T.pages.training"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3.5v17h18"/><path d="M7 8c2 6 5 8 13 8.5"/></svg><span class="label" x-text="T.pages.training"></span></a>
+  <a class="navlink" href="#/activity" :class="{ active: page === 'activity' }" :aria-current="page === 'activity' ? 'page' : false"
+    :title="T.pages.activity"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="label" x-text="T.pages.activity"></span>
+    <span class="count" x-show="activeJobs()"><span aria-hidden="true" x-text="activeJobs()"></span><span class="sr-only" x-text="T.jobsActive(activeJobs())"></span></span></a>
+  <div class="navgap" aria-hidden="true"></div>
+  <a class="navlink" href="#/diagnostics" :class="{ active: page === 'diagnostics' }" :aria-current="page === 'diagnostics' ? 'page' : false"
+    :title="T.pages.diagnostics"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l7.5 3v5.2c0 4.4-3 7.6-7.5 9.3-4.5-1.7-7.5-4.9-7.5-9.3V6.5z"/><path d="M9 12l2.2 2.2 4-4.2"/></svg><span class="label" x-text="T.pages.diagnostics"></span></a>
+  <a class="navlink" href="#/settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
+    :title="T.pages.settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="label" x-text="T.pages.settings"></span></a>
+  <footer class="versions" x-text="versionText()"></footer>
+</nav>

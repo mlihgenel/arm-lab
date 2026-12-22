@@ -9,19 +9,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Find issues by tab in Diagnostics and run installation checks under Computer.
+- Edit preview, recording rate, dataset folders, trash and the per-training spending limit in Settings (with automatic backups and confirmation for raising the limit or emptying the trash); view SSH targets and safety thresholds read-only.
+- Preview and import LeRobot v3.0 datasets from a folder or Hugging Face in the panel or with `armlab dataset import`.
 - See the agent's Hugging Face account in Settings and review the account and visibility before uploading.
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - Record the exact Hub data commit and check the uploaded files at that revision.
-- See and copy an upload's data commit in Datasets and Jobs.
+- See and copy an upload's data commit in Datasets and Activity.
 - Verify SSH copies by content and flag same-size changes in transfer previews.
 - Train ACT on Hugging Face Jobs from an uploaded dataset, in the panel or with `armlab train`: the most it can cost is shown and approved first, and the model is checked on the Hub.
-- Follow a training in Jobs: its loss chart, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
-- See the models of your trainings on the new Models page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
+- Follow a training on its own page: a progress bar, its loss and L1 charts, the learning rate, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
+- See the models of your trainings on the Training page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
+
+### Changed
+
+- The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.
+- The menu shows how many background tasks are waiting or running, and a notice tells when one ends while another page is open.
+- The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
+- Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.
+- Datasets has a search and a filter, and one label per dataset. Each dataset has its own page with an overview, upload and copy, and edit; its main button is the next step, Upload or Train. Episodes to delete are chosen by clicking their numbers.
+- A timing problem names its episode and what was measured, and the Edit tab marks it.
+- Record shows what is missing with the button that solves it, enlarges camera and arm while recording, and says at the end how many episodes the dataset has.
+- Setup is one window that fits the screen: each step says what is missing, the arms are shown as pictures, and an emergency stop is on every step.
+- Calibration compares both arms with their files by itself, shows the joint you are moving in orange, and will not finish before every joint has moved.
+- The device list marks the device used last, and starts with setup when there is no device yet. When a device cannot be opened, the list stays and offers to try again.
 
 ### Fixed
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
+- A trained model that was deleted from the Hub is no longer checked again and again.
+- The emergency stop button stays on the screen in narrow windows and with large text.
 
 ## 0.1.1 (2026-12-21)
 
