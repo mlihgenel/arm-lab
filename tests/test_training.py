@@ -105,6 +105,168 @@ def test_even_a_short_training_prints_its_loss(steps, every):
     assert spec(log_freq=every).command().count(f"--log_freq={every}") == 1
 
 
+OLD = dict(parent="me/demo-act-0", parent_revision="b" * 40)
+
+
+def test_a_scratch_recipe_does_not_mention_another_model():
+    command = " ".join(spec().command())
+    assert "--config_path" not in command and "--policy.path" not in command
+
+
+def test_resume_writes_to_a_new_repository():
+    recipe = spec(start="resume", base_step=1000, **OLD)
+    args = recipe.train_args()
+    for option in (
+        "--config_path=me/demo-act-0",
+        "--resume=true",
+        "--policy.repo_id=me/demo-act-1",
+        "--policy.private=true",
+        "--steps=2000",
+        f"--dataset.revision={COMMIT}",
+        "--save_checkpoint_to_hub=true",
+    ):
+        assert args.count(option) == 1, option
+    # the kind of model comes from the checkpoint; naming it would reset its settings
+    assert not [a for a in args if a.startswith(("--policy.type", "--policy.path"))]
+
+
+def test_finetune_starts_from_an_exact_commit_of_the_model():
+    args = spec(start="finetune", **OLD).train_args()
+    assert args.count("--policy.path=me/demo-act-0") == 1
+    assert args.count(f"--policy.pretrained_revision={'b' * 40}") == 1
+    assert args.count("--policy.repo_id=me/demo-act-1") == 1
+    assert not [a for a in args if a.startswith(("--policy.type", "--resume", "--config_path"))]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"start": "resume"},
+        {"start": "resume", "base_step": 1000},
+        {"start": "resume", "base_step": 0, **OLD},
+        {"start": "resume", "base_step": 2000, **OLD},  # nothing left to do
+        {"start": "resume", "base_step": 1000, **OLD, "parent": "me/demo-act-1"},  # its own output
+        {"start": "resume", "base_step": 1000, **OLD, "parent_revision": "main"},
+        {"start": "resume", "base_step": 1000, **OLD, "parent": "../x"},
+        {"start": "finetune"},
+        {"start": "finetune", "base_step": 5, **OLD},
+        {"start": "scratch", **OLD},
+        {"base_step": 5},
+        {"start": "other"},
+    ],
+)
+def test_a_start_that_does_not_fit_together_is_refused(changes):
+    with pytest.raises(ValidationError):
+        spec(**changes)
+
+
+def test_the_digest_tells_where_a_training_starts():
+    resumed = spec(start="resume", base_step=1000, **OLD)
+    digests = {
+        spec().digest(),
+        resumed.digest(),
+        spec(start="resume", base_step=500, **OLD).digest(),
+        spec(start="finetune", **OLD).digest(),
+        spec(start="finetune", **{**OLD, "parent_revision": "c" * 40}).digest(),
+    }
+    assert len(digests) == 5
+
+
+def test_a_short_rest_of_a_long_training_prints_its_loss():
+    assert training.log_every(100, 50) == 1
+    assert training.log_every(12_000, 10_000) == 50
+    assert training.log_every(60_000, 50_000) == 200
+
+
+def saved(step, *missing):
+    return {f"checkpoints/{step}/{n}" for n in training.CHECKPOINT_FILES if n not in missing}
+
+
+def test_the_checkpoint_that_lerobot_would_take():
+    assert training.latest_checkpoint(["config.json", "checkpoints/last"]) is None
+    names = saved("009000") | saved("010000") | {"checkpoints/notes/x", "model.safetensors"}
+    assert training.latest_checkpoint(names) == ("checkpoints/010000", 10_000, [])
+    # LeRobot takes the newest one even when it is not complete
+    lost = "training_state/optimizer_state.safetensors"
+    newest = training.latest_checkpoint(names | saved("011000", lost))
+    assert newest == ("checkpoints/011000", 11_000, [lost])
+
+
+def test_the_files_that_a_processor_names():
+    steps = [
+        {"registry_name": "x", "state_file": None},
+        {"class": "a.B", "state_file": "a.safetensors"},
+    ]
+    assert training.processor_states({"steps": steps}) == ["a.safetensors"]
+    for odd in ({}, {"steps": 5}, {"steps": ["x"]}, {"steps": [{"state_file": 5}]}, []):
+        assert training.processor_states(odd) is None
+
+
+def test_a_state_of_the_surroundings_needs_a_shape():
+    data = info()
+    data["features"]["observation.environment_state"] = {}
+    (problem,) = training.dataset_problems(data)
+    assert "observation.environment_state" in problem
+    good = {"dtype": "float32", "shape": [3]}
+    data["features"]["observation.environment_state"] = good
+    assert training.dataset_problems(data) == []
+
+
+def model_config(**changes):
+    values = {
+        "type": "act",
+        "input_features": {
+            "observation.state": {"type": "STATE", "shape": [6]},
+            "observation.images.front": {"type": "VISUAL", "shape": [3, 480, 640]},
+        },
+        "output_features": {"action": {"type": "ACTION", "shape": [6]}},
+    }
+    return {**values, **changes}
+
+
+def recording(**changes):
+    names = ["height", "width", "channels"]
+    features = {
+        "action": {"dtype": "float32", "shape": [6]},
+        "observation.state": {"dtype": "float32", "shape": [6]},
+        "observation.images.front": {"dtype": "video", "shape": [480, 640, 3], "names": names},
+        "timestamp": {"dtype": "float32", "shape": [1], "names": None},
+    }
+    features.update(changes)
+    return {"features": {k: v for k, v in features.items() if v is not None}}
+
+
+def camera(*shape):
+    return {"dtype": "video", "shape": list(shape), "names": ["height", "width", "channels"]}
+
+
+@pytest.mark.parametrize(
+    ("changes", "words"),
+    [
+        ({"observation.images.front": camera(720, 1280, 3)}, ["front", "640x480", "1280x720"]),
+        ({"observation.images.top": camera(480, 640, 3)}, ["top"]),
+        ({"observation.images.front": None}, ["front"]),
+        ({"action": {"dtype": "float32", "shape": [12]}}, ["action", "6", "12"]),
+        ({"observation.state": {"dtype": "float32", "shape": [7]}}, ["observation.state", "7"]),
+    ],
+    ids=["size", "more", "fewer", "action", "state"],
+)
+def test_data_that_a_model_was_not_made_for(changes, words):
+    assert training.model_problems(model_config(), recording()) == []
+    (problem,) = training.model_problems(model_config(), recording(**changes))
+    for word in words:
+        assert word in problem
+
+
+@pytest.mark.parametrize(
+    "config",
+    [{}, [], None, model_config(type="smolvla"), model_config(input_features=None),
+     model_config(output_features={"action": {"shape": "x"}}), model_config(use_peft=True)],
+)  # fmt: skip
+def test_a_model_that_cannot_be_trained_further(config):
+    assert training.model_problems(config, recording())
+
+
 def test_the_cost_is_the_whole_time_limit_rounded_up_to_a_cent():
     assert training.cost_cap(20, Decimal("0.006667")) == Decimal("0.14")
     assert training.cost_cap(60, Decimal("0.01")) == Decimal("0.60")

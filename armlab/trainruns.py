@@ -15,6 +15,7 @@ import re
 import time
 import uuid
 from contextlib import nullcontext, suppress
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ JOBS_PAGE = f"{hfjobs.HUB}/settings/jobs"
 LOG_LINES = 20  # each question; the whole log only when these do not follow on what is known
 ESTIMATE_FOR_S = 300  # how long what was measured says anything about the time that is left
 ENDING_S = 60  # after the last step the model is still to be sent to the Hub
+MAX_SEED = 2**32 - 1  # LeRobot passes this to numpy.random.seed
 
 
 class MaybeStarted(RuntimeError):
@@ -64,15 +66,8 @@ def output_name(account: str, dataset: str, run_id: str) -> str:
     return f"{account}/{name}-act-{run_id}"
 
 
-def _plan(
-    path: Path, options: dict[str, Any], starting: bool = False
-) -> tuple[dict[str, Any], TrainSpec]:
-    try:
-        chosen = Options.model_validate(options)
-    except ValidationError as exc:
-        first = exc.errors()[0]
-        name = ".".join(map(str, first["loc"])) or "options"
-        raise ValueError(f"{name}: {first['msg']}") from None
+def _uploaded(path: Path) -> tuple[str, str]:
+    """Where the data of this folder is on the Hub, and its commit there."""
     record = transfer_history(path).get("hub")
     record = record if isinstance(record, dict) and record.get("verified") is True else {}
     repo, revision = record.get("repo_id"), commit_id(record.get("revision"))
@@ -80,10 +75,108 @@ def _plan(
         repo = None
     if repo is None or revision is None:
         raise Refused("Upload the dataset to Hugging Face first: training reads it from there.")
+    return repo, revision
+
+
+def _ended(old: dict[str, Any], starting: bool) -> dict[str, Any]:
+    """The training that another one starts from, as it is now. It must be over."""
+    if old["state"] not in FINISHED or old["output_state"] == "pending":
+        old = refresh(old["id"], starting)
+    if old["state"] not in FINISHED:
+        why = f" ({old['check_error']})" if old["check_error"] else ""
+        raise Refused(f"Training {old['id']} is not over, as far as is known{why}")
+    return old
+
+
+def _loadable(repo: str, commit: str, names: frozenset[str], folder: str = "") -> None:
+    """LeRobot also loads the statistics that the processors of a model name. Without them it
+    stops, on a machine that is paid for."""
+    for name in training.PROCESSOR_FILES:
+        path = folder + name
+        if path not in names:
+            raise Refused(f"The model in {repo} is not complete: {path} is missing")
+        states = training.processor_states(hfjobs.model_json(repo, commit, path))
+        if states is None:
+            raise Refused(f"The model in {repo} is not complete: {path} cannot be read")
+        for state in states:
+            if folder + state not in names:
+                raise Refused(f"The model in {repo} is not complete: {folder + state} is missing")
+
+
+def _resume(old: dict[str, Any], steps: int) -> dict[str, Any]:
+    """Go on from the newest checkpoint of this training. LeRobot cannot be told which one."""
+    if old["spec"]["seed"] > MAX_SEED:
+        raise Refused(f"The training seed exceeds {MAX_SEED}")
+    output = old["spec"]["output"]
+    commit, names = hfjobs.model_files(output)
+    found = training.latest_checkpoint(names)
+    if found is None:
+        raise Refused(f"There is no checkpoint in {output} to go on from")
+    folder, step, missing = found
+    if missing:
+        raise Refused(f"The newest checkpoint in {output} is not complete: {missing[0]} is missing")
+    if steps <= step:
+        raise ValueError(f"steps: {step} are done already; choose a higher total")
+    folder += "/pretrained_model/"
+    _loadable(output, commit, names, folder)
+    # LeRobot prefers the root settings when present, even for a nested checkpoint.
+    for path in (folder + "train_config.json", "train_config.json"):
+        if path in names:
+            trained = hfjobs.model_json(output, commit, path)
+            if differs := training.origin_problems(trained, old["spec"]):
+                raise Refused(
+                    f"{path} in {output} is from another training than {old['id']}: "
+                    f"different {', '.join(differs)}"
+                )
+    return {
+        "start": "resume",
+        "parent": output,
+        "parent_revision": commit,
+        "base_step": step,
+        "seed": old["spec"]["seed"],
+    }
+
+
+def _finetune(old: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
+    """Start from the finished model of this training, with other data."""
+    output, commit = old["spec"]["output"], old["output_revision"]
+    if old["output_state"] != "verified" or commit is None:
+        raise Refused(f"There is no finished model in {output} to start from")
+    _loadable(output, commit, hfjobs.model_files(output, commit)[1])
+    if problems := training.model_problems(hfjobs.model_json(output, commit, "config.json"), info):
+        raise Refused(f"This dataset does not fit the model: {'; '.join(problems)}")
+    return {"start": "finetune", "parent": output, "parent_revision": commit}
+
+
+def _plan(
+    path: Path | None, options: dict[str, Any], starting: bool = False, parent: str | None = None
+) -> tuple[dict[str, Any], TrainSpec]:
+    """``parent``: the run to go on from. Without a path with its own data, or else with this."""
+    try:
+        chosen = Options.model_validate(options)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        name = ".".join(map(str, first["loc"])) or "options"
+        raise ValueError(f"{name}: {first['msg']}") from None
+    old = None if parent is None else RunStore().get(parent)
+    batch_size = chosen.batch_size
+    if path is not None:
+        repo, revision = _uploaded(path)
+    elif old is not None:
+        repo, revision = old["spec"]["dataset"], old["spec"]["revision"]
+        batch_size = old["spec"]["batch_size"]
+        if options.get("batch_size", batch_size) != batch_size:
+            raise ValueError(f"batch_size: a training that goes on keeps its {batch_size}")
+    else:
+        raise ValueError("choose a dataset, or a training to go on from")
     hfjobs.check_client()
     who = hub.account()
     if who["state"] != "signed_in":
         raise Refused(who.get("reason") or "Hugging Face login needed")
+    if old is not None:
+        if old["account"].casefold() != who["user"].casefold():
+            raise Refused(f"Training {old['id']} belongs to another account: {old['account']}")
+        old = _ended(old, starting)
     maybe_running = _unconfirmed(who["user"], starting)
     flavor = next((f for f in hfjobs.hardware() if f.name == chosen.flavor), None)
     if flavor is None:
@@ -98,21 +191,32 @@ def _plan(
     info = hfjobs.dataset_info(repo, revision)
     if problems := training.dataset_problems(info):
         raise Refused(f"This dataset cannot be trained: {'; '.join(problems)}")
+    origin: dict[str, Any] = {}
+    if old is not None:
+        origin = _resume(old, chosen.steps) if path is None else _finetune(old, info)
+    name = old["dataset"] if path is None else path.name
     spec = TrainSpec(
         dataset=repo,
         revision=revision,
-        output=output_name(who["user"], path.name, "0" * 12),  # its ID is known at the start
+        output=output_name(who["user"], name, "0" * 12),  # its ID is known at the start
         steps=chosen.steps,
-        batch_size=chosen.batch_size,
-        log_freq=training.log_every(chosen.steps),
+        batch_size=batch_size,
+        log_freq=training.log_every(chosen.steps, origin.get("base_step", 0)),
+        **origin,
     )
     plan = {
         "account": who["user"],
+        "name": name,
         "dataset": repo,
         "revision": revision,
+        "start": spec.start,
+        "parent": parent,
+        "parent_model": spec.parent,
+        "parent_revision": spec.parent_revision,
+        "base_step": spec.base_step,
         "episodes": info.get("total_episodes"),
         "frames": info.get("total_frames"),
-        "local_changes": quick_status(path) == "local_changes",
+        "local_changes": path is not None and quick_status(path) == "local_changes",
         "maybe_running": maybe_running,
         "output": spec.output.removesuffix("0" * 12) + "…",
         "policy": spec.policy,
@@ -157,26 +261,31 @@ def _unconfirmed(account: str, starting: bool) -> list[str]:
     return lost
 
 
-def preview(path: Path, options: dict[str, Any]) -> dict[str, Any]:
-    """What a start would do and cost at most. Changes nothing."""
-    return _plan(path, options)[0]
+def preview(
+    path: Path | None, options: dict[str, Any], parent: str | None = None
+) -> dict[str, Any]:
+    """What a start would do and cost at most. Starts and pays for nothing."""
+    return _plan(path, options, parent=parent)[0]
 
 
-def start(path: Path, options: dict[str, Any], approval: str) -> dict[str, Any]:
+def start(
+    path: Path | None, options: dict[str, Any], approval: str, parent: str | None = None
+) -> dict[str, Any]:
     store = RunStore()
     with store.lock() as free:
         if not free:
             raise Refused("another training is being started")
-        plan, spec = _plan(path, options, starting=True)
+        plan, spec = _plan(path, options, starting=True, parent=parent)
         if plan["approval"] != approval:
             raise ReviewAgain("The price, account, data or runs changed — review again")
         run_id = uuid.uuid4().hex[:12]
-        spec = spec.model_copy(update={"output": output_name(plan["account"], path.name, run_id)})
+        output = output_name(plan["account"], plan["name"], run_id)
+        spec = spec.model_copy(update={"output": output})
         hfjobs.create_model(spec.output)
         run = store.new(
             run_id=run_id,
             spec=spec,
-            dataset=path.name,
+            dataset=plan["name"],
             account=plan["account"],
             flavor=plan["flavor"],
             minutes=plan["minutes"],
@@ -213,6 +322,62 @@ def start(path: Path, options: dict[str, Any], approval: str) -> dict[str, Any]:
                 f"The training was started, but this could not be saved here ({exc}). "
                 f"Follow job {remote.id} at {remote.url or JOBS_PAGE}"
             ) from exc
+
+
+def discover() -> int:
+    """Add the trainings that other computers of this account started. Only reads at Hugging Face,
+    and changes no record that is here. Returns how many could not be read, such as those of a
+    newer arm-lab."""
+    who = hub.account()
+    if who["state"] != "signed_in":
+        raise Refused(who.get("reason") or "Hugging Face login needed")
+    store, unknown = RunStore(), 0
+    for found in hfjobs.trainings(who["user"]):
+        try:
+            _import(store, found, who["user"])
+        except (ValueError, KeyError, RecursionError):
+            unknown += 1
+    return unknown
+
+
+def _import(store: RunStore, found: hfjobs.Training, account: str) -> None:
+    spec = TrainSpec.model_validate_json(found.recipe)
+    if spec.seed > MAX_SEED:
+        raise ValueError("invalid training seed")
+    job = found.job
+    if not re.fullmatch(r"[0-9a-f]{12}", found.run_id) or not found.flavor:
+        raise ValueError("not a training of arm-lab")
+    if spec.output.split("/")[0].casefold() != account.casefold():
+        raise ValueError("the model of another account")
+    if not spec.output.endswith(f"-act-{found.run_id}"):  # see output_name
+        raise ValueError("the model of another training")
+    if None in (found.minutes, found.created_unix, job.stage):
+        raise ValueError("not enough is known about it")
+    ended = job.stage in FINISHED
+    ended_unix = (job.finished_unix or found.created_unix) if ended else None
+    store.new(
+        imported=True,
+        run_id=found.run_id,
+        spec=spec,
+        dataset=spec.dataset.split("/")[1],
+        account=account,
+        flavor=found.flavor,
+        minutes=found.minutes,
+        environment=None,
+        job_id=job.id,
+        url=job.url,
+        state=job.stage,
+        message=job.message,
+        created_at=_local(found.created_unix),
+        started_unix=job.started_unix,
+        ended_unix=job.finished_unix,
+        finished_unix=ended_unix,
+        finished_at=_local(ended_unix) if ended else None,
+    )
+
+
+def _local(unix: float) -> str:
+    return datetime.fromtimestamp(unix).isoformat(timespec="seconds")
 
 
 def _finish(store: RunStore, run_id: str, state: str, **more: Any) -> dict[str, Any]:
@@ -314,8 +479,9 @@ def refresh(run_id: str, starting: bool = False) -> dict[str, Any]:
 
 def _own(run: dict[str, Any], points: list[trainmetrics.Point]) -> list[trainmetrics.Point]:
     """Without points that this training cannot have printed, from a damaged file."""
-    steps, every = run["spec"]["steps"], run["spec"]["log_freq"]
-    return [p for p in points if p["step"] <= steps and p["step"] % every == 0]
+    spec = run["spec"]
+    first, last, every = spec["base_step"], spec["steps"], spec["log_freq"]
+    return [p for p in points if first < p["step"] <= last and p["step"] % every == 0]
 
 
 def _history(run: dict[str, Any]) -> list[trainmetrics.Point]:
@@ -344,7 +510,7 @@ def _whole_log_due(run: dict[str, Any]) -> bool:
 def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Keep the losses the log shows. Returns what the record says about them, and whether the
     history now holds everything that the log has."""
-    spec, base = run["spec"], 0
+    spec, base = run["spec"], run["spec"]["base_step"]
 
     def losses(text: list[str]) -> list[trainmetrics.Point]:
         return trainmetrics.parse(
@@ -402,9 +568,10 @@ def _close_history(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
     except JobsError:
         learned, complete = {}, False
     age = _age_s(run["finished_unix"])
-    every, known = run["spec"]["log_freq"], _history(run)
-    whole = not known or not trainmetrics.has_gap(known, log_freq=every)
-    if learned.get("loss_step", 0) < run["spec"]["steps"] // every * every:
+    spec, known = run["spec"], _history(run)
+    base, every = spec["base_step"], spec["log_freq"]
+    whole = not known or not trainmetrics.has_gap(known, base_step=base, log_freq=every)
+    if learned.get("loss_step", base) < spec["steps"] // every * every:
         # the last lines may come after the end; a training that was stopped has no more
         whole = whole and run["state"] != "done" and age > MODEL_WAIT_S
     # a line that cannot be read is missing for good
@@ -419,22 +586,23 @@ def metrics(run_id: str, limit: int = 500) -> dict[str, Any]:
     spec, known = run["spec"], _history(run)
     points, every = trainmetrics.thin(known, limit)
     spacing, bad = every * spec["log_freq"], sum(p["loss"] is None for p in known)
-    return {"points": points, "spacing": spacing, "first": 0, "steps": spec["steps"], "bad": bad}
+    first, steps = spec["base_step"], spec["steps"]
+    return {"points": points, "spacing": spacing, "first": first, "steps": steps, "bad": bad}
 
 
 def _check_model(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
     """A job may end well and still leave no model behind: only the Hub can tell. ``missing`` is
     final, so it needs a repository that was read; no answer or a refusal leaves it open."""
     try:
-        revision = hfjobs.model_revision(run["spec"]["output"])
+        revision, names = hfjobs.model_files(run["spec"]["output"])
     except JobsError as exc:
         return store.change(run["id"], check_error=str(exc))
-    if revision:
-        return store.change(
-            run["id"], output_state="verified", output_revision=revision, check_error=None
-        )
+    found = training.latest_checkpoint(names)
+    seen = {"checkpoint_step": found[1] if found and not found[2] else None, "check_error": None}
+    if hfjobs.MODEL_FILES <= names:
+        return store.change(run["id"], output_state="verified", output_revision=revision, **seen)
     if _age_s(run["finished_unix"]) > MODEL_WAIT_S:
-        return store.change(run["id"], output_state="missing", check_error=None)
+        return store.change(run["id"], output_state="missing", **seen)
     return run
 
 
@@ -463,7 +631,7 @@ def public(run: dict[str, Any]) -> dict[str, Any]:
     """What the panel shows of a run."""
     keys = "id dataset account flavor minutes max_usd state message url step output_state"
     keys += " output_revision created_at checked_at check_error finished_at loss loss_step"
-    keys += " read_to history_open"
+    keys += " read_to history_open imported checkpoint_step"
     spec = run["spec"]
     return {
         **{key: run.get(key) for key in keys.split()},
@@ -471,9 +639,26 @@ def public(run: dict[str, Any]) -> dict[str, Any]:
         "loss_broken": run["loss_step"] is not None and run["loss"] is None,
         "open": needs_refresh(run),
         "steps": spec["steps"],
+        "batch_size": spec.get("batch_size"),
+        "dataset_repo": spec.get("dataset"),
         "revision": spec["revision"],
+        "start": spec["start"],
+        "parent_model": spec["parent"],
+        "base_step": spec["base_step"],
         "output": spec["output"],
         "output_url": f"{hfjobs.HUB}/{spec['output']}",
+    }
+
+
+def model(run_id: str) -> dict[str, Any]:
+    """What Hugging Face holds of the model of a run now: another training can start from it."""
+    commit, names = hfjobs.model_files(RunStore().get(run_id)["spec"]["output"])
+    found = training.latest_checkpoint(names)
+    return {
+        "id": run_id,
+        "commit": commit,
+        "finished": hfjobs.MODEL_FILES <= names,
+        "checkpoint_step": found[1] if found and not found[2] else None,
     }
 
 

@@ -13,7 +13,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
@@ -38,6 +38,21 @@ CHECKPOINT_STEPS = 10_000  # one ACT checkpoint takes about 600 MB on the Hub
 ACTIVE = ("submitting", "submission_unknown", "scheduling", "running")
 FINISHED = ("done", "failed", "cancelled")
 
+# What LeRobot needs of `checkpoints/<step>/` to go on from there.
+CHECKPOINT_FILES = (
+    "pretrained_model/config.json",
+    "pretrained_model/model.safetensors",
+    "pretrained_model/policy_postprocessor.json",
+    "pretrained_model/policy_preprocessor.json",
+    "pretrained_model/train_config.json",
+    "training_state/optimizer_param_groups.json",
+    "training_state/optimizer_state.safetensors",
+    "training_state/rng_state.safetensors",
+    "training_state/training_step.json",
+)
+# How a model turns what it sees and says into numbers. Each names further files that it needs.
+PROCESSOR_FILES = ("policy_preprocessor.json", "policy_postprocessor.json")
+
 
 class TrainSpec(_Strict):
     dataset: str  # Hub repository of the data
@@ -50,6 +65,12 @@ class TrainSpec(_Strict):
     seed: int = Field(default=1000, strict=True, ge=0)
     # Steps between two printed losses. The default is LeRobot's: runs from before this was sent.
     log_freq: int = Field(default=200, strict=True, ge=1)
+    # `resume` goes on from the last checkpoint of another model, with the same data. `finetune`
+    # starts again at step 0, from the finished weights of another model.
+    start: Literal["scratch", "resume", "finetune"] = "scratch"
+    parent: str | None = None  # Hub repository of that model
+    parent_revision: str | None = None  # its commit; a resume takes the newest all the same
+    base_step: int = Field(default=0, strict=True, ge=0)  # steps that are done already
 
     @model_validator(mode="before")
     @classmethod
@@ -58,27 +79,51 @@ class TrainSpec(_Strict):
             return {**data, "save_freq": max(1, min(CHECKPOINT_STEPS, data["steps"]))}
         return data
 
-    @field_validator("dataset", "output")
+    @model_validator(mode="after")
+    def _origin(self) -> TrainSpec:
+        if (self.start != "scratch") != (self.parent is not None):
+            raise ValueError("parent: the model that a training starts from")
+        if (self.parent is None) != (self.parent_revision is None):
+            raise ValueError("parent_revision: the commit of the parent")
+        if self.parent == self.output:
+            raise ValueError("output: a new repository, not the one of the parent")
+        if (self.start == "resume") != (self.base_step > 0) or self.base_step >= self.steps:
+            raise ValueError("base_step: between 0 and steps, and only for a resume")
+        return self
+
+    @field_validator("dataset", "output", "parent")
     @classmethod
-    def _repo(cls, value: str) -> str:
+    def _repo(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not REPO_ID.fullmatch(value) or ".." in value:
             raise ValueError("a repository looks like user-or-organisation/name")
         return value
 
-    @field_validator("revision")
+    @field_validator("revision", "parent_revision")
     @classmethod
-    def _commit(cls, value: str) -> str:
-        if commit_id(value) is None:
+    def _commit(cls, value: str | None) -> str | None:
+        if value is not None and commit_id(value) is None:
             raise ValueError("revision: a full commit ID")
         return value
 
     def train_args(self) -> list[str]:
         """The options of ``lerobot-train``."""
+        origin = {
+            "scratch": [f"--policy.type={self.policy}"],
+            # Of the parent it reads the settings and the newest checkpoint; options win over the
+            # settings. The kind of model is one of them: naming it again would reset the others.
+            "resume": [f"--config_path={self.parent}", "--resume=true"],
+            "finetune": [
+                f"--policy.path={self.parent}",
+                f"--policy.pretrained_revision={self.parent_revision}",
+            ],
+        }[self.start]
         return [
+            *origin,
             f"--dataset.repo_id={self.dataset}",
             f"--dataset.revision={self.revision}",
             "--dataset.video_backend=pyav",  # brings its own ffmpeg; torchcodec needs the system's
-            f"--policy.type={self.policy}",
             "--policy.device=cuda",
             f"--policy.repo_id={self.output}",
             "--policy.private=true",
@@ -99,16 +144,18 @@ class TrainSpec(_Strict):
 
     def digest(self) -> str:
         """Same data, settings and packages: same digest, wherever it runs or is stored."""
-        recipe = self.model_dump(exclude={"output", "log_freq"})
+        origin = {"start", "parent", "parent_revision", "base_step"}
+        without = {"output", "log_freq"} | (origin if self.start == "scratch" else set())
+        recipe = self.model_dump(exclude=without)
         text = json.dumps([recipe, LEROBOT, PACKAGES_BEFORE], sort_keys=True)
         return hashlib.sha256(text.encode()).hexdigest()
 
 
-def log_every(steps: int) -> int:
+def log_every(steps: int, base_step: int = 0) -> int:
     """Often enough for a curve of a short training, and never less often than LeRobot does. From
     a thousand steps on the log rounds the step, and only the bar beside it, which may be some
     steps behind, tells which one it was: the losses must be further apart than that."""
-    return max(50 if steps >= 1000 else 1, min(200, steps // 50))
+    return max(50 if steps >= 1000 else 1, min(200, (steps - base_step) // 50))
 
 
 def cost_cap(minutes: int, usd_per_minute: Decimal) -> Decimal:
@@ -164,6 +211,9 @@ def dataset_problems(info: Any) -> list[str]:
             problems.append(f"the dataset has no {name}")
         elif _size(features[name], ("float32", "float64"), 1) is None:
             problems.append(f"{name} has no usable type and shape")
+    extra = "observation.environment_state"  # ACT takes it when it is there
+    if extra in features and _size(features[extra], ("float32", "float64"), 1) is None:
+        problems.append(f"{extra} has no usable type and shape")
     sizes = []
     for name, feature in features.items():
         if not name.startswith("observation.image"):
@@ -176,6 +226,101 @@ def dataset_problems(info: Any) -> list[str]:
         problems.append("the dataset has no camera")
     elif any(size != sizes[0] for size in sizes):
         problems.append("ACT needs all cameras to record the same size")
+    return problems
+
+
+def latest_checkpoint(names: Iterable[str]) -> tuple[str, int, list[str]] | None:
+    """The folder and step of the checkpoint that LeRobot would go on from, and which of its files
+    are missing. It takes the newest one, complete or not."""
+    found: dict[str, set[str]] = {}
+    for name in names:
+        if match := re.fullmatch(r"checkpoints/([0-9]{1,12})/(.+)", name):
+            found.setdefault(match[1], set()).add(match[2])
+    if not found:
+        return None
+    newest = max(found, key=int)
+    missing = [name for name in CHECKPOINT_FILES if name not in found[newest]]
+    return f"checkpoints/{newest}", int(newest), missing
+
+
+def processor_states(processor: Any) -> list[str] | None:
+    """The files with statistics that a processor of a model names; None: it cannot be read."""
+    steps = processor.get("steps") if isinstance(processor, dict) else None
+    if not isinstance(steps, list):
+        return None
+    for step in steps:
+        if not isinstance(step, dict):
+            return None
+        identifier = step.get("registry_name", step.get("class"))
+        if not isinstance(identifier, str) or not identifier.strip():
+            return None
+    names = [step["state_file"] for step in steps if step.get("state_file") is not None]
+    return names if all(isinstance(name, str) for name in names) else None
+
+
+def origin_problems(trained: Any, spec: dict[str, Any]) -> list[str]:
+    """How the ``train_config.json`` of a checkpoint differs from the training it is taken for."""
+
+    def part(value: Any, name: str) -> Any:
+        return value.get(name) if isinstance(value, dict) else None
+
+    data = part(trained, "dataset")
+    pairs = {
+        "data": (part(data, "repo_id"), spec["dataset"]),
+        "data commit": (part(data, "revision"), spec["revision"]),
+        "policy": (part(part(trained, "policy"), "type"), spec["policy"]),
+        "steps": (part(trained, "steps"), spec["steps"]),
+        "batch size": (part(trained, "batch_size"), spec["batch_size"]),
+    }
+    return [name for name, (found, expected) in pairs.items() if found != expected]
+
+
+def _uses(name: str) -> bool:
+    """Whether ACT reads or predicts a feature with this name."""
+    fixed = ("action", "observation.state", "observation.environment_state")
+    return name in fixed or name.startswith("observation.image")
+
+
+def _described(shape: list[int]) -> str:
+    return f"{shape[2]}x{shape[1]}" if len(shape) == 3 else f"{shape[0]} values"
+
+
+def model_problems(config: Any, info: dict[str, Any]) -> list[str]:
+    """Why a model with this ``config.json`` cannot be trained further with a dataset that passed
+    ``dataset_problems``. LeRobot itself would accept some of it and train on half of the input."""
+    config = config if isinstance(config, dict) else {}
+    if config.get("type") != "act" or config.get("use_peft"):
+        return ["the model is not a complete ACT model"]
+    inputs, outputs = config.get("input_features"), config.get("output_features")
+    if not isinstance(inputs, dict) or not isinstance(outputs, dict):
+        return ["the model does not say what it was trained on"]
+    wanted, given = {}, {}
+    for name, feature in {**inputs, **outputs}.items():
+        shape = feature.get("shape") if isinstance(feature, dict) else None
+        if not isinstance(shape, list) or not all(type(n) is int for n in shape):
+            return ["the model does not say what it was trained on"]
+        if len(shape) not in (1, 3):
+            return ["the model does not say what it was trained on"]
+        if _uses(name):
+            wanted[name] = shape
+    for name, feature in info["features"].items():
+        if _uses(name):
+            shape = list(feature["shape"])
+            if len(shape) == 3 and feature["names"][2] in ("channel", "channels"):
+                shape = [shape[2], shape[0], shape[1]]  # as LeRobot turns it for the model
+            given[name] = shape
+    problems = []
+    for name in sorted({*wanted, *given}):
+        old, new = wanted.get(name), given.get(name)
+        if new is None:
+            problems.append(f"the model needs {name}, and the dataset does not have it")
+        elif old is None:
+            problems.append(f"the model was trained without {name}")
+        elif old != new:
+            problems.append(
+                f"{name}: the model was trained with {_described(old)}, the dataset has "
+                f"{_described(new)}"
+            )
     return problems
 
 
@@ -217,6 +362,8 @@ class _Record(BaseModel):
     measured_unix: float | None = Field(default=None, allow_inf_nan=False)
     history_open: bool = False  # the whole log is still to be read once, after the end
     whole_unix: float | None = Field(default=None, allow_inf_nan=False)  # when last asked for
+    imported: bool = False  # started on another computer, and found on Hugging Face
+    checkpoint_step: int | None = None  # the newest one in the repository, when that was read
     read_to: int = 0  # up to this step the history holds every loss that the log has
 
 
@@ -250,7 +397,10 @@ class RunStore:
         run_id: str | None = None,
         max_usd: str | None = None,
         price: str | None = None,
-    ) -> dict[str, Any]:
+        **known: Any,
+    ) -> dict[str, Any] | None:
+        """The record of a run that is about to start. With ``imported``, of one that is known
+        from elsewhere: None when there is a file for it already, readable or not."""
         run = {
             "id": run_id or uuid.uuid4().hex[:12],
             "dataset": dataset,
@@ -281,14 +431,23 @@ class RunStore:
             "measured_unix": None,
             "history_open": True,
             "whole_unix": None,
+            "checkpoint_step": None,
             "read_to": 0,
             "finished_unix": None,  # for ages: local time jumps with the clock change
             "checked_at": None,
             "check_error": None,
             "finished_at": None,
+            "imported": False,
+            **known,
         }
-        self.write(run)
-        return run
+        if not run["imported"]:
+            self.write(run)
+            return run
+        with _file_lock(self.folder / ".write"):
+            if self._file(run["id"]).exists():
+                return None
+            self.write(run)
+            return run
 
     def write(self, run: dict[str, Any]) -> None:
         # durable: after a power cut this record is all that tells of a job being paid for
