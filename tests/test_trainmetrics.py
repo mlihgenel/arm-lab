@@ -58,7 +58,7 @@ def test_steps_of_a_resumed_run():
 
 
 def test_a_step_that_does_not_match_is_dropped():
-    lines = [line(26, 25), line(24, 25, 301), line(24, 25).split("]")[1], line(0, 0)]
+    lines = [line(26, 25), line(24, 25, 301), line(0, 0)]
     assert tm.parse(lines, steps=300, log_freq=25) == []
     assert tm.parse([line(298, 300, 299)], steps=299, log_freq=25) == []
 
@@ -69,6 +69,13 @@ def test_a_bar_that_is_more_than_one_loss_behind():
     lines = [line(45, n, 50) for n in (46, 47, 48)]
     assert [p["step"] for p in tm.parse(lines, steps=50, log_freq=1)] == [46, 47, 48]
     assert tm.parse([line(1, 200)], steps=300, log_freq=1) == []  # a line of something else
+
+
+def test_a_loss_without_a_bar_must_come_from_the_training_log():
+    other = "INFO 2026-12-22 10:58:55 validate.py:27 step:25 loss:9"
+    actual = line(24, 25).split("]", 1)[1]
+    points = tm.parse([other, actual], steps=300, log_freq=25)
+    assert [p["loss"] for p in points] == [1.25]
 
 
 def test_same_step_and_wrong_order():
@@ -201,3 +208,34 @@ def test_strange_run_ids(tmp_path, bad):
         store.load(bad)
     with pytest.raises(KeyError):
         store.add(bad, [])
+
+
+def test_losses_printed_more_often_than_the_bar_is_drawn():
+    """As a real training of 50 more steps printed them: the bar comes about once a second."""
+    text = (
+        "ot_train.py:887 step:{} smpl:416 ep:1 epch:0.20 loss:5.{} grdn:1.0 lr:1.0e-05 l1_loss:0.6"
+    )
+    clock = "INFO 2026-12-22 14:34:36 "
+    lines = [
+        "\rTraining:   2%|2         | 1/50 [00:15<12:52, 15.77s/step]"
+        + clock
+        + text.format(51, 550),
+        clock + text.format(52, 623),
+        clock + text.format(53, 753),
+        "\rTraining:  10%|#         | 5/50 [00:16<01:55,  2.57s/step]"
+        + clock
+        + text.format(55, 21),
+    ]
+    points = tm.parse(lines, steps=100, base_step=50, log_freq=1)
+    assert [(p["step"], p["loss"]) for p in points] == [
+        (51, 5.55),
+        (52, 5.623),
+        (53, 5.753),
+        (55, 5.21),
+    ]
+    # nor may such a line bring a step that this training cannot have
+    for step in (50, 101, "1K"):
+        alone = [clock + text.format(step, 1)]
+        assert tm.parse(alone, steps=100, base_step=50, log_freq=1) == []
+    alone = [clock + text.format(52, 1)]
+    assert tm.parse(alone, steps=100, base_step=50, log_freq=5) == []
