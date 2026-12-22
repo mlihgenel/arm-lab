@@ -2,6 +2,43 @@
 // Robot controls: disconnect, rest pose, park, calibration write.
 
 const controlMixin = {
+    // --- the one main button of the Control page ----------------------------------------------
+    mainLabel: null, // what the button said on the last status
+    mainWaiting: false, // it just changed: a second click was meant for the old label
+    mainAction() {
+      const state = this.status.state;
+      if (RECORD_STATES.includes(state)) {
+        return { command: null, label: T.goToRecording, enabled: true, href: "#/record", note: "" };
+      }
+      const command = { DISCONNECTED: "connect", ERROR: "connect", IDLE: "teleop_start" }[state] || null;
+      return {
+        command,
+        label: T.mainAction[state] || T.connect,
+        enabled: Boolean(command) && !this.mainWaiting && this.allowed(command),
+        href: null,
+        note: state === "ESTOP" ? T.unlockFirst
+          : command && this.statusReady && !this.operator ? T.viewerNote : "",
+      };
+    },
+    // Called with every status. Connect turns into Start teleop in the same place.
+    observeMainAction() {
+      const label = this.mainAction().label;
+      const changed = this.mainLabel !== null && label !== this.mainLabel;
+      this.mainLabel = label;
+      if (!changed) return;
+      this.mainWaiting = label;
+      setTimeout(() => {
+        if (this.mainWaiting === label && this.mainLabel === label) this.mainWaiting = false;
+      }, MAIN_ACTION_WAIT_MS);
+    },
+    runMainAction(event) {
+      if (event?.detail > 1) return; // the second click of a double click
+      const action = this.mainAction();
+      if (action.command && action.enabled) return this.cmd(action.command);
+    },
+    restOffered() { return this.status.state === "IDLE" && !this.restValid(); },
+    restOfferText() { return this.status.rest?.available ? this.restText() : T.restOffer; },
+
     askDisconnect() {
       this.confirming = true;
     },

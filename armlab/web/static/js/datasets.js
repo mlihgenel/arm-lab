@@ -117,7 +117,7 @@ const datasetsMixin = {
         // sending only reads: older and read-only datasets too (the job checks them first)
         canSend: !d.linked && !["in_progress", "incomplete", "invalid"].includes(d.recording_status),
         // the agent checks the rest (frame rate, calibration, cameras) when recording starts
-        canContinue: !d.linked && !d.name.includes("/") && d.root_kind === "write" && ["complete", "repaired"].includes(d.recording_status),
+        canContinue: !d.linked && !d.imported && !d.name.includes("/") && d.root_kind === "write" && ["complete", "repaired"].includes(d.recording_status),
         canDelete: !d.linked && d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
         incomplete: ["incomplete", "invalid"].includes(d.recording_status),
         problems: (d.problems || []).join(" · "),

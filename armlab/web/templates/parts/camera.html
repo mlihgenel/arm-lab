@@ -1,23 +1,33 @@
     <section class="panel camera" x-show="page === 'control' || page === 'record'">
       <div class="panel-head">
         <h2 x-text="T.camera"></h2>
-        <div class="camctl">
-          <div class="seg" role="group" :aria-label="T.previewRate" :title="T.previewRateTitle">
-            <template x-for="c in PREVIEW_CHOICES" :key="c.key">
-              <button :class="previewChoice() === c.key ? 'active' : ''" @click="setPreview(c)"
-                :aria-pressed="previewChoice() === c.key" :disabled="!allowed('preview_set')"
-                x-text="c.key === 'off' ? T.previewOff : c.key"></button>
-            </template>
-            <span class="seg-unit" aria-hidden="true">fps</span>
-          </div>
-          <div class="seg" role="group" :aria-label="T.previewWidth" :title="T.previewWidthTitle">
-            <template x-for="w in PREVIEW_WIDTHS" :key="w">
-              <button :class="previewWidth() === w ? 'active' : ''" @click="setPreviewWidth(w)"
-                :aria-pressed="previewWidth() === w" :disabled="!allowed('preview_set')"
-                x-text="w"></button>
-            </template>
-            <span class="seg-unit" aria-hidden="true">px</span>
-          </div>
+        <div class="camhead">
+          <button class="btn quiet small" @click="openSnapshot()" :disabled="!cameraReachable()"
+            :title="T.camSnapshotTitle" x-text="T.camSnapshot"></button>
+          <details class="menu preview-menu" x-show="page === 'control'" @click.outside="$el.open = false">
+            <summary class="btn small"><span x-text="T.previewMenu"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+            <div>
+              <div class="seg" role="group" :aria-label="T.previewRate" :title="T.previewRateTitle">
+                <template x-for="c in PREVIEW_CHOICES" :key="c.key">
+                  <button :class="previewChoice() === c.key ? 'active' : ''" @click="setPreview(c)"
+                    :aria-pressed="previewChoice() === c.key" :disabled="!allowed('preview_set')"
+                    x-text="c.key === 'off' ? T.previewOff : c.key"></button>
+                </template>
+                <span class="seg-unit" aria-hidden="true">fps</span>
+              </div>
+              <div class="seg" role="group" :aria-label="T.previewWidth" :title="T.previewWidthTitle">
+                <template x-for="w in PREVIEW_WIDTHS" :key="w">
+                  <button :class="previewWidth() === w ? 'active' : ''" @click="setPreviewWidth(w)"
+                    :aria-pressed="previewWidth() === w" :disabled="!allowed('preview_set')"
+                    x-text="w"></button>
+                </template>
+                <span class="seg-unit" aria-hidden="true">px</span>
+              </div>
+              <p class="hint" x-text="T.previewNote"></p>
+              <p class="mono hint" x-text="previewText()"></p>
+              <p class="mono hint" :title="T.cpuTitle" x-text="cpuText()"></p>
+            </div>
+          </details>
         </div>
       </div>
       <div class="screen">
@@ -32,12 +42,5 @@
           <span class="mono camchip" :class="{ bad: status.cameras?.[key]?.problem || status.cameras?.[key]?.ready === false }" x-text="cameraChip(key)"></span>
         </template>
       </p>
-      <div class="camfoot">
-        <span class="camstats" x-show="page === 'control' || recordPreviewWarning()">
-          <span class="mono" x-text="previewText()"></span>
-          <span class="mono cpu" x-show="page === 'control'" :title="T.cpuTitle" x-text="cpuText()"></span>
-        </span>
-        <button class="btn quiet small" @click="openSnapshot()" :disabled="!cameraReachable()"
-          :title="T.camSnapshotTitle" x-text="T.camSnapshot"></button>
-      </div>
+      <p class="mono hint" x-show="page === 'record' && recordPreviewWarning()" x-text="previewText()"></p>
     </section>

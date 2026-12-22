@@ -40,6 +40,7 @@ const routerMixin = {
       this.pinDataset();
       this.loadModel();
       if (!changed) return;
+      this.recordResult = null;
       this.closeConfirms();
       if (page === "datasets") {
         this.loadDatasets();
@@ -80,39 +81,54 @@ const routerMixin = {
     selectedDataset() {
       return this.selected ? this.datasetRows().find((d) => "id:" + d.id === this.selected) || null : null;
     },
-    // 01 connect .. 05 train: where the user is in the workflow.
-    flowSteps() {
-      const state = this.status.state;
-      const connected = !NOT_CONNECTED.includes(state);
-      const recording = RECORD_STATES.includes(state);
-      const current = !connected ? 0 : recording ? 2 : 1;
-      return T.flow.map((label, i) => ({
-        number: String(i + 1).padStart(2, "0"),
-        label,
-        state: i < current ? "done" : i === current ? "current" : "todo",
-        href: i >= 3 ? "#/datasets" : i === 2 ? "#/record" : "#/control",
-      }));
-    },
+    // What a recording needs. ``fix`` is the button that solves it; ``waits``: not known before Connect.
     preflight() {
       const calib = Object.values(this.status.calibration || {});
       const camera = this.status.camera || {};
+      const connected = !NOT_CONNECTED.includes(this.status.state);
       // Every camera must deliver frames: a silent second camera is named, not hidden.
       // `ready` is the agent's own decision (a fresh frame for a recording observation), so the
       // checklist and the record command can never disagree.
       const silent = Object.entries(this.status.cameras || {})
         .filter(([, c]) => c.problem || c.ready === false).map(([key]) => key);
-      return [
-        { key: "arms", label: T.checkArms, ok: !NOT_CONNECTED.includes(this.status.state) },
-        { key: "calibration", label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true) },
+      // Names only: Alpine calls any function that a template expression gives.
+      const command = (type, label) => ({ label, command: type, enabled: this.allowed(type) });
+      const link = (href, label) => ({ label, href, enabled: true });
+      const checks = [
+        ...(this.status.state === "ESTOP"
+          ? [{ key: "estop", label: T.checkEstop, ok: false, fix: command("estop_reset", T.unlock) }] : []),
+        { key: "arms", label: T.checkArms, ok: connected,
+          fix: this.status.state === "CONNECTING" ? null : command("connect", T.connect) },
+        { key: "calibration", label: T.checkCalib, ok: calib.length > 0 && calib.every((c) => c.match === true),
+          waits: !connected && !calib.some((c) => c.match === false),
+          fix: link("#/diagnostics/arms", T.openDiagnostics) },
         {
           key: "camera",
           label: silent.length ? T.checkCameraNamed(silent) : T.checkCamera,
           ok: this.cameraReachable() && !camera.problem && !silent.length,
+          waits: !connected && !camera.problem,
+          fix: this.cameraReconnectShown() ? command("camera_reconnect", T.cameraReconnect) : null,
+          hint: T.checkCable,
         },
-        { key: "rest", label: T.checkRest, ok: this.restValid(), optional: true },
-        this.diskCheck(),
+        { ...this.diskCheck(), fix: link("#/datasets", T.openDatasets) },
+        { key: "rest", label: T.checkRest, ok: this.restValid(), optional: true, waits: !connected,
+          fix: command("rest_save", T.restSave) },
       ];
+      return checks.map((c) => {
+        const waits = !c.ok && Boolean(c.waits);
+        return { ...c, waits, fix: c.ok || waits ? null : c.fix, hint: c.ok || waits || c.fix ? "" : c.hint || "" };
+      });
     },
+    runFix(check, event) {
+      if (event?.detail > 1) return; // the second click of a double click
+      if (!check.fix?.command || !check.fix.enabled) return;
+      if (check.fix.command === "rest_save") this.askRestSave(); // asks first
+      else this.cmd(check.fix.command);
+    },
+    preflightReady() {
+      return this.preflight().every((c) => c.optional || (c.ok && !this.recordError("record_start", c.key)));
+    },
+    checksShown() { return this.checksOpen || !this.preflightReady(); },
     // Room for the temporary frames of an episode this long (the agent applies the same rule).
     diskCheck() {
       const free = (this.status.host || {}).disk_free_gb;

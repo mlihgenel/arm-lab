@@ -830,12 +830,7 @@ def test_a_training_is_cancelled_only_after_a_second_look():
     )
 
 
-def test_send_and_train_are_open_steps_of_the_workflow():
-    _run_panel_script("""
-    const steps = view.flowSteps();
-    assert.ok(steps.every((s) => s.state !== "soon"));
-    assert.equal(steps[4].href, "#/datasets");
-    """)
+def test_the_training_form_and_its_review_are_in_the_page():
     html = panel_page.html()
     for part in ("prepareTraining(", "reviewTraining()", "approveTraining()", "trainingRows()"):
         assert part in html

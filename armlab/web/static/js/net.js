@@ -189,6 +189,7 @@ const netMixin = {
         if (next.mode) this.loadConfig();
         if (!["DISCONNECTED", "ESTOP"].includes(next.state)) this.setupConnectHint = false;
         this.observeStatusEvents(next);
+        this.observeMainAction();
         if (fresh) this.clearResolvedRecordErrors();
         this.followRecording(next.state);
         if (next.worker_stale) {
@@ -208,7 +209,9 @@ const netMixin = {
           this.stopConfirming = false;
         }
         // Finalization can finish after the worker has already entered ERROR or ESTOP.
-        if ((prevDataset || null) !== (this.job().dataset || null)) this.loadDatasets();
+        if ((prevDataset || null) !== (this.job().dataset || null)) {
+          this.observeRecordingEnd({ state: prev, dataset: prevDataset }, this.loadDatasets());
+        }
       };
       ws.onclose = (ev) => {
         if (mine !== sockSeq) return;

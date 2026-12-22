@@ -24,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
 
+- Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.
+- Record shows what is missing with the button that solves it, enlarges camera and arm while recording, and says at the end how many episodes the dataset has.
+
 ### Fixed
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
