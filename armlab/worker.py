@@ -519,6 +519,7 @@ class Worker:
             "delete_episodes": {"episodes"},
             "hub_push": {"repo_id", "private", "license", "approval"},
             "ssh_send": {"target", "approval"},
+            "train": set(),  # not a local job: only the dataset is looked up here
         }.get(kind)
         if options is None:
             raise ValueError("unknown job kind")
@@ -546,6 +547,8 @@ class Worker:
             if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{64}", approval):
                 raise ValueError("review the transfer before approving it")
             source["approval"] = approval
+        if kind == "train":
+            return source
         if kind == "delete_episodes":
             episodes = params.get("episodes")
             if not isinstance(episodes, list) or not episodes:

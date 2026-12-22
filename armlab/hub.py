@@ -88,10 +88,11 @@ def account() -> dict[str, Any]:
         return dict(result, state="unreachable", reason="Could not reach Hugging Face")
 
 
-def _within(call: Callable[[], Any]) -> Any:
-    """``call()``, given up after ``HUB_TIMEOUT_S``: the Hub client may wait forever on a connection
-    that went silent, while the caller holds the dataset. Only for calls that change nothing, as
-    an abandoned one may still finish."""
+def _within(call: Callable[[], Any], timeout: float | None = None) -> Any:
+    """``call()``, given up after ``HUB_TIMEOUT_S`` (or ``timeout``): the Hub client may wait
+    forever on a connection that went silent, while the caller holds the dataset. An abandoned
+    call may still finish: only for calls that change nothing, or whose effect is looked up
+    afterwards."""
     future: Future = Future()
 
     def work() -> None:
@@ -101,7 +102,7 @@ def _within(call: Callable[[], Any]) -> Any:
             future.set_exception(exc)
 
     threading.Thread(target=work, name="hub-request", daemon=True).start()
-    return future.result(HUB_TIMEOUT_S)
+    return future.result(HUB_TIMEOUT_S if timeout is None else timeout)
 
 
 def identity() -> dict[str, Any]:

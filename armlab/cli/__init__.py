@@ -11,6 +11,8 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
                              recorded datasets; check, repair after a crash, trash
     armlab jobs list|logs|cancel            background tasks
     armlab send NAME --hub|--to TARGET      upload or copy a dataset
+    armlab train hardware|plan|start|list|status|logs|cancel
+                             train on Hugging Face Jobs (paid)
     armlab targets list|check               computers to copy to over SSH
     armlab panel             print or open a one-time link to the running panel
     armlab open              choose: this computer, a remote device or the demo
@@ -107,6 +109,11 @@ def _parser() -> argparse.ArgumentParser:
 
     send.add_arguments(s)
 
+    s = sub.add_parser("train", help="train a policy on Hugging Face Jobs (paid)")
+    from armlab.cli import train
+
+    train.add_arguments(s)
+
     s = sub.add_parser("targets", help="computers datasets can be sent to over SSH")
     from armlab.cli import targets
 
@@ -170,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "send":
         from armlab.cli.send import run
+
+        return run(args)
+    if cmd == "train":
+        from armlab.cli.train import run
 
         return run(args)
     if cmd == "targets":

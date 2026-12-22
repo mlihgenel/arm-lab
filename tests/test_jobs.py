@@ -282,6 +282,10 @@ def test_episode_delete_restores_original_if_installation_fails(tmp_path, monkey
 
 def test_tokens_are_masked():
     assert mask("token hf_abcdefghijklmnop ok") == "token hf_*** ok"
+    link = "https://cdn.example.invalid/f.bin"
+    for signed in ("X-Amz-Date=1&X-Amz-Signature=abc", "Expires=1&Signature=abc~&Key-Pair-Id=K"):
+        assert mask(f"GET {link}?{signed} done") == f"GET {link}?*** done"
+    assert mask(f"see {link}?download=true") == f"see {link}?download=true"
     with pytest.raises(KeyError):
         Store().get("../../etc/passwd")
 

@@ -49,3 +49,13 @@ def test_the_clamp_warning_is_written_once_per_interval(agent_log):
         logging.getLogger().warning("%s: %s", agent._RateLimitFilter.PREFIX, "{}")
         logging.getLogger().warning(agent._RateLimitFilter.PREFIX + " {}")
     assert sum("LeRobot clamped a goal" in line for line in agent_log()) == 1
+
+
+def test_addresses_the_http_client_asks_are_not_logged(agent_log):
+    """Hugging Face redirects downloads to signed links: who has one can read a private file."""
+    for name in ("httpx", "httpx2"):
+        log = logging.getLogger(name)
+        log.info("HTTP Request: GET https://cdn.example.invalid/f?Signature=abc")
+        log.warning("%s has trouble", name)
+    text = "\n".join(agent_log())
+    assert "Signature" not in text and "httpx has trouble" in text
