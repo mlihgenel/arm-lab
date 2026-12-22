@@ -30,6 +30,15 @@ const routerMixin = {
       const changed = page !== this.page;
       this.page = page;
       diagnosticOwner = page === "diagnostics" ? this : null;
+      if (page === "diagnostics") {
+        const tab = Object.keys(T.diagnostics.tabs).includes(item) ? item : "arms";
+        if (changed || tab !== this.diagnosticTab) {
+          this.calibConfirmArm = null;
+          this.diagnosticTab = tab;
+          this.diagnosticPaths = {};
+          if (tab === "computer") this.loadDoctor();
+        }
+      }
       this.selected = page === "datasets" ? item : null;
       this.modelId = page === "models" ? item : null;
       this.upload = null;
@@ -44,9 +53,6 @@ const routerMixin = {
       if (page === "datasets") {
         this.loadDatasets();
         this.loadTargets();
-      }
-      if (page === "settings") {
-        this.loadDoctor();
       }
       if (page === "models") this.loadDatasets(); // to choose one to train with
       if (page === "jobs") this.loadJobs();

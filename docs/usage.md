@@ -32,12 +32,28 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Datasets | The dataset list; click a name for its details |
 | Models | Models that your trainings left on Hugging Face; click one to train it further |
 | Jobs | Trainings and background jobs (uploads, copies, episode edits): state, progress, output and cancel |
-| Diagnostics | Robot health, calibration, loop timing, camera, system and connection measurements, the log |
+| Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
 | Settings | Colour theme, sound, the device configuration and versions |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams
 only on the Control and Record pages.
+
+### Diagnostics
+
+Follow an issue in the summary to see its measurements. **Not measured right now** means
+the panel has no fresh status. The last 60 seconds of graphs stay available as you switch
+tabs. Bookmark a tab directly, for example `#/diagnostics/cameras`.
+
+- **Arms** shows both ports, supply voltage, servo temperatures and calibration differences.
+  Writing calibration to the motors still requires confirmation.
+- **Cameras** shows frame age and recording readiness for each camera. A preview that is
+  not streaming has no current preview rate.
+- **Control loop** shows timing, jitter and the last emergency stop latency.
+- **Computer** shows processor and disk measurements. Open **Installation checks** here
+  to see the cached result. Select **Run checks** to request a new check.
+- **Connection** shows message age, round-trip time and the number of open panels.
+- **Log** keeps the latest 50 entries. Choose **Errors** to hide other entries.
 
 ### Command bar
 
