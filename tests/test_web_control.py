@@ -535,7 +535,7 @@ def test_an_imported_dataset_can_still_lose_episodes():
     assert.equal(view.datasetRows()[0].canEdit, true);
     """
     )
-    assert 'x-show="operator && selectedDataset().canEdit"' in HTML
+    assert 'x-show="d.canEdit"' in HTML
 
 
 def test_old_readings_are_not_ready_to_record():

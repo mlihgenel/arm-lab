@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
 
 - Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.
+- Datasets has a search and a filter, and one label per dataset. Each dataset has its own page with an overview, upload and copy, and edit; its main button is the next step, Upload or Train. Episodes to delete are chosen by clicking their numbers.
 - Record shows what is missing with the button that solves it, enlarges camera and arm while recording, and says at the end how many episodes the dataset has.
 
 - Setup is one window that fits the screen: each step says what is missing, the arms are shown as pictures, and an emergency stop is on every step.

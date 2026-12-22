@@ -1,0 +1,48 @@
+          <template x-if="datasetTab === 'upload'">
+            <div class="dataset-columns">
+              <div class="dataset-view">
+                <section class="panel">
+                  <h2 x-text="T.hubTitle"></h2>
+                  <!-- include: parts/dataset-hub.html -->
+                  <template x-for="draft in [upload].filter((u) => u?.id === d.id)" :key="draft.id">
+                    <form class="dataset-form" @submit.prevent="startUpload()">
+                      <fieldset :disabled="!operator || transferChecking">
+                        <p class="hint" x-show="upload?.reason" x-text="upload?.reason"></p>
+                        <label for="upload-repo"><span x-text="T.uploadRepo"></span>
+                          <input id="upload-repo" aria-describedby="upload-error" :aria-invalid="Boolean(datasetError(d.id, 'upload'))" type="text" class="mono" x-model="draft.repo_id" autocomplete="off"
+                            spellcheck="false" :placeholder="`user/${d.name}`" @input="transferReview = null; setDatasetError(d.id, 'upload', '')"></label>
+                        <label class="check"><input type="checkbox" x-model="draft.private" @change="transferReview = null; setDatasetError(d.id, 'upload', '')">
+                          <span x-text="T.uploadPrivate"></span></label>
+                        <p class="bad" x-show="!draft.private" x-text="T.uploadPublicWarning"></p>
+                        <p class="bad" x-show="!upload.private && d.imported" x-text="T.uploadNotYours"></p>
+                        <div class="buttons"><button type="submit" class="btn" :class="{ primary: !transferReview }" :disabled="!draft.repo_id.includes('/')" x-text="T.reviewUpload"></button></div>
+                      </fieldset>
+                    </form>
+                  </template>
+                  <p id="upload-error" class="bad" role="status" x-show="datasetError(d.id, 'upload')" x-text="datasetError(d.id, 'upload')"></p>
+                </section>
+                <section class="panel" x-show="d.canSend && targets.length">
+                  <h2 x-text="T.sshTitle"></h2>
+                  <form class="dataset-form" @submit.prevent="sendToTarget(d)">
+                    <fieldset :disabled="!operator || transferChecking" class="row">
+                      <label for="send-target"><span x-text="T.sendToLabel"></span>
+                        <select id="send-target" aria-describedby="send-target-error" :aria-invalid="Boolean(datasetError(d.id, 'send'))" x-model="sendTarget" @change="transferReview = null; setDatasetError(d.id, 'send', '')">
+                          <template x-for="t in targets" :key="t.name">
+                            <option :value="t.name" :selected="t.name === sendTarget" x-text="`${t.name} (${t.ssh})`"></option>
+                          </template>
+                        </select></label>
+                      <button type="submit" class="btn" :disabled="!sendTarget" x-text="T.reviewSend"></button>
+                    </fieldset>
+                  </form>
+                  <p id="send-target-error" class="bad" role="status" x-show="datasetError(d.id, 'send')" x-text="datasetError(d.id, 'send')"></p>
+                </section>
+              </div>
+              <section class="panel" x-show="d.canSend" :class="{ 'to-approve': transferReview }">
+                <h2 x-text="T.reviewTitle"></h2>
+                <p class="hint" role="status" x-show="!transferReview" x-text="transferChecking ? T.reviewChecking : T.reviewEmpty"></p>
+                <template x-if="operator && transferReview?.row.id === d.id">
+                  <!-- include: parts/confirm-transfer.html -->
+                </template>
+              </section>
+            </div>
+          </template>

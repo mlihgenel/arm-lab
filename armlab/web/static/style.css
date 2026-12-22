@@ -205,8 +205,6 @@
   .is-recording .session { grid-column: 1 / -1; grid-row: 2; }
   .page-control .panel, .page-record .panel { min-width: 0; padding: 14px 16px; }
 
-  .datasets-page { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }
-  .drawer { width: 380px; }
   .diagnostics-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
   .diagnostics-page .logbox, .diagnostics-summary { grid-column: 1 / -1; }
   .diagnostics-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
@@ -214,13 +212,8 @@
   .hub-account { overflow-wrap: anywhere; }
   .revision { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
   .revision code { overflow-wrap: anywhere; user-select: all; }
-  .revision-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; max-width: 26rem; white-space: normal; }
   .settings-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 
-  @media (max-width: 1280px) {
-    .datasets-page { grid-template-columns: minmax(0, 1fr); }
-    .drawer { width: auto; order: -1; }
-  }
   @media (max-width: 1080px) {
     .page-control .control, .page-control .joints { grid-column: span 6; }
     .page-control .healthmini { grid-column: 1 / -1; }
@@ -628,7 +621,6 @@
   tbody tr:hover td { background: var(--raised-2); }
   th.num, td.num { text-align: right; }
   .diff td { font-family: var(--mono); font-size: 12px; }
-  .datasets td.task { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
   .tag {
     display: inline-flex; align-items: center; min-height: 24px; margin-left: 8px; padding: 0 9px;
     font: 600 13px var(--sans); white-space: nowrap; color: var(--ink-2);
@@ -647,8 +639,73 @@
   .doctor-detail, .doctor-checks .hint { margin-top: 5px; overflow-wrap: anywhere; }
 
   .panel > .hint + .scroll { margin-top: 12px; }
-  .upload { display: grid; gap: 8px; margin: 8px 0; }
-  .upload .check { display: flex; align-items: center; gap: 8px; }
+  /* datasets: the list and the page of one dataset */
+  .datasets-page, .datasets-page article, .dataset-list, .dataset-view { display: grid; gap: 16px; align-content: start; }
+  .datasets-page > *, .datasets-page article > *, .dataset-list > *, .dataset-view > *, .dataset-columns > * { min-width: 0; }
+  .datasets-page .hint { color: var(--ink-2); }
+  .datasets-page .tag { margin-left: 0; }
+  .tag.soft { color: var(--soft-ink); background: var(--soft-bg); }
+  .datasets-page .panel { padding: 14px 18px 18px; }
+  .dataset-list .panel { padding: 0; overflow: hidden; }
+  .dataset-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+  .dataset-tools input { flex: 1 1 240px; max-width: 380px; height: 44px; }
+  .dataset-tools .seg { flex-wrap: wrap; }
+  .dataset-tools .seg button { height: 38px; font-size: 14px; }
+  .dataset-tools .n { font-weight: 500; }
+  .dataset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+  .dataset-foot span + span { margin-left: auto; }
+  .dataset-list th, .dataset-list td { padding: 9px 14px; }
+  .dataset-list tbody th { font-weight: 400; white-space: normal; overflow-wrap: anywhere; color: inherit; border-bottom: 1px solid var(--line); }
+  .dataset-list tbody tr:last-child th { border-bottom: 0; }
+  .dataset-list tbody tr:hover th { background: var(--raised-2); }
+  .dataset-list tbody a { font: 700 16px/1.5 var(--sans); color: var(--ink); text-decoration: none; }
+  .dataset-list tbody a:hover { text-decoration: underline; }
+  .dataset-list th > span, .dataset-list th > small { display: block; }
+  .datasets-page .task { font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .dataset-list td:nth-last-child(3) { min-width: 100px; }
+  .dataset-list td:last-child { min-width: 152px; }
+  .dataset-list .tag { white-space: normal; padding-block: 2px; }
+  .datasets-page .panel > .hint + .buttons { margin-top: 12px; }
+  @media (max-width: 760px) { .dataset-list .opt { display: none; } }
+  .dataset-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .dataset-title { flex: 1 1 320px; min-width: 0; }
+  .datasets-page .view-title { font-size: 24px; }
+  .datasets-page .why { margin: 0; }
+  .datasets-page p { overflow-wrap: anywhere; }
+  .dataset-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; align-items: start; }
+  .dataset-sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px 24px; }
+  .dataset-sizes b { display: block; font: 700 26px/1.2 var(--sans); }
+  .dataset-sizes span { color: var(--ink-2); overflow-wrap: anywhere; }
+  .dataset-checks { display: grid; gap: 12px; margin-top: 10px; }
+  .dataset-checks li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; }
+  .dataset-checks li > span { font-weight: 700; text-align: center; }
+  .fact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 24px; margin: 10px 0 0; }
+  .fact-grid dt { font-size: 13px; color: var(--ink-2); }
+  .fact-grid dd { margin: 0; overflow-wrap: anywhere; }
+  .fact-grid dd.mono, .fact-grid .path { font-size: 13px; }
+  .fact-grid .wide { grid-column: 1 / -1; }
+  .fact-grid + .hint, .fact-grid ~ .buttons { margin-top: 12px; }
+  .tabs button { height: 44px; padding: 0 4px; font: 500 15px var(--sans); color: var(--ink-2); background: none; border: 0; cursor: pointer; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-current="page"] { color: var(--ink); font-weight: 700; box-shadow: inset 0 -3px 0 var(--chart); }
+  .dataset-form { margin-top: 14px; }
+  .dataset-form fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .dataset-form label { display: grid; gap: 4px; }
+  .dataset-form label.check { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+  .dataset-form :is(input[type="text"], select) { width: 100%; }
+  .dataset-form .row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 20px; }
+  .dataset-form .row label { flex: 1 1 200px; max-width: 420px; min-width: 0; }
+  .to-approve { border-color: var(--accent); }
+  .to-approve .confirm { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; background: none; border: 0; }
+  .to-approve .confirm > p { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+  .file-list { max-height: 260px; overflow: auto; border-block: 1px solid var(--line); }
+  .file-list li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 2px; font-size: 13px; overflow-wrap: anywhere; }
+  .file-list .hint { flex: none; }
+  .file-list li + li { border-top: 1px solid var(--line); }
+  .episode-boxes { display: flex; flex-wrap: wrap; gap: 8px; max-height: 292px; overflow: auto; padding: 4px; }
+  .episode-boxes button { width: 54px; height: 44px; font: 500 15px var(--sans); color: var(--ink); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+  .episode-boxes button[aria-pressed="true"] { font-weight: 700; text-decoration: line-through; color: var(--danger); background: var(--danger-bg); border: 2px solid var(--danger); }
+  .episode-boxes button:disabled { color: var(--ink-3); cursor: not-allowed; }
   /* training: the Training and Activity pages */
   .training-page, .activity-page { display: grid; gap: 14px; }
   .training-page > *, .activity-page > *, .training-page article { min-width: 0; }
@@ -716,8 +773,6 @@
   .confirm small { display: block; margin-bottom: 8px; }
   .confirm .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .confirm .facts dd { margin-bottom: 8px; overflow-wrap: anywhere; }
-  .episodes-delete { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
-  .episodes-delete small { flex-basis: 100%; }
 
   /* log: terminal ------------------------------------------------------------------------------- */
   .log {
@@ -751,7 +806,6 @@
   .preflight .optional { color: var(--ink-3); }
 
   tr.clickable { cursor: pointer; }
-  tr.selected td, tbody tr.selected:hover td { background: var(--soft-bg); }
   td a, .hint a { color: inherit; }
   .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 12px 0 16px; }
   .facts .fact { display: contents; }
@@ -759,7 +813,6 @@
   .confirm .facts dt, .confirm .hint { color: var(--ink-2); }
   .facts dd { margin: 0; }
   .facts dd.path { font-size: 13px; overflow-wrap: anywhere; }
-  .soon-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
   .placeholder { border-style: dashed; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 10px; }
   .tile { padding: 10px 12px; border: var(--bw) solid var(--line); border-radius: var(--r); }

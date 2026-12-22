@@ -90,6 +90,7 @@ const jobsMixin = {
       const news = this.jobsTold ? ended.filter((j) => !this.jobsTold.includes(j.id)) : [];
       this.jobsTold = this.jobsTold ? [...this.jobsTold, ...news.map((j) => j.id)] : ended.map((j) => j.id);
       if (!news.length || this.page === "activity") return;
+      if (this.page === "datasets") this.loadDatasets(); // it may have changed one of them
       const text = news.map((j) => T.jobEnded(T.jobNames[j.kind] || T.jobKinds[j.kind] || j.kind,
         T.jobEnds[j.state] || j.state, j.dataset)).join(" \u00b7 ");
       this.showToast(text, { kind: news.every((j) => j.state === "done") ? "success" : "error" });
@@ -106,7 +107,9 @@ const jobsMixin = {
           id: j.id,
           kind: T.jobKinds[j.kind] || j.kind,
           dataset: j.dataset || T.none,
-          href: j.dataset_id ? `#/datasets/id:${j.dataset_id}` : "",
+          // an edit gives the dataset a new id: only its name still leads there
+          href: j.kind === "delete_episodes" && j.state === "done" ? `#/datasets/${encodeURIComponent(j.dataset)}`
+            : j.dataset_id ? `#/datasets/id:${j.dataset_id}` : "",
           group: running ? "running" : j.state === "queued" ? "queued" : "finished",
           state: T.jobStates[j.state] || j.state,
           mark: j.state === "done" ? "\u2713" : bad ? "\u2717" : "",
@@ -180,7 +183,7 @@ const jobsMixin = {
       else this.loadJobs(); // for the count in the menu
       return "";
     },
-    // The upload form of the drawer: who is logged in, and the suggested repository name.
+    // The upload form of a dataset: who is logged in, and the suggested repository name.
     async prepareUpload({ name, id }) {
       this.transferReview = null;
       this.setDatasetError(id, "upload", "");
@@ -218,6 +221,7 @@ const jobsMixin = {
       if (this.transferChecking) return "";
       this.transferReview = null;
       this.transferChecking = true;
+      const mine = ++this.transferAsk;
       try {
         const r = await panelFetch(`${JOBS_URL}/preview`, {
           method: "POST",
@@ -226,7 +230,7 @@ const jobsMixin = {
         });
         if (!r.ok) return T.jobRefused(await refusalReason(r));
         const { plan } = await r.json();
-        if (this.selectedDataset()?.id === row.id) {
+        if (mine === this.transferAsk && this.selectedDataset()?.id === row.id) {
           this.transferReview = { kind, row, params, plan };
         }
       } catch (e) {

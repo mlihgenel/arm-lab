@@ -788,7 +788,7 @@ def test_focus_is_given_back_even_when_the_closing_box_is_not_hidden_yet():
     )
 
 
-def test_enter_inside_the_drawer_never_advances_a_recording():
+def test_enter_inside_a_dataset_never_advances_a_recording():
     _run_panel_script(
         """
     const calls = [];
@@ -798,10 +798,10 @@ def test_enter_inside_the_drawer_never_advances_a_recording():
     view.askStop = () => calls.push("stop");
     const key = (target, k) =>
       view.onKey({ key: k, code: k, target, repeat: false, preventDefault() {} });
-    const inDrawer = { tagName: "ASIDE", closest: (s) => (s.includes(".drawer") ? {} : null) };
+    const inDataset = { tagName: "H2", closest: (s) => (s.includes(".datasets-page") ? {} : null) };
     const inBody = { tagName: "BODY", closest: () => null };
-    for (const k of ["Enter", "ArrowRight", "ArrowLeft"]) key(inDrawer, k);
-    assert.deepEqual(calls, [], "focus in the drawer is not focus on the recording");
+    for (const k of ["Enter", "ArrowRight", "ArrowLeft"]) key(inDataset, k);
+    assert.deepEqual(calls, [], "focus in a dataset is not focus on the recording");
     key(inBody, "Enter");
     assert.deepEqual(calls, ["next"]);
     """
@@ -1457,25 +1457,6 @@ def test_live_confirm_key_skips_the_append_explanation():
     )
 
 
-def test_switched_drawer_returns_to_the_new_clicked_row():
-    _run_panel_script(
-        _FAKE_DOM
-        + """
-    const first = el("row-a"), second = el("row-b");
-    document.activeElement = document.body;
-    view.drawerOpener = first; view.drawer = el("drawer-a");
-    view.focusFor("drawer", true, () => view.drawer);
-    assert.equal(document.activeElement.name, "drawer-a");
-    view.drawerOpener = second; view.drawer = el("drawer-b");
-    view.focusFor("drawer", true, () => view.drawer, true);
-    assert.equal(document.activeElement.name, "drawer-b");
-    view.drawer.offsetParent = null;
-    view.focusFor("drawer", false, () => null);
-    assert.equal(document.activeElement.name, "row-b");
-    """
-    )
-
-
 def test_critical_status_and_connections_are_announced_once_per_transition():
     _run_panel_script(
         """
@@ -1555,26 +1536,6 @@ def test_a_camera_discard_is_announced_only_from_the_agents_actual_discard_messa
     const unnamed = "Camera lost: episode 14 was discarded." + advice;
     status(unnamed); assert.equal(view.criticalAnnouncements[3].text, unnamed);
     assert.equal(view.log.filter(e => e.text === note).length, 2);
-    """
-    )
-
-
-def test_closing_drawer_with_nested_confirmation_returns_to_dataset_row():
-    _run_panel_script(
-        _FAKE_DOM
-        + """
-    const row = el("dataset-row");
-    const confirm = el("confirm");
-    const button = el("delete-button");
-    view.drawer = el("drawer", {contains: e => e === confirm || e === button});
-    document.activeElement = row;
-    view.focusFor("drawer", true, () => view.drawer);
-    document.activeElement = button;
-    view.focusFor("confirm", true, () => confirm);
-    button.offsetParent = null; view.drawer.offsetParent = null; confirm.offsetParent = null;
-    view.focusFor("confirm", false, () => null);
-    view.focusFor("drawer", false, () => null);
-    assert.equal(document.activeElement.name, "dataset-row");
     """
     )
 
@@ -1899,7 +1860,7 @@ def test_camera_rows_survive_a_camera_list_that_just_became_empty():
     assert "status.cameras[key]." not in html
 
 
-def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
+def test_unchanged_watchers_do_not_steal_focus_from_setup_or_a_confirm_box():
     """Alpine's $watch(getter, cb) fires whenever a read dependency changes, even if the getter
     returns the same value (e.g. 10 Hz status ticks in setup mode, or a dataset list reload).
     Repeating focusFor(key, true, ..., true) stole focus from inputs inside the setup dialog."""
@@ -1911,17 +1872,13 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
     const setupDialog = el("setup-dialog", {
       contains: (o) => o === setupDialog || o === deviceInput,
     });
-    const drawerInput = el("drawer-input");
-    const drawer = el("drawer", { contains: (o) => o === drawer || o === drawerInput });
     const confirmBtn = el("confirm-button");
     const confirm1 = el("confirm-stop", { getAttribute: () => "stop",
       contains: (o) => o === confirm1 || o === confirmBtn });
     const confirm2 = el("confirm-disconnect", { getAttribute: () => "disconnect" });
-    view.drawer = drawer;
     view.shownBox = confirm1;
     document.querySelector = (selector) => {
       if (selector === ".setup-dialog") return setupDialog;
-      if (selector === ".drawer") return drawer;
       if (selector === ".pagetitle") return view.heading;
       return null;
     };
@@ -1931,8 +1888,8 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
     view.$watch = (getter, cb) => watches.push({ getter, cb });
     await view.init();
 
-    // Order in panel.init(): tabTitle, estopState, setupMode, confirmKey, selectedDataset.
-    const [, , setupWatch, confirmWatch, drawerWatch] = watches;
+    // Order in panel.init(): tabTitle, estopState, setupMode, confirmKey.
+    const [, , setupWatch, confirmWatch] = watches;
 
     // 1. Setup opens: focus moves into .setup-dialog. User clicks Device name input.
     //    Next 10 Hz status tick re-fires setupMode() with (true, true): focus must stay on input.
@@ -1942,17 +1899,7 @@ def test_unchanged_watchers_do_not_steal_focus_from_setup_or_drawer():
     setupWatch.cb(true, true);
     assert.equal(document.activeElement.name, "device-name");
 
-    // 2. Drawer opens: user focuses an input inside it. A datasets refresh re-fires (same id):
-    //    focus stays on the input. Switching to a different dataset still moves focus to drawer.
-    drawerWatch.cb("ds1", "");
-    assert.equal(document.activeElement.name, "drawer");
-    drawerInput.focus();
-    drawerWatch.cb("ds1", "ds1");
-    assert.equal(document.activeElement.name, "drawer-input");
-    drawerWatch.cb("ds2", "ds1");
-    assert.equal(document.activeElement.name, "drawer");
-
-    // 3. Confirm opens: user focuses a button inside it. Same key re-firing keeps focus on button;
+    // 2. Confirm opens: user focuses a button inside it. Same key re-firing keeps focus on button;
     //    switching to a different confirm box moves focus to the new box.
     confirmWatch.cb("stop", "");
     assert.equal(document.activeElement.name, "confirm-stop");
@@ -2035,7 +1982,7 @@ def test_the_uploaded_commit_is_shown_and_copied():
 
 def test_an_upload_refusal_shows_its_real_reason():
     html = panel_page.html()
-    assert "<code @click.stop x-text=\"revisionText('dataset:'" in html  # selecting is not opening
+    assert "<code x-text=\"revisionText('dataset:'" in html
     _run_panel_script("""
     let answer;
     globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => answer });

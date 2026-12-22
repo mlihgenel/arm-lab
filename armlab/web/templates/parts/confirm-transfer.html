@@ -1,0 +1,29 @@
+                  <div class="confirm" data-confirm="transfer">
+                    <p class="mono path" x-text="transferReview.plan.destination"></p>
+                    <div class="hint" x-show="transferReview.plan.account"><span x-text="T.signedInAs"></span>
+                      <strong x-text="transferReview.plan.account"></strong> · <span x-text="T.hubVisibility[transferReview.plan.visibility]"></span></div>
+                    <div class="hint" x-show="transferReview.plan.remote_status"
+                      x-text="T.remoteStates[transferReview.plan.remote_status?.state]"></div>
+                    <template x-for="text in transferReview.plan.warnings || []" :key="text"><div class="bad" x-text="text"></div></template>
+                    <div><strong x-text="T.transferSize(transferReview.plan.files.length, transferReview.plan.bytes)"></strong>
+                      <span class="hint" x-text="T.transferNew(transferReview.plan.files.length - transferReview.plan.replace.length, transferReview.plan.replace.length)"></span></div>
+                    <template x-if="transferReview.plan.remove.length">
+                      <div class="bad"><strong x-text="T.transferRemove(transferReview.plan.remove.length)"></strong>
+                        <ul class="file-list" tabindex="0" :aria-label="T.transferRemove(transferReview.plan.remove.length)">
+                          <template x-for="file in transferReview.plan.remove" :key="file"><li class="mono" x-text="file"></li></template></ul></div>
+                    </template>
+                    <template x-if="transferReview.plan.changed_same_size?.length">
+                      <div><strong x-text="T.sameSize"></strong>
+                        <ul class="file-list" tabindex="0" :aria-label="T.sameSize">
+                          <template x-for="file in transferReview.plan.changed_same_size" :key="file"><li class="mono" x-text="file"></li></template></ul></div>
+                    </template>
+                    <ul class="file-list" tabindex="0" :aria-label="T.reviewTitle">
+                      <template x-for="file in transferFiles(transferReview.plan)" :key="file.name">
+                        <li><span class="mono" x-text="file.name"></span><span class="hint" x-text="file.note"></span></li></template></ul>
+                    <div class="hint" x-show="!transferReview.plan.remove.length" x-text="T.nothingRemoved"></div>
+                    <div class="buttons">
+                      <button type="button" class="btn primary" @click="approveTransfer()"
+                        x-text="transferReview.plan.remove.length ? T.approveDeleteSend : transferReview.kind === 'hub_push' ? T.approveUpload : T.approveSend"></button>
+                      <button type="button" class="btn" @click="transferReview = null" x-text="T.cancel"></button>
+                    </div>
+                  </div>

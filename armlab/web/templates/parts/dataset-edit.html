@@ -1,0 +1,47 @@
+          <template x-if="datasetTab === 'edit'">
+            <div class="dataset-view">
+              <section class="panel">
+                <h2 x-text="T.episodesTitle"></h2>
+                <p class="hint" x-text="T.episodesNote"></p>
+                <form class="dataset-form" x-show="d.canEdit" @submit.prevent="deleteEpisodes(d)">
+                  <fieldset :disabled="!operator" aria-describedby="edit-why">
+                    <div class="episode-boxes" role="group" :aria-label="T.colEpisodes">
+                      <template x-for="b in episodeChoice(d).boxes" :key="b.n">
+                        <button type="button" :aria-pressed="b.on" :aria-label="T.episodeName(b.n)" @click="toggleEpisode(d, b.n)" x-text="b.n"></button>
+                      </template>
+                    </div>
+                    <div class="row">
+                      <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>
+                        <input id="episodes-delete" aria-describedby="episodes-delete-error" :aria-invalid="Boolean(episodeChoice(d).why || datasetError(d.id, 'episodes'))" type="text" class="mono" x-model="episodesToDelete" @input="setDatasetError(d.id, 'episodes', '')" autocomplete="off"
+                          :placeholder="T.episodesPlaceholder"></label>
+                      <div role="status"><strong x-text="episodeChoice(d).text"></strong><p class="hint" x-text="T.episodesDeleteHint"></p></div>
+                    </div>
+                    <p id="episodes-delete-error" class="bad" role="status" x-show="episodeChoice(d).why || datasetError(d.id, 'episodes')"
+                      x-text="episodeChoice(d).why || datasetError(d.id, 'episodes')"></p>
+                    <div class="buttons">
+                      <button type="submit" class="btn stop" :disabled="!episodeChoice(d).count || Boolean(episodeChoice(d).why)"
+                        x-text="T.episodesDeleteButton(episodeChoice(d).count)"></button>
+                      <button type="button" class="btn quiet" x-show="episodesToDelete" @click="clearEpisodes()" x-text="T.episodesClear"></button>
+                    </div>
+                    <p class="hint" x-show="d.revision" x-text="T.episodesUploadAgain"></p>
+                  </fieldset>
+                </form>
+                <p class="why" id="edit-why" x-show="editWhy(d)" x-text="editWhy(d)"></p>
+              </section>
+              <section class="panel">
+                <h2 x-text="T.removeTitle"></h2>
+                <p class="hint"><span x-text="T.removeNote"></span> <span x-text="T.removeUndo"></span> <code>armlab dataset restore</code></p>
+                <div class="buttons"><button type="button" class="btn stop" :disabled="Boolean(removeWhy(d))" aria-describedby="remove-why"
+                    @click="deleteConfirm = d.id" x-text="T.datasetDelete"></button></div>
+                <p class="why" id="remove-why" x-show="removeWhy(d)" x-text="removeWhy(d)"></p>
+                <div class="confirm" :data-confirm="'delete:' + d.id" x-show="deleteConfirm === d.id">
+                  <p x-text="T.confirmDelete(d.name)"></p>
+                  <div class="buttons">
+                    <button type="button" class="btn stop" @click="deleteDataset(d)" x-text="T.yesDelete"></button>
+                    <button type="button" class="btn quiet" @click="deleteConfirm = null" x-text="T.cancel"></button>
+                  </div>
+                </div>
+                <p class="bad" role="status" x-show="datasetError(d.id, 'delete')" x-text="datasetError(d.id, 'delete')"></p>
+              </section>
+            </div>
+          </template>
