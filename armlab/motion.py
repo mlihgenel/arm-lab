@@ -43,6 +43,14 @@ def clip(goal: Positions, limits: Limits) -> tuple[Positions, list[str]]:
     return out, hit
 
 
+def limit_step(before: Positions, goal: Positions, step: float) -> Positions:
+    """``goal``, with each joint at most ``step`` away from where it was sent ``before``."""
+    return {
+        j: min(before[j] + step, max(before[j] - step, v)) if j in before else v
+        for j, v in goal.items()
+    }
+
+
 def move_duration(start: Positions, target: Positions, speed: float, max_s: float) -> float:
     """Time to cover the largest joint distance at ``speed`` units/s, within [0.5, max_s] s."""
     dist = max((abs(target[j] - start[j]) for j in target if j in start), default=0.0)
