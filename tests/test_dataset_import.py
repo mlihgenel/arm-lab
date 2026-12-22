@@ -403,8 +403,8 @@ def test_download_silence_stops_the_writer(tmp_path, monkeypatch):
 
     child.wait = wait
     child.kill = lambda: setattr(child, "killed", True)
-    ctx = SimpleNamespace(child=lambda *a, **kw: nullcontext(child))
-    monkeypatch.setattr(import_hub, "IDLE_SECONDS", 0)
+    ctx = SimpleNamespace(child=lambda *a, **kw: nullcontext(child), progress=lambda *a: None)
+    monkeypatch.setattr(import_hub, "IDLE_SECONDS", -1)
     with pytest.raises(ValueError, match="timed out"):
         import_hub._download(ctx, tmp_path, "me/demo", "a" * 40, {"meta/info.json": 123})
     assert child.killed
