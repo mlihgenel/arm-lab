@@ -467,3 +467,90 @@ def test_the_name_just_recorded_is_not_an_error():
     assert.equal(view.nameError(), "A dataset with this name already exists");
     """
     )
+
+
+def test_the_first_wait_does_not_end_the_wait_of_the_same_label_later():
+    _run_panel_script(
+        READY
+        + """
+    at("DISCONNECTED"); at("IDLE"); at("PARKING"); at("IDLE");
+    timers[0].fn();
+    view.runMainAction({ detail: 1 });
+    assert.equal(sent.length, 0);
+    timers[2].fn();
+    view.runMainAction({ detail: 1 });
+    assert.equal(sent.join(), "teleop_start");
+    """
+    )
+
+
+def test_an_open_rest_pose_question_blocks_the_start_and_ends_with_it():
+    """Hidden but open, it swallowed Enter and the first Esc of the recording."""
+    _run_panel_script(
+        READY
+        + """
+    at("IDLE");
+    view.form = { ...view.form, dataset: "x", task: "y" };
+    assert.equal(view.recordStartEnabled(), true);
+    view.askRestSave();
+    assert.equal(view.recordStartEnabled(), false);
+    view.dropStaleRestQuestion();
+    assert.equal(view.restSaveConfirming, true);
+    at("RESETTING");
+    view.dropStaleRestQuestion();
+    assert.equal(view.restSaveConfirming, false);
+    """
+    )
+    net = (STATIC / "js/net.js").read_text(encoding="utf-8")
+    assert "this.dropStaleRestQuestion();" in net
+
+
+def test_a_late_list_of_an_older_recording_changes_nothing():
+    _run_panel_script(
+        RESULT
+        + """
+    const answers = [];
+    view.loadDatasets = () => {
+      view.datasetsRequest += 1;
+      return new Promise((ok) => answers.push(ok));
+    };
+    view.status = { state: "IDLE", job: null };
+    view.datasets = [row("a", 1), row("b", 2, { dataset_id: "d2" })];
+    const first = view.observeRecordingEnd({ state: "SAVING", dataset: "a" }, view.loadDatasets());
+    const second = view.observeRecordingEnd({ state: "SAVING", dataset: "b" }, view.loadDatasets());
+    answers[1](); await second;
+    assert.equal(view.recordResult.name, "b");
+    answers[0](); for (let i = 0; i < 9; i++) await null; answers[2]?.(); await first;
+    assert.equal(view.recordResult.name, "b");
+    """
+    )
+
+
+def test_an_imported_dataset_can_still_lose_episodes():
+    _run_panel_script(
+        RESULT
+        + """
+    view.datasets = [row("cubes", 4, { imported: { source: "hub" } })];
+    assert.equal(view.datasetRows()[0].canContinue, false);
+    assert.equal(view.datasetRows()[0].canEdit, true);
+    """
+    )
+    assert 'x-show="operator && selectedDataset().canEdit"' in HTML
+
+
+def test_old_readings_are_not_ready_to_record():
+    _run_panel_script(
+        READY
+        + """
+    view.form = { dataset: "x", episode_s: 20 };
+    const good = { calibration: { follower: { match: true } }, camera: { age_ms: 10 },
+      cameras: { front: { ready: true, age_ms: 10 } }, host: { disk_free_gb: 200 } };
+    at("IDLE", good);
+    assert.equal(view.preflightReady(), true);
+    at("IDLE", { ...good, worker_stale: true });
+    assert.equal(view.preflightReady(), false);
+    at("IDLE", good);
+    view.statusReady = false;
+    assert.equal(view.preflightReady(), false);
+    """
+    )

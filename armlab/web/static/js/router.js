@@ -41,6 +41,7 @@ const routerMixin = {
       this.loadModel();
       if (!changed) return;
       this.recordResult = null;
+      this.recordEnds += 1;
       this.closeConfirms();
       if (page === "datasets") {
         this.loadDatasets();
@@ -126,6 +127,7 @@ const routerMixin = {
       else this.cmd(check.fix.command);
     },
     preflightReady() {
+      if (!this.statusReady || this.status.worker_stale || this.status.transitioning) return false;
       return this.preflight().every((c) => c.optional || (c.ok && !this.recordError("record_start", c.key)));
     },
     checksShown() { return this.checksOpen || !this.preflightReady(); },

@@ -121,7 +121,8 @@ Fill in the form while connected and idle:
 
 The list above the form shows what a recording needs. A line that is not met has the button that
 solves it, for example **Connect** or **Reconnect camera**; when nothing is missing the list folds to
-**Ready to record**. For a dataset that already exists, **Add to it** appears under its name.
+**Ready to record**. For a finished dataset that was
+recorded here, **Add to it** appears under its name; an imported one does not take new episodes.
 
 Press **Start recording** on the Record page. The follower moves to the leader's pose, then you pace the episodes:
 

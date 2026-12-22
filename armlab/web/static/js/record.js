@@ -7,16 +7,18 @@ const recordMixin = {
       return RECORD_STATES.includes(this.status.state) && Boolean((this.status.job || {}).dataset);
     },
     checksOpen: false, // the finished checklist, unfolded by hand
+    recordEnds: 0,
     recordResult: null, // {id, name, text} of the recording that just ended
     // ``loaded``: the dataset list being read anew. The count is what the dataset holds now, so
     // discarded episodes are not in it; after an emergency stop or an error the banner speaks.
     async observeRecordingEnd(before, loaded) {
       this.recordResult = null;
       const request = this.datasetsRequest;
-      const ended = () => this.status.state === "IDLE";
+      const end = ++this.recordEnds; // a later recording, or another page, ends this one's turn
+      const ended = () => this.status.state === "IDLE" && end === this.recordEnds;
       if (!before.dataset || !RECORD_STATES.includes(before.state) || !ended()) return;
       await loaded;
-      if (request !== this.datasetsRequest) await this.loadDatasets(); // a newer question replaced ours
+      if (request !== this.datasetsRequest && ended()) await this.loadDatasets(); // a newer question replaced ours
       if (this.datasetsError || !ended()) return;
       const row = this.datasetRows().find((d) => d.name === before.dataset && d.writable);
       this.recordResult = { id: row?.id || null, name: before.dataset,
@@ -157,7 +159,9 @@ const recordMixin = {
     nameError() { return this.justRecorded() ? "" : this.recordFieldError("dataset"); },
     nameHint() { return this.justRecorded() ? T.justRecorded : T.datasetHint; },
     formValid() { return Object.values(this.formErrors()).every((x) => !x); },
-    recordStartEnabled() { return this.allowed("record_start") && this.formValid(); },
+    recordStartEnabled() {
+      return this.allowed("record_start") && this.formValid() && !this.restSaveConfirming;
+    },
     async recordStart() {
       if (!this.recordStartEnabled()) return;
       this.saveForm();

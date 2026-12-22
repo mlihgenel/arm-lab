@@ -173,7 +173,7 @@
                 </div>
               </div>
             </template>
-            <form class="episodes-delete" x-show="operator && selectedDataset().canContinue"
+            <form class="episodes-delete" x-show="operator && selectedDataset().canEdit"
               @submit.prevent="deleteEpisodes(selectedDataset())">
               <label for="episodes-delete"><span x-text="T.episodesDeleteLabel"></span>
                 <input id="episodes-delete" aria-describedby="episodes-delete-error" :aria-invalid="Boolean(datasetError(selectedDataset().id, 'episodes'))" type="text" class="mono" x-model="episodesToDelete" @input="setDatasetError(selectedDataset().id, 'episodes', '')" autocomplete="off"
