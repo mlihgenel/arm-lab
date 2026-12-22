@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Train ACT on Hugging Face Jobs from an uploaded dataset, in the panel or with `armlab train`: the most it can cost is shown and approved first, and the model is checked on the Hub.
 - Follow a training on its own page: a progress bar, its loss and L1 charts, the learning rate, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
 - See the models of your trainings on the Training page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
+- Run a trained model on the arm from the new Run page: it is downloaded once, the arm goes to where the recordings began, and Stop, the emergency stop and the health checks work as in teleop. Whether each try worked is kept with the model.
 
 ### Changed
 

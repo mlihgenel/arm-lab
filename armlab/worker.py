@@ -1715,7 +1715,7 @@ class Worker:
         if err > SETTLE_TOLERANCE:
             log.warning("rest pose not fully reached (max error %.1f)", err)
         then = mv.then
-        log.info("rest pose reached (then=%s)", then)
+        log.info("move finished (then=%s)", then)
         if then == "disconnect":
             self.follower.torque(False)
             self._do_disconnect()

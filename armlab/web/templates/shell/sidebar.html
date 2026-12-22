@@ -11,6 +11,8 @@
     :title="T.pages.datasets"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/></svg><span class="label" x-text="T.pages.datasets"></span></a>
   <a class="navlink" href="#/training" :class="{ active: page === 'training' }" :aria-current="page === 'training' ? 'page' : false"
     :title="T.pages.training"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3.5v17h18"/><path d="M7 8c2 6 5 8 13 8.5"/></svg><span class="label" x-text="T.pages.training"></span></a>
+  <a class="navlink" href="#/run" :class="{ active: page === 'run' }" :aria-current="page === 'run' ? 'page' : false"
+    :title="T.pages.run"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg><span class="label" x-text="T.pages.run"></span></a>
   <a class="navlink" href="#/activity" :class="{ active: page === 'activity' }" :aria-current="page === 'activity' ? 'page' : false"
     :title="T.pages.activity"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="label" x-text="T.pages.activity"></span>
     <span class="count" x-show="activeJobs()"><span aria-hidden="true" x-text="activeJobs()"></span><span class="sr-only" x-text="T.jobsActive(activeJobs())"></span></span></a>

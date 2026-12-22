@@ -196,6 +196,9 @@
   .page-control .joints { grid-column: span 5; }
   .page-control .healthmini { grid-column: span 3; }
   .page-record .session { grid-column: 1 / span 5; grid-row: 1 / span 2; }
+  .page-run .camera { grid-column: 1 / span 7; grid-row: 1; }
+  .page-run .arm { grid-column: 1 / span 7; grid-row: 2; }
+  .page-run .runner { grid-column: 8 / span 5; grid-row: 1 / span 2; }
   .page-record .camera { grid-column: 6 / span 7; grid-row: 1; }
   .page-record .arm { grid-column: 6 / span 7; grid-row: 2; }
   /* While recording the pictures grow. Camera and arm stay the same elements: moving them would
@@ -203,7 +206,7 @@
   .is-recording .camera { grid-column: 1 / span 6; grid-row: 1; }
   .is-recording .arm { grid-column: 7 / span 6; grid-row: 1; }
   .is-recording .session { grid-column: 1 / -1; grid-row: 2; }
-  .page-control .panel, .page-record .panel { min-width: 0; padding: 14px 16px; }
+  .page-control .panel, .page-record .panel, .page-run .panel { min-width: 0; padding: 14px 16px; }
 
   .diagnostics-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
   .diagnostics-page .logbox, .diagnostics-summary { grid-column: 1 / -1; }
@@ -239,6 +242,8 @@
     .page-control .joints, .page-control .healthmini { grid-column: 1 / -1; }
     .page-record .session, .page-record .camera, .page-record .arm { grid-column: 1 / -1; grid-row: auto; }
     .page-record .session { order: -1; }
+    .page-run .runner, .page-run .camera, .page-run .arm { grid-column: 1 / -1; grid-row: auto; }
+    .page-run .runner { order: -1; }  /* Stop is in reach without scrolling */
     .page-control .control { order: 1; }  /* camera, arm controls, arm, joints, health */
     .page-control .arm { order: 2; }
     .page-control .joints { order: 3; }
@@ -402,6 +407,16 @@
   /* arm controls */
   .mainrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
   .mainrow .btn { width: 100%; height: auto; min-height: var(--h-lg); padding: 4px 10px; white-space: normal; line-height: 1.2; }
+  .run-body { display: grid; gap: 14px; }
+  .run-body > p, .run-body .confirm, .run-time p { margin: 0; }
+  .run-body fieldset { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .run-body label { display: grid; gap: 4px; align-content: start; min-width: 0; }
+  .run-body select, .run-body input { width: 100%; min-width: 0; }
+  .run-time, .run-result { display: grid; gap: 8px; }
+  .run-result h3 { margin: 0; }
+  .run-result .btn { flex: 1; min-height: var(--h-lg); }
+  .run-more > summary { cursor: pointer; }
+  .run-more > :not(summary) { margin: 12px 0 0; }
   .armrest { display: grid; gap: 10px; margin-top: 12px; }
   .armrest .buttons .btn { flex: 1; }
   .dots { stroke-width: 3; }

@@ -37,6 +37,7 @@ uv run armlab serve --device mock --mock-fault overtemp,slow_save
 | `camera_stall` | A camera that stops delivering frames (`camera_stall:NAME` stops only the camera with that name) |
 | `camera2_stall` | Every camera but the first stops delivering frames |
 | `camera_open_fails` | The cameras after the first cannot be opened |
+| `policy_dies`, `policy_hangs`, `policy_nan`, `policy_slow` | A practice model whose process ends, never answers, answers with a value that is not a number, or takes six seconds |
 | `port_swap` | Follower and leader ports swapped (voltages out of range) |
 | `slow_save` | A slow episode save |
 

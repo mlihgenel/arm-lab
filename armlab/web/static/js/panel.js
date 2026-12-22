@@ -74,6 +74,8 @@ function panel() {
     PREVIEW_CHOICES,
     PREVIEW_WIDTHS,
     SETUP_STEPS,
+    CAMERA_PAGES,
+    RUN_LOOKS,
     theme: typeof storedTheme === "function" ? storedTheme() : "auto",
     THEMES: typeof THEMES === "undefined" ? [] : THEMES,
     page: "control",
@@ -306,5 +308,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, importMixin, jobsMixin, trainingMixin, modelsMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, settingsMixin, setupMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, importMixin, jobsMixin, trainingMixin, modelsMixin, runMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, settingsMixin, setupMixin, routerMixin);
 }

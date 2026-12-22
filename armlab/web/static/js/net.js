@@ -192,6 +192,7 @@ const netMixin = {
         if (!["DISCONNECTED", "ESTOP"].includes(next.state)) this.setupConnectHint = false;
         this.observeStatusEvents(next);
         this.observeMainAction();
+        this.observeRunStep();
         this.dropStaleRestQuestion();
         if (fresh) this.clearResolvedRecordErrors();
         this.followRecording(next.state);

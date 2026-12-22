@@ -31,13 +31,14 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
 | Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
+| Run | A finished model drives the arm: download, load, go to the start, start; and how often it worked |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
 | Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
 | Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams
-only on the Control and Record pages.
+only on the Control, Record and Run pages.
 
 ### Diagnostics
 
@@ -409,6 +410,42 @@ armlab train plan <name> --from <id>                 # train on other data; star
   settings with the job show up only on the computer that started them. One that this version
   cannot read is counted, not shown.
 
+### Run a trained model on the arm
+
+**Run** in the menu, or **Run on arm** on the page of a finished model. The arm must be the one the
+data was recorded with, with the same calibration, camera names and camera sizes. The large button
+is always the next step, with **Stop** beside it:
+
+1. **Download** (once for each model, about 200 MB): the model, and the joint values of its
+   recordings, both at the commits of the training.
+2. **Load model**: it runs in a program of its own on this computer, on an NVIDIA GPU or an Apple
+   chip when there is one. The arm does not move.
+3. **Go to start**: the arm moves slowly to where the recorded episodes began (the middle of all of
+   them). Before the first move after loading you are asked whether the space is free.
+4. **Start**: the model moves the arm until the time is up. Set the time a little above the length
+   of a recorded episode.
+5. **It worked** or **It did not**: the page and the model's own page show "7 of 10 worked".
+
+**Stop** and the end of the time hold the arm where it is, with the motors on. The emergency stop
+(also Space) works as everywhere and does not wait for the model. The arm also stops by itself when
+
+- the tab that has control is closed, reloaded or loses its connection, at once: nobody could stop
+  the arm any more;
+- the model's program ends, or answers with something that is not a movement;
+- no fresh camera picture or no new plan arrives: the arm finishes the plan it has (up to about
+  three seconds) and stops half a second later;
+- a servo gets too hot, a voltage is wrong or a cable is loose, as in teleop.
+
+No joint is sent anywhere faster than `policy_max_speed` in [safety.yaml](configuration.md), and
+joint limits and `max_relative_target` apply as always. Recordings and background jobs wait while
+a model runs.
+
+Under **More settings**, *Look again every* is how often the model looks at the camera and plans
+again: with 2.8 seconds it follows nearly all of each plan. Shorter times react sooner to an object
+that moved. Try the first runs with an empty table, a short time and a hand near the power plug.
+
+Only ACT models can run. On the mock device a practice model turns the base from side to side.
+
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
@@ -506,6 +543,7 @@ A page reload or a short tunnel drop is tolerated for 10 seconds.
 |---|---|
 | `IDLE` | Nothing |
 | `TELEOP` | Continues, since a person is at the leader arm |
+| A model runs | The arm stops at once and holds its position; a reload counts too |
 | Recording | The episode being recorded is discarded (nobody was watching it) and the dataset is closed with the episodes already saved |
 | `SAVING` | Finishes |
 
