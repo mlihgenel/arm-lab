@@ -271,6 +271,8 @@ def append_problem(
     except (OSError, ValueError):
         return "there is no readable dataset with this name"
     side = read_sidecar(path)
+    if "imported" in side:
+        return "added datasets cannot be continued"
     if not side:
         return "only datasets recorded with arm-lab can be continued"
     status = side.get("recording_status")
@@ -476,6 +478,7 @@ def list_datasets(
                 {
                     "name": name,
                     "root_kind": kind,
+                    "imported": _dict(side.get("imported")) or None,
                     "dataset_id": identity,
                     "linked": linked,
                     "path": str(ds),

@@ -194,6 +194,28 @@ armlab dataset restore <entry>
 armlab dataset empty-trash          # deletes for good; asks first
 ```
 
+### Add an existing dataset
+
+Use **Datasets → Add dataset** on the agent computer. When connected through a tunnel,
+the folder picker shows the agent's files. Copy the folder there first or choose Hugging Face.
+The same review is available from the command line.
+
+```bash
+armlab dataset import ~/Downloads/pick_cube --name pick_cube
+armlab dataset import --hub user/pick_cube --revision main
+```
+
+Use an unpacked LeRobot v3.0 dataset. Check the name, file count, skipped items, free
+space and training warnings before confirming. Use `--yes` to skip the prompt. The Hub
+source also accepts a dataset URL and downloads the reviewed commit. For restricted
+repositories, sign in on the agent computer and accept any required terms on Hugging Face.
+
+The original stays untouched. The local copy appears after validation. You can delete
+episodes, but cannot continue recording into it. A verified Hub copy is ready for training
+if its features are compatible. For a folder or a repository with extra dataset files,
+upload your copy first. Share it only with permission. Imported datasets keep the known
+license. An unknown license is omitted unless you specify `armlab send ... --license`.
+
 ### Check a dataset revision
 
 ```bash

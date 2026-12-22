@@ -19,6 +19,7 @@ from armlab.jobs import (
     Store,
     _dataset_has_job,
     busy_dataset,
+    import_stage,
     now,
     runner_identity,
     runner_state,
@@ -46,8 +47,10 @@ class JobManager:
         store: Store | None = None,
         *,
         recording: Callable[[], str | None] = lambda: None,  # dataset being recorded
+        write_root: Callable[[], str | Path | None] = lambda: None,
         kinds: tuple[str, ...] = tuple(k for k in KINDS if k != "sleep"),
     ) -> None:
+        self._write_root = write_root
         self.store = store or Store()
         self.kinds = kinds
         self._recording = recording
@@ -85,7 +88,10 @@ class JobManager:
         with self._lock, self.store.transaction():
             records, unreadable = self.store.scan()
             if unreadable or any(
-                r["state"] in ACTIVE or self.store.transfer_path(r["id"]).is_dir() for r in records
+                r["state"] in ACTIVE
+                or self.store.transfer_path(r["id"]).is_dir()
+                or import_stage.pending(r, self._write_root)
+                for r in records
             ):
                 return False
             self._paused = True
@@ -161,6 +167,7 @@ class JobManager:
 
     def poll(self) -> None:
         """Mark jobs whose process died, then start the next waiting one."""
+        cleanup = []
         with self._lock, self.store.transaction():
             busy: dict[str, str] = {}
             records, unreadable = self.store.scan()
@@ -176,7 +183,8 @@ class JobManager:
                     continue
                 transfer = self.store.transfer_path(job_id)
                 active = record["state"] in ACTIVE
-                if not active and not transfer.is_dir():
+                stage = import_stage.pending(record, self._write_root)
+                if not active and not transfer.is_dir() and stage is None:
                     continue
                 # After handoff from a launcher, the record identifies the interpreter.
                 if proc is not None and proc.pid == pid:
@@ -190,6 +198,8 @@ class JobManager:
                 if state:
                     busy[job_id] = self._name(record)
                     continue
+                if stage is not None:
+                    cleanup.append((stage, job_id))
                 if transfer.is_dir() and not transfer.is_symlink():
                     try:
                         shutil.rmtree(transfer)
@@ -212,6 +222,11 @@ class JobManager:
             self._prune(records)
             if not unreadable:  # with a record missing, the queue is not known: start nothing
                 self._start_next(records)
+        for stage, job_id in cleanup:
+            try:
+                import_stage.remove(stage, stage.parent, job_id)
+            except (OSError, RuntimeError):
+                log.warning("could not remove staging files for import %s", job_id)
 
     @staticmethod
     def _name(record: dict[str, Any]) -> str:

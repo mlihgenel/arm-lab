@@ -29,6 +29,8 @@ ACTIVE = ("queued", "running")
 READ_ATTEMPTS = 10
 # kind -> module with ``run(params, ctx) -> dict``
 KINDS = {
+    "import_hub": "armlab.jobs.import_hub",
+    "import_folder": "armlab.jobs.import_folder",
     "sleep": "armlab.jobs.sleep",  # for tests
     "delete_episodes": "armlab.jobs.delete_episodes",
     "hub_push": "armlab.hub",

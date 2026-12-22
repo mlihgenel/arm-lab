@@ -18,7 +18,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     where.add_argument("--to", metavar="TARGET", help="copy over SSH to a target of targets.yaml")
     p.add_argument("--repo-id", help="default: <your user>/<dataset name>")
     p.add_argument("--public", action="store_true", help="visible to everyone (default: private)")
-    p.add_argument("--license", default="apache-2.0")
+    p.add_argument("--license")
     p.add_argument("--device", default=None, help="device name or YAML path")
 
 
@@ -85,9 +85,12 @@ def _send(args: argparse.Namespace, path: Path) -> int:
         "path": str(path),
         "repo_id": repo_id,
         "private": not args.public,
-        "license": args.license,
     }
+    if args.license is not None:
+        params["license"] = args.license
     try:
+        if args.public and hub.read_sidecar(path).get("imported"):
+            print("Share it only if its owner allows it.")
         result = hub.run(params, Console())
     except ImportError as exc:
         print(f"error: uploading needs LeRobot's packages ({exc})", file=sys.stderr)
