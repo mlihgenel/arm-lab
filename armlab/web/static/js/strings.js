@@ -340,6 +340,7 @@ const T = {
     teleop: "Stop teleop first.",
     calibration: "The follower was calibrated again after these recordings, so the model would aim at the wrong places. Record and train again with this calibration.",
     camera: "A camera sends no pictures. Check its cable.",
+    unchecked: "The recordings do not say how the arm was calibrated. If it was calibrated since, the model aims at the wrong places.",
     safe: "The arm will move by itself. Is the space around it free, and can you reach the power plug?",
     safeYes: "Yes, move the arm",
     time: (now, all) => `${now} of ${all} s`,

@@ -182,3 +182,29 @@ def test_the_page_shows_camera_arm_and_stop():
     for part in ("camera", "arm"):
         head = HTML.split(f'<section class="panel {part}"')[1].split(">")[0]
         assert "CAMERA_PAGES.includes(page)" in head
+
+
+def test_the_keys_of_a_recording_do_nothing_on_this_page():
+    run("""
+    const did = [];
+    view.recordNext = () => did.push("next"); view.askRerecord = () => did.push("again");
+    view.askStop = () => did.push("stop"); view.estop = () => did.push("estop");
+    at("RECORDING", {}, { phase: "recording", dataset: "demo" });
+    const press = (key, code = key) => view.onKey({ key, code, target: { tagName: "SELECT" },
+      preventDefault() {} });
+    for (const key of ["Enter", "ArrowRight", "ArrowLeft", "Escape"]) press(key);
+    assert.deepEqual(did, []);
+    press(" ", "Space");
+    assert.deepEqual(did, ["estop"]);
+    view.page = "record"; press("ArrowRight");
+    assert.deepEqual(did, ["estop", "next"]);
+    """)
+
+
+def test_an_unknown_calibration_is_said():
+    run("""
+    at("IDLE", { start_problem: "not_at_start" });
+    assert.equal(view.runUnchecked(), false);
+    view.runRows = [row({ calibration_known: false })];
+    assert.equal(view.runUnchecked(), true);
+    """)

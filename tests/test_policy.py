@@ -7,7 +7,15 @@ import pytest
 
 from armlab.hw.base import JOINTS
 from armlab.motion import limit_step
-from armlab.policy import ChunkPlayer, Plan, PolicyClient, fake_command
+from armlab.policy import (
+    ChunkPlayer,
+    Plan,
+    PolicyClient,
+    PolicyRun,
+    PolicyStatus,
+    RunnableModel,
+    fake_command,
+)
 
 FPS = 30
 
@@ -170,3 +178,46 @@ def test_the_process_ends_with_its_owner(start):
     client.close()
     assert client.process.poll() is not None
     assert client.status(time.perf_counter()).state == "closed"
+
+
+def test_a_slow_first_answer_does_not_make_the_arm_skip_the_beginning():
+    """The arm waited at its start pose: the time of the answer was not played."""
+    rows = np.tile(np.arange(100, dtype=float)[:, None], (1, len(JOINTS)))
+
+    class Model:
+        waiting = False
+        plan = None
+
+        def ask(self, observation, at):
+            return True
+
+        def take(self):
+            plan, self.plan = self.plan, None
+            return plan
+
+        def status(self, now):
+            return PolicyStatus("ready")
+
+    client = Model()
+    model = RunnableModel("0" * 12, "m", 30.0, dict.fromkeys(JOINTS, 0.0), None, client)
+    run = PolicyRun(
+        model,
+        seconds=20,
+        look_every_s=2.8,
+        max_speed=1000,
+        position=dict.fromkeys(JOINTS, 0.0),
+        now=100.0,
+    )
+    assert run.step(100.0, dict) is None
+    client.plan = Plan(100.0, rows)
+    goal = run.step(102.0, dict)  # two seconds later
+    assert goal["elbow_flex"] == pytest.approx(0, abs=0.1)
+    run.sent(goal)
+    goal = run.step(102.1, dict)
+    assert goal["elbow_flex"] == pytest.approx(3, abs=0.1)
+    # later answers belong to the moment of their picture: the arm went on meanwhile
+    client.plan = Plan(102.1, rows)
+    for i in range(1, 11):
+        run.sent(goal)
+        goal = run.step(102.1 + i / 20, dict)
+    assert goal["elbow_flex"] == pytest.approx(15, abs=0.2)

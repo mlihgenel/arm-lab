@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from armlab import oscompat, paths, training
+from armlab import oscompat, paths, recording, training
 from armlab.config import DeviceConfig
 from armlab.hw.base import JOINTS
 from armlab.jobs import now
@@ -104,9 +104,8 @@ def _start(data: Path) -> dict[str, float]:
 
 def _calibration(data: Path) -> str | None:
     try:
-        side = json.loads((data / "meta/armlab.json").read_text(encoding="utf-8"))
-        sha = side["calibration"]["follower"]
-    except (OSError, ValueError, KeyError, TypeError):  # recorded with another program
+        sha = recording.read_sidecar(data)["calibration"]["follower"]
+    except (KeyError, TypeError):  # recorded with another program
         return None
     return sha if isinstance(sha, str) and sha else None
 

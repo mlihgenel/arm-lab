@@ -77,7 +77,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/training/{id}/metrics` | The loss history kept on this computer: `{points, spacing, first, steps, bad}`, at most 500 points `{step, time, loss, l1, lr}` `spacing` steps apart, and one more between two of them where a loss was not a number; a `loss` that was not a number is null, and `bad` counts them all. No Hugging Face request |
 | GET | `/api/training/{id}/log?tail=200` | The end of a training's output |
 | POST | `/api/training/{id}/cancel` | Stop a training |
-| GET | `/api/models` | `{models}`: the finished models that this arm may run, each with `id` (of its training), `dataset`, `steps`, `finished_at`, `downloaded`, `problem` (why this device cannot run it), `job` (its newest download: `id`, `state`, `progress`, `message`) and `tries` (`id`, `worked`, `seconds`, `end`, `at`) |
+| GET | `/api/models` | `{models}`: the finished models that this arm may run, each with `id` (of its training), `dataset`, `steps`, `finished_at`, `downloaded`, `problem` (why this device cannot run it), `calibration_known` (false: the recordings do not say which calibration the arm had, so it cannot be compared), `job` (its newest download: `id`, `state`, `progress`, `message`) and `tries` (`id`, `worked`, `seconds`, `end`, `at`) |
 | POST | `/api/models/{id}/download` | Queue the download of a model and of its recordings' joint values, 202 `{job}` |
 | POST | `/api/models/{id}/load` | Start the process of a downloaded model; `policy` in the status says when it is ready. Moves nothing. Refused with 409 while a recording or a model runs |
 | POST | `/api/models/unload` | End the process of the loaded model |

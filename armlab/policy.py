@@ -328,9 +328,10 @@ class PolicyRun:
             self.fail(f"The model stopped: {status.message or status.state}.")
             return None
         if (plan := client.take()) is not None:
-            self._player.add(plan, now)
             if self.began is None:
-                self.began = now
+                # The arm stood still while the model was thinking: play it from the beginning.
+                self.began, plan = now, Plan(now, plan.actions)
+            self._player.add(plan, now)
         if self.elapsed(now) >= self.seconds:
             self.ended = "time"
             return None

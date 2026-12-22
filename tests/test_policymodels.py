@@ -85,6 +85,12 @@ def test_data_of_other_programs_has_no_calibration_to_compare(tmp_path):
     assert facts["calibration"] is None
 
 
+def test_the_calibration_of_older_recordings_is_found_too(tmp_path):
+    data = dataset(tmp_path / "d")
+    (data / "meta/armlab.json").rename(data / "meta/robotlab.json")
+    assert policymodels.facts(config(), data)["calibration"] == "c" * 64
+
+
 SWAPPED = {"dtype": "float32", "names": [NAMES[1], NAMES[0], *NAMES[2:]], "shape": [6]}
 
 

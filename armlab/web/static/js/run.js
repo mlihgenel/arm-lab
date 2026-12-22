@@ -55,6 +55,7 @@ const runMixin = {
     },
     runRow() { return this.runRows.find((r) => r.id === this.runPick) || null; },
     runName(row) { return row.dataset ? T.run.model(row) : T.run.practice; },
+    runUnchecked() { return this.runRow()?.calibration_known === false; },
     runPulling(row) { return ["queued", "running"].includes(row.job?.state); },
     // The model that the agent holds, when it is the chosen one.
     runPolicy() {

@@ -878,6 +878,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "finished_at": run["finished_at"],
                     "downloaded": found is not None,
                     "problem": problems[0] if problems else None,
+                    "calibration_known": not found or found["calibration"] is not None,
                     "job": job
                     and {
                         **{k: job.get(k) for k in ("id", "state", "progress")},
@@ -895,6 +896,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "finished_at": None,
                     "downloaded": True,
                     "problem": None,
+                    "calibration_known": True,
                     "job": None,
                     "tries": policymodels.tries(policymodels.PRACTICE),
                 }

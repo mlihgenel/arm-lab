@@ -28,6 +28,8 @@
         <p class="why" id="run-why" role="status" :class="{ bad: runPolicy()?.state === 'failed' }" x-show="runStep().why" x-text="runStep().why"></p>
         <p class="why" x-show="!runStep().why && T.run.notes[runStep().key]" x-text="T.run.notes[runStep().key]"></p>
 
+        <p class="late" x-show="runUnchecked()" x-text="T.run.unchecked"></p>
+
         <div class="confirm" data-confirm="run-move" x-show="runMoveAsk">
           <p x-text="T.run.safe"></p>
           <div class="buttons">

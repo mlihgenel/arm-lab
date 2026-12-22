@@ -289,10 +289,10 @@ function panel() {
         }
         return;
       }
-      // Focus on the Datasets, Training, Activity or Settings page (including body focus),
+      // Focus on the Datasets, Training, Run, Activity or Settings page (including body focus),
       // in a list or an open box is not on the recording: Enter, the arrows and Esc there must not
       // advance, redo or stop an episode.
-      if (["datasets", "training", "activity", "settings"].includes(this.page)) return;
+      if (["datasets", "training", "run", "activity", "settings"].includes(this.page)) return;
       if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".confirm, .datasets-page, .training-page, .activity-page, .settings-page, table.datasets")) return;
       if (!this.recordingActive()) return;
       // Enter on a focused button or link must activate it (e.g. EMERGENCY STOP), not advance recording.

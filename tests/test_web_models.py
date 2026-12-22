@@ -133,12 +133,24 @@ def test_what_cannot_be_loaded_says_why(lab, monkeypatch):
     answer = lab.client.post(f"/api/models/{RUN}/load")
     assert answer.status_code == 409 and "Download" in answer.json()["error"]
     monkeypatch.setattr(
-        policymodels, "read", lambda run_id: {"cameras": {"top": [480, 640]}, "revision": "a" * 40}
+        policymodels,
+        "read",
+        lambda run_id: {"cameras": {"top": [480, 640]}, "revision": "a" * 40, "calibration": None},
     )
     assert "top" in rows(lab)[RUN]["problem"]
     answer = lab.client.post(f"/api/models/{RUN}/load")
     assert answer.status_code == 409 and "top" in answer.json()["error"]
     assert lab.rig.worker.snapshot().policy.state == "none"
+
+
+def test_the_list_says_when_the_calibration_is_not_known(lab, monkeypatch):
+    trained(monkeypatch)
+    found = {"cameras": {}, "revision": "a" * 40, "calibration": None}
+    monkeypatch.setattr(policymodels, "read", lambda run_id: found)
+    assert rows(lab)[RUN]["calibration_known"] is False
+    found["calibration"] = "c" * 64
+    assert rows(lab)[RUN]["calibration_known"] is True
+    assert rows(lab)[DEMO]["calibration_known"] is True  # it has no recordings
 
 
 def test_a_model_is_not_loaded_during_a_recording(lab, monkeypatch):
