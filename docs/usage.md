@@ -256,6 +256,40 @@ the uploaded data. Updating the dataset card can advance the branch separately.
 Previewing another upload to the same repository checks the expected branch head and
 visibility again. A failed upload or verification leaves the previous upload record intact.
 
+### Train on Hugging Face Jobs
+
+An uploaded dataset can be trained on a rented Hugging Face GPU. This is paid: the account needs
+credit ([billing](https://huggingface.co/settings/billing)), and the login needs the right to
+write repositories and run Jobs. The policy is ACT, with LeRobot 0.7.1 and fixed package versions.
+
+Open the dataset on the Datasets page and choose **Train**, set the GPU, the steps and the time
+limit, then **Review training**. The review shows the account, the exact data commit, the new
+model repository and the most it can cost: the whole time limit at the current price. Storage
+on Hugging Face is not included. Nothing is started before **Approve and start**. If the price,
+the account or the data changed meanwhile, review again. From a terminal:
+
+```bash
+armlab train hardware           # GPUs and prices now
+armlab train plan <name>        # what it would use and cost; starts nothing
+armlab train start <name> --steps 50000 --gpu t4-small --minutes 300   # asks first
+armlab train list               # also: status, logs and cancel, with the ID
+```
+
+- Training uses the uploaded commit, not later local changes.
+- The training stops at the time limit, finished or not. On a T4 with one 640x480 camera, batch
+  size 8 ran at about 3.9 steps a second; more or larger cameras are slower.
+- The model goes to a new private repository. Checkpoints are saved there every 10,000 steps,
+  about 600 MB each.
+- One training may cost at most 5 US dollars; change it with `max_job_usd` in
+  [training.yaml](configuration.md).
+- The Hugging Face login of the computer is passed to the training machine as a job secret, so it
+  can read the data and save the model. arm-lab does not store it or show it.
+- A training goes on when the panel, the agent or the computer is off. The Jobs page asks for news
+  every 30 seconds while it is open and shows when the state was last confirmed.
+- **Not confirmed** means that Hugging Face did not answer the start. arm-lab looks for the job and
+  never sends it again by itself. Until the state is clear no other training can be started.
+- **Done** alone does not prove that there is a model: the link appears once its files are found.
+
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the

@@ -144,13 +144,14 @@ Use Python **3.12** for new installs (`pip install ".[lerobot]"` installs LeRobo
 | `armlab panel [--url]` | Open or print a one-time pairing link for the running agent |
 | `armlab dataset list \| validate \| repair \| delete \| restore` | Inspect, verify, recover after a crash, or trash/restore datasets |
 | `armlab send NAME --hub \| --to TARGET` | Preview diff and upload to Hugging Face Hub or copy over SSH/rsync |
+| `armlab train plan \| start \| status \| cancel` | Train ACT on Hugging Face Jobs (paid) after approving the highest cost |
 | `armlab benchmark [--attach] [--compare A B]` | Read-only control-loop timing report (isolated mock by default) |
 
 ---
 
 ## Project status
 
-arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 1,300+ automated tests. Integrated Hub dataset versioning and cloud training workflows (Colab / Hugging Face Jobs) are planned next.
+arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 1,300+ automated tests. Hub dataset versioning and training on Hugging Face Jobs are on `main` and not released yet; Colab is planned next.
 
 ---
 

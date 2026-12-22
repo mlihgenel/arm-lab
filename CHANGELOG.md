@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Record the exact Hub data commit and check the uploaded files at that revision.
 - See and copy an upload's data commit in Datasets and Jobs.
 - Verify SSH copies by content and flag same-size changes in transfer previews.
+- Train ACT on Hugging Face Jobs from an uploaded dataset, in the panel or with `armlab train`: the most it can cost is shown and approved first, and the model is checked on the Hub.
 
 ### Fixed
 
