@@ -1,0 +1,102 @@
+    <!-- Record page: preflight and form, or the running session -->
+    <section class="panel session" x-show="page === 'record'">
+      <div class="panel-head">
+        <h2 x-text="T.record"></h2>
+        <button class="btn quiet small" :class="audioOn ? 'active' : ''" @click="toggleAudio()" :title="T.soundTitle"
+          :aria-pressed="audioOn" x-text="audioOn ? T.soundOn : T.soundOff"></button>
+      </div>
+      <ul class="preflight" x-show="!recordingActive()">
+        <template x-for="c in preflight()" :key="c.key">
+          <li :class="c.ok && !recordError('record_start', c.key) ? 'ok' : (c.optional ? 'optional' : 'bad')">
+            <span class="mark mono" x-text="c.ok && !recordError('record_start', c.key) ? '✔' : (c.optional ? '–' : '✘')"></span>
+            <span><span x-text="c.label"></span><small class="bad field-error" x-show="recordError('record_start', c.key)"
+              x-text="recordError('record_start', c.key)"></small></span></li>
+        </template>
+      </ul>
+      <p class="hint" x-show="!recordingActive() && status.state === 'DISCONNECTED'">
+        <a href="#/control" x-text="T.connectFirst"></a></p>
+      <div class="record" x-show="!recordingActive()">
+        <form class="recform" @submit.prevent="recordStart()" @input="recordFormChanged(); saveForm()" @change="recordFormChanged(); saveForm()">
+          <div class="confirm" x-show="form.append">
+            <p x-text="T.appending(form.dataset)"></p>
+            <div><button type="button" class="btn quiet small" @click="form.append = false; form.dataset = ''; recordFormChanged()"
+              x-text="T.appendCancel"></button></div>
+          </div>
+          <label for="rec-dataset"><span x-text="T.datasetName"></span>
+            <input id="rec-dataset" :aria-invalid="Boolean(recordFieldError('dataset'))" aria-describedby="rec-dataset-error" type="text" class="mono" x-model="form.dataset" maxlength="64" autocomplete="off" :readonly="form.append"
+              spellcheck="false" :class="recordFieldError('dataset') ? 'invalid' : ''">
+            <small id="rec-dataset-error" :class="recordFieldError('dataset') ? 'bad' : 'hint'"
+              x-text="recordFieldError('dataset') || T.datasetHint"></small></label>
+          <label for="rec-task"><span x-text="T.taskLabel"></span>
+            <input id="rec-task" :aria-invalid="Boolean(recordFieldError('task'))" aria-describedby="rec-task-error" type="text" x-model="form.task" maxlength="200" :class="recordFieldError('task') ? 'invalid' : ''">
+            <small id="rec-task-error" class="bad" x-show="recordFieldError('task')" x-text="recordFieldError('task')"></small></label>
+          <div class="nums">
+            <label for="rec-episodes"><span x-text="T.episodesLabel"></span>
+              <input id="rec-episodes" :aria-invalid="Boolean(recordFieldError('episodes'))" aria-describedby="rec-episodes-error" type="number" class="mono" min="1" max="500" step="1" x-model.number="form.episodes"
+                :class="recordFieldError('episodes') ? 'invalid' : ''">
+              <small id="rec-episodes-error" class="bad" x-show="recordFieldError('episodes')" x-text="recordFieldError('episodes')"></small></label>
+            <label for="rec-episode-s"><span x-text="T.episodeSLabel"></span>
+              <input id="rec-episode-s" :aria-invalid="Boolean(recordFieldError('episode_s'))" aria-describedby="rec-episode-s-error" type="number" class="mono" min="1" max="600" step="any" x-model.number="form.episode_s"
+                :class="recordFieldError('episode_s') ? 'invalid' : ''">
+              <small id="rec-episode-s-error" class="bad" x-show="recordFieldError('episode_s')" x-text="recordFieldError('episode_s')"></small></label>
+            <label for="rec-countdown"><span x-text="T.countdownSLabel"></span>
+              <input id="rec-countdown" :aria-invalid="Boolean(recordFieldError('countdown_s'))" aria-describedby="rec-countdown-error" type="number" class="mono" min="0" max="10" step="1" x-model.number="form.countdown_s"
+                :class="recordFieldError('countdown_s') ? 'invalid' : ''">
+              <small id="rec-countdown-error" :class="recordFieldError('countdown_s') ? 'bad' : 'hint'"
+                x-text="recordFieldError('countdown_s') || T.countdownHint"></small></label>
+          </div>
+          <p class="bad" x-show="recordError('record_start', 'form')" x-text="recordError('record_start', 'form')"></p>
+          <button type="submit" class="btn primary big wide" :disabled="!recordStartEnabled()" x-text="T.recordStart"></button>
+        </form>
+      </div>
+      <div class="record active" x-show="recordingActive()">
+        <div class="recline"><strong x-text="recEpisodeText()"></strong>
+          <span class="recphase" :class="phase()" x-text="recPhaseText()"></span></div>
+        <p class="rectask" x-text="(status.job || {}).dataset + ' · ' + ((status.job || {}).task || '')"></p>
+        <!-- Elements with an id are written by the requestAnimationFrame clock (no x-text). -->
+        <div class="recstage" :class="phase()">
+          <p class="stage" x-show="phase() === 'approach'" x-text="T.approachText"></p>
+          <p class="stage" x-show="phase() === 'ready'" x-text="T.readyText"></p>
+          <div class="countdown mono" x-show="phase() === 'countdown'" id="rec-cd"></div>
+          <div x-show="phase() === 'recording'">
+            <div class="recbar"><div class="fill recording" id="rec-fill"></div></div>
+            <p class="mono recmeta"><span id="rec-time"></span>
+              <span x-text="recFrameText()"></span></p>
+          </div>
+          <div x-show="phase() === 'saving'">
+            <p class="stage mono" id="rec-save"></p>
+            <p class="stage queued" x-show="job().next_queued" x-text="T.nextQueued"></p>
+          </div>
+          <p class="stage" x-show="phase() === 'finalizing'" x-text="T.finalizingText"></p>
+          <p class="hint mono" x-show="lastEpisodeText()" :class="{ bad: job().last_episode?.timing_ok === false }"
+            x-text="lastEpisodeText()"></p>
+          <p class="stage bad" x-show="job().stop_requested" x-text="T.stopRequested"></p>
+        </div>
+        <div class="buttons">
+          <button class="btn primary big" @click="recordNext($event)" :disabled="!recNextEnabled()"
+            x-text="recNextLabel()"></button>
+          <button class="btn big" @click="askRerecord()" x-show="phase() === 'recording'" :disabled="!rerecordEnabled()"
+            x-text="T.recordRerecord"></button>
+          <button class="btn stop big" @click="askStop()" :disabled="!stopEnabledRec()" :title="T.recordStopTitle"
+            x-text="recordStopLabel()"></button>
+        </div>
+        <p class="bad" x-show="recordError('record_next', 'camera')" x-text="recordError('record_next', 'camera')"></p>
+        <p class="bad" x-show="recordError('record_next', 'disk')" x-text="recordError('record_next', 'disk')"></p>
+        <p class="bad" x-show="recordError('record_next', 'next')" x-text="recordError('record_next', 'next')"></p>
+        <div class="confirm" data-confirm="rerecord" x-show="rerecordConfirming">
+          <p x-text="T.confirmRerecord"></p>
+          <div class="buttons">
+            <button class="btn primary" @click="confirmRerecord()" :disabled="!allowed('record_rerecord')" x-text="T.yesRerecord"></button>
+            <button class="btn quiet" @click="rerecordConfirming = false" x-text="T.cancel"></button>
+          </div>
+        </div>
+        <div class="confirm" data-confirm="stop" x-show="stopConfirming">
+          <p x-text="confirmStopText()"></p>
+          <div class="buttons">
+            <button class="btn primary" @click="confirmStop()" :disabled="!stopEnabledRec()" x-text="T.yesStop"></button>
+            <button class="btn quiet" @click="stopConfirming = false" x-text="T.cancel"></button>
+          </div>
+        </div>
+        <p class="hint keys" x-text="T.keyLegend"></p>
+      </div>
+    </section>

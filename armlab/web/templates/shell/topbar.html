@@ -1,0 +1,32 @@
+<header class="topbar">
+  <div class="topinfo">
+    <h1 class="pagetitle" tabindex="-1" x-text="T.pages[page]"></h1>
+    <div class="lamp" x-show="!recordingActive()" :class="badgeClass()">
+      <span class="lamp-dot" aria-hidden="true"></span>
+      <span class="lamp-text" x-text="stateText() || stateLabel()"></span>
+    </div>
+    <a class="recchip mono" href="#/record" x-show="recordingActive()" :class="{ live: recDotShown() }">
+      <span x-text="T.recDot"></span> <span x-text="recEpisodeText()"></span> <span class="phase" x-text="recPhaseText()"></span>
+    </a>
+    <span class="follow" x-show="following()" x-text="T.phaseFollow"></span>
+    <div class="readouts">
+      <span class="readout mono" x-text="hzText()"></span>
+      <span class="readout torque" x-show="torqueShown()" :class="status.torque ? 'on' : 'off'"
+        x-text="torqueText()"></span>
+      <span class="readout conn" :class="connected ? 'ok' : 'bad'"><span class="dot" aria-hidden="true"></span>
+        <span x-text="connected ? T.connected : T.disconnected"></span></span>
+    </div>
+    <div class="viewonly" x-show="connected && statusReady && !operator">
+      <span x-text="T.viewOnly"></span>
+      <button class="btn small" :disabled="status.worker_stale" @click="changeControl('take')" x-text="T.takeControl"></button>
+    </div>
+    <details class="menu control-menu" x-show="connected && statusReady && operator" @click.outside="$el.open = false">
+      <summary class="btn small"><span x-text="T.haveControl"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+      <div><button class="btn small" @click="$root.querySelector('.control-menu').open = false; changeControl('release')" x-text="T.releaseControl"></button></div>
+    </details>
+  </div>
+  <button class="estop" x-show="!setupMode()" :class="estopState" @click="estop()">
+    <span x-text="T.estop"></span><kbd>Space</kbd>
+    <span class="estop-state" x-show="estopState" x-text="estopText()"></span>
+  </button>
+</header>

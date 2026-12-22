@@ -1,0 +1,43 @@
+    <section class="panel camera" x-show="page === 'control' || page === 'record'">
+      <div class="panel-head">
+        <h2 x-text="T.camera"></h2>
+        <div class="camctl">
+          <div class="seg" role="group" :aria-label="T.previewRate" :title="T.previewRateTitle">
+            <template x-for="c in PREVIEW_CHOICES" :key="c.key">
+              <button :class="previewChoice() === c.key ? 'active' : ''" @click="setPreview(c)"
+                :aria-pressed="previewChoice() === c.key" :disabled="!allowed('preview_set')"
+                x-text="c.key === 'off' ? T.previewOff : c.key"></button>
+            </template>
+            <span class="seg-unit" aria-hidden="true">fps</span>
+          </div>
+          <div class="seg" role="group" :aria-label="T.previewWidth" :title="T.previewWidthTitle">
+            <template x-for="w in PREVIEW_WIDTHS" :key="w">
+              <button :class="previewWidth() === w ? 'active' : ''" @click="setPreviewWidth(w)"
+                :aria-pressed="previewWidth() === w" :disabled="!allowed('preview_set')"
+                x-text="w"></button>
+            </template>
+            <span class="seg-unit" aria-hidden="true">px</span>
+          </div>
+        </div>
+      </div>
+      <div class="screen">
+        <img x-ref="cam" x-show="camLive && !camError" width="640" height="480" alt=""
+          @load="onCameraLoad()" @error="onCameraError($event)">
+        <p class="nocam" x-show="!camLive || camError" x-text="cameraPlaceholder() || T.camNoFrame"></p>
+        <span class="rec-overlay" x-show="recDotShown()" x-text="T.recDot"></span>
+      </div>
+      <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
+      <p class="hint camlist" x-show="page === 'record' ? recordCameraWarnings().length > 0 : cameraKeys().length > 1" :aria-label="T.camList">
+        <template x-for="key in page === 'record' ? recordCameraWarnings() : cameraKeys()" :key="key">
+          <span class="mono camchip" :class="{ bad: status.cameras?.[key]?.problem || status.cameras?.[key]?.ready === false }" x-text="cameraChip(key)"></span>
+        </template>
+      </p>
+      <div class="camfoot">
+        <span class="camstats" x-show="page === 'control' || recordPreviewWarning()">
+          <span class="mono" x-text="previewText()"></span>
+          <span class="mono cpu" x-show="page === 'control'" :title="T.cpuTitle" x-text="cpuText()"></span>
+        </span>
+        <button class="btn quiet small" @click="openSnapshot()" :disabled="!cameraReachable()"
+          :title="T.camSnapshotTitle" x-text="T.camSnapshot"></button>
+      </div>
+    </section>

@@ -1,0 +1,16 @@
+              <div class="confirm" data-confirm="train">
+                <p x-text="T.trainMax(trainReview.plan.max_usd)"></p>
+                <small x-text="T.trainMaxNote(trainReview.plan.minutes)"></small>
+                <dl class="facts">
+                  <template x-for="f in trainingFacts(trainReview.plan)" :key="f.label">
+                    <div><dt x-text="f.label"></dt><dd :class="{ 'mono path': f.mono }" x-text="f.value"></dd></div>
+                  </template>
+                </dl>
+                <small class="bad" x-show="trainReview.plan.local_changes" x-text="T.trainLocalChanges"></small>
+                <small class="bad" x-show="trainReview.plan.maybe_running?.length" x-text="T.trainMaybeRunning(trainReview.plan.maybe_running || [])"></small>
+                <small x-text="T.trainLogin"></small>
+                <div>
+                  <button type="button" class="btn small primary" @click="approveTraining()" x-text="T.approveTraining"></button>
+                  <button type="button" class="btn small quiet" @click="trainReview = null" x-text="T.cancel"></button>
+                </div>
+              </div>

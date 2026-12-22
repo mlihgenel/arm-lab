@@ -53,6 +53,10 @@ const T = {
   unlock: "Unlock",
   themes: { auto: "Auto", light: "Light", dark: "Dark" },
   navigation: "Pages",
+  viewOnly: "View only",
+  haveControl: "You have control",
+  takeControl: "Take control",
+  releaseControl: "Release control",
   pages: { setup: "Setup", control: "Control", record: "Record", datasets: "Datasets", models: "Models", jobs: "Jobs", diagnostics: "Diagnostics", settings: "Settings" },
   setup: {
     steps: { ports: "Ports", cameras: "Cameras", calibration: "Calibration", save: "Save" },
@@ -527,7 +531,7 @@ const T = {
   // status.failure_hint -> user-facing explanation
   hints: {
     port_swap: "The ports may be swapped: check the ports in your device file (armlab doctor).",
-    calib_mismatch: "The calibration file does not match the motors; see the differences on the Health page.",
+    calib_mismatch: "The calibration file does not match the motors; see the differences on the Diagnostics page.",
     undervolt: "Supply voltage is low: check the power adapter.",
     overtemp: "A servo overheated. Let the arm cool down before moving it again.",
     link_lost: "Hardware/worker not responding.",

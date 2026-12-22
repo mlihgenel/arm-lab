@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 from armlab import hfjobs, trainruns
 from armlab.jobs.manager import Refused, ReviewAgain
 from armlab.web import app as webapp
+from tests import panel_page
 from tests.test_web_app import FakeWorker
-from tests.test_web_static import STATIC, _run_panel_script
+from tests.test_web_static import _run_panel_script
 
 RUN = {
     "id": "0123456789ab",
@@ -756,7 +757,7 @@ def test_keys_in_a_chart_are_not_for_the_recording_but_space_stops():
 
 
 def test_every_button_of_a_training_is_in_the_list_the_recording_leaves_alone():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     block = html[html.index('<ul class="jobs trainings">') :]
     block = block[: block.index("</ul>")]
     for part in ("toggleTrainingChart", "toggleTrainingLog", 'class="loss"', "askCancelTraining"):
@@ -792,7 +793,7 @@ def test_the_scale_that_is_drawn_is_the_one_that_is_marked():
     assert.equal([0, 0.05, 20, 1000, 2e9, -5e37, 1e-12].map(c.lossLabel).join(),
       "0,0.05,20,1000,2e9,-5e37,1e-12"); // room for six characters
     """)
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert "chart?.scale === key" in html and "noLog()" in html
 
 
@@ -835,7 +836,7 @@ def test_send_and_train_are_open_steps_of_the_workflow():
     assert.ok(steps.every((s) => s.state !== "soon"));
     assert.equal(steps[4].href, "#/datasets");
     """)
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     for part in ("prepareTraining(", "reviewTraining()", "approveTraining()", "trainingRows()"):
         assert part in html
     for field in (
@@ -1043,7 +1044,7 @@ def test_an_older_answer_about_a_model_does_not_replace_a_newer_one():
 
 
 def test_keys_in_the_list_of_models_are_not_for_the_recording_but_space_stops():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = panel_page.html()
     assert html.count('<table class="datasets">') == 2  # of the datasets, and of the models
     _run_panel_script(
         SETUP

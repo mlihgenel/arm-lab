@@ -1,0 +1,109 @@
+  <template x-if="page === 'diagnostics'">
+    <div class="pagebody diagnostics-page">
+    <div class="diagnostics-summary hint">
+      <span x-text="diagnosticSnapshotText()"></span>
+      <span x-text="T.diagnostics.history"></span>
+    </div>
+    <section class="panel health">
+      <div class="panel-head"><h2 x-text="T.diagnostics.robot"></h2></div>
+      <template x-for="h in healthRows()" :key="h.arm">
+        <div class="arm-health">
+          <div class="arm-health-head">
+            <strong x-text="h.arm"></strong>
+            <small class="hint" x-text="diagnosticHealthAge(h.arm)"></small>
+          </div>
+          <p class="hint diagnostic-port"><span x-text="T.diagnostics.port"></span> · <span class="mono" x-text="diagnosticPort(h.arm)"></span></p>
+          <div class="volt" :class="voltRow(h.arm).level">
+            <span class="volt-value mono"><span x-text="voltRow(h.arm).text"></span><small>V</small></span>
+            <span class="volt-track" :title="voltRow(h.arm).scale">
+              <span class="volt-fill" :style="`transform:scaleX(${voltRow(h.arm).fill / 100})`"></span>
+              <span class="volt-mark stop" :style="`left:${voltRow(h.arm).stopAt}%`"></span>
+              <span class="volt-mark warn" :style="`left:${voltRow(h.arm).warnAt}%`"></span>
+            </span>
+          </div>
+          <p class="dim" x-show="tempCells(h.arm).length === 0" x-text="T.none"></p>
+          <div class="temps">
+            <template x-for="c in tempCells(h.arm)" :key="c.joint">
+              <span class="temp" :class="c.level" :style="`--heat:${c.heat}%`" :title="`${c.label} · ${c.text} °C`">
+                <b class="mono" x-text="c.text"></b><small x-text="c.label"></small>
+              </span>
+            </template>
+          </div>
+          <div class="diagnostic-charts">
+            <template x-for="m in diagnosticRobotRows(h.arm)" :key="m.key">
+              <div class="diagnostic-chart"><small x-text="`${m.label} · ${m.value}`"></small>
+                <svg viewBox="0 0 120 26" aria-hidden="true"><path :d="diagnosticPaths[m.key] || ''"></path></svg></div>
+            </template>
+          </div>
+          <small class="hint bad" x-show="h.suspect" x-text="`${T.suspectReadings} · ${h.suspect}`"></small>
+        </div>
+      </template>
+      <p class="hint" x-text="T.tempScale(tempLimits().warn, tempLimits().stop)"></p>
+      <div class="diagnostic-calibration">
+      <h3 x-text="T.calibration"></h3>
+      <div class="calib-rows">
+        <template x-for="c in calibRows()" :key="c.arm">
+          <div class="calib-row" :class="c.bad ? 'bad-row' : ''">
+            <span class="mark" :class="{ bad: c.bad, good: c.good }" x-text="c.mark"></span>
+            <span class="calib-id"><strong x-text="c.arm"></strong> <span class="dim" x-text="c.id"></span></span>
+            <span class="mono dim" x-text="c.sha"></span>
+          </div>
+        </template>
+      </div>
+      <div x-show="calibMismatchArms().length > 0">
+        <h3 x-text="T.calibDiff"></h3>
+        <div class="scroll">
+          <table class="diff">
+            <thead><tr><th x-text="T.arm"></th><th x-text="T.joint"></th><th x-text="T.field"></th>
+              <th class="num" x-text="T.fileValue"></th><th class="num" x-text="T.motorValue"></th></tr></thead>
+            <tbody>
+              <template x-for="d in calibDiffRows()" :key="d.key">
+                <tr><td x-text="d.arm"></td><td x-text="d.joint"></td><td x-text="d.field"></td>
+                  <td class="num" x-text="d.file"></td><td class="num" x-text="d.motor"></td></tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div class="buttons">
+          <template x-for="b in calibWriteTargets()" :key="b.arm">
+            <button class="btn" @click="askCalibWrite(b.arm)" :disabled="!allowed('calib_write')" x-text="b.label"></button>
+          </template>
+        </div>
+        <div class="confirm" :data-confirm="'calib:' + calibConfirmArm" x-show="calibConfirmArm">
+          <p x-text="T.confirmCalibWrite"></p>
+          <div class="buttons">
+            <button class="btn primary" @click="confirmCalibWrite()" :disabled="!allowed('calib_write')" x-text="T.yesWrite"></button>
+            <button class="btn quiet" @click="calibConfirmArm = null" x-text="T.cancel"></button>
+          </div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <template x-for="section in diagnosticSections()" :key="section.key">
+      <section class="panel diagnostic-section">
+        <div class="panel-head"><h2 x-text="section.title"></h2></div>
+        <p class="hint" x-show="section.detail" x-text="section.detail || ''"></p>
+        <p class="hint" x-show="section.key === 'system'" x-text="T.diagnostics.hostCache"></p>
+        <div class="tiles diagnostic-tiles">
+          <template x-for="m in section.rows" :key="m.key">
+            <div class="tile" :class="m.level || ''"><span class="label" x-text="m.label"></span>
+              <p class="mono bignum" x-text="m.value"></p>
+              <svg x-show="m.chart !== false && diagnosticPaths[m.key]" class="diagnostic-spark" viewBox="0 0 120 26" aria-hidden="true"><path :d="m.chart !== false ? diagnosticPaths[m.key] || '' : ''"></path></svg>
+            </div>
+          </template>
+        </div>
+      </section>
+    </template>
+
+    <section class="panel logbox">
+      <div class="panel-head"><h2 x-text="T.log"></h2></div>
+      <ul class="log">
+        <template x-for="e in log" :key="e.id">
+          <li :class="e.kind"><span class="mono time" x-text="e.time"></span> <span x-text="e.text"></span> <span class="dim" x-show="e.count > 1" x-text="T.repeated(e.count)"></span></li>
+        </template>
+      </ul>
+      <p class="dim" x-show="log.length === 0" x-text="T.none"></p>
+    </section>
+    </div>
+  </template>
