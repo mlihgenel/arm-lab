@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from armlab.cli.dataset import _closed_dataset
+
+LOOK_S = 30.0  # `train models` asks this long about trainings whose model is not known yet
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -21,9 +24,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         ("start", "show the same, ask, and start the paid training"),
     ):
         s = sub.add_parser(name, help=text)
-        s.add_argument("dataset", help="an uploaded dataset: name or path")
+        s.add_argument("dataset", nargs="?", help="an uploaded dataset: name or path")
+        s.add_argument(
+            "--from",
+            dest="parent",
+            metavar="ID",
+            help="start from the model of this training; without a dataset it goes on where that "
+            "one stopped, and --steps is the new total",
+        )
         s.add_argument("--steps", type=int, default=default.steps)
-        s.add_argument("--batch-size", type=int, default=default.batch_size)
+        s.add_argument(
+            "--batch-size", type=int, help=f"default: {default.batch_size}, or as it was"
+        )
         s.add_argument("--gpu", default=default.flavor, help="a name of `armlab train hardware`")
         s.add_argument(
             "--minutes",
@@ -32,7 +44,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
             help="time limit; the training is stopped there (default: %(default)s)",
         )
         s.add_argument("--device", default=None, help="device name or YAML path")
-    sub.add_parser("list", help="trainings started from this computer")
+    sub.add_parser("list", help="trainings of this account")
+    sub.add_parser("models", help="what the trainings left behind, to start from with --from")
     s = sub.add_parser("status", help="ask Hugging Face how a training is doing")
     s.add_argument("id")
     s = sub.add_parser("logs", help="the last output of a training")
@@ -49,7 +62,8 @@ def run(args: argparse.Namespace) -> int:
     try:
         return globals()[f"_{args.action}"](args)
     except KeyError:
-        print(f"error: no training {getattr(args, 'id', '')!r}", file=sys.stderr)
+        name = getattr(args, "id", None) or getattr(args, "parent", None) or ""
+        print(f"error: no training {name!r}", file=sys.stderr)
         return 2
     except (JobsError, Refused, RuntimeError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -69,25 +83,36 @@ def _plan(args: argparse.Namespace) -> int:
     return 2 if _show(args) is None else 0
 
 
-def _show(args: argparse.Namespace) -> tuple[Path, dict[str, Any], str] | None:
+def _show(
+    args: argparse.Namespace,
+) -> tuple[Path | None, dict[str, Any], str, str | None] | None:
     from armlab import trainruns
 
-    path = _closed_dataset(args)
-    if path is None:
+    path = None
+    if args.dataset is not None:
+        path = _closed_dataset(args)
+        if path is None:
+            return None
+    elif args.parent is None:
+        print("error: name a dataset, or a training with --from", file=sys.stderr)
         return None
-    options = {
-        "steps": args.steps,
-        "batch_size": args.batch_size,
-        "flavor": args.gpu,
-        "minutes": args.minutes,
-    }
-    plan = trainruns.preview(path, options)
+    options = {"steps": args.steps, "flavor": args.gpu, "minutes": args.minutes}
+    if args.batch_size is not None:
+        options["batch_size"] = args.batch_size
+    elif path is not None:
+        options["batch_size"] = trainruns.Options().batch_size
+    plan = trainruns.preview(path, options, args.parent)
     print(f"Account   {plan['account']} (Hugging Face)")
     print(f"Data      {plan['dataset']} at {plan['revision']}")
     print(f"          {plan['episodes']} episodes, {plan['frames']} frames")
     if plan["local_changes"]:
         print("          The local copy changed since: the uploaded version is trained.")
-    print(f"Training  ACT, {plan['steps']} steps, batch size {plan['batch_size']}")
+    if plan["start"] == "resume":
+        print(f"Goes on   {plan['parent_model']}, from its checkpoint at step {plan['base_step']}")
+    elif plan["start"] == "finetune":
+        print(f"Starts    from {plan['parent_model']} at {plan['parent_revision']}")
+    done = f", {plan['base_step']} of them done" if plan["base_step"] else ""
+    print(f"Training  ACT, {plan['steps']} steps{done}, batch size {plan['batch_size']}")
     for run_id in plan["maybe_running"]:
         print(f"          Training {run_id} got no answer and is not listed by Hugging Face.")
         print("          If it was started after all, both cost money.")
@@ -95,7 +120,7 @@ def _show(args: argparse.Namespace) -> tuple[Path, dict[str, Any], str] | None:
     print(f"Machine   {plan['hardware']}, ${plan['usd_per_minute']} per minute")
     print(f"Cost      at most ${plan['max_usd']}: stopped after {plan['minutes']} minutes")
     print("          Storage on Hugging Face is not included.")
-    return path, options, plan["approval"]
+    return path, options, plan["approval"], args.parent
 
 
 def _start(args: argparse.Namespace) -> int:
@@ -130,20 +155,65 @@ def _start(args: argparse.Namespace) -> int:
     return code
 
 
-def _list(args: argparse.Namespace) -> int:
+def _known() -> list[dict[str, Any]]:
+    """All trainings of the account; when offline, those known here."""
+    from armlab import trainruns
+    from armlab.hfjobs import JobsError
+    from armlab.jobs.manager import Refused
     from armlab.training import RunStore
 
+    try:
+        if unknown := trainruns.discover():
+            print(f"{unknown} more on Hugging Face: started by another version", file=sys.stderr)
+    except (Refused, JobsError, OSError) as exc:
+        print(f"Only those known to this computer: {exc}", file=sys.stderr)
     store = RunStore()
     runs = store.list()
     for name in store.unreadable():
         print(f"warning: {store.folder / name} cannot be read", file=sys.stderr)
+    return runs
+
+
+def _list(args: argparse.Namespace) -> int:
+    runs = _known()
     if not runs:
         print("No trainings yet.")
     for r in runs[:20]:
+        cost = "from another computer" if r["imported"] else f"up to ${r['max_usd']}"
         print(
-            f"{r['id']}  {r['state']:<18}  {r['dataset']}  up to ${r['max_usd']}  "
+            f"{r['id']}  {r['state']:<18}  {r['dataset']}  {cost}  "
             f"checked {r['checked_at'] or 'never'}"
         )
+    return 0
+
+
+def _models(args: argparse.Namespace) -> int:
+    from armlab import trainruns
+    from armlab.training import ACTIVE
+
+    shown, unclear, until = 0, 0, time.monotonic() + LOOK_S
+    for r in _known():
+        if r["output_state"] == "pending" and r["job_id"]:
+            if time.monotonic() < until:  # found just now, or ended since it was last asked about
+                r = trainruns.refresh(r["id"])
+            unclear += r["output_state"] == "pending" and r["state"] not in ACTIVE
+        spec = r["spec"]
+        if r["output_state"] == "verified":
+            state = f"finished, {spec['steps']} steps"
+        elif r["checkpoint_step"] and r["state"] not in ACTIVE:
+            state = f"cut off, checkpoint at step {r['checkpoint_step']}"
+        else:
+            continue
+        shown += 1
+        loss = "" if r["loss"] is None else f"  loss {r['loss']:g}"
+        print(f"{r['id']}  {spec['output']}  {state}{loss}  {r['created_at'][:10]}")
+        print(f"{'':<14}trained on {spec['dataset']} at {spec['revision'][:7]}")
+        if spec["parent"]:
+            print(f"{'':<14}from {spec['parent']} at {spec['parent_revision'][:7]}")
+    if unclear:
+        print(f"{unclear} more not checked at Hugging Face yet: try again soon", file=sys.stderr)
+    elif not shown:
+        print("No models yet.")
     return 0
 
 
