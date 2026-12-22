@@ -160,8 +160,10 @@ const netMixin = {
           } else ws.send("ping");
           lastPingAt = now;
         }
+        const becameOperator = !this.operator && next.operator === true;
         if (this.operator && next.operator !== true) this.lostControl();
         this.operator = next.operator === true;
+        if (becameOperator && this.page === "training") this.loadTraining();
         if (next.v !== undefined && next.v !== SUPPORTED_SCHEMA && !versionWarned) {
           versionWarned = true;
           this.showToast(T.unknownVersion(next.v, SUPPORTED_SCHEMA));

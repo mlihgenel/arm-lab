@@ -354,8 +354,8 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
   can read the data and save the model. arm-lab does not store it or show it, and starts nothing
   while `HF_DEBUG` is set, because the Hugging Face client would then print it.
 - A training goes on when the panel, the agent or the computer is off. The Training page asks
-  for news every 30 seconds while it is open in the tab that has control, and shows when the state
-  was last confirmed.
+  for news every 5 seconds while a training is open in the tab that has control (every 30 seconds
+  otherwise), and shows when the state was last confirmed.
 - Click a training to see its page: how far it is, about how long it still takes, what it has cost,
   its settings and its log. The bar is full only when the training is done; in a continued training
   a thin line marks the step it went on from.

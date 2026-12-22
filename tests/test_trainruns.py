@@ -663,6 +663,7 @@ def test_the_loss_is_kept_while_the_training_runs(data, cloud):
 
 
 def test_history_is_complete_after_the_panel_was_closed(data, cloud, monkeypatch):
+    monkeypatch.setattr(trainruns, "LOG_LINES", 20)
     run, now = begin(data), time.time()
     cloud.log = printed(50)
     trainruns.refresh(run["id"])

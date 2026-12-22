@@ -3,6 +3,7 @@
 
 const TRAINING_URL = "/api/training";
 const TRAINING_POLL_MS = 30000;
+const TRAINING_ACTIVE_POLL_MS = 5000;
 const TRAINING_ACTIVE = ["submitting", "submission_unknown", "scheduling", "running"];
 const TRAIN_KINDS = ["dataset", "resume", "finetune"]; // what a new training starts from
 
@@ -219,7 +220,10 @@ const trainingMixin = {
       }
       if (mine !== this.trainLoop) return;
       clearTimeout(this.trainTimer);
-      if (this.trainingShown()) this.trainTimer = setTimeout(() => this.loadTraining(), TRAINING_POLL_MS);
+      if (this.trainingShown()) {
+        const fast = this.page === "training" && this.training.some((r) => r.open);
+        this.trainTimer = setTimeout(() => this.loadTraining(), fast ? TRAINING_ACTIVE_POLL_MS : TRAINING_POLL_MS);
+      }
     },
     // What /metrics has of the open training, when there is more than what is already here. Every
     // chart is drawn from this one answer.

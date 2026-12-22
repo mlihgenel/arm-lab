@@ -494,7 +494,7 @@ def test_the_training_list_says_what_is_known_and_when():
       "/refresh": respond({ runs: [{ ...run, step: 1000 }] }) };
     await view.loadTraining();
     assert.equal(view.training[0].step, 1000);
-    assert.equal(timers.filter((t) => t.ms === 30000).length, 1);
+    assert.equal(timers.filter((t) => t.ms === 5000).length, 1);
     const row1 = view.trainingRows()[0];
     assert.ok(row1.active && row1.progress.text.includes("1000 / 2000"));
     view.training = [{ ...run, check_error: "offline" }];
@@ -509,6 +509,12 @@ def test_the_training_list_says_what_is_known_and_when():
     calls.length = 0;
     await view.loadTraining();
     assert.ok(!calls.some(([url]) => url.endsWith("/refresh")));
+    // When no training is open, polling slows back down to 30 seconds.
+    timers.length = 0;
+    view.operator = true;
+    answer = { "/api/training": respond({ runs: [{ ...run, state: "done", open: false }] }) };
+    await view.loadTraining();
+    assert.equal(timers.filter((t) => t.ms === 30000).length, 1);
     """
     )
 
