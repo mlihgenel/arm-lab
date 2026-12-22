@@ -149,7 +149,8 @@ Press **Start recording** on the Record page. The follower moves to the leader's
    the next episode so it starts as soon as saving ends.
 5. After the last episode the dataset is closed (**Finalizing**).
 
-Keyboard shortcuts while a recording is active (not while typing in a field):
+Keyboard shortcuts while a recording is active, on the Control, Record and Diagnostics pages (not
+while typing in a field). Space works on every page:
 
 | Key | Action |
 |---|---|
