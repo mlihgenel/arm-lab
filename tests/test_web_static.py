@@ -281,8 +281,9 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const sent = [];
 const location = { hash: "" };
+const history = { replaceState: (a, b, url) => { location.hash = url; } };
 const context = vm.createContext({
-  assert, location, setTimeout, clearTimeout,
+  assert, location, history, setTimeout, clearTimeout,
   fetch: async (url, options) => {
     sent.push([url, options?.method || "GET"]);
     return { ok: false };
@@ -430,8 +431,9 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const sent = [];
 const location = { hash: "" };
+const history = { replaceState: (a, b, url) => { location.hash = url; } };
 const context = vm.createContext({
-  assert, location, setTimeout, clearTimeout, assert,
+  assert, location, history, setTimeout, clearTimeout, assert,
   fetch: async (url, options) => {
     if (options?.body) sent.push(JSON.parse(options.body));
     return {ok: true, json: async () => ({user: "tester"})};

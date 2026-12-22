@@ -13,7 +13,8 @@
   </div>
   <div class="banner" :class="bannerClass()" x-show="bannerShown()">
     <span x-text="errorText()"></span>
-    <a class="btn small" href="#/diagnostics" x-show="status.failure_hint === 'calib_mismatch' && page !== 'diagnostics'"
+    <a class="btn small" :href="'#/diagnostics/' + diagnosticIssueTab()"
+      x-show="!setupMode() && (page !== 'diagnostics' || diagnosticTab !== diagnosticIssueTab())"
       x-text="T.openDiagnostics"></a>
     <button class="btn small" x-show="cameraReconnectShown()" @click="cmd('camera_reconnect')"
       :disabled="!allowed('camera_reconnect')" x-text="T.cameraReconnect"></button>

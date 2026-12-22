@@ -195,9 +195,15 @@
   .page-control .control { grid-column: span 4; }
   .page-control .joints { grid-column: span 5; }
   .page-control .healthmini { grid-column: span 3; }
-  .page-record .session { grid-column: 1 / span 8; grid-row: 1 / span 2; }
-  .page-record .camera { grid-column: 9 / span 4; grid-row: 1; }
-  .page-record .arm { grid-column: 9 / span 4; grid-row: 2; }
+  .page-record .session { grid-column: 1 / span 5; grid-row: 1 / span 2; }
+  .page-record .camera { grid-column: 6 / span 7; grid-row: 1; }
+  .page-record .arm { grid-column: 6 / span 7; grid-row: 2; }
+  /* While recording the pictures grow. Camera and arm stay the same elements: moving them would
+     cut the stream and lose the WebGL drawing. */
+  .is-recording .camera { grid-column: 1 / span 6; grid-row: 1; }
+  .is-recording .arm { grid-column: 7 / span 6; grid-row: 1; }
+  .is-recording .session { grid-column: 1 / -1; grid-row: 2; }
+  .page-control .panel, .page-record .panel { min-width: 0; padding: 14px 16px; }
 
   .datasets-page { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }
   .drawer { width: 380px; }
@@ -212,12 +218,12 @@
   .settings-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 
   @media (max-width: 1280px) {
-    .page-control .control, .page-control .joints { grid-column: span 6; }
-    .page-control .healthmini { grid-column: 1 / -1; }
-    .page-record .session { grid-column: 1 / span 7; }
-    .page-record .camera, .page-record .arm { grid-column: 8 / span 5; }
     .datasets-page { grid-template-columns: minmax(0, 1fr); }
     .drawer { width: auto; order: -1; }
+  }
+  @media (max-width: 1080px) {
+    .page-control .control, .page-control .joints { grid-column: span 6; }
+    .page-control .healthmini { grid-column: 1 / -1; }
   }
   @media (max-width: 900px) {
     .shell { grid-template-columns: 62px minmax(0, 1fr); }
@@ -231,6 +237,10 @@
     .page-control .joints, .page-control .healthmini { grid-column: 1 / -1; }
     .page-record .session, .page-record .camera, .page-record .arm { grid-column: 1 / -1; grid-row: auto; }
     .page-record .session { order: -1; }
+    .page-control .control { order: 1; }  /* camera, arm controls, arm, joints, health */
+    .page-control .arm { order: 2; }
+    .page-control .joints { order: 3; }
+    .page-control .healthmini { order: 4; }
     .diagnostics-page, .settings-page { grid-template-columns: minmax(0, 1fr); }
     .topbar { gap: 10px; padding: 5px 12px; }
     .follow, .readout.torque, .pagetitle { display: none; }
@@ -387,12 +397,15 @@
 
   .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 
-  /* robot controls grid */
-  .keys-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .keys-grid .btn { width: 100%; }
-  .keys-grid .btn.stop { grid-column: 1 / -1; }
-  .rest { margin: 14px 0 0; font-size: 14px; color: var(--ink-2); }
-  .rest.bad { color: var(--warn); }
+  /* arm controls */
+  .mainrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
+  .mainrow .btn { width: 100%; height: auto; min-height: var(--h-lg); padding: 4px 10px; white-space: normal; line-height: 1.2; }
+  .armrest { display: grid; gap: 10px; margin-top: 12px; }
+  .armrest .buttons .btn { flex: 1; }
+  .dots { stroke-width: 3; }
+  .rest { margin: 0; font-size: 14px; color: var(--ink-2); }
+  .rest.offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .rest.bad, .rest .bad { color: var(--warn); }
 
   /* Inline confirmations keep Space available for the emergency stop. */
   .confirm { margin-top: 14px; padding: 14px 16px; color: var(--ink); background: var(--warn-bg); border: var(--bw) solid var(--warn-mark); border-radius: var(--r); }
@@ -406,32 +419,28 @@
     border-radius: var(--r-in);
     overflow: hidden;
   }
-  .screen img { width: 100%; height: 100%; object-fit: contain; }
+  .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .nocam { color: #b9b3a4; font: 500 14px var(--sans); }
   .rec-overlay {
     position: absolute; top: 10px; left: 10px; padding: 3px 8px;
     font: 700 12px var(--sans); color: #fff;
     background: var(--rec-strong); border-radius: var(--r-in);
   }
-  .camfoot {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-top: 10px; font-size: 13px; color: var(--ink-3);
-  }
-  .camfoot .camstats { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .ports { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font: 13px var(--sans); }
   .port { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
   .port::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
   .port.missing { color: var(--warn); }
   .port.missing::before { background: var(--warn-mark); }
-  .camctl { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-  .camera .panel-head { flex-wrap: wrap; }
+  .camhead { display: flex; align-items: center; gap: 8px; }
+  .preview-menu > div { gap: 10px; width: max-content; max-width: min(320px, 80vw); padding: 12px; }
+  .preview-menu .seg { justify-self: start; }
 
   /* 3D view ------------------------------------------------------------------------------------ */
   .view3d {
     display: none; position: relative; width: 100%; aspect-ratio: 4 / 3;
     background: var(--sunken); border-radius: var(--r-in); overflow: hidden;
   }
-  .view3d canvas { width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  .view3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
   .view3d canvas:active { cursor: grabbing; }
   .view3d .views { position: absolute; top: 8px; right: 8px; }
   .has-3d .view3d { display: block; }
@@ -478,6 +487,7 @@
 
   /* joint strips: follower bar grows from the centre, leader is a tick ------------------------ */
   .strips { display: grid; }
+  .joints .strip:not(.head) { height: 27px; }
   .strips > .strip:last-child { border-bottom: 0; }
   .strip {
     display: grid; align-items: center; gap: 12px;
@@ -511,40 +521,57 @@
   .strip.far .delta { color: var(--warn); font-weight: 700; }
 
   /* recording --------------------------------------------------------------------------------- */
-  .recform { display: grid; gap: 14px; }
+  .checks { margin-bottom: 14px; padding-bottom: 14px; border-bottom: var(--bw) solid var(--line); }
+  .checks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--h-sm); }
+  .checks-head .ok { color: var(--ok); }
+  .result { margin-bottom: 14px; padding: 12px 14px; background: var(--ok-bg); border-radius: var(--r); }
+  .result .buttons { margin-top: 10px; }
+  .addto { margin-top: -6px; }
+  .recform { display: grid; gap: 12px; }
   .recform label { display: grid; gap: 5px; align-content: start; }
   .recform label > span { font: 600 13px var(--sans); color: var(--ink-2); }
   .recform input { width: 100%; }
   .recform small { font-size: 13px; color: var(--ink-3); }
   .recform small.bad { color: var(--danger); }
   .recform .nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .recform .nums label { grid-template-rows: auto auto; }
   .recform .btn.primary { margin-top: 4px; }
+  .recstage .mono { text-align: center; }
 
   .record.active { padding: 0; }
-  .recline { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 700 20px var(--sans); }
-  .recphase { padding: 5px 12px; font: 600 13px var(--sans); background: var(--sunken); border-radius: var(--r); }
+  /* read from one or two metres away, with both hands on the arm */
+  .is-recording .session { position: relative; }
+  .is-recording .session .panel-head { position: absolute; top: 14px; right: 16px; margin: 0; }
+  .is-recording .session .panel-head h2 { display: none; }
+  .recline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding-right: 110px; font: 700 28px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+  .recphase { padding: 5px 14px; font: 700 20px/1.3 var(--sans); background: var(--sunken); border-radius: var(--r); }
   .recphase.recording { color: #fff; background: var(--rec-strong); }
   .recphase.ready { color: var(--ok); background: var(--ok-bg); }
   .recphase.approach { color: var(--info); background: var(--info-bg); }
   .recphase.countdown, .recphase.saving, .recphase.finalizing { color: var(--warn); background: var(--warn-bg); }
-  .rectask { margin: 6px 0 12px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .rectask { margin: 4px 0 8px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
 
-  .recstage { display: grid; align-content: center; min-height: 150px; margin-bottom: 14px; }
-  .recstage .stage { font-size: 16px; font-weight: 600; text-align: center; }
+  .recstage { display: grid; align-content: center; min-height: 84px; margin-bottom: 12px; }
+  .recstage .stage { font-size: 20px; font-weight: 600; text-align: center; }
   .recstage.ready .stage { color: var(--ok); font-size: 20px; }
   .recstage .stage.bad { color: var(--danger); font-size: 13px; margin-top: 6px; }
   .queued { color: var(--info) !important; font-size: 13px !important; margin-top: 4px; }
-  .recstage .countdown { font: 700 120px/1 var(--sans); font-variant-numeric: tabular-nums; text-align: center; color: var(--ink); }
+  .recstage .countdown { font: 700 80px/1 var(--sans); font-variant-numeric: tabular-nums; text-align: center; color: var(--ink); }
   .recbar { height: 12px; background: var(--sunken); border: var(--bw) solid var(--line); border-radius: 6px; overflow: hidden; }
   .recbar .fill { height: 100%; width: 0; background: var(--rec); transition: none; }
-  .recmeta { display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px; }
-  .record.active .buttons .btn.primary { flex: 1 1 100%; }
+  .recmeta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; margin-top: 6px; font: 700 28px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+  .recmeta span + span { font-size: 16px; font-weight: 500; color: var(--ink-2); }
+  .record.active .buttons .btn.primary { flex: 2 1 220px; }
   .record.active .buttons .btn:not(.primary) { flex: 1; }
-  .keys { margin-top: 12px; font: 13px var(--sans); }
+  .keys { margin-top: 10px; font: 13px var(--sans); }
 
   /* health ------------------------------------------------------------------------------------ */
-  .arm-health + .arm-health { margin-top: 14px; padding-top: 14px; border-top: var(--bw) solid var(--line); }
-  .arm-health-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .arm-health-values { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 18px; }
+  .arm-health-values small { font-size: 13px; color: var(--ink-3); }
+  .arm-health-values .warn b { color: var(--warn); }
+  .arm-health-values .stop b { color: var(--danger); }
+  .arm-health + .arm-health { margin-top: 12px; padding-top: 12px; border-top: var(--bw) solid var(--line); }
+  .arm-health-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
   .arm-health-head strong { font: 600 14px var(--sans); color: var(--ink-2); text-transform: capitalize; }
   .volt { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 10px; }
   .volt-value { font: 600 24px/1.2 var(--sans); }
@@ -726,8 +753,9 @@
   .flow .done .n { color: inherit; }
 
   .bignum { font: 600 24px/1.3 var(--sans); overflow-wrap: anywhere; }
-  .preflight { display: grid; gap: 4px; margin-bottom: 14px; font-size: 13px; }
-  .preflight li { display: flex; gap: 10px; }
+  .preflight { display: grid; gap: 4px; margin-top: 8px; font-size: 14px; }
+  .preflight li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+  .preflight .what { flex: 1; min-width: 0; }
   .preflight .ok .mark { color: var(--ok); }
   .preflight .bad { color: var(--danger); }
   .field-error { display: block; margin-top: 4px; }
@@ -747,6 +775,45 @@
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 10px; }
   .tile { padding: 10px 12px; border: var(--bw) solid var(--line); border-radius: var(--r); }
   .tile .label { font: 13px var(--sans); color: var(--ink-3); }
+  /* Diagnostics */
+  .diagnostics-page { grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .diagnostic-status {
+    display: flex; align-items: baseline; gap: var(--s2); padding: 10px 14px;
+    background: var(--sunken); border-radius: var(--r); overflow-wrap: anywhere;
+  }
+  .diagnostic-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .diagnostic-status.ok { background: var(--ok-bg); color: var(--ok); }
+  .diagnostic-status.warn { background: var(--warn-bg); color: var(--warn); }
+  .diagnostic-status.danger { background: var(--danger-bg); color: var(--danger); }
+  .diagnostic-issues { display: flex; gap: 4px 16px; flex-wrap: wrap; }
+  .diagnostic-issues a { color: inherit; text-decoration: none; }
+  .diagnostic-issues a:hover { text-decoration: underline; }
+  .diagnostic-issues b { margin-left: 6px; white-space: nowrap; }
+  .diagnostics-page .tabs { column-gap: clamp(10px, 2vw, 26px); }
+  .diagnostics-summary { margin-top: 6px; }
+  .diagnostic-flag {
+    display: inline-grid; place-items: center; margin-left: 6px; border-radius: 50%;
+    width: 16px; height: 16px; font: 700 12px var(--sans); color: var(--warn); background: var(--warn-bg);
+  }
+  .diagnostic-arms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .diagnostic-arms .arm-health + .arm-health { border: 0; padding: 0; margin: 0; }
+  .diagnostic-arms .arm-health { min-width: 0; }
+  .diagnostic-arms .arm-health-head, .diagnostics-page .panel-head { flex-wrap: wrap; }
+  .diagnostic-arms .temps { margin-bottom: 6px; }
+  .diagnostics-page .old-readings .diagnostic-arms { opacity: .85; }
+  .diagnostics-page .old-readings .volt:not(.stop, .warn) .volt-fill { background: var(--line-2); }
+  .diagnostics-page .old-readings .mark.good { color: var(--ink-3); }
+  .diagnostics-page .diagnostic-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); }
+  .diagnostic-tiles .tile { display: flex; flex-direction: column; gap: 4px; }
+  .diagnostic-tiles .tile .diagnostic-spark { margin-top: auto; }
+  @media (max-width: 1000px) {
+    .diagnostic-arms { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 520px) {
+    .diagnostic-arms .temps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .diagnostics-page .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
+    .diagnostics-page .tabs a { justify-content: center; text-align: center; font-size: 14px; }
+  }
   .diagnostic-tiles { margin-top: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
   .diagnostic-tiles .tile { min-width: 0; overflow-wrap: anywhere; }
   .diagnostic-tiles .bignum { font-size: 20px; }
@@ -825,8 +892,21 @@
 
 /* ---------------------------------------------------------------------------------------- */
 @layer states {
-  /* here, not in layout: it must win over the component rule */
-  .page-record .camctl { display: none; }
+  /* Control and Record fit the window: the pictures take the height that is left.
+     Here, not in layout: it must win over the ratio that the components give a picture. */
+  @media (min-width: 1081px) {
+    .main { display: flex; flex-direction: column; min-height: 100dvh; }
+    .content { width: 100%; }  /* in a flex column the auto margins would shrink it to its text */
+    .page-control, .page-record { flex: 1; align-items: stretch; padding-bottom: 20px; }
+    .page-control, .is-recording { grid-template-rows: minmax(240px, 1fr) auto; }
+    .page-record:not(.is-recording) { grid-template-rows: repeat(2, minmax(200px, 1fr)); }
+    .page-record:not(.is-recording) .session { overflow: auto; contain: size; }
+    .page-control .camera, .page-control .arm, .page-record .camera, .page-record .arm { display: flex; flex-direction: column; min-height: 0; }
+    .page-control .screen, .page-record .screen, .page-control .view3d, .page-record .view3d { flex: 1; min-height: 0; aspect-ratio: auto; }
+    .page-record .recform .btn.primary { position: sticky; bottom: 0; box-shadow: 0 -8px 0 var(--surface), 0 18px 0 var(--surface); }
+    .page-control .pose, .page-record .pose { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    .page-control .schematic, .page-record .schematic { height: 100%; }
+  }
 
   /* emergency stop latched: red rule under the command bar */
   body[data-state="ESTOP"] .topbar { border-bottom-color: var(--estop); box-shadow: inset 0 -3px 0 var(--estop); }

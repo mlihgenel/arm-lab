@@ -6,6 +6,49 @@ const recordMixin = {
     recordingActive() {
       return RECORD_STATES.includes(this.status.state) && Boolean((this.status.job || {}).dataset);
     },
+    checksOpen: false, // the finished checklist, unfolded by hand
+    recordEnds: 0,
+    recordResult: null, // {id, name, text} of the recording that just ended
+    // ``loaded``: the dataset list being read anew. The count is what the dataset holds now, so
+    // discarded episodes are not in it; after an emergency stop or an error the banner speaks.
+    async observeRecordingEnd(before, loaded) {
+      this.recordResult = null;
+      const request = this.datasetsRequest;
+      const end = ++this.recordEnds; // a later recording, or another page, ends this one's turn
+      const ended = () => this.status.state === "IDLE" && end === this.recordEnds;
+      if (!before.dataset || !RECORD_STATES.includes(before.state) || !ended()) return;
+      await loaded;
+      if (request !== this.datasetsRequest && ended()) await this.loadDatasets(); // a newer question replaced ours
+      if (this.datasetsError || !ended()) return;
+      const row = this.datasetRows().find((d) => d.name === before.dataset && d.writable);
+      this.recordResult = { id: row?.id || null, name: before.dataset,
+        text: row ? T.recordResult(row.episodes) : T.recordNothing };
+    },
+    resultRow() { return this.datasetRows().find((d) => d.id === this.recordResult?.id) || null; },
+    recordMore() {
+      const row = this.resultRow();
+      this.recordResult = null;
+      if (row) this.continueRecording(row);
+    },
+    newRecording() {
+      const first = defaultDatasetName();
+      let name = first;
+      for (let n = 2; this.datasetExists(name); n++) name = `${first}_${n}`;
+      this.recordResult = null;
+      this.form = { ...this.form, dataset: name, append: false };
+      this.recordFormChanged();
+      this.saveForm();
+    },
+    // The dataset that already has the name in the form, when episodes can be added to it.
+    appendableRow() {
+      if (this.form.append) return null;
+      return this.datasetRows().find((d) => d.name === this.form.dataset && d.canContinue) || null;
+    },
+    recordEstimate() {
+      const { episodes, episode_s: seconds } = this.form;
+      if (this.formErrors().episodes || this.formErrors().episode_s) return "";
+      return T.recordEstimate(roughTime(episodes * seconds));
+    },
     recDotShown() { return this.status.state === "RECORDING" && this.phase() === "recording"; },
     saveForm() {
       // "append" is a one-off choice made on the Datasets page, not a preference
@@ -109,8 +152,16 @@ const recordMixin = {
     recordFieldError(field) {
       return this.formErrors()[field] || this.recordError("record_start", field);
     },
+    justRecorded() {
+      return Boolean(this.recordResult?.id) && !this.form.append && this.form.dataset === this.recordResult.name;
+    },
+    // The form keeps the name of the recording that just ended: that is no mistake of the user.
+    nameError() { return this.justRecorded() ? "" : this.recordFieldError("dataset"); },
+    nameHint() { return this.justRecorded() ? T.justRecorded : T.datasetHint; },
     formValid() { return Object.values(this.formErrors()).every((x) => !x); },
-    recordStartEnabled() { return this.allowed("record_start") && this.formValid(); },
+    recordStartEnabled() {
+      return this.allowed("record_start") && this.formValid() && !this.restSaveConfirming;
+    },
     async recordStart() {
       if (!this.recordStartEnabled()) return;
       this.saveForm();

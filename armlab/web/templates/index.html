@@ -55,14 +55,7 @@
 <!-- include: shell/banners.html -->
 </div>
 
-<main class="content" :class="`page-${page}`">
-
-  <ol class="flow" x-show="page === 'control'" :aria-label="T.workflow">
-    <template x-for="s in flowSteps()" :key="s.number">
-      <li :class="s.state"><a :href="s.href">
-        <span class="mono n" x-text="s.number"></span> <span x-text="s.label"></span></a></li>
-    </template>
-  </ol>
+<main class="content" :class="{ [`page-${page}`]: true, 'is-recording': page === 'record' && recordingActive() }">
 
 <!-- include: parts/camera.html -->
 

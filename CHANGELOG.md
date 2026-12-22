@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Find issues by tab in Diagnostics and run installation checks under Computer.
 - Preview and import LeRobot v3.0 datasets from a folder or Hugging Face in the panel or with `armlab dataset import`.
 - See the agent's Hugging Face account in Settings and review the account and visibility before uploading.
 - View local upload status in Datasets and check the Hub on request.
@@ -25,6 +26,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.
 - The menu shows how many background tasks are waiting or running, and a notice tells when one ends while another page is open.
 - The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
+
+- Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.
+- Record shows what is missing with the button that solves it, enlarges camera and arm while recording, and says at the end how many episodes the dataset has.
 
 ### Fixed
 

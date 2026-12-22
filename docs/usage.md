@@ -27,17 +27,33 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 
 | Page | What is there |
 |---|---|
-| Control | Workflow steps, camera, arm view, robot controls, joints, a health summary |
-| Record | A pre-flight checklist and the recording form, or the running session; camera and arm |
+| Control | Camera, arm view, arm controls, joints, a health summary |
+| Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
 | Datasets | The dataset list; click a name for its details |
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
-| Diagnostics | Robot health, calibration, loop timing, camera, system and connection measurements, the log |
+| Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
 | Settings | Colour theme, sound, the device configuration and versions |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams
 only on the Control and Record pages.
+
+### Diagnostics
+
+Follow an issue in the summary to see its measurements. **Not measured right now** means
+the panel has no fresh status. The last 60 seconds of graphs stay available as you switch
+tabs. Bookmark a tab directly, for example `#/diagnostics/cameras`.
+
+- **Arms** shows both ports, supply voltage, servo temperatures and calibration differences.
+  Writing calibration to the motors still requires confirmation.
+- **Cameras** shows frame age and recording readiness for each camera. A preview that is
+  not streaming has no current preview rate.
+- **Control loop** shows timing, jitter and the last emergency stop latency.
+- **Computer** shows processor and disk measurements. Open **Installation checks** here
+  to see the cached result. Select **Run checks** to request a new check.
+- **Connection** shows message age, round-trip time and the number of open panels.
+- **Log** keeps the latest 50 entries. Choose **Errors** to hide other entries.
 
 ### Command bar
 
@@ -55,17 +71,25 @@ only on the Control and Record pages.
   never moved automatically afterwards. By default the arm holds its
   position with torque on (`estop_mode: hold`, [configuration.md](configuration.md#safetyyaml)).
 
+### Arm controls
+
+The large button is the next step: **Connect**, then **Start teleop**. While something runs it only
+names it, and during a recording it is a link to it. **Stop** has its own place beside it and
+never moves. Right after the large button changes it takes no click for 0.8 seconds, so a double
+click on **Connect** cannot start teleop. **Save rest pose** and **Disconnect** are in the **⋯** menu.
+
 ### Camera
 
-Shows the first configured camera. The header has a preview rate (off, 2, 10, 15, 30 fps) and a
-width (320 or 640 px), and a button that opens a single frame in a new tab.
+Shows the first configured camera. **Snapshot** opens a single frame in a new
+tab. On the Control page the **Preview** menu has the preview rate (off, 2, 10, 15, 30 fps) and the
+width (320 or 640 px).
 
 - The rate is an upper limit. A slower camera sets the pace.
 - Lower rates and 320 px cost less CPU and bandwidth. 30 fps needs roughly three times the
   bandwidth of 10 fps. Pick 10 or 2 fps on a slow link or when the device CPU is high.
 - The choice does not affect recorded datasets. It returns to the device file's `preview.fps` and
   `preview.width` when the agent restarts.
-- The line under the picture shows the preview rate, the age of the newest camera frame and the
+- The menu also shows the measured preview rate, the age of the newest camera frame and the
   age of the preview frame. A CPU readout shows the load on the device: *agent* is the arm-lab
   process (100 means one full core, like `top`); *device* is the share of all cores (Linux only).
 - During recording the preview follows `preview.during_recording` (`off`, `low`, `normal`).
@@ -105,11 +129,16 @@ Fill in the form while connected and idle:
 
 | Field | Meaning |
 |---|---|
-| Dataset name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit. An existing name is refused |
+| Dataset name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit. An existing name is refused, but you can add episodes to that dataset |
 | Task | Free text, 1 to 200 characters, stored with the dataset |
 | Episodes | 1 to 500 |
 | Episode length | 1 to 600 seconds |
 | Countdown | 0 to 10 seconds before each episode; 0 turns it off |
+
+The list above the form shows what a recording needs. A line that is not met has the button that
+solves it, for example **Connect** or **Reconnect camera**; when nothing is missing the list folds to
+**Ready to record**. For a finished dataset that was
+recorded here, **Add to it** appears under its name; an imported one does not take new episodes.
 
 Press **Start recording** on the Record page. The follower moves to the leader's pose, then you pace the episodes:
 
@@ -132,6 +161,9 @@ Keyboard shortcuts while a recording is active (not while typing in a field):
 **Finish recording** saves the running episode if it is at least 1 second long, and closes the
 dataset. The **Stop** button during recording discards the running episode instead. The sound
 toggle turns the countdown and recording beeps on or off.
+
+When the recording ends, the page shows how many episodes the dataset now has, and leads to it, to
+more episodes or to a new recording.
 
 If the camera stops during an episode, that episode is discarded and the session stays open in
 **Ready**; episodes already saved are kept. Record the episode again once the picture is back. A

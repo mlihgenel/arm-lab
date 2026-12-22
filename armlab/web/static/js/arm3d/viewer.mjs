@@ -126,6 +126,7 @@ async function start(host, card, source) {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    renderer.render(scene, camera); // setSize empties the canvas: never show that
     dirty = true;
   }
 

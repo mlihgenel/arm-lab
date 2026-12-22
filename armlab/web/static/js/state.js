@@ -50,6 +50,7 @@ const CAM_RETRY_MS = 2000;
 const DATASET_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DATASETS_URL = "/api/datasets";
 const RECORD_STATES = ["RECORDING", "RESETTING", "SAVING"];
+const MAIN_ACTION_WAIT_MS = 800; // after the main button changed its meaning
 const FORM_KEY = "armlab.recordForm";
 const FORM_LIMITS = { episodes: [1, 500], episode_s: [1, 600], countdown_s: [0, 10] };
 const AUDIO_KEY = "armlab.audio";

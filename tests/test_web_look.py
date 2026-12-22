@@ -94,6 +94,7 @@ class Primaries(HTMLParser):
 
 # These replace each other: a form is open, or the page's own button shows.
 TAKE_TURNS = {
+    "control.html": 2,  # the main button, and the link to a running recording
     "record.html": 2,  # the form before a recording, "next" during it
     "datasets.html": 2,  # continue recording, the upload form
 }

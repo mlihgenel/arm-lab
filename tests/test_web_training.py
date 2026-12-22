@@ -833,12 +833,7 @@ def test_a_training_is_cancelled_only_after_a_second_look():
     )
 
 
-def test_send_and_train_are_open_steps_of_the_workflow():
-    _run_panel_script("""
-    const steps = view.flowSteps();
-    assert.ok(steps.every((s) => s.state !== "soon"));
-    assert.equal(steps[4].href, "#/datasets");
-    """)
+def test_the_training_form_and_its_review_are_in_the_page():
     html = panel_page.html()
     for part in ("#/training/new/dataset/", "reviewTraining()", "approveTraining()"):
         assert part in html
@@ -1074,11 +1069,15 @@ def test_old_job_and_model_links_lead_to_their_new_pages():
     _run_panel_script(
         SETUP
         + """
+    // in place of the old entry: Back must not lead into the same address again
+    const moves = [];
+    globalThis.history = { replaceState: (a, b, url) => { location.hash = url; moves.push(url); } };
     for (const [old, page, now] of [["#/jobs", "activity", "#/activity"],
       ["#/models", "training", "#/training/models"], ["#/models/", "training", "#/training/models"],
       ["#/models/0123456789ab", "training", "#/training/model/0123456789ab"]]) {
       await go(old);
       assert.equal(location.hash, now);
+      assert.equal(moves.pop(), now);
       assert.equal(view.page, page);
     }
     assert.equal(view.modelId, "0123456789ab");
