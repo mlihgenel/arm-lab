@@ -808,6 +808,29 @@ def test_enter_inside_a_dataset_never_advances_a_recording():
     )
 
 
+def test_recording_shortcuts_never_fire_on_other_pages_with_body_focus():
+    _run_panel_script(
+        """
+    const calls = [];
+    view.recordingActive = () => true;
+    view.recordNext = () => calls.push("next");
+    view.askRerecord = () => calls.push("rerecord");
+    view.askStop = () => calls.push("stop");
+    view.estop = () => calls.push("estop");
+    const body = { tagName: "BODY", closest: () => null };
+    for (const p of ["datasets", "training", "activity", "settings"]) {
+      view.page = p;
+      for (const k of ["Enter", "ArrowRight", "ArrowLeft", "Escape"]) {
+        view.onKey({ key: k, code: k, target: body, repeat: false, preventDefault() {} });
+      }
+      assert.deepEqual(calls, [], "recording shortcuts must not fire on " + p);
+    }
+    view.onKey({ key: " ", code: "Space", target: body, repeat: false, preventDefault() {} });
+    assert.deepEqual(calls, ["estop"], "Space still triggers E-STOP on other pages");
+    """
+    )
+
+
 def test_an_open_menu_keeps_the_keys_and_a_closed_one_gives_them_back():
     _run_panel_script(
         """

@@ -8,6 +8,39 @@ const RECORDING_KEYS = [
   "loop.record_hz", "record.streaming_encode",
 ];
 const STORAGE_KEYS = ["datasets.write_root", "datasets.read_roots"];
+const ALL_DRAFT_KEYS = [...RECORDING_KEYS, ...STORAGE_KEYS, "max_job_usd"];
+const NUMERIC_SETTINGS_KEYS = ["preview.fps", "preview.width", "preview.quality", "loop.record_hz"];
+
+function settingsValuesEqual(key, a, b) {
+  if (key === "datasets.read_roots") return sameList(a || [], b || []);
+  if (key === "record.streaming_encode") return Boolean(a) === Boolean(b);
+  if (NUMERIC_SETTINGS_KEYS.includes(key)) return Number(a) === Number(b);
+  if (key === "max_job_usd") return String(a ?? "").trim() === String(b ?? "").trim();
+  return String(a ?? "") === String(b ?? "");
+}
+
+function mergeSettingsDraft(prevData, nextData, currentDraft, resetKeys = []) {
+  if (!currentDraft || !prevData) return cloneDraft(nextData);
+  const prevDraft = cloneDraft(prevData);
+  const nextDraft = cloneDraft(nextData);
+  const resetSet = new Set(resetKeys);
+  const merged = {
+    ...currentDraft,
+    "datasets.read_roots": Array.isArray(currentDraft["datasets.read_roots"])
+      ? [...currentDraft["datasets.read_roots"]]
+      : [],
+  };
+  for (const key of ALL_DRAFT_KEYS) {
+    if (resetSet.has(key) || settingsValuesEqual(key, currentDraft[key], prevDraft[key])) {
+      merged[key] = key === "datasets.read_roots" ? [...nextDraft[key]] : nextDraft[key];
+    }
+  }
+  return merged;
+}
+
+function isFileChangedConflict(status, message) {
+  return status === 409 && /changed|reload/i.test(String(message || ""));
+}
 
 function cloneDraft(data) {
   const v = data?.device?.values || {};
@@ -41,15 +74,16 @@ const settingsMixin = {
     settingsConflict: false,
     settingsNotice: "",
     settingsAsk: 0,
-    settingsLimitAsk: null, // {amount, current}
+    settingsLimitAsk: null, // {amount, current, revision}
     trashEmptyAsk: null, // [entry, ...] confirmed snapshot
     trashBusy: false,
     trashError: "",
 
-    async loadSettings(forceReset = false) {
+    async loadSettings(opts = {}) {
+      const { resetKeys = [], clearError = false } = opts && typeof opts === "object" ? opts : {};
       const mine = ++this.settingsAsk;
       this.settingsLoading = true;
-      if (forceReset) {
+      if (clearError) {
         this.settingsError = "";
         this.settingsConflict = false;
       }
@@ -62,39 +96,35 @@ const settingsMixin = {
         }
         const data = await r.json();
         if (mine !== this.settingsAsk) return;
-        const prevTrash = (this.settingsData?.storage?.trash || []).map((t) => t.entry);
+        const prev = this.settingsData;
+        const prevTrash = (prev?.storage?.trash || []).map((t) => t.entry);
         const nextTrash = (data.storage?.trash || []).map((t) => t.entry);
         if (this.trashEmptyAsk && !sameList(prevTrash, nextTrash)) this.trashEmptyAsk = null;
-        const dirtyAny = !forceReset && this.settingsDraft && (
-          this.settingsSectionDirty("recording") || this.settingsSectionDirty("storage") ||
-          this.settingsSectionDirty("training")
-        );
+        if (this.settingsLimitAsk && prev?.training?.revision !== data.training?.revision) {
+          this.settingsLimitAsk = null;
+        }
         this.settingsData = data;
-        if (!this.settingsDraft || forceReset || !dirtyAny) {
-          this.settingsDraft = cloneDraft(data);
-          this.settingsKeepOldRoot = true;
+        this.settingsDraft = mergeSettingsDraft(prev, data, this.settingsDraft, resetKeys);
+        if (resetKeys.includes("datasets.write_root")) this.settingsKeepOldRoot = true;
+        if (clearError) {
+          this.settingsError = "";
           this.settingsConflict = false;
         }
-        if (forceReset) this.settingsError = "";
       } catch (e) {
         if (mine === this.settingsAsk) this.settingsError = T.netError;
       } finally {
         if (mine === this.settingsAsk) this.settingsLoading = false;
       }
     },
+    reloadSettings() {
+      return this.loadSettings({ clearError: true });
+    },
     settingsKeyChanged(key) {
       if (!this.settingsData || !this.settingsDraft) return false;
-      if (key === "max_job_usd") {
-        return String(this.settingsDraft.max_job_usd ?? "").trim() !== String(this.settingsData.training?.max_job_usd ?? "").trim();
-      }
-      const saved = this.settingsData.device?.values?.[key];
-      const cur = this.settingsDraft[key];
-      if (key === "datasets.read_roots") return !sameList(saved || [], cur || []);
-      if (key === "record.streaming_encode") return Boolean(saved) !== Boolean(cur);
-      if (["preview.fps", "preview.width", "preview.quality", "loop.record_hz"].includes(key)) {
-        return Number(saved) !== Number(cur);
-      }
-      return String(saved ?? "") !== String(cur ?? "");
+      const saved = key === "max_job_usd"
+        ? this.settingsData.training?.max_job_usd
+        : this.settingsData.device?.values?.[key];
+      return !settingsValuesEqual(key, saved, this.settingsDraft[key]);
     },
     settingsSectionDirty(section) {
       if (section === "recording") return RECORDING_KEYS.some((k) => this.settingsKeyChanged(k));
@@ -179,13 +209,13 @@ const settingsMixin = {
         if (!r.ok) {
           const why = await refusalReason(r);
           this.settingsError = why;
-          if (r.status === 409) this.settingsConflict = true;
+          if (isFileChangedConflict(r.status, why)) this.settingsConflict = true;
           return;
         }
         const res = await r.json();
         this.settingsPicker = null;
         this.settingsNotice = res.backup ? T.settingsSavedBackup(res.backup) : T.settingsSaved;
-        await this.loadSettings(true);
+        await this.loadSettings({ resetKeys: section === "recording" ? RECORDING_KEYS : STORAGE_KEYS });
         this.loadConfig();
         if (section === "storage") this.loadDatasets();
       } catch (e) {
@@ -233,17 +263,10 @@ const settingsMixin = {
       if (!this.settingsDraft) return;
       this.settingsDraft["datasets.read_roots"] = this.settingsDraft["datasets.read_roots"].filter((p) => p !== path);
     },
-    async saveTrainingLimit(event, confirmIncrease = false) {
-      if (event?.detail > 1 || !this.settingsCanSave("training")) return;
-      const amount = String(this.settingsDraft.max_job_usd ?? "").trim();
-      const current = String(this.settingsData.training?.max_job_usd ?? "").trim();
-      const numAmount = Number(amount);
-      const numCurrent = Number(current);
-      if (!confirmIncrease && Number.isFinite(numAmount) && Number.isFinite(numCurrent) && numAmount > numCurrent) {
-        this.settingsLimitAsk = { amount, current };
-        return;
-      }
+    onTrainingLimitInput() {
       this.settingsLimitAsk = null;
+    },
+    async _postTrainingLimit(amount, revision, confirmIncrease) {
       this.settingsSaving = true;
       this.settingsError = "";
       this.settingsConflict = false;
@@ -254,26 +277,42 @@ const settingsMixin = {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             max_job_usd: amount,
-            revision: this.settingsData.training.revision,
+            revision,
             confirm_increase: Boolean(confirmIncrease),
           }),
         });
         if (!r.ok) {
           const why = await refusalReason(r);
           this.settingsError = why;
-          if (r.status === 409) this.settingsConflict = true;
+          if (isFileChangedConflict(r.status, why)) this.settingsConflict = true;
           return;
         }
         this.settingsNotice = T.settingsSaved;
-        await this.loadSettings(true);
+        await this.loadSettings({ resetKeys: ["max_job_usd"] });
       } catch (e) {
         this.settingsError = T.netError;
       } finally {
         this.settingsSaving = false;
       }
     },
-    confirmTrainingLimit(event) {
-      return this.saveTrainingLimit(event, true);
+    async saveTrainingLimit(event) {
+      if (event?.detail > 1 || !this.settingsCanSave("training")) return;
+      const amount = String(this.settingsDraft.max_job_usd ?? "").trim();
+      const current = String(this.settingsData.training?.max_job_usd ?? "").trim();
+      const numAmount = Number(amount);
+      const numCurrent = Number(current);
+      if (Number.isFinite(numAmount) && Number.isFinite(numCurrent) && numAmount > numCurrent) {
+        this.settingsLimitAsk = { amount, current, revision: this.settingsData.training.revision };
+        return;
+      }
+      this.settingsLimitAsk = null;
+      await this._postTrainingLimit(amount, this.settingsData.training.revision, false);
+    },
+    async confirmTrainingLimit(event) {
+      if (event?.detail > 1 || !this.settingsLimitAsk || this.settingsSaving || !this.operator) return;
+      const { amount, revision } = this.settingsLimitAsk;
+      this.settingsLimitAsk = null;
+      await this._postTrainingLimit(amount, revision, true);
     },
     async restoreTrashEntry(entry) {
       if (!this.operator || this.trashBusy) return;

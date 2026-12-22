@@ -142,7 +142,7 @@ Use Python **3.12** for new installs (`pip install ".[lerobot]"` installs LeRobo
 | `armlab serve` / `start \| stop \| status \| logs` | Run the agent in the foreground or manage the background daemon |
 | `armlab connect HOST [--setup]` | Start the agent on a remote computer over SSH and open a tunneled panel |
 | `armlab panel [--url]` | Open or print a one-time pairing link for the running agent |
-| `armlab dataset list \| validate \| repair \| delete \| restore` | Inspect, verify, recover after a crash, or trash/restore datasets |
+| `armlab dataset list \| import \| revision \| validate \| repair \| delete \| restore` | Inspect, import, verify, recover after a crash, or trash/restore datasets |
 | `armlab send NAME --hub \| --to TARGET` | Preview diff and upload to Hugging Face Hub or copy over SSH/rsync |
 | `armlab train plan \| start \| status \| models \| cancel` | Train ACT on Hugging Face Jobs (paid) after approving the highest cost; go on from an earlier model with `--from` |
 | `armlab benchmark [--attach] [--compare A B]` | Read-only control-loop timing report (isolated mock by default) |
@@ -151,7 +151,7 @@ Use Python **3.12** for new installs (`pip install ".[lerobot]"` installs LeRobo
 
 ## Project status
 
-arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 1,300+ automated tests. Hub dataset versioning and training on Hugging Face Jobs are on `main` and not released yet; Colab is planned next.
+arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 2,100+ automated tests. Hub dataset versioning and training on Hugging Face Jobs are on `main` and not released yet; Colab is planned next.
 
 ---
 

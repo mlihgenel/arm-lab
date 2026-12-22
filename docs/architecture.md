@@ -115,7 +115,8 @@ The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts a
 
 ## Panel
 
-The panel is static HTML, CSS and one JavaScript file with a vendored Alpine.js: no build step,
+The panel is server-assembled HTML templates (`armlab/web/templates/`), layered CSS and modular
+JavaScript files (`armlab/web/static/js/`) with vendored Alpine.js and Three.js: no build step,
 no CDN, so it works offline through a tunnel. Two update paths keep it smooth:
 
 - **Hot path** (`requestAnimationFrame`): the arm schematic, dials, joint strips and recording

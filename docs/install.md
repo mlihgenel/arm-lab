@@ -223,7 +223,7 @@ a command as administrator for you. For scripts and the panel, `armlab doctor --
 same checks as data: `ok`, the counts, and a list of `{id, status, name, detail, fix}` with
 stable ids such as `follower_port`. The exit code is 1 when a check fails.
 
-In the panel, open **Settings → Installation checks** and press **Run checks**. The report comes
+In the panel, open **Diagnostics → Computer**, expand **Installation checks** and press **Run checks**. The report comes
 from the agent’s computer, including the port it actually uses. The panel caches the result for
 30 seconds and masks local paths and credentials. Use the terminal command for exact local paths.
 

@@ -23,12 +23,12 @@ closes and the same panel is ready. No arm moves and no motor is powered by this
 **After that**, `armlab open` goes straight to the device you opened last. If that device is gone
 or cannot be opened, the list comes back with the reason.
 
-**Another device:** disconnect the arms, then **Settings → Change device**, or run
+**Another device:** disconnect the arms, then **Settings → Device → Change device**, or run
 `armlab open --choose`. Choosing another device on this computer stops the agent of the previous
 one, but only an agent that `armlab start` or `armlab open` started, with its arms disconnected and
 nothing being recorded. Anything else is left alone and the page says why.
 
-**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Re-run setup**.
+**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Device → Re-run setup**.
 Cancel goes back without changing the device file.
 
 Keep the terminal open: it holds the device list and the SSH tunnel. Ctrl-C closes both; agents
@@ -179,9 +179,9 @@ parks the arm. Logs: `journalctl --user -u armlab`.
 
 - The agent loads LeRobot and PyTorch in the background when it starts, so it holds a few hundred
   MB even before you press Connect.
-- The preview is the main cost. Lower the rate (10 or 2 fps) or the width (320 px) in the camera
-  header on a slow link or a busy CPU. Recording is not affected. The CPU readout under the camera
-  shows the load on the device.
+- The preview is the main cost. Lower the rate (10 or 2 fps) or the width (320 px) in the camera's
+  **Preview** menu on a slow link or a busy CPU. Recording is not affected. The **Preview** menu
+  (and **Diagnostics → Computer**) shows the CPU load on the device.
 - Wi-Fi power saving can cause stutter in the preview and late status updates. On Linux you can
   turn it off for the interface (for example `sudo iw dev wlan0 set power_save off`). A wired link
   is better for recording sessions.

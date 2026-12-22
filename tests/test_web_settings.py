@@ -299,3 +299,165 @@ def test_late_answer_does_not_overwrite_typed_values():
     assert.equal(view.settingsDraft["preview.fps"], 22);
     """
     )
+
+
+def test_the_confirmed_limit_is_the_one_sent():
+    _run_panel_script(
+        _SAMPLE
+        + """
+    view.operator = true;
+    const sent = [];
+    globalThis.fetch = async (url, opts) => {
+      if (opts?.body) sent.push([url, JSON.parse(opts.body)]);
+      if (url === "/api/settings") return { ok: true, json: async () => sampleSettings() };
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    await view.loadSettings();
+    view.settingsDraft.max_job_usd = "15";
+    await view.saveTrainingLimit();
+    assert.equal(view.settingsLimitAsk.amount, "15");
+    assert.equal(view.settingsLimitAsk.revision, "rev-train-1");
+    // Even if the draft and server revision mutate while the dialog is open,
+    // confirming sends the exact amount and revision that were shown.
+    view.settingsDraft.max_job_usd = "500";
+    view.settingsData.training.revision = "rev-train-99";
+    await view.confirmTrainingLimit();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(sent[0][1])), {
+      max_job_usd: "15", revision: "rev-train-1", confirm_increase: true,
+    });
+    """
+    )
+
+
+def test_typing_closes_the_limit_question():
+    html = panel_page.render()
+    assert 'id="set-limit-usd"' in html
+    assert "onTrainingLimitInput" in html
+    _run_panel_script(
+        _SAMPLE
+        + """
+    view.operator = true;
+    let current = sampleSettings();
+    globalThis.fetch = async (url) => {
+      if (url === "/api/settings") return { ok: true, json: async () => current };
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    await view.loadSettings();
+    view.settingsDraft.max_job_usd = "15";
+    await view.saveTrainingLimit();
+    assert.ok(view.settingsLimitAsk);
+    view.onTrainingLimitInput();
+    assert.equal(view.settingsLimitAsk, null);
+    // Also closes if training.revision changes on refresh.
+    await view.saveTrainingLimit();
+    assert.ok(view.settingsLimitAsk);
+    current = sampleSettings({ training: { max_job_usd: "12.00", revision: "rev-train-2" } });
+    await view.loadSettings();
+    assert.equal(view.settingsLimitAsk, null);
+    """
+    )
+
+
+def test_saving_one_section_keeps_what_was_typed_in_another():
+    _run_panel_script(
+        _SAMPLE
+        + """
+    view.operator = true;
+    view.connected = true;
+    view.status = { state: "DISCONNECTED" };
+    let current = sampleSettings();
+    globalThis.fetch = async (url, opts) => {
+      if (url === "/api/settings") return { ok: true, json: async () => current };
+      if (url === "/api/settings/training") {
+        const body = JSON.parse(opts.body);
+        current = sampleSettings({
+          training: { max_job_usd: body.max_job_usd, revision: "rev-train-2" },
+        });
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    await view.loadSettings();
+    view.settingsDraft["datasets.write_root"] = "/data/unsaved_folder";
+    view.settingsDraft.max_job_usd = "5";
+    await view.saveTrainingLimit();
+    assert.equal(view.settingsDraft.max_job_usd, "5");
+    assert.equal(view.settingsSectionDirty("training"), false);
+    assert.equal(view.settingsDraft["datasets.write_root"], "/data/unsaved_folder");
+    assert.equal(view.settingsSectionDirty("storage"), true);
+    """
+    )
+
+
+def test_a_refresh_does_not_undo_another_tabs_change():
+    _run_panel_script(
+        _SAMPLE
+        + """
+    view.operator = true;
+    view.connected = true;
+    view.status = { state: "DISCONNECTED" };
+    let current = sampleSettings();
+    const sent = [];
+    globalThis.fetch = async (url, opts) => {
+      if (opts?.body) sent.push([url, JSON.parse(opts.body)]);
+      if (url === "/api/settings") return { ok: true, json: async () => current };
+      return { ok: true, json: async () => ({ ok: true, backup: "b.bak", changed: [] }) };
+    };
+    await view.loadSettings();
+    // User only edits preview.quality; another tab changed preview.fps from 15 to 7.
+    view.settingsDraft["preview.quality"] = 55;
+    current = sampleSettings({
+      device: {
+        revision: "rev-dev-2",
+        values: { ...sampleSettings().device.values, "preview.fps": 7 },
+      },
+    });
+    await view.loadSettings();
+    assert.equal(view.settingsDraft["preview.fps"], 7);
+    assert.equal(view.settingsDraft["preview.quality"], 55);
+    await view.saveDeviceSettings("recording");
+    const call = sent.find(([u]) => u === "/api/settings/device");
+    assert.ok(call);
+    assert.deepEqual(JSON.parse(JSON.stringify(call[1].changes)), { "preview.quality": 55 });
+    assert.equal(call[1].revision, "rev-dev-2");
+    """
+    )
+
+
+def test_reload_keeps_what_was_typed():
+    _run_panel_script(
+        _SAMPLE
+        + """
+    view.operator = true;
+    view.connected = true;
+    view.status = { state: "DISCONNECTED" };
+    let current = sampleSettings();
+    let postError = "Disconnect the arms first.";
+    globalThis.fetch = async (url) => {
+      if (url === "/api/settings") return { ok: true, json: async () => current };
+      return { ok: false, status: 409, json: async () => ({ ok: false, error: postError }) };
+    };
+    await view.loadSettings();
+    view.settingsDraft["preview.quality"] = 44;
+    // Non-file-change 409 (e.g. connected arm) does NOT show Reload.
+    await view.saveDeviceSettings("recording");
+    assert.equal(view.settingsConflict, false);
+    // File-changed 409 DOES show Reload.
+    postError = "The file changed. Reload settings.";
+    await view.saveDeviceSettings("recording");
+    assert.equal(view.settingsConflict, true);
+    current = sampleSettings({
+      device: {
+        revision: "rev-dev-2",
+        values: { ...sampleSettings().device.values, "preview.fps": 9 },
+      },
+    });
+    await view.reloadSettings();
+    assert.equal(view.settingsConflict, false);
+    assert.equal(view.settingsError, "");
+    assert.equal(view.settingsDraft["preview.quality"], 44);
+    assert.equal(view.settingsDraft["preview.fps"], 9);
+    assert.equal(view.settingsData.device.revision, "rev-dev-2");
+    """
+    )

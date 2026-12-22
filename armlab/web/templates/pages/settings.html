@@ -13,7 +13,7 @@
       <div class="settings-body">
         <p class="bad" role="alert" x-show="settingsError">
           <span x-text="settingsError"></span>
-          <button type="button" class="btn small quiet" x-show="settingsConflict" @click="loadSettings(true)" x-text="T.settingsReload"></button>
+          <button type="button" class="btn small quiet" x-show="settingsConflict" @click="reloadSettings()" x-text="T.settingsReload"></button>
         </p>
         <p class="good" role="status" x-show="settingsNotice" x-text="settingsNotice"></p>
         <p class="hint" role="status" x-show="settingsSaving" x-text="T.settingsRestarting"></p>
@@ -221,7 +221,7 @@
             <form class="dataset-form" @submit.prevent="saveTrainingLimit($event)">
               <fieldset :disabled="!operator || settingsSaving || Boolean(settingsData?.training?.error)">
                 <label for="set-limit-usd"><span x-text="T.settingsMaxJobUsd"></span>
-                  <input id="set-limit-usd" type="number" class="mono" min="0.01" max="1000" step="0.01" x-model="settingsDraft.max_job_usd"></label>
+                  <input id="set-limit-usd" type="number" class="mono" min="0.01" max="1000" step="0.01" x-model="settingsDraft.max_job_usd" @input="onTrainingLimitInput()"></label>
               </fieldset>
               <div class="btnrow">
                 <button type="submit" class="btn" :class="{ primary: settingsCanSave('training') }" :disabled="!settingsCanSave('training')" aria-describedby="set-limit-why"
