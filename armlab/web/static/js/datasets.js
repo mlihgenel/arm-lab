@@ -333,7 +333,10 @@ const datasetsMixin = {
           repo: (d.hub || "").split("/datasets/")[1] || "",
           revision: d.hub_revision || "",
           revisionStatus: T.revisionStates[d.revision_status] || T.revisionStates.unverified,
-          hubCheck: d.hub_state ? T.remoteStates[d.hub_state.state] + " · " + d.hub_state.checked_at.replace("T", " ") : "",
+          hubCheck: d.hub_state
+            ? `${T.remoteStates[d.hub_state.state]}${d.hub_state.state !== "hub_verified" && d.hub_state.detail ? ` (${d.hub_state.detail})` : ""} · ${d.hub_state.checked_at.replace("T", " ")}`
+            : "",
+          hubCheckBad: Boolean(d.hub_state && ["hub_differs", "unreachable", "no_login"].includes(d.hub_state.state)),
           // sending only reads: older and read-only datasets too (the job checks them first)
           canSend: !d.linked && !["in_progress", "incomplete", "invalid"].includes(d.recording_status),
           // the agent checks the rest (frame rate, calibration, cameras) when recording starts

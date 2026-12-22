@@ -144,7 +144,8 @@ while the arms and recording run on the CPU either way.
   driver. Bluetooth ports are ignored.
 - Cameras are opened by index: `0` is the first camera. The first time, macOS asks whether your
   terminal app may use the camera; until you allow it (System Settings, Privacy & Security,
-  Camera), the preview stays empty.
+  Camera), the preview stays empty. If a USB camera or hub is unplugged while the agent is open,
+  restart the agent (`Ctrl-C` and start again) so macOS AVFoundation refreshes the camera session.
 
 ### Windows
 

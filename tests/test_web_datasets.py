@@ -648,3 +648,39 @@ def test_a_viewer_sees_the_actions_closed_with_the_reason():
         assert "<fieldset :disabled=" in after and "operator" in after, form
     assert ':disabled="Boolean(datasetAction(d).why)"' in html
     assert ':disabled="Boolean(removeWhy(d))"' in html
+
+
+def test_check_on_hub_shows_problem_detail_in_error_style():
+    html = panel_page.html()
+    assert "d.hubCheckBad ? 'bad' : ''" in html
+    _run_panel_script(
+        """
+    view.datasets = [
+      {
+        name: "a", dataset_id: "id-a", root_kind: "write", episodes: 1, frames: 30, fps: 30,
+        hub: "https://huggingface.co/datasets/u/a", revision_status: "uploaded",
+        hub_state: {
+          state: "hub_differs",
+          checked_at: "2026-12-22T22:08:24",
+          detail: "Repository unavailable",
+        },
+      },
+      {
+        name: "b", dataset_id: "id-b", root_kind: "write", episodes: 1, frames: 30, fps: 30,
+        hub: "https://huggingface.co/datasets/u/b", revision_status: "uploaded",
+        hub_state: {
+          state: "hub_verified",
+          checked_at: "2026-12-22T21:53:59",
+          detail: "Revision and visibility match",
+        },
+      },
+    ];
+    const [a, b] = view.datasetRows();
+    assert.equal(a.hubCheckBad, true);
+    assert.ok(a.hubCheck.includes("Hub differs"));
+    assert.ok(a.hubCheck.includes("Repository unavailable"));
+    assert.equal(b.hubCheckBad, false);
+    assert.ok(b.hubCheck.includes("Verified on Hub"));
+    assert.ok(!b.hubCheck.includes("Revision and visibility match"));
+    """
+    )
