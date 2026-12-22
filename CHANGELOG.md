@@ -40,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 - A trained model that was deleted from the Hub is no longer checked again and again.
+- The Training page asks every 30 seconds instead of every 5 while Hugging Face refuses or does not answer.
 - The emergency stop button stays on the screen in narrow windows and with large text.
 
 ## 0.1.1 (2026-12-21)
