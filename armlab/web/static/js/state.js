@@ -7,18 +7,19 @@ const ALLOWED = {
   DISCONNECTED: ["connect"],
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
-    "record_start", "preview_set", "camera_reconnect"],
+    "record_start", "policy_home", "policy_start", "preview_set", "camera_reconnect"],
   TELEOP: ["preview_set", "camera_reconnect"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
   RESETTING: ["record_next", "record_stop", "preview_set", "camera_reconnect"],
   SAVING: ["record_next", "record_stop", "preview_set"],
   REPLAY: ["preview_set"],
   PARKING: [],
+  POLICY: ["preview_set"],
   ERROR: ["connect", "disconnect", "calib_write", "preview_set"],
   ESTOP: ["estop_reset", "disconnect"],
 };
 const BADGE = {
-  IDLE: "green", TELEOP: "green", RECORDING: "blue", REPLAY: "blue",
+  IDLE: "green", TELEOP: "green", RECORDING: "blue", REPLAY: "blue", POLICY: "blue",
   SAVING: "yellow", RESETTING: "yellow", PARKING: "yellow", ERROR: "red", ESTOP: "red",
 };
 const ARMS = ["follower", "leader"];

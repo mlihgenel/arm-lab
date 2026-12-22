@@ -104,7 +104,7 @@ const controlMixin = {
     phase() { return (this.status.job && this.status.job.phase) || null; },
     phaseBanner() {
       const s = this.status.state;
-      if (s === "PARKING") return T.phaseParking;
+      if (s === "PARKING") return this.phase() === "to_start" ? T.phaseToStart : T.phaseParking;
       if ((s === "TELEOP" || s === "RECORDING") && this.phase() === "approach") return T.phaseApproach;
       return ""; // recording phases are shown in the recording block
     },

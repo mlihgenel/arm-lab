@@ -347,7 +347,7 @@ const netMixin = {
       return ok;
     },
     stopEnabled() {
-      return ["TELEOP", "PARKING", ...RECORD_STATES].includes(this.status.state);
+      return ["TELEOP", "PARKING", "POLICY", ...RECORD_STATES].includes(this.status.state);
     },
     stopTitle() { return RECORD_STATES.includes(this.status.state) ? T.stopRecordingTitle : ""; },
     stopLabel() { return this.phase() === "recording" ? T.stopDiscard : T.stop; },

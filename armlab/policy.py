@@ -13,6 +13,8 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -20,12 +22,15 @@ from typing import Any, Literal
 import numpy as np
 
 from armlab import policy_server
-from armlab.hw.base import JOINTS
-from armlab.motion import smoothstep
+from armlab.hw.base import JOINTS, Positions
+from armlab.motion import limit_step, smoothstep
 
 log = logging.getLogger(__name__)
 
 BLEND_S = 0.2  # a new plan takes over from the old one within this
+LOOK_BEFORE_END_S = 0.5  # the next plan is asked for while this much of the old one is left
+GRACE_S = 0.5  # how long the last goal is held for a plan that is late
+FIRST_PLAN_S = 3.0
 STUCK_S = 10.0  # a model that has not answered for this long will not
 CLOSE_S = 2.0
 
@@ -141,6 +146,11 @@ class PolicyClient:
             plan, self._plan = self._plan, None
             return plan
 
+    @property
+    def waiting(self) -> bool:
+        with self._lock:
+            return self._asked is not None
+
     def forget(self) -> None:
         """Whatever was asked so far belongs to a run that is over."""
         with self._lock:
@@ -254,3 +264,97 @@ class PolicyClient:
                 line = raw.decode("utf-8", "replace").rstrip()
                 if line:
                     log.info("model: %s", line)
+
+
+@dataclass(frozen=True)
+class RunnableModel:
+    """A loaded model with what its recordings say about how to run it."""
+
+    id: str  # of its training
+    name: str
+    fps: float
+    start: Positions  # where the arm was when an episode began
+    calibration: str | None  # sha256 of the follower's, when the data was recorded
+    client: PolicyClient
+
+
+class PolicyRun:
+    """One attempt: asks for plans, plays them, and knows when it is over (``ended``)."""
+
+    def __init__(
+        self,
+        model: RunnableModel,
+        *,
+        seconds: float,
+        look_every_s: float,
+        max_speed: float,
+        position: Positions,
+        now: float,
+    ) -> None:
+        self.id = uuid.uuid4().hex[:12]
+        self.model = model
+        self.seconds, self.look_every_s, self.max_speed = seconds, look_every_s, max_speed
+        self.began: float | None = None  # when the first plan came
+        self.ended: Literal["time", "problem"] | None = None
+        self.problem: str | None = None
+        self._t0 = self._last = now
+        self._sent = dict(position)
+        self._asked_at = -float("inf")
+        self._no_picture: str | None = None
+        self._player = ChunkPlayer(model.fps)
+
+    @property
+    def phase(self) -> str:
+        return "thinking" if self.began is None else "running"
+
+    def elapsed(self, now: float) -> float:
+        return 0.0 if self.began is None else now - self.began
+
+    def fail(self, why: str) -> None:
+        self.ended, self.problem = "problem", why
+
+    def step(self, now: float, observe: Callable[[], dict[str, Any]]) -> Positions | None:
+        """The next goal; None before the first plan, and when the attempt is over."""
+        if self.ended is not None:
+            return None
+        client = self.model.client
+        status = client.status(now)
+        if status.state != "ready":
+            self.fail(f"The model stopped: {status.message or status.state}.")
+            return None
+        if (plan := client.take()) is not None:
+            self._player.add(plan, now)
+            if self.began is None:
+                self.began = now
+        if self.elapsed(now) >= self.seconds:
+            self.ended = "time"
+            return None
+        left = self._player.left(now)
+        due = now - self._asked_at >= self.look_every_s or left < LOOK_BEFORE_END_S
+        if due and not client.waiting:
+            self._look(observe)
+        late = left < -GRACE_S if self.began is not None else now - self._t0 > FIRST_PLAN_S
+        if late:
+            self.fail(self._no_picture or "The model did not answer in time.")
+            return None
+        dt = min(max(now - self._last, 0.0), 0.1)
+        self._last = now
+        goal = self._player.goal(now)
+        if goal is None:
+            return None
+        wanted = dict(zip(JOINTS, map(float, goal), strict=True))
+        return limit_step(self._sent, wanted, self.max_speed * dt)
+
+    def _look(self, observe: Callable[[], dict[str, Any]]) -> None:
+        at = time.perf_counter()
+        try:
+            observation = observe()
+        except TimeoutError as exc:  # the plan at hand goes on; the next tick tries again
+            self._no_picture = f"The camera sent no fresh picture: {exc}."
+            return
+        self._no_picture = None
+        if self.model.client.ask(observation, at):
+            self._asked_at = at
+
+    def sent(self, goal: Positions) -> None:
+        self._sent = dict(goal)

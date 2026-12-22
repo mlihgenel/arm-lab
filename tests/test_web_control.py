@@ -32,6 +32,7 @@ def test_main_action_for_every_state():
       IDLE: ["teleop_start", "Start teleop", true], TELEOP: [null, "Teleop running", false],
       RECORDING: [null, "Go to recording", true], RESETTING: [null, "Go to recording", true],
       SAVING: [null, "Go to recording", true], PARKING: [null, "Parking…", false],
+      POLICY: [null, "Model running", false],
       REPLAY: [null, "Replay running", false], ERROR: ["connect", "Connect", true],
       ESTOP: [null, "Start teleop", false],
     };

@@ -20,6 +20,8 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.PARK,
             C.CALIB_WRITE,
             C.RECORD_START,
+            C.POLICY_HOME,
+            C.POLICY_START,
             C.PREVIEW_SET,
             C.CAMERA_RECONNECT,
         }
@@ -31,6 +33,7 @@ ALLOWED: dict[S, frozenset[C]] = {
     S.SAVING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET}),
     S.REPLAY: frozenset({C.PREVIEW_SET}),
     S.PARKING: frozenset(),
+    S.POLICY: frozenset({C.PREVIEW_SET}),
     S.ERROR: frozenset({C.CONNECT, C.DISCONNECT, C.CALIB_WRITE, C.PREVIEW_SET}),
     S.ESTOP: frozenset({C.ESTOP_RESET, C.DISCONNECT}),
 }
@@ -39,7 +42,16 @@ VALID_TRANSITIONS: dict[S, frozenset[S]] = {
     S.DISCONNECTED: frozenset({S.CONNECTING, S.ESTOP}),
     S.CONNECTING: frozenset({S.IDLE, S.ERROR, S.DISCONNECTED}),
     S.IDLE: frozenset(
-        {S.TELEOP, S.RECORDING, S.REPLAY, S.PARKING, S.DISCONNECTED, S.ESTOP, S.ERROR}
+        {
+            S.TELEOP,
+            S.RECORDING,
+            S.REPLAY,
+            S.PARKING,
+            S.POLICY,
+            S.DISCONNECTED,
+            S.ESTOP,
+            S.ERROR,
+        }
     ),
     S.TELEOP: frozenset({S.IDLE, S.ESTOP, S.ERROR}),
     S.RECORDING: frozenset({S.RESETTING, S.SAVING, S.IDLE, S.ESTOP, S.ERROR}),
@@ -47,6 +59,7 @@ VALID_TRANSITIONS: dict[S, frozenset[S]] = {
     S.SAVING: frozenset({S.RESETTING, S.RECORDING, S.IDLE, S.ESTOP, S.ERROR}),
     S.REPLAY: frozenset({S.IDLE, S.ESTOP, S.ERROR}),
     S.PARKING: frozenset({S.IDLE, S.DISCONNECTED, S.ESTOP, S.ERROR}),
+    S.POLICY: frozenset({S.IDLE, S.ESTOP, S.ERROR}),
     S.ERROR: frozenset({S.CONNECTING, S.DISCONNECTED}),
     S.ESTOP: frozenset({S.IDLE, S.DISCONNECTED}),
 }

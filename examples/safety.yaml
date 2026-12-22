@@ -17,3 +17,4 @@ approach_speed: 40 # teleop start ramp toward the leader pose
 approach_max_s: 3.0
 rest_speed: 30 # rest_go / park
 rest_max_s: 4.0
+policy_max_speed: 150 # fastest a trained model may move a joint

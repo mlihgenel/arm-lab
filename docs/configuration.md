@@ -190,6 +190,7 @@ side of `stop`), not against a physical limit: the limits are yours to choose. S
 | `approach_max_s` | 3.0 | Longest approach move (more than 0, at most 60) |
 | `rest_speed` | 30 | Speed of rest-pose and park moves |
 | `rest_max_s` | 4.0 | Longest rest-pose or park move (more than 0, at most 60) |
+| `policy_max_speed` | 150 | Degrees per second no joint exceeds while a trained model drives the arm |
 
 ## `remotes.yaml`
 

@@ -56,7 +56,11 @@ class AgentRuntime:
         self._on_mode_change = on_mode_change
         self._managed = safety is not None or build is not None
         self.jobs = (
-            JobManager(recording=self.recording_dataset, write_root=self._import_root)
+            JobManager(
+                recording=self.recording_dataset,
+                model_running=self.model_running,
+                write_root=self._import_root,
+            )
             if self._managed
             else None
         )
@@ -332,6 +336,11 @@ class AgentRuntime:
         # JobManager may call this while holding its own lock. Never acquire the runtime lock.
         worker = self._worker
         return worker.recording_dataset() if hasattr(worker, "recording_dataset") else None
+
+    def model_running(self) -> bool:
+        # Like recording_dataset: called under the lock of the JobManager.
+        worker = self._worker
+        return worker.policy_running() if hasattr(worker, "policy_running") else False
 
     def datasets(self) -> list[dict]:
         with self._lock:
