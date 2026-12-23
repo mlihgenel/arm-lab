@@ -149,11 +149,13 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
+| `sim_reset` | — | put the simulated cube at rest in a new random place, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
 | `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
+| `record_start` with `"only_successes": true` | (with the other `record_start` arguments; default `false`) | simulated arm only, others answer `unsupported`: an episode that ends (time, `record_next` or `record_stop`) while the cube is not in the bin is discarded and recorded again in a new place. One whose result is not known is kept |
 | `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
@@ -188,10 +190,10 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `sim_gripper`, `camera_reconnect` |
-| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
+| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
-| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `camera_reconnect` |
+| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
 | `REPLAY` | Reserved, never entered | `preview_set` |
 | `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to a model's start pose (`policy_home`, `job.phase` `to_start`) | none |
@@ -209,8 +211,8 @@ following at once. `finalizing` (in `SAVING`) goes to `IDLE` after a successful 
 when the dataset could not be closed; an emergency stop during it latches `ESTOP` and the background
 write goes on.
 
-A command that the current state does not list is refused with `busy` (`camera_reconnect` in
-`RESETTING` is also refused outside the `ready` phase). Legal transitions follow
+A command that the current state does not list is refused with `busy` (`camera_reconnect` and
+`sim_reset` in `RESETTING` are also refused outside the `ready` phase). Legal transitions follow
 `armlab/state.py` (`VALID_TRANSITIONS`). The panel keeps a copy of the command table
 (`js/state.js`); a test keeps the two equal, and the agent checks every command itself.
 
@@ -313,7 +315,9 @@ length: filled for `countdown` and `recording` only, `null` otherwise), `timer_r
 messages, measured at the message's `t`), `countdown_s`, `min_frames_to_save`, `save_elapsed_s` (also for the final close),
 `next_queued` ("next" pressed while saving: the countdown starts after the save, unless that was
 the last episode or the camera or disk is not ready, which returns to `ready`) and
-`stop_requested`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
+`stop_requested`. Only while recording with a simulated arm, `cube_in_bin` says whether the cube lies
+in the bin now (let go and still for half a second), and with `only_successes` `failed_takes` counts
+the episodes that were not kept; otherwise both are `null`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
 `parking`, `ready` (waits for `record_next`), `countdown`, `recording`, `saving` or `finalizing`
 (closing the dataset, then `IDLE`).
 
@@ -338,11 +342,16 @@ not loaded.
 
 `host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
-`max_tick_late_ms`, `camera_wait_max_ms`, `timing_ok`, `still_joints` (joint names whose recorded
-commands span at most 1 degree or gripper unit)). `/api/datasets` entries also carry
-`problems` (dataset findings), `warnings` (advisory motion findings, an array of strings), `timing_problems` (how many episodes are marked) and
+`max_tick_late_ms`, `camera_wait_max_ms`, `realtime_factor` (simulated time per
+elapsed time, null on a real arm; under 0.95 `timing_ok` is false), `timing_ok`, `still_joints` (joint names whose recorded
+commands span at most 1 degree or gripper unit), `success` (whether the simulated cube was in the bin
+when the episode ended; null on a real arm or when not known; it does not change `timing_ok`)). `/api/datasets` entries also carry
+`source` (`sim`, `real` or `mock`: the arm it was recorded with; null when the dataset does not say),
+`successes` (`known`: episodes with a result, `in_bin`: those that ended with the simulated cube in
+the bin; null when there is no result), `problems` (dataset findings), `warnings` (advisory motion findings, an array of strings), `timing_problems` (how many episodes are marked) and
 `timing_episodes`: of each marked episode its `index` (from 0), `frames`, `dup_frames` and
-`missing`, the frames that its duration needed but that were not recorded. A number that the
+`missing`, the frames that its duration needed but that were not recorded, and in simulation
+`realtime_factor`. A number that the
 dataset's own record does not have is null; an episode without a usable index is left out.
 
 Use the opaque `dataset_id` from that list together with the dataset name. Pass it at the

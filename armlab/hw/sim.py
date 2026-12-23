@@ -12,17 +12,20 @@ import contextlib
 import logging
 import math
 import os
+import random
 import subprocess
 import sys
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from armlab.config import ArmConfig, CameraConfig
+from armlab.hw import lerobot_compat
 from armlab.hw.base import (
     JOINTS,
     OBS_MAX_FRAME_AGE_MS,
@@ -76,6 +79,16 @@ class SimCamera:
         return frame, ts
 
 
+@dataclass(frozen=True)
+class SimRobot:
+    """What LeRobot's dataset writer reads of a robot, equal to a real SO-101 follower's."""
+
+    name: str
+    action_features: dict[str, type]
+    observation_features: dict[str, type | tuple[int, int, int]]
+    cameras: dict[str, CameraConfig]
+
+
 class SimArm:
     """Client for the simulation subprocess satisfying :class:`armlab.hw.base.ArmBackend`."""
 
@@ -123,6 +136,13 @@ class SimArm:
         self._closing = False
         self._lost: str | None = None
         self._scene_id = "sim"
+        self._scene_seed: int | None = None
+        self._scene_resets = 0
+        self._scene_success: bool | None = None
+        self._scene_seq = 0  # the reset command the cube's place comes from
+        self._reset_seq = 0  # the newest reset command
+        self._mujoco: str | None = None
+        self._clock: tuple[float, float] | None = None
         self._limits_rad: dict[str, tuple[float, float]] = dict(units.DEFAULT_LIMITS_RAD)
         self._stderr_tail: deque[str] = deque(maxlen=20)
         self._stderr_logged = False
@@ -137,6 +157,7 @@ class SimArm:
         self._last_qpos: dict[str, float] = {j: 0.0 for j in JOINTS}
         self._last_state_at = 0.0
         self._frames: dict[str, tuple[np.ndarray, float, int]] = {}  # name -> (rgb, ts, stamp)
+        self._frame_scenes: dict[str, int] = {}  # name -> cube resets when it was drawn
         self._last_observed_stamps: dict[str, int] = {}
         self.dup_frames = 0
 
@@ -164,6 +185,58 @@ class SimArm:
         with self._lock:
             return self._acked_seq
 
+    @property
+    def scene_seed(self) -> int | None:
+        """Seed of the cube's current place; None if the process does not tell."""
+        with self._lock:
+            return self._scene_seed
+
+    @property
+    def scene_resets(self) -> int:
+        """How many times the cube was put in a new place since connecting."""
+        with self._lock:
+            return self._scene_resets
+
+    @property
+    def scene_success(self) -> bool | None:
+        """The cube lies in the bin, let go and still; None if the process does not tell."""
+        with self._lock:
+            return self._scene_success
+
+    @property
+    def scene_ready(self) -> bool:
+        """The newest reset is done, and every recording camera's newest picture shows it."""
+        with self._lock:
+            return self._scene_seq >= self._reset_seq and all(
+                self._frame_scenes.get(name) == self._scene_resets for name in self._camera_cfgs
+            )
+
+    @property
+    def clock(self) -> tuple[float, float] | None:
+        """Simulated time and the process's wall time it belongs to, in seconds."""
+        with self._lock:
+            return self._clock
+
+    def scene_info(self) -> dict[str, Any]:
+        """What a dataset must keep to say in which simulation it was recorded."""
+        with self._lock:
+            return {
+                "scene_id": self._scene_id,
+                "mujoco": self._mujoco,
+                "gripper_turn": self.gripper_turn,
+            }
+
+    @property
+    def dev(self) -> SimRobot:
+        """The robot a dataset describes: the installed LeRobot's SO-101, without its arm."""
+        if problem := lerobot_compat.problem(lerobot_compat.installed_version()):
+            raise RuntimeError(f"{problem} (see docs/install.md)")
+        from lerobot.robots.so_follower import SO101Follower
+
+        joints: dict[str, type] = {f"{joint}.pos": float for joint in JOINTS}
+        images = {name: (c.height, c.width, 3) for name, c in self._camera_cfgs.items()}
+        return SimRobot(SO101Follower.name, joints, {**joints, **images}, dict(self._camera_cfgs))
+
     # ------------------------------------------------------------------ lifecycle
 
     def connect(self) -> None:
@@ -177,6 +250,11 @@ class SimArm:
             self._lost = None
             self._stderr_tail.clear()
             self._stderr_logged = False
+            self._scene_seed = None
+            self._scene_resets = 0
+            self._scene_success = None
+            self._scene_seq = self._reset_seq = 0
+            self._clock = None
             self._seq = 0
             self._acked_seq = 0
             self._unacked.clear()
@@ -186,6 +264,7 @@ class SimArm:
             self._last_qpos = {j: 0.0 for j in JOINTS}
             self._last_state_at = 0.0
             self._frames.clear()
+            self._frame_scenes.clear()
             self._last_observed_stamps.clear()
             self.dup_frames = 0
 
@@ -359,13 +438,16 @@ class SimArm:
             self._cond.notify_all()
         return sent
 
-    def _enqueue_ctrl(self, msg_type: str, extra: dict[str, Any] | None = None) -> None:
-        dropped = {c["seq"] for c in self._pending_ctrls if c["type"] == msg_type}
+    def _enqueue_ctrl(
+        self, msg_type: str, extra: dict[str, Any] | None = None, *, replace: bool = True
+    ) -> None:
+        """Queue a control message; ``replace`` drops waiting ones of the same type."""
+        dropped = {c["seq"] for c in self._pending_ctrls if replace and c["type"] == msg_type}
         if self._pending_goal is not None:
             dropped.add(self._pending_goal[0])
             self._pending_goal = None
         if dropped:
-            self._pending_ctrls = [c for c in self._pending_ctrls if c["type"] != msg_type]
+            self._pending_ctrls = [c for c in self._pending_ctrls if c["seq"] not in dropped]
             self._unacked = [(s, t) for (s, t) in self._unacked if s not in dropped]
         self._seq += 1
         msg: dict[str, Any] = {"type": msg_type, "seq": self._seq}
@@ -408,6 +490,20 @@ class SimArm:
             if self._connected and self._lost is None:
                 self._enqueue_ctrl(protocol.MSG_GRIPPER, {"turn": turn})
                 self._cond.notify_all()
+
+    def reset_scene(self, seed: int | None = None) -> int:
+        """Put the cube in the place of ``seed`` (random without one); the arm does not move.
+        Returns the seed asked for: ``scene_seed`` is a later one if the arm was in the way."""
+        if seed is None:
+            seed = random.SystemRandom().randint(0, scene.MAX_SEED)
+        elif type(seed) is not int or not 0 <= seed <= scene.MAX_SEED:
+            raise ValueError(f"seed must be an integer from 0 to {scene.MAX_SEED}, got {seed!r}")
+        self._require_alive()
+        with self._cond:
+            self._enqueue_ctrl(protocol.MSG_RESET, {"seed": seed}, replace=False)
+            self._reset_seq = self._seq
+            self._cond.notify_all()
+        return seed
 
     def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
         self._require_alive()
@@ -595,6 +691,7 @@ class SimArm:
             with self._cond:
                 self._limits_rad = limits
                 self._scene_id = str(msg.get("scene_id") or "sim")
+                self._mujoco = str(msg["mujoco"]) if msg.get("mujoco") else None
                 self._ready = True
                 self._last_state_at = time.perf_counter()
                 self._cond.notify_all()
@@ -620,10 +717,33 @@ class SimArm:
                 raise ValueError(f"sim state non-finite joint {j!r}")
             qpos[j] = fval
 
+        scene_raw = msg.get("scene")  # absent from older processes
+        if scene_raw is not None:
+            values = (
+                [scene_raw.get("seed"), scene_raw.get("resets"), scene_raw.get("seq", 0)]
+                if type(scene_raw) is dict
+                else []
+            )
+            success = scene_raw.get("success") if values else None
+            if (
+                len(values) != 3
+                or any(type(v) is not int or v < 0 for v in values)
+                or type(success) not in (bool, type(None))
+            ):
+                raise ValueError(f"invalid sim state scene: {scene_raw!r}")
+        clock_raw = msg.get("clock")
+        if clock_raw is not None and not (
+            type(clock_raw) is list
+            and len(clock_raw) == 2
+            and all(type(v) in (int, float) and math.isfinite(v) for v in clock_raw)
+        ):
+            raise ValueError(f"invalid sim state clock: {clock_raw!r}")
+
         frames_meta = msg.get("frames") or {}
         if not isinstance(frames_meta, dict):
             raise ValueError("sim state frames must be a dict")
         decoded: dict[str, tuple[np.ndarray, float, int]] = {}
+        drawn: dict[str, int] = {}
         offset = 0
         for name, meta in frames_meta.items():
             shape = tuple(int(x) for x in meta["shape"])
@@ -645,6 +765,7 @@ class SimArm:
             age_s = max(0.0, float(meta.get("age_s", 0.0)))
             stamp = int(meta.get("stamp", 0))
             decoded[name] = (arr, now - age_s, stamp)
+            drawn[name] = int(meta.get("scene", 0))
 
         with self._cond:
             self._last_qpos = qpos
@@ -652,6 +773,12 @@ class SimArm:
                 self._goal_rad = dict(qpos)
                 self._has_state = True
             self._last_state_at = now
+            if scene_raw is not None:
+                self._scene_seed, self._scene_resets, self._scene_seq = values
+                self._scene_success = success
+            if clock_raw is not None:
+                self._clock = (float(clock_raw[0]), float(clock_raw[1]))
+            self._frame_scenes.update(drawn)
             self._acked_seq = max(self._acked_seq, seq)
             self._unacked = [(s, t) for (s, t) in self._unacked if s > self._acked_seq]
             for name, (arr, ts, stamp) in decoded.items():

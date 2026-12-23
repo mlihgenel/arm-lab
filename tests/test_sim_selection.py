@@ -15,7 +15,7 @@ from armlab.cli import daemon, doctor, launcher, main, panel
 from armlab.config import DeviceConfig, SafetyConfig, load_device
 from armlab.hw import factory, lerobot_backend
 from armlab.hw.mock import MockArm, MockCamera
-from armlab.protocol import Command, CommandType, ErrorMsg
+from armlab.protocol import Command, CommandType
 
 
 @pytest.fixture
@@ -132,7 +132,7 @@ def test_factory_only_builds_real_leader(source, fake_backends, mock_leader):
     assert fake_backends == ([] if mock_leader else ["leader"])
 
 
-def test_runtime_keeps_sim_and_blocks_profile_mutation_and_record(source, fake_backends):
+def test_runtime_keeps_sim_and_blocks_profile_mutation(source, fake_backends):
     entry = paths.resolve_device(str(source))
     before = source.read_bytes()
     runtime = AgentRuntime.running(entry, SafetyConfig(), sim=True)
@@ -148,8 +148,6 @@ def test_runtime_keeps_sim_and_blocks_profile_mutation_and_record(source, fake_b
         reply = runtime.submit(Command(type=CommandType.CONNECT)).result(5)
         assert reply.type == "ack"
         assert "leader connected" in fake_backends
-        reply = runtime.submit(Command(type=CommandType.RECORD_START)).result(5)
-        assert isinstance(reply, ErrorMsg) and "Simulation" in reply.message
         assert source.read_bytes() == before
     finally:
         runtime.shutdown()

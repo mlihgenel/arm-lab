@@ -242,7 +242,8 @@ def _copy(src, stage, files, total, ctx):
 def _validate(stage, plan, params):
     old = recording.read_sidecar(stage)
     at = now()
-    side = {k: old[k] for k in ("task", "created_at", "calibration", "versions") if k in old}
+    kept = ("task", "source", "sim", "created_at", "calibration", "versions")
+    side = {k: old[k] for k in kept if k in old}
     side.setdefault("created_at", at)
     side.setdefault("task", next(iter(plan["tasks"]), ""))
     side.update(

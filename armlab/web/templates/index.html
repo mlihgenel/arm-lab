@@ -59,7 +59,7 @@
 <!-- include: shell/banners.html -->
 </div>
 
-<main class="content" :class="{ [`page-${page}`]: true, 'is-recording': page === 'record' && recordingActive() }">
+<main class="content" :class="{ [`page-${page}`]: true, 'is-recording': page === 'record' && recordingActive(), 'is-sim': isSimMode() }">
 
 <!-- include: parts/camera.html -->
 

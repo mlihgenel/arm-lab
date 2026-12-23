@@ -212,6 +212,11 @@
   .is-recording .camera { grid-column: 1 / span 6; grid-row: 1; }
   .is-recording .arm { grid-column: 7 / span 6; grid-row: 1; }
   .is-recording .session { grid-column: 1 / -1; grid-row: 2; }
+  /* No arm card in simulation: the picture stays as large beside the session while recording. */
+  @media (min-width: 901px) {
+    .page-record.is-sim .session { grid-column: 1 / span 5; grid-row: 1 / span 2; }
+    .page-record.is-sim .camera { grid-column: 6 / span 7; grid-row: 1 / span 2; }
+  }
   .page-control .panel, .page-simulation .panel, .page-record .panel, .page-run .panel { min-width: 0; padding: 14px 16px; }
 
   .diagnostics-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
@@ -425,6 +430,8 @@
   /* arm controls */
   .simback { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; justify-items: start; }
   .simback .why { margin: 0; }
+  .simback.pair { display: flex; flex-wrap: wrap; }
+  .simback.pair .why { flex-basis: 100%; }
   .simviews { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .mainrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
   .mainrow .btn { width: 100%; height: auto; min-height: var(--h-lg); padding: 4px 10px; white-space: normal; line-height: 1.2; }
@@ -571,7 +578,8 @@
   .recform { display: grid; gap: 12px; }
   .recform label { display: grid; gap: 5px; align-content: start; }
   .recform label > span { font: 600 13px var(--sans); color: var(--ink-2); }
-  .recform input { width: 100%; }
+  .recform input:not([type="checkbox"]) { width: 100%; }
+  .recform label.check { display: flex; align-items: center; gap: 10px; min-height: 36px; }
   .recform small { font-size: 13px; color: var(--ink-3); }
   .recform small.bad { color: var(--danger); }
   .recform .nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -596,6 +604,7 @@
   .recstage { display: grid; align-content: center; min-height: 84px; margin-bottom: 12px; }
   .recstage .stage { font-size: 20px; font-weight: 600; text-align: center; }
   .recstage.ready .stage { color: var(--ok); font-size: 20px; }
+  .recstage .stage.cube.ok { color: var(--ok); }
   .recstage .stage.bad { color: var(--danger); font-size: 13px; margin-top: 6px; }
   .queued { color: var(--info) !important; font-size: 13px !important; margin-top: 4px; }
   .recstage .countdown { font: 700 80px/1 var(--sans); font-variant-numeric: tabular-nums; text-align: center; color: var(--ink); }
@@ -743,7 +752,8 @@
   .dataset-list tbody tr:hover th { background: var(--raised-2); }
   .dataset-list tbody a { font: 700 16px/1.5 var(--sans); color: var(--ink); text-decoration: none; }
   .dataset-list tbody a:hover { text-decoration: underline; }
-  .dataset-list th > span, .dataset-list th > small { display: block; }
+  .dataset-list th > span:not(.tag), .dataset-list th > small { display: block; }
+  .dataset-list th > .tag { margin-left: 6px; }
   .datasets-page .task { font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
   .dataset-list td:nth-last-child(3) { min-width: 100px; }
   .dataset-list td:last-child { min-width: 152px; }

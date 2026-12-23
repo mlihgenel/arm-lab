@@ -43,9 +43,10 @@
           <button class="btn quiet" @click="confirming = false" x-text="T.cancel"></button>
         </div>
       </div>
-      <div class="simback" x-show="isSimMode()">
+      <div class="simback pair" x-show="isSimMode()">
+        <button class="btn" @click="cmd('sim_reset')" :disabled="!allowed('sim_reset')" x-text="T.sim.reset"></button>
         <button class="btn" @click="turnGripper()" :disabled="!allowed('sim_gripper')" x-text="T.sim.turn"></button>
-        <p class="why" x-text="T.sim.turnNote"></p>
+        <p class="why" x-text="T.sim.sceneNote"></p>
       </div>
       <div class="simback" x-show="isSimMode() && simSwitchShown()">
         <button class="btn" @click="switchSim(false)" :disabled="!simSwitchEnabled()" x-text="T.sim.toReal"></button>

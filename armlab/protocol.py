@@ -55,6 +55,7 @@ class CommandType(str, Enum):
     POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
     SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
+    SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
     CAMERA_RECONNECT = "camera_reconnect"
 
 
@@ -132,8 +133,11 @@ class EpisodeStats(BaseModel):
     late_ticks: int  # control ticks more than one period late
     max_tick_late_ms: float
     camera_wait_max_ms: float
-    timing_ok: bool  # frames match the elapsed time and few camera frames were reused
+    realtime_factor: float | None = None  # simulated time / elapsed time; None on a real arm
+    # frames match the elapsed time, few camera frames were reused, the simulation kept up
+    timing_ok: bool
     still_joints: list[str] = Field(default_factory=list)
+    success: bool | None = None  # the simulated cube was in the bin at the end; None: not known
 
 
 class JobStatus(BaseModel):
@@ -170,6 +174,8 @@ class JobStatus(BaseModel):
     countdown_s: float | None = None
     stop_requested: bool | None = None
     last_episode: EpisodeStats | None = None  # the newest saved episode
+    cube_in_bin: bool | None = None  # now; None on a real arm or when it is not known
+    failed_takes: int | None = None  # not kept by ``only_successes``; None without that option
 
 
 class RestStatus(BaseModel):
