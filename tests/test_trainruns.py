@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from armlab import hfjobs, hub, training, trainmetrics, trainruns
+from armlab import hfjobs, hub, hublogin, training, trainmetrics, trainruns
 from armlab.jobs.manager import Refused, ReviewAgain
 
 COMMIT, MODEL, JOB = "a" * 40, "c" * 40, "6b2a577eb24e6835cb5f5c14"
@@ -88,6 +88,7 @@ def cloud(monkeypatch):
         processor=PROCESSOR,
         trained={},  # what differs in the settings that a checkpoint was saved with
         asked=[],  # how many lines of the log
+        login_until=None,  # when the token given to the job stops being good for certain
         log="Training:  46%|##  | 920/2000 [00:51<00:42,  3.87step/s]",
     )
 
@@ -103,6 +104,7 @@ def cloud(monkeypatch):
 
     flavors = lambda: [hfjobs.Flavor("t4-small", "T4", "T4", "16 GB", c.price, True)]  # noqa: E731
     monkeypatch.setattr(hub, "account", lambda: {"state": "signed_in", "user": c.user})
+    monkeypatch.setattr(hublogin, "valid_until", lambda: c.login_until)
     monkeypatch.setattr(hfjobs, "hardware", flavors)
     monkeypatch.setattr(hfjobs, "check_client", lambda: None)
     monkeypatch.setattr(hfjobs, "dataset_info", lambda repo, revision: c.info)
@@ -209,6 +211,21 @@ def test_the_limit_stops_a_preview_and_a_start(data, cloud):
     cloud.price = Decimal("1")
     with pytest.raises(Refused):
         trainruns.start(data, OPTIONS, approval)
+    assert not cloud.submitted and not cloud.created
+
+
+def test_training_longer_than_the_sign_in_is_refused(data, cloud):
+    """The job sends its model with the login of the start: without it the money is lost."""
+    minutes = OPTIONS["minutes"]
+    cloud.login_until = time.time() + (minutes + 120) * 60
+    approval = trainruns.preview(data, OPTIONS)["approval"]
+    cloud.login_until = time.time() + (minutes + 5) * 60  # nothing left for the queue
+    for refused in (
+        lambda: trainruns.preview(data, OPTIONS),
+        lambda: trainruns.start(data, OPTIONS, approval),
+    ):
+        with pytest.raises(Refused, match="[Ss]ign in again"):
+            refused()
     assert not cloud.submitted and not cloud.created
 
 

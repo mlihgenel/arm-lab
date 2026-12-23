@@ -22,7 +22,7 @@ from typing import Any
 
 from pydantic import Field, ValidationError
 
-from armlab import hfjobs, hub, training, trainmetrics
+from armlab import hfjobs, hub, hublogin, training, trainmetrics
 from armlab.config import _Strict
 from armlab.dataset_revision import commit_id, quick_status, transfer_history
 from armlab.hfjobs import JobsError, NoAnswer, NotFound, Rejected
@@ -39,6 +39,7 @@ SEARCH_FOR_S = 25 * 3600
 WHOLE_LOG_GAP_S = 300
 HISTORY_WAIT_S = 3600  # how long losses that should be in the log of an ended job are looked for
 MODEL_WAIT_S = 120  # the files of a model may show up a moment after its job ended
+QUEUE_S = 3600  # what a job may wait for its machine; its time limit only starts there
 JOBS_PAGE = f"{hfjobs.HUB}/settings/jobs"
 LOG_LINES = 200  # each question; the whole log only when these do not follow on what is known
 ESTIMATE_FOR_S = 300  # how long what was measured says anything about the time that is left
@@ -179,6 +180,13 @@ def _plan(
     who = hub.account()
     if who["state"] != "signed_in":
         raise Refused(who.get("reason") or "Hugging Face login needed")
+    until = hublogin.valid_until()  # the job sends its model with the login of now
+    if until is not None and until < time.time() + chosen.minutes * 60 + QUEUE_S:
+        raise Refused(
+            f"The Hugging Face login may stop working on {_local(until)}, before this training "
+            "would end, and its model would be lost. Sign in again (Settings, Hugging Face, or "
+            "`hf auth login`), or choose a shorter time limit."
+        )
     if old is not None:
         if old["account"].casefold() != who["user"].casefold():
             raise Refused(f"Training {old['id']} belongs to another account: {old['account']}")
