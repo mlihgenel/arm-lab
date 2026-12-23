@@ -146,17 +146,17 @@ def _add_depth_cue(mujoco: Any, scn: Any, tip: np.ndarray) -> None:
 
 
 def _overlay_pip(overview: np.ndarray, rec_rgb: np.ndarray) -> np.ndarray:
-    """Composite a 213x160 wrist-camera thumbnail in the top-left corner of ``overview``."""
-    pip_h, pip_w = 160, 213
-    rh, rw = rec_rgb.shape[:2]
-    ys = np.linspace(0, rh - 1, pip_h, dtype=np.intp)
-    xs = np.linspace(0, rw - 1, pip_w, dtype=np.intp)
-    thumb = rec_rgb[np.ix_(ys, xs)]
+    """Copy ``overview`` with a small wrist picture in its top right corner."""
+    (pip_w, pip_h), m, b = scene.INSET_SIZE, scene.INSET_MARGIN, scene.INSET_BORDER
     out = overview.copy()
-    m, b = 8, 2
-    if m + pip_h + 2 * b <= out.shape[0] and m + pip_w + 2 * b <= out.shape[1]:
-        out[m : m + pip_h + 2 * b, m : m + pip_w + 2 * b] = 245
-        out[m + b : m + b + pip_h, m + b : m + b + pip_w] = thumb
+    height, width = out.shape[:2]
+    if height < scene.INSET_SPAN[1] or width < scene.INSET_SPAN[0]:
+        return out
+    ys = np.linspace(0, rec_rgb.shape[0] - 1, pip_h, dtype=np.intp)
+    xs = np.linspace(0, rec_rgb.shape[1] - 1, pip_w, dtype=np.intp)
+    left = width - scene.INSET_SPAN[0]
+    out[m : m + pip_h + 2 * b, left : left + pip_w + 2 * b] = 245
+    out[m + b : m + b + pip_h, left + b : left + b + pip_w] = rec_rgb[np.ix_(ys, xs)]
     return out
 
 

@@ -253,7 +253,17 @@ def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
     assert "Content-Security-Policy" not in html  # images stay same-origin files, no data: needed
 
 
-PAGES = ("control", "record", "datasets", "training", "run", "activity", "diagnostics", "settings")
+PAGES = (
+    "control",
+    "simulation",
+    "record",
+    "datasets",
+    "training",
+    "run",
+    "activity",
+    "diagnostics",
+    "settings",
+)
 
 
 def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
@@ -327,7 +337,7 @@ assert(sent.every(([url, method]) => method === "GET"), JSON.stringify(sent));
 
 def test_the_camera_streams_only_on_pages_that_show_it():
     js = panel_js()
-    assert re.search(r"camWanted\(\)\s*\{\s*return CAMERA_PAGES\.includes\(this\.page\)", js)
+    assert re.search(r"camWanted\(\)\s*\{\s*return this\.cameraShown\(\)", js)
     assert panel_page.html().count('x-ref="cam"') == 1
 
 
@@ -2058,14 +2068,7 @@ def test_only_arm_or_gripper_still_motion_is_a_warning():
     )
 
 
-def test_control_sim_switch_visibility_reasons_and_no_record_switch():
-    html = panel_page.html()
-    control_part = html[html.index('class="panel control"') : html.index('class="panel joints"')]
-    record_part = html[html.index('class="panel session"') : html.index('class="panel camera"')]
-    assert "simSwitchShown()" in control_part
-    assert "switchSim(false)" in control_part and "switchSim(true)" in control_part
-    assert "simSwitchShown()" not in record_part
-
+def test_sim_switch_reasons_follow_the_live_status():
     _run_panel_script(
         """
       view.connected = view.statusReady = view.operator = true;

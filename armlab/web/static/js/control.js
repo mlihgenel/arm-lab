@@ -125,7 +125,7 @@ const controlMixin = {
       if (arm) this.cmd("calib_write", { arm });
     },
 
-    // --- Real arm | Simulation switcher -----------------------------------------------------
+    // --- switching between the real and the simulated arm: never connects one ----------------
     simSwitching: false,
     isSimMode() { return Boolean(this.statusReady ? this.status.sim : this.cfg?.sim); },
     simSwitchShown() { return Boolean(this.cfg?.sim_switch_available); },
@@ -156,6 +156,8 @@ const controlMixin = {
         try { data = await r.json(); } catch (e) { /* not JSON */ }
         if (!r.ok || !data?.ok) {
           this.showToast((data && data.error) || `HTTP ${r.status}`, { kind: "danger" });
+        } else if (!target && this.page === "simulation") {
+          location.hash = "#/control";
         }
       } catch (e) {
         this.showToast(T.netError, { kind: "danger" });

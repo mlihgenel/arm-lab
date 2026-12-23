@@ -96,6 +96,7 @@ class Primaries(HTMLParser):
 TAKE_TURNS = {
     "control.html": 2,  # the main button, and the link to a running recording
     "record.html": 2,  # the form before a recording, "next" during it
+    "simulation.html": 2,  # its two cards belong to different pages
     "datasets.html": 2,  # record the first dataset, the action of an open one
 }
 
@@ -142,10 +143,10 @@ def test_take_control_stays_reachable_when_the_worker_is_stale():
 def test_every_page_link_has_a_name_and_its_own_icon():
     side = (page.TEMPLATES / "shell/sidebar.html").read_text(encoding="utf-8")
     links = re.findall(r'<a class="navlink".*?</a>', side, re.S)
-    assert len(links) == 8
+    assert len(links) == 9
     assert all(':title="T.pages.' in link and 'class="label"' in link for link in links)
     icons = [re.search(r"<svg.*?</svg>", link, re.S)[0] for link in links]
-    assert len(set(icons)) == 8 and all('aria-hidden="true"' in icon for icon in icons)
+    assert len(set(icons)) == 9 and all('aria-hidden="true"' in icon for icon in icons)
 
 
 def test_emergency_stop_keeps_its_place_in_the_top_bar():

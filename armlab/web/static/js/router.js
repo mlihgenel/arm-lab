@@ -2,8 +2,8 @@
 // Pages are chosen by the URL hash (#/record, #/datasets/id:<id>), so the server needs no routes
 // and the one WebSocket stays open while the user moves around. Changing pages sends no command.
 
-const PAGES = ["setup", "control", "record", "datasets", "training", "run", "activity", "diagnostics", "settings"];
-const CAMERA_PAGES = ["control", "record", "run"];
+const PAGES = ["setup", "control", "simulation", "record", "datasets", "training", "run", "activity", "diagnostics", "settings"];
+const CAMERA_PAGES = ["control", "simulation", "record", "run"];
 
 function parseHash(hash) {
   const match = /^#\/([a-z]+)(?:\/(.*))?$/.exec(hash || "");
@@ -32,6 +32,14 @@ function trainingView(item) {
 }
 
 const routerMixin = {
+    // The real arm is driven on Control, the simulated one on Simulation. The other page of the
+    // two only offers the switch. The cards are shared, so they exist once in the document.
+    driving() { return this.page === (this.isSimMode() ? "simulation" : "control"); },
+    cameraShown() {
+      return CAMERA_PAGES.includes(this.page) &&
+        (!["control", "simulation"].includes(this.page) || this.driving());
+    },
+    armShown() { return this.cameraShown() && this.page !== "simulation"; }, // its picture shows the arm
     route() {
       const moved = movedHash(location.hash);
       if (moved) history.replaceState(null, "", moved); // Back does not lead into the old address again
@@ -100,8 +108,13 @@ const routerMixin = {
     followRecording(state) {
       if (this.routed) return;
       this.routed = true;
-      if (RECORD_STATES.includes(state) && this.page !== "record") location.hash = "#/record";
-      if (state === "POLICY" && this.page !== "run") location.hash = "#/run";
+      if (RECORD_STATES.includes(state)) {
+        if (this.page !== "record") location.hash = "#/record";
+      } else if (state === "POLICY") {
+        if (this.page !== "run") location.hash = "#/run";
+      } else if (this.page === "control" && this.isSimMode()) {
+        location.hash = "#/simulation";
+      }
     },
     // The tab of a dataset is not in the address: every dataset opens with its overview.
     routeDataset(item, here) {

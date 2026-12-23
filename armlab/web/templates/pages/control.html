@@ -1,4 +1,4 @@
-    <section class="panel control" x-show="page === 'control'">
+    <section class="panel control" x-show="driving()">
       <div class="panel-head"><h2 x-text="T.armControls"></h2>
         <details class="menu more-menu" @click.outside="$el.open = false">
           <summary class="btn small quiet" :aria-label="T.moreActions" :title="T.moreActions"><svg class="chevron dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
@@ -7,15 +7,6 @@
             <button class="btn small" @click="$el.closest('details').open = false; askDisconnect()" :disabled="!allowed('disconnect')" x-text="T.disconnect"></button>
           </div>
         </details>
-      </div>
-      <div class="sim-switch" x-show="simSwitchShown()">
-        <div class="seg" role="group" :aria-label="T.simSwitchLabel">
-          <button :class="!isSimMode() ? 'active' : ''" :aria-pressed="!isSimMode()"
-            :disabled="!simSwitchEnabled()" @click="switchSim(false)" x-text="T.realArm"></button>
-          <button :class="isSimMode() ? 'active' : ''" :aria-pressed="isSimMode()"
-            :disabled="!simSwitchEnabled()" @click="switchSim(true)" x-text="T.simulation"></button>
-        </div>
-        <p class="why" x-show="simSwitchReason()" x-text="simSwitchReason()"></p>
       </div>
       <!-- Stop keeps its name and place; only the main button changes with the state. -->
       <div class="mainrow">
@@ -52,9 +43,13 @@
           <button class="btn quiet" @click="confirming = false" x-text="T.cancel"></button>
         </div>
       </div>
+      <div class="simback" x-show="isSimMode() && simSwitchShown()">
+        <button class="btn" @click="switchSim(false)" :disabled="!simSwitchEnabled()" x-text="T.sim.toReal"></button>
+        <p class="why" x-show="simSwitchReason()" x-text="simSwitchReason()"></p>
+      </div>
     </section>
 
-    <section class="panel joints" x-show="page === 'control'">
+    <section class="panel joints" x-show="driving()">
       <div class="panel-head"><h2 x-text="T.jointsTitle"></h2></div>
       <div class="strips" role="table">
         <div class="strip head" role="row">
@@ -79,7 +74,7 @@
       </div>
     </section>
 
-    <section class="panel healthmini" x-show="page === 'control'">
+    <section class="panel healthmini" x-show="page === 'control' && !isSimMode()">
       <div class="panel-head"><h2 x-text="T.health"></h2>
         <a class="btn quiet small" href="#/diagnostics/arms" x-text="T.details"></a></div>
       <template x-for="h in healthRows()" :key="h.arm">

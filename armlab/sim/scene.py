@@ -51,9 +51,16 @@ OVERVIEW_CAMERA = "overview"
 OVERVIEW_ANGLES = ("behind", "side", "top")
 DEFAULT_OVERVIEW_ANGLE = "behind"
 OVERVIEW_SIZE = (640, 480)
-OVERVIEW_POS = (-0.42, -0.36, 0.58)
-OVERVIEW_TARGET = (0.12, 0.02, 0.13)
-OVERVIEW_FOVY = 58.0
+# Behind the arm and to its right: the picture moves like the hand on the leader, and the arm does
+# not cover the cube under the gripper. Closer than the whole reach of an upright arm needs.
+OVERVIEW_POS = (-0.12, -0.26, 0.41)
+OVERVIEW_TARGET = (0.22, -0.02, 0.09)
+OVERVIEW_FOVY = 45.0
+# The wrist picture in the top right corner of the overview: its size, and the corner it takes.
+INSET_SIZE = (213, 160)
+INSET_MARGIN = 8
+INSET_BORDER = 2
+INSET_SPAN = tuple(n + INSET_MARGIN + 2 * INSET_BORDER for n in INSET_SIZE)
 OVERVIEW_CAMERAS: dict[
     str,
     tuple[

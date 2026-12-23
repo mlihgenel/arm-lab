@@ -23,17 +23,19 @@ delivery, so check the confirmation.
 
 Install the optional simulation packages from a local clone with `pip install -e ".[sim]"`, or see
 [Install](install.md) for installing from GitHub.
-Use `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim` to select a
-virtual follower while retaining the configured leader. You can also switch between **Real arm**
-and **Simulation** on **Control** while disconnected; switching never connects an arm. A new
-`armlab start` uses the real arm again. The built-in `sim` device has no real arm to switch to. For a mock leader, use `--device sim`
-with `serve` or `start`, or `armlab open --local sim`. The panel displays **Simulation**.
+Open **Simulation** in the panel and press **Switch to simulation** while disconnected, or start
+with `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim`. The follower is then
+virtual and the configured leader stays. Switching never connects an arm. While the simulation is on,
+**Control** only offers the way to it and back; **Switch to the real arm** ends it. A new
+`armlab start` uses the real arm again. For a mock leader, use `--device sim` with `serve` or `start`,
+or `armlab open --local sim`; that device has no real arm to switch to. The panel displays
+**Simulation** on every page.
 An agent in the other mode must be stopped before opening the requested mode. Restarting a
 running simulation retains that mode. Recording, hardware setup and device settings changes
 are unavailable in simulation at this stage. `armlab doctor --sim` checks the simulation profile.
 The `--sim` flag is for local agents.
 The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
-gripper tip and a small wrist-camera inset in the top-left corner. When **Table** is selected,
+gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
 **Behind**, **Side**, and **Top** switch the table camera angle (persisted across reconnects).
 Choose **Recorded view** for the wrist camera alone. The snapshot follows the chosen view;
 camera health and recording observations remain tied to the recording camera. Only the operator
@@ -50,6 +52,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Page | What is there |
 |---|---|
 | Control | Camera, arm view, arm controls, joints, a health summary |
+| Simulation | Drive a simulated arm on a table with a cube and a bin: a large picture, camera angles, arm controls, joints |
 | Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
 | Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
@@ -60,7 +63,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams
-only on the Control, Record and Run pages.
+only on the Control, Simulation, Record and Run pages.
 
 ### Diagnostics
 
