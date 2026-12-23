@@ -61,6 +61,7 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("doctor", help="check the installation and a device file")
     s.add_argument("--device", default=None, help="device name or YAML path")
     s.add_argument("--json", action="store_true", help="print the checks as JSON")
+    s.add_argument("--sim", action="store_true", help="check a simulated follower profile")
 
     sub.add_parser("devices", help="list device files")
 
@@ -82,6 +83,7 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("status", help="show whether the background agent runs")
     s.add_argument("--json", action="store_true", help="machine-readable launch status")
     s.add_argument("--device", help="with --json: check the requested profile")
+    s.add_argument("--sim", action="store_true", help="with --json: compare simulation mode")
     from armlab.config import port_number
 
     s.add_argument("--port", type=port_number, help="with --json: probe this port")
@@ -128,11 +130,13 @@ def _parser() -> argparse.ArgumentParser:
     from armlab.cli import remote
 
     remote.add_arguments(s)
+    s.add_argument("--sim", action="store_true", help=argparse.SUPPRESS)
 
     s = sub.add_parser("service", help="optional: start the agent at boot (systemd, Linux)")
     from armlab.cli import service
 
     service.add_arguments(s)
+    s.add_argument("--sim", action="store_true", help=argparse.SUPPRESS)
 
     s = sub.add_parser("benchmark", help="measure control-loop timing read-only (mock by default)")
     from armlab.cli import benchmark
@@ -145,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     p = _parser()
     args = p.parse_args(argv)
     cmd = args.command
+    if cmd in ("connect", "service") and getattr(args, "sim", False):
+        print("error: simulation selection is only supported for local agents", file=sys.stderr)
+        return 2
     if cmd == "serve":
         from armlab.agent.__main__ import serve
 

@@ -285,6 +285,10 @@
   .lamp.blue { --c: var(--info); background: var(--info-bg); }
   .lamp.yellow { --c: var(--warn); background: var(--warn-bg); }
   .lamp.red { --c: var(--danger); background: var(--danger-bg); }
+  .lamp.simulation {
+    --c: var(--on-accent); background: var(--accent); font-weight: 700;
+    flex: none; white-space: nowrap;
+  }
   .lamp-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
   .lamp-text { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

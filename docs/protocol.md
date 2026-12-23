@@ -36,7 +36,7 @@ The browser receives 401 when pairing is required, 403 when it lacks the tab or 
 credential, and 409 when control is unavailable. Sessions clear when the agent stops.
 Compare the response before reporting a confirmed E-STOP.
 
-The unauthenticated `GET /api/health` returns the panel protocol revision, `mode` (`setup` or `run`), the compatible boolean `setup`, `transitioning`, and `generation`. `armlab status`
+The unauthenticated `GET /api/health` returns the panel protocol revision, `mode` (`setup` or `run`), the compatible boolean `setup`, `sim` (virtual follower), `transitioning`, and `generation`. `armlab status`
 uses the private local key to read status. That key also authorizes creating pairing tickets.
 The shutdown key has a separate purpose. The system assumes a trusted local OS account and a
 verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
@@ -92,7 +92,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
-| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
+| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
 | POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
 | POST | `/api/setup/cancel` | Return to the saved device from re-run setup |

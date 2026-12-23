@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from armlab import paths, settings
-from armlab.config import SafetyConfig, load_device
+from armlab.config import SafetyConfig, selected_device
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.setupmode import MockBench, SetupWorker, Wizard, WizardError
@@ -44,12 +44,14 @@ class AgentRuntime:
         safety: SafetyConfig | None = None,
         faults: frozenset[str] = frozenset(),
         build: Callable[[paths.DeviceEntry], Worker] | None = None,
+        sim: bool = False,
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._worker = worker if worker is not None else SetupWorker(wizard)
         self._wizard = wizard
         self.entry = entry
+        self.sim = sim or bool(getattr(getattr(worker, "device", None), "is_sim", False))
         self.safety = safety
         self.faults = faults
         self._build = build
@@ -91,8 +93,12 @@ class AgentRuntime:
         faults: frozenset[str] = frozenset(),
         *,
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
+        sim: bool = False,
     ) -> AgentRuntime:
-        runtime = cls(entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change)
+        sim = selected_device(entry.path, sim=sim).is_sim
+        runtime = cls(
+            entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change, sim=sim
+        )
         runtime._worker = runtime._build_worker(entry)
         return runtime
 
@@ -103,7 +109,9 @@ class AgentRuntime:
         from armlab.worker import Worker
 
         assert self.safety is not None and self.jobs is not None
-        device = load_device(entry.path)
+        device = selected_device(entry.path, sim=self.sim)
+        if device.is_sim != self.sim:
+            raise RuntimeConflict("The device simulation mode changed. Restart the agent.")
         follower, leader, camera = build_backends(device, self.faults)
         # Backend construction is lazy: only Connect opens arms and cameras.
         return Worker(
@@ -113,7 +121,7 @@ class AgentRuntime:
             leader,
             camera,
             versions=backend_versions(device),
-            rest_path=paths.rest_pose_file(entry),
+            rest_path=paths.rest_pose_file(entry, sim=self.sim),
             dataset_factory=build_dataset_factory(device, follower, self.faults),
             dataset_busy=self.jobs.dataset_busy,
             dataset_guard=self.jobs.exclusive,
@@ -141,6 +149,7 @@ class AgentRuntime:
         setup = self._wizard is not None
         return {
             "mode": "setup" if setup else "run",
+            "sim": self.sim,
             "setup": setup,
             "transitioning": self._transitioning,
             "generation": self._generation,
@@ -151,6 +160,7 @@ class AgentRuntime:
             snap = self._worker.snapshot()
             updates = {
                 "mode": "setup" if self._wizard is not None else "run",
+                "sim": self.sim,
                 "transitioning": self._transitioning,
                 "generation": self._generation,
                 "clients": self._clients,
@@ -539,7 +549,11 @@ class AgentRuntime:
             if not hasattr(worker, "device"):
                 raise RuntimeConflict("Device settings are unavailable.")
             result = settings.read(self.entry, worker.device, self.safety or worker.safety)
-            if not self._managed:
+            if self.sim:
+                result["device"].update(
+                    editable=False, reason="Simulation device settings are read-only."
+                )
+            elif not self._managed:
                 result["device"].update(editable=False, reason="This agent cannot restart.")
             elif reason := worker.setup_refusal():
                 result["device"].update(editable=False, reason=reason)
@@ -547,6 +561,8 @@ class AgentRuntime:
             return result
 
     def save_settings(self, changes: dict, revision: str) -> dict:
+        if self.sim:
+            raise RuntimeConflict("Simulation device settings are read-only.")
         with self._settings_change():
             entry = self.entry
             if reason := settings.refusal(entry):
@@ -591,6 +607,8 @@ class AgentRuntime:
             return {"backup": backup.name if backup else None, "changed": changed}
 
     def begin_setup(self) -> dict:
+        if self.sim:
+            raise RuntimeConflict("Simulation cannot enter hardware setup.")
         self._require_managed()
         with self._transition(setup=False):
             entry = self.entry

@@ -165,7 +165,9 @@ def _not_found(why: str) -> str:
     )
 
 
-def rest_pose_file(device: DeviceEntry) -> Path:
+def rest_pose_file(device: DeviceEntry, *, sim: bool = False) -> Path:
     """Saved rest pose: next to the user's device file; built-in devices keep it in config."""
-    folder = devices_dir() if device.builtin else device.path.parent
-    return folder / f"{device.name}.rest.yaml"
+    builtin = device.builtin or (sim and device.path.parent.resolve() == BUILTIN_DEVICES.resolve())
+    folder = devices_dir() if builtin else device.path.parent
+    name = f"{device.name}-sim" if sim else device.name
+    return folder / f"{name}.rest.yaml"

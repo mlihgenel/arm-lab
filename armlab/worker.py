@@ -624,6 +624,7 @@ class Worker:
             "name": d.name,
             "host": platform.node(),  # the computer the agent runs on, for the panel header
             "mock": d.is_mock,
+            "sim": d.is_sim,
             "robot": {"id": d.robot.id, "port": d.robot.port},
             "teleop": {"id": d.teleop.id, "port": d.teleop.port},
             "cameras": {
@@ -1949,6 +1950,10 @@ class Worker:
         self._effective_preview = mode
 
     def _record_start(self, cmd: Command) -> Result:
+        if self.device.is_sim:
+            return self._err(
+                cmd, ErrorCode.UNSUPPORTED, "Simulation recording is not available yet."
+            )
         # The snapshot shows the session only after it is open, and opening can take seconds
         # (LeRobot loads the dataset). Until then no job or delete may take this dataset.
         clean, error = validate_request(cmd.args)

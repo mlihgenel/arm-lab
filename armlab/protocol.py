@@ -240,6 +240,7 @@ class StatusSnapshot(BaseModel):
     seq: int = 0
     state: State = State.DISCONNECTED
     mode: Literal["setup", "run"] = "run"
+    sim: bool = False
     transitioning: bool = False
     generation: int = 0
     hz: float | None = None
