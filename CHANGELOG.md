@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A training that might outlast the Hugging Face login is refused before it costs anything.
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
+- See whether datasets can be merged, and every reason why not, with `armlab dataset compare`. It changes nothing.
 - Record the exact Hub data commit and check the uploaded files at that revision.
 - See and copy an upload's data commit in Datasets and Activity.
 - Verify SSH copies by content and flag same-size changes in transfer previews.

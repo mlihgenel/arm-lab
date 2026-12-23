@@ -1,9 +1,11 @@
-"""``armlab dataset``: list, check, repair, delete and restore recorded datasets."""
+"""``armlab dataset``: list, check, compare, repair, delete and restore recorded datasets."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from armlab.jobs import DatasetBusy, lock_dataset
@@ -24,6 +26,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     s = sub.add_parser("validate", help="check that a dataset is complete and consistent")
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--device", default=None, help="device name or YAML path")
+    s = sub.add_parser("compare", help="say whether datasets can be merged, and why not")
+    s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
+    s.add_argument("others", nargs="+", metavar="dataset", help="one or more to compare it with")
+    s.add_argument("--device", default=None, help="device name or YAML path")
+    s.add_argument("--json", action="store_true", help="print machine-readable output")
     s = sub.add_parser("repair", help="make a dataset loadable after a crash or power cut")
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--dry-run", action="store_true", help="only report what would change")
@@ -202,6 +209,74 @@ def _validate(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+@contextmanager
+def _lock_all(paths: list[Path]) -> Iterator[None]:
+    """Hold every dataset, in an order that does not depend on the command line. The lock goes by
+    folder name, so two folders with one name share it."""
+    from armlab.jobs import same_name
+    from armlab.recording import dataset_id
+
+    ordered = {same_name(p.resolve().name): p for p in sorted(paths, key=dataset_id)}
+    with ExitStack() as held:
+        for path in ordered.values():
+            held.enter_context(lock_dataset(path))
+        yield
+
+
+def _compare(args: argparse.Namespace) -> int:
+    import json
+
+    from armlab import datasetmerge
+
+    names = [args.dataset, *args.others]
+    each = [argparse.Namespace(**{**vars(args), "dataset": name}) for name in names]
+    paths = [_closed_dataset(one) for one in each]  # all of them, to name every missing one
+    if None in paths:
+        return 2
+    try:
+        with _lock_all(paths):
+            if any(_recording_in_lock(args, path) for path in paths):
+                return 2
+            result = datasetmerge.compare(paths)
+    except (DatasetBusy, datasetmerge.CompareError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ImportError as exc:
+        print(f"error: comparing needs LeRobot's packages ({exc})", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result.to_dict()))
+    else:
+        _print_comparison(result)
+    return 0 if result.ok else 1
+
+
+def _print_comparison(result) -> None:
+    def text(value) -> str:
+        return "?" if value is None else str(value)
+
+    rows = result.datasets
+    name, episodes, frames = (
+        max(len(text(getattr(d, key))) for d in rows) for key in ("name", "episodes", "frames")
+    )
+    for d in rows:
+        cameras = ", ".join(f"{camera} {size}" for camera, size in d.cameras.items())
+        print(
+            f"{d.name:<{name}}  {text(d.episodes):>{episodes}} episodes  "
+            f"{text(d.frames):>{frames}} frames  {text(d.fps)} fps  "
+            f"{cameras or 'no camera'}  {d.source or 'not recorded'}"
+        )
+    print()
+    if result.ok:
+        print(f"These datasets can be merged: {result.episodes} episodes, {result.frames} frames.")
+    else:
+        print("These datasets cannot be merged:")
+    for blocker in result.blockers:
+        print(f"  {blocker['message']}")
+    for warning in result.warnings:
+        print(f"  Warning: {warning['message']}")
+
+
 def _repair(args: argparse.Namespace) -> int:
     from armlab.datasets_tools import repair, validate
 
@@ -378,6 +453,7 @@ def run(args: argparse.Namespace) -> int:
         "list": _list,
         "revision": _revision,
         "validate": _validate,
+        "compare": _compare,
         "repair": _repair,
         "delete": _delete,
         "restore": _restore,

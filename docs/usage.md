@@ -289,6 +289,30 @@ if its features are compatible. For a folder or a repository with extra dataset 
 upload your copy first. Share it only with permission. Imported datasets keep the known
 license. An unknown license is omitted unless you specify `armlab send ... --license`.
 
+### Compare datasets
+
+LeRobot trains on one dataset at a time, so recordings that should be trained together have to be
+merged first. This command says whether they can be, and lists every reason why not:
+
+```bash
+armlab dataset compare <name> <name>          # two or more, by name or path
+armlab dataset compare <name> <name> --json
+```
+
+It only reads: nothing is converted, merged or stored. The frame rate, robot type, format version,
+joints (names, order, type), cameras (name, size, video or images) and all other features must be
+equal. So must the videos' codec, pixel format and frame rate; only the encoder's settings, such as
+quality and preset, may differ. Every dataset must be complete and pass its check, datasets of a real
+arm must have the same follower calibration, and no episode may be in two of them.
+
+Warnings do not prevent merging: one dataset with at least five times the episodes of another,
+different task texts, motion or timing problems, repeated episodes, an unknown calibration, and
+different sources, or a source that only some of them record. A dataset that does not say whether it
+was recorded on a real or a simulated arm is shown as `not recorded`.
+
+The exit code is 0 when they can be merged, 1 when they cannot, and 2 when they could not be
+compared, for example when one is missing, unreadable or being recorded.
+
 ### Check a dataset revision
 
 ```bash
