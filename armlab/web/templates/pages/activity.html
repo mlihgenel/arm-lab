@@ -24,6 +24,7 @@
                     aria-valuemin="0" aria-valuemax="100" :aria-valuenow="j.fraction === null ? null : Math.round(100 * j.fraction)" :aria-valuetext="j.note || j.state">
                     <span :style="j.fraction === null ? '' : `width:${100 * j.fraction}%`"></span></div>
                 </template>
+                <p class="hint" x-show="j.from" x-text="j.from"></p>
                 <p :class="j.bad ? 'bad' : 'hint'" x-show="j.note" x-text="j.note"></p>
                 <div class="work-actions">
                   <span class="revision" x-show="j.revision" :title="T.revisionTitle"><span x-text="T.revisionLabel"></span>

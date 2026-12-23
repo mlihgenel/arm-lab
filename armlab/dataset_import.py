@@ -244,6 +244,8 @@ def _validate(stage, plan, params):
     at = now()
     kept = ("task", "source", "sim", "created_at", "calibration", "versions")
     side = {k: old[k] for k in kept if k in old}
+    if recording.dataset_source(old) is None:
+        side.pop("source", None)  # written by who knows what
     side.setdefault("created_at", at)
     side.setdefault("task", next(iter(plan["tasks"]), ""))
     side.update(

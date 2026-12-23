@@ -7,14 +7,23 @@ originals are only read.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from armlab import __version__, dataset_import, datasetmerge, datasets_tools, recording
+from armlab import (
+    __version__,
+    dataset_import,
+    datasetmerge,
+    datasets_tools,
+    oscompat,
+    recording,
+)
 from armlab.dataset_revision import commit_id, content_digest, manifest, transfer_history
 from armlab.datasetmerge import Comparison
 from armlab.hw import lerobot_compat
@@ -161,18 +170,23 @@ def _origin(part: _Source, digest: str) -> dict[str, Any]:
 
 
 def plan(
-    paths: list[Path], write_root: Path, name: str, given: list[str | None] | None = None
+    paths: list[Path],
+    write_root: Path,
+    name: str | None,
+    given: list[str | None] | None = None,
 ) -> Plan:
     """Check a merge without writing anything. ``given`` is where the datasets that do not say it
-    themselves were recorded, in the order of ``paths``. ValueError for a name that cannot be
-    used; CompareError and ImportError as in ``datasetmerge.compare``."""
+    themselves were recorded, in the order of ``paths``. Without a ``name`` only the datasets are
+    checked. ValueError for a name that cannot be used; CompareError and ImportError as in
+    ``datasetmerge.compare``."""
     root = Path(write_root).expanduser().resolve()
-    dataset_import.check_target(root, name)
+    if name is not None:
+        dataset_import.check_target(root, name)
     given = given or [None] * len(paths)
     if len(given) != len(paths) or any(g not in (None, *SOURCES) for g in given):
         raise ValueError("a source is real, sim or mock")
     datasets, comparison = datasetmerge.inspect(paths)
-    result = Plan(root / name, comparison)
+    result = Plan(root / (name or ""), comparison)
     result._parts = [_Source(d, g) for d, g in zip(datasets, given, strict=True)]
     for part in result._parts:
         _read_rows(part, result.problems)
@@ -293,3 +307,43 @@ def run(params: dict, ctx) -> dict:
         "episodes": todo.comparison.episodes,
         "frames": todo.comparison.frames,
     }
+
+
+def check(params: dict) -> dict:
+    """What the panel shows of ``plan`` before there is a name. ``ask`` holds the ids of the
+    datasets whose source only the user can tell."""
+    ids = params["dataset_ids"]
+    todo = plan([Path(p) for p in params["paths"]], params["write_root"], None, params["given"])
+    names = [d.name for d in todo.comparison.datasets]
+    needed = [p for p in todo.problems if p["code"] == "source_needed"]
+    unknown = {name for p in needed for name in p["datasets"]}
+    return {
+        "ok": todo.ok,
+        "episodes": todo.comparison.episodes,
+        "frames": todo.comparison.frames,
+        "blockers": [b["message"] for b in todo.comparison.blockers],
+        "warnings": [  # an unknown source is a question here
+            w["message"] for w in todo.comparison.warnings if w["code"] != "source_unknown"
+        ],
+        "problems": [p["message"] for p in todo.problems if p not in needed],
+        "ask": [i for i, name in zip(ids, names, strict=True) if name in unknown],
+        "by_source": {s or "unknown": n for s, n in todo.by_source.items()},
+        "summary": None if needed or not todo.comparison.ok else todo.summary(),
+        "bytes": todo.bytes,
+    }
+
+
+def main() -> None:
+    """``check`` for the panel: the request on stdin, the answer in the last line of stdout."""
+    oscompat.lower_process_priority()
+    try:
+        answer = {"plan": check(json.load(sys.stdin))}
+    except ImportError as exc:
+        answer = {"missing": str(exc)}
+    except (ValueError, OSError) as exc:
+        answer = {"error": str(exc)}
+    print("\n" + json.dumps(answer), flush=True)
+
+
+if __name__ == "__main__":
+    main()

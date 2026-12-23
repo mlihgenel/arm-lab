@@ -353,6 +353,13 @@ starts where the real episodes began and is checked against the real arm's calib
 calibration must be known. If only some of the datasets say where they were recorded, say it for the
 others with `--source <name>=real` (or `sim`, `mock`); it is never guessed.
 
+In the panel, choose **Merge datasets** on the Datasets page and select two or more datasets. The
+panel says whether they fit together and why not, and asks where a dataset was recorded when that is
+not written down. Name the new dataset and press **Merge**: the work continues in Activity, where it
+can be cancelled. Nothing is checked or merged while a recording is open or a model drives the arm. A
+merged dataset with real and simulated episodes has the label **Sim + real**; its page names the
+datasets it was made of and counts the episodes of each source.
+
 ### Check a dataset revision
 
 ```bash

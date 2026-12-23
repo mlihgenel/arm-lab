@@ -5,7 +5,7 @@
         <button type="button" class="btn small quiet" @click="loadDatasets()" x-text="T.tryAgain"></button></p>
       <p class="hint loading" x-show="!datasetsLoaded && !datasetsError" x-text="T.loading"></p>
 
-      <template x-if="!selected && !datasetAdd">
+      <template x-if="!selected && !datasetAdd && !datasetMerge">
         <section class="dataset-list" x-init="focusRow()">
           <div class="empty" x-show="datasetsLoaded && !datasets.length">
             <h2 x-text="T.noDatasets"></h2>
@@ -25,6 +25,8 @@
                   @click="datasetFilter = f.key"><span x-text="f.label"></span> <span class="n" x-text="f.count"></span></button>
               </template>
             </div>
+            <button type="button" class="btn dataset-merge-btn" x-show="datasets.length >= 2" :disabled="!operator" aria-describedby="dataset-list-add-why"
+              @click="openDatasetMerge()" x-text="T.merge.open"></button>
             <button type="button" class="btn primary dataset-add-btn" :disabled="!operator" aria-describedby="dataset-list-add-why"
               @click="openDatasetAdd()" x-text="T.importAdd"></button>
           </div>
@@ -39,6 +41,7 @@
                   <tr class="clickable" @click="openDataset(d.id)">
                     <th scope="row"><a :href="`#/datasets/id:${d.id}`" x-text="d.name"></a>
                       <span class="tag origin" x-show="d.sim" x-text="T.simTag"></span>
+                      <span class="tag origin" x-show="d.sourceTag" x-text="d.sourceTag"></span>
                       <span class="task" x-text="d.task"></span>
                       <small class="mono task" x-show="d.twin" x-text="d.path"></small>
                       <small class="bad" x-show="datasetRowError(d.id)" x-text="datasetRowError(d.id)"></small></th>
@@ -66,6 +69,7 @@
             <div class="dataset-title">
               <div class="work-head"><h2 class="view-title" tabindex="-1" x-init="focusTitle($el)" x-text="d.name"></h2>
                 <span class="tag origin" x-show="d.sim" x-text="T.simTag"></span>
+                <span class="tag origin" x-show="d.sourceTag" x-text="d.sourceTag"></span>
                 <span class="tag" :class="d.status.tone" x-text="d.status.label"></span></div>
               <p class="task" x-text="d.task"></p>
             </div>
@@ -92,5 +96,6 @@
       </template>
       <!-- end -->
       <!-- include: parts/dataset-add.html -->
+      <!-- include: parts/dataset-merge.html -->
     </div>
   </template>

@@ -26,6 +26,7 @@ from armlab import datasets_tools, oscompat
 from armlab.gcutil import freeze_startup_objects
 from armlab.hw import lerobot_compat
 from armlab.hw.base import Positions
+from armlab.transfer_files import MIXED, SOURCES
 
 log = logging.getLogger(__name__)
 
@@ -168,7 +169,6 @@ def _successes(episodes: list[Any], total: int | None) -> dict[str, int] | None:
     return {"known": len(results), "in_bin": sum(results.values())} if results else None
 
 
-SOURCES = ("sim", "real", "mock")  # which arm the episodes were recorded with
 NEW_META = ("info.json", "stats.json", SIDECAR, "tasks.parquet", "tasks.jsonl")
 
 
@@ -299,6 +299,8 @@ def camera_schema_problem(info: object, cameras: dict[str, tuple[int, int]]) -> 
 def _source_problem(side: dict[str, Any], source: str, sim: dict[str, Any]) -> str | None:
     """Simulated and other episodes never share a dataset, nor do two different simulations. A
     dataset without a source (older ones) counts as not simulated."""
+    if side.get("source") == MIXED:
+        return "the dataset mixes real and simulated episodes; record a new one"
     if source != "sim":
         if side.get("source") == "sim":
             return "the dataset was recorded in simulation; record a new one with this arm"
@@ -467,9 +469,36 @@ def verify_dataset(path: Path, expected: str) -> None:
 
 
 def dataset_source(side: dict[str, Any]) -> str | None:
-    """``"sim"``, ``"real"`` or ``"mock"``; None where nobody wrote it down (never a guess)."""
+    """``"sim"``, ``"real"``, ``"mock"`` or, for a merged dataset with more than one of them,
+    ``"mixed"``; None where nobody wrote it down (never a guess)."""
     source = side.get("source")
-    return source if source in SOURCES else None
+    return source if source in (*SOURCES, MIXED) else None
+
+
+def _merged(side: dict[str, Any], total: int | None) -> dict[str, Any] | None:
+    """What a merged dataset is made of, counted from the episodes it still has; None for others."""
+    if "merged" not in side:
+        return None
+    origins: dict[str, dict[str, Any]] = {}
+    for s in _list(_dict(side.get("merged")).get("sources")):
+        if isinstance(digest := _dict(s).get("digest"), str):
+            name = s.get("name")
+            origins[digest] = {
+                "name": name if isinstance(name, str) else None,
+                "source": dataset_source(s),
+                "episodes": 0,
+            }
+    by_source: dict[str, int] = {}
+    for row in map(_dict, _list(side.get("episodes"))):
+        index = _number(row.get("index"), count=True)
+        if index is None or (total is not None and index >= total):
+            continue
+        source = dataset_source(row) or "unknown"
+        by_source[source] = by_source.get(source, 0) + 1
+        digest = _dict(row.get("from")).get("digest")
+        if isinstance(digest, str) and digest in origins:
+            origins[digest]["episodes"] += 1
+    return {"sources": [o for o in origins.values() if o["episodes"]], "by_source": by_source}
 
 
 def list_datasets(
@@ -556,6 +585,7 @@ def list_datasets(
                     "root_kind": kind,
                     "imported": _dict(side.get("imported")) or None,
                     "source": dataset_source(side),
+                    "merged": _merged(side, _number(meta.get("total_episodes"), count=True)),
                     "dataset_id": identity,
                     "linked": linked,
                     "path": str(ds),

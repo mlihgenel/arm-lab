@@ -20,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - See whether datasets can be merged, and every reason why not, with `armlab dataset compare`. It changes nothing.
-- Merge datasets into a new one with `armlab dataset merge`. The originals stay as they are, every episode keeps where it came from, and a model trained on real and simulated episodes starts where the real arm did.
+- Merge datasets into a new one on the Datasets page or with `armlab dataset merge`: the panel shows whether they fit together before it starts. The originals stay as they are, every episode keeps where it came from, and a model trained on real and simulated episodes starts where the real arm did.
 - Record the exact Hub data commit and check the uploaded files at that revision.
 - See and copy an upload's data commit in Datasets and Activity.
 - Verify SSH copies by content and flag same-size changes in transfer previews.
