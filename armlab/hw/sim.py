@@ -137,6 +137,11 @@ class SimArm:
         self._last_observed_stamps: dict[str, int] = {}
         self.dup_frames = 0
 
+        self.overview = SimCamera(
+            CameraConfig(type="sim", path="sim://overview", width=640, height=480, fps=30),
+            self,
+            "overview",
+        )
         self.camera: tuple[str, SimCamera] | None = None
         self.extra_cameras: dict[str, SimCamera] = {}
         for i, (cam_name, cam_cfg) in enumerate(self._camera_cfgs.items()):
@@ -207,7 +212,11 @@ class SimArm:
 
         deadline = time.monotonic() + self._start_timeout_s
         with self._cond:
-            while (not self._ready or not self._has_state) and self._lost is None:
+            while (
+                not self._ready
+                or not self._has_state
+                or not all(name in self._frames for name in self._camera_cfgs)
+            ) and self._lost is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     self._lost = (
@@ -216,7 +225,11 @@ class SimArm:
                     break
                 self._cond.wait(timeout=remaining)
             lost = self._lost
-            ready = self._ready and self._has_state
+            ready = (
+                self._ready
+                and self._has_state
+                and all(name in self._frames for name in self._camera_cfgs)
+            )
 
         if not ready or lost is not None:
             self.disconnect(torque_off=True)
@@ -225,10 +238,12 @@ class SimArm:
         with self._lock:
             self._connected = True
             self._last_state_at = time.perf_counter()
+        self.overview.connect()
         if self.camera is not None:
             self.camera[1].connect()
 
     def disconnect(self, *, torque_off: bool) -> None:
+        self.overview.disconnect()
         if self.camera is not None:
             self.camera[1].disconnect()
         self.disconnect_extra_cameras(self.camera[0] if self.camera else None)
@@ -574,7 +589,7 @@ class SimArm:
             shape = tuple(int(x) for x in meta["shape"])
             if len(shape) != 3 or any(x <= 0 for x in shape):
                 raise ValueError(f"invalid frame shape for {name!r}: {shape!r}")
-            cfg = self._camera_cfgs.get(name)
+            cfg = self.overview.cfg if name == "overview" else self._camera_cfgs.get(name)
             if cfg is not None and shape != (cfg.height, cfg.width, 3):
                 raise ValueError(
                     f"camera {name!r} shape {shape} does not match {(cfg.height, cfg.width, 3)}"

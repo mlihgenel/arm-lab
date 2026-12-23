@@ -310,35 +310,91 @@ def test_mujoco_server_silence_freeze_unread_pipe_exit_and_bad_qvel():
             proc2.kill()
             proc2.wait(timeout=2.0)
 
-    # 3. Corrupted qvel triggers error message
-    code_qvel = (
-        "import math, mujoco; "
-        "orig = mujoco.mj_step; "
-        "n = 0\n"
-        "def bad(m, d):\n"
-        "    global n; n += 1; orig(m, d)\n"
-        "    if n == 15: d.qvel[0] = math.nan\n"
-        "mujoco.mj_step = bad\n"
-        "from armlab.sim import server; server.run_server(['--seed', '7'])"
-    )
-    proc3 = subprocess.Popen(
-        [sys.executable, "-c", code_qvel],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-    )
+    # 3. Corrupted qvel triggers error message and leaves no MUJOCO_LOG.TXT in cwd
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as cwd_str:
+        code_qvel = (
+            "import math, mujoco; "
+            "orig = mujoco.mj_step; "
+            "n = 0\n"
+            "def bad(m, d):\n"
+            "    global n; n += 1; orig(m, d)\n"
+            "    if n == 15: d.qvel[0] = math.nan\n"
+            "mujoco.mj_step = bad\n"
+            "from armlab.sim import server; server.run_server(['--seed', '7'])"
+        )
+        proc3 = subprocess.Popen(
+            [sys.executable, "-c", code_qvel],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=cwd_str,
+            env=env,
+        )
+        try:
+            assert proc3.stdout is not None
+            got_error = None
+            for _ in range(200):
+                msg, _ = protocol.receive(proc3.stdout)
+                if msg["type"] == "error":
+                    got_error = msg
+                    break
+            assert got_error is not None
+            assert "unstable" in got_error["message"]
+            assert list(Path(cwd_str).iterdir()) == []
+        finally:
+            if proc3.poll() is None:
+                proc3.kill()
+                proc3.wait(timeout=2.0)
+
+
+def test_mujoco_overview_immediate_front_and_sigkill_parent(tmp_path):
+    pytest.importorskip("mujoco")
+    from armlab import oscompat
+
+    arm, _ = _sim_arm_with_cameras()
+    arm.connect()
     try:
-        assert proc3.stdout is not None
-        got_error = None
-        for _ in range(200):
-            msg, _ = protocol.receive(proc3.stdout)
-            if msg["type"] == "error":
-                got_error = msg
-                break
-        assert got_error is not None
-        assert "unstable" in got_error["message"]
+        # Recording camera is already available right after connect()
+        obs = arm.observe()
+        assert obs["front"].shape == (480, 640, 3)
+        assert "overview" not in obs
+        assert list(arm.camera_ages()) == ["front"]
+
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None, timeout=3.0)
+        ov, _ = arm.overview.read_latest(500)
+        assert ov.shape == (480, 640, 3)
     finally:
-        if proc3.poll() is None:
-            proc3.kill()
-            proc3.wait(timeout=2.0)
+        arm.disconnect(torque_off=True)
+
+    # Parent killed with SIGKILL -> sim server exits in < 1 s
+    import signal
+
+    pid_file = tmp_path / "server.pid"
+    root = str(Path(__file__).resolve().parents[1])
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p),
+    }
+    parent_code = (
+        "import subprocess, sys, time\n"
+        f"p = subprocess.Popen([sys.executable, '-m', 'armlab.sim.server', '--seed', '7'], "
+        "stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+        "time.sleep(30)\n"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", parent_code], env=env)
+    try:
+        _wait_until(lambda: pid_file.exists() and bool(pid_file.read_text().strip()), timeout=3.0)
+        srv_pid = int(pid_file.read_text().strip())
+        assert oscompat.pid_alive(srv_pid)
+        t0 = time.monotonic()
+        os.kill(parent.pid, signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM)
+        parent.wait(timeout=2.0)
+        _wait_until(lambda: not oscompat.pid_alive(srv_pid), timeout=1.0)
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=2.0)

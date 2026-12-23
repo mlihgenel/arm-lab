@@ -119,6 +119,9 @@ def run_server(
         )
         return 1
 
+    if hasattr(mujoco, "set_mju_user_warning"):
+        mujoco.set_mju_user_warning(lambda msg: log.warning("mujoco: %s", msg))
+
     render_targets: list[tuple[str, str, int, int, float, bool]] = [
         (name, _CAMERA_SOURCES[src], w, h, float(fps), True) for name, src, w, h, fps in cameras
     ]

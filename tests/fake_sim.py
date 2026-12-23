@@ -237,6 +237,12 @@ def main(argv: list[str] | None = None) -> int:
             qpos_now.pop("elbow_flex", None)
         if args.fault == "bad_cam_shape" and sent_once:
             bad_cams = {k: (h + 2, w) for k, (h, w) in cameras.items()}
+        elif args.fault == "bad_overview_shape" and sent_once:
+            bad_cams = {**cameras, "overview": (240, 320)}
+        elif args.fault == "no_camera_frame":
+            bad_cams = {}
+        elif args.fault == "delay_camera" and not sent_once:
+            bad_cams = {}
         else:
             bad_cams = cameras
 
@@ -245,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             break
         sent_once = True
-        time.sleep(0.015)
+        time.sleep(0.08 if args.fault == "delay_camera" else 0.015)
     _exit(0)
 
 

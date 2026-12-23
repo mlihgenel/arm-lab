@@ -420,3 +420,61 @@ def test_fake_sim_truncated_exits_cleanly_with_open_stdin():
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=2.0)
+
+
+def test_overview_camera_lifecycle_isolation_and_shape_check():
+    arm = SimArm(_arm_cfg(), command=_fake_cmd(cameras={"overview": (640, 480)}))
+    assert isinstance(arm.overview, SimCamera)
+    assert not arm.overview.connected
+    assert arm.camera is None
+    assert arm.extra_cameras == {}
+    arm.connect()
+    try:
+        assert arm.overview.connected
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None)
+        frame, _ = arm.overview.read_latest(500)
+        assert frame.shape == (480, 640, 3)
+        obs = arm.observe()
+        assert "overview" not in obs
+        assert arm.camera_ages() == {}
+        assert arm.dup_frames == 0
+    finally:
+        arm.disconnect(torque_off=True)
+    assert not arm.overview.connected
+
+    arm_bad = SimArm(_arm_cfg(), command=_fake_cmd(fault="bad_overview_shape"))
+    arm_bad.connect()
+    try:
+        _wait_until(lambda: _raises_sim_lost(lambda: arm_bad.read_positions()), timeout=1.5)
+        with pytest.raises(SimLost):
+            arm_bad.read_positions()
+    finally:
+        arm_bad.disconnect(torque_off=True)
+
+
+def test_connect_waits_for_first_recording_camera_frame():
+    cams = {"front": CameraConfig(type="sim", path="sim://front", width=32, height=24, fps=30)}
+    arm = SimArm(
+        _arm_cfg(),
+        command=_fake_cmd(fault="delay_camera", cameras={"front": (32, 24)}),
+        cameras=cams,
+        start_timeout_s=1.0,
+    )
+    arm.connect()
+    try:
+        # Immediately ready without CameraFrameError
+        assert arm.camera_ages()["front"] is not None
+        obs = arm.observe()
+        assert obs["front"].shape == (24, 32, 3)
+    finally:
+        arm.disconnect(torque_off=True)
+
+    arm_none = SimArm(
+        _arm_cfg(),
+        command=_fake_cmd(fault="no_camera_frame", cameras={"front": (32, 24)}),
+        cameras=cams,
+        start_timeout_s=0.3,
+    )
+    with pytest.raises(SimLost):
+        arm_none.connect()
+    arm_none.disconnect(torque_off=True)
