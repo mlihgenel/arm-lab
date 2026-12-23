@@ -22,13 +22,14 @@ from armlab.jobs.manager import Refused  # noqa: E402
 
 DEVICE_CODE, ACCESS, REFRESH = "device-secret-1", "hf_oauth_secret_2", "hf_refresh_secret_3"
 SECRETS = (DEVICE_CODE, ACCESS, REFRESH)
+# What Hugging Face answers (23 December 2026): its short address, and no code in the address.
 INFO = {
     "device_code": DEVICE_CODE,
     "user_code": "ABCD-1234",
-    "verification_uri": "https://huggingface.co/oauth/device",
-    "verification_uri_complete": "https://huggingface.co/oauth/device?user_code=ABCD-1234",
+    "verification_uri": "https://hf.co/oauth/device",
+    "verification_uri_complete": "https://hf.co/oauth/device",
     "interval": 0.01,
-    "expires_in": 900,
+    "expires_in": 300,
 }
 
 
@@ -140,7 +141,7 @@ def test_an_approved_code_signs_in(server):
     shown = login.start()
     assert shown["state"] == "waiting" and shown["user_code"] == "ABCD-1234"
     assert shown["url"] == INFO["verification_uri_complete"]
-    assert 890 < shown["expires_in"] <= 900
+    assert 290 < shown["expires_in"] <= 300
     before = login.generation
     server.approved.set()
     done = reached(login, "done")
@@ -184,6 +185,8 @@ def test_no_secret_reaches_the_panel_or_the_log(server, caplog):
     [
         "http://huggingface.co/oauth/device",
         "https://huggingface.co.evil.example/device",
+        "https://hf.co.evil.example/device",
+        "https://hf.com/oauth/device",
         "https://huggingface.co@evil.example/device",
         "javascript:alert(1)",
         None,
@@ -195,6 +198,19 @@ def test_only_hugging_face_links_are_shown(server, url):
     shown = login.start()
     assert shown["state"] == "failed" and shown["url"] is None and shown["error"]
     assert not server.asked.wait(0.05), "nothing waits for a code that nobody saw"
+
+
+def test_the_long_address_is_shown_too(server):
+    server.info["verification_uri_complete"] = "https://huggingface.co/oauth/device?user_code=A"
+    assert hublogin.HubLogin().start()["state"] == "waiting"
+
+
+def test_an_answer_that_is_not_understood_is_not_called_a_lost_connection(server, caplog):
+    """It was, when Hugging Face sent an address that was not expected: nobody could tell why."""
+    server.info["verification_uri_complete"] = "https://elsewhere.example/device"
+    shown = hublogin.HubLogin().start()
+    assert "connection" not in shown["error"] and "hf auth login" in shown["error"]
+    assert "address" in caplog.text and "elsewhere" not in caplog.text
 
 
 @pytest.mark.parametrize("code", ["<b>hi</b>", "", None, "A" * 60])

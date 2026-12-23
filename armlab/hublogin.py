@@ -30,12 +30,17 @@ from armlab.training import RunStore
 log = logging.getLogger(__name__)
 
 HUB = "https://huggingface.co"
+PAGES = (f"{HUB}/", "https://hf.co/")  # Hugging Face gives its short address, which leads to HUB
 SAVE_TIMEOUT_S = 60.0  # the client asks Hugging Face whose token it is before it saves it
 RENEWED_BEFORE_S = 24 * 3600  # how long before its end the client renews a login
 USER_CODE = re.compile(r"[A-Za-z0-9-]{4,32}")
 HUB_JOBS = ("hub_push", "import_hub", "pull_model")
 OPEN = ("starting", "waiting", "saving")
 WAIT_FOR_TRANSFERS = "Wait for running uploads, downloads and training starts to finish first."
+
+
+class _NotUnderstood(Exception):
+    """An answer of Hugging Face that must not be shown. The text is our own, safe to log."""
 
 
 class _Cancelled(Exception):
@@ -211,11 +216,19 @@ class HubLogin:
         try:
             info = hub._within(client.request)
             url, code = info["verification_uri_complete"], info["user_code"]
-            if not isinstance(url, str) or not url.startswith(f"{HUB}/"):
-                raise ValueError("not a page of Hugging Face")
+            if not isinstance(url, str) or not url.startswith(PAGES):
+                raise _NotUnderstood("the address is not one of Hugging Face")
             if not isinstance(code, str) or not USER_CODE.fullmatch(code):
-                raise ValueError("not a code")
+                raise _NotUnderstood("the code does not look like one")
             ends = time.monotonic() + float(info["expires_in"])
+        except _NotUnderstood as exc:
+            log.warning("the sign-in answer of Hugging Face was refused: %s", exc)
+            error = (
+                "This version does not understand the answer of Hugging Face. "
+                f"Run `hf auth login` on {socket.gethostname()} instead."
+            )
+            self._move(attempt, "starting", "failed", error=error)
+            return self.status()
         except Exception as exc:
             log.warning("Hugging Face gave no sign-in code (%s)", type(exc).__name__)
             error = "Hugging Face gave no code. Check the connection and try again."
