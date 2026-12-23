@@ -138,6 +138,7 @@ class SimArm:
         self._scene_id = "sim"
         self._scene_seed: int | None = None
         self._scene_resets = 0
+        self._scene_success: bool | None = None
         self._scene_seq = 0  # the reset command the cube's place comes from
         self._reset_seq = 0  # the newest reset command
         self._mujoco: str | None = None
@@ -197,6 +198,12 @@ class SimArm:
             return self._scene_resets
 
     @property
+    def scene_success(self) -> bool | None:
+        """The cube lies in the bin, let go and still; None if the process does not tell."""
+        with self._lock:
+            return self._scene_success
+
+    @property
     def scene_ready(self) -> bool:
         """The newest reset is done, and every recording camera's newest picture shows it."""
         with self._lock:
@@ -245,6 +252,7 @@ class SimArm:
             self._stderr_logged = False
             self._scene_seed = None
             self._scene_resets = 0
+            self._scene_success = None
             self._scene_seq = self._reset_seq = 0
             self._clock = None
             self._seq = 0
@@ -716,7 +724,12 @@ class SimArm:
                 if type(scene_raw) is dict
                 else []
             )
-            if len(values) != 3 or any(type(v) is not int or v < 0 for v in values):
+            success = scene_raw.get("success") if values else None
+            if (
+                len(values) != 3
+                or any(type(v) is not int or v < 0 for v in values)
+                or type(success) not in (bool, type(None))
+            ):
                 raise ValueError(f"invalid sim state scene: {scene_raw!r}")
         clock_raw = msg.get("clock")
         if clock_raw is not None and not (
@@ -762,6 +775,7 @@ class SimArm:
             self._last_state_at = now
             if scene_raw is not None:
                 self._scene_seed, self._scene_resets, self._scene_seq = values
+                self._scene_success = success
             if clock_raw is not None:
                 self._clock = (float(clock_raw[0]), float(clock_raw[1]))
             self._frame_scenes.update(drawn)

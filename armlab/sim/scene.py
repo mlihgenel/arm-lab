@@ -161,6 +161,54 @@ def reset_cube(model: Any, data: Any, probe: Any, seed: int) -> int | None:
     return None
 
 
+# The cube is in the bin when it lay there, let go and still, for this long (simulated time).
+IN_BIN_S = 0.5
+# m/s of the cube's fastest corner. One that leans on a wall at rest trembles at up to 0.007.
+STILL_SPEED = 0.02
+
+
+class CubeInBin:
+    """Whether the cube was put in the bin: inside its walls, not touched by the arm, and still."""
+
+    def __init__(self, model: Any) -> None:
+        joint = model.joint(CUBE_JOINT)
+        self._pos, self._vel = int(joint.qposadr[0]), int(joint.dofadr[0])
+        self._cube = int(model.geom("cube_geom").id)
+        others = [model.body(name).id for name in ("world", "bin", "cube")]
+        self._arm = [int(body) not in others for body in model.geom_bodyid]  # by geom
+        self._since: float | None = None
+
+    def reset(self) -> None:
+        self._since = None
+
+    def update(self, data: Any) -> bool:
+        """Call after every physics step."""
+        if not self._lies_there(data):
+            self._since = None
+            return False
+        if self._since is None:
+            self._since = float(data.time)
+        return data.time - self._since >= IN_BIN_S
+
+    def _lies_there(self, data: Any) -> bool:
+        x, y, z = data.qpos[self._pos : self._pos + 3].tolist()
+        bx, by, bz = BIN_POS
+        if (
+            abs(x - bx) >= BIN_INNER[0] / 2
+            or abs(y - by) >= BIN_INNER[1] / 2
+            or not bz < z < bz + BIN_BOTTOM_THICKNESS + BIN_WALL_HEIGHT
+        ):
+            return False
+        velocity = data.qvel[self._vel : self._vel + 6].tolist()
+        corner = CUBE_HALF * math.sqrt(3)
+        if math.hypot(*velocity[:3]) + math.hypot(*velocity[3:]) * corner >= STILL_SPEED:
+            return False
+        return not any(
+            self._cube in pair and (self._arm[pair[0]] or self._arm[pair[1]])
+            for pair in data.contact.geom.tolist()
+        )
+
+
 # The model's gripper opens up and down when the wrist roll reads 0. Where a real arm reads 0 comes
 # from how it was held during calibration, so the simulated gripper can be turned to match.
 GRIPPER_TURNS = (0, 90, 180, 270)

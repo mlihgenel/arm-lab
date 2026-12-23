@@ -49,6 +49,12 @@ SO-101 and is marked **Sim** in Datasets. Simulated and real episodes cannot be 
 a simulated one is only continued with the same scene and gripper turn. An episode during which the
 simulation ran at less than 95% of real time is marked with a timing problem.
 
+While an episode is recorded, the page says **Cube in the bin** once the cube has lain there, let go
+and still, for half a second. What it says when the episode ends is the episode's result; a cube that
+falls in later does not count. The dataset's page tells how many episodes succeeded. With **Keep only
+successful episodes** an episode that ends without the cube in the bin is not saved: you record it
+again, with the cube in a new place, until the number of episodes you asked for is reached.
+
 The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
 gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
 **Behind**, **Side**, and **Top** switch the table camera angle (persisted across reconnects).
@@ -584,7 +590,7 @@ Each recording creates `<datasets.write_root>/<name>` (default
 `~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
 `local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity,
 software versions and where it was recorded (`source`: `real`, `sim` or `mock`; for a simulated arm
-also the scene, and of each episode the seed of the cube's place). Datasets from before this was
+also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin). Datasets from before this was
 written have no `source`. A recording never overwrites an existing dataset; **Continue recording**
 only adds to it.
 

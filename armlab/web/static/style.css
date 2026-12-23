@@ -578,7 +578,8 @@
   .recform { display: grid; gap: 12px; }
   .recform label { display: grid; gap: 5px; align-content: start; }
   .recform label > span { font: 600 13px var(--sans); color: var(--ink-2); }
-  .recform input { width: 100%; }
+  .recform input:not([type="checkbox"]) { width: 100%; }
+  .recform label.check { display: flex; align-items: center; gap: 10px; min-height: 36px; }
   .recform small { font-size: 13px; color: var(--ink-3); }
   .recform small.bad { color: var(--danger); }
   .recform .nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -603,6 +604,7 @@
   .recstage { display: grid; align-content: center; min-height: 84px; margin-bottom: 12px; }
   .recstage .stage { font-size: 20px; font-weight: 600; text-align: center; }
   .recstage.ready .stage { color: var(--ok); font-size: 20px; }
+  .recstage .stage.cube.ok { color: var(--ok); }
   .recstage .stage.bad { color: var(--danger); font-size: 13px; margin-top: 6px; }
   .queued { color: var(--info) !important; font-size: 13px !important; margin-top: 4px; }
   .recstage .countdown { font: 700 80px/1 var(--sans); font-variant-numeric: tabular-nums; text-align: center; color: var(--ink); }

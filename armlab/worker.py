@@ -97,6 +97,7 @@ DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
 REALTIME_OK = 0.95  # simulated time per elapsed time below which an episode is marked
 CAMERA_LATE = "No new camera picture, so the next episode did not start. Press Next to try again."
 SCENE_WAIT_S = 1.0  # longest wait for the simulated cube's new place and pictures of it
+NOT_IN_BIN = "The cube was not in the bin, so this episode was not kept."
 SCENE_BLOCKED = "The cube could not be placed. Move the arm away, then press Next."
 REC_STATES = frozenset({State.RECORDING, State.RESETTING, State.SAVING})
 MONITORED = (
@@ -247,6 +248,8 @@ class RecSession:
     seed: int | None = None  # of the place the current episode uses
     attempt: int = 0  # takes of the current episode that were discarded
     clock_start: tuple[float, float] | None = None
+    only_successes: bool = False  # keep an episode only if the cube ended in the bin
+    failed_takes: int = 0  # takes that were not kept for that reason
 
 
 def _guard_from(busy: Callable[[str], bool]):
@@ -2187,6 +2190,12 @@ class Worker:
             return self._err(cmd, ErrorCode.BUSY, "the previous recording has not closed yet")
         if self._dataset_factory is None:
             return self._err(cmd, ErrorCode.UNSUPPORTED, "recording is not configured")
+        if clean["only_successes"] and self._source()["source"] != "sim":
+            return self._err(
+                cmd,
+                ErrorCode.UNSUPPORTED,
+                "Only a simulated scene can tell whether an episode succeeded.",
+            )
         if not self._camera_ok:
             return self._err(cmd, ErrorCode.RANGE, "camera not connected; recording needs a camera")
         full = self._disk_problem(clean["episode_s"])
@@ -2265,6 +2274,7 @@ class Worker:
             sidecar=sidecar,
             base=base,
             source=source["source"],
+            only_successes=clean["only_successes"],
         )
         self._metrics["camera_wait_max_ms"] = None
         self._record_note = None
@@ -2382,10 +2392,7 @@ class Worker:
         """The camera stopped during an episode: lose that episode only. The session stays open,
         the follower keeps following, and the next episode waits for a working camera."""
         log.error("recording: no camera frame (%s); episode %d discarded", exc, rec.index + 1)
-        rec.ds.discard_episode()
-        rec.frames = 0
-        rec.attempt += 1
-        rec.next_queued = False
+        self._take_again(rec, now)
         name = getattr(exc, "camera", None)
         which = "Camera" if not name else "Cameras " + name if "," in name else f"Camera {name!r}"
         rec.camera_note = (
@@ -2393,6 +2400,13 @@ class Worker:
             "then record it again."
         )
         self._warning = rec.camera_note
+
+    def _take_again(self, rec: RecSession, now: float) -> None:
+        """Discard the take in progress, and wait for the user to record the episode again."""
+        rec.ds.discard_episode()
+        rec.frames = 0
+        rec.attempt += 1
+        rec.next_queued = False
         self._enter_ready(now)
 
     def _enter_ready(self, now: float, *, renew: bool = True) -> None:
@@ -2481,6 +2495,15 @@ class Worker:
                 self._finalize_recording()
             return
         rec.pending = stats = self._episode_stats(rec, now)
+        if rec.only_successes and stats.success is False:
+            log.info("episode %d not kept: the cube was not in the bin", rec.index + 1)
+            rec.pending = None
+            rec.failed_takes += 1
+            self._take_again(rec, now)
+            self._record_note = self._warning = NOT_IN_BIN
+            if rec.stop_requested:
+                self._finalize_recording()
+            return
         log.info(
             "episode %d done (%d frames, %d reused camera frames, %d late ticks), saving",
             rec.index + 1,
@@ -2515,7 +2538,11 @@ class Worker:
                 for joint, low in rec.action_min.items()
                 if rec.action_max[joint] - low <= STILL
             ],
+            success=self._cube_in_bin(rec),
         )
+
+    def _cube_in_bin(self, rec: RecSession) -> bool | None:
+        return self.follower.scene_success if rec.source == "sim" else None
 
     def _realtime_factor(self, rec: RecSession) -> float | None:
         """Simulated time per elapsed time in this episode; None on a real arm."""
@@ -2543,9 +2570,13 @@ class Worker:
     def _save_episode(self, rec: RecSession) -> None:
         rec.ds.save_episode()
         if rec.pending is not None:
-            row = {**rec.pending.model_dump(), "source": rec.source}
+            row = {**rec.pending.model_dump(exclude={"success"}), "source": rec.source}
             if rec.source == "sim":
-                row["sim"] = {"seed": rec.seed, "attempt": rec.attempt}
+                row["sim"] = {
+                    "seed": rec.seed,
+                    "attempt": rec.attempt,
+                    "success": rec.pending.success,
+                }
             rec.sidecar.setdefault("episodes", []).append(row)
         self._write_recording_status(rec, "in_progress", rec.saved + 1)
 
@@ -2820,11 +2851,8 @@ class Worker:
         rec = self._rec
         if rec is None or self._phase != "recording":
             return self._err(cmd, ErrorCode.BUSY, "only while an episode is being recorded")
-        rec.ds.discard_episode()
-        rec.frames = 0
-        rec.attempt += 1
         log.info("episode %d discarded for re-recording", rec.index + 1)
-        self._enter_ready(time.perf_counter())
+        self._take_again(rec, time.perf_counter())
         return self._ack(cmd)
 
     def _record_stop(self, cmd: Command) -> Result:
@@ -3043,6 +3071,8 @@ class Worker:
             countdown_s=rec.countdown_s,
             stop_requested=rec.stop_requested,
             last_episode=rec.last,
+            cube_in_bin=self._cube_in_bin(rec),
+            failed_takes=rec.failed_takes if rec.only_successes else None,
         )
 
     def _rest_status(self) -> RestStatus:

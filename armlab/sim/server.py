@@ -283,6 +283,8 @@ def run_server(
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
     cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the cube there
+    cube_in_bin = scene.CubeInBin(model)
+    success = False
     reset_probe = mujoco.MjData(model)
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
@@ -416,6 +418,7 @@ def run_server(
                 seq_now = applied_seq
                 qpos_now = dict(latest_qpos)
                 scene_now = {"seed": cube_seed, "resets": cube_resets, "seq": cube_seq}
+                scene_now["success"] = success
                 clock_now = list(clock)
                 frames_meta: dict[str, dict[str, Any]] = {}
                 arrays: list[np.ndarray] = []
@@ -539,10 +542,12 @@ def run_server(
                         if type(wanted) is int and 0 <= wanted <= scene.MAX_SEED:
                             used = scene.reset_cube(model, data, reset_probe, wanted)
                             if used is not None:
+                                cube_in_bin.reset()
                                 with state_lock:  # the count and the picture change together
                                     full_qpos[:] = data.qpos
                                     cube_seed, cube_resets = used, cube_resets + 1
                                     cube_seq = seq
+                                    success = False
                         applied_seq = max(applied_seq, seq)
                 if goal is not None:
                     g_seq, g_pos = goal
@@ -555,8 +560,10 @@ def run_server(
             now = time.perf_counter()
             if now - sim_wall > MAX_CATCHUP_S:
                 sim_wall = now - MAX_CATCHUP_S
+            in_bin = success
             while sim_wall + dt <= now and not stopped.is_set():
                 mujoco.mj_step(model, data)
+                in_bin = cube_in_bin.update(data)
                 sim_wall += dt
                 unstable = not (
                     np.isfinite(data.qpos).all()
@@ -574,6 +581,7 @@ def run_server(
             with state_lock:
                 full_qpos[:] = data.qpos
                 clock = (float(data.time), sim_wall)
+                success = in_bin
                 for j in JOINTS:
                     latest_qpos[j] = float(data.qpos[qpos_idx[j]])
 

@@ -246,7 +246,7 @@ def test_every_episode_gets_one_new_place_and_the_seed_of_it(make_rig):
     rig.closed()
     assert rig.arm.scene_resets == 3, "one reset per episode, however it began"
     rows = rig.side()["episodes"]
-    assert [r["sim"] for r in rows] == [{"seed": s, "attempt": 0} for s in seeds]
+    assert [r["sim"] for r in rows] == [{"seed": s, "attempt": 0, "success": None} for s in seeds]
     assert len(set(seeds)) == 3
     assert [r["source"] for r in rows] == ["sim"] * 3
     assert [set(scenes) for scenes in rig.made[0].scenes] == [{1}, {2}, {3}]
@@ -384,7 +384,11 @@ def test_reset_scene_while_recording_only_in_ready(make_rig):
         rig.phase(phase)
         assert rig.cmd(C.SIM_RESET).code is ErrorCode.BUSY, phase
     rig.closed()
-    assert rig.side()["episodes"][0]["sim"] == {"seed": chosen, "attempt": 0}
+    assert rig.side()["episodes"][0]["sim"] == {
+        "seed": chosen,
+        "attempt": 0,
+        "success": None,
+    }
     assert rig.arm.scene_resets == 2
 
 

@@ -155,6 +155,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
 | `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
+| `record_start` with `"only_successes": true` | (with the other `record_start` arguments; default `false`) | simulated arm only, others answer `unsupported`: an episode that ends (time, `record_next` or `record_stop`) while the cube is not in the bin is discarded and recorded again in a new place. One whose result is not known is kept |
 | `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
@@ -314,7 +315,9 @@ length: filled for `countdown` and `recording` only, `null` otherwise), `timer_r
 messages, measured at the message's `t`), `countdown_s`, `min_frames_to_save`, `save_elapsed_s` (also for the final close),
 `next_queued` ("next" pressed while saving: the countdown starts after the save, unless that was
 the last episode or the camera or disk is not ready, which returns to `ready`) and
-`stop_requested`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
+`stop_requested`. Only while recording with a simulated arm, `cube_in_bin` says whether the cube lies
+in the bin now (let go and still for half a second), and with `only_successes` `failed_takes` counts
+the episodes that were not kept; otherwise both are `null`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
 `parking`, `ready` (waits for `record_next`), `countdown`, `recording`, `saving` or `finalizing`
 (closing the dataset, then `IDLE`).
 
@@ -341,9 +344,11 @@ not loaded.
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
 `max_tick_late_ms`, `camera_wait_max_ms`, `realtime_factor` (simulated time per
 elapsed time, null on a real arm; under 0.95 `timing_ok` is false), `timing_ok`, `still_joints` (joint names whose recorded
-commands span at most 1 degree or gripper unit)). `/api/datasets` entries also carry
+commands span at most 1 degree or gripper unit), `success` (whether the simulated cube was in the bin
+when the episode ended; null on a real arm or when not known; it does not change `timing_ok`)). `/api/datasets` entries also carry
 `source` (`sim`, `real` or `mock`: the arm it was recorded with; null when the dataset does not say),
-`problems` (dataset findings), `warnings` (advisory motion findings, an array of strings), `timing_problems` (how many episodes are marked) and
+`successes` (`known`: episodes with a result, `in_bin`: those that ended with the simulated cube in
+the bin; null when there is no result), `problems` (dataset findings), `warnings` (advisory motion findings, an array of strings), `timing_problems` (how many episodes are marked) and
 `timing_episodes`: of each marked episode its `index` (from 0), `frames`, `dup_frames` and
 `missing`, the frames that its duration needed but that were not recorded, and in simulation
 `realtime_factor`. A number that the

@@ -137,6 +137,7 @@ class EpisodeStats(BaseModel):
     # frames match the elapsed time, few camera frames were reused, the simulation kept up
     timing_ok: bool
     still_joints: list[str] = Field(default_factory=list)
+    success: bool | None = None  # the simulated cube was in the bin at the end; None: not known
 
 
 class JobStatus(BaseModel):
@@ -173,6 +174,8 @@ class JobStatus(BaseModel):
     countdown_s: float | None = None
     stop_requested: bool | None = None
     last_episode: EpisodeStats | None = None  # the newest saved episode
+    cube_in_bin: bool | None = None  # now; None on a real arm or when it is not known
+    failed_takes: int | None = None  # not kept by ``only_successes``; None without that option
 
 
 class RestStatus(BaseModel):

@@ -753,6 +753,7 @@ const T = {
   recordStop: "Finish recording",
   recordStopSave: "Save episode and finish",
   recordStopShort: "Finish recording (episode still too short)",
+  recordStopDrop: "Finish recording (this episode is not kept)",
   recordStopTitle: "While recording: this episode is saved (if ≥1 s) and the dataset is closed",
   recordStopAccepted: "Finish recording accepted.",
   confirmStop: "Finish the recording? The dataset will be closed.",
@@ -864,6 +865,10 @@ const T = {
   recordedWith: "Recorded with",
   simArm: "Simulated arm",
   simTag: "Sim",
+  simResult: "Result",
+  simSuccesses: ({ known, in_bin: n }, total) =>
+    `${n} of ${known} ${known === 1 ? "episode" : "episodes"} ended with the cube in the bin` +
+    (total > known ? ` (${total - known} without a result)` : ""),
   simSource: "Source: recorded in simulation, not with a real arm",
   addedFolder: "a folder on this computer",
   datasetLabels: {
@@ -904,7 +909,12 @@ const T = {
   },
   timingMarks: "Marked with ! for a timing problem:",
   lastEpisode: (e) => `Episode ${e.index + 1} saved: ${e.frames} frames, ${e.dup_frames} reused camera frames` +
+    (typeof e.success === "boolean" ? ` · ${T.cubeInBin(e.success).toLowerCase()}` : "") +
     (e.timing_ok ? "" : ` · ${T.slowSim(e) || "timing problem"}`),
+  cubeInBin: (there) => there ? "Cube in the bin" : "Cube not in the bin",
+  failedTakes: (n) => `${n} ${n === 1 ? "episode" : "episodes"} not kept`,
+  onlySuccesses: "Keep only successful episodes",
+  onlySuccessesHint: "An episode that ends without the cube in the bin is recorded again.",
   motionWarnings: (n) => `${n} motion warning${n === 1 ? "" : "s"}`,
   motionWarningNote: "Check whether this motion was needed for the task.",
   episodeArmStill: "The arm never moved in this episode.",

@@ -95,6 +95,9 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
     append = args.get("append", False)
     if not isinstance(append, bool):
         return None, "append must be true or false"
+    only_successes = args.get("only_successes", False)
+    if not isinstance(only_successes, bool):
+        return None, "only_successes must be true or false"
     # `reset_s` (old fixed pause between episodes) is ignored: the user starts each episode.
     return {
         "dataset": name,
@@ -103,6 +106,7 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         "episode_s": episode_s,
         "countdown_s": countdown_s,
         "append": append,
+        "only_successes": only_successes,
     }, None
 
 
@@ -151,6 +155,17 @@ def _timing_episodes(episodes: list[Any], total: int | None, fps: float | None) 
         if (speed := _number(e.get("realtime_factor"))) is not None:
             found[index]["realtime_factor"] = speed
     return [found[index] for index in sorted(found)]
+
+
+def _successes(episodes: list[Any], total: int | None) -> dict[str, int] | None:
+    """In how many of the simulated episodes with a known result the cube ended in the bin."""
+    results = {}
+    for e in episodes:
+        index = _number(_dict(e).get("index"), count=True)
+        success = _dict(_dict(e).get("sim")).get("success")
+        if index is not None and (total is None or index < total) and isinstance(success, bool):
+            results[index] = success
+    return {"known": len(results), "in_bin": sum(results.values())} if results else None
 
 
 SOURCES = ("sim", "real", "mock")  # which arm the episodes were recorded with
@@ -561,6 +576,10 @@ def list_datasets(
                         marked,
                         _number(meta.get("total_episodes"), count=True),
                         _number(meta.get("fps")),
+                    ),
+                    "successes": _successes(
+                        _list(side.get("episodes")),
+                        _number(meta.get("total_episodes"), count=True),
                     ),
                     "hub": history.get("url"),
                     "hub_revision": commit_id(history.get("revision"))

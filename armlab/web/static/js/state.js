@@ -69,7 +69,7 @@ function loadForm() {
   // ``append`` must exist from the start: Alpine writes an attribute such as readonly for an
   // *undefined* value bound with a dot in it, which locked the dataset name on every fresh page.
   const form = { dataset: defaultDatasetName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3,
-    append: false };
+    only_successes: false, append: false };
   try {
     const saved = JSON.parse(localStorage.getItem(FORM_KEY) || "null");
     if (saved && typeof saved === "object") {

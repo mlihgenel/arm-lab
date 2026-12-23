@@ -61,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reset-delay", type=float, default=0.0)  # until the cube has moved
     parser.add_argument("--draw-delay", type=float, default=0.0)  # until pictures show it
     parser.add_argument("--blocked-file", default="")  # no free place while this file exists
+    # The cube is in the bin while this file exists; without the option nothing is said about it.
+    parser.add_argument("--success-file", default="")
     parser.add_argument("--speed", type=float, default=1.0)  # of the physics clock
     args = parser.parse_args(argv)
 
@@ -253,6 +255,10 @@ def main(argv: list[str] | None = None) -> int:
             seq_now = last_seq
             qpos_now = dict(qpos)
             scene_now = dict(scene)
+        if args.success_file:
+            scene_now["success"] = os.path.exists(args.success_file)
+        if args.fault == "bad_success" and sent_once:
+            scene_now["success"] = "yes"
 
         if args.fault == "pause_500ms" and sent_once and not paused_once and seq_now > 0:
             paused_once = True
