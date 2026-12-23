@@ -49,9 +49,9 @@ MAX_PLACEMENT_ATTEMPTS = 200
 # Overview camera (640x480, non-recording)
 OVERVIEW_CAMERA = "overview"
 OVERVIEW_SIZE = (640, 480)
-OVERVIEW_POS = (0.50, -0.32, 0.38)
-OVERVIEW_TARGET = (0.16, 0.02, 0.04)
-OVERVIEW_FOVY = 50.0
+OVERVIEW_POS = (0.62, -0.40, 0.58)
+OVERVIEW_TARGET = (0.10, 0.01, 0.16)
+OVERVIEW_FOVY = 55.0
 
 
 def _lookat_xyaxes(pos: tuple[float, float, float], target: tuple[float, float, float]) -> str:

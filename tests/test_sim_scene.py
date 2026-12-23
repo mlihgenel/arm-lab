@@ -67,3 +67,55 @@ def test_mujoco_scene_loads_rest_pose_and_cube_stays_still():
 
     end_xyz = data.qpos[cube_adr : cube_adr + 3].copy()
     assert float(((end_xyz - start_xyz) ** 2).sum() ** 0.5) < 0.005
+
+
+def test_overview_camera_frames_upright_side_arm_and_bin():
+    mujoco = pytest.importorskip("mujoco")
+    import numpy as np
+
+    xml = scene.build_scene_xml(seed=1000)
+    model = mujoco.MjModel.from_xml_string(xml)
+    data = mujoco.MjData(model)
+    lims = scene.joint_limits(model)
+    qidx = {
+        j: int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
+        for j in lims
+    }
+    gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+    cid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, scene.OVERVIEW_CAMERA)
+
+    def project(pt: tuple[float, float, float] | np.ndarray) -> tuple[float, float]:
+        pos = data.cam_xpos[cid]
+        mat = data.cam_xmat[cid].reshape(3, 3)
+        rel = mat.T @ (np.asarray(pt) - pos)
+        assert rel[2] < 0
+        fy = 240.0 / math.tan(math.radians(model.cam_fovy[cid]) / 2.0)
+        return (320.0 + fy * (rel[0] / -rel[2]), 240.0 - fy * (rel[1] / -rel[2]))
+
+    poses = [
+        {},
+        {"shoulder_lift": lims["shoulder_lift"][0]},
+        {"shoulder_pan": lims["shoulder_pan"][0]},
+        {"shoulder_pan": lims["shoulder_pan"][1]},
+        {"shoulder_pan": lims["shoulder_pan"][0], "shoulder_lift": lims["shoulder_lift"][0]},
+        {"shoulder_pan": lims["shoulder_pan"][1], "shoulder_lift": lims["shoulder_lift"][0]},
+    ]
+    for p in poses:
+        data.qpos[:] = 0.0
+        for j, v in p.items():
+            data.qpos[qidx[j]] = v
+        mujoco.mj_forward(model, data)
+        u, v = project(data.site_xpos[gid])
+        assert 10.0 <= u <= 630.0
+        assert 10.0 <= v <= 470.0
+
+    bx, by, bz = scene.BIN_POS
+    hx = scene.BIN_INNER[0] / 2 + scene.BIN_WALL_THICKNESS
+    hy = scene.BIN_INNER[1] / 2 + scene.BIN_WALL_THICKNESS
+    hz = scene.BIN_BOTTOM_THICKNESS + scene.BIN_WALL_HEIGHT
+    for dx in (-hx, hx):
+        for dy in (-hy, hy):
+            for dz in (0.0, hz):
+                u, v = project((bx + dx, by + dy, bz + dz))
+                assert 10.0 <= u <= 630.0
+                assert 10.0 <= v <= 470.0
