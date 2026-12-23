@@ -16,6 +16,8 @@ const RTT_TIMEOUT_MS = 3000;
 // reconnect in a loop. Keep in step with docs/protocol.md.
 const STATUS_TIMEOUT_MS = 6000;
 const POST_TIMEOUT_MS = 3000;
+// A reloaded page finds its own old connection still open for a moment.
+const CONTROL_ASK_MS = 3000;
 const ESTOP_TRIES = 3;
 const ESTOP_CONFIRM_SHOWN_MS = 4000;
 const SUPPORTED_SCHEMA = 1; // protocol `v` this page understands
@@ -98,13 +100,24 @@ const netMixin = {
       if (this.launcherPort && !this.changeDeviceReason()) location.assign(`http://127.0.0.1:${this.launcherPort}/`);
     },
 
-    async changeControl(action) {
+    // Called with every status. A page that just opened takes control when nobody has it: with one
+    // tab open there is nothing to choose. It tries once, so control that was released, lost or
+    // left by another tab later stays free until somebody asks for it.
+    takeFreeControl(next, now) {
+      if (this.controlAskUntil === null) this.controlAskUntil = now + CONTROL_ASK_MS;
+      if (next.operator === true || now > this.controlAskUntil) this.controlAskUntil = 0;
+      if (!this.controlAskUntil || next.control_free !== true || next.worker_stale) return;
+      this.controlAskUntil = 0;
+      this.changeControl("take", { quiet: true });
+    },
+
+    async changeControl(action, { quiet = false } = {}) {
       try {
         const result = await panelFetch(`/api/session/${action}`, {
           method: "POST", signal: AbortSignal.timeout(POST_TIMEOUT_MS),
         });
-        if (!result.ok) this.showToast(await refusalReason(result));
-      } catch (e) { this.showToast(T.netError); }
+        if (!result.ok && !quiet) this.showToast(await refusalReason(result));
+      } catch (e) { if (!quiet) this.showToast(T.netError); }
     },
 
     async reconnect() {
@@ -163,6 +176,7 @@ const netMixin = {
         const becameOperator = !this.operator && next.operator === true;
         if (this.operator && next.operator !== true) this.lostControl();
         this.operator = next.operator === true;
+        this.takeFreeControl(next, now);
         if (becameOperator && this.page === "training") this.loadTraining();
         if (next.v !== undefined && next.v !== SUPPORTED_SCHEMA && !versionWarned) {
           versionWarned = true;

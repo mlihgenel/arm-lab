@@ -24,7 +24,9 @@ agent; the list has its own pairing.
 
 Send `X-Armlab-Tab` with API calls and open the WebSocket with subprotocols `armlab.v1` and
 the tab token. The server selects only `armlab.v1`. Camera URLs use the browser cookie for
-same-origin image requests. The socket's status message includes `operator` for that tab.
+same-origin image requests. The socket's status message includes `operator` for that tab and
+`control_free`, true while no live tab has control. The panel takes free control once, in the first
+seconds after a page opens.
 `POST /api/session/take` requires a live socket and refuses while another tab has control.
 `POST /api/session/release` gives up control. A viewer can send stop and emergency stop.
 Other commands and changes require control. Long enough loss of the operator connection still
@@ -185,7 +187,7 @@ or eviction the GET returns 404.
 | `DISCONNECTED` | No hardware connection | `connect` |
 | `CONNECTING` | `connect` is running | none |
 | `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `camera_reconnect` |
-| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `preview_set`, `camera_reconnect` |
+| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
@@ -194,6 +196,11 @@ or eviction the GET returns 404.
 | `POLICY` | A trained model drives the follower (`job.phase` `thinking` until its first plan, then `running`) | `preview_set` |
 | `ERROR` | A fault, with `failure_hint` and `message` | `connect`, `disconnect`, `calib_write`, `preview_set` |
 | `ESTOP` | Emergency stop latched: no goal is written until `estop_reset` | `estop_reset`, `disconnect` |
+
+`record_start` in `TELEOP` first holds the arm (`IDLE`), opens the dataset and then approaches the
+leader again, since opening can take longer than the control timeout. A request that can be refused
+at once (a bad value, a name that exists, no camera, a full disk) leaves teleop running; a later
+failure leaves the arm held in `IDLE` and says so.
 
 In `RECORDING` the first phase (`approach`) records nothing. Closing the session during it ends the
 following at once. `finalizing` (in `SAVING`) goes to `IDLE` after a successful close and to `ERROR`

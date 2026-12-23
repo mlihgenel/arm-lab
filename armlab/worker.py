@@ -857,7 +857,7 @@ class Worker:
                 if took_ms > STALL_LOG_MS:
                     # slow by design (e.g. connect: camera warm-up ~1.3 s); not a stall
                     log.info("command %s took %.0f ms", cmd.type.value, took_ms)
-                if not moving:
+                if not moving or self._state not in MOTION_STATES:
                     # Idle ticks are slower, so a command that starts the motion begins with a fresh
                     # control clock. While the arm moved, a gap is a real control gap.
                     self._last_tick = time.perf_counter() - self._period()
@@ -1950,16 +1950,35 @@ class Worker:
         # The snapshot shows the session only after it is open, and opening can take seconds
         # (LeRobot loads the dataset). Until then no job or delete may take this dataset.
         clean, error = validate_request(cmd.args)
-        self._opening = clean["dataset"] if clean else None  # the name the others compare
+        refused = self._record_start_refusal(cmd, clean, error)
+        if refused is not None:
+            return refused  # nothing was touched: teleop goes on
+        assert clean is not None
+        was_teleop = self._state is State.TELEOP
+        if was_teleop:
+            # Nobody watches the leader while the dataset opens, and a control gap in motion is an
+            # emergency stop. The approach that follows starts from where the arm is held.
+            try:
+                self._do_stop()
+            except RuntimeError as exc:
+                return self._err(cmd, ErrorCode.INTERNAL, str(exc))
+            self._publish(force=True)
+        self._command_since = time.perf_counter()  # nothing moves: slow is not unresponsive
+        result = self._open_recording(cmd, clean)
+        if was_teleop and isinstance(result, ErrorMsg):
+            message = f"{result.message.rstrip('.')}. Teleop was stopped."
+            result = result.model_copy(update={"message": message})
+        return result
+
+    def _open_recording(self, cmd: Command, clean: dict) -> Result:
+        self._opening = clean["dataset"]  # the name the others compare
         stack = contextlib.ExitStack()
         self._opening_guard = stack
         try:
-            free = True
-            if clean:
-                # Also held as a lock, so that a command-line delete cannot slip in either. It is
-                # released after the status naming the dataset has been published (see _drain).
-                free = stack.enter_context(self._dataset_guard(clean["dataset"]))
-            result = self._record_start_now(cmd, clean, error, free)
+            # Also held as a lock, so that a command-line delete cannot slip in either. It is
+            # released after the status naming the dataset has been published (see _drain).
+            free = stack.enter_context(self._dataset_guard(clean["dataset"]))
+            result = self._record_start_now(cmd, clean, free)
         except BaseException:
             self._release_opening()
             raise
@@ -1973,9 +1992,10 @@ class Worker:
         if stack is not None:
             stack.close()
 
-    def _record_start_now(
-        self, cmd: Command, clean: dict | None, error: str | None, free: bool
-    ) -> Result:
+    def _record_start_refusal(
+        self, cmd: Command, clean: dict | None, error: str | None
+    ) -> ErrorMsg | None:
+        """What can be told at once, while the arm may still be following the leader."""
         if error:
             return self._err(cmd, ErrorCode.RANGE, error)
         assert clean is not None
@@ -1988,7 +2008,15 @@ class Worker:
         full = self._disk_problem(clean["episode_s"])
         if full:
             return self._err(cmd, ErrorCode.RANGE, full)
-        path = Path(self.device.datasets.write_root).expanduser() / clean["dataset"]
+        if not clean["append"] and self._recording_path(clean).exists():
+            return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
+        return None
+
+    def _recording_path(self, clean: dict) -> Path:
+        return Path(self.device.datasets.write_root).expanduser() / clean["dataset"]
+
+    def _record_start_now(self, cmd: Command, clean: dict, free: bool) -> Result:
+        path = self._recording_path(clean)
         fps = self.device.loop.record_hz
         calib = {r: c.sha256 for r, c in self._calib.items()}
         append = clean["append"]
@@ -2054,7 +2082,9 @@ class Worker:
         self._record_note = None
         self._dup_base = getattr(self.follower, "dup_frames", 0)
         # Ramp to the leader first (nothing recorded), then wait for the user in "ready".
-        self._motion_from = time.perf_counter()  # the preparation above is not the motion
+        # The preparation above is not the motion: the control clock starts here.
+        self._motion_from = self._last_tick = time.perf_counter()
+        self._command_since = None
         try:
             self.follower.torque(True)
             self._torque = True

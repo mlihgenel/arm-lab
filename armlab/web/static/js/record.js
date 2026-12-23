@@ -79,7 +79,8 @@ const recordMixin = {
     recordErrorField(command, reply) {
       if (!["record_start", "record_next"].includes(command) || reply?.type !== "error") return null;
       if (!["range", "busy"].includes(reply.code)) return null;
-      const message = reply.message || "";
+      // Said after a problem that was found when the arm was already held.
+      const message = (reply.message || "").replace(/\. Teleop was stopped\.$/, "");
       if (reply.code === "range" && message.startsWith("not enough disk space:")) return "disk";
       if (message === "camera not connected; recording needs a camera" ||
           message === "camera not delivering frames: reconnect the camera" ||
@@ -161,6 +162,23 @@ const recordMixin = {
     formValid() { return Object.values(this.formErrors()).every((x) => !x); },
     recordStartEnabled() {
       return this.allowed("record_start") && this.formValid() && !this.restSaveConfirming;
+    },
+    // Under Start recording: what is in the way, or what happens to the running teleop.
+    recordNote() {
+      const { state, worker_stale: stale, transitioning } = this.status;
+      if (stale) return T.workerOffline;
+      if (this.pendingCommand) return this.pendingCommand === "record_start" ? T.recordOpening : T.recordWait;
+      if (transitioning || !this.statusReady) return T.recordWait;
+      if (state === "PARKING" || state === "POLICY") return T.recordBusy[state];
+      if (!this.operator) return T.viewOnlyWhy;
+      if (!this.allowed("record_start")) return T.recordChecks;
+      if (this.restSaveConfirming) return T.recordRestAsked;
+      if (!this.formValid()) return this.justRecorded() ? T.justRecorded : T.recordFields;
+      return state === "TELEOP" ? T.recordFromTeleop : "";
+    },
+    checksHeading() {
+      if (!this.preflightReady()) return T.recordChecksTitle;
+      return `✔ ${["PARKING", "POLICY"].includes(this.status.state) ? T.checksPassed : T.readyToRecord}`;
     },
     async recordStart() {
       if (!this.recordStartEnabled()) return;

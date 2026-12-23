@@ -55,6 +55,7 @@ States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`
 | DISCONNECTED | `connect` | CONNECTING → IDLE | failure → ERROR |
 | IDLE | `teleop_start` | TELEOP | follower ramps smoothly to the leader pose |
 | IDLE | `record_start` | RECORDING (user-paced phases) | |
+| TELEOP | `record_start` | IDLE → RECORDING | the arm is held while the dataset opens, then approaches the leader |
 | IDLE | `rest_go` / `park` | PARKING → IDLE / DISCONNECTED | needs a saved rest pose |
 | IDLE | `policy_home` | PARKING → IDLE | to the start pose of the loaded model |
 | IDLE | `policy_start` | POLICY → IDLE | ends after its time, with `stop`, or when the model, the camera or the operator is gone |

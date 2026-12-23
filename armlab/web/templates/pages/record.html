@@ -15,7 +15,7 @@
       </div>
       <div class="checks" x-show="!recordingActive()">
         <div class="checks-head">
-          <h3 :class="{ ok: preflightReady() }" x-text="preflightReady() ? `✔ ${T.readyToRecord}` : T.checksTitle"></h3>
+          <h3 :class="{ ok: preflightReady() }" x-text="checksHeading()"></h3>
           <button class="btn quiet small" x-show="preflightReady()" @click="checksOpen = !checksOpen" :aria-expanded="checksShown()"
             x-text="checksOpen ? T.hideChecks : T.showChecks"></button>
         </div>
@@ -64,7 +64,10 @@
           </div>
           <p class="bad" x-show="recordError('record_start', 'form')" x-text="recordError('record_start', 'form')"></p>
           <p class="hint" x-show="recordEstimate()" x-text="recordEstimate()"></p>
-          <button type="submit" class="btn primary big wide" :disabled="!recordStartEnabled()" x-text="T.recordStart"></button>
+          <div class="startbar">
+            <button type="submit" class="btn primary big wide" :disabled="!recordStartEnabled()" aria-describedby="rec-note" x-text="T.recordStart"></button>
+            <p id="rec-note" class="hint" role="status" x-show="recordNote()" x-text="recordNote()"></p>
+          </div>
         </form>
       </div>
       <div class="record active" x-show="recordingActive()">

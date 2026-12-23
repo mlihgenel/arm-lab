@@ -97,7 +97,7 @@ This does three things:
 
 1. Runs `armlab start` on the device over SSH (nothing happens if the agent already runs).
 2. Opens a tunnel from `127.0.0.1:8000` on your laptop to `127.0.0.1:8000` on the device.
-3. Gets a one-time browser link through SSH and opens it. Choose **Take control** in the panel.
+3. Gets a one-time browser link through SSH and opens it. The panel takes control when no other tab has it.
 
 Press Ctrl-C to close the tunnel. The agent keeps running on the device.
 Use matching arm-lab versions on the device and the laptop. If pairing fails after an upgrade,

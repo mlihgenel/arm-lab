@@ -28,6 +28,7 @@ function panel() {
     paired: false,
     pairingPending: true,
     operator: false,
+    controlAskUntil: null, // until when free control is taken by itself; 0: not any more
     statusReady: false,
     pendingCommand: null,
     log: [],
