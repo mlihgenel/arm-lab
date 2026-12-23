@@ -14,3 +14,5 @@ tools/build_arm_assets.py.
 
 The panel includes three.js (MIT, armlab/web/static/vendor/three/) and the DM Sans and Anton
 fonts (SIL Open Font License 1.1, armlab/web/static/vendor/fonts/).
+
+Episode motion checks are adapted from hashtag-robotics-app (fcb8e7c), with permission of its author.

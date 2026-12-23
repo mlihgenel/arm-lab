@@ -896,6 +896,12 @@ def test_recorded_action_is_what_was_sent_after_the_observation(setup):
 
     actions = [f["action"] for f in factory.made[0].saved_frames]
     assert actions and all(a in sent for a in actions)
+    recorded = read_sidecar(factory.made[0].path)["episodes"][0]
+    assert set(recorded["still_joints"]) == {
+        f"{j}.pos"
+        for j in actions[0]
+        if max(a[j] for a in actions) - min(a[j] for a in actions) <= 1
+    }
     names = [n for _, n in rig.calls if n in ("observe", "write_goal")]
     first = names.index("observe")
     # every frame tick: the observation is read before that tick's command
@@ -1908,3 +1914,57 @@ def test_streaming_camera_loss_discards_without_encoder_failure(encoding_rig):
     rig.cmd(C.RECORD_STOP)
     assert rig.wait_for(lambda s: s.state == State.IDLE and s.job.dataset is None, timeout=4)
     assert ds.encoder.released and not ds.videos
+
+
+def test_still_leader_and_moving_retake_report_only_recorded_targets(setup):
+    rig, factory, root = setup
+    rig.leader.faults = frozenset({"leader_still"})
+    start(rig, episodes=2, episode_s=0.6)
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.job.last_episode is not None)
+    last = rig.worker.snapshot().job.last_episode
+    assert set(last.still_joints) == {f"{j}.pos" for j in factory.made[0].saved_frames[0]["action"]}
+    assert wait_phase(rig, "ready")
+    rig.leader.faults = frozenset()
+    rig.follower.cfg.max_relative_target = None
+    # An explicitly moving command for every joint, independent of the sinusoid's phase.
+    t0 = time.perf_counter()
+    rig.leader._leader_positions = lambda: {
+        j: 10 + 10 * (time.perf_counter() - t0) for j in factory.made[0].saved_frames[0]["action"]
+    }
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.job.dataset is None)
+    saved = read_sidecar(root / "demo")["episodes"]
+    assert saved[1]["still_joints"] == []
+
+
+def test_rerecord_resets_still_joint_extrema(setup):
+    rig, _, root = setup
+    rig.follower.cfg.max_relative_target = None
+    start(rig, episodes=1, episode_s=1)
+    assert wait_phase(rig, "ready")
+    rig.leader._leader_positions = lambda: {j: 40.0 for j in rig.leader.goal}
+    rig.cmd(C.RECORD_NEXT)
+    assert wait_phase(rig, "recording")
+    time.sleep(0.25)
+    rig.cmd(C.RECORD_RERECORD)
+    assert wait_phase(rig, "ready")
+    rig.leader._leader_positions = lambda: {j: 0.0 for j in rig.leader.goal}
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.job.dataset is None)
+    saved = read_sidecar(root / "demo")["episodes"]
+    assert set(saved[0]["still_joints"]) == {f"{j}.pos" for j in rig.leader.goal}
+
+
+def test_mock_stationary_recording_lists_motion_warnings(setup):
+    rig, _, root = setup
+    rig.leader.faults = frozenset({"leader_still"})
+    start(rig, episodes=1, episode_s=0.6)
+    record_one(rig)
+    assert rig.wait_for(lambda s: s.job.dataset is None)
+    row = list_datasets(root, [])[0]
+    assert row["warnings"] == [
+        "Episode 1: the arm never moved",
+        "The gripper never moved in any episode",
+    ]
+    assert row["recording_status"] == "complete"

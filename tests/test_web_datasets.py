@@ -734,3 +734,23 @@ def test_the_edit_view_marks_episodes_with_timing_problems():
     )
     edit = panel_page.html().split('class="episode-boxes"')[1].split("</form>")[0]
     assert "b.why" in edit and 'class="episode-marks"' in edit
+
+
+def test_motion_warnings_are_visible_but_do_not_block_actions():
+    _run_panel_script(
+        SETUP
+        + """
+    const d = only({ warnings: [
+      "Episode 2: the gripper never moved", "Episode 4 is a copy of episode 1"] });
+    assert.equal(d.status.tone, "warn");
+    assert.equal(d.status.label, "2 motion warnings");
+    assert.equal(d.group, "attention");
+    assert.ok(d.canSend && d.canContinue && d.canEdit);
+    assert.equal(view.datasetAction(d).why, "");
+    assert.equal(view.datasetChecks(d).filter(c => c.mark === "!").map(c => c.text).join("; "),
+      "Episode 2: the gripper never moved; Episode 4 is a copy of episode 1");
+    const uploadedWarn = only({ ...uploaded, warnings: ["Episode 2: the gripper never moved"] });
+    assert.equal(view.datasetAction(uploadedWarn).command, "train");
+    assert.equal(view.datasetAction(uploadedWarn).why, "");
+    """
+    )

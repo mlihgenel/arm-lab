@@ -509,6 +509,12 @@ the previous camera frame. An episode is marked with a **timing problem** when i
 fewer frames than its duration needs, or over 5% reused camera frames. The page of a dataset
 says which episode it was and what was measured, and the **Edit** tab marks it.
 
+The last episode also names joints whose recorded targets span at most 1 degree (1 unit for the
+gripper). Dataset validation checks for a motionless arm or gripper, an arm that did not follow
+the recorded commands, and exact copies of earlier episodes. These motion warnings appear in
+Datasets and in `armlab dataset validate`; the dataset can still be used, continued and uploaded.
+Whether a joint needed to move depends on the task. Review the warnings before removing episodes.
+
 While an episode is recorded, its camera frames are stored uncompressed and encoded into video
 afterwards: a 640×480 camera needs about 1.7 GB per minute of episode. The Record page shows the
 free space, and an episode does not start unless there is room for two of them plus 1 GiB.

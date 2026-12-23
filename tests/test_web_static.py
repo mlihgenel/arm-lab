@@ -2019,3 +2019,40 @@ def test_an_upload_refusal_shows_its_real_reason():
     answer = { ok: false, error: "The account or destination changed", review: true };
     assert.equal(await view.submitJob("hub_push", row, {}, review), "review");
     """)
+
+
+def test_record_motion_feedback_names_still_joints():
+    _run_panel_script("""
+      view.status.job = { last_episode: { index: 1, frames: 30, dup_frames: 0, timing_ok: true,
+        still_joints: ["gripper.pos", "wrist_roll.pos"] } };
+      assert.ok(view.lastEpisodeText().includes("reused camera frames · The gripper never moved"));
+      assert.ok(view.lastEpisodeText().includes("The gripper never moved in this episode."));
+      assert.ok(view.lastEpisodeText().includes("wrist roll"));
+      view.status.job.last_episode.still_joints = [];
+      assert.equal(view.lastEpisodeText(), "Episode 2 saved: 30 frames, 0 reused camera frames");
+    """)
+
+
+def test_only_arm_or_gripper_still_motion_is_a_warning():
+    binding = re.search(r'x-show="lastEpisodeText\(\)" :class="([^"]+)"', panel_page.html())
+    assert binding
+    _run_panel_script(
+        f"""
+      const job = () => view.job();
+      const lastEpisodeMotion = () => view.lastEpisodeMotion();
+      const flags = () => ({binding.group(1)});
+      view.status.job = {{ last_episode: {{ timing_ok: true, still_joints: ["wrist_roll.pos"] }} }};
+      assert.equal(Boolean(flags().late), false, "a still wrist is informational");
+      view.status.job.last_episode.still_joints = ["gripper.pos"];
+      assert.equal(Boolean(flags().late), true);
+      view.status.job.last_episode.still_joints = ["shoulder_pan.pos", "shoulder_lift.pos",
+        "elbow_flex.pos", "wrist_flex.pos", "wrist_roll.pos"];
+      assert.equal(Boolean(flags().late), true);
+      view.status.job.last_episode.still_joints = [];
+      assert.equal(Boolean(flags().late), false);
+      delete view.status.job.last_episode.still_joints;
+      assert.equal(Boolean(flags().late), false);
+      view.status.job.last_episode.timing_ok = false;
+      assert.equal(flags().bad, true);
+    """
+    )

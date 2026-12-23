@@ -70,14 +70,14 @@
             <div class="buttons">
               <button type="button" class="btn big" x-show="d.canContinue" :disabled="!operator" :title="T.datasetContinueTitle"
                 aria-describedby="dataset-why" @click="continueRecording(d)" x-text="T.datasetContinue"></button>
-              <button type="button" class="btn big" x-show="d.revision && d.status.key === 'changed' && datasetTab !== 'upload'"
+              <button type="button" class="btn big" x-show="d.revision && d.localChanges && datasetTab !== 'upload'"
                 @click="openDatasetTab('upload')" x-text="T.uploadChanges"></button>
               <button type="button" class="btn big" :class="{ primary: datasetTab !== 'upload' }" x-show="datasetAction(d).command !== datasetTab"
                 :disabled="Boolean(datasetAction(d).why)" aria-describedby="dataset-why" @click="runDatasetAction(d)" x-text="datasetAction(d).label"></button>
             </div>
           </div>
           <p class="why" id="dataset-why" x-show="datasetAction(d).why" x-text="datasetAction(d).why"></p>
-          <p class="late" x-show="d.revision && d.status.key === 'changed'" x-text="T.trainLocalChanges"></p>
+          <p class="late" x-show="d.revision && d.localChanges" x-text="T.trainLocalChanges"></p>
           <nav class="tabs" :aria-label="d.name">
             <template x-for="(label, key) in T.datasetTabs" :key="key">
               <button type="button" :aria-current="datasetTab === key ? 'page' : false" @click="openDatasetTab(key)" x-text="label"></button>

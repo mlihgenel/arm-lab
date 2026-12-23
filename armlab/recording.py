@@ -517,6 +517,7 @@ def list_datasets(
                         else []
                     )
                     + [p for p in _list(check.get("problems")) if isinstance(p, str)],
+                    "warnings": [w for w in _list(check.get("warnings")) if isinstance(w, str)],
                     "timing_problems": len(marked),
                     "timing_episodes": _timing_episodes(
                         marked,
@@ -612,6 +613,40 @@ class MockDataset:
         return len(self.episode_lengths) or None
 
     def validate(self) -> list[str]:
+        # Mock datasets have no parquet. Their saved frame targets are described
+        # by the same per-episode statistics the worker keeps for real recordings.
+        from armlab.episodechecks import GRIPPER, EpisodeMotion, warnings
+        from armlab.hw.base import JOINTS
+
+        side = read_sidecar(self.path)
+        if side:
+            body = {f"{j}.pos" for j in JOINTS if j != "gripper"}
+            found = []
+            by_index = {
+                e["index"]: e
+                for e in _list(side.get("episodes"))
+                if isinstance(e, dict) and isinstance(e.get("index"), int)
+            }
+            for index in range(len(self.episode_lengths)):
+                raw = by_index.get(index, {}).get("still_joints")
+                still = (
+                    raw if isinstance(raw, list) and all(isinstance(j, str) for j in raw) else None
+                )
+                found.append(
+                    EpisodeMotion(
+                        index,
+                        still_joints=still or [],
+                        arm_still=still is not None and body.issubset(still),
+                        gripper_still=None if still is None else GRIPPER in still,
+                    )
+                )
+            side["validation"] = {
+                "ok": True,
+                "problems": [],
+                "warnings": warnings(found),
+                "checked_at": datetime.now().isoformat(timespec="seconds"),
+            }
+            write_sidecar(self.path, side)
         return []
 
     def _write_info(self) -> None:
