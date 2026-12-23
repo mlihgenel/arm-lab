@@ -5,6 +5,7 @@
                     <div class="hint" x-show="transferReview.plan.remote_status"
                       x-text="T.remoteStates[transferReview.plan.remote_status?.state]"></div>
                     <div class="hint" x-show="transferReview.row.sim" x-text="T.simSource"></div>
+                    <div class="hint" x-show="transferReview.row.bySource?.sim" x-text="T.merge.source"></div>
                     <template x-for="text in transferReview.plan.warnings || []" :key="text"><div class="bad" x-text="text"></div></template>
                     <div><strong x-text="T.transferSize(transferReview.plan.files.length, transferReview.plan.bytes)"></strong>
                       <span class="hint" x-text="T.transferNew(transferReview.plan.files.length - transferReview.plan.replace.length, transferReview.plan.replace.length)"></span></div>

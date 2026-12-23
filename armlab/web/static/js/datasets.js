@@ -128,6 +128,7 @@ const datasetsMixin = {
       if (!this.datasetsError) {
         this.datasetsLoaded = true;
         this.pinDataset();
+        this.refreshMerge();
         if (this.selected?.startsWith("id:") && !this.selectedDataset()) {
           // an edit writes a new folder in the place of the old one
           this.datasetGone(this.datasets.some((d) => d.path === open?.path) ? T.datasetChanged : T.datasetGone);
@@ -247,7 +248,10 @@ const datasetsMixin = {
         { label: T.colDate, value: d.date },
         { label: T.device, value: this.cfg?.name || T.none },
         ...(d.sim ? [{ label: T.recordedWith, value: T.simArm }] : []),
-        ...(d.successes ? [{ label: T.simResult, value: T.simSuccesses(d.successes, d.episodes) }] : []),
+        ...(d.bySource ? [{ label: T.recordedWith, value: T.merge.bySource(d.bySource) }] : []),
+        // the real episodes of a merged dataset have no such result to miss
+        ...(d.successes ? [{ label: T.simResult, value: T.simSuccesses(d.successes, d.bySource?.sim ?? d.episodes) }] : []),
+        ...(d.mergedFrom.length ? [{ label: T.merge.from, value: T.merge.origins(d.mergedFrom) }] : []),
         { label: T.colRoot, value: d.root },
         ...(from ? [{ label: T.addedFrom, value: origin + when }] : []),
         { label: T.folder, value: d.path, mono: true },
@@ -330,6 +334,7 @@ const datasetsMixin = {
       return memoized(datasets, "datasetRows", () => datasets.map((d) => {
         const status = datasetStatus(d);
         const timing = timingEpisodes(d);
+        const bySource = d.merged?.by_source || null;
         const attention = ["linked", "incomplete", "invalid", "timing", "motion"].includes(status.key);
         return {
           id: d.dataset_id,
@@ -346,6 +351,9 @@ const datasetsMixin = {
           linked: Boolean(d.linked),
           imported: d.imported || null,
           sim: d.source === "sim",
+          sourceTag: d.source !== "mixed" ? "" : bySource && Object.keys(bySource).sort().join() === "real,sim" ? T.merge.tag : T.merge.tagOther,
+          bySource: d.source === "mixed" ? bySource : null,
+          mergedFrom: d.merged?.sources || [],
           own: !d.linked && d.root_kind === "write" && !d.name.includes("/"),
           recordingStatus: d.recording_status || "",
           calibration: d.calibration_ok,
@@ -366,7 +374,7 @@ const datasetsMixin = {
           // sending only reads: older and read-only datasets too (the job checks them first)
           canSend: !d.linked && !["in_progress", "incomplete", "invalid"].includes(d.recording_status),
           // the agent checks the rest (frame rate, calibration, cameras) when recording starts
-          canContinue: !d.imported && canEdit(d),
+          canContinue: !d.imported && !d.merged && d.source !== "mixed" && canEdit(d),
           canEdit: canEdit(d),
           canDelete: !d.linked && d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
           problems: (d.problems || []).join(" · "),

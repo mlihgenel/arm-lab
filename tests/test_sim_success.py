@@ -17,7 +17,7 @@ from armlab.protocol import CommandType as C
 from armlab.recording import list_datasets, read_sidecar, validate_request, write_sidecar
 from armlab.sim import scene, units
 from armlab.worker import Worker
-from tests.test_sim_recording import FAST, SimRig, _dataset
+from tests.test_sim_recording import FAST, SimRig, _dataset, allow_late_frames
 from tests.test_sim_views import _mock_device, _sim_device
 
 NOT_KEPT = "The cube was not in the bin, so this episode was not kept."
@@ -42,6 +42,7 @@ HOLD_ABOVE = {**HOLD_IN_BIN, "shoulder_lift": 5.7, "elbow_flex": -13.2, "wrist_f
 @pytest.fixture(autouse=True)
 def short_episodes(monkeypatch):
     monkeypatch.setattr(recording, "MIN_EPISODE_S", 0.1)
+    allow_late_frames(monkeypatch)
 
 
 # --- the rule, with MuJoCo --------------------------------------------------------------------

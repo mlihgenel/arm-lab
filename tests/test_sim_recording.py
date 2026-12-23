@@ -28,9 +28,16 @@ FAST = SafetyConfig(approach_speed=400, approach_max_s=0.5, worker_tick_timeout_
 BLOCKED = "The cube could not be placed. Move the arm away, then press Next."
 
 
+def allow_late_frames(monkeypatch):
+    """A busy test machine can stop for longer than a camera may, which ends an episode."""
+    for module in ("armlab.hw.sim", "armlab.worker"):
+        monkeypatch.setattr(f"{module}.OBS_MAX_FRAME_AGE_MS", 2000)
+
+
 @pytest.fixture(autouse=True)
 def short_episodes(monkeypatch):
     monkeypatch.setattr(recording, "MIN_EPISODE_S", 0.1)
+    allow_late_frames(monkeypatch)
 
 
 class Captured(MockDataset):

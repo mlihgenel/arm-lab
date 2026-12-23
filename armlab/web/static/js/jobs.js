@@ -6,7 +6,7 @@ const TARGETS_URL = "/api/targets";
 const JOB_ACTIVE = ["queued", "running"];
 const JOBS_POLL_MS = 2000; // while the Activity page is open
 const JOBS_COUNT_MS = 10000; // elsewhere, and only while one is waiting or running
-const JOBS_KEEP_DATA = ["delete_episodes", "import_folder", "import_hub"]; // the source is only read
+const JOBS_KEEP_DATA = ["delete_episodes", "import_folder", "import_hub", "merge_datasets"]; // the source is only read
 
 // "2, 5-7" as shown in the panel (from 1) -> [1, 4, 5, 6] (from 0); null when not understood.
 function parseEpisodes(text) {
@@ -93,8 +93,9 @@ const jobsMixin = {
           id: j.id,
           kind: T.jobKinds[j.kind] || j.kind,
           dataset: j.dataset || T.none,
-          // an edit gives the dataset a new id: only its name still leads there
-          href: j.kind === "delete_episodes" && j.state === "done" ? `#/datasets/${encodeURIComponent(j.dataset)}`
+          from: j.sources?.length ? T.merge.jobFrom(j.sources) : "",
+          // an edit gives the dataset a new id, and a merge makes one: only the name leads there
+          href: ["delete_episodes", "merge_datasets"].includes(j.kind) && j.state === "done" ? `#/datasets/${encodeURIComponent(j.dataset)}`
             : j.dataset_id ? `#/datasets/id:${j.dataset_id}` : "",
           group: running ? "running" : j.state === "queued" ? "queued" : "finished",
           state: T.jobStates[j.state] || j.state,

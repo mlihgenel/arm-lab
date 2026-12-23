@@ -19,6 +19,7 @@ from armlab.hw.base import JOINTS, Positions
 from armlab.motion import limit_step
 from armlab.recording import dataset_source, read_sidecar
 from armlab.sim.scene import MAX_SEED
+from armlab.transfer_files import MIXED, SOURCES
 
 MAX_FPS = 120
 SCENE_WAIT_S = 3.0  # longest wait for the simulated cube's place
@@ -66,15 +67,16 @@ def load(path: Path, episode: int) -> Recorded:
     if isinstance(fps, bool) or not isinstance(fps, int | float) or not 1 <= fps <= MAX_FPS:
         raise ValueError("The dataset has no usable frame rate.")
     side = read_sidecar(path)
-    scene = _dict(side.get("sim"))
+    row = _row(side, episode)
+    source, scene = _origin(side, row)
     scene_id, turn = scene.get("scene_id"), scene.get("gripper_turn")
     return Recorded(
         dataset=path.name,
         episode=episode,
         fps=float(fps),
         goals=_goals(path, episode),
-        source=dataset_source(side),
-        seed=_seed(side, episode),
+        source=source,
+        seed=_seed(row),
         scene_id=scene_id if isinstance(scene_id, str) else None,
         gripper_turn=turn if type(turn) is int else None,
     )
@@ -84,13 +86,30 @@ def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _seed(side: dict, episode: int) -> int | None:
-    rows = side.get("episodes")
-    for row in rows if isinstance(rows, list) else []:
-        if _dict(row).get("index") == episode:
-            seed = _dict(row.get("sim")).get("seed")
-            return seed if type(seed) is int and 0 <= seed <= MAX_SEED else None
-    return None
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _row(side: dict, episode: int) -> dict:
+    rows = map(_dict, _list(side.get("episodes")))
+    return next((row for row in rows if row.get("index") == episode), {})
+
+
+def _origin(side: dict, row: dict) -> tuple[Any, dict]:
+    """The source of an episode and its scene. In a merged dataset every episode has its own."""
+    source = dataset_source(side)
+    if source != MIXED and "merged" not in side:
+        return source, _dict(side.get("sim"))
+    digest = _dict(row.get("from")).get("digest")
+    parts = map(_dict, _list(_dict(side.get("merged")).get("sources")))
+    part = next((p for p in parts if digest is not None and p.get("digest") == digest), {})
+    source = row.get("source")
+    return source if source in SOURCES else None, _dict(part.get("sim"))
+
+
+def _seed(row: dict) -> int | None:
+    seed = _dict(row.get("sim")).get("seed")
+    return seed if type(seed) is int and 0 <= seed <= MAX_SEED else None
 
 
 def _goals(path: Path, episode: int) -> np.ndarray:

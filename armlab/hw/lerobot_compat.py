@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import importlib.metadata
 import inspect
+import json
 import logging
 import re
 import shutil
@@ -429,6 +430,61 @@ def delete_episodes(path: Any, repo_id: str, episodes: list[int], target: Any) -
                     "re-encode them with another codec on LeRobot 0.4"
                 )
     delete(dataset, episodes, output_dir=target, repo_id=repo_id)
+
+
+MERGE_NEEDS = "Merging needs LeRobot 0.7. Do it on the computer you train from."
+
+
+def merge_problem() -> str | None:
+    """Why this LeRobot cannot merge datasets, or None. 0.4 has no way to keep one file per
+    episode, which repair and deleting episodes need. Does not import LeRobot."""
+    version = installed_version()
+    if version is None:
+        return f"LeRobot is not installed in this Python environment: {INSTALL_HINT}"
+    line = line_for(version)
+    return None if line is not None and line.name == "0.7" else MERGE_NEEDS
+
+
+def merge_datasets(paths: list[Any], repo_id: str, target: Any) -> None:
+    """LeRobot's ``aggregate_datasets``: the episodes of ``paths``, in this order, in a new dataset
+    at ``target``. Data and videos keep their files. Only for datasets that passed
+    ``datasets_tools.validate``: LeRobot would ask the Hugging Face Hub for missing files."""
+    if problem := merge_problem():
+        raise RuntimeError(problem)
+    from lerobot.datasets.aggregate import aggregate_datasets
+
+    aggregate_datasets(
+        [f"local/{path.name}" for path in paths],
+        repo_id,
+        roots=list(paths),
+        aggr_root=target,
+        concatenate_videos=False,
+        concatenate_data=False,
+    )
+    _one_metadata_file_per_episode(target)
+
+
+def _one_metadata_file_per_episode(root: Any) -> None:
+    """LeRobot packs the episode rows into one file but leaves the file numbers of the originals in
+    them, and could not merge its own result again. Write them the way arm-lab records them."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    files = sorted(root.glob("meta/episodes/chunk-*/file-*.parquet"))
+    table = pa.concat_tables([pq.ParquetFile(file).read() for file in files])
+    for file in files:
+        file.unlink()
+    per_chunk = json.loads((root / "meta/info.json").read_text(encoding="utf-8"))["chunks_size"]
+    for number in range(len(table)):
+        chunk, file = divmod(number, per_chunk)
+        row = table.slice(number, 1)
+        for name, value in (("chunk", chunk), ("file", file)):
+            place = row.column_names.index(f"meta/episodes/{name}_index")
+            old = row.schema.field(place)
+            row = row.set_column(place, old, pa.array([value], old.type))
+        path = root / f"meta/episodes/chunk-{chunk:03d}/file-{file:03d}.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(row, path)
 
 
 def missing_frames(dataset: Any) -> int:

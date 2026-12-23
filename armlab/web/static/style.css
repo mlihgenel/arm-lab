@@ -718,6 +718,22 @@
   .dataset-tools .seg button { height: 38px; font-size: 14px; }
   .dataset-tools .n { font-weight: 500; }
   .dataset-add-btn { margin-left: auto; }
+  .dataset-merge-btn { margin-left: auto; }
+  .dataset-merge-btn + .dataset-add-btn { margin-left: 0; }
+  /* merging: the list to choose from, and the question for each unknown source */
+  .merge-choice, .merge-question { min-width: 0; margin: 0; display: grid; gap: 12px; }
+  .merge-choice legend, .merge-question legend { float: left; font-weight: 700; padding: 0; }
+  .merge-list { margin: 0; padding: 0; list-style: none; max-height: 420px; overflow: auto; }
+  .merge-list li + li { border-top: 1px solid var(--line); }
+  .merge-list label { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 4px; cursor: pointer; }
+  .merge-list label.off { cursor: not-allowed; }
+  .merge-list input { flex: none; }
+  .merge-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .merge-name > .task, .merge-name > small { display: block; }
+  .merge-size { flex: none; text-align: right; }
+  .merge-question { gap: 0; }
+  .merge-question label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+  @media (max-width: 480px) { .merge-list label { flex-wrap: wrap; } .merge-size { flex-basis: 100%; padding-left: 32px; text-align: left; } }
   /* dataset import flow */
   .import-flow { display: grid; gap: 16px; min-width: 0; }
   .import-stage { display: grid; gap: 16px; min-width: 0; }

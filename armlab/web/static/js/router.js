@@ -121,17 +121,24 @@ const routerMixin = {
     },
     // The tab of a dataset is not in the address: every dataset opens with its overview.
     routeDataset(item, here) {
-      if (item === "add") {
+      if (item === "add" || item === "merge") {
         this.selected = null;
         this.datasetBack = null;
         this.datasetTab = "overview";
         this.upload = null;
         this.dropDatasetDrafts();
         if (here) globalThis.scrollTo?.(0, 0);
-        this.enterDatasetAdd();
+        if (item === "merge") {
+          this.leaveDatasetAdd();
+          this.enterDatasetMerge();
+        } else {
+          this.leaveDatasetMerge();
+          this.enterDatasetAdd();
+        }
         return;
       }
       this.leaveDatasetAdd();
+      this.leaveDatasetMerge();
       const open = this.selected?.startsWith("id:") ? this.selected.slice(3) : null;
       this.datasetBack = here && !item ? open || this.datasetBack : null;
       this.selected = item;

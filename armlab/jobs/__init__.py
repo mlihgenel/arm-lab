@@ -34,6 +34,7 @@ KINDS = {
     "pull_model": "armlab.jobs.pull_model",
     "sleep": "armlab.jobs.sleep",  # for tests
     "delete_episodes": "armlab.jobs.delete_episodes",
+    "merge_datasets": "armlab.jobs.merge_datasets",
     "hub_push": "armlab.hub",
     "ssh_send": "armlab.targets",
 }
@@ -101,13 +102,15 @@ def mask_paths(
 
 
 def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
-    source = (record.get("params") or {}).get("path")
+    params = record.get("params") or {}
+    more = params.get("paths")
     private: list[str | Path] = [folder]
     # A job record may come from the other OS family (a Windows panel on a Linux robot).
-    if isinstance(source, str) and (
-        PurePosixPath(source).is_absolute() or PureWindowsPath(source).is_absolute()
-    ):
-        private.append(source.rstrip("/\\"))
+    for source in (params.get("path"), *(more if isinstance(more, list) else [])):
+        if isinstance(source, str) and (
+            PurePosixPath(source).is_absolute() or PureWindowsPath(source).is_absolute()
+        ):
+            private.append(source.rstrip("/\\"))
     return mask_paths(text, *private)
 
 
@@ -250,15 +253,18 @@ class Store:
         """All jobs, newest first."""
         return self.scan()[0]
 
-    def guess_dataset(self, job_id: str) -> str | None:
-        """The dataset a record that cannot be parsed names, read from its raw text. A damaged
-        record of a live job must still keep its dataset busy."""
+    def guess_datasets(self, job_id: str) -> frozenset[str]:
+        """The datasets a record that cannot be parsed names, read from its raw text. A damaged
+        record of a live job must still keep its datasets busy."""
         try:
             text = self._file(job_id, ".json").read_text(encoding="utf-8", errors="replace")
         except (OSError, KeyError):
-            return None
-        found = re.search(r'"dataset"\s*:\s*"([^"\\]+)"', text)
-        return found.group(1) if found else None
+            return frozenset()
+        names = re.findall(r'"dataset"\s*:\s*"([^"\\]+)"', text)[:1]
+        paths = re.search(r'"paths"\s*:\s*\[([^\]]*)', text)
+        for path in re.findall(r'"([^"]+)"', paths.group(1)) if paths else []:
+            names.append(re.split(r"[\\/]+", path)[-1])
+        return frozenset(same_name(Path(name).name) for name in names)
 
     def log_tail(self, job_id: str, lines: int = 200) -> str:
         record = self.get(job_id)
@@ -290,6 +296,15 @@ def same_name(name: str) -> str:
     return os.path.normcase(name).casefold()
 
 
+def held_names(dataset: str | None, params: Any) -> frozenset[str]:
+    """Every dataset a job works on, as ``same_name`` writes them: the one it is about, and the
+    ``paths`` it reads (a merge)."""
+    paths = params.get("paths") if isinstance(params, dict) else None
+    names = [dataset] if dataset else []
+    names += [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
+    return frozenset(same_name(Path(name).name) for name in names)
+
+
 def busy_dataset(name: str, store: Store | None = None) -> bool:
     """Whether a foreground command or a queued or live job works on this dataset."""
     store = store or Store()
@@ -301,18 +316,14 @@ def busy_dataset(name: str, store: Store | None = None) -> bool:
 def _dataset_has_job(name: str, store: Store) -> bool:
     records, unreadable = store.scan()
     if any(
-        r["dataset"]
-        and same_name(Path(r["dataset"]).name) == same_name(name)
+        same_name(name) in held_names(r["dataset"], r.get("params"))
         and (r["state"] == "queued" or (r["state"] == "running" and runner_alive(r)))
         for r in records
     ):
         return True
     # A record that cannot be parsed may still name its dataset in its raw text: stay away from
     # it (remove the damaged file from the jobs folder to release the dataset).
-    return any(
-        (guess := store.guess_dataset(job_id)) and same_name(Path(guess).name) == same_name(name)
-        for job_id in unreadable
-    )
+    return any(same_name(name) in store.guess_datasets(job_id) for job_id in unreadable)
 
 
 class DatasetBusy(RuntimeError):

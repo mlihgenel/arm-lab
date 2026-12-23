@@ -309,5 +309,5 @@ function panel() {
         this.askStop(true);
       }
     },
-  }, netMixin, controlMixin, recordMixin, datasetsMixin, importMixin, jobsMixin, accountMixin, trainingMixin, modelsMixin, runMixin, replayMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, settingsMixin, setupMixin, routerMixin);
+  }, netMixin, controlMixin, recordMixin, datasetsMixin, importMixin, mergeMixin, jobsMixin, accountMixin, trainingMixin, modelsMixin, runMixin, replayMixin, cameraMixin, healthMixin, diagnosticsMixin, doctorMixin, settingsMixin, setupMixin, routerMixin);
 }

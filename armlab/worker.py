@@ -85,6 +85,7 @@ from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
 from armlab.targets import target as find_target
+from armlab.transfer_files import SOURCES
 
 log = logging.getLogger(__name__)
 
@@ -652,6 +653,8 @@ class Worker:
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
+        if kind in ("merge_datasets", "merge_check"):  # the check is not a job, and needs no name
+            return self._merge_params(dataset, params, named=kind == "merge_datasets")
         if not dataset or not isinstance(dataset, str):
             raise ValueError("a dataset name is needed")
         if "path" in params:
@@ -711,6 +714,48 @@ class Worker:
             raise ValueError("select a configured SSH target")
         find_target(name)
         return {**source, "target": name}
+
+    def _merge_params(self, name: str | None, params: dict, *, named: bool) -> dict:
+        from armlab import dataset_import
+
+        wanted = params.get("datasets")
+        if params.keys() != {"datasets"} or not isinstance(wanted, list):
+            raise ValueError("select the datasets from the list")
+        for item in wanted:
+            if (
+                not isinstance(item, dict)
+                or not {"name", "dataset_id"} <= item.keys() <= {"name", "dataset_id", "source"}
+                or not all(isinstance(value, str) for value in item.values())
+            ):
+                raise ValueError("each dataset needs its name and dataset_id")
+            if item.get("source", "real") not in SOURCES:
+                raise ValueError("a source is real, sim or mock")
+        if len(wanted) < 2:
+            raise ValueError("select at least two datasets")
+        listed = {(d["name"], d["dataset_id"]): d for d in self.datasets()}
+        rows = [listed.get((item["name"], item["dataset_id"])) for item in wanted]
+        if None in rows:
+            raise DatasetConflict("dataset changed or disappeared; select it again")
+        if any(row["linked"] for row in rows):
+            raise ValueError("select the original dataset in a configured root")
+        if len({row["path"] for row in rows}) != len(rows):
+            raise ValueError("select each dataset once")
+        root = Path(self.device.datasets.write_root).expanduser().resolve()
+        if named:
+            try:
+                dataset_import.check_target(root, name)
+            except ValueError as exc:
+                if str(exc) == dataset_import.TAKEN:
+                    raise DatasetConflict(str(exc)) from None
+                raise
+        return {
+            "paths": [row["path"] for row in rows],
+            "dataset_ids": [row["dataset_id"] for row in rows],
+            "names": [row["name"] for row in rows],
+            "given": [item.get("source") for item in wanted],
+            "write_root": str(root),
+            **({"name": name} if named else {}),
+        }
 
     def public_config(self) -> dict:
         d = self.device

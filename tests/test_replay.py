@@ -19,7 +19,7 @@ from armlab.config import SafetyConfig
 from armlab.hw.base import JOINTS
 from armlab.jobs import Store
 from armlab.jobs.manager import JobManager
-from armlab.protocol import Ack, ErrorCode, ErrorMsg, State
+from armlab.protocol import Ack, ErrorCode, ErrorMsg, ReplayStatus, State
 from armlab.protocol import CommandType as C
 from armlab.recording import dataset_id, write_sidecar
 from armlab.web.app import create_app
@@ -65,6 +65,31 @@ def test_an_episode_is_read_with_where_it_came_from(tmp_path):
     assert (found.seed, found.scene_id, found.gripper_turn) == (7, "s1", 90)
     assert found.seconds == pytest.approx(2 / 15)
     assert found.id != replay.load(path, 1).id
+
+
+def test_each_episode_of_a_merged_set_keeps_its_own_source_and_scene(tmp_path):
+    side = {
+        "source": "mixed",
+        "merged": {
+            "sources": [
+                {"digest": "a", "source": "real"},
+                {"digest": "b", "source": "sim", "sim": {"scene_id": "s1", "gripper_turn": 90}},
+            ]
+        },
+    }
+    rows = [
+        {"index": 0, "source": "real", "from": {"digest": "a", "episode": 0}},
+        {"index": 0, "source": "sim", "sim": {"seed": 7}, "from": {"digest": "b", "episode": 0}},
+    ]
+    found = []
+    for i, row in enumerate(rows):
+        make_set(tmp_path / str(i), [frames([0, 1])], **side, episodes=[row])
+        one = replay.load(tmp_path / str(i), 0)
+        found.append((one.source, one.seed, one.scene_id, one.gripper_turn))
+        ReplayStatus(source=one.source)
+    assert found == [("real", None, None, None), ("sim", 7, "s1", 90)]
+    make_set(tmp_path / "bare", [frames([0, 1])], source="mixed")
+    assert replay.load(tmp_path / "bare", 0).source is None
 
 
 def test_an_episode_without_a_place_for_the_cube_is_still_played(tmp_path):
