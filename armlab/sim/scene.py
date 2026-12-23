@@ -124,6 +124,18 @@ def sample_cube_pose(seed: int) -> tuple[float, float, float]:
     raise RuntimeError(f"could not find valid cube pose in {MAX_PLACEMENT_ATTEMPTS} attempts")
 
 
+# The model's gripper opens up and down when the wrist roll reads 0. Where a real arm reads 0 comes
+# from how it was held during calibration, so the simulated gripper can be turned to match.
+GRIPPER_TURNS = (0, 90, 180, 270)
+
+
+def turned(quat: Any, turn: int) -> list[float]:
+    """``quat`` followed by ``turn`` degrees about the wrist roll axis (z of the gripper)."""
+    w, x, y, z = map(float, quat)
+    c, s = math.cos(math.radians(turn) / 2), math.sin(math.radians(turn) / 2)
+    return [w * c - z * s, x * c + y * s, y * c - x * s, z * c + w * s]
+
+
 def compute_scene_id(*, model_xml_path: Path = SO101_XML) -> str:
     """Stable hash of the final scene XML (normalized meshdir), mesh files, and REST_POSE."""
     xml = build_scene_xml(

@@ -115,6 +115,7 @@ class SimArm:
         self._threads: list[threading.Thread] = []
         self._log_thread: threading.Thread | None = None
         self._overview_angle = scene.DEFAULT_OVERVIEW_ANGLE
+        self.gripper_turn = 0  # degrees, see scene.GRIPPER_TURNS
 
         self._connected = False
         self._ready = False
@@ -193,7 +194,11 @@ class SimArm:
         cmd = (
             list(self._command)
             if self._custom_command
-            else [*self._command, "--angle", self._overview_angle]
+            else [
+                *self._command,
+                *("--angle", self._overview_angle),
+                *("--gripper-turn", str(self.gripper_turn)),
+            ]
         )
         try:
             proc = subprocess.Popen(
@@ -391,6 +396,17 @@ class SimArm:
             self._overview_angle = angle
             if self._connected and self._lost is None:
                 self._enqueue_ctrl(protocol.MSG_ANGLE, {"angle": angle})
+                self._cond.notify_all()
+
+    def set_gripper_turn(self, turn: int) -> None:
+        """Turn the gripper on its wrist at once and for later connections. The joint values, and
+        so what is commanded and recorded, stay the same."""
+        if turn not in scene.GRIPPER_TURNS:
+            raise ValueError(f"turn must be one of {scene.GRIPPER_TURNS}, got {turn!r}")
+        with self._cond:
+            self.gripper_turn = turn
+            if self._connected and self._lost is None:
+                self._enqueue_ctrl(protocol.MSG_GRIPPER, {"turn": turn})
                 self._cond.notify_all()
 
     def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:

@@ -54,6 +54,7 @@ class CommandType(str, Enum):
     POLICY_HOME = "policy_home"
     POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
+    SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
     CAMERA_RECONNECT = "camera_reconnect"
 
 
@@ -245,6 +246,7 @@ class StatusSnapshot(BaseModel):
     state: State = State.DISCONNECTED
     mode: Literal["setup", "run"] = "run"
     sim: bool = False
+    sim_gripper_turn: int | None = None  # degrees; None with a real arm
     transitioning: bool = False
     generation: int = 0
     hz: float | None = None

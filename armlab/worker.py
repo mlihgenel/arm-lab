@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import logging
 import math
 import platform
@@ -75,6 +76,7 @@ from armlab.recording import (
     write_sidecar,
 )
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
+from armlab.sim.scene import GRIPPER_TURNS
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
@@ -245,6 +247,18 @@ def _guard_from(busy: Callable[[str], bool]):
     return guard
 
 
+def _load_gripper_turn(path: Path | None) -> int:
+    """The saved turn of the simulated gripper; 0 without a usable file."""
+    try:
+        turn = json.loads(path.read_text(encoding="utf-8"))["gripper_turn"] if path else 0
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("simulation settings not read (%s): %s", path, exc)
+        return 0
+    return turn if type(turn) is int and turn in GRIPPER_TURNS else 0
+
+
 class Worker:
     def __init__(
         self,
@@ -255,6 +269,7 @@ class Worker:
         camera: CameraBackend | None = None,
         versions: dict[str, str | None] | None = None,
         rest_path: Path | None = None,
+        sim_settings_path: Path | None = None,
         dataset_factory: DatasetFactory | None = None,
         dataset_busy: Callable[[str], bool] = lambda name: False,
         dataset_guard: Callable[..., contextlib.AbstractContextManager[bool]] | None = None,
@@ -334,6 +349,9 @@ class Worker:
         self._versions.update(versions or {})
         self._rest_path = rest_path
         self._rest: RestPose | None = load_rest(rest_path)
+        self._sim_settings_path = sim_settings_path
+        if device.is_sim and hasattr(follower, "set_gripper_turn"):
+            follower.set_gripper_turn(_load_gripper_turn(sim_settings_path))
         self._limits: dict[str, tuple[float, float]] = {}
         self._move: Move | None = None
         self._phase: str | None = None
@@ -957,6 +975,8 @@ class Worker:
             return self._ack(cmd)
         if t == CommandType.PREVIEW_SET:
             return self._preview_set(cmd)
+        if t == CommandType.SIM_GRIPPER:
+            return self._sim_gripper(cmd)
         if t == CommandType.CAMERA_RECONNECT:
             return self._camera_reconnect(cmd)
         if t == CommandType.RECORD_START:
@@ -2035,6 +2055,24 @@ class Worker:
         self._apply_preview()
         return self._ack(cmd)
 
+    def _sim_gripper(self, cmd: Command) -> Result:
+        """Turn the simulated gripper so that it looks like the leader's handle, and keep that."""
+        if not hasattr(self.follower, "set_gripper_turn"):
+            return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated gripper can be turned.")
+        turn = cmd.args.get("turn")
+        if type(turn) is not int or turn not in GRIPPER_TURNS:
+            return self._err(cmd, ErrorCode.RANGE, f"turn must be one of {GRIPPER_TURNS}")
+        if (path := self._sim_settings_path) is not None:
+            text = json.dumps({"gripper_turn": turn}) + "\n"
+            try:  # not durable: a sync could block the control loop
+                oscompat.atomic_write_text(path, text, durable=False)
+            except OSError as exc:
+                log.error("simulated gripper turn not saved: %s", exc)
+                return self._err(cmd, ErrorCode.INTERNAL, f"could not write {path}: {exc}")
+        self.follower.set_gripper_turn(turn)
+        log.info("simulated gripper turned to %d degrees", turn)
+        return self._ack(cmd)
+
     def _apply_preview(self) -> None:
         """Effective preview mode (``preview.during_recording`` can throttle it while recording;
         default "normal": the preview only peeks at frames, so it cannot starve recording)."""
@@ -2960,6 +2998,7 @@ class Worker:
             seq=self._seq,
             state=self._state,
             sim=self.device.is_sim,
+            sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             hz=self._hz(),
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,

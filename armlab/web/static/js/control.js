@@ -125,6 +125,11 @@ const controlMixin = {
       if (arm) this.cmd("calib_write", { arm });
     },
 
+    // The simulated gripper turned like the leader's handle: where a wrist reads 0 comes from its
+    // calibration, so only the person at the arm can see whether they match.
+    turnGripper() {
+      this.cmd("sim_gripper", { turn: ((this.status.sim_gripper_turn || 0) + 270) % 360 });
+    },
     // --- switching between the real and the simulated arm: never connects one ----------------
     simSwitching: false,
     isSimMode() { return Boolean(this.statusReady ? this.status.sim : this.cfg?.sim); },

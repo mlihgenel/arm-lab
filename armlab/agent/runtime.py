@@ -123,6 +123,7 @@ class AgentRuntime:
             camera,
             versions=backend_versions(device),
             rest_path=paths.rest_pose_file(entry, sim=self.sim),
+            sim_settings_path=paths.sim_settings_file(entry) if self.sim else None,
             dataset_factory=build_dataset_factory(device, follower, self.faults),
             dataset_busy=self.jobs.dataset_busy,
             dataset_guard=self.jobs.exclusive,

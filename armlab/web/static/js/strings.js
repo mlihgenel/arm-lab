@@ -958,6 +958,8 @@ const T = {
     onText: "This page drives the real arm. The simulated arm has its own page.",
     open: "Open Simulation",
     toReal: "Switch to the real arm",
+    turn: "Turn gripper 90°",
+    turnNote: "Press until the gripper points like your leader. Joint values do not change.",
   },
   previewAngle: "Table camera angle",
   previewAngles: { behind: "Behind", side: "Side", top: "Top" },

@@ -148,6 +148,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop` | — | hold and latch. With no hardware connected (`DISCONNECTED`) or in `ERROR` there is nothing to latch: it is acknowledged and the state stays. If the hold or the torque-off did not reach the arm, the state is still latched but the reply is an `internal` error that says so (`… Cut the power.`). A press while latched does not write a new goal, unless the earlier hold or torque-off failed: then it is tried again. The panel tries up to three times per press and shows "NOT confirmed" only when every attempt failed |
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
+| `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
@@ -187,8 +188,8 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `camera_reconnect` |
-| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `sim_gripper`, `camera_reconnect` |
+| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
@@ -273,6 +274,8 @@ A command that the current state does not list is refused with `busy` (`camera_r
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
 and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
   camera is named in the warning, and no episode is recorded until it delivers frames again.
+- `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
+  (`sim_gripper`); null with a real arm.
 - `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
   `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
   selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.

@@ -187,6 +187,7 @@ def run_server(
     parser.add_argument(
         "--angle", default=scene.DEFAULT_OVERVIEW_ANGLE, choices=scene.OVERVIEW_ANGLES
     )
+    parser.add_argument("--gripper-turn", type=int, default=0, choices=scene.GRIPPER_TURNS)
     args = parser.parse_args(argv)
 
     out = out_stream if out_stream is not None else os.fdopen(os.dup(1), "wb")
@@ -248,6 +249,10 @@ def run_server(
     gripper_site_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe"))
     orig_bias = model.actuator_biasprm[:, 1:3].copy()
 
+    gripper_body = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "gripper"))
+    gripper_quat = model.body_quat[gripper_body].copy()
+    model.body_quat[gripper_body] = scene.turned(gripper_quat, args.gripper_turn)
+
     rest_rad = units.positions_to_radians(REST_POSE, limits)
     for j, rad in rest_rad.items():
         data.qpos[qpos_idx[j]] = rad
@@ -298,8 +303,13 @@ def run_server(
                     if mtype == protocol.MSG_GOAL:
                         pos = msg.get("positions") or {}
                         pending_goal = (seq, {j: float(v) for j, v in pos.items() if j in JOINTS})
-                    elif mtype in (protocol.MSG_HOLD, protocol.MSG_TORQUE, protocol.MSG_ANGLE):
-                        if mtype != protocol.MSG_ANGLE:
+                    elif mtype in (
+                        protocol.MSG_HOLD,
+                        protocol.MSG_TORQUE,
+                        protocol.MSG_ANGLE,
+                        protocol.MSG_GRIPPER,
+                    ):
+                        if mtype in (protocol.MSG_HOLD, protocol.MSG_TORQUE):
                             pending_goal = None
                         pending_ctrls.append(msg)
         except (EOFError, OSError, ValueError):
@@ -502,6 +512,10 @@ def run_server(
                         if angle in scene.OVERVIEW_ANGLES:
                             with state_lock:
                                 active_angle = angle
+                        applied_seq = max(applied_seq, seq)
+                    elif c["type"] == protocol.MSG_GRIPPER:
+                        if (turn := c.get("turn")) in scene.GRIPPER_TURNS:
+                            model.body_quat[gripper_body] = scene.turned(gripper_quat, turn)
                         applied_seq = max(applied_seq, seq)
                 if goal is not None:
                     g_seq, g_pos = goal
