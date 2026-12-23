@@ -1,0 +1,626 @@
+"""Simulated follower arm and cameras backed by an isolated subprocess.
+
+No worker call ever blocks on the pipe: a writer thread sends only the latest goal (or control
+command) and periodic heartbeats, while a reader thread keeps the newest joint state and frames.
+If the subprocess dies, goes silent for 200 ms, or sends a corrupt message, every subsequent call
+raises :class:`SimLost` (no fake positions, no silent restart).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from armlab.config import ArmConfig, CameraConfig
+from armlab.hw.base import (
+    JOINTS,
+    OBS_MAX_FRAME_AGE_MS,
+    CalibrationInfo,
+    CameraFrameError,
+    Health,
+    Positions,
+)
+from armlab.sim import protocol, units
+
+log = logging.getLogger("armlab.sim")
+
+STATE_TIMEOUT_S = 0.2
+START_TIMEOUT_S = 10.0
+CLOSE_TIMEOUT_S = 2.0
+PING_INTERVAL_S = 0.05
+
+
+class SimLost(ConnectionError):
+    """The simulation subprocess died, timed out, or sent an invalid message."""
+
+
+class SimCamera:
+    """One camera stream coming from the simulation subprocess."""
+
+    def __init__(self, cfg: CameraConfig, arm: SimArm, name: str) -> None:
+        self.cfg = cfg
+        self._arm = arm
+        self._name = name
+        self.connected = False
+
+    def connect(self) -> None:
+        self.connected = True
+
+    def disconnect(self) -> None:
+        self.connected = False
+
+    def latest_timestamp(self) -> float | None:
+        if not self.connected:
+            return None
+        return self._arm._camera_timestamp(self._name)
+
+    def read_latest(self, max_age_ms: float) -> tuple[np.ndarray, float]:
+        if not self.connected:
+            raise TimeoutError("camera not connected")
+        frame, ts = self._arm._camera_frame(self._name)
+        if frame is None or ts is None:
+            raise TimeoutError("no frame received yet")
+        if (time.perf_counter() - ts) * 1000.0 > max_age_ms:
+            raise TimeoutError(f"no frame newer than {max_age_ms:g} ms")
+        return frame, ts
+
+
+class SimArm:
+    """Client for the simulation subprocess satisfying :class:`armlab.hw.base.ArmBackend`."""
+
+    role = "follower"
+
+    def __init__(
+        self,
+        cfg: ArmConfig,
+        *,
+        command: list[str] | None = None,
+        cameras: dict[str, CameraConfig] | None = None,
+        state_timeout_s: float = STATE_TIMEOUT_S,
+        start_timeout_s: float = START_TIMEOUT_S,
+        close_timeout_s: float = CLOSE_TIMEOUT_S,
+        ping_interval_s: float = PING_INTERVAL_S,
+    ) -> None:
+        self.cfg = cfg
+        self._command = (
+            list(command) if command is not None else [sys.executable, "-m", "armlab.sim.server"]
+        )
+        self._state_timeout_s = state_timeout_s
+        self._start_timeout_s = start_timeout_s
+        self._close_timeout_s = close_timeout_s
+        self._ping_interval_s = ping_interval_s
+
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._threads: list[threading.Thread] = []
+        self._log_thread: threading.Thread | None = None
+
+        self._connected = False
+        self._ready = False
+        self._has_state = False
+        self._closing = False
+        self._lost: str | None = None
+        self._scene_id = "sim"
+        self._limits_rad: dict[str, tuple[float, float]] = dict(units.DEFAULT_LIMITS_RAD)
+        self._stderr_tail: deque[str] = deque(maxlen=20)
+        self._stderr_logged = False
+
+        self._seq = 0
+        self._acked_seq = 0
+        self._unacked: list[tuple[int, float]] = []
+        self._pending_goal: tuple[int, dict[str, float]] | None = None
+        self._pending_ctrls: list[dict[str, Any]] = []
+        self._goal_rad: dict[str, float] = {j: 0.0 for j in JOINTS}
+
+        self._last_qpos: dict[str, float] = {j: 0.0 for j in JOINTS}
+        self._last_state_at = 0.0
+        self._frames: dict[str, tuple[np.ndarray, float, int]] = {}  # name -> (rgb, ts, stamp)
+        self._last_observed_stamps: dict[str, int] = {}
+        self.dup_frames = 0
+
+        self._camera_cfgs: dict[str, CameraConfig] = dict(cameras or {})
+        self.camera: tuple[str, SimCamera] | None = None
+        self.extra_cameras: dict[str, SimCamera] = {}
+        for i, (cam_name, cam_cfg) in enumerate(self._camera_cfgs.items()):
+            cam = SimCamera(cam_cfg, self, cam_name)
+            if i == 0:
+                self.camera = (cam_name, cam)
+            else:
+                self.extra_cameras[cam_name] = cam
+
+    @property
+    def last_sent_seq(self) -> int:
+        with self._lock:
+            return self._seq
+
+    @property
+    def last_acked_seq(self) -> int:
+        with self._lock:
+            return self._acked_seq
+
+    # ------------------------------------------------------------------ lifecycle
+
+    def connect(self) -> None:
+        with self._lock:
+            if self._proc is not None:
+                raise RuntimeError("sim arm is already connected")
+            self._connected = False
+            self._ready = False
+            self._has_state = False
+            self._closing = False
+            self._lost = None
+            self._stderr_tail.clear()
+            self._stderr_logged = False
+            self._seq = 0
+            self._acked_seq = 0
+            self._unacked.clear()
+            self._pending_goal = None
+            self._pending_ctrls.clear()
+            self._goal_rad = {j: 0.0 for j in JOINTS}
+            self._last_qpos = {j: 0.0 for j in JOINTS}
+            self._last_state_at = 0.0
+            self._frames.clear()
+            self._last_observed_stamps.clear()
+            self.dup_frames = 0
+
+        root = str(Path(__file__).resolve().parents[2])
+        py_path = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
+        try:
+            proc = subprocess.Popen(
+                self._command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env={**os.environ, "PYTHONPATH": py_path},
+            )
+        except OSError as exc:
+            raise SimLost(f"could not start sim process: {exc}") from exc
+        with self._lock:
+            self._proc = proc
+            log_thread = threading.Thread(target=self._log_loop, name="armlab-sim-log", daemon=True)
+            self._log_thread = log_thread
+            self._threads = [
+                threading.Thread(target=self._write_loop, name="armlab-sim-in", daemon=True),
+                threading.Thread(target=self._read_loop, name="armlab-sim-out", daemon=True),
+                log_thread,
+            ]
+            for t in self._threads:
+                t.start()
+
+        deadline = time.monotonic() + self._start_timeout_s
+        with self._cond:
+            while (not self._ready or not self._has_state) and self._lost is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._lost = (
+                        f"sim process did not become ready within {self._start_timeout_s:g} s"
+                    )
+                    break
+                self._cond.wait(timeout=remaining)
+            lost = self._lost
+            ready = self._ready and self._has_state
+
+        if not ready or lost is not None:
+            self.disconnect(torque_off=True)
+            raise SimLost(self._append_stderr(lost or "sim process failed to start"))
+
+        with self._lock:
+            self._connected = True
+            self._last_state_at = time.perf_counter()
+        if self.camera is not None:
+            self.camera[1].connect()
+
+    def disconnect(self, *, torque_off: bool) -> None:
+        if self.camera is not None:
+            self.camera[1].disconnect()
+        self.disconnect_extra_cameras(self.camera[0] if self.camera else None)
+
+        with self._cond:
+            self._closing = True
+            self._connected = False
+            self._pending_goal = None
+            proc = self._proc
+            threads = list(self._threads)
+            self._cond.notify_all()
+
+        if proc is not None:
+            try:
+                proc.wait(timeout=self._close_timeout_s)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    proc.wait(timeout=self._close_timeout_s)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+
+        for t in threads:
+            t.join(timeout=self._close_timeout_s)
+
+        with self._lock:
+            self._proc = None
+            self._threads.clear()
+            self._log_thread = None
+
+    # ------------------------------------------------------------------ worker I/O
+
+    def _require_alive(self) -> None:
+        now = time.perf_counter()
+        with self._lock:
+            if self._lost is not None:
+                raise SimLost(self._lost)
+            if not self._connected or self._proc is None:
+                raise SimLost("sim arm is not connected")
+            if self._proc.poll() is not None:
+                self._lost = self._append_stderr_locked(
+                    f"sim process exited (code {self._proc.returncode})"
+                )
+                raise SimLost(self._lost)
+            if now - self._last_state_at > self._state_timeout_s:
+                self._lost = self._append_stderr_locked(
+                    f"sim process silent for more than {self._state_timeout_s:g} s"
+                )
+                raise SimLost(self._lost)
+            if self._unacked and now - self._unacked[0][1] > self._state_timeout_s:
+                seq = self._unacked[0][0]
+                self._lost = self._append_stderr_locked(
+                    f"sim process did not apply command {seq} within {self._state_timeout_s:g} s"
+                )
+                raise SimLost(self._lost)
+
+    def read_positions(self) -> Positions:
+        self._require_alive()
+        with self._lock:
+            qpos = dict(self._last_qpos)
+            limits = dict(self._limits_rad)
+        return units.radians_to_positions(qpos, limits)
+
+    def write_goal(self, action: Positions) -> Positions:
+        self._require_alive()
+        current = self.read_positions()
+        bounds = self.joint_limits(0.0)
+        sent: Positions = {}
+        for joint, value in action.items():
+            if joint not in JOINTS:
+                continue
+            v = float(value)
+            if not math.isfinite(v):
+                raise ValueError(f"{joint}: goal must be finite, got {value!r}")
+            lo, hi = bounds[joint]
+            v = min(max(v, lo), hi)
+            mrt = self.cfg.max_relative_target
+            if mrt is not None:
+                v = min(max(v, current[joint] - mrt), current[joint] + mrt)
+            sent[joint] = v
+
+        with self._cond:
+            if self._lost is not None:
+                raise SimLost(self._lost)
+            goal_rad = dict(self._goal_rad)
+            for j, v in sent.items():
+                goal_rad[j] = units.to_radians(j, v, self._limits_rad[j])
+            self._goal_rad = goal_rad
+            if self._pending_goal is not None:
+                old_seq = self._pending_goal[0]
+                self._unacked = [(s, t) for (s, t) in self._unacked if s != old_seq]
+            self._seq += 1
+            self._pending_goal = (self._seq, dict(goal_rad))
+            self._unacked.append((self._seq, time.perf_counter()))
+            self._cond.notify_all()
+        return sent
+
+    def _enqueue_ctrl(self, msg_type: str, extra: dict[str, Any] | None = None) -> None:
+        dropped = {c["seq"] for c in self._pending_ctrls if c["type"] == msg_type}
+        if self._pending_goal is not None:
+            dropped.add(self._pending_goal[0])
+            self._pending_goal = None
+        if dropped:
+            self._pending_ctrls = [c for c in self._pending_ctrls if c["type"] != msg_type]
+            self._unacked = [(s, t) for (s, t) in self._unacked if s not in dropped]
+        self._seq += 1
+        msg: dict[str, Any] = {"type": msg_type, "seq": self._seq}
+        if extra:
+            msg.update(extra)
+        self._pending_ctrls.append(msg)
+        self._unacked.append((self._seq, time.perf_counter()))
+
+    def hold(self) -> None:
+        self._require_alive()
+        with self._cond:
+            self._goal_rad = dict(self._last_qpos)
+            self._enqueue_ctrl(protocol.MSG_HOLD)
+            self._cond.notify_all()
+
+    def torque(self, on: bool) -> None:
+        self._require_alive()
+        with self._cond:
+            if not on:
+                self._goal_rad = dict(self._last_qpos)
+            self._enqueue_ctrl(protocol.MSG_TORQUE, {"on": bool(on)})
+            self._cond.notify_all()
+
+    def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
+        self._require_alive()
+        with self._lock:
+            limits = dict(self._limits_rad)
+        return units.limits_to_arm_units(limits, margin_deg)
+
+    def calibration(self) -> CalibrationInfo:
+        self._require_alive()
+        with self._lock:
+            scene_id = self._scene_id
+        return CalibrationInfo(
+            calibration_id=f"sim-{scene_id}", match=True, sha256=scene_id, diff={}
+        )
+
+    def write_calibration(self) -> None:
+        raise RuntimeError("sim arm calibration cannot be written")
+
+    def read_health(self) -> Health:
+        self._require_alive()
+        lo, hi = self.cfg.expected_voltage
+        voltage = 12.5 if lo <= 12.5 <= hi else (lo + hi) / 2.0
+        return Health(voltage_v=voltage, temperature_c={j: 30.0 for j in JOINTS})
+
+    def observe(self) -> dict:
+        self._require_alive()
+        obs: dict[str, Any] = {f"{j}.pos": v for j, v in self.read_positions().items()}
+        if self.camera is not None:
+            for key, cam in (self.camera, *self.extra_cameras.items()):
+                try:
+                    frame, _ = cam.read_latest(OBS_MAX_FRAME_AGE_MS)
+                except TimeoutError as exc:
+                    raise CameraFrameError(f"camera {key!r}: {exc}", key) from exc
+                with self._lock:
+                    entry = self._frames.get(key)
+                    stamp = entry[2] if entry is not None else -1
+                    if self._last_observed_stamps.get(key) == stamp:
+                        self.dup_frames += 1
+                    self._last_observed_stamps[key] = stamp
+                obs[key] = frame
+        return obs
+
+    def connect_extra_cameras(self, primary: str | None) -> dict[str, str]:
+        for cam in self.extra_cameras.values():
+            cam.connect()
+        return {}
+
+    def disconnect_extra_cameras(self, primary: str | None) -> None:
+        for cam in self.extra_cameras.values():
+            cam.disconnect()
+
+    def camera_ages(self) -> dict[str, float | None]:
+        if self.camera is None:
+            return {}
+        now = time.perf_counter()
+        ages: dict[str, float | None] = {}
+        for key, cam in (self.camera, *self.extra_cameras.items()):
+            ts = cam.latest_timestamp()
+            ages[key] = None if ts is None else max(0.0, now - ts)
+        return ages
+
+    def _camera_timestamp(self, name: str) -> float | None:
+        with self._lock:
+            entry = self._frames.get(name)
+            return None if entry is None else entry[1]
+
+    def _camera_frame(self, name: str) -> tuple[np.ndarray | None, float | None]:
+        with self._lock:
+            entry = self._frames.get(name)
+            if entry is None:
+                return None, None
+            return entry[0], entry[1]
+
+    # ------------------------------------------------------------------ background threads
+
+    def _append_stderr_locked(self, message: str) -> str:
+        if self._stderr_tail:
+            if not self._stderr_logged:
+                self._stderr_logged = True
+                log.warning("sim process stderr:\n%s", "\n".join(self._stderr_tail))
+            last_line = self._stderr_tail[-1]
+            if last_line and last_line not in message:
+                return f"{message} ({last_line})"
+        return message
+
+    def _append_stderr(self, message: str) -> str:
+        with self._lock:
+            return self._append_stderr_locked(message)
+
+    def _mark_lost(self, message: str) -> None:
+        with self._cond:
+            if self._lost is None and not self._closing:
+                self._lost = self._append_stderr_locked(message)
+            self._cond.notify_all()
+
+    def _write_loop(self) -> None:
+        proc = self._proc
+        assert proc is not None and proc.stdin is not None
+        stream = proc.stdin
+        last_sent = time.monotonic()
+        try:
+            while True:
+                with self._cond:
+                    while (
+                        not self._closing
+                        and self._lost is None
+                        and not self._pending_ctrls
+                        and self._pending_goal is None
+                    ):
+                        wait_s = max(0.005, self._ping_interval_s - (time.monotonic() - last_sent))
+                        self._cond.wait(timeout=wait_s)
+                        if (
+                            not self._closing
+                            and self._lost is None
+                            and not self._pending_ctrls
+                            and self._pending_goal is None
+                            and time.monotonic() - last_sent >= self._ping_interval_s
+                        ):
+                            break
+                    if self._closing or self._lost is not None:
+                        if self._closing:
+                            with contextlib.suppress(OSError, ValueError):
+                                protocol.send(stream, {"type": protocol.MSG_CLOSE})
+                        return
+                    if self._pending_ctrls:
+                        msg = self._pending_ctrls.pop(0)
+                    elif self._pending_goal is not None:
+                        seq, pos = self._pending_goal
+                        self._pending_goal = None
+                        msg = {"type": protocol.MSG_GOAL, "seq": seq, "positions": pos}
+                    else:
+                        msg = {"type": protocol.MSG_PING}
+                protocol.send(stream, msg)
+                last_sent = time.monotonic()
+        except OSError as exc:
+            self._mark_lost(f"sim pipe closed: {exc}")
+        finally:
+            with contextlib.suppress(OSError):
+                stream.close()
+
+    def _read_loop(self) -> None:
+        proc = self._proc
+        assert proc is not None and proc.stdout is not None
+        stream = proc.stdout
+        try:
+            with stream:
+                while True:
+                    msg, data = protocol.receive(stream)
+                    self._handle_message(msg, data)
+        except EOFError:
+            if self._log_thread is not None:
+                self._log_thread.join(timeout=0.2)
+            self._mark_lost("sim process closed its output")
+        except Exception as exc:  # noqa: BLE001
+            if self._log_thread is not None:
+                self._log_thread.join(timeout=0.2)
+            self._mark_lost(f"sim protocol error: {exc}")
+
+    def _handle_message(self, msg: dict[str, Any], data: bytes) -> None:
+        mtype = msg.get("type")
+        if mtype == protocol.MSG_ERROR:
+            self._mark_lost(str(msg.get("message") or "sim process error"))
+            return
+        if mtype == protocol.MSG_READY:
+            limits_raw = msg.get("limits")
+            if not isinstance(limits_raw, dict):
+                raise ValueError("sim ready missing limits")
+            limits: dict[str, tuple[float, float]] = {}
+            for j in JOINTS:
+                pair = limits_raw.get(j)
+                if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                    raise ValueError(f"sim ready missing limits for {j!r}")
+                lo_raw, hi_raw = pair
+                if isinstance(lo_raw, bool) or isinstance(hi_raw, bool):
+                    raise ValueError(f"sim ready invalid limits for {j!r}")
+                lo, hi = float(lo_raw), float(hi_raw)
+                if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+                    raise ValueError(f"sim ready invalid limits for {j!r}: {pair!r}")
+                limits[j] = (lo, hi)
+            with self._cond:
+                self._limits_rad = limits
+                self._scene_id = str(msg.get("scene_id") or "sim")
+                self._ready = True
+                self._last_state_at = time.perf_counter()
+                self._cond.notify_all()
+            return
+        if mtype != protocol.MSG_STATE:
+            raise ValueError(f"unexpected sim message type: {mtype!r}")
+
+        now = time.perf_counter()
+        seq = msg.get("seq", 0)
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+            raise ValueError(f"invalid sim state seq: {seq!r}")
+
+        qpos_raw = msg.get("qpos")
+        if not isinstance(qpos_raw, dict):
+            raise ValueError("sim state missing qpos")
+        qpos: dict[str, float] = {}
+        for j in JOINTS:
+            val = qpos_raw.get(j)
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise ValueError(f"sim state missing or invalid joint {j!r}")
+            fval = float(val)
+            if not math.isfinite(fval):
+                raise ValueError(f"sim state non-finite joint {j!r}")
+            qpos[j] = fval
+
+        frames_meta = msg.get("frames") or {}
+        if not isinstance(frames_meta, dict):
+            raise ValueError("sim state frames must be a dict")
+        decoded: dict[str, tuple[np.ndarray, float, int]] = {}
+        offset = 0
+        for name, meta in frames_meta.items():
+            shape = tuple(int(x) for x in meta["shape"])
+            if len(shape) != 3 or any(x <= 0 for x in shape):
+                raise ValueError(f"invalid frame shape for {name!r}: {shape!r}")
+            cfg = self._camera_cfgs.get(name)
+            if cfg is not None and shape != (cfg.height, cfg.width, 3):
+                raise ValueError(
+                    f"camera {name!r} shape {shape} does not match {(cfg.height, cfg.width, 3)}"
+                )
+            size = math.prod(shape)
+            if offset + size > len(data):
+                raise ValueError(f"truncated frame payload for {name!r}")
+            arr = (
+                np.frombuffer(data, dtype=np.uint8, count=size, offset=offset).reshape(shape).copy()
+            )
+            arr.setflags(write=False)
+            offset += size
+            age_s = max(0.0, float(meta.get("age_s", 0.0)))
+            stamp = int(meta.get("stamp", 0))
+            decoded[name] = (arr, now - age_s, stamp)
+
+        with self._cond:
+            self._last_qpos = qpos
+            if not self._has_state:
+                self._goal_rad = dict(qpos)
+                self._has_state = True
+            self._last_state_at = now
+            self._acked_seq = max(self._acked_seq, seq)
+            self._unacked = [(s, t) for (s, t) in self._unacked if s > self._acked_seq]
+            for name, (arr, ts, stamp) in decoded.items():
+                prev = self._frames.get(name)
+                if prev is not None and prev[2] == stamp:
+                    # Reused frame: keep older timestamp unless server reported an even older age.
+                    self._frames[name] = (prev[0], min(prev[1], ts), stamp)
+                else:
+                    self._frames[name] = (arr, ts, stamp)
+            self._cond.notify_all()
+
+    def _log_loop(self) -> None:
+        proc = self._proc
+        assert proc is not None and proc.stderr is not None
+        try:
+            with proc.stderr:
+                for raw in proc.stderr:
+                    line = raw.decode("utf-8", errors="replace").rstrip()
+                    if line:
+                        with self._lock:
+                            self._stderr_tail.append(line)
+                        log.debug("sim: %s", line)
+        except OSError:
+            pass
+
+
+def build_sim(
+    robot: ArmConfig, cameras: dict[str, CameraConfig]
+) -> tuple[SimArm, SimCamera | None]:
+    """Construct a :class:`SimArm` and optional primary :class:`SimCamera`."""
+    arm = SimArm(robot, cameras=cameras)
+    primary = arm.camera[1] if arm.camera is not None else None
+    return arm, primary
