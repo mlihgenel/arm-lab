@@ -1,0 +1,68 @@
+      <template x-if="datasetMerge">
+        <article class="import-flow">
+          <a class="back" href="#/datasets"><span aria-hidden="true">←</span> <span x-text="T.datasetsBack"></span></a>
+          <h2 class="view-title" tabindex="-1" x-init="focusTitle($el)" x-text="T.merge.title"></h2>
+          <p class="hint" x-text="T.merge.note"></p>
+          <p class="bad" role="alert" x-show="!operator" x-text="T.viewOnlyWhy"></p>
+
+          <fieldset class="panel merge-choice" :disabled="!operator || mergeSubmitting">
+            <legend x-text="T.merge.which"></legend>
+            <div class="dataset-tools">
+              <input type="search" id="merge-search" x-model="mergeQuery" autocomplete="off" spellcheck="false" :aria-label="T.datasetSearch" :placeholder="T.datasetSearch">
+              <span class="hint" role="status" x-text="T.merge.chosen(mergeChosen.length)"></span>
+            </div>
+            <ul class="merge-list">
+              <template x-for="d in mergeRows()" :key="d.id">
+                <li><label class="check" :class="{ off: d.why && !d.chosen }">
+                  <input type="checkbox" :checked="d.chosen" :disabled="Boolean(d.why) && !d.chosen" @change="toggleMerge(d.id); $el.checked = mergeChosen.includes(d.id)">
+                  <span class="merge-name"><strong x-text="d.name"></strong>
+                    <span class="tag origin" x-show="d.sim || d.sourceTag" x-text="d.sim ? T.simTag : d.sourceTag"></span>
+                    <span class="task" x-text="d.task"></span>
+                    <small class="mono task" x-show="d.twin" x-text="d.path"></small>
+                    <small class="late" x-show="d.why" x-text="d.why"></small></span>
+                  <span class="hint merge-size" x-text="T.merge.size(d.episodes, d.duration)"></span></label></li>
+              </template>
+            </ul>
+            <p x-show="datasetsLoaded && !mergeRows().length" x-text="T.datasetNoMatch"></p>
+          </fieldset>
+
+          <template x-for="q in mergeQuestions()" :key="q.id">
+            <fieldset class="panel merge-question" :disabled="!operator || mergeSubmitting">
+              <legend x-text="q.text"></legend>
+              <small class="mono task" x-show="q.path" x-text="q.path"></small>
+              <template x-for="source in MERGE_SOURCES" :key="source">
+                <label class="check"><input type="radio" :name="'merge-source-' + q.id" :value="source" :checked="q.source === source"
+                  @change="setMergeSource(q.id, source)"> <span x-text="T.merge.arms[source]"></span></label>
+              </template>
+            </fieldset>
+          </template>
+
+          <section class="panel" x-show="mergeChosen.length >= 2">
+            <h3 x-text="T.checksTitle"></h3>
+            <p role="status" x-text="mergeStatus()"></p>
+            <p class="bad" role="alert" x-show="mergeError"><span x-text="mergeError"></span>
+              <button type="button" class="btn small quiet" :disabled="!operator" @click="checkMergeAgain()" x-text="T.tryAgain"></button></p>
+            <ul class="dataset-checks">
+              <template x-for="(f, i) in mergeFindings()" :key="i">
+                <li><span :class="f.tone" aria-hidden="true" x-text="f.mark"></span> <div x-text="f.text"></div></li>
+              </template>
+            </ul>
+          </section>
+
+          <section class="panel dataset-form">
+            <label for="merge-name"><span x-text="T.merge.name"></span>
+              <input id="merge-name" type="text" class="mono" x-model="mergeName" maxlength="64" @input="mergeStartError = ''"
+                :disabled="!operator || mergeSubmitting" :aria-invalid="Boolean(mergeNameError())" aria-describedby="merge-name-hint"
+                autocomplete="off" spellcheck="false"></label>
+            <p id="merge-name-hint" :class="mergeNameError() ? 'bad' : 'hint'" x-text="mergeNameError() || T.merge.nameHint"></p>
+          </section>
+
+          <p class="bad" role="alert" x-show="mergeStartError" x-text="mergeStartError"></p>
+          <div class="import-bar">
+            <p class="why" id="merge-why" x-show="mergeWhy()" x-text="mergeWhy()"></p>
+            <button type="button" class="btn primary big" :disabled="!mergeCanStart()" aria-describedby="merge-why"
+              @click="startMerge($event)" x-text="mergeSubmitting ? T.importStarting : T.merge.start"></button>
+          </div>
+        </article>
+      </template>
+      <!-- merge end -->
