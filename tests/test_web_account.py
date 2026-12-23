@@ -238,5 +238,7 @@ def test_the_page_never_asks_for_a_token():
     section = html.split("<!-- Hugging Face -->")[1].split("<!-- Training limit -->")[0]
     assert "<input" not in section and "<textarea" not in section
     assert 'target="_blank" rel="noopener noreferrer"' in section
+    row = section.split('@click="askHubSignIn()"')[0].rsplit('<div class="btnrow"', 1)[1]
+    assert "hubAsk" not in row, "the button stays, so Escape can give the focus back to it"
     assert "hubLogin.user_code" in section and ':href="hubLogin?.url || null"' in section
     assert '"/static/js/account.js"' in html

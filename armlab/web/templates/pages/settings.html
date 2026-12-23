@@ -228,7 +228,7 @@
             <div class="btnrow" x-show="operator && ['starting', 'waiting'].includes(hubLogin?.state)">
               <button type="button" class="btn" :disabled="hubLoginBusy" @click="cancelHubSignIn()" x-text="T.cancel"></button>
             </div>
-            <div class="btnrow" x-show="!hubOpen() && !hubStarting() && !hubAsk">
+            <div class="btnrow" x-show="!hubOpen() && !hubStarting()">
               <button type="button" class="btn" :class="{ primary: hubCanSignIn() && hubAccount?.state !== 'signed_in' }"
                 x-show="!hubLogin?.sign_in_problem" :disabled="!hubCanSignIn()" aria-describedby="hub-why"
                 @click="askHubSignIn()" x-text="hubSignInLabel()"></button>
