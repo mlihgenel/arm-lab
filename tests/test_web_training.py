@@ -519,6 +519,31 @@ def test_the_training_list_says_what_is_known_and_when():
     )
 
 
+def test_a_failed_check_slows_the_questions_until_hugging_face_answers():
+    _run_panel_script(
+        SETUP
+        + """
+    const run = { id: "1", dataset: "demo", state: "running", steps: 2000, open: true,
+      check_error: null };
+    const refused = { ...run, check_error: "Hugging Face asks to wait: too many requests" };
+    const waits = async (...runs) => {
+      timers.length = 0;
+      answer = { "/api/training": respond({ runs }), "/refresh": respond({ runs }) };
+      await view.loadTraining();
+      return timers.map((t) => t.ms).join();
+    };
+    view.page = "training";
+    assert.equal(await waits(run), "5000");
+    assert.equal(await waits(refused), "30000");
+    // the limit is one for the whole account: another training does not keep the pace up
+    assert.equal(await waits({ ...run, id: "2" }, refused), "30000");
+    // an old error of an ended training says nothing about now
+    assert.equal(await waits(run, { ...refused, id: "2", open: false }), "5000");
+    assert.equal(await waits(run), "5000");
+    """
+    )
+
+
 RUNNING = """
     const run = { id: "1", dataset: "demo", state: "running", step: 920, steps: 2000, open: true,
       output_state: "pending", created_at: "2026-12-22T14:00:00", checked_at: null,

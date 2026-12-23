@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Edit preview, recording rate, dataset folders, trash and the per-training spending limit in Settings (with automatic backups and confirmation for raising the limit or emptying the trash); view SSH targets and safety thresholds read-only.
 - Preview and import LeRobot v3.0 datasets from a folder or Hugging Face in the panel or with `armlab dataset import`.
 - See the agent's Hugging Face account in Settings and review the account and visibility before uploading.
+- Sign in to Hugging Face in Settings with a short code that you approve on huggingface.co, and sign out. The token never passes through the panel. With older clients the panel shows the command to run instead.
+- A training that might outlast the Hugging Face login is refused before it costs anything.
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - Record the exact Hub data commit and check the uploaded files at that revision.
@@ -40,6 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 - A trained model that was deleted from the Hub is no longer checked again and again.
+- The Training page asks every 30 seconds instead of every 5 while Hugging Face refuses or does not answer.
 - The emergency stop button stays on the screen in narrow windows and with large text.
 
 ## 0.1.1 (2026-12-21)

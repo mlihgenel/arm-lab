@@ -64,10 +64,11 @@ const routerMixin = {
           this.settingsPicker = null;
           this.settingsLimitAsk = null;
           this.trashEmptyAsk = null;
+          this.hubAsk = null;
           this.settingsNotice = "";
         }
         if (changed || !this.settingsData) this.loadSettings();
-        if (tab === "hub") this.loadHubAccount();
+        if (tab === "hub") this.loadHub();
       } else {
         this.settingsPicker = null;
       }

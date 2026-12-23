@@ -1,8 +1,8 @@
 """Upload a dataset to the Hugging Face Hub.
 
 arm-lab never asks for, receives or stores a token: ``huggingface_hub`` reads the one saved on
-this computer by ``hf auth login`` (or ``HF_TOKEN``). The agent may sit behind a tunnel, so the
-panel must not collect secrets.
+this computer by ``hf auth login``, by the panel's sign-in with a code (``hublogin``) or in
+``HF_TOKEN``. The agent may sit behind a tunnel, so the panel must not collect secrets.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from armlab.transfer_files import (
 REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 DEFAULT_TAGS = ["LeRobot", "so101", "armlab"]
 HUB_TIMEOUT_S = 20.0  # one question to the Hub
-LOGIN_HINT = "run `hf auth login` (or `huggingface-cli login`) on the robot computer"
+LOGIN_HINT = "sign in under Settings, Hugging Face, or run `hf auth login` on the robot computer"
 DATASET_URL_PREFIX = "https://huggingface.co/datasets/"
 
 

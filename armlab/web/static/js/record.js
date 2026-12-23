@@ -243,6 +243,7 @@ const recordMixin = {
       if (this.trainReview) return "train"; // what a paid training costs
       if (this.settingsLimitAsk) return "settings-limit";
       if (this.trashEmptyAsk) return "trash-empty";
+      if (this.hubAsk) return "hub-login";
       if (this.setup && this.setup.writeAsk) return `setup-write:${this.setup.writeAsk.role}`;
       return "";
     },
@@ -259,6 +260,7 @@ const recordMixin = {
       this.runMoveAsk = null;
       this.settingsLimitAsk = null;
       this.trashEmptyAsk = null;
+      this.hubAsk = null;
       if (this.setup) this.setup.writeAsk = null;
     },
     toggleAudio() {

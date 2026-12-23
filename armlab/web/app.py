@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from armlab import hfjobs, hub, policymodels, targets, training, trainruns
+from armlab import hfjobs, hub, hublogin, policymodels, targets, training, trainruns
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import SafetyConfig
@@ -297,6 +297,7 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
+        app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()
 
@@ -407,6 +408,38 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
                 return {"deleted": recording.empty_trash(root, list(dict.fromkeys(entries)))}
 
         return await answer(delete, request)
+
+
+def _add_login_routes(
+    app: FastAPI, login: hublogin.HubLogin, sessions: PanelSessions | None
+) -> None:
+    """Sign-in to Hugging Face with a code. No request or answer carries a token."""
+
+    async def answer(call: Callable[[], dict | None]) -> JSONResponse:
+        try:
+            return _json({"ok": True, **(await run_in_threadpool(call) or {})})
+        except Refused as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+
+    @app.get("/api/hub/login")
+    async def login_status(request: Request) -> JSONResponse:
+        shown = await run_in_threadpool(login.status)
+        if sessions is not None and not sessions.controls(request.state.panel_tab):
+            shown.update(user_code=None, url=None)  # who approves the code chooses the account
+        return _json(shown)
+
+    @app.post("/api/hub/login")
+    async def login_start() -> JSONResponse:
+        return await answer(login.start)
+
+    @app.post("/api/hub/login/cancel")
+    async def login_cancel() -> JSONResponse:
+        login.cancel()
+        return await answer(login.status)
+
+    @app.post("/api/hub/logout")
+    async def logout() -> JSONResponse:
+        return await answer(login.sign_out)
 
 
 def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
@@ -1461,20 +1494,27 @@ def create_app(
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)
 
+    login = hublogin.HubLogin(lambda: hublogin.in_use(jobs.store if jobs is not None else None))
+    app.state.hub_login = login
+    _add_login_routes(app, login, sessions)
+
     account_lock = asyncio.Lock()
     account_cache = None
     checked = 0.0
+    account_of = 0  # the login that the answer is about
 
     @app.get("/api/hub")
     async def hub_identity(refresh: bool = False) -> JSONResponse:
-        nonlocal account_cache, checked
+        nonlocal account_cache, account_of, checked
         requested = time.monotonic()
         async with account_lock:
             if (
                 account_cache is None
+                or account_of != login.generation
                 or requested - checked >= 30
                 or (refresh and requested >= checked)  # the clock may not have moved yet
             ):
+                account_of = login.generation
                 account_cache = await run_in_threadpool(hub.account)
                 checked = time.monotonic()
             return _json(account_cache)
@@ -1688,11 +1728,11 @@ def create_app(
             return _json({"error": "Pair this browser with the agent first."}, 401)
         if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
             return _json({"error": "panel origin required"}, 403)
+        tab = sessions.tab(request.headers.get(TAB_HEADER, ""), browser)
+        request.state.panel_tab = tab
         if changes_state:
-            tab = sessions.tab(request.headers.get(TAB_HEADER, ""), browser)
             if origin != f"http://{host.lower()}" or tab is None:
                 return _json({"error": "panel tab required"}, 403)
-            request.state.panel_tab = tab
             if path not in (
                 "/api/cmd",
                 "/api/estop",
@@ -1702,10 +1742,7 @@ def create_app(
             ):
                 if not sessions.controls(tab):
                     return _json({"error": "Take control in this tab first."}, 403)
-        elif (
-            path not in ("/api/camera.mjpg", "/api/camera/snapshot.jpg")
-            and sessions.tab(request.headers.get(TAB_HEADER, ""), browser) is None
-        ):
+        elif path not in ("/api/camera.mjpg", "/api/camera/snapshot.jpg") and tab is None:
             return _json({"error": "panel tab required"}, 403)
         return None
 

@@ -221,7 +221,9 @@ const trainingMixin = {
       if (mine !== this.trainLoop) return;
       clearTimeout(this.trainTimer);
       if (this.trainingShown()) {
-        const fast = this.page === "training" && this.training.some((r) => r.open);
+        const open = this.training.filter((r) => r.open);
+        // Hugging Face limits the account, not one training: after any failed check, ask less often
+        const fast = this.page === "training" && open.length > 0 && !open.some((r) => r.check_error);
         this.trainTimer = setTimeout(() => this.loadTraining(), fast ? TRAINING_ACTIVE_POLL_MS : TRAINING_POLL_MS);
       }
     },
