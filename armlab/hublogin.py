@@ -23,7 +23,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from armlab import hub
+from armlab.jobs import Store, runner_alive
 from armlab.jobs.manager import Refused
+from armlab.training import RunStore
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +33,7 @@ HUB = "https://huggingface.co"
 SAVE_TIMEOUT_S = 60.0  # the client asks Hugging Face whose token it is before it saves it
 RENEWED_BEFORE_S = 24 * 3600  # how long before its end the client renews a login
 USER_CODE = re.compile(r"[A-Za-z0-9-]{4,32}")
+HUB_JOBS = ("hub_push", "import_hub", "pull_model")
 OPEN = ("starting", "waiting", "saving")
 WAIT_FOR_TRANSFERS = "Wait for running uploads, downloads and training starts to finish first."
 
@@ -135,6 +138,18 @@ def valid_until() -> float | None:
     except (KeyError, ValueError):
         return None
     return end - RENEWED_BEFORE_S if fields.get("refresh_token") else end
+
+
+def in_use(jobs: Store | None) -> bool:
+    """Whether a background job or the start of a training uses the login now. A command in a
+    terminal is not seen."""
+    for job in jobs.list() if jobs is not None else ():
+        if job["kind"] in HUB_JOBS and (
+            job["state"] == "queued" or (job["state"] == "running" and runner_alive(job))
+        ):
+            return True
+    with RunStore().lock() as free:
+        return not free
 
 
 class HubLogin:
@@ -247,13 +262,12 @@ class HubLogin:
         with self._lock:
             self.generation += 1
 
-    def cancel(self) -> dict[str, Any]:
+    def cancel(self) -> None:
         """Forget the code. One that is approved later is not saved; one being saved goes on."""
         with self._lock:
             if self._attempt is not None and self._attempt.state != "saving":
                 self._attempt.state = "cancelled"
                 self._attempt = None
-        return self.status()
 
     def sign_out(self) -> None:
         """Remove the login in use from this computer. Other saved logins stay."""

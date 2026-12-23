@@ -222,7 +222,8 @@ def test_cancel_saves_nothing(server):
     login = hublogin.HubLogin()
     login.start()
     assert server.asked.wait(5)
-    assert login.cancel()["state"] == "idle"
+    login.cancel()
+    assert login.status()["state"] == "idle"
     threads_gone()
     assert not server.saved
 
@@ -289,7 +290,8 @@ def test_saving_cannot_be_cancelled_and_a_silent_server_does_not_hold_it(server,
     login.start()
     server.approved.set()
     reached(login, "saving")
-    assert login.cancel()["state"] == "saving"
+    login.cancel()
+    assert login.status()["state"] == "saving"
     before = login.generation
     assert reached(login, "failed")["error"]
     assert login.generation > before, "it may have been saved: the account must be asked again"

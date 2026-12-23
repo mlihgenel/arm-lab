@@ -183,9 +183,9 @@ def _plan(
     until = hublogin.valid_until()  # the job sends its model with the login of now
     if until is not None and until < time.time() + chosen.minutes * 60 + QUEUE_S:
         raise Refused(
-            f"The Hugging Face login may stop working on {_local(until)}, before this training "
-            "would end, and its model would be lost. Sign in again (Settings, Hugging Face, or "
-            "`hf auth login`), or choose a shorter time limit."
+            f"The Hugging Face login may stop working on {_local(until)[:16]}, before this "
+            "training would end, and its model would be lost. Sign in again (Settings, Hugging "
+            "Face, or `hf auth login`), or choose a shorter time limit."
         )
     if old is not None:
         if old["account"].casefold() != who["user"].casefold():
