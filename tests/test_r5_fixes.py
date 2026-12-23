@@ -129,6 +129,7 @@ def test_failure_hints_are_only_the_ones_the_worker_can_send():
 
     assert {h.value for h in FailureHint} == {
         "link_lost",
+        "sim_lost",
         "overtemp",
         "undervolt",
         "calib_mismatch",

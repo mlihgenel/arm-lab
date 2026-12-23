@@ -1,0 +1,19 @@
+    <!-- Simulation off: the way in. Its camera, controls and joints are the cards of Control. -->
+    <section class="panel simstart" x-show="page === 'simulation' && !isSimMode()">
+      <h2 x-text="T.sim.startTitle"></h2>
+      <p x-text="T.sim.startText"></p>
+      <button class="btn primary big" @click="switchSim(true)" :disabled="!simSwitchEnabled()" x-text="T.sim.start"></button>
+      <p class="why" x-show="simSwitchReason()" x-text="simSwitchReason()"></p>
+      <p class="hint" x-show="!simSwitchReason()" x-text="T.sim.startNote"></p>
+    </section>
+
+    <!-- Control while the simulation is on -->
+    <section class="panel simnote" x-show="page === 'control' && isSimMode()">
+      <h2 x-text="T.sim.onTitle"></h2>
+      <p x-text="T.sim.onText"></p>
+      <div class="btnrow">
+        <a class="btn primary" href="#/simulation" x-text="T.sim.open"></a>
+        <button class="btn" x-show="simSwitchShown()" @click="switchSim(false)" :disabled="!simSwitchEnabled()" x-text="T.sim.toReal"></button>
+      </div>
+      <p class="why" x-show="simSwitchShown() && simSwitchReason()" x-text="simSwitchReason()"></p>
+    </section>

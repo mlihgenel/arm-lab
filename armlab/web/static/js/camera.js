@@ -11,7 +11,7 @@ const cameraMixin = {
       return this.connected && !["DISCONNECTED", "CONNECTING"].includes(this.status.state);
     },
     camWanted() {
-      return CAMERA_PAGES.includes(this.page) && !this.setupMode() && !this.status.transitioning && this.cameraReachable() && this.previewMode() !== "off" &&
+      return this.cameraShown() && !this.setupMode() && !this.status.transitioning && this.cameraReachable() && this.previewMode() !== "off" &&
         !this.status.worker_stale && !this.status.camera?.preview_stale;
     },
 
@@ -76,6 +76,18 @@ const cameraMixin = {
       if (choice.fps) args.fps = choice.fps;
       this.cmd("preview_set", args);
     },
+    previewView() {
+      return this.status.camera?.preview_view || (this.status.sim || this.cfg?.sim ? "table" : "recorded");
+    },
+    setPreviewView(view) {
+      if (this.allowed("preview_set") && view !== this.previewView()) this.cmd("preview_set", { view });
+    },
+    previewAngle() {
+      return this.status.camera?.preview_angle || "behind";
+    },
+    setPreviewAngle(angle) {
+      if (this.allowed("preview_set") && angle !== this.previewAngle()) this.cmd("preview_set", { angle });
+    },
     previewWidth() {
       return (this.status.camera || {}).preview_width ?? null;
     },
@@ -93,7 +105,7 @@ const cameraMixin = {
       const c = this.status.camera || {};
       const fps = typeof c.fps === "number" ? c.fps.toFixed(1) : T.none;
       const age = (value) => typeof value === "number" ? `${Math.round(value)} ms` : T.none;
-      return `${T.previewLabel} ${fps} FPS · ${T.frameAge} ${age(c.age_ms)} · ` +
+      return `${T.previewLabel} ${fps} FPS · ${T.frameAge} ${age(this.previewView() === "table" ? c.preview_capture_age_ms : c.age_ms)} · ` +
         `${T.previewAge} ${age(c.preview_age_ms)}`;
     },
     // Every configured camera by name, so a lost second camera is named (shown with 2 or more).
@@ -112,7 +124,7 @@ const cameraMixin = {
       const c = (this.status.cameras || {})[key] || {};
       const state = c.problem ? T.camNoFrames
         : typeof c.age_ms === "number" ? `${Math.round(c.age_ms)} ms` : T.none;
-      return `${key}${c.primary ? ` (${T.camPreviewMark})` : ""}: ${state}`;
+      return `${key}${c.primary && this.previewView() === "recorded" ? ` (${T.camPreviewMark})` : ""}: ${state}`;
     },
     openSnapshot() {
       window.open(`${SNAPSHOT_URL}?t=${Date.now()}`, "_blank");

@@ -287,7 +287,7 @@ def test_a_finished_checklist_folds():
 def test_recording_hides_the_form_and_keeps_camera_and_arm():
     assert "'is-recording': page === 'record' && recordingActive()" in HTML
     for name in ("camera", "arm"):
-        assert 'x-show="CAMERA_PAGES.includes(page)"' in card(name).split(">")[0]
+        assert f'x-show="{name}Shown()"' in card(name).split(">")[0]
 
 
 def test_recording_ids_are_in_the_page():

@@ -195,6 +195,12 @@
   .page-control .control { grid-column: span 4; }
   .page-control .joints { grid-column: span 5; }
   .page-control .healthmini { grid-column: span 3; }
+  /* Simulation: everything is judged from the picture, so it gets most of the page. */
+  .page-simulation .camera { grid-column: 1 / span 8; grid-row: 1 / span 2; }
+  .page-simulation .control { grid-column: 9 / span 4; grid-row: 1; }
+  .page-simulation .joints { grid-column: 9 / span 4; grid-row: 2; }
+  .simstart, .simnote { grid-column: 1 / -1; display: grid; gap: 12px; justify-items: start; }
+  .simstart > p, .simnote > p { margin: 0; max-width: 62ch; }
   .page-record .session { grid-column: 1 / span 5; grid-row: 1 / span 2; }
   .page-run .camera { grid-column: 1 / span 7; grid-row: 1; }
   .page-run .arm { grid-column: 1 / span 7; grid-row: 2; }
@@ -206,7 +212,7 @@
   .is-recording .camera { grid-column: 1 / span 6; grid-row: 1; }
   .is-recording .arm { grid-column: 7 / span 6; grid-row: 1; }
   .is-recording .session { grid-column: 1 / -1; grid-row: 2; }
-  .page-control .panel, .page-record .panel, .page-run .panel { min-width: 0; padding: 14px 16px; }
+  .page-control .panel, .page-simulation .panel, .page-record .panel, .page-run .panel { min-width: 0; padding: 14px 16px; }
 
   .diagnostics-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
   .diagnostics-page .logbox, .diagnostics-summary { grid-column: 1 / -1; }
@@ -232,6 +238,8 @@
   .settings-picker { margin-top: 12px; display: grid; gap: 8px; }
 
   @media (max-width: 1080px) {
+    .page-simulation .camera { grid-column: 1 / -1; grid-row: auto; }
+    .page-simulation .control, .page-simulation .joints { grid-column: span 6; grid-row: auto; }
     .page-control .control, .page-control .joints { grid-column: span 6; }
     .page-control .healthmini { grid-column: 1 / -1; }
   }
@@ -246,6 +254,7 @@
     .page-control .camera, .page-control .arm, .page-control .control,
     .page-control .joints, .page-control .healthmini { grid-column: 1 / -1; }
     .page-record .session, .page-record .camera, .page-record .arm { grid-column: 1 / -1; grid-row: auto; }
+    .page-simulation .camera, .page-simulation .control, .page-simulation .joints { grid-column: 1 / -1; grid-row: auto; }
     .page-record .session { order: -1; }
     .page-run .runner, .page-run .camera, .page-run .arm { grid-column: 1 / -1; grid-row: auto; }
     .page-run .runner { order: -1; }  /* Stop is in reach without scrolling */
@@ -285,6 +294,10 @@
   .lamp.blue { --c: var(--info); background: var(--info-bg); }
   .lamp.yellow { --c: var(--warn); background: var(--warn-bg); }
   .lamp.red { --c: var(--danger); background: var(--danger-bg); }
+  .lamp.simulation {
+    --c: var(--on-accent); background: var(--accent); font-weight: 700;
+    flex: none; white-space: nowrap;
+  }
   .lamp-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
   .lamp-text { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -410,6 +423,9 @@
   .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 
   /* arm controls */
+  .simback { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; justify-items: start; }
+  .simback .why { margin: 0; }
+  .simviews { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .mainrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
   .mainrow .btn { width: 100%; height: auto; min-height: var(--h-lg); padding: 4px 10px; white-space: normal; line-height: 1.2; }
   .run-body { display: grid; gap: 14px; }
@@ -539,6 +555,9 @@
   }
   .track .tick::before { content: ""; position: absolute; left: -2px; top: 0; bottom: 0; width: 4px; background: var(--chart); }
   .track .rest-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ok); }
+  /* the narrow column of Simulation: numbers only, without the bar */
+  .page-simulation .strip { grid-template-columns: minmax(0, 1fr) repeat(3, 54px); gap: 6px; }
+  .page-simulation .strip > :nth-child(2) { display: none; }
   .strip.far, .strip.far:hover { background: var(--warn-bg); }
   .strip.far .delta { color: var(--warn); font-weight: 700; }
 
@@ -1104,12 +1123,14 @@
   @media (min-width: 1081px) {
     .main { display: flex; flex-direction: column; min-height: 100dvh; }
     .content { width: 100%; }  /* in a flex column the auto margins would shrink it to its text */
-    .page-control, .page-record { flex: 1; align-items: stretch; padding-bottom: 20px; }
+    .page-control, .page-simulation, .page-record { flex: 1; align-items: stretch; padding-bottom: 20px; }
+    .page-simulation { grid-template-rows: auto minmax(0, 1fr); }
+    .simstart, .simnote { align-self: start; }
     .page-control, .is-recording { grid-template-rows: minmax(240px, 1fr) auto; }
     .page-record:not(.is-recording) { grid-template-rows: repeat(2, minmax(200px, 1fr)); }
     .page-record:not(.is-recording) .session { overflow: auto; contain: size; }
-    .page-control .camera, .page-control .arm, .page-record .camera, .page-record .arm { display: flex; flex-direction: column; min-height: 0; }
-    .page-control .screen, .page-record .screen, .page-control .view3d, .page-record .view3d { flex: 1; min-height: 0; aspect-ratio: auto; }
+    .page-control .camera, .page-control .arm, .page-simulation .camera, .page-record .camera, .page-record .arm { display: flex; flex-direction: column; min-height: 0; }
+    .page-control .screen, .page-simulation .screen, .page-record .screen, .page-control .view3d, .page-record .view3d { flex: 1; min-height: 0; aspect-ratio: auto; }
     .page-record .startbar { position: sticky; bottom: 0; background: var(--raised); box-shadow: 0 -8px 0 var(--raised), 0 18px 0 var(--raised); }
     .page-control .pose, .page-record .pose { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
     .page-control .schematic, .page-record .schematic { height: 100%; }

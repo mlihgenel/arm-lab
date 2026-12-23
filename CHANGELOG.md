@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Drive a simulated SO-101 follower with your leader arm on the new Simulation page (or with `armlab start --sim`), with the optional `arm-lab[sim]` packages. A table with a cube and a bin is shown from behind, from the side or from above; recording in simulation is not available yet.
 - Find issues by tab in Diagnostics and run installation checks under Computer.
 - Edit preview, recording rate, dataset folders, trash and the per-training spending limit in Settings (with automatic backups and confirmation for raising the limit or emptying the trash); view SSH targets and safety thresholds read-only.
 - Preview and import LeRobot v3.0 datasets from a folder or Hugging Face in the panel or with `armlab dataset import`.

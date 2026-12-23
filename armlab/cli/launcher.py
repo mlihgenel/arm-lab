@@ -76,7 +76,7 @@ def saved_remotes() -> dict[str, dict]:
 def choices(ssh_config: Path | None = None) -> list[Choice]:
     out: list[Choice] = []
     for entry in paths.list_devices():
-        if entry.name == "mock":
+        if entry.name == "mock" or (entry.builtin and entry.name == "sim"):
             continue
         out.append(Choice(LOCAL, entry.name, f"This Computer · {entry.name}", str(entry.path)))
     if not out:
@@ -156,6 +156,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     group.add_argument(
         "--web", action="store_true", help="like --choose, always in the browser (no terminal menu)"
     )
+    p.add_argument("--sim", action="store_true", help="use a simulated follower on this computer")
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--json", action="store_true", help="with --list: print the choices as JSON")
     p.add_argument("--port", type=port_number, default=None, help="agent port")
@@ -336,8 +337,12 @@ class OtherDevice(LaunchError):
         self.device = device
 
 
-def _runs(running: dict, entry: paths.DeviceEntry | None) -> bool:
+def _runs(running: dict, entry: paths.DeviceEntry | None, sim: bool = False) -> bool:
     """The recorded agent runs ``entry`` (None: it is in first-time setup, without a device)."""
+    from armlab.cli import daemon
+
+    if not daemon.matching_sim(running, sim):
+        return False
     recorded_path = running.get("device_path")
     if entry is None:
         return recorded_path is None and running.get("mode") == "setup"
@@ -366,11 +371,17 @@ def _stop_for_switch(running: dict) -> bool:
     return daemon.stop(argparse.Namespace(timeout=daemon.STOP_TIMEOUT_S)) == 0
 
 
-def _check_device(running: dict, entry: paths.DeviceEntry | None) -> None:
+def _check_device(running: dict, entry: paths.DeviceEntry | None, sim: bool = False) -> None:
     from armlab.cli import daemon
 
-    if _runs(running, entry):
+    if not daemon.matching_sim(running, sim):
+        raise LaunchError(daemon.sim_conflict(running))
+    if _runs(running, entry, sim):
         if running.get("verified", True):
+            if sim or "sim" in running:
+                snap = daemon.status_json(int(running["port"]), timeout=1.0)
+                if snap is None or not daemon.matching_sim(snap, sim):
+                    raise LaunchError("Cannot verify the running agent simulation mode.")
             return
         raise LaunchError(
             "The running agent's device identity could not be verified. It is left alone."
@@ -404,6 +415,7 @@ def local_launch(
     setup: bool = False,
     switch: bool = False,
     mock_setup: bool = False,
+    sim: bool = False,
 ) -> Iterator[LocalReady]:
     """Hold the shared launch lock through identity validation and the caller's pairing step.
 
@@ -415,12 +427,18 @@ def local_launch(
     with startup_lock():
         try:
             entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
+            sim = daemon.requested_sim(entry, sim)
             if entry is None and not setup:
                 raise paths.NoDeviceConfigured("No device profile configured. Run armlab setup.")
             running = _running_agent()
         except (paths.DeviceNotFound, ValueError) as exc:
             raise LaunchError(str(exc), 2) from exc
-        if running is not None and switch and not _runs(running, entry):
+        if (
+            running is not None
+            and switch
+            and daemon.matching_sim(running, sim)
+            and not _runs(running, entry, sim)
+        ):
             if _stop_for_switch(running):
                 running = None
         reused = running is not None
@@ -437,6 +455,7 @@ def local_launch(
                     port=port,
                     safety=None,
                     mock_setup=mock_setup and entry is None,
+                    sim=sim,
                 )
             )
             if code != 0:
@@ -451,15 +470,15 @@ def local_launch(
                 raise LaunchError(
                     "An agent answered, but its recorded device identity could not be verified."
                 )
-        _check_device(running, entry)
+        _check_device(running, entry, sim)
         yield LocalReady(entry, int(running["port"]), reused)
 
 
-def _open_local(device: str | None, port: int | None) -> int:
+def _open_local(device: str | None, port: int | None, *, sim: bool = False) -> int:
     from armlab.cli import panel
 
     try:
-        with local_launch(device, port) as ready:
+        with local_launch(device, port, sim=sim) as ready:
             if ready.reused:
                 print(f"Using the agent that already runs ({ready.entry.name}, port {ready.port}).")
             code = panel.run(argparse.Namespace(port=ready.port, local_port=None, url=False))
@@ -499,6 +518,20 @@ def _page_works(args: argparse.Namespace) -> bool:
 
 
 def run(args: argparse.Namespace, ask: Ask | None = None) -> int:
+    if getattr(args, "sim", False):
+        if (
+            args.remote
+            or args.web
+            or args.choose
+            or args.list
+            or args.local_port
+            or args.web_port
+            or args.no_browser
+        ):
+            print("error: --sim only applies to local device launches", file=sys.stderr)
+            return 2
+        device = str(paths.BUILTIN_DEVICES / "mock.yaml") if args.demo else args.local or None
+        return _open_local(device, args.port, sim=True)
     try:
         items = choices()
     except ValueError as exc:

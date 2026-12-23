@@ -1,10 +1,10 @@
-    <section class="panel camera" x-show="CAMERA_PAGES.includes(page)">
+    <section class="panel camera" x-show="cameraShown()">
       <div class="panel-head">
         <h2 x-text="T.camera"></h2>
         <div class="camhead">
           <button class="btn quiet small" @click="openSnapshot()" :disabled="!cameraReachable()"
             :title="T.camSnapshotTitle" x-text="T.camSnapshot"></button>
-          <details class="menu preview-menu" x-show="page === 'control'" @click.outside="$el.open = false">
+          <details class="menu preview-menu" x-show="driving()" @click.outside="$el.open = false">
             <summary class="btn small"><span x-text="T.previewMenu"></span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></summary>
             <div>
               <div class="seg" role="group" :aria-label="T.previewRate" :title="T.previewRateTitle">
@@ -30,12 +30,29 @@
           </details>
         </div>
       </div>
+      <div class="simviews" x-show="status.sim || cfg?.sim">
+      <div class="seg" role="group" :aria-label="T.previewView">
+        <button :class="previewView() === 'table' ? 'active' : ''" @click="setPreviewView('table')"
+          :aria-pressed="previewView() === 'table'" :disabled="!allowed('preview_set')" x-text="T.previewTable"></button>
+        <button :class="previewView() === 'recorded' ? 'active' : ''" @click="setPreviewView('recorded')"
+          :aria-pressed="previewView() === 'recorded'" :disabled="!allowed('preview_set')" x-text="T.previewRecorded"></button>
+      </div>
+      <div class="seg" role="group" :aria-label="T.previewAngle" x-show="previewView() === 'table'">
+        <button :class="previewAngle() === 'behind' ? 'active' : ''" @click="setPreviewAngle('behind')"
+          :aria-pressed="previewAngle() === 'behind'" :disabled="!allowed('preview_set')" x-text="T.previewAngles.behind"></button>
+        <button :class="previewAngle() === 'side' ? 'active' : ''" @click="setPreviewAngle('side')"
+          :aria-pressed="previewAngle() === 'side'" :disabled="!allowed('preview_set')" x-text="T.previewAngles.side"></button>
+        <button :class="previewAngle() === 'top' ? 'active' : ''" @click="setPreviewAngle('top')"
+          :aria-pressed="previewAngle() === 'top'" :disabled="!allowed('preview_set')" x-text="T.previewAngles.top"></button>
+      </div>
+      </div>
       <div class="screen">
         <img x-ref="cam" x-show="camLive && !camError" width="640" height="480" alt=""
           @load="onCameraLoad()" @error="onCameraError($event)">
         <p class="nocam" x-show="!camLive || camError" x-text="cameraPlaceholder() || T.camNoFrame"></p>
         <span class="rec-overlay" x-show="recDotShown()" x-text="T.recDot"></span>
       </div>
+      <p class="hint" x-show="(status.sim || cfg?.sim) && previewView() === 'table'" x-text="T.previewNotRecorded"></p>
       <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
       <p class="hint camlist" x-show="page === 'record' ? recordCameraWarnings().length > 0 : cameraKeys().length > 1" :aria-label="T.camList">
         <template x-for="key in page === 'record' ? recordCameraWarnings() : cameraKeys()" :key="key">

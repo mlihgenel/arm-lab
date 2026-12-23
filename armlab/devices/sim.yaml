@@ -1,0 +1,37 @@
+# Built-in simulation device: mock leader and virtual follower.
+# Run with `armlab serve --device sim`.
+name: sim
+
+robot:
+  type: sim
+  id: sim-follower
+  port: sim://follower
+  expected_voltage: [11.0, 13.5]
+  max_relative_target: 10
+
+teleop:
+  type: mock
+  id: mock_leader
+  port: mock://leader
+  expected_voltage: [4.5, 6.0]
+
+cameras:
+  front:
+    type: sim
+    path: sim://gripper
+    width: 640
+    height: 480
+    fps: 30
+
+loop:
+  teleop_hz: 60
+  record_hz: 30
+  idle_hz: 10
+  health_every_n: 30
+
+datasets:
+  read_roots: [] # write_root defaults to ~/.local/share/armlab/datasets
+
+server:
+  host: 127.0.0.1
+  port: 8000

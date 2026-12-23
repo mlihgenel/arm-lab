@@ -165,7 +165,18 @@ def _not_found(why: str) -> str:
     )
 
 
-def rest_pose_file(device: DeviceEntry) -> Path:
+def rest_pose_file(device: DeviceEntry, *, sim: bool = False) -> Path:
     """Saved rest pose: next to the user's device file; built-in devices keep it in config."""
-    folder = devices_dir() if device.builtin else device.path.parent
-    return folder / f"{device.name}.rest.yaml"
+    name = f"{device.name}-sim" if sim else device.name
+    return _beside(device, sim) / f"{name}.rest.yaml"
+
+
+def sim_settings_file(device: DeviceEntry) -> Path:
+    """Settings of the simulated arm, beside the rest pose. Not in the device file: versions
+    without the simulator refuse a device file with a field they do not know."""
+    return _beside(device, True) / f"{device.name}-sim.json"
+
+
+def _beside(device: DeviceEntry, sim: bool) -> Path:
+    builtin = device.builtin or (sim and device.path.parent.resolve() == BUILTIN_DEVICES.resolve())
+    return devices_dir() if builtin else device.path.parent

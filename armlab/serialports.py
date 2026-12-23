@@ -86,7 +86,7 @@ def find(device: str, ports: list[SerialPort] | None = None) -> SerialPort | Non
 
 
 def is_mock(device: str) -> bool:
-    return device.startswith("mock")
+    return device.startswith(("mock", "sim://"))
 
 
 def present(device: str, ports: list[SerialPort] | None = None) -> bool:

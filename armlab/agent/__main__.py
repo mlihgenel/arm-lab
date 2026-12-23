@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from armlab import oscompat, paths
+from armlab import config, oscompat, paths
 from armlab.cli.daemon import STOP_TOKEN_ENV, update_agent_record
-from armlab.config import DEFAULT_PORT, load_device, load_safety, port_number
+from armlab.config import DEFAULT_PORT, load_safety, port_number
 
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
@@ -145,6 +145,7 @@ def add_serve_arguments(p: argparse.ArgumentParser) -> None:
         help="safety YAML (default: ~/.config/armlab/safety.yaml if present, else built-in)",
     )
     p.add_argument("--port", type=port_number, default=None, help="override server.port")
+    p.add_argument("--sim", action="store_true", help="use a simulated follower")
     p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
@@ -222,7 +223,15 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
     safety_path = args.safety or paths.user_safety_file()
     try:
-        device = load_device(entry.path) if entry else None
+        if getattr(args, "sim", False) and entry is None:
+            raise ValueError(
+                "--sim requires a device profile; use --device sim or run armlab setup"
+            )
+        device = (
+            config.selected_device(entry.path, sim=getattr(args, "sim", False)) if entry else None
+        )
+        if device and device.is_sim and not config.sim_available():
+            raise ValueError(config.SIM_INSTALL)
         safety = load_safety(safety_path)
     except (ValidationError, ValueError, OSError) as exc:  # YAML errors are ValueErrors
         p.error(f"cannot start: {exc}")  # a message, not a traceback
@@ -256,10 +265,16 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
 
     def identity_changed(entry, mode, generation):
-        update_agent_record(entry, mode, generation, port=port, token=stop_token)
+        update_agent_record(entry, mode, generation, port=port, token=stop_token, sim=runtime.sim)
 
     if entry is not None:
-        runtime = AgentRuntime.running(entry, safety, faults, on_mode_change=identity_changed)
+        runtime = AgentRuntime.running(
+            entry,
+            safety,
+            faults,
+            on_mode_change=identity_changed,
+            sim=bool(device and device.is_sim),
+        )
     else:
         wizard = MockBench().wizard(persist_mock=True) if mock_setup else Wizard()
         runtime = AgentRuntime(
@@ -302,7 +317,9 @@ def serve_runtime(
         ping_timeout_s=runtime.safety.client_ping_timeout_s,
         stop_token=stop_token,
         sessions=sessions,
-        doctor_report=lambda: doctor.report(runtime.device_spec(), serving_port=port, redact=True),
+        doctor_report=lambda: doctor.report(
+            runtime.device_spec(), serving_port=port, redact=True, sim=runtime.sim
+        ),
     )
     credential = panel.key_file(port)
     key_written = False
@@ -322,6 +339,7 @@ def serve_runtime(
                 runtime.generation,
                 port=port,
                 token=stop_token,
+                sim=runtime.sim,
             )
         oscompat.atomic_write_text(credential, json.dumps({"host": host, "key": sessions.key}))
         key_written = True

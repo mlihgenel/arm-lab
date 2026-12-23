@@ -10,8 +10,8 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from armlab import paths, settings
-from armlab.config import SafetyConfig, load_device
+from armlab import config, paths, settings
+from armlab.config import SIM_INSTALL, SafetyConfig, selected_device
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.setupmode import MockBench, SetupWorker, Wizard, WizardError
@@ -44,12 +44,15 @@ class AgentRuntime:
         safety: SafetyConfig | None = None,
         faults: frozenset[str] = frozenset(),
         build: Callable[[paths.DeviceEntry], Worker] | None = None,
+        sim: bool = False,
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._worker = worker if worker is not None else SetupWorker(wizard)
         self._wizard = wizard
         self.entry = entry
+        self.sim = sim or bool(getattr(getattr(worker, "device", None), "is_sim", False))
+        self._inherent_sim = self._is_inherent_sim(entry)
         self.safety = safety
         self.faults = faults
         self._build = build
@@ -91,8 +94,12 @@ class AgentRuntime:
         faults: frozenset[str] = frozenset(),
         *,
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
+        sim: bool = False,
     ) -> AgentRuntime:
-        runtime = cls(entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change)
+        sim = selected_device(entry.path, sim=sim).is_sim
+        runtime = cls(
+            entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change, sim=sim
+        )
         runtime._worker = runtime._build_worker(entry)
         return runtime
 
@@ -103,7 +110,9 @@ class AgentRuntime:
         from armlab.worker import Worker
 
         assert self.safety is not None and self.jobs is not None
-        device = load_device(entry.path)
+        device = selected_device(entry.path, sim=self.sim)
+        if device.is_sim != self.sim:
+            raise RuntimeConflict("The device simulation mode changed. Restart the agent.")
         follower, leader, camera = build_backends(device, self.faults)
         # Backend construction is lazy: only Connect opens arms and cameras.
         return Worker(
@@ -113,7 +122,8 @@ class AgentRuntime:
             leader,
             camera,
             versions=backend_versions(device),
-            rest_path=paths.rest_pose_file(entry),
+            rest_path=paths.rest_pose_file(entry, sim=self.sim),
+            sim_settings_path=paths.sim_settings_file(entry) if self.sim else None,
             dataset_factory=build_dataset_factory(device, follower, self.faults),
             dataset_busy=self.jobs.dataset_busy,
             dataset_guard=self.jobs.exclusive,
@@ -141,6 +151,7 @@ class AgentRuntime:
         setup = self._wizard is not None
         return {
             "mode": "setup" if setup else "run",
+            "sim": self.sim,
             "setup": setup,
             "transitioning": self._transitioning,
             "generation": self._generation,
@@ -151,6 +162,7 @@ class AgentRuntime:
             snap = self._worker.snapshot()
             updates = {
                 "mode": "setup" if self._wizard is not None else "run",
+                "sim": self.sim,
                 "transitioning": self._transitioning,
                 "generation": self._generation,
                 "clients": self._clients,
@@ -167,13 +179,36 @@ class AgentRuntime:
                 updates["state"] = State.ESTOP
             return snap.model_copy(update=updates)
 
+    @staticmethod
+    def _is_inherent_sim(entry: paths.DeviceEntry | None) -> bool:
+        if entry is None:
+            return False
+        try:
+            return selected_device(entry.path, sim=False).is_sim
+        except Exception:
+            return False
+
+    def _sim_switch_info(self) -> tuple[bool, str | None]:
+        if self.entry is None or self._wizard is not None:
+            return False, "Setup is running."
+        if self._inherent_sim:
+            return False, "This device has no real arm."
+        if not self._managed:
+            return True, "This agent cannot switch modes."
+        if self._blocked:
+            return True, "Hardware release not confirmed. Restart the agent."
+        return True, None
+
     def public_config(self) -> dict:
         with self._lock:
+            switch_available, switch_reason = self._sim_switch_info()
             return {
                 **self._worker.public_config(),
                 **self._mode_info_locked(),
                 "setup_cancel": self._wizard is not None and self._setup_profile is not None,
                 "setup_profile": self._setup_profile,
+                "sim_switch_available": switch_available,
+                "sim_switch": switch_reason,
             }
 
     def benchmark_samples(self, after: int = 0) -> dict:
@@ -422,6 +457,7 @@ class AgentRuntime:
             raise RuntimeConflict("E-STOP could not be confirmed.")
 
     def _publish_run(self, entry: paths.DeviceEntry, worker: Worker) -> None:
+        inherent_sim = self._is_inherent_sim(entry)
         latched = False
         while True:
             with self._lock:
@@ -432,6 +468,7 @@ class AgentRuntime:
                     self._worker = worker
                     self._wizard = None
                     self.entry = entry
+                    self._inherent_sim = inherent_sim
                     self._generation += 1
                     self._estop_pending = False
                     self._setup_profile = None
@@ -539,14 +576,70 @@ class AgentRuntime:
             if not hasattr(worker, "device"):
                 raise RuntimeConflict("Device settings are unavailable.")
             result = settings.read(self.entry, worker.device, self.safety or worker.safety)
-            if not self._managed:
+            if self.sim:
+                result["device"].update(
+                    editable=False, reason="Simulation device settings are read-only."
+                )
+            elif not self._managed:
                 result["device"].update(editable=False, reason="This agent cannot restart.")
             elif reason := worker.setup_refusal():
                 result["device"].update(editable=False, reason=reason)
             result["storage"]["dataset_count"] = len(worker.datasets())
             return result
 
+    def set_sim(self, sim: bool) -> dict:
+        if not isinstance(sim, bool):
+            raise ValueError("sim must be true or false")
+        self._require_managed()
+        with self._lock:
+            self._check_available()
+            if self._wizard is not None:
+                raise RuntimeConflict("The agent is in setup mode.")
+            if self._inherent_sim:
+                raise RuntimeConflict("This device has no real arm.")
+            if self.sim == sim:
+                return {"sim": self.sim}
+            state = self._worker.snapshot().state
+        if state is State.ESTOP:
+            raise RuntimeConflict("Unlock first.")
+        if state is not State.DISCONNECTED:
+            raise RuntimeConflict("Disconnect first to switch.")
+        with self._settings_change():
+            if self.sim == sim:
+                return {"sim": self.sim}
+            entry = self.entry
+            if entry is None:
+                raise RuntimeConflict("No device is loaded.")
+            selected_device(entry.path, sim=sim)
+            if sim and not config.sim_available():
+                raise RuntimeConflict(SIM_INSTALL)
+            if not self._stop_worker(self._worker):
+                with self._lock:
+                    self._blocked = True
+                raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
+            old_sim = self.sim
+            self.sim = sim
+            try:
+                self._start_run(entry)
+            except Exception as exc:
+                self.sim = old_sim
+                try:
+                    self._start_run(entry)
+                except Exception as recovery:
+                    with self._lock:
+                        self._blocked = True
+                    if self._on_mode_change is not None:
+                        with contextlib.suppress(Exception):
+                            self._on_mode_change(entry, "run", self.generation)
+                    raise RuntimeConflict("Recovery failed. Restart the agent.") from recovery
+                raise RuntimeConflict(
+                    f"Could not start {'simulation' if sim else 'real arm'}: {exc}"
+                ) from exc
+            return {"sim": self.sim}
+
     def save_settings(self, changes: dict, revision: str) -> dict:
+        if self.sim:
+            raise RuntimeConflict("Simulation device settings are read-only.")
         with self._settings_change():
             entry = self.entry
             if reason := settings.refusal(entry):
@@ -591,6 +684,8 @@ class AgentRuntime:
             return {"backup": backup.name if backup else None, "changed": changed}
 
     def begin_setup(self) -> dict:
+        if self.sim:
+            raise RuntimeConflict("Simulation cannot enter hardware setup.")
         self._require_managed()
         with self._transition(setup=False):
             entry = self.entry

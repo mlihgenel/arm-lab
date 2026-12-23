@@ -97,7 +97,8 @@ const runMixin = {
       if (state === "ESTOP") return step(next, false, T.unlockFirst);
       if (state !== "IDLE") return step(next, false, T.run.teleop);
       if (p.start_problem === "calibration") return step(next, false, T.run.calibration);
-      if (next === "start" && p.start_problem === "camera") return step(next, false, T.run.camera);
+      if (next === "start" && p.start_problem === "camera") return step(next, false,
+        this.status.sim || this.cfg?.sim ? `${T.previewRecorded}: ${T.camNoFrames}` : T.run.camera);
       if (next === "start" && !this.runSecondsOk()) return step(next, false, T.run.badSeconds(...RUN_SECONDS));
       return step(next, this.allowed(RUN_MOVES[next]), why);
     },

@@ -1051,7 +1051,7 @@ def test_daemon_mode_update_keeps_process_identity(cfg, monkeypatch):
     daemon.pid_file().parent.mkdir(parents=True)
     daemon.pid_file().write_text(json.dumps(info))
     entry = paths.resolve_device("mock")
-    daemon.update_agent_record(entry, "run", 1, port=8123, token="private")
+    daemon.update_agent_record(entry, "run", 1, port=8123, token="private", sim=False)
     updated = json.loads(daemon.pid_file().read_text())
     assert updated == {
         **info,
@@ -1061,7 +1061,7 @@ def test_daemon_mode_update_keeps_process_identity(cfg, monkeypatch):
         "device_path": str(entry.path),
     }
     with pytest.raises(OSError):
-        daemon.update_agent_record(None, "setup", 2, port=8123, token="wrong")
+        daemon.update_agent_record(None, "setup", 2, port=8123, token="wrong", sim=False)
     assert json.loads(daemon.pid_file().read_text()) == updated
 
 

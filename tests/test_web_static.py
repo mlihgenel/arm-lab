@@ -253,7 +253,17 @@ def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
     assert "Content-Security-Policy" not in html  # images stay same-origin files, no data: needed
 
 
-PAGES = ("control", "record", "datasets", "training", "run", "activity", "diagnostics", "settings")
+PAGES = (
+    "control",
+    "simulation",
+    "record",
+    "datasets",
+    "training",
+    "run",
+    "activity",
+    "diagnostics",
+    "settings",
+)
 
 
 def test_every_page_has_a_link_and_content_and_the_estop_is_on_all_of_them():
@@ -327,7 +337,7 @@ assert(sent.every(([url, method]) => method === "GET"), JSON.stringify(sent));
 
 def test_the_camera_streams_only_on_pages_that_show_it():
     js = panel_js()
-    assert re.search(r"camWanted\(\)\s*\{\s*return CAMERA_PAGES\.includes\(this\.page\)", js)
+    assert re.search(r"camWanted\(\)\s*\{\s*return this\.cameraShown\(\)", js)
     assert panel_page.html().count('x-ref="cam"') == 1
 
 
@@ -2054,5 +2064,48 @@ def test_only_arm_or_gripper_still_motion_is_a_warning():
       assert.equal(Boolean(flags().late), false);
       view.status.job.last_episode.timing_ok = false;
       assert.equal(flags().bad, true);
+    """
+    )
+
+
+def test_sim_switch_reasons_follow_the_live_status():
+    _run_panel_script(
+        """
+      view.connected = view.statusReady = view.operator = true;
+      view.status = { mode: "run", generation: 1, state: "DISCONNECTED", sim: false };
+      view.cfg = {
+        mode: "run", generation: 1, sim: false,
+        sim_switch_available: false, sim_switch: "no real arm",
+      };
+      assert.equal(view.simSwitchShown(), false);
+
+      view.cfg = {
+        mode: "run", generation: 1, sim: false,
+        sim_switch_available: true, sim_switch: null,
+      };
+      assert.equal(view.simSwitchShown(), true);
+      assert.equal(view.simSwitchEnabled(), true);
+      assert.equal(view.simSwitchReason(), "");
+
+      view.status.state = "IDLE";
+      assert.equal(view.simSwitchEnabled(), false);
+      assert.equal(view.simSwitchReason(), T.simSwitchDisconnect);
+
+      view.status.state = "ESTOP";
+      assert.equal(view.simSwitchEnabled(), false);
+      assert.equal(view.simSwitchReason(), T.unlockFirst);
+
+      // Reconnecting -> DISCONNECTED without reloading cfg must re-enable switcher
+      view.status.state = "DISCONNECTED";
+      assert.equal(view.simSwitchEnabled(), true);
+      assert.equal(view.simSwitchReason(), "");
+
+      view.operator = false;
+      assert.equal(view.simSwitchEnabled(), false);
+
+      view.operator = true;
+      view.simSwitching = true;
+      assert.equal(view.simSwitchEnabled(), false);
+      assert.equal(view.simSwitchReason(), T.switching);
     """
     )

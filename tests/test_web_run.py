@@ -181,7 +181,7 @@ def test_the_page_shows_camera_arm_and_stop():
     assert '#/run"' in HTML
     for part in ("camera", "arm"):
         head = HTML.split(f'<section class="panel {part}"')[1].split(">")[0]
-        assert "CAMERA_PAGES.includes(page)" in head
+        assert f"{part}Shown()" in head
 
 
 def test_the_keys_of_a_recording_do_nothing_on_this_page():

@@ -193,7 +193,13 @@ const netMixin = {
         const modeChanged = configModeKey(next) !== configModeKey(status);
         const fresh = !this.statusReady || modeChanged || next.transitioning !== status.transitioning ||
           next.seq == null || next.seq !== status.seq || next.t !== status.t;
-        if (modeChanged) resetDiagnosticConnection();
+        if (modeChanged) {
+          resetDiagnosticConnection();
+          this.simSwitching = false;
+          this.confirming = false;
+          this.restSaveConfirming = false;
+          this.camError = false;
+        }
         recordDiagnosticStatus(next, now, fresh);
         if (fresh) {
           updateTelemetry(next.joints);

@@ -59,12 +59,18 @@ const controlMixin = {
       if (!this.restValid()) return T.needRest;
       return this.status.state === "IDLE" ? T.parkTitle : T.parkOnlyIdle;
     },
+    virtualPort(role) {
+      if (!(this.status.sim || this.cfg?.sim)) return false;
+      const port = this.cfg?.teleop?.port || "";
+      return role === "follower" || port.startsWith("mock") || port.startsWith("/dev/mock");
+    },
     portRows() {
       const ports = this.status.ports || {};
       return ARMS.filter((r) => r in ports).map((role) => ({
         role,
         present: ports[role],
-        text: `${T.portRole[role]}: ${ports[role] ? T.portPresent : T.portMissing}`,
+        text: this.virtualPort(role) ? `${T.virtualPortRole[role]}: ${T.virtualPort}` :
+          `${T.portRole[role]}: ${ports[role] ? T.portPresent : T.portMissing}`,
       }));
     },
     portsShown() {
@@ -117,5 +123,52 @@ const controlMixin = {
       const arm = this.calibConfirmArm;
       this.calibConfirmArm = null;
       if (arm) this.cmd("calib_write", { arm });
+    },
+
+    // The simulated gripper turned like the leader's handle: where a wrist reads 0 comes from its
+    // calibration, so only the person at the arm can see whether they match.
+    turnGripper() {
+      this.cmd("sim_gripper", { turn: ((this.status.sim_gripper_turn || 0) + 270) % 360 });
+    },
+    // --- switching between the real and the simulated arm: never connects one ----------------
+    simSwitching: false,
+    isSimMode() { return Boolean(this.statusReady ? this.status.sim : this.cfg?.sim); },
+    simSwitchShown() { return Boolean(this.cfg?.sim_switch_available); },
+    simSwitchReason() {
+      if (this.simSwitching || this.status.transitioning) return T.switching;
+      if (this.statusReady && !this.operator) return T.viewerNote;
+      if (this.statusReady && this.status.state === "ESTOP") return T.unlockFirst;
+      if (this.statusReady && this.status.state !== "DISCONNECTED") return T.simSwitchDisconnect;
+      if (this.status.job?.dataset) return T.finishRecording;
+      return this.cfg?.sim_switch || "";
+    },
+    simSwitchEnabled() {
+      return this.connected && this.statusReady && this.operator && !this.status.worker_stale &&
+        !this.simSwitching && !this.simSwitchReason();
+    },
+    async switchSim(sim) {
+      const target = Boolean(sim);
+      if (!this.simSwitchEnabled() || this.isSimMode() === target) return;
+      this.simSwitching = true;
+      try {
+        const r = await panelFetch("/api/sim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sim: target }),
+          signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        });
+        let data = null;
+        try { data = await r.json(); } catch (e) { /* not JSON */ }
+        if (!r.ok || !data?.ok) {
+          this.showToast((data && data.error) || `HTTP ${r.status}`, { kind: "danger" });
+        } else if (!target && this.page === "simulation") {
+          location.hash = "#/control";
+        }
+      } catch (e) {
+        this.showToast(T.netError, { kind: "danger" });
+      } finally {
+        this.simSwitching = false;
+        this.loadConfig();
+      }
     },
 };

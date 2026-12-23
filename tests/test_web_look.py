@@ -96,6 +96,7 @@ class Primaries(HTMLParser):
 TAKE_TURNS = {
     "control.html": 2,  # the main button, and the link to a running recording
     "record.html": 2,  # the form before a recording, "next" during it
+    "simulation.html": 2,  # its two cards belong to different pages
     "datasets.html": 2,  # record the first dataset, the action of an open one
 }
 
@@ -142,10 +143,10 @@ def test_take_control_stays_reachable_when_the_worker_is_stale():
 def test_every_page_link_has_a_name_and_its_own_icon():
     side = (page.TEMPLATES / "shell/sidebar.html").read_text(encoding="utf-8")
     links = re.findall(r'<a class="navlink".*?</a>', side, re.S)
-    assert len(links) == 8
+    assert len(links) == 9
     assert all(':title="T.pages.' in link and 'class="label"' in link for link in links)
     icons = [re.search(r"<svg.*?</svg>", link, re.S)[0] for link in links]
-    assert len(set(icons)) == 8 and all('aria-hidden="true"' in icon for icon in icons)
+    assert len(set(icons)) == 9 and all('aria-hidden="true"' in icon for icon in icons)
 
 
 def test_emergency_stop_keeps_its_place_in_the_top_bar():
@@ -159,3 +160,17 @@ def test_emergency_stop_keeps_its_place_in_the_top_bar():
     rule = re.search(r"\n  \.topinfo \{(.*?)\}", CSS, re.S)[1]
     assert "flex-wrap: wrap" in rule and "min-width: 0" in rule
     assert "flex: none" in re.search(r"\n  \.estop \{(.*?)\}", CSS, re.S)[1]
+
+
+@pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
+def test_simulation_badge_has_a_distinct_readable_fill(theme):
+    top = (page.TEMPLATES / "shell/topbar.html").read_text(encoding="utf-8")
+    tag = re.search(r'<span[^>]*x-text="T\.simulation"[^>]*>', top)[0]
+    assert 'class="lamp simulation"' in tag
+    assert 'x-show="status.sim || cfg?.sim"' in tag
+    rule = re.search(r"\.lamp\.simulation\s*\{([^}]+)\}", CSS)[1]
+    assert "background: var(--accent)" in rule
+    assert "--c: var(--on-accent)" in rule
+    assert "font-weight: 700" in rule
+    known = colours(theme)
+    assert contrast(known["on-accent"], known["accent"]) >= 4.5

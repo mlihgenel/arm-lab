@@ -340,7 +340,7 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
                     raise ValueError
                 args = (body,)
             return _json({"ok": True, **await run_in_threadpool(call, *args)})
-        except settings.Conflict as exc:
+        except (settings.Conflict, RuntimeConflict) as exc:
             return _json({"ok": False, "error": str(exc)}, 409)
         except FileExistsError:
             return _json({"ok": False, "error": "A dataset with this name already exists."}, 409)
@@ -354,6 +354,15 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     @app.get("/api/settings")
     async def get_settings():
         return await answer(runtime.read_settings)
+
+    @app.post("/api/sim")
+    async def set_sim(request: Request):
+        def switch(body):
+            if body.keys() != {"sim"} or not isinstance(body["sim"], bool):
+                raise ValueError("sim must be true or false")
+            return runtime.set_sim(body["sim"])
+
+        return await answer(switch, request)
 
     @app.post("/api/settings/device")
     async def save_device(request: Request):

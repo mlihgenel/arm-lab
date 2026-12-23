@@ -36,7 +36,7 @@ The browser receives 401 when pairing is required, 403 when it lacks the tab or 
 credential, and 409 when control is unavailable. Sessions clear when the agent stops.
 Compare the response before reporting a confirmed E-STOP.
 
-The unauthenticated `GET /api/health` returns the panel protocol revision, `mode` (`setup` or `run`), the compatible boolean `setup`, `transitioning`, and `generation`. `armlab status`
+The unauthenticated `GET /api/health` returns the panel protocol revision, `mode` (`setup` or `run`), the compatible boolean `setup`, `sim` (virtual follower), `transitioning`, and `generation`. `armlab status`
 uses the private local key to read status. That key also authorizes creating pairing tickets.
 The shutdown key has a separate purpose. The system assumes a trusted local OS account and a
 verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
@@ -50,6 +50,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
 | POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
+| POST | `/api/sim` | Operator only. Switch between real arm and simulation (`{sim: true\|false}` -> `{sim}`) while disconnected and idle; 400 on non-boolean, 409 when busy, in setup, missing MuJoCo, or on built-in `sim` |
 | POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
 | POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
 | GET | `/api/status` | Current `StatusSnapshot` |
@@ -92,7 +93,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
-| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
+| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `sim_switch` (null or refusal reason), `sim_switch_available`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null) and the current `setup_profile` when re-running setup |
 | POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
 | POST | `/api/setup/cancel` | Return to the saved device from re-run setup |
@@ -147,6 +148,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop` | — | hold and latch. With no hardware connected (`DISCONNECTED`) or in `ERROR` there is nothing to latch: it is acknowledged and the state stays. If the hold or the torque-off did not reach the arm, the state is still latched but the reply is an `internal` error that says so (`… Cut the power.`). A press while latched does not write a new goal, unless the earlier hold or torque-off failed: then it is tried again. The panel tries up to three times per press and shows "NOT confirmed" only when every attempt failed |
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
+| `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
@@ -158,7 +160,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
 | `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
 | `replay_start` | — | reserved: no state accepts it, so a valid request always answers `busy` |
-| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |
+| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded", "angle"?: "behind"\|"side"\|"top"}` | any subset; applied while running, recording is not affected; `view` and `angle` are simulation only |
 | `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
 
 Replies:
@@ -186,8 +188,8 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `camera_reconnect` |
-| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `sim_gripper`, `camera_reconnect` |
+| `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
@@ -266,20 +268,31 @@ A command that the current state does not list is refused with `busy` (`camera_r
   or the operator tab goes away. When only new plans or fresh camera frames are missing, the plan at
   hand is played to its end and the arm is held half a second later.
 - `worker_stale` is true when the worker is late, independent of background saving.
-- `cameras` lists every configured camera by its name in the device file: `primary` (the one the
-  preview and `camera` describe), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
+- `cameras` lists every configured camera by its name in the device file: `primary` (the primary recording camera described by
+  `camera.age_ms` and `camera.problem`), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
   empty while disconnected. `ready` is the agent's own answer to "would a recording observation get
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
 and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
   camera is named in the warning, and no episode is recorded until it delivers frames again.
-- `camera.age_ms` is the age of the newest captured frame. `preview_age_ms` is the age of the
+- `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
+  (`sim_gripper`); null with a real arm.
+- `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
+  `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
+  selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.
+  `preview_set` accepts an optional `view` with those values on simulation devices only.
+  `camera.preview_capture_age_ms` is the selected source's capture age. Recording camera
+  `age_ms`, `problem` and `cameras` remain independent of the selection. `preview_stale` follows
+  the selected view. A simulation process failure uses `sim_lost`; a real leader loss remains
+  `link_lost`.
+
+- `camera.age_ms` is the age of the newest primary recording frame. `preview_age_ms` is the age of the
   frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured
   on the agent (what reaches the browser depends on the network). With `preview_stale` the panel
   drops the image. The live stream's JPEGs (`/api/camera.mjpg`) are made only while a stream is
   open. `preview_watched` says whether a live stream is subscribed (`null` when unknown).
   With nobody watching, `fps` falls to 0 after its two-second window (`preview_age_ms` keeps
-  the age of the last JPEG) and `preview_stale` follows the camera's own frame age (`age_ms`, stale
-  above 500 ms or without a frame), which is what lets a panel decide to open the stream. When the
+  the age of the last JPEG) and `preview_stale` follows the selected view's capture age
+  (stale above 500 ms or without a frame), which is what lets a panel decide to open the stream. When the
   first viewer subscribes, the encoder is not reported stale for two seconds while the first JPEG
   is made (a later viewer does not restart that). `/api/camera/snapshot.jpg` makes its own JPEG
   and does not depend on a stream.
@@ -347,7 +360,7 @@ field.
 
 ## `failure_hint`
 
-`link_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
+`link_lost`, `sim_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
 
 A lost camera is not a failure: it is reported in `camera.problem` and the arm keeps working.
 
