@@ -17,14 +17,87 @@ import json
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from armlab.hw.base import JOINTS, TICKS_PER_TURN
 
 FIELDS = ("homing_offset", "range_min", "range_max")  # what LeRobot's is_calibrated compares
 FOLDERS = {"follower": ("robots", "so_follower"), "leader": ("teleoperators", "so_leader")}
 PROBE_ID = "armlab_calibration_check"  # no such file: LeRobot loads no calibration for it
+_DEG_PER_TICK = 360.0 / (TICKS_PER_TURN - 1)
+BODY_SPAN_WARN_DEG = 20.0
+GRIPPER_SPAN_WARN_PCT = 35.0
 
 Calibration = dict[str, dict[str, int]]  # joint -> field -> value
+
+
+@dataclass(frozen=True)
+class SpanDifference:
+    """Advisory warning when one arm's calibrated range is much narrower than the other's."""
+
+    joint: str
+    follower_deg: float
+    leader_deg: float
+    narrower: str
+    offset_deg: float | None
+    message: str
+
+
+def span_differences(follower: Calibration, leader: Calibration) -> list[SpanDifference]:
+    """Compare calibrated joint spans of two arms; pure calculation on ``load_file`` dicts."""
+    ordered = [j for j in JOINTS if j in follower and j in leader]
+    ordered += sorted((set(follower) & set(leader)) - set(JOINTS))
+    out: list[SpanDifference] = []
+    for joint in ordered:
+        if joint == "wrist_roll":
+            continue
+        f_ticks = max(0, follower[joint]["range_max"] - follower[joint]["range_min"])
+        l_ticks = max(0, leader[joint]["range_max"] - leader[joint]["range_min"])
+        f_deg = f_ticks * _DEG_PER_TICK
+        l_deg = l_ticks * _DEG_PER_TICK
+        narrower = "follower" if f_deg < l_deg else "leader"
+        if joint == "gripper":
+            larger = max(f_ticks, l_ticks)
+            if larger <= 0 or abs(f_ticks - l_ticks) * 100.0 < GRIPPER_SPAN_WARN_PCT * larger:
+                continue
+            offset_deg = None
+            message = (
+                f"{joint}: the follower covers {f_deg:.0f}\u00b0, the leader {l_deg:.0f}\u00b0. "
+                f"Calibrate the {narrower} again and move this joint to both ends."
+            )
+        else:
+            diff_deg = abs(f_deg - l_deg)
+            if diff_deg < BODY_SPAN_WARN_DEG:
+                continue
+            offset_deg = diff_deg / 2.0
+            message = (
+                f"{joint}: the follower covers {f_deg:.0f}\u00b0, the leader {l_deg:.0f}\u00b0. "
+                f"The two arms can stand up to {offset_deg:.0f}\u00b0 apart. "
+                f"Calibrate the {narrower} again and move this joint to both ends."
+            )
+        out.append(
+            SpanDifference(
+                joint=joint,
+                follower_deg=f_deg,
+                leader_deg=l_deg,
+                narrower=narrower,
+                offset_deg=offset_deg,
+                message=message,
+            )
+        )
+    return out
+
+
+def span_differences_from_files(follower_path: Path, leader_path: Path) -> list[SpanDifference]:
+    """Load two calibration files and return :func:`span_differences`, or ``[]`` on read error."""
+    try:
+        follower = load_file(follower_path)
+        leader = load_file(leader_path)
+    except (OSError, UnicodeError, ValueError):
+        return []
+    return span_differences(follower, leader)
 
 
 class CalibCheckError(Exception):

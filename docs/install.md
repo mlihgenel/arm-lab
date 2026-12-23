@@ -207,6 +207,10 @@ When you connect, arm-lab compares the calibration file with the values in the m
 differ, the panel shows the differences and does not move anything. It can write the file's
 calibration to the motors, but only after you confirm in the panel.
 
+When both arms have calibration files, setup and `armlab doctor` also compare their joint
+ranges and warn if one arm covers noticeably less of a joint than the other (20° or more on a
+body joint, 35% or more on the gripper). It is advisory only and never blocks Connect or saving.
+
 ## Verify with `armlab doctor`
 
 ```bash
