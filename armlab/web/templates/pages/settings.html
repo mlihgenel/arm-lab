@@ -212,9 +212,9 @@
           </template>
 
           <div class="hub-login" x-show="hubLogin">
-            <p :class="hubSignedIn ? 'good' : 'late'" role="status" x-show="hubOutcome()" x-text="hubOutcome()"></p>
+            <p :class="hubSignedIn ? 'good' : 'late'" role="status" x-show="hubOutcome() && !hubStarting()" x-text="hubOutcome()"></p>
             <p class="bad" role="alert" x-show="hubLoginError" x-text="hubLoginError"></p>
-            <p role="status" x-show="hubLogin?.state === 'starting'" x-text="T.hubLogin.asking"></p>
+            <p role="status" x-show="hubStarting()" x-text="T.hubLogin.asking"></p>
             <p role="status" x-show="hubLogin?.state === 'saving'" x-text="T.hubLogin.saving"></p>
             <ol class="hub-steps" x-show="hubLogin?.user_code">
               <li><span x-text="T.hubLogin.stepOpen"></span>
@@ -228,7 +228,7 @@
             <div class="btnrow" x-show="operator && ['starting', 'waiting'].includes(hubLogin?.state)">
               <button type="button" class="btn" :disabled="hubLoginBusy" @click="cancelHubSignIn()" x-text="T.cancel"></button>
             </div>
-            <div class="btnrow" x-show="!hubOpen() && !hubAsk">
+            <div class="btnrow" x-show="!hubOpen() && !hubStarting() && !hubAsk">
               <button type="button" class="btn" :class="{ primary: hubCanSignIn() && hubAccount?.state !== 'signed_in' }"
                 x-show="!hubLogin?.sign_in_problem" :disabled="!hubCanSignIn()" aria-describedby="hub-why"
                 @click="askHubSignIn()" x-text="hubSignInLabel()"></button>

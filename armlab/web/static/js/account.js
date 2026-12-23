@@ -15,7 +15,7 @@ const accountMixin = {
     hubLogin: null, // what the agent says about signing in and out
     hubLoginAsked: 0,
     hubLoginTimer: null,
-    hubLoginBusy: false,
+    hubLoginBusy: "", // the address of the change that is being sent
     hubLoginError: "",
     hubSignedIn: "", // the user of a sign-in that ended while this page was open
     hubAsk: null, // null | "in" | "out": what waits for a yes
@@ -78,7 +78,7 @@ const accountMixin = {
     async postHub(url) {
       if (!this.operator || this.hubLoginBusy) return false;
       this.hubAsk = null;
-      this.hubLoginBusy = true;
+      this.hubLoginBusy = url;
       this.hubLoginError = "";
       this.hubLoginAsked += 1; // an answer that is still on its way is older than this
       try {
@@ -92,21 +92,27 @@ const accountMixin = {
         this.hubLoginError = T.netError;
         return false;
       } finally {
-        this.hubLoginBusy = false;
         await this.loadHubLogin();
+        this.hubLoginBusy = "";
       }
     },
     async askHubSignIn() {
       if (!this.hubCanSignIn()) return;
+      this.hubSignedIn = "";
       if (this.hubAccount?.token_source === "saved") this.hubAsk = "in";
       else await this.startHubSignIn();
     },
+    hubStarting() { return this.hubLoginBusy === HUB_LOGIN_URL || this.hubLogin?.state === "starting"; },
     async startHubSignIn() {
       this.hubSignedIn = "";
       await this.postHub(HUB_LOGIN_URL);
     },
     async cancelHubSignIn() { await this.postHub(`${HUB_LOGIN_URL}/cancel`); },
-    askHubSignOut() { if (this.hubCanSignOut()) this.hubAsk = "out"; },
+    askHubSignOut() {
+      if (!this.hubCanSignOut()) return;
+      this.hubSignedIn = "";
+      this.hubAsk = "out";
+    },
     async confirmHubSignOut() {
       if (await this.postHub(`${HUB_URL}/logout`)) await this.loadHubAccount();
     },

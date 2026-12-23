@@ -359,6 +359,24 @@ def test_sign_in_waits_for_running_transfers(server):
     assert "finish" in ended["error"] and not server.saved
 
 
+def test_records_that_cannot_be_read_do_not_leave_a_sign_in_open(server):
+    """A full disk or a locked file: better no change than one under a running upload."""
+    broken = []
+
+    def busy():
+        if broken:
+            raise OSError("no space left")
+        return False
+
+    login = hublogin.HubLogin(busy=busy)
+    login.start()
+    broken.append(True)
+    server.approved.set()
+    assert reached(login, "failed")["error"] and not server.saved
+    with pytest.raises(Refused):
+        login.start()
+
+
 def test_sign_out_waits_for_running_transfers(hf_home):
     write_logins({"mine": {"hf_token": "hf_a"}}, "hf_a")
     with pytest.raises(Refused, match="finish"):

@@ -130,7 +130,7 @@ def test_a_refusal_and_a_lost_connection_are_shown():
     hub.refuse = "Wait for running uploads to finish first.";
     await view.startHubSignIn();
     assert.equal(view.hubLoginError, hub.refuse);
-    assert.equal(view.hubLoginBusy, false);
+    assert.equal(view.hubLoginBusy, "");
     globalThis.fetch = async () => { throw new Error("offline"); };
     await view.startHubSignIn();
     assert.equal(view.hubLoginError, T.netError);
@@ -205,6 +205,31 @@ def test_an_older_answer_does_not_bring_the_code_back():
     release();
     await slow;
     assert.equal(view.hubLogin.state, "idle");
+    """)
+
+
+def test_the_question_takes_the_focus_and_escape_closes_it():
+    script("""
+    await view.loadHub();
+    await view.askHubSignIn();
+    assert.equal(view.confirmKey(), "hub-login");
+    view.closeConfirms();
+    assert.equal(view.hubAsk, null);
+    assert.equal(view.confirmKey(), "");
+    """)
+
+
+def test_waiting_for_the_code_is_shown_at_once():
+    script("""
+    await view.loadHub();
+    assert.equal(view.hubStarting(), false);
+    const starting = view.startHubSignIn();
+    assert.equal(view.hubStarting(), true, "before Hugging Face has answered");
+    await starting;
+    assert.equal(view.hubStarting(), false);
+    const leaving = view.cancelHubSignIn();
+    assert.equal(view.hubStarting(), false);
+    await leaving;
     """)
 
 

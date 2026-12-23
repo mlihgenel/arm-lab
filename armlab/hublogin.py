@@ -161,6 +161,13 @@ class HubLogin:
         self._attempt: _Attempt | None = None
         self.generation = 0  # moves when the login of this computer may have changed
 
+    def _used(self) -> bool:
+        try:
+            return self._busy()
+        except OSError as exc:  # not known: then the login stays as it is
+            log.warning("cannot tell whether the login is in use (%s)", type(exc).__name__)
+            return True
+
     def status(self) -> dict[str, Any]:
         shown = self._shown()
         return dict(shown, sign_in_problem=sign_in_problem(), sign_out_problem=sign_out_problem())
@@ -191,7 +198,7 @@ class HubLogin:
     def start(self) -> dict[str, Any]:
         """Ask for a code, or show the one that is waiting."""
         problem = sign_in_problem()
-        busy = self._busy()
+        busy = self._used()
         with self._lock:
             running = self._attempt is not None and self._attempt.state in OPEN
             if not running:
@@ -241,7 +248,7 @@ class HubLogin:
                 log.warning("the sign-in to Hugging Face ended: %s (%s)", state, type(exc).__name__)
             return
         # Changing the account under an upload would break it.
-        if self._busy():
+        if self._used():
             self._move(attempt, "waiting", "failed", error=f"Not signed in. {WAIT_FOR_TRANSFERS}")
             return
         if not self._move(attempt, "waiting", "saving"):
@@ -271,7 +278,7 @@ class HubLogin:
 
     def sign_out(self) -> None:
         """Remove the login in use from this computer. Other saved logins stay."""
-        problem = sign_out_problem() or (WAIT_FOR_TRANSFERS if self._busy() else None)
+        problem = sign_out_problem() or (WAIT_FOR_TRANSFERS if self._used() else None)
         with self._lock:
             if self._attempt is not None and self._attempt.state in OPEN:
                 problem = problem or "Cancel the sign-in first."

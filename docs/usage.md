@@ -290,15 +290,32 @@ is unknown, even if the local files still match.
 
 ### Upload to Hugging Face
 
-Log in once on the computer that holds the datasets (the robot computer), in its LeRobot
-environment: `hf auth login` (older versions: `huggingface-cli login`). A fine-grained token with
-write access to your own repositories is enough. arm-lab never asks for the token and the panel
-never sees it.
+Sign in once on the computer that holds the datasets (the robot computer). In the panel, open
+**Settings → Hugging Face** and check the computer name, which matters when you use a tunnel. Then:
 
-Open **Settings → Hugging Face** to see the computer running the agent, its signed-in
-account, organizations and last check. Choose **Refresh** after changing the login.
-An environment variable can override a saved login. The card shows only the source.
-When using a tunnel, check the computer name before signing in.
+1. Choose **Sign in**. The panel shows a short code.
+2. Choose **Open Hugging Face** and sign in to your account there.
+3. Check that the page shows the same code, and approve it. The panel then shows your account.
+
+Hugging Face sends the token straight to that computer, where the Hugging Face client saves it for
+every program. arm-lab never asks for the token and the panel never sees it. Only the tab in
+control can sign in, and only that tab sees the code. An earlier login stays saved beside the new
+one. `hf auth switch` goes back to it.
+
+This login renews itself about a day before its 30 days are over. A training sends its model with
+the login of its start, so arm-lab refuses one that might still run at the renewal: sign in again
+first, or choose a shorter time limit.
+
+The panel shows a command instead of the button with older clients, such as the one LeRobot 0.4
+uses: run `hf auth login` in the LeRobot environment of that computer (older versions:
+`huggingface-cli login`) and choose **Refresh**. A fine-grained token with write access to your own
+repositories is enough. A login from the `HF_TOKEN` variable is used before a saved one and can only
+be changed where the variable is set.
+
+**Sign out** removes the login in use from that computer, for every program, and the Hugging Face
+password saved in git. Other saved logins and trainings that already run are not touched. Signing in
+or out waits for uploads, downloads and training starts of the panel, but does not see an
+`armlab send --hub` that runs in a terminal.
 
 On the dataset's page, **Upload & copy** starts a job with the repository
 `<your user>/<name>`, private unless you say otherwise. A public dataset shows your camera video

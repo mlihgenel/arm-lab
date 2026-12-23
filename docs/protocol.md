@@ -58,6 +58,10 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/stop` | Stop (fast path) |
 | POST | `/api/datasets/{name}/delete?dataset_id=...` | Move a writable dataset to its trash. Returns `{ok, moved_to}` or `{ok: false, error}` with 400 (bad name), 404 (missing), 409 (busy, ambiguous or stale selection) or 500 (move failed). |
 | GET | `/api/hub` | Agent account status `{state, user, orgs, token_source, computer, checked_at, reason}`. Cached for 30 seconds unless `?refresh=1`. Only the credential source is exposed. |
+| GET | `/api/hub/login` | The sign-in with a code: `{state, user_code, url, expires_in, user, error, sign_in_problem, sign_out_problem}`. State is `idle`, `starting`, `waiting`, `saving`, `done`, `denied`, `expired` or `failed`. Only the tab in control gets `user_code` and `url`. A problem says why the panel cannot sign in or out on this computer. |
+| POST | `/api/hub/login` | Ask Hugging Face for a code, or return the one that waits. 409 with `error` while a transfer or the start of a training uses the login. |
+| POST | `/api/hub/login/cancel` | Forget the code. One approved later is not saved. |
+| POST | `/api/hub/logout` | Remove the login in use from this computer. Other saved logins stay. |
 | POST | `/api/datasets/{name}/hub-check?dataset_id=...` | Operator only. Check the recorded upload and return `{state, checked_at, detail}`. A stale or ambiguous selection returns 409. |
 | POST | `/api/import/folders` | Operator only. Optional `path`. Returns `path`, `parent`, `shortcuts`, up to 500 `folders` with name, path and dataset flag, and `truncated`. Forbidden paths return 403, missing folders 404. |
 | POST | `/api/import/preview` | Operator only. Send `{source: "folder", path}` or `{source: "hub", repo_id, revision?}`. Returns `plan` with name suggestion, counts, sizes, cameras, tasks, warnings, training problems, blocking problems, pinned revision and approval. Unreadable sources return 409. |
