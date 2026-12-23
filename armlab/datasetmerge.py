@@ -19,8 +19,8 @@ from typing import Any
 
 from armlab import datasets_tools, episodechecks
 from armlab.recording import read_sidecar
+from armlab.transfer_files import MIXED, SOURCES
 
-SOURCES = ("real", "sim", "mock")
 CAMERA = "observation.images."
 JOINTS = (episodechecks.ACTION, episodechecks.STATE)
 # How a video was encoded: the only part of its info that LeRobot lets differ in a merge.
@@ -84,7 +84,7 @@ class Comparison:
 
 
 @dataclass
-class _Dataset:
+class Dataset:
     """What one dataset says about itself. Fields of a wrong type are in ``unusable`` only."""
 
     name: str
@@ -98,6 +98,7 @@ class _Dataset:
     source: str | None = None
     calibration: str | None = None
     tasks: list[str] = field(default_factory=list)
+    lengths: dict[int, int] = field(default_factory=dict)  # episode -> frames
     prints: dict[int, str] | None = None  # episode -> fingerprint; None: could not be read
 
     @property
@@ -108,6 +109,11 @@ class _Dataset:
 def compare(paths: list[Path]) -> Comparison:
     """Compare closed datasets. ImportError without pyarrow and av; CompareError when there is
     nothing to compare. The caller makes sure that nobody is writing to them."""
+    return inspect(paths)[1]
+
+
+def inspect(paths: list[Path]) -> tuple[list[Dataset], Comparison]:
+    """``compare``, and what was read of each dataset on the way."""
     import av  # noqa: F401 - without it every video would look damaged
     import pyarrow.parquet  # noqa: F401
 
@@ -125,7 +131,7 @@ def compare(paths: list[Path]) -> Comparison:
     _compare_calibration(datasets, result)
     _compare_episodes(datasets, result)
     _compare_contents(datasets, result)
-    return result
+    return datasets, result
 
 
 # ---------------------------------------------------------------- reading one dataset
@@ -142,7 +148,7 @@ def _refuse_repeated(paths: list[Path]) -> None:
                 raise CompareError(f"{other} and {path} are the same dataset")
 
 
-def _open(paths: list[Path]) -> list[_Dataset]:
+def _open(paths: list[Path]) -> list[Dataset]:
     # The folder's own name also for "." and ".."; a link keeps the name it was given.
     names = [os.path.basename(os.path.abspath(p)) for p in paths]
     folders = [name.casefold() for name in names]
@@ -154,7 +160,7 @@ def _open(paths: list[Path]) -> list[_Dataset]:
             continue
         if folders.count(name.casefold()) > 1:
             name = str(path)
-        found.append(_describe(_Dataset(name, path, info, read_sidecar(path))))
+        found.append(_describe(Dataset(name, path, info, read_sidecar(path))))
     if unreadable:
         raise CompareError(
             f"{datasets_tools.INFO} is missing or unreadable in {', '.join(unreadable)}"
@@ -170,7 +176,7 @@ def _count(value: Any) -> int | None:
     return value if _is_number(value) and isinstance(value, int) and value >= 0 else None
 
 
-def _describe(d: _Dataset) -> _Dataset:
+def _describe(d: Dataset) -> Dataset:
     fps = d.info.get("fps")
     if not (_is_number(fps) and 0 < fps < float("inf")):
         d.unusable["fps"] = fps
@@ -190,7 +196,7 @@ def _describe(d: _Dataset) -> _Dataset:
     d.episodes = _count(d.info.get("total_episodes"))
     d.frames = _count(d.info.get("total_frames"))
     source = d.side.get("source")
-    d.source = source if isinstance(source, str) and source in SOURCES else None
+    d.source = source if isinstance(source, str) and source in (*SOURCES, MIXED) else None
     calibration = d.side.get("calibration")
     follower = calibration.get("follower") if isinstance(calibration, dict) else None
     d.calibration = follower if isinstance(follower, str) and follower else None
@@ -211,7 +217,7 @@ def _feature_problems(feature: Any) -> dict[str, Any]:
     return problems
 
 
-def _summary(d: _Dataset) -> Summary:
+def _summary(d: Dataset) -> Summary:
     robot = d.info.get("robot_type")
     return Summary(
         name=d.name,
@@ -229,7 +235,7 @@ def _summary(d: _Dataset) -> Summary:
     )
 
 
-def _check(d: _Dataset, result: Comparison) -> None:
+def _check(d: Dataset, result: Comparison) -> None:
     """What stands in the way of using this dataset at all, and what is worth knowing."""
 
     def block(code: str, message: str) -> None:
@@ -297,7 +303,7 @@ def _check(d: _Dataset, result: Comparison) -> None:
         warn("timing", f"{d.name} has timing problems in {word} {_ranges(late)}.")
 
 
-def _late_episodes(d: _Dataset) -> list[int]:
+def _late_episodes(d: Dataset) -> list[int]:
     episodes = d.side.get("episodes")
     marked = {
         _count(e.get("index"))
@@ -307,7 +313,7 @@ def _late_episodes(d: _Dataset) -> list[int]:
     return sorted(i for i in marked if i is not None and (d.episodes is None or i < d.episodes))
 
 
-def _read_episodes(d: _Dataset) -> None:
+def _read_episodes(d: Dataset) -> None:
     """The task texts, and the fingerprint of every episode's joint values."""
     import pyarrow.parquet as pq
 
@@ -317,8 +323,22 @@ def _read_episodes(d: _Dataset) -> None:
     rows.sort(key=lambda row: row["episode_index"])
     tasks = [t for row in rows for t in row.get("tasks") or [] if isinstance(t, str)]
     d.tasks = list(dict.fromkeys(tasks))
+    d.lengths = {row["episode_index"]: row["length"] for row in rows}
+    d.prints = _fingerprints(d.path, d.info, rows)
 
-    files = datasets_tools._Files(d.path, d.info)
+
+def episode_prints(path: Path) -> dict[int, str]:
+    """The fingerprint of every episode of a dataset that passed its check, in order."""
+    info = datasets_tools._read_json(path / datasets_tools.INFO)
+    dataset = Dataset(path.name, path, info or {}, {})
+    _read_episodes(dataset)
+    return dataset.prints or {}
+
+
+def _fingerprints(path: Path, info: dict, rows: list[dict]) -> dict[int, str]:
+    import pyarrow.parquet as pq
+
+    files = datasets_tools._Files(path, info)
     wanted = defaultdict(set)  # imported datasets keep many episodes in one file
     for row in rows:
         wanted[files.data_path(row)].add(row["episode_index"])
@@ -332,7 +352,7 @@ def _read_episodes(d: _Dataset) -> None:
         for index, found in frames.items():
             found.sort(key=lambda row: row["frame_index"])
             prints[index] = episodechecks.fingerprint(*([r[k] for r in found] for k in JOINTS))
-    d.prints = dict(sorted(prints.items()))
+    return dict(sorted(prints.items()))
 
 
 # ---------------------------------------------------------------- wording
@@ -345,7 +365,7 @@ class _Absent:
 ABSENT = _Absent()
 
 
-def _record(code: str, message: str, datasets: list[_Dataset]) -> dict[str, Any]:
+def _record(code: str, message: str, datasets: list[Dataset]) -> dict[str, Any]:
     return {"code": code, "message": message, "datasets": [d.name for d in datasets]}
 
 
@@ -383,18 +403,18 @@ def _key(value: Any) -> str:
     return json.dumps(plain(value), sort_keys=True)
 
 
-Values = list[tuple[_Dataset, Any]]
+Values = list[tuple[Dataset, Any]]
 
 
-def _groups(values: Values) -> list[tuple[Any, list[_Dataset]]]:
+def _groups(values: Values) -> list[tuple[Any, list[Dataset]]]:
     """Every different value once, with the datasets that have it, in the order given."""
-    groups: dict[str, tuple[Any, list[_Dataset]]] = {}
+    groups: dict[str, tuple[Any, list[Dataset]]] = {}
     for dataset, value in values:
         groups.setdefault(_key(value), (value, []))[1].append(dataset)
     return list(groups.values())
 
 
-def _listing(groups: list[tuple[Any, list[_Dataset]]], show: Callable[[Any], str] = _show) -> str:
+def _listing(groups: list[tuple[Any, list[Dataset]]], show: Callable[[Any], str] = _show) -> str:
     texts = [show(value) for value, _ in groups]
     if len(set(texts)) < len(texts):  # a short form must not hide the difference
         texts = [_raw(value) for value, _ in groups]
@@ -432,7 +452,7 @@ def _ranges(indices: list[int]) -> str:
 # ---------------------------------------------------------------- comparing
 
 
-def _compare_general(datasets: list[_Dataset], result: Comparison) -> None:
+def _compare_general(datasets: list[Dataset], result: Comparison) -> None:
     for key, what in (
         ("fps", "The frame rates differ"),
         ("robot_type", "The robot types differ"),
@@ -483,7 +503,7 @@ def _fields(feature: dict) -> tuple[dict[str, Any], dict[str, Any]]:
     return fields, video
 
 
-def _compare_features(datasets: list[_Dataset], result: Comparison) -> None:
+def _compare_features(datasets: list[Dataset], result: Comparison) -> None:
     blockers = result.blockers
     readable = [d for d in datasets if "features" not in d.unusable]
     all_features = {d.name: d.info["features"] for d in readable}
@@ -576,7 +596,7 @@ def _unexplained(values: Values, causes: list[Any]) -> Values:
     return [(d, value) for d, value in values if d.name in left]
 
 
-def _compare_calibration(datasets: list[_Dataset], result: Comparison) -> None:
+def _compare_calibration(datasets: list[Dataset], result: Comparison) -> None:
     # The same degrees are another pose after a new calibration. A simulated arm has none, and
     # a dataset that does not say where it was recorded may well be real.
     arms = [d for d in datasets if not d.simulated]
@@ -595,7 +615,7 @@ def _compare_calibration(datasets: list[_Dataset], result: Comparison) -> None:
         )
 
 
-def _compare_episodes(datasets: list[_Dataset], result: Comparison) -> None:
+def _compare_episodes(datasets: list[Dataset], result: Comparison) -> None:
     """The same recording in two datasets would count twice in training."""
     where: dict[str, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
     for position, d in enumerate(datasets):
@@ -620,7 +640,7 @@ def _compare_episodes(datasets: list[_Dataset], result: Comparison) -> None:
         )
 
 
-def _compare_contents(datasets: list[_Dataset], result: Comparison) -> None:
+def _compare_contents(datasets: list[Dataset], result: Comparison) -> None:
     warnings = result.warnings
     sized = [(d, d.episodes) for d in datasets if d.episodes]
     counts = [n for _, n in sized]

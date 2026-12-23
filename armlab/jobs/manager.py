@@ -19,6 +19,7 @@ from armlab.jobs import (
     Store,
     _dataset_has_job,
     busy_dataset,
+    held_names,
     import_stage,
     now,
     runner_identity,
@@ -58,8 +59,8 @@ class JobManager:
         self._model_running = model_running
         self._lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
-        # dataset of every queued or live job (job id -> name), for the worker thread
-        self._busy_jobs: dict[str, str] = {}
+        # datasets of every queued or live job (job id -> names), for the worker thread
+        self._busy_jobs: dict[str, frozenset[str]] = {}
         self._quit = threading.Event()
         self._thread: threading.Thread | None = None
         self._paused = False
@@ -120,24 +121,27 @@ class JobManager:
             raise Refused(f"unknown job kind {kind!r}")
         with self._lock, self.store.transaction():
             self.ensure_ready()
-            if dataset and (busy_dataset(dataset, self.store) or self._known_busy(dataset)):
-                raise Refused(f"another job or command is working on {dataset!r}")
+            names = [dataset] if dataset else []
+            names += [Path(p).name for p in params.get("paths") or []]
+            for name in names:
+                if busy_dataset(name, self.store) or self._known_busy(name):
+                    raise Refused(f"another job or command is working on {name!r}")
             record = self.store.new(kind, dataset, params)
-            if dataset:
-                self._busy_jobs[record["id"]] = same_name(Path(dataset).name)
+            if names:
+                self._busy_jobs[record["id"]] = held_names(dataset, params)
             if self._recording() is not None:
                 # A recording began while this was being queued. Whichever of the two looks
                 # second sees the other: the recording sets its name before it reads this set.
                 record.update(state="cancelled", finished_at=now(), message="a recording began")
                 self.store.write(record)
                 raise Refused("finish the recording first")
-            if dataset:
-                with self.store.foreground_lock(Path(dataset).name) as free:
+            for name in names:
+                with self.store.foreground_lock(Path(name).name) as free:
                     if not free:  # a delete or a recording start took the name meanwhile
                         record.update(state="cancelled", finished_at=now(), message="busy")
                         self.store.write(record)
                         self._busy_jobs.pop(record["id"], None)
-                        raise Refused(f"another job or command is working on {dataset!r}")
+                        raise Refused(f"another job or command is working on {name!r}")
             log.info("job %s queued: %s %s", record["id"], kind, dataset or "")
             self._start_next()
         return record
@@ -161,7 +165,7 @@ class JobManager:
             yield free and not (thorough and _dataset_has_job(name, self.store))
 
     def _known_busy(self, name: str) -> bool:
-        return same_name(Path(name).name) in set(self._busy_jobs.values())
+        return any(same_name(Path(name).name) in names for names in self._busy_jobs.values())
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         record = self.store.request_cancel(job_id)
@@ -173,7 +177,7 @@ class JobManager:
         """Mark jobs whose process died, then start the next waiting one."""
         cleanup = []
         with self._lock, self.store.transaction():
-            busy: dict[str, str] = {}
+            busy: dict[str, frozenset[str]] = {}
             records, unreadable = self.store.scan()
             for record in records:
                 job_id = record["id"]
@@ -183,7 +187,7 @@ class JobManager:
                     self._procs.pop(job_id, None)
                 pid = record.get("pid")
                 if record["state"] == "queued" and pid is None:
-                    busy[job_id] = self._name(record)
+                    busy[job_id] = held_names(record["dataset"], record.get("params"))
                     continue
                 transfer = self.store.transfer_path(job_id)
                 active = record["state"] in ACTIVE
@@ -200,7 +204,7 @@ class JobManager:
                     # proves the job is over; otherwise keep the dataset and the staging copy.
                     state = isinstance(pid, int) and oscompat.pid_alive(pid)
                 if state:
-                    busy[job_id] = self._name(record)
+                    busy[job_id] = held_names(record["dataset"], record.get("params"))
                     continue
                 if stage is not None:
                     cleanup.append((stage, job_id))
@@ -220,9 +224,9 @@ class JobManager:
             for job_id in unreadable:  # not readable just now: keep what it held before
                 if job_id in self._busy_jobs:
                     busy.setdefault(job_id, self._busy_jobs[job_id])
-                elif guessed := self.store.guess_dataset(job_id):  # never read: ask the raw text
-                    busy.setdefault(job_id, same_name(Path(guessed).name))
-            self._busy_jobs = {job_id: name for job_id, name in busy.items() if name}
+                elif guessed := self.store.guess_datasets(job_id):  # never read: the raw text
+                    busy.setdefault(job_id, guessed)
+            self._busy_jobs = {job_id: names for job_id, names in busy.items() if names}
             self._prune(records)
             if not unreadable:  # with a record missing, the queue is not known: start nothing
                 self._start_next(records)
@@ -231,10 +235,6 @@ class JobManager:
                 import_stage.remove(stage, stage.parent, job_id)
             except (OSError, RuntimeError):
                 log.warning("could not remove staging files for import %s", job_id)
-
-    @staticmethod
-    def _name(record: dict[str, Any]) -> str:
-        return same_name(Path(record["dataset"]).name) if record.get("dataset") else ""
 
     def _prune(self, records: list[dict[str, Any]]) -> None:
         """Keep the newest finished jobs; the history would otherwise grow for ever."""

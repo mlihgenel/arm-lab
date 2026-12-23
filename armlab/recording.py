@@ -295,6 +295,8 @@ def append_problem(
     side = read_sidecar(path)
     if "imported" in side:
         return "added datasets cannot be continued"
+    if "merged" in side:
+        return "merged datasets cannot be continued: record a new one and merge it"
     if not side:
         return "only datasets recorded with arm-lab can be continued"
     status = side.get("recording_status")

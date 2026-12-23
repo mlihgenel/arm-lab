@@ -313,6 +313,28 @@ was recorded on a real or a simulated arm is shown as `not recorded`.
 The exit code is 0 when they can be merged, 1 when they cannot, and 2 when they could not be
 compared, for example when one is missing, unreadable or being recorded.
 
+### Merge datasets
+
+```bash
+armlab dataset merge <name> <name> --output <new name> --dry-run   # only show what would be made
+armlab dataset merge <name> <name> --output <new name>
+```
+
+This makes a new dataset in the writable folder. It starts only when `compare` finds no reason
+against it; the originals are read, never changed, and compared with their earlier state at the end.
+Merging needs LeRobot 0.7: on a computer with LeRobot 0.4, copy the datasets to the one you train
+from. A merged dataset cannot be continued: record a new one and merge that.
+
+arm-lab's record of the new dataset (`meta/armlab.json`) names the originals and, for every episode,
+which original and which source (real, simulated or mock) it is from. This stays right when episodes
+are deleted, and goes along when the dataset is uploaded or copied, without the originals' names.
+
+Real and simulated datasets can be merged. The summary then counts frames, because training picks
+frames: "15 real + 60 simulated episodes, 80% of the frames are simulated." A model of such a dataset
+starts where the real episodes began and is checked against the real arm's calibration, so that
+calibration must be known. If only some of the datasets say where they were recorded, say it for the
+others with `--source <name>=real` (or `sim`, `mock`); it is never guessed.
+
 ### Check a dataset revision
 
 ```bash

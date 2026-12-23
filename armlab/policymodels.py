@@ -21,6 +21,7 @@ from armlab.hw.base import JOINTS
 from armlab.jobs import now
 from armlab.policy import PolicyClient, RunnableModel, fake_command, model_command
 from armlab.policy_server import FAULTS
+from armlab.transfer_files import MIXED, SOURCES
 
 log = logging.getLogger(__name__)
 
@@ -84,13 +85,18 @@ def facts(config: dict[str, Any], data: Path) -> dict[str, Any]:
 
 
 def _start(data: Path) -> dict[str, float]:
-    """The middle of where the arm was in the first frame of each episode."""
+    """The middle of where the arm was in the first frame of each episode; in a dataset that also
+    has simulated ones, of each real episode."""
     import numpy as np
     import pyarrow.parquet as pq
 
+    wanted = _real_episodes(data)
+    columns = ["observation.state", "frame_index"] + ([] if wanted is None else ["episode_index"])
     first: list[list[float]] = []
     for path in sorted((data / "data").rglob("*.parquet")):
-        table = pq.ParquetFile(path).read(columns=["observation.state", "frame_index"])
+        table = pq.ParquetFile(path).read(columns=columns)
+        if wanted is not None:
+            table = table.filter([e in wanted for e in table.column("episode_index").to_pylist()])
         states = table.column("observation.state").to_pylist()
         frames = table.column("frame_index").to_pylist()
         first += [state for state, frame in zip(states, frames, strict=True) if frame == 0]
@@ -102,12 +108,45 @@ def _start(data: Path) -> dict[str, float]:
     return dict(zip(JOINTS, map(float, middle), strict=True))
 
 
-def _calibration(data: Path) -> str | None:
-    try:
-        sha = recording.read_sidecar(data)["calibration"]["follower"]
-    except (KeyError, TypeError):  # recorded with another program
+def _episode_sources(side: dict[str, Any]) -> dict[int, str]:
+    rows = side.get("episodes")
+    return {
+        row["index"]: row["source"]
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict)
+        and type(row.get("index")) is int
+        and isinstance(row.get("source"), str)
+        and row["source"] in SOURCES
+    }
+
+
+def _is_mixed(side: dict[str, Any]) -> bool:
+    return side.get("source") == MIXED or len(set(_episode_sources(side).values())) > 1
+
+
+def _real_episodes(data: Path) -> set[int] | None:
+    """The real episodes of a mixed dataset; None: all of them count. ValueError if it does not
+    say which they are: simulated ones would silently move the start."""
+    side = recording.read_sidecar(data)
+    if not _is_mixed(side):
         return None
-    return sha if isinstance(sha, str) and sha else None
+    found = _episode_sources(side)
+    if found.keys() != set(range(recording.episodes_in(data) or 0)):
+        raise ValueError("The data of this model does not say which of its episodes are real")
+    return {index for index, source in found.items() if source == "real"} or None
+
+
+def _calibration(data: Path) -> str | None:
+    side = recording.read_sidecar(data)
+    try:
+        sha = side["calibration"]["follower"]
+    except (KeyError, TypeError):  # recorded with another program
+        sha = None
+    if isinstance(sha, str) and sha:
+        return sha
+    if _is_mixed(side):  # the check before a run would be skipped
+        raise ValueError("The data of this model does not say how the real arm was calibrated")
+    return None
 
 
 def write(run_id: str, found: dict[str, Any]) -> None:

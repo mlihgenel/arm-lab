@@ -274,11 +274,30 @@ def _inspect(api, repo_id: str, private: bool, entries) -> tuple[Any, dict]:
 def card_license(path: Path, requested: str, *, explicit=False) -> str | None:
     if explicit:
         return requested
-    imported = read_sidecar(path).get("imported")
-    if not isinstance(imported, dict):
+    side = read_sidecar(path)
+    own = not isinstance(side.get("imported"), dict)
+    added = added_licenses(side)
+    if not added:
         return requested
-    value = imported.get("license")
+    values = {*added, requested} if own and len(added) < len(_merged(side)) else set(added)
+    value = values.pop() if len(values) == 1 else None
     return value if isinstance(value, str) and re.fullmatch(r"[a-z0-9.-]{1,40}", value) else None
+
+
+def _merged(side: dict) -> list[dict]:
+    merged = side.get("merged")
+    sources = merged.get("sources") if isinstance(merged, dict) else None
+    return [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
+
+
+def added_licenses(side: dict) -> list[str | None]:
+    """The license (None: unknown) of the dataset if it was added from elsewhere, or of every
+    added one that was merged into it. Empty: all of it was recorded by this user."""
+    if isinstance(side.get("imported"), dict):
+        found = [side["imported"]]
+    else:
+        found = [s["imported"] for s in _merged(side) if isinstance(s.get("imported"), dict)]
+    return [f.get("license") if isinstance(f.get("license"), str) else None for f in found]
 
 
 def preview(params: dict) -> dict:
@@ -293,7 +312,7 @@ def preview(params: dict) -> dict:
         ready_dataset(path)
         api = HfApi()
         plan = _inspect(api, repo_id, private, entries)[1]
-        if not private and read_sidecar(path).get("imported"):
+        if not private and added_licenses(read_sidecar(path)):
             plan.setdefault("warnings", []).append("Share it only if its owner allows it.")
         previous = transfer_history(path).get("hub")
         if isinstance(previous, dict) and previous.get("repo_id") == repo_id:

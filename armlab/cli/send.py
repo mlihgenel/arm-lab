@@ -89,7 +89,7 @@ def _send(args: argparse.Namespace, path: Path) -> int:
     if args.license is not None:
         params["license"] = args.license
     try:
-        if args.public and hub.read_sidecar(path).get("imported"):
+        if args.public and hub.added_licenses(hub.read_sidecar(path)):
             print("Share it only if its owner allows it.")
         result = hub.run(params, Console())
     except ImportError as exc:
