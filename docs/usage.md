@@ -37,6 +37,8 @@ The `--sim` flag is for local agents.
 If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
 the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
 calibration; the choice is kept, and joint values do not change.
+**Reset scene** puts the cube in a new place for another try, also during teleop; the arm stays
+connected and does not move.
 The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
 gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
 **Behind**, **Side**, and **Top** switch the table camera angle (persisted across reconnects).

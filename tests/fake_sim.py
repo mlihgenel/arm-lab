@@ -24,6 +24,7 @@ def _send_state(
     cameras: dict[str, tuple[int, int]],
     stamp: int,
     age_s: float,
+    scene: dict[str, int],
 ) -> None:
     frames_meta: dict[str, dict[str, Any]] = {}
     arrays: list[np.ndarray] = []
@@ -34,7 +35,13 @@ def _send_state(
     with lock:
         protocol.send(
             out,
-            {"type": "state", "seq": seq, "qpos": dict(qpos), "frames": frames_meta},
+            {
+                "type": "state",
+                "seq": seq,
+                "qpos": dict(qpos),
+                "frames": frames_meta,
+                "scene": scene,
+            },
             *arrays,
         )
 
@@ -45,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--camera", action="append", default=[])  # name:WxH
     parser.add_argument("--pid-file", default="")
     parser.add_argument("--init-pan", type=float, default=0.0)
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
 
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -117,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     target = dict(qpos)
     last_seq = 0
     last_ctrl_seq = 0
+    scene = {"seed": args.seed, "resets": 0}
     torque_on = True
     holding = False
     last_cmd_at = time.monotonic()
@@ -168,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
                         torque_on = bool(msg.get("on", True))
                         if not torque_on:
                             target = dict(qpos)
+                    elif mtype == "reset":
+                        last_seq = seq
+                        scene.update(seed=int(msg["seed"]), resets=scene["resets"] + 1)
         except (EOFError, OSError, ValueError):
             if args.fault != "ignore_close":
                 stopped.set()
@@ -188,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     reader.start()
 
     if args.fault in ("corrupt", "oversized", "truncated"):
-        _send_state(out, lock, 0, qpos, cameras, 1, 0.002)
+        _send_state(out, lock, 0, qpos, cameras, 1, 0.002, dict(scene))
         time.sleep(0.03)
         if args.fault == "corrupt":
             out.write(b"\x05\x00\x00\x00{bad!")
@@ -219,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                     qpos[j] += (target[j] - qpos[j]) * 0.5
             seq_now = last_seq
             qpos_now = dict(qpos)
+            scene_now = dict(scene)
 
         if args.fault == "pause_500ms" and sent_once and not paused_once and seq_now > 0:
             paused_once = True
@@ -252,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             bad_cams = cameras
 
         try:
-            _send_state(out, lock, seq_now, qpos_now, bad_cams, stamp, age_s)
+            _send_state(out, lock, seq_now, qpos_now, bad_cams, stamp, age_s, scene_now)
         except OSError:
             break
         sent_once = True

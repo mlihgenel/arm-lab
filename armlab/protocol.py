@@ -55,6 +55,7 @@ class CommandType(str, Enum):
     POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
     SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
+    SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
     CAMERA_RECONNECT = "camera_reconnect"
 
 

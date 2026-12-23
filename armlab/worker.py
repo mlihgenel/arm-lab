@@ -977,6 +977,8 @@ class Worker:
             return self._preview_set(cmd)
         if t == CommandType.SIM_GRIPPER:
             return self._sim_gripper(cmd)
+        if t == CommandType.SIM_RESET:
+            return self._sim_reset(cmd)
         if t == CommandType.CAMERA_RECONNECT:
             return self._camera_reconnect(cmd)
         if t == CommandType.RECORD_START:
@@ -2071,6 +2073,13 @@ class Worker:
                 return self._err(cmd, ErrorCode.INTERNAL, f"could not write {path}: {exc}")
         self.follower.set_gripper_turn(turn)
         log.info("simulated gripper turned to %d degrees", turn)
+        return self._ack(cmd)
+
+    def _sim_reset(self, cmd: Command) -> Result:
+        """Put the simulated cube in a new place; the arm and what it is doing stay."""
+        if not hasattr(self.follower, "reset_scene"):
+            return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated scene can be reset.")
+        log.info("simulated scene reset (seed %d)", self.follower.reset_scene())
         return self._ack(cmd)
 
     def _apply_preview(self) -> None:

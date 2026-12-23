@@ -1,9 +1,9 @@
 """MuJoCo simulation subprocess (``python -m armlab.sim.server``).
 
 Real-time physics runs in the main thread without ever waiting on the pipe or renderer.
-A background reader thread receives ``goal``, ``hold``, ``torque``, ``ping`` and ``close``;
-a renderer thread copies ``qpos`` into its own ``MjData`` and renders recording cameras first
-(dropping ``overview`` frames under load); a sender thread emits ~100 Hz ``state`` messages.
+A background reader thread receives ``goal``, ``hold``, ``torque``, ``reset``, ``ping`` and
+``close``; a renderer thread copies ``qpos`` into its own ``MjData`` and renders recording cameras
+first (dropping ``overview`` frames under load); a sender thread emits ~100 Hz ``state`` messages.
 """
 
 from __future__ import annotations
@@ -227,7 +227,7 @@ def run_server(
     max_w = max(t[2] for t in render_targets)
     max_h = max(t[3] for t in render_targets)
 
-    seed = args.seed if args.seed is not None else random.SystemRandom().randint(0, 2**31 - 1)
+    seed = args.seed if args.seed is not None else random.SystemRandom().randint(0, scene.MAX_SEED)
     log.info("sim server starting (seed=%d)", seed)
 
     try:
@@ -276,6 +276,8 @@ def run_server(
 
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
+    cube_seed, cube_resets = seed, 0
+    reset_probe = mujoco.MjData(model)
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
@@ -308,6 +310,7 @@ def run_server(
                         protocol.MSG_TORQUE,
                         protocol.MSG_ANGLE,
                         protocol.MSG_GRIPPER,
+                        protocol.MSG_RESET,
                     ):
                         if mtype in (protocol.MSG_HOLD, protocol.MSG_TORQUE):
                             pending_goal = None
@@ -404,6 +407,7 @@ def run_server(
                     continue
                 seq_now = applied_seq
                 qpos_now = dict(latest_qpos)
+                scene_now = {"seed": cube_seed, "resets": cube_resets}
                 frames_meta: dict[str, dict[str, Any]] = {}
                 arrays: list[np.ndarray] = []
                 for name, (rgb, copied_at, stamp) in list(latest_frames.items()):
@@ -423,6 +427,7 @@ def run_server(
                         "type": protocol.MSG_STATE,
                         "seq": seq_now,
                         "qpos": qpos_now,
+                        "scene": scene_now,
                         "frames": frames_meta,
                     },
                     *arrays,
@@ -516,6 +521,15 @@ def run_server(
                     elif c["type"] == protocol.MSG_GRIPPER:
                         if (turn := c.get("turn")) in scene.GRIPPER_TURNS:
                             model.body_quat[gripper_body] = scene.turned(gripper_quat, turn)
+                        applied_seq = max(applied_seq, seq)
+                    elif c["type"] == protocol.MSG_RESET:
+                        wanted = c.get("seed")
+                        if type(wanted) is int and 0 <= wanted <= scene.MAX_SEED:
+                            used = scene.reset_cube(model, data, reset_probe, wanted)
+                            if used is not None:
+                                with state_lock:  # the count and the picture change together
+                                    full_qpos[:] = data.qpos
+                                    cube_seed, cube_resets = used, cube_resets + 1
                         applied_seq = max(applied_seq, seq)
                 if goal is not None:
                     g_seq, g_pos = goal

@@ -425,6 +425,8 @@
   /* arm controls */
   .simback { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; justify-items: start; }
   .simback .why { margin: 0; }
+  .simback.pair { display: flex; flex-wrap: wrap; }
+  .simback.pair .why { flex-basis: 100%; }
   .simviews { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .mainrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
   .mainrow .btn { width: 100%; height: auto; min-height: var(--h-lg); padding: 4px 10px; white-space: normal; line-height: 1.2; }

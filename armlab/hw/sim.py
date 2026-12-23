@@ -12,6 +12,7 @@ import contextlib
 import logging
 import math
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -123,6 +124,8 @@ class SimArm:
         self._closing = False
         self._lost: str | None = None
         self._scene_id = "sim"
+        self._scene_seed: int | None = None
+        self._scene_resets = 0
         self._limits_rad: dict[str, tuple[float, float]] = dict(units.DEFAULT_LIMITS_RAD)
         self._stderr_tail: deque[str] = deque(maxlen=20)
         self._stderr_logged = False
@@ -164,6 +167,18 @@ class SimArm:
         with self._lock:
             return self._acked_seq
 
+    @property
+    def scene_seed(self) -> int | None:
+        """Seed of the cube's current place; None if the process does not tell."""
+        with self._lock:
+            return self._scene_seed
+
+    @property
+    def scene_resets(self) -> int:
+        """How many times the cube was put in a new place since connecting."""
+        with self._lock:
+            return self._scene_resets
+
     # ------------------------------------------------------------------ lifecycle
 
     def connect(self) -> None:
@@ -177,6 +192,8 @@ class SimArm:
             self._lost = None
             self._stderr_tail.clear()
             self._stderr_logged = False
+            self._scene_seed = None
+            self._scene_resets = 0
             self._seq = 0
             self._acked_seq = 0
             self._unacked.clear()
@@ -359,13 +376,16 @@ class SimArm:
             self._cond.notify_all()
         return sent
 
-    def _enqueue_ctrl(self, msg_type: str, extra: dict[str, Any] | None = None) -> None:
-        dropped = {c["seq"] for c in self._pending_ctrls if c["type"] == msg_type}
+    def _enqueue_ctrl(
+        self, msg_type: str, extra: dict[str, Any] | None = None, *, replace: bool = True
+    ) -> None:
+        """Queue a control message; ``replace`` drops waiting ones of the same type."""
+        dropped = {c["seq"] for c in self._pending_ctrls if replace and c["type"] == msg_type}
         if self._pending_goal is not None:
             dropped.add(self._pending_goal[0])
             self._pending_goal = None
         if dropped:
-            self._pending_ctrls = [c for c in self._pending_ctrls if c["type"] != msg_type]
+            self._pending_ctrls = [c for c in self._pending_ctrls if c["seq"] not in dropped]
             self._unacked = [(s, t) for (s, t) in self._unacked if s not in dropped]
         self._seq += 1
         msg: dict[str, Any] = {"type": msg_type, "seq": self._seq}
@@ -408,6 +428,19 @@ class SimArm:
             if self._connected and self._lost is None:
                 self._enqueue_ctrl(protocol.MSG_GRIPPER, {"turn": turn})
                 self._cond.notify_all()
+
+    def reset_scene(self, seed: int | None = None) -> int:
+        """Put the cube in the place of ``seed`` (random without one); the arm does not move.
+        Returns the seed asked for: ``scene_seed`` is a later one if the arm was in the way."""
+        if seed is None:
+            seed = random.SystemRandom().randint(0, scene.MAX_SEED)
+        elif type(seed) is not int or not 0 <= seed <= scene.MAX_SEED:
+            raise ValueError(f"seed must be an integer from 0 to {scene.MAX_SEED}, got {seed!r}")
+        self._require_alive()
+        with self._cond:
+            self._enqueue_ctrl(protocol.MSG_RESET, {"seed": seed}, replace=False)
+            self._cond.notify_all()
+        return seed
 
     def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
         self._require_alive()
@@ -620,6 +653,14 @@ class SimArm:
                 raise ValueError(f"sim state non-finite joint {j!r}")
             qpos[j] = fval
 
+        scene_raw = msg.get("scene")  # absent from older processes
+        if scene_raw is not None:
+            values = (
+                [scene_raw.get(k) for k in ("seed", "resets")] if type(scene_raw) is dict else []
+            )
+            if len(values) != 2 or any(type(v) is not int or v < 0 for v in values):
+                raise ValueError(f"invalid sim state scene: {scene_raw!r}")
+
         frames_meta = msg.get("frames") or {}
         if not isinstance(frames_meta, dict):
             raise ValueError("sim state frames must be a dict")
@@ -652,6 +693,8 @@ class SimArm:
                 self._goal_rad = dict(qpos)
                 self._has_state = True
             self._last_state_at = now
+            if scene_raw is not None:
+                self._scene_seed, self._scene_resets = values
             self._acked_seq = max(self._acked_seq, seq)
             self._unacked = [(s, t) for (s, t) in self._unacked if s > self._acked_seq]
             for name, (arr, ts, stamp) in decoded.items():

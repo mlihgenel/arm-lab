@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import random
 import xml.etree.ElementTree as ET
@@ -12,6 +13,8 @@ from typing import Any
 
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
+
+log = logging.getLogger("armlab.sim.scene")
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 SO101_XML = ASSETS_DIR / "so101.xml"
@@ -26,6 +29,9 @@ CUBE_HALF = 0.015
 CUBE_MASS = 0.02
 CUBE_RGBA = (0.90, 0.25, 0.20, 1.0)
 CUBE_JOINT = "cube_free"
+CUBE_START_Z = CUBE_HALF + 0.0005
+MAX_SEED = 2**31 - 1
+MAX_RESET_ATTEMPTS = 50
 
 # Open-top bin
 BIN_POS = (0.18, 0.17, 0.0)
@@ -122,6 +128,37 @@ def sample_cube_pose(seed: int) -> tuple[float, float, float]:
         yaw = rng.uniform(-math.pi, math.pi)
         return x, y, yaw
     raise RuntimeError(f"could not find valid cube pose in {MAX_PLACEMENT_ATTEMPTS} attempts")
+
+
+def _yaw_quat(yaw: float) -> tuple[float, float, float, float]:
+    return math.cos(yaw / 2.0), 0.0, 0.0, math.sin(yaw / 2.0)
+
+
+def reset_cube(model: Any, data: Any, probe: Any, seed: int) -> int | None:
+    """Put the cube at rest in the place of ``seed``, or of the next seed whose place is free.
+
+    Returns the seed used; None if no place was free, and the cube stays. ``probe`` is an
+    ``MjData`` for the contact checks: in ``data`` only the cube's position and velocity change.
+    """
+    import mujoco
+
+    joint = model.joint(CUBE_JOINT)
+    pos, vel = int(joint.qposadr[0]), int(joint.dofadr[0])
+    cube, table = model.geom("cube_geom").id, model.geom("table").id
+    probe.qpos[:] = data.qpos
+    for step in range(MAX_RESET_ATTEMPTS):
+        used = (seed + step) % (MAX_SEED + 1)
+        x, y, yaw = sample_cube_pose(used)
+        place = (x, y, CUBE_START_Z, *_yaw_quat(yaw))
+        probe.qpos[pos : pos + 7] = place
+        mujoco.mj_forward(model, probe)
+        pairs = probe.contact.geom
+        if not any(cube in pair and table not in pair for pair in pairs.tolist()):
+            data.qpos[pos : pos + 7] = place
+            data.qvel[vel : vel + 6] = 0.0
+            return used
+    log.warning("no free place for the cube in %d attempts from seed %d", MAX_RESET_ATTEMPTS, seed)
+    return None
 
 
 # The model's gripper opens up and down when the wrist roll reads 0. Where a real arm reads 0 comes
@@ -274,14 +311,12 @@ def build_scene_xml(
         )
 
     # 3 cm cube
-    cz = CUBE_HALF + 0.0005
-    qw = math.cos(yaw / 2.0)
-    qz = math.sin(yaw / 2.0)
+    qw, _, _, qz = _yaw_quat(yaw)
     cube_body = ET.SubElement(
         worldbody,
         "body",
         name="cube",
-        pos=f"{x:.6f} {y:.6f} {cz:.6f}",
+        pos=f"{x:.6f} {y:.6f} {CUBE_START_Z:.6f}",
         quat=f"{qw:.6f} 0 0 {qz:.6f}",
     )
     ET.SubElement(cube_body, "freejoint", name=CUBE_JOINT)
