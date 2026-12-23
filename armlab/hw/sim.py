@@ -93,9 +93,16 @@ class SimArm:
         ping_interval_s: float = PING_INTERVAL_S,
     ) -> None:
         self.cfg = cfg
-        self._command = (
-            list(command) if command is not None else [sys.executable, "-m", "armlab.sim.server"]
-        )
+        self._camera_cfgs: dict[str, CameraConfig] = dict(cameras or {})
+        if command is not None:
+            self._command = list(command)
+        else:
+            self._command = [sys.executable, "-m", "armlab.sim.server"]
+            for cam_name, cam_cfg in self._camera_cfgs.items():
+                self._command += [
+                    "--camera",
+                    f"{cam_name}:{cam_cfg.path}:{cam_cfg.width}x{cam_cfg.height}@{cam_cfg.fps}",
+                ]
         self._state_timeout_s = state_timeout_s
         self._start_timeout_s = start_timeout_s
         self._close_timeout_s = close_timeout_s
@@ -130,7 +137,6 @@ class SimArm:
         self._last_observed_stamps: dict[str, int] = {}
         self.dup_frames = 0
 
-        self._camera_cfgs: dict[str, CameraConfig] = dict(cameras or {})
         self.camera: tuple[str, SimCamera] | None = None
         self.extra_cameras: dict[str, SimCamera] = {}
         for i, (cam_name, cam_cfg) in enumerate(self._camera_cfgs.items()):

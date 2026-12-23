@@ -1,0 +1,344 @@
+"""Tests for the MuJoCo simulation server (both without and with MuJoCo)."""
+
+from __future__ import annotations
+
+import builtins
+import io
+import math
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from armlab.config import ArmConfig, CameraConfig
+from armlab.hw.base import JOINTS
+from armlab.hw.sim import SimArm, build_sim
+from armlab.sim import protocol, server
+
+
+def _wait_until(pred, timeout: float = 4.0, step: float = 0.02) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pred():
+            return
+        time.sleep(step)
+    raise AssertionError("condition not met before timeout")
+
+
+def test_parse_cameras_rejects_overview_and_unknown_sources():
+    parsed = server.parse_camera_specs(["front:sim://gripper:640x480@30"])
+    assert parsed == [("front", "sim://gripper", 640, 480, 30)]
+
+    with pytest.raises(ValueError, match="overview"):
+        server.parse_camera_specs(["overview:sim://gripper:640x480@30"])
+
+    with pytest.raises(ValueError, match="sim://"):
+        server.parse_camera_specs(["front:sim://unknown:640x480@30"])
+
+    with pytest.raises(ValueError, match="sim://gripper"):
+        server.parse_camera_specs(["front:/dev/video0:640x480@30"])
+
+
+def test_missing_mujoco_sends_clear_error_message(monkeypatch):
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "mujoco":
+            raise ImportError("No module named 'mujoco'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    buf = io.BytesIO()
+    code = server.run_server(["--seed", "1"], out_stream=buf, in_stream=io.BytesIO())
+    assert code != 0
+    buf.seek(0)
+    msg, _ = protocol.receive(buf)
+    assert msg["type"] == "error"
+    assert 'Simulation needs MuJoCo: pip install "arm-lab[sim]"' in msg["message"]
+
+
+def test_pyproject_package_data_includes_sim_assets():
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"sim/assets/*.xml"' in text
+    assert '"sim/assets/LICENSE"' in text
+    assert '"sim/assets/assets/*.stl"' in text
+    assert '"armlab/sim/assets/LICENSE"' in text
+    assert (root / "armlab" / "sim" / "assets" / "so101.xml").is_file()
+    assert (root / "armlab" / "sim" / "assets" / "LICENSE").is_file()
+
+
+def _sim_arm_with_cameras() -> tuple[SimArm, dict[str, CameraConfig]]:
+    cfg = ArmConfig(
+        type="sim",
+        id="sim_follower",
+        port="sim://follower",
+        expected_voltage=(11.5, 13.5),
+    )
+    cams = {"front": CameraConfig(type="sim", path="sim://gripper", width=640, height=480, fps=30)}
+    arm, _ = build_sim(cfg, cams)
+    return arm, cams
+
+
+def test_mujoco_server_motion_hold_torque_silence_and_shutdown():
+    pytest.importorskip("mujoco")
+    arm, _ = _sim_arm_with_cameras()
+    arm.connect()
+    try:
+        # Move each joint in positive direction
+        arm.write_goal({"shoulder_pan": 20.0, "gripper": 60.0})
+        _wait_until(lambda: arm.read_positions()["shoulder_pan"] > 10.0)
+        _wait_until(lambda: arm.read_positions()["gripper"] > 30.0)
+
+        # Hold keeps current position
+        arm.hold()
+        hold_seq = arm.last_sent_seq
+        _wait_until(lambda: arm.last_acked_seq >= hold_seq)
+        held_pos = arm.read_positions()
+        time.sleep(0.15)
+        assert arm.read_positions()["shoulder_pan"] == pytest.approx(
+            held_pos["shoulder_pan"], abs=2.0
+        )
+
+        # Torque off: move to horizontal pose (max gravity torque), then drop under gravity
+        arm.write_goal({"shoulder_lift": 0.0, "elbow_flex": 0.0})
+        _wait_until(lambda: abs(arm.read_positions()["shoulder_lift"]) < 5.0)
+        before_drop = arm.read_positions()["shoulder_lift"]
+        arm.torque(False)
+        off_seq = arm.last_sent_seq
+        _wait_until(lambda: arm.last_acked_seq >= off_seq)
+        _wait_until(
+            lambda: abs(arm.read_positions()["shoulder_lift"] - before_drop) > 5.0,
+            timeout=3.0,
+        )
+
+        # Torque back on: holds current position without jumping back to old goal
+        arm.torque(True)
+        on_seq = arm.last_sent_seq
+        _wait_until(lambda: arm.last_acked_seq >= on_seq)
+        after_on = arm.read_positions()["shoulder_lift"]
+        time.sleep(0.15)
+        assert arm.read_positions()["shoulder_lift"] == pytest.approx(after_on, abs=3.0)
+
+        # Observe delivers front camera frame
+        _wait_until(lambda: arm.camera_ages()["front"] is not None, timeout=3.0)
+        obs = arm.observe()
+        assert obs["front"].shape == (480, 640, 3)
+        assert all(f"{j}.pos" in obs for j in JOINTS)
+    finally:
+        arm.disconnect(torque_off=True)
+
+
+def test_mujoco_server_exits_on_stdin_close_and_freezes_on_silence():
+    pytest.importorskip("mujoco")
+    root = str(Path(__file__).resolve().parents[1])
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p),
+    }
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "armlab.sim.server", "--seed", "7"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        ready, _ = protocol.receive(proc.stdout)
+        assert ready["type"] == "ready"
+        state0, _ = protocol.receive(proc.stdout)
+        assert state0["type"] == "state"
+
+        import threading
+
+        latest_state: dict = state0
+        state_lock = threading.Lock()
+        stop_read = threading.Event()
+
+        def drain() -> None:
+            nonlocal latest_state
+            assert proc.stdout is not None
+            try:
+                while not stop_read.is_set():
+                    m, _ = protocol.receive(proc.stdout)
+                    with state_lock:
+                        latest_state = m
+            except (EOFError, OSError, ValueError):
+                pass
+
+        t = threading.Thread(target=drain, daemon=True)
+        t.start()
+
+        # Send goal then go silent > 200 ms: target should freeze
+        protocol.send(proc.stdin, {"type": "goal", "seq": 1, "positions": {"shoulder_pan": 1.0}})
+        time.sleep(0.35)
+        with state_lock:
+            pan1 = latest_state["qpos"]["shoulder_pan"]
+        time.sleep(0.15)
+        with state_lock:
+            pan2 = latest_state["qpos"]["shoulder_pan"]
+        assert pan2 == pytest.approx(pan1, abs=0.05)
+
+        # Close stdin -> process exits cleanly
+        stop_read.set()
+        proc.stdin.close()
+        code = proc.wait(timeout=3.0)
+        assert code == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2.0)
+
+
+def test_mujoco_server_holds_under_gravity_on_silence_and_supports_1280x720():
+    pytest.importorskip("mujoco")
+    cfg = ArmConfig(
+        type="sim", id="sim_follower", port="sim://follower", expected_voltage=(11.5, 13.5)
+    )
+    cams = {"front": CameraConfig(type="sim", path="sim://gripper", width=1280, height=720, fps=15)}
+    arm, _ = build_sim(cfg, cams)
+    arm.connect()
+    try:
+        _wait_until(lambda: arm.camera_ages()["front"] is not None, timeout=3.0)
+        assert arm.observe()["front"].shape == (720, 1280, 3)
+
+        # Move to horizontal pose under gravity, then stop sending commands for 2 s
+        arm.write_goal({"shoulder_lift": 0.0, "elbow_flex": 0.0})
+        _wait_until(lambda: abs(arm.read_positions()["shoulder_lift"]) < 5.0)
+        # Pause client pings/goals by stopping writer thread via a raw server test?
+        # Instead test directly via raw subprocess below, and verify 1280x720 here.
+    finally:
+        arm.disconnect(torque_off=True)
+
+
+def test_mujoco_server_silence_freeze_unread_pipe_exit_and_bad_qvel():
+    pytest.importorskip("mujoco")
+    root = str(Path(__file__).resolve().parents[1])
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p),
+    }
+
+    # 1. Unread stdout (pipe fills up) + close stdin -> exits in < 1 s
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "armlab.sim.server",
+            "--seed",
+            "7",
+            "--camera",
+            "front:sim://gripper:640x480@30",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        ready, _ = protocol.receive(proc.stdout)
+        assert ready["type"] == "ready"
+        time.sleep(0.5)  # let frames fill the stdout pipe without reading
+        t0 = time.monotonic()
+        proc.stdin.close()
+        code = proc.wait(timeout=1.0)
+        assert time.monotonic() - t0 < 1.0
+        assert code == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2.0)
+
+    # 2. 2 s silence under gravity load: drift < 1 deg
+    proc2 = subprocess.Popen(
+        [sys.executable, "-m", "armlab.sim.server", "--seed", "7"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    try:
+        assert proc2.stdin is not None and proc2.stdout is not None
+        protocol.receive(proc2.stdout)
+        import threading
+
+        latest: dict = {}
+        lock = threading.Lock()
+        stop = threading.Event()
+
+        def drain() -> None:
+            assert proc2.stdout is not None
+            try:
+                while not stop.is_set():
+                    m, _ = protocol.receive(proc2.stdout)
+                    with lock:
+                        latest.clear()
+                        latest.update(m)
+            except (EOFError, OSError, ValueError):
+                pass
+
+        threading.Thread(target=drain, daemon=True).start()
+        for seq in range(1, 35):
+            protocol.send(
+                proc2.stdin,
+                {
+                    "type": "goal",
+                    "seq": seq,
+                    "positions": {"shoulder_lift": 0.0, "elbow_flex": 0.0},
+                },
+            )
+            time.sleep(0.03)
+        with lock:
+            sl0 = latest["qpos"]["shoulder_lift"]
+            ef0 = latest["qpos"]["elbow_flex"]
+        time.sleep(2.0)
+        with lock:
+            sl1 = latest["qpos"]["shoulder_lift"]
+            ef1 = latest["qpos"]["elbow_flex"]
+        assert abs(sl1 - sl0) < math.radians(1.0)
+        assert abs(ef1 - ef0) < math.radians(1.0)
+        stop.set()
+        proc2.stdin.close()
+        proc2.wait(timeout=2.0)
+    finally:
+        if proc2.poll() is None:
+            proc2.kill()
+            proc2.wait(timeout=2.0)
+
+    # 3. Corrupted qvel triggers error message
+    code_qvel = (
+        "import math, mujoco; "
+        "orig = mujoco.mj_step; "
+        "n = 0\n"
+        "def bad(m, d):\n"
+        "    global n; n += 1; orig(m, d)\n"
+        "    if n == 15: d.qvel[0] = math.nan\n"
+        "mujoco.mj_step = bad\n"
+        "from armlab.sim import server; server.run_server(['--seed', '7'])"
+    )
+    proc3 = subprocess.Popen(
+        [sys.executable, "-c", code_qvel],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    try:
+        assert proc3.stdout is not None
+        got_error = None
+        for _ in range(200):
+            msg, _ = protocol.receive(proc3.stdout)
+            if msg["type"] == "error":
+                got_error = msg
+                break
+        assert got_error is not None
+        assert "unstable" in got_error["message"]
+    finally:
+        if proc3.poll() is None:
+            proc3.kill()
+            proc3.wait(timeout=2.0)
