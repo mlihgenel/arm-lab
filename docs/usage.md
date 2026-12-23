@@ -21,7 +21,8 @@ delivery, so check the confirmation.
 
 ## Simulation selection
 
-Install the optional simulation dependencies with `pip install "arm-lab[sim]"`.
+Install the optional simulation packages from a local clone with `pip install -e ".[sim]"`, or see
+[Install](install.md) for installing from GitHub.
 Use `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim` to select a
 virtual follower while retaining the configured leader. For a mock leader, use `--device sim`
 with `serve` or `start`, or `armlab open --local sim`. The panel displays **Simulation**.
@@ -33,7 +34,6 @@ The camera card defaults to **Table**, the unrecorded scene overview. Choose **R
 for the wrist camera. The snapshot follows the chosen view; camera health and recording
 observations remain tied to the recording camera. Only the operator can change the view.
 If the simulation stops, unlock if needed, then press **Connect** to start a new process.
-
 
 ## Panel tour
 
