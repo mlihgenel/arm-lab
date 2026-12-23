@@ -160,11 +160,16 @@ const recordMixin = {
     nameError() { return this.justRecorded() ? "" : this.recordFieldError("dataset"); },
     nameHint() { return this.justRecorded() ? T.justRecorded : T.datasetHint; },
     formValid() { return Object.values(this.formErrors()).every((x) => !x); },
+    recordingUnavailable() {
+      if (this.cfg && "recording_unavailable" in this.cfg) return this.cfg.recording_unavailable || "";
+      return this.status.sim || this.cfg?.sim ? T.recordWait : "";
+    },
     recordStartEnabled() {
-      return this.allowed("record_start") && this.formValid() && !this.restSaveConfirming;
+      return !this.recordingUnavailable() && this.allowed("record_start") && this.formValid() && !this.restSaveConfirming;
     },
     // Under Start recording: what is in the way, or what happens to the running teleop.
     recordNote() {
+      if (this.recordingUnavailable()) return this.recordingUnavailable();
       const { state, worker_stale: stale, transitioning } = this.status;
       if (stale) return T.workerOffline;
       if (this.pendingCommand) return this.pendingCommand === "record_start" ? T.recordOpening : T.recordWait;
@@ -177,7 +182,7 @@ const recordMixin = {
       return state === "TELEOP" ? T.recordFromTeleop : "";
     },
     checksHeading() {
-      if (!this.preflightReady()) return T.recordChecksTitle;
+      if (this.recordingUnavailable() || !this.preflightReady()) return T.recordChecksTitle;
       return `✔ ${["PARKING", "POLICY"].includes(this.status.state) ? T.checksPassed : T.readyToRecord}`;
     },
     async recordStart() {

@@ -104,6 +104,7 @@ const healthMixin = {
       return s.state !== "RESETTING" || this.phase() === "ready";
     },
     errorText(s = this.status) {
+      if (s.failure_hint === "sim_lost" || (s.sim && s.failure_hint === "port_swap")) return s.message || T.hints[s.failure_hint];
       const hint = s.failure_hint ? (T.hints[s.failure_hint] || s.failure_hint) : "";
       return [hint, s.message].filter(Boolean).join(" — ") || s.state;
     },

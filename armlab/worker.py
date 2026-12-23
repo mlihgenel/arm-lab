@@ -264,6 +264,9 @@ class Worker:
         self.follower = follower
         self.leader = leader
         self.camera = camera
+        self._overview = getattr(follower, "overview", None) if device.is_sim else None
+        self._overview_ok = False
+        self._preview_view = "table" if device.is_sim else "recorded"
 
         self._state = State.DISCONNECTED
         self._lock = threading.Lock()
@@ -488,10 +491,11 @@ class Worker:
     def camera_jpeg(self) -> bytes | None:
         """JPEG of the newest frame, or None. Safe from any thread: ``read_latest`` only peeks
         at the camera's lock-protected buffer (the documented exception to worker-only access)."""
-        if self.camera is None or not self._camera_ok:
+        camera = self._selected_preview_camera()
+        if camera is None:
             return None
         try:
-            frame, _ = self.camera.read_latest(max_age_ms=1000)
+            frame, _ = camera.read_latest(max_age_ms=1000)
             from armlab.preview import encode_jpeg
 
             return encode_jpeg(frame, quality=self.device.preview.quality)
@@ -509,8 +513,13 @@ class Worker:
         """Run ``callback`` after every new preview JPEG (preview thread); returns unsubscribe."""
         return self._preview_enc.subscribe(callback)
 
+    def _selected_preview_camera(self) -> CameraBackend | None:
+        if self._preview_view == "table":
+            return self._overview if self._overview_ok else None
+        return self.camera if self._camera_ok else None
+
     def preview_active(self) -> bool:
-        return self._camera_ok and self._effective_preview != "off"
+        return self._selected_preview_camera() is not None and self._effective_preview != "off"
 
     def datasets(self) -> list[dict]:
         follower_calib = self._calib.get("follower")
@@ -625,6 +634,7 @@ class Worker:
             "host": platform.node(),  # the computer the agent runs on, for the panel header
             "mock": d.is_mock,
             "sim": d.is_sim,
+            "recording_unavailable": self._recording_unavailable(),
             "robot": {"id": d.robot.id, "port": d.robot.port},
             "teleop": {"id": d.teleop.id, "port": d.teleop.port},
             "cameras": {
@@ -1038,9 +1048,18 @@ class Worker:
         except Exception as exc:  # noqa: BLE001
             # e.g. the leader is unplugged while the follower still holds from an earlier fault
             self._cleanup_hw(keep_follower_torque=True)
-            self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
+            if self.device.is_sim and (arm is self.follower or self.device.teleop.type == "mock"):
+                self._to_error(FailureHint.SIM_LOST, self._simulation_stopped(exc))
+            else:
+                self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
             return True
         self._open_extra_cameras()
+        if self._overview is not None:
+            try:
+                self._overview.connect()
+                self._overview_ok = True
+            except Exception as exc:  # noqa: BLE001 - an optional preview must not stop the arm
+                log.warning("table preview could not open: %s", exc)
         if self.camera is not None and self._camera_is_leaked():
             self._camera_problem = "Camera is still busy from an earlier reconnect."
             self._warning = self._camera_problem
@@ -1048,13 +1067,15 @@ class Worker:
             try:
                 self.camera.connect()
                 self._camera_ok = True
-                self._apply_preview()
-                self._preview_enc.attach(self.camera)
             except Exception as exc:  # noqa: BLE001
                 self._camera_ok = False
-                self._camera_problem = f"Could not open camera: {exc}"
+                name = "recorded view" if self.device.is_sim else "camera"
+                self._camera_problem = f"Could not open {name}: {exc}"
                 self._warning = self._camera_problem
                 log.warning("camera connect failed: %s", exc)
+
+        self._apply_preview()
+        self._preview_enc.attach(self._selected_preview_camera())
 
         if not self._check_voltages():
             return True
@@ -1097,6 +1118,11 @@ class Worker:
                     f"above the expected range ({lo:.1f}-{hi:.1f} V)."
                 )
                 hint = FailureHint.PORT_SWAP
+            if self.device.is_sim and (role == "follower" or cfg.type == "mock"):
+                msg = (
+                    f"Simulation {role} voltage is {h.voltage_v:.1f} V, "
+                    f"expected {lo:.1f}-{hi:.1f} V. Check the device voltage settings."
+                )
             self._cleanup_hw()
             self._to_error(hint, msg)
             return False
@@ -1201,6 +1227,12 @@ class Worker:
         self._camera_failures = 0
         self._camera_retry_at = 0.0
         self._comm_errors.clear()
+        self._overview_ok = False
+        if self._overview is not None:
+            try:
+                self._overview.disconnect()
+            except Exception as exc:  # noqa: BLE001 - the sim process is released below
+                log.warning("table preview disconnect failed: %s", exc)
         for _, arm, cfg in self._arms():
             try:
                 torque_off = True
@@ -1396,7 +1428,11 @@ class Worker:
         limit = OBS_MAX_FRAME_AGE_MS / 1000 if lost else CAMERA_SILENT_S
         stamp = self.camera.latest_timestamp()
         if stamp is None or time.perf_counter() - stamp > limit:
-            return CAMERA_SILENT_MSG
+            return (
+                "Recorded view sends no frames: reconnecting."
+                if self.device.is_sim
+                else CAMERA_SILENT_MSG
+            )
         return None
 
     def _extra_camera_ages(self) -> dict[str, float | None]:
@@ -1470,8 +1506,9 @@ class Worker:
         if self._camera_ok:  # it was working until now
             self._metrics["camera_drops"] = (self._metrics.get("camera_drops") or 0.0) + 1
             log.warning("camera stopped delivering frames; reconnecting")
-        self._camera_ok = False  # snapshot requests stop before the camera goes away
-        self._preview_enc.attach(None)
+        self._camera_ok = False  # the recording camera is being reopened
+        if self._preview_view == "recorded":
+            self._preview_enc.attach(None)
         self._camera_problem = CAMERA_RECONNECTING_MSG
         self._camera_job_error = None
         self._camera_job = threading.Thread(
@@ -1498,7 +1535,11 @@ class Worker:
             wait = CAMERA_RETRY_S[min(self._camera_failures, len(CAMERA_RETRY_S) - 1)]
             self._camera_failures += 1
             self._camera_retry_at = now + wait
-            self._camera_problem = f"Could not open camera: {error}. Trying again; check its cable."
+            self._camera_problem = (
+                f"Could not open recorded view: {error}. Trying again."
+                if self.device.is_sim
+                else f"Could not open camera: {error}. Trying again; check its cable."
+            )
             self._warning = self._camera_problem
             log.warning("camera reconnect failed (next try in %.0f s): %s", wait, error)
             return
@@ -1507,7 +1548,8 @@ class Worker:
         self._camera_problem = None
         self._camera_ok = True
         self._apply_preview()
-        self._preview_enc.attach(self.camera)
+        if self._preview_view == "recorded":
+            self._preview_enc.attach(self.camera)
         self._warning = None  # the next health check re-adds any arm warning
         if self._rec is not None:
             self._rec.camera_note = None
@@ -1571,6 +1613,22 @@ class Worker:
         recent = [t for t in self._comm_errors if now - t <= window]
         return len(recent) >= COMM_CONFIRM_N or self._port_gone()
 
+    @staticmethod
+    def _simulation_stopped(exc: Exception) -> str:
+        return (
+            "The simulation stopped. Unlock if needed, then press Connect to start a new one. "
+            f"Details: {exc}"
+        )
+
+    def _simulation_link_lost(self, exc: Exception) -> bool:
+        if not self.device.is_sim or not _is_comm_error(exc):
+            return False
+        if self.device.teleop.type == "mock":
+            return True
+        from armlab.hw.sim import SimLost
+
+        return isinstance(exc, SimLost)
+
     def _fail(self, exc: Exception) -> None:
         """Latch ERROR after an unexpected exception. Never raises: every step has its own guard,
         and the state is set before any dataset work."""
@@ -1578,6 +1636,7 @@ class Worker:
             self._streaming_failure(exc, "record")
             return
         comm = _is_comm_error(exc)
+        sim_lost = self._simulation_link_lost(exc)
         latched = self._latched()
         recording = self._state == State.RECORDING
         if comm and not self._bus_lost():
@@ -1586,10 +1645,14 @@ class Worker:
                 # A hold that did not reach the arm must not leave the follower following: lock it
                 # like a failed STOP (torque stays on) and say so.
                 self._latch_estop()
-                self._error_msg = (
-                    "A bus error left the arm without a confirmed hold: emergency stop is "
-                    "latched (torque is on). Check the cable, then unlock."
-                )
+                if sim_lost:
+                    self._failure_hint = FailureHint.SIM_LOST
+                    self._error_msg = self._simulation_stopped(exc)
+                else:
+                    self._error_msg = (
+                        "A bus error left the arm without a confirmed hold: emergency stop is "
+                        "latched (torque is on). Check the cable, then unlock."
+                    )
                 self._abort_recording_safely("bus error", recording)
             return
         log.error("worker error: %r", exc)
@@ -1605,7 +1668,14 @@ class Worker:
                     self._cleanup_hw(keep_follower_torque=True)
                 except Exception:  # noqa: BLE001
                     log.exception("releasing the hardware after failure failed")
-        if comm:
+        if sim_lost:
+            msg = self._simulation_stopped(exc)
+        elif comm and self.device.is_sim:
+            msg = (
+                "Lost communication with the leader. Check the leader cable, then press Connect. "
+                f"Details: {exc}"
+            )
+        elif comm:
             msg = (
                 "Lost communication with the arms (a USB cable may be unplugged or power cut). "
                 f"Check the cables, then press Connect. Details: {exc}"
@@ -1619,7 +1689,7 @@ class Worker:
         else:
             msg = f"Unexpected error: {exc}"
         try:
-            self._to_error(FailureHint.LINK_LOST, msg)
+            self._to_error(FailureHint.SIM_LOST if sim_lost else FailureHint.LINK_LOST, msg)
         except Exception:  # noqa: BLE001
             log.exception("could not latch ERROR")
         self._abort_recording_safely("failure", recording)
@@ -1920,7 +1990,15 @@ class Worker:
     # ------------------------------------------------------------------ recording
 
     def _preview_set(self, cmd: Command) -> Result:
-        """``{"mode"?, "fps"?, "width"?}``: any subset; fps limits the normal mode."""
+        """Any subset of mode, fps, width and simulation view."""
+        view = cmd.args.get("view", self._preview_view)
+        if "view" in cmd.args:
+            if not self.device.is_sim:
+                return self._err(
+                    cmd, ErrorCode.UNSUPPORTED, "Preview view selection is simulation only."
+                )
+            if view not in ("table", "recorded"):
+                return self._err(cmd, ErrorCode.RANGE, "view must be table or recorded")
         mode = cmd.args.get("mode", self._preview)
         fps = cmd.args.get("fps")
         width = cmd.args.get("width")
@@ -1936,6 +2014,9 @@ class Worker:
         if width is not None and width not in widths:
             return self._err(cmd, ErrorCode.RANGE, f"width must be one of {widths}")
         self._preview_enc.configure(fps=fps, width=width)
+        if view != self._preview_view:
+            self._preview_view = view
+            self._preview_enc.attach(self._selected_preview_camera())
         self._preview = mode
         self._apply_preview()
         return self._ack(cmd)
@@ -1949,11 +2030,12 @@ class Worker:
         self._preview_enc.set_mode(mode)  # type: ignore[arg-type]
         self._effective_preview = mode
 
+    def _recording_unavailable(self) -> str | None:
+        return "Simulation recording is not available yet." if self.device.is_sim else None
+
     def _record_start(self, cmd: Command) -> Result:
-        if self.device.is_sim:
-            return self._err(
-                cmd, ErrorCode.UNSUPPORTED, "Simulation recording is not available yet."
-            )
+        if reason := self._recording_unavailable():
+            return self._err(cmd, ErrorCode.UNSUPPORTED, reason)
         # The snapshot shows the session only after it is open, and opening can take seconds
         # (LeRobot loads the dataset). Until then no job or delete may take this dataset.
         clean, error = validate_request(cmd.args)
@@ -2730,32 +2812,43 @@ class Worker:
 
     def _camera_status(self) -> CameraStatus:
         problem = self._primary_camera_trouble()
-        if not self._camera_ok or self.camera is None:
+        timestamp = self.camera.latest_timestamp() if self._camera_ok and self.camera else None
+        now = time.perf_counter()
+        age = None if timestamp is None else round(max(0.0, now - timestamp) * 1000, 1)
+        selected = self._selected_preview_camera()
+        if selected is None:
             return CameraStatus(
                 problem=problem,
+                age_ms=age,
                 preview=self._effective_preview,
+                preview_view=self._preview_view,
                 preview_stale=True,
                 preview_watched=False,
                 preview_fps=self._preview_enc.normal_fps,
                 preview_width=self._preview_enc.width,
             )
+        capture_age = age
+        if self._preview_view == "table":
+            try:
+                ts = selected.latest_timestamp()
+            except Exception:  # noqa: BLE001 - a failed optional preview is only stale
+                ts = None
+            capture_age = None if ts is None else round(max(0.0, now - ts) * 1000, 1)
         fps, preview_age, preview_stale, watched = self._preview_enc.status_stats()
-        timestamp = self.camera.latest_timestamp()
-        age = (
-            None
-            if timestamp is None
-            else round(max(0.0, time.perf_counter() - timestamp) * 1000, 1)
-        )
         return CameraStatus(
             problem=problem,
             fps=fps,
             age_ms=age,
+            preview_capture_age_ms=capture_age,
             preview_age_ms=preview_age,
             preview_watched=watched,
-            # With nobody watching no JPEG is made, so only the camera's own frame age says
-            # whether a stream could start; the encoder's staleness counts once it runs.
-            preview_stale=(preview_stale and watched) or age is None or age > MAX_FRAME_AGE_MS,
+            # The encoder only makes JPEGs with a viewer; the selected capture's age determines
+            # whether a fresh stream can start, independently of the recording camera.
+            preview_stale=(preview_stale and watched)
+            or capture_age is None
+            or capture_age > MAX_FRAME_AGE_MS,
             preview=self._effective_preview,
+            preview_view=self._preview_view,
             preview_fps=self._preview_enc.normal_fps,
             preview_width=self._preview_enc.width,
         )
@@ -2850,6 +2943,7 @@ class Worker:
         snap = StatusSnapshot(
             seq=self._seq,
             state=self._state,
+            sim=self.device.is_sim,
             hz=self._hz(),
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,

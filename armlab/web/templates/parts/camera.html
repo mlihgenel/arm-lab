@@ -30,12 +30,19 @@
           </details>
         </div>
       </div>
+      <div class="seg" role="group" :aria-label="T.previewView" x-show="status.sim || cfg?.sim">
+        <button :class="previewView() === 'table' ? 'active' : ''" @click="setPreviewView('table')"
+          :aria-pressed="previewView() === 'table'" :disabled="!allowed('preview_set')" x-text="T.previewTable"></button>
+        <button :class="previewView() === 'recorded' ? 'active' : ''" @click="setPreviewView('recorded')"
+          :aria-pressed="previewView() === 'recorded'" :disabled="!allowed('preview_set')" x-text="T.previewRecorded"></button>
+      </div>
       <div class="screen">
         <img x-ref="cam" x-show="camLive && !camError" width="640" height="480" alt=""
           @load="onCameraLoad()" @error="onCameraError($event)">
         <p class="nocam" x-show="!camLive || camError" x-text="cameraPlaceholder() || T.camNoFrame"></p>
         <span class="rec-overlay" x-show="recDotShown()" x-text="T.recDot"></span>
       </div>
+      <p class="hint" x-show="(status.sim || cfg?.sim) && previewView() === 'table'" x-text="T.previewNotRecorded"></p>
       <p class="hint bad" x-show="status.camera?.problem" x-text="status.camera?.problem"></p>
       <p class="hint camlist" x-show="page === 'record' ? recordCameraWarnings().length > 0 : cameraKeys().length > 1" :aria-label="T.camList">
         <template x-for="key in page === 'record' ? recordCameraWarnings() : cameraKeys()" :key="key">

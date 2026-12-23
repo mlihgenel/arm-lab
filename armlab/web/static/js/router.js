@@ -165,7 +165,7 @@ const routerMixin = {
           ok: this.cameraReachable() && !camera.problem && !silent.length,
           waits: !connected && !camera.problem,
           fix: this.cameraReconnectShown() ? command("camera_reconnect", T.cameraReconnect) : null,
-          hint: T.checkCable,
+          hint: this.status.sim || this.cfg?.sim ? "" : T.checkCable,
         },
         { ...this.diskCheck(), fix: link("#/datasets", T.openDatasets) },
         { key: "rest", label: T.checkRest, ok: this.restValid(), optional: true, waits: !connected,
@@ -183,7 +183,7 @@ const routerMixin = {
       else this.cmd(check.fix.command);
     },
     preflightReady() {
-      if (!this.statusReady || this.status.worker_stale || this.status.transitioning) return false;
+      if (this.recordingUnavailable() || !this.statusReady || this.status.worker_stale || this.status.transitioning) return false;
       return this.preflight().every((c) => c.optional || (c.ok && !this.recordError("record_start", c.key)));
     },
     checksShown() { return this.checksOpen || !this.preflightReady(); },

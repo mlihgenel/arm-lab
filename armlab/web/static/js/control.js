@@ -59,12 +59,18 @@ const controlMixin = {
       if (!this.restValid()) return T.needRest;
       return this.status.state === "IDLE" ? T.parkTitle : T.parkOnlyIdle;
     },
+    virtualPort(role) {
+      if (!(this.status.sim || this.cfg?.sim)) return false;
+      const port = this.cfg?.teleop?.port || "";
+      return role === "follower" || port.startsWith("mock") || port.startsWith("/dev/mock");
+    },
     portRows() {
       const ports = this.status.ports || {};
       return ARMS.filter((r) => r in ports).map((role) => ({
         role,
         present: ports[role],
-        text: `${T.portRole[role]}: ${ports[role] ? T.portPresent : T.portMissing}`,
+        text: this.virtualPort(role) ? `${T.virtualPortRole[role]}: ${T.virtualPort}` :
+          `${T.portRole[role]}: ${ports[role] ? T.portPresent : T.portMissing}`,
       }));
     },
     portsShown() {

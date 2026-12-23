@@ -28,8 +28,8 @@ function diagnosticCameraNames(status, cfg) {
 
 function diagnosticCamera(status, name) {
   const camera = status.cameras?.[name];
-  // The encoder measures only the primary camera. The other cameras have no JPEG stream.
-  const preview = camera?.primary ? status.camera : null;
+  // Only show preview measurements for the recording camera when that view is selected.
+  const preview = camera?.primary && status.camera?.preview_view !== "table" ? status.camera : null;
   // The rolling FPS can stay positive for two seconds after the last viewer leaves, and
   // it can be zero during a real stall with a viewer. Prefer the actual subscription state.
   const notStreaming = preview != null && (preview.preview === "off" ||
@@ -174,7 +174,7 @@ const diagnosticsMixin = {
     diagnosticIssueTab() {
       const s = this.status;
       if (s.failure_hint === "save_failed") return "computer";
-      if (s.failure_hint === "link_lost" || s.worker_stale) return "connection";
+      if (["link_lost", "sim_lost"].includes(s.failure_hint) || s.worker_stale) return "connection";
       if (s.failure_hint) return "arms";
       if (s.camera?.problem || Object.values(s.cameras || {}).some((c) => c.problem)) return "cameras";
       return "arms";
@@ -187,7 +187,7 @@ const diagnosticsMixin = {
       const hint = s.failure_hint;
       if (hint || s.state === "ERROR" || s.state === "ESTOP") {
         const fallback = s.state === "ESTOP" ? T.estopActive : d.error;
-        danger.push({ text: T.hints[hint] || s.message || fallback, tab: this.diagnosticIssueTab() });
+        danger.push({ text: (hint === "sim_lost" || (s.sim && hint === "port_swap") ? s.message : null) || T.hints[hint] || s.message || fallback, tab: this.diagnosticIssueTab() });
       }
       const disconnected = NOT_CONNECTED.includes(s.state);
       if (!disconnected || danger.length) {
@@ -250,6 +250,7 @@ const diagnosticsMixin = {
     },
     diagnosticPort(arm) {
       const cfg = arm === "follower" ? this.cfg?.robot : this.cfg?.teleop;
+      if (this.virtualPort(arm)) return `${cfg?.port || T.none} · ${T.virtualPort}`;
       const present = this.status.ports?.[arm];
       const state = present === true ? T.portPresent : present === false ? T.portMissing : T.none;
       return `${cfg?.port || T.none} · ${state}`;

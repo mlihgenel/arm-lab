@@ -92,7 +92,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
-| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `transitioning`, `generation`, `setup_cancel` and the current `setup_profile` when re-running setup |
+| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null) and the current `setup_profile` when re-running setup |
 | POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
 | POST | `/api/setup/cancel` | Return to the saved device from re-run setup |
@@ -158,7 +158,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
 | `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
 | `replay_start` | — | reserved: no state accepts it, so a valid request always answers `busy` |
-| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640}` | any subset; applied while running, recording is not affected |
+| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded"}` | any subset; applied while running, recording is not affected; `view` is simulation only |
 | `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
 
 Replies:
@@ -266,20 +266,28 @@ A command that the current state does not list is refused with `busy` (`camera_r
   or the operator tab goes away. When only new plans or fresh camera frames are missing, the plan at
   hand is played to its end and the arm is held half a second later.
 - `worker_stale` is true when the worker is late, independent of background saving.
-- `cameras` lists every configured camera by its name in the device file: `primary` (the one the
-  preview and `camera` describe), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
+- `cameras` lists every configured camera by its name in the device file: `primary` (the primary recording camera described by
+  `camera.age_ms` and `camera.problem`), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
   empty while disconnected. `ready` is the agent's own answer to "would a recording observation get
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
 and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
   camera is named in the warning, and no episode is recorded until it delivers frames again.
-- `camera.age_ms` is the age of the newest captured frame. `preview_age_ms` is the age of the
+- `camera.preview_view` is `table` or `recorded`. Simulation defaults to `table` and only the
+  selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.
+  `preview_set` accepts an optional `view` with those values on simulation devices only.
+  `camera.preview_capture_age_ms` is the selected source's capture age. Recording camera
+  `age_ms`, `problem` and `cameras` remain independent of the selection. `preview_stale` follows
+  the selected view. A simulation process failure uses `sim_lost`; a real leader loss remains
+  `link_lost`.
+
+- `camera.age_ms` is the age of the newest primary recording frame. `preview_age_ms` is the age of the
   frame behind the newest JPEG and `fps` the JPEG output rate over the last two seconds, measured
   on the agent (what reaches the browser depends on the network). With `preview_stale` the panel
   drops the image. The live stream's JPEGs (`/api/camera.mjpg`) are made only while a stream is
   open. `preview_watched` says whether a live stream is subscribed (`null` when unknown).
   With nobody watching, `fps` falls to 0 after its two-second window (`preview_age_ms` keeps
-  the age of the last JPEG) and `preview_stale` follows the camera's own frame age (`age_ms`, stale
-  above 500 ms or without a frame), which is what lets a panel decide to open the stream. When the
+  the age of the last JPEG) and `preview_stale` follows the selected view's capture age
+  (stale above 500 ms or without a frame), which is what lets a panel decide to open the stream. When the
   first viewer subscribes, the encoder is not reported stale for two seconds while the first JPEG
   is made (a later viewer does not restart that). `/api/camera/snapshot.jpg` makes its own JPEG
   and does not depend on a stream.
@@ -347,7 +355,7 @@ field.
 
 ## `failure_hint`
 
-`link_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
+`link_lost`, `sim_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
 
 A lost camera is not a failure: it is reported in `camera.problem` and the arm keeps working.
 

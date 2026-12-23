@@ -29,6 +29,11 @@ An agent in the other mode must be stopped before opening the requested mode. Re
 running simulation retains that mode. Recording, hardware setup and device settings changes
 are unavailable in simulation at this stage. `armlab doctor --sim` checks the simulation profile.
 The `--sim` flag is for local agents.
+The camera card defaults to **Table**, the unrecorded scene overview. Choose **Recorded view**
+for the wrist camera. The snapshot follows the chosen view; camera health and recording
+observations remain tied to the recording camera. Only the operator can change the view.
+If the simulation stops, unlock if needed, then press **Connect** to start a new process.
+
 
 ## Panel tour
 
