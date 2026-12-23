@@ -351,3 +351,27 @@ def test_setup_dialog_keeps_estop_in_every_step():
 def test_the_write_question_is_next_to_its_arm():
     assert ":data-confirm=\"'setup-write:' + role\"" in MODAL
     assert "setup.writeAsk?.role === role" in MODAL
+
+
+def test_span_warning_checked_only_when_both_ids_are_set_and_shown_in_page():
+    run(
+        """
+    s.followerId = "f1"; s.leaderId = "";
+    await view.setupCheckSpan();
+    assert.equal(calls.length, 0);
+    assert.deepEqual(s.spanWarnings, []);
+
+    view.setupApi = async (method, path) => {
+      calls.push([method, path]);
+      return { ok: true, warnings: [{ joint: "elbow_flex", narrower: "follower",
+        message: "elbow_flex: the follower covers 120°, the leader 193°." }] };
+    };
+    s.leaderId = "l1";
+    await view.setupCheckSpan();
+    assert.deepEqual(calls, [["GET", "/api/setup/calibration/span?follower_id=f1&leader_id=l1"]]);
+    assert.equal(s.spanWarnings.length, 1);
+    assert.equal(s.spanWarnings[0].narrower, "follower");
+    """
+    )
+    assert "setup.spanWarnings" in MODAL
+    assert "setupCalOpen(w.narrower)" in MODAL

@@ -155,6 +155,7 @@ const T = {
     willCopy: "copied to LeRobot's folder when you save (the original stays)",
     calibrate: (role) => `Calibrate the ${role}`,
     calibrateAgain: "Calibrate again",
+    calibrateAgainRole: (role) => `Calibrate the ${role} again`,
     writeToMotors: "Write to the motors",
     writeAsk: (id, role) => `Write “${id}” to the ${role}'s motors? ${role === "follower" ? "Hold the arm: it goes limp while the values are written. " : ""}The values now in the motors are replaced, then read back and compared. The file does not change.`,
     writeYes: (role) => (role === "follower" ? "I am holding it, write" : "Write it"),

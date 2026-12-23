@@ -538,6 +538,10 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             return _json({"ok": False, "error": str(exc)}, 400)
         return await wizard_answer("check_calibration", str(body.get("role", "")))
 
+    @app.get("/api/setup/calibration/span")
+    async def setup_calibration_span(follower_id: str = "", leader_id: str = "") -> JSONResponse:
+        return await wizard_answer("calibration_span", follower_id, leader_id)
+
     @app.get("/api/setup/devices")
     async def setup_devices() -> JSONResponse:
         return await wizard_answer("devices")

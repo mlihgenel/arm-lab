@@ -181,7 +181,7 @@
                 <ul class="setup-list">
                   <template x-for="f in setup.check[role]?.files || []" :key="f.id">
                     <li>
-                      <label><input type="radio" :name="'setup-id-' + role" :value="f.id" x-model="setup[role + 'Id']">
+                      <label><input type="radio" :name="'setup-id-' + role" :value="f.id" x-model="setup[role + 'Id']" @change="setupCheckSpan()">
                         <span><b x-text="f.id"></b><small :title="f.path" x-text="(f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))) + (setupFileWhere(f) ? ' \u00b7 ' + setupFileWhere(f) : '')"></small></span></label>
                       <button class="btn small" x-show="!f.match && !f.error" :disabled="setup.writing[role] || setup.checking[role]"
                         @click="setup.writeAsk = { role, id: f.id }" x-text="T.setup.writeToMotors"></button>
@@ -196,13 +196,20 @@
                   </div>
                 </div>
                 <div class="setup-fields"><label><span x-text="T.setup[role + 'Id']"></span>
-                  <input type="text" x-model="setup[role + 'Id']" :list="'setup-ids-' + role" autocomplete="off" spellcheck="false"></label></div>
+                  <input type="text" x-model="setup[role + 'Id']" :list="'setup-ids-' + role" autocomplete="off" spellcheck="false" @change="setupCheckSpan()"></label></div>
                 <datalist :id="'setup-ids-' + role"><template x-for="c in setup.calib[role]" :key="c"><option :value="c"></option></template></datalist>
                 <p class="hint" x-show="!setup.check[role] && setup.calib[role].length > 1" x-text="T.setup.severalCalib((setup.calib[role + '_in_use'] || [])[0])"></p>
               </details>
             </section>
           </template>
         </div>
+        <template x-for="w in setup.spanWarnings" :key="w.joint">
+          <div class="banner warn" role="status">
+            <span x-text="w.message"></span>
+            <button class="btn small" x-show="setup.roles[w.narrower]" :disabled="setup.checking.follower || setup.checking.leader || setup.writing[w.narrower]"
+              @click="setupCalOpen(w.narrower)" x-text="T.setup.calibrateAgainRole(w.narrower)"></button>
+          </div>
+        </template>
         <details>
           <summary x-text="T.setup.extraTitle"></summary>
           <p class="hint" x-text="T.setup.extraHelp"></p>
