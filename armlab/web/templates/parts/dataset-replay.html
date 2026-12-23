@@ -1,0 +1,12 @@
+              <section class="panel replay-choice">
+                <h2 x-text="T.replay.choose"></h2>
+                <div class="replay-pick">
+                  <label for="replay-episode"><span x-text="T.replay.episode"></span>
+                    <select id="replay-episode" x-model="replayEpisode" :disabled="!replayEpisodes(d).length">
+                      <template x-for="n in replayEpisodes(d)" :key="n"><option :value="n" x-text="n"></option></template>
+                    </select></label>
+                  <button type="button" class="btn" @click="loadReplay(d)" :disabled="Boolean(replayWhy(d)) || replayBusy"
+                    aria-describedby="replay-choice-why" x-text="T.replay.button"></button>
+                </div>
+                <p class="why" id="replay-choice-why" x-text="replayWhy(d) || (d.sim ? T.replay.simNote : T.replay.realNote)"></p>
+              </section>

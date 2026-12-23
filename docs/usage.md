@@ -106,7 +106,7 @@ tabs. Bookmark a tab directly, for example `#/diagnostics/cameras`.
 
 - **REC**: while a recording session runs, the episode and phase; click it to go to Record.
 - **State lamp**: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`,
-  `SAVING`, `REPLAY`, `PARKING`, `ERROR`, `ESTOP`.
+  `SAVING`, `REPLAY`, `PARKING`, `POLICY`, `ERROR`, `ESTOP`.
 - **Hz**: the real rate of the control loop.
 - **Torque**: whether the follower's motors hold position.
 - **Connection**: whether the browser still receives status from the agent. If it drops, the
@@ -511,6 +511,25 @@ again: with 2.8 seconds it follows nearly all of each plan. Shorter times react 
 that moved. Try the first runs with an empty table, a short time and a hand near the power plug.
 
 Only ACT models can run. On the mock device a practice model turns the base from side to side.
+
+### Replay an episode in simulation
+
+On a dataset's page, choose an episode under **Replay** and select **Replay in simulation**. This
+works only while the simulated arm is on; the real arm is never moved by a replay. The Simulation
+page then shows the episode, with **Stop** beside the next step:
+
+1. **Go to start**: the arm moves slowly to the first pose of the episode.
+2. **Start replay**: the arm gets the recorded goals again, at the speed they were recorded with, and
+   holds its position at the end. **Go to start** plays it once more.
+
+In an episode that was recorded in simulation the cube is put back where it was. The page says so
+when something is different: another version of the scene, a gripper that is turned differently, or
+a cube that could not be put in its place. An episode of the real arm moves only the arm: its
+objects are not in the simulation.
+
+**Stop**, the emergency stop and the joint limits work as everywhere, and no joint is faster than
+`policy_max_speed` in [safety.yaml](configuration.md). The arm also stops when the tab that has
+control is closed or loses its connection.
 
 ### Copy to another computer over SSH
 

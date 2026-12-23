@@ -50,6 +50,7 @@ class CommandType(str, Enum):
     RECORD_NEXT = "record_next"
     RECORD_RERECORD = "record_rerecord"
     RECORD_STOP = "record_stop"
+    REPLAY_HOME = "replay_home"
     REPLAY_START = "replay_start"
     POLICY_HOME = "policy_home"
     POLICY_START = "policy_start"
@@ -204,6 +205,23 @@ class ModelStatus(BaseModel):
     attempt_s: float | None = None
 
 
+class ReplayStatus(BaseModel):
+    """The recorded episode that can be played on the simulated arm."""
+
+    id: str | None = None  # `replay_home` and `replay_start` name it
+    dataset: str | None = None
+    dataset_id: str | None = None
+    episode: int | None = None  # counted from 0
+    seconds: float | None = None
+    source: Literal["sim", "real", "mock"] | None = None
+    at_start: bool = False  # the arm is where the episode began
+    # what is not as it was recorded: another scene, another turn of the gripper, the cube in
+    # another place; or there are no objects, only the arm moves
+    notes: list[Literal["scene", "gripper", "cube", "no_objects"]] = Field(default_factory=list)
+    ended: Literal["time", "stop", "estop", "problem"] | None = None  # the last time it was played
+    message: str | None = None  # why it ended early
+
+
 class CameraStatus(BaseModel):
     fps: float | None = None  # JPEG output rate
     age_ms: float | None = None  # primary recording camera capture age (not JPEG age)
@@ -271,6 +289,7 @@ class StatusSnapshot(BaseModel):
     job: JobStatus = Field(default_factory=JobStatus)
     rest: RestStatus = Field(default_factory=RestStatus)
     policy: ModelStatus = Field(default_factory=ModelStatus)
+    replay: ReplayStatus = Field(default_factory=ReplayStatus)
     # follower torque currently enabled (None when disconnected)
     torque: bool | None = None
     camera: CameraStatus = Field(default_factory=CameraStatus)

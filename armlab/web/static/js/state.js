@@ -7,8 +7,8 @@ const ALLOWED = {
   DISCONNECTED: ["connect"],
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
-    "record_start", "policy_home", "policy_start", "preview_set", "sim_gripper", "sim_reset",
-    "camera_reconnect"],
+    "record_start", "policy_home", "policy_start", "replay_home", "replay_start", "preview_set",
+    "sim_gripper", "sim_reset", "camera_reconnect"],
   TELEOP: ["record_start", "preview_set", "sim_gripper", "sim_reset", "camera_reconnect"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
   RESETTING: ["record_next", "record_stop", "preview_set", "sim_reset", "camera_reconnect"],
@@ -52,7 +52,7 @@ const CAM_RETRY_MS = 2000;
 const DATASET_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DATASETS_URL = "/api/datasets";
 const RECORD_STATES = ["RECORDING", "RESETTING", "SAVING"];
-const MOVING_STATES = ["PARKING", "POLICY"]; // the arm moves by itself
+const MOVING_STATES = ["PARKING", "POLICY", "REPLAY"]; // the arm moves by itself
 const MAIN_ACTION_WAIT_MS = 800; // after the main button changed its meaning
 const FORM_KEY = "armlab.recordForm";
 const FORM_LIMITS = { episodes: [1, 500], episode_s: [1, 600], countdown_s: [0, 10] };

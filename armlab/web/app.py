@@ -51,6 +51,7 @@ from armlab.protocol import (
     StatusSnapshot,
 )
 from armlab.recording import DatasetConflict
+from armlab.replay import ReplayUnsupported
 from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
 from armlab.web import page
@@ -1024,6 +1025,50 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         return await answer(lambda: note(run_id, _parse_json(raw)))
 
 
+def _add_replay_routes(app: FastAPI, runtime: AgentRuntime) -> None:
+    """Hand a recorded episode to the worker. Reading it is slow and stays off its thread; only
+    ``replay_home`` and ``replay_start`` move the arm."""
+
+    def reply(status: int, **body) -> JSONResponse:
+        return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
+
+    async def answer(call: Callable[[WorkerLike], None]) -> JSONResponse:
+        def run() -> None:
+            with runtime.operation() as worker:
+                call(worker)
+
+        try:
+            await run_in_threadpool(run)
+        except ReplayUnsupported as exc:
+            return reply(409, error=str(exc), code=ErrorCode.UNSUPPORTED.value)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (RuntimeError, OSError) as exc:
+            return reply(409, error=str(exc))
+        return reply(200)
+
+    @app.post("/api/replay/load")
+    async def load_replay(request: Request) -> JSONResponse:
+        try:
+            body = _parse_json(await request.body())
+        except ValueError:
+            return reply(400, error="body is not valid JSON")
+        if (
+            not isinstance(body, dict)
+            or body.keys() != {"dataset", "dataset_id", "episode"}
+            or not isinstance(body["dataset"], str)
+            or not isinstance(body["dataset_id"], str)
+        ):
+            return reply(400, error="body must be {dataset, dataset_id, episode}")
+        return await answer(
+            lambda worker: worker.load_replay(body["dataset"], body["dataset_id"], body["episode"])
+        )
+
+    @app.post("/api/replay/unload")
+    async def unload_replay() -> JSONResponse:
+        return await answer(lambda worker: worker.unload_replay())
+
+
 def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     """Trainings on Hugging Face Jobs. They run elsewhere: the agent only starts and asks."""
 
@@ -1504,6 +1549,7 @@ def create_app(
         _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
         _add_model_routes(app, runtime, jobs)
+    _add_replay_routes(app, runtime)
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)
 

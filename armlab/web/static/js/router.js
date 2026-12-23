@@ -105,7 +105,7 @@ const routerMixin = {
       const where = this.deviceName() ? ` \u00b7 ${this.deviceName()}${this.machineName() ? ` @ ${this.machineName()}` : ""}` : "";
       return `${recording ? "\u25cf REC \u00b7 " : ""}${T.pages[this.page] || T.pages.control}${where} \u00b7 ${T.title}`;
     },
-    // Opening the panel while a recording session or a model runs goes to it.
+    // Opening the panel while a recording session, a model or a replay runs goes to it.
     followRecording(state) {
       if (this.routed) return;
       this.routed = true;
@@ -113,6 +113,8 @@ const routerMixin = {
         if (this.page !== "record") location.hash = "#/record";
       } else if (state === "POLICY") {
         if (this.page !== "run") location.hash = "#/run";
+      } else if (state === "REPLAY") {
+        if (!this.driving()) location.hash = this.drivingHash();
       } else if (this.page === "control" && this.isSimMode()) {
         location.hash = "#/simulation";
       }

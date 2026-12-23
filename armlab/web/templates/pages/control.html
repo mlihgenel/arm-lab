@@ -16,6 +16,7 @@
         <button class="btn stop big" @click="stop()" :disabled="!stopEnabled()" :title="stopTitle()" x-text="stopLabel()"></button>
       </div>
       <p class="why" x-show="mainAction().note" x-text="mainAction().note"></p>
+<!-- include: parts/replay.html -->
       <p class="ports" x-show="portsShown()">
         <template x-for="p in portRows()" :key="p.role">
           <span class="port" :class="p.present ? 'ok' : 'missing'" x-text="p.text"></span>
