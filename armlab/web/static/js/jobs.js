@@ -2,7 +2,6 @@
 // Background jobs: the Activity page, their count in the menu and the actions that start one.
 
 const JOBS_URL = "/api/jobs";
-const HUB_URL = "/api/hub";
 const TARGETS_URL = "/api/targets";
 const JOB_ACTIVE = ["queued", "running"];
 const JOBS_POLL_MS = 2000; // while the Activity page is open
@@ -39,24 +38,6 @@ async function refusal(r) {
 }
 
 const jobsMixin = {
-    hubAccount: null,
-    hubBusy: false,
-    hubError: "",
-    async loadHubAccount(refresh = false) {
-      if (this.hubBusy) return;
-      this.hubBusy = true;
-      this.hubError = "";
-      try {
-        const r = await panelFetch(HUB_URL + (refresh ? "?refresh=1" : ""));
-        if (!r.ok) throw new Error();
-        this.hubAccount = await r.json();
-      } catch {
-        this.hubAccount = null;
-        this.hubError = T.hubStates.unreachable;
-      } finally {
-        this.hubBusy = false;
-      }
-    },
     async loadJobs() {
       // One polling loop at a time: a second call (page revisit, cancel) joins the running one.
       clearTimeout(this.jobsTimer);
@@ -83,6 +64,8 @@ const jobsMixin = {
       if (wait) this.jobsTimer = setTimeout(() => { if (!document.hidden) this.loadJobs(); }, wait);
     },
     tabShown() {
+      // back from huggingface.co, where the code was approved
+      if (!document.hidden && this.paired && this.hubShown()) this.loadHubLogin();
       if (!document.hidden && this.paired && (this.page === "activity" || this.activeJobs())) this.loadJobs();
     },
     activeJobs() { return this.jobs.filter((j) => JOB_ACTIVE.includes(j.state)).length; },

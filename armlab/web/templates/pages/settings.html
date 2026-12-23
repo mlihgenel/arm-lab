@@ -192,9 +192,9 @@
         </section>
 
         <!-- Hugging Face -->
-        <section class="panel hub-account" x-show="settingsTab === 'hub'" x-init="loadHubAccount()" :aria-busy="hubBusy">
+        <section class="panel hub-account" x-show="settingsTab === 'hub'" :aria-busy="hubBusy">
           <div class="panel-head"><h2 x-text="T.hubTitle"></h2>
-            <button type="button" class="btn small" @click="loadHubAccount(true)" :disabled="hubBusy"
+            <button type="button" class="btn small" @click="loadHub(true)" :disabled="hubBusy"
               x-text="hubBusy ? T.hubChecking : T.refresh"></button>
           </div>
           <p class="bad" role="alert" x-show="hubError" x-text="hubError"></p>
@@ -210,6 +210,42 @@
                 <time x-text="hubAccount.checked_at.replace('T', ' ')"></time></p>
             </div>
           </template>
+
+          <div class="hub-login" x-show="hubLogin">
+            <p :class="hubSignedIn ? 'good' : 'late'" role="status" x-show="hubOutcome()" x-text="hubOutcome()"></p>
+            <p class="bad" role="alert" x-show="hubLoginError" x-text="hubLoginError"></p>
+            <p role="status" x-show="hubLogin?.state === 'starting'" x-text="T.hubLogin.asking"></p>
+            <p role="status" x-show="hubLogin?.state === 'saving'" x-text="T.hubLogin.saving"></p>
+            <ol class="hub-steps" x-show="hubLogin?.user_code">
+              <li><span x-text="T.hubLogin.stepOpen"></span>
+                <a class="btn primary" :href="hubLogin?.url || null" target="_blank" rel="noopener noreferrer" x-text="T.hubLogin.open"></a></li>
+              <li><span x-text="T.hubLogin.stepCheck"></span>
+                <strong class="mono hub-code" x-text="hubLogin?.user_code"></strong>
+                <button type="button" class="btn small quiet" @click="copyRevision('hub-code', hubLogin.user_code)" x-text="copyLabel('hub-code')"></button></li>
+              <li><span x-text="T.hubLogin.stepApprove(hubAccount?.computer || T.importThisComputer)"></span>
+                <span class="hint mono" x-text="hubLeft()"></span></li>
+            </ol>
+            <div class="btnrow" x-show="operator && ['starting', 'waiting'].includes(hubLogin?.state)">
+              <button type="button" class="btn" :disabled="hubLoginBusy" @click="cancelHubSignIn()" x-text="T.cancel"></button>
+            </div>
+            <div class="btnrow" x-show="!hubOpen() && !hubAsk">
+              <button type="button" class="btn" :class="{ primary: hubCanSignIn() && hubAccount?.state !== 'signed_in' }"
+                x-show="!hubLogin?.sign_in_problem" :disabled="!hubCanSignIn()" aria-describedby="hub-why"
+                @click="askHubSignIn()" x-text="hubSignInLabel()"></button>
+              <button type="button" class="btn quiet" x-show="hubAccount?.token_source === 'saved' && !hubLogin?.sign_out_problem"
+                :disabled="!hubCanSignOut()" aria-describedby="hub-why" @click="askHubSignOut()" x-text="T.hubLogin.signOut"></button>
+            </div>
+            <p class="why" id="hub-why" x-show="hubWhy()" x-text="hubWhy()"></p>
+            <div class="confirm" data-confirm="hub-login" x-show="hubAsk">
+              <p x-text="T.hubLogin[hubAsk === 'out' ? 'out' : 'replace'](hubAccount?.user, hubAccount?.computer || T.importThisComputer)"></p>
+              <div class="buttons">
+                <button type="button" class="btn primary" x-show="hubAsk === 'in'" :disabled="!operator || hubLoginBusy" @click="startHubSignIn()" x-text="T.hubLogin.yesReplace"></button>
+                <button type="button" class="btn stop" x-show="hubAsk === 'out'" :disabled="!operator || hubLoginBusy" @click="confirmHubSignOut()" x-text="T.hubLogin.signOut"></button>
+                <button type="button" class="btn quiet" @click="hubAsk = null" x-text="T.cancel"></button>
+              </div>
+            </div>
+            <p class="hint" x-show="!hubLogin?.sign_in_problem" x-text="T.hubLogin.note(hubAccount?.computer || T.importThisComputer)"></p>
+          </div>
         </section>
 
         <!-- Training limit -->

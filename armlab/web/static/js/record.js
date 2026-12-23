@@ -259,6 +259,7 @@ const recordMixin = {
       this.runMoveAsk = null;
       this.settingsLimitAsk = null;
       this.trashEmptyAsk = null;
+      this.hubAsk = null;
       if (this.setup) this.setup.writeAsk = null;
     },
     toggleAudio() {
