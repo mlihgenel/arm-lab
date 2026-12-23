@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import configparser
 import logging
+import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -50,6 +53,15 @@ def saved_logins() -> list[str]:
     config = configparser.ConfigParser(interpolation=None)
     config.read(hf.constants.HF_STORED_TOKENS_PATH, encoding="utf-8")
     return config.sections()
+
+
+def threads_gone() -> None:
+    """Fixtures end with this: a sign-in that is left would save into the real login folder as
+    soon as the paths are put back."""
+    end = time.monotonic() + 5
+    while any(t.name == "hub-sign-in" for t in threading.enumerate()):
+        assert time.monotonic() < end, "a sign-in thread is left"
+        time.sleep(0.005)
 
 
 @pytest.fixture(autouse=True)
@@ -106,7 +118,8 @@ def server(monkeypatch):
     )
     monkeypatch.setattr(hublogin, "_client", lambda: client)
     yield s
-    s.approved.set()  # let go of the threads that still wait
+    s.approved.set()
+    threads_gone()
 
 
 def reached(login, *states: str) -> dict:
@@ -116,13 +129,6 @@ def reached(login, *states: str) -> dict:
             return now
         time.sleep(0.005)
     pytest.fail(f"still {login.status()['state']}, not {states}")
-
-
-def threads_gone() -> None:
-    end = time.monotonic() + 5
-    while any(t.name == "hub-sign-in" for t in threading.enumerate()):
-        assert time.monotonic() < end, "a sign-in thread is left"
-        time.sleep(0.005)
 
 
 # --- signing in
@@ -523,7 +529,9 @@ def net(monkeypatch):
     monkeypatch.setattr(device, "get_session", lambda: net)
     monkeypatch.setattr(device, "hf_raise_for_status", lambda response: None)
     monkeypatch.setattr("huggingface_hub.hf_api.whoami", lambda token=None: {"name": "me"})
-    return net
+    yield net
+    net.ended = "expired_token"
+    threads_gone()
 
 
 def test_the_real_client_signs_in_beside_other_logins(net, caplog):
@@ -561,3 +569,17 @@ def test_the_real_client_can_be_cancelled(net):
     net.approved = True
     threads_gone()
     assert not saved_logins() and login.status()["state"] == "idle"
+
+
+# --- the tests themselves
+
+
+def test_no_test_can_reach_the_login_of_this_computer():
+    """In a fresh process, as at the start of a test run: only ``conftest`` has been loaded."""
+    code = (
+        "import tests.conftest as c, huggingface_hub.constants as h;"
+        "print(all(p.startswith(c._ROOT) for p in (h.HF_TOKEN_PATH, h.HF_STORED_TOKENS_PATH)))"
+    )
+    env = {**os.environ, "HF_HOME": "/real/login", "HF_TOKEN_PATH": "/real/login/token"}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    assert out.stdout.strip() == "True", out.stderr
