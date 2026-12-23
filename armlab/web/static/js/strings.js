@@ -888,6 +888,11 @@ const T = {
   timingMarks: "Marked with ! for a timing problem:",
   lastEpisode: (e) => `Episode ${e.index + 1} saved: ${e.frames} frames, ${e.dup_frames} reused camera frames` +
     (e.timing_ok ? "" : " · timing problem"),
+  motionWarnings: (n) => `${n} motion warning${n === 1 ? "" : "s"}`,
+  motionWarningNote: "Check whether this motion was needed for the task.",
+  episodeArmStill: "The arm never moved in this episode.",
+  episodeGripperStill: "The gripper never moved in this episode.",
+  episodeJointsStill: (joints) => `Still joints: ${joints.join(", ")}.`,
   // status.failure_hint -> user-facing explanation
   hints: {
     port_swap: "The ports may be swapped: check the ports in your device file (armlab doctor).",

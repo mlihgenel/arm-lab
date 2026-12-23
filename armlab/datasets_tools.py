@@ -363,6 +363,7 @@ class ValidationReport:
     path: Path
     episodes: int = 0
     problems: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -423,10 +424,14 @@ def validate(path: Path, *, save: bool = True) -> ValidationReport:
         if problem:
             report.problems.append(f"{file.relative_to(path).as_posix()}: {problem}")
 
+    from armlab import episodechecks
+
+    report.warnings = episodechecks.warnings(episodechecks.read(path))
     if save and sidecar is not None:
         sidecar["validation"] = {
             "ok": report.ok,
             "problems": report.problems,
+            "warnings": report.warnings,
             "checked_at": datetime.now().isoformat(timespec="seconds"),
         }
         oscompat.atomic_write_text(

@@ -32,6 +32,7 @@ FAULTS: frozenset[str] = frozenset(
         "camera_open_fails",  # the cameras after the first cannot be opened
         "port_swap",
         "slow_save",
+        "leader_still",
         "policy_dies",  # these four belong to the practice model, see policy_server
         "policy_hangs",
         "policy_nan",
@@ -132,6 +133,8 @@ class MockArm:
         self._calib_fixed = True
 
     def _leader_positions(self) -> Positions:
+        if "leader_still" in self.faults:
+            return dict(REST_POSE)
         t = time.perf_counter()
         out: Positions = {}
         for i, joint in enumerate(JOINTS):

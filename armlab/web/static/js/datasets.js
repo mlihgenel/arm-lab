@@ -32,6 +32,7 @@ function datasetStatus(d) {
   if (d.recording_status === "incomplete") return is("incomplete", "warn");
   if (d.recording_status === "invalid") return is("invalid", "bad");
   if (d.timing_problems) return is("timing", "warn", T.timingProblems(d.timing_problems));
+  if (d.warnings?.length) return is("motion", "warn", T.motionWarnings(d.warnings.length));
   if (d.revision_status === "local_changes") return is("changed", "soft");
   if (d.revision_status === "uploaded") return is("uploaded", "ok");
   return d.hub_revision ? is("unverified", "") : is("local", "");
@@ -227,6 +228,7 @@ const datasetsMixin = {
       else if (state === "invalid") list.push(bad(T.datasetLabels.invalid, [d.linked ? "" : d.problems, T.whyInvalid(d.name)].filter(Boolean).join(" \u00b7 ")));
       else list.push(open(T.checkNone));
       if (d.timing) list.push(warn(d.timing, T.checkTimingNote));
+      for (const warning of d.warnings || []) list.push(warn(warning, T.motionWarningNote));
       if (!state || d.imported) return list; // recorded elsewhere: the rest was not measured
       if (!d.timing && state !== "in_progress") list.push(good(T.checkTiming));
       if (d.calibration === true) list.push(good(T.checkCalibSame));
@@ -326,7 +328,7 @@ const datasetsMixin = {
       return memoized(datasets, "datasetRows", () => datasets.map((d) => {
         const status = datasetStatus(d);
         const timing = timingEpisodes(d);
-        const attention = ["linked", "incomplete", "invalid", "timing"].includes(status.key);
+        const attention = ["linked", "incomplete", "invalid", "timing", "motion"].includes(status.key);
         return {
           id: d.dataset_id,
           name: d.name,
@@ -353,6 +355,7 @@ const datasetsMixin = {
           repo: (d.hub || "").split("/datasets/")[1] || "",
           revision: d.hub_revision || "",
           revisionStatus: T.revisionStates[d.revision_status] || T.revisionStates.unverified,
+          localChanges: d.revision_status === "local_changes",
           hubCheck: d.hub_state
             ? `${T.remoteStates[d.hub_state.state]}${d.hub_state.state !== "hub_verified" && d.hub_state.detail ? ` (${d.hub_state.detail})` : ""} · ${d.hub_state.checked_at.replace("T", " ")}`
             : "",
@@ -364,6 +367,7 @@ const datasetsMixin = {
           canEdit: canEdit(d),
           canDelete: !d.linked && d.root_kind === "write" && d.recording_status !== "in_progress" && !d.name.includes("/"),
           problems: (d.problems || []).join(" · "),
+          warnings: d.warnings || [],
           timing: timingText(d, timing),
           timingEpisodes: timing,
           date: d.created_at ? shortDate(d.created_at) : T.none,

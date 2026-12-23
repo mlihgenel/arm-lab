@@ -309,9 +309,22 @@ const recordMixin = {
       const n = typeof j.episode === "number" ? j.episode + 1 : T.none;
       return T.episodeProgress(n, j.episodes_total ?? T.none, j.episodes_saved ?? 0);
     },
+    lastEpisodeMotion() {
+      const still = this.job().last_episode?.still_joints || [];
+      const body = ["shoulder_pan.pos", "shoulder_lift.pos", "elbow_flex.pos", "wrist_flex.pos", "wrist_roll.pos"];
+      const armStill = body.every((joint) => still.includes(joint));
+      const gripperStill = still.includes("gripper.pos");
+      const joints = still.filter((joint) => joint !== "gripper.pos")
+        .map((joint) => joint.replace(/\.pos$/, "").replaceAll("_", " "));
+      return {
+        warning: armStill || gripperStill,
+        text: [armStill ? T.episodeArmStill : "", gripperStill ? T.episodeGripperStill : "",
+          !armStill && joints.length ? T.episodeJointsStill(joints) : ""].filter(Boolean),
+      };
+    },
     lastEpisodeText() {
       const e = this.job().last_episode;
-      return e ? T.lastEpisode(e) : "";
+      return e ? [T.lastEpisode(e), ...this.lastEpisodeMotion().text].join(" · ") : "";
     },
     recPhaseText() { return T.recPhases[this.phase()] || this.phase() || T.none; },
     recFrameText() {

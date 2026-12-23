@@ -231,6 +231,8 @@ class RecSession:
     wait_max_ms: float = 0.0
     last: EpisodeStats | None = None  # the newest saved episode
     pending: EpisodeStats | None = None  # the episode being saved
+    action_min: Positions = field(default_factory=dict)
+    action_max: Positions = field(default_factory=dict)
 
 
 def _guard_from(busy: Callable[[str], bool]):
@@ -2166,7 +2168,11 @@ class Worker:
                 self._metrics["camera_wait_max_ms"] = round(max(worst, wait_ms), 1)
                 if wait_ms > CAMERA_WAIT_LOG_MS:
                     log.warning("recording: observation took %.0f ms", wait_ms)
-                rec.ds.add_frame(obs, self._send(lead))
+                action = self._send(lead)
+                rec.ds.add_frame(obs, action)
+                for joint, value in action.items():
+                    rec.action_min[joint] = min(rec.action_min.get(joint, value), value)
+                    rec.action_max[joint] = max(rec.action_max.get(joint, value), value)
                 rec.frames += 1
                 positions = {
                     k.removesuffix(".pos"): float(v) for k, v in obs.items() if k.endswith(".pos")
@@ -2233,6 +2239,8 @@ class Worker:
         assert rec is not None
         rec.frames = 0
         rec.ticks = 0
+        rec.action_min.clear()
+        rec.action_max.clear()
         rec.camera_note = None
         self._record_note = None
         rec.phase_t0 = now
@@ -2269,6 +2277,8 @@ class Worker:
         self._start_background("save", lambda: self._save_episode(rec))
 
     def _episode_stats(self, rec: RecSession, now: float) -> EpisodeStats:
+        from armlab.episodechecks import STILL
+
         wall = max(now - rec.phase_t0, 1e-6)
         dup = getattr(self.follower, "dup_frames", 0) - rec.dup_start
         on_time = rec.frames + 1 >= wall * rec.fps * (1 - TIMING_SLACK)
@@ -2281,6 +2291,11 @@ class Worker:
             max_tick_late_ms=round(rec.late_max_ms, 1),
             camera_wait_max_ms=round(rec.wait_max_ms, 1),
             timing_ok=on_time and dup <= max(1, rec.frames * DUP_FRAMES_OK),
+            still_joints=[
+                f"{joint}.pos"
+                for joint, low in rec.action_min.items()
+                if rec.action_max[joint] - low <= STILL
+            ],
         )
 
     def _disk_problem(self, episode_s: float) -> str | None:

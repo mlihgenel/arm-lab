@@ -197,11 +197,13 @@ def _validate(args: argparse.Namespace) -> int:
     print(f"{path}\n{report.episodes} episode(s): {'OK' if report.ok else 'problems found'}")
     for problem in report.problems:
         print(f"  {problem}")
+    for warning in report.warnings:
+        print(f"  Warning: {warning}")
     return 0 if report.ok else 1
 
 
 def _repair(args: argparse.Namespace) -> int:
-    from armlab.datasets_tools import repair
+    from armlab.datasets_tools import repair, validate
 
     path = _closed_dataset(args)
     if path is None:
@@ -211,6 +213,14 @@ def _repair(args: argparse.Namespace) -> int:
             if _recording_in_lock(args, path):
                 return 2
             report = repair(path, dry_run=args.dry_run)
+            if not args.dry_run and report.status == "repaired":
+                try:
+                    validate(path)
+                except Exception as exc:  # noqa: BLE001 - repair already succeeded
+                    report.notes.append(
+                        f"Validation could not finish ({type(exc).__name__}); "
+                        "run armlab dataset validate."
+                    )
     except DatasetBusy as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2  # "busy" is not "problems found" (1): scripts must tell them apart

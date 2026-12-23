@@ -131,6 +131,7 @@ class EpisodeStats(BaseModel):
     max_tick_late_ms: float
     camera_wait_max_ms: float
     timing_ok: bool  # frames match the elapsed time and few camera frames were reused
+    still_joints: list[str] = Field(default_factory=list)
 
 
 class JobStatus(BaseModel):

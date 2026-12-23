@@ -89,7 +89,7 @@
             <p class="stage queued" x-show="job().next_queued" x-text="T.nextQueued"></p>
           </div>
           <p class="stage" x-show="phase() === 'finalizing'" x-text="T.finalizingText"></p>
-          <p class="hint mono" x-show="lastEpisodeText()" :class="{ bad: job().last_episode?.timing_ok === false }"
+          <p class="hint mono" x-show="lastEpisodeText()" :class="{ bad: job().last_episode?.timing_ok === false, late: lastEpisodeMotion().warning }"
             x-text="lastEpisodeText()"></p>
           <p class="stage bad" x-show="job().stop_requested" x-text="T.stopRequested"></p>
         </div>
