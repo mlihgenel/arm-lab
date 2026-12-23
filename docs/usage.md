@@ -24,7 +24,9 @@ delivery, so check the confirmation.
 Install the optional simulation packages from a local clone with `pip install -e ".[sim]"`, or see
 [Install](install.md) for installing from GitHub.
 Use `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim` to select a
-virtual follower while retaining the configured leader. For a mock leader, use `--device sim`
+virtual follower while retaining the configured leader. You can also switch between **Real arm**
+and **Simulation** on **Control** while disconnected; switching never connects an arm. A new
+`armlab start` uses the real arm again. The built-in `sim` device has no real arm to switch to. For a mock leader, use `--device sim`
 with `serve` or `start`, or `armlab open --local sim`. The panel displays **Simulation**.
 An agent in the other mode must be stopped before opening the requested mode. Restarting a
 running simulation retains that mode. Recording, hardware setup and device settings changes

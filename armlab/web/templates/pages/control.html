@@ -8,6 +8,15 @@
           </div>
         </details>
       </div>
+      <div class="sim-switch" x-show="simSwitchShown()">
+        <div class="seg" role="group" :aria-label="T.simSwitchLabel">
+          <button :class="!isSimMode() ? 'active' : ''" :aria-pressed="!isSimMode()"
+            :disabled="!simSwitchEnabled()" @click="switchSim(false)" x-text="T.realArm"></button>
+          <button :class="isSimMode() ? 'active' : ''" :aria-pressed="isSimMode()"
+            :disabled="!simSwitchEnabled()" @click="switchSim(true)" x-text="T.simulation"></button>
+        </div>
+        <p class="why" x-show="simSwitchReason()" x-text="simSwitchReason()"></p>
+      </div>
       <!-- Stop keeps its name and place; only the main button changes with the state. -->
       <div class="mainrow">
         <button class="btn primary big" data-connect x-show="!mainAction().href" @click="runMainAction($event)"

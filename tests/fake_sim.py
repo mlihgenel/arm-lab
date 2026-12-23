@@ -207,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
 
     stamp = 1
     sent_once = False
+    paused_once = False
     while not stopped.is_set():
         now = time.monotonic()
         with state_lock:
@@ -218,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
                     qpos[j] += (target[j] - qpos[j]) * 0.5
             seq_now = last_seq
             qpos_now = dict(qpos)
+
+        if args.fault == "pause_500ms" and sent_once and not paused_once and seq_now > 0:
+            paused_once = True
+            time.sleep(0.55)
 
         if args.fault == "silent" and sent_once:
             time.sleep(0.02)

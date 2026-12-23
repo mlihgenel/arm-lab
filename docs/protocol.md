@@ -50,6 +50,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
 | POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
+| POST | `/api/sim` | Operator only. Switch between real arm and simulation (`{sim: true\|false}` -> `{sim}`) while disconnected and idle; 400 on non-boolean, 409 when busy, in setup, missing MuJoCo, or on built-in `sim` |
 | POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
 | POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
 | GET | `/api/status` | Current `StatusSnapshot` |
@@ -92,7 +93,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
-| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null) and the current `setup_profile` when re-running setup |
+| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `sim_switch` (null or refusal reason), `sim_switch_available`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null) and the current `setup_profile` when re-running setup |
 | POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
 | POST | `/api/setup/cancel` | Return to the saved device from re-run setup |

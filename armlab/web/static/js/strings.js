@@ -946,4 +946,9 @@ const T = {
   },
   tempScale: (warn, stop) => `warn ${warn} °C · stop ${stop} °C`,
   voltScale: (warn, stop) => `warn ${warn} V · stop ${stop} V`,
+  simSwitchLabel: "Arm mode",
+  realArm: "Real arm",
+  simulation: "Simulation",
+  simSwitchDisconnect: "Disconnect first to switch.",
+  switching: "Switching…",
 };

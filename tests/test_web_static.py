@@ -2056,3 +2056,53 @@ def test_only_arm_or_gripper_still_motion_is_a_warning():
       assert.equal(flags().bad, true);
     """
     )
+
+
+def test_control_sim_switch_visibility_reasons_and_no_record_switch():
+    html = panel_page.html()
+    control_part = html[html.index('class="panel control"') : html.index('class="panel joints"')]
+    record_part = html[html.index('class="panel session"') : html.index('class="panel camera"')]
+    assert "simSwitchShown()" in control_part
+    assert "switchSim(false)" in control_part and "switchSim(true)" in control_part
+    assert "simSwitchShown()" not in record_part
+
+    _run_panel_script(
+        """
+      view.connected = view.statusReady = view.operator = true;
+      view.status = { mode: "run", generation: 1, state: "DISCONNECTED", sim: false };
+      view.cfg = {
+        mode: "run", generation: 1, sim: false,
+        sim_switch_available: false, sim_switch: "no real arm",
+      };
+      assert.equal(view.simSwitchShown(), false);
+
+      view.cfg = {
+        mode: "run", generation: 1, sim: false,
+        sim_switch_available: true, sim_switch: null,
+      };
+      assert.equal(view.simSwitchShown(), true);
+      assert.equal(view.simSwitchEnabled(), true);
+      assert.equal(view.simSwitchReason(), "");
+
+      view.status.state = "IDLE";
+      assert.equal(view.simSwitchEnabled(), false);
+      assert.equal(view.simSwitchReason(), T.simSwitchDisconnect);
+
+      view.status.state = "ESTOP";
+      assert.equal(view.simSwitchEnabled(), false);
+      assert.equal(view.simSwitchReason(), T.unlockFirst);
+
+      // Reconnecting -> DISCONNECTED without reloading cfg must re-enable switcher
+      view.status.state = "DISCONNECTED";
+      assert.equal(view.simSwitchEnabled(), true);
+      assert.equal(view.simSwitchReason(), "");
+
+      view.operator = false;
+      assert.equal(view.simSwitchEnabled(), false);
+
+      view.operator = true;
+      view.simSwitching = true;
+      assert.equal(view.simSwitchEnabled(), false);
+      assert.equal(view.simSwitchReason(), T.switching);
+    """
+    )

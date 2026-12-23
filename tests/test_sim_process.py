@@ -492,3 +492,27 @@ def test_info_stderr_lines_are_not_included_in_sim_lost_reason():
         arm._stderr_tail.append("WARNING: something went wrong")
         msg2 = arm._append_stderr_locked("sim process closed its output")
     assert "WARNING: something went wrong" in msg2
+
+
+def test_default_timeout_tolerates_half_second_pause_and_drops_after_one_second():
+    # Default state_timeout_s == 1.0 s: 0.55 s pause survives and still accepts commands
+    arm = SimArm(_arm_cfg(), command=_fake_cmd(fault="pause_500ms"))
+    arm.connect()
+    try:
+        arm.write_goal({"shoulder_pan": 15.0})
+        time.sleep(0.65)
+        assert "shoulder_pan" in arm.read_positions()
+        arm.write_goal({"shoulder_pan": 20.0})
+        _wait_until(lambda: arm.read_positions()["shoulder_pan"] > 10.0)
+    finally:
+        arm.disconnect(torque_off=True)
+
+    # Silence > 1.0 s with default timeout raises SimLost
+    arm_silent = SimArm(_arm_cfg(), command=_fake_cmd(fault="silent"))
+    arm_silent.connect()
+    try:
+        _wait_until(lambda: _raises_sim_lost(lambda: arm_silent.read_positions()), timeout=2.0)
+        with pytest.raises(SimLost):
+            arm_silent.read_positions()
+    finally:
+        arm_silent.disconnect(torque_off=True)

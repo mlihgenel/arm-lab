@@ -35,7 +35,7 @@ from armlab.sim import protocol, units
 
 log = logging.getLogger("armlab.sim")
 
-STATE_TIMEOUT_S = 0.2
+STATE_TIMEOUT_S = 1.0
 START_TIMEOUT_S = 10.0
 CLOSE_TIMEOUT_S = 2.0
 PING_INTERVAL_S = 0.05

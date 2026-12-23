@@ -124,4 +124,44 @@ const controlMixin = {
       this.calibConfirmArm = null;
       if (arm) this.cmd("calib_write", { arm });
     },
+
+    // --- Real arm | Simulation switcher -----------------------------------------------------
+    simSwitching: false,
+    isSimMode() { return Boolean(this.statusReady ? this.status.sim : this.cfg?.sim); },
+    simSwitchShown() { return Boolean(this.cfg?.sim_switch_available); },
+    simSwitchReason() {
+      if (this.simSwitching || this.status.transitioning) return T.switching;
+      if (this.statusReady && !this.operator) return T.viewerNote;
+      if (this.statusReady && this.status.state === "ESTOP") return T.unlockFirst;
+      if (this.statusReady && this.status.state !== "DISCONNECTED") return T.simSwitchDisconnect;
+      if (this.status.job?.dataset) return T.finishRecording;
+      return this.cfg?.sim_switch || "";
+    },
+    simSwitchEnabled() {
+      return this.connected && this.statusReady && this.operator && !this.status.worker_stale &&
+        !this.simSwitching && !this.simSwitchReason();
+    },
+    async switchSim(sim) {
+      const target = Boolean(sim);
+      if (!this.simSwitchEnabled() || this.isSimMode() === target) return;
+      this.simSwitching = true;
+      try {
+        const r = await panelFetch("/api/sim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sim: target }),
+          signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+        });
+        let data = null;
+        try { data = await r.json(); } catch (e) { /* not JSON */ }
+        if (!r.ok || !data?.ok) {
+          this.showToast((data && data.error) || `HTTP ${r.status}`, { kind: "danger" });
+        }
+      } catch (e) {
+        this.showToast(T.netError, { kind: "danger" });
+      } finally {
+        this.simSwitching = false;
+        this.loadConfig();
+      }
+    },
 };

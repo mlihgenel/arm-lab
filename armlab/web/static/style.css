@@ -414,6 +414,8 @@
   .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 
   /* arm controls */
+  .sim-switch { display: grid; gap: 6px; margin-bottom: 12px; justify-items: start; }
+  .sim-switch .why { margin: 0; }
   .mainrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
   .mainrow .btn { width: 100%; height: auto; min-height: var(--h-lg); padding: 4px 10px; white-space: normal; line-height: 1.2; }
   .run-body { display: grid; gap: 14px; }
