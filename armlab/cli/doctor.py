@@ -99,7 +99,9 @@ def _python_check(py: tuple[int, int]) -> Check:
     return Check(OK, "Python", detail)
 
 
-def collect(device_spec: str | None, *, serving_port: int | None = None) -> list[Check]:
+def collect(
+    device_spec: str | None, *, serving_port: int | None = None, sim: bool = False
+) -> list[Check]:
     out: list[Check] = []
     out.append(_python_check(sys.version_info[:2]))
     out.append(Check(OK, "armlab", __version__))
@@ -123,10 +125,10 @@ def collect(device_spec: str | None, *, serving_port: int | None = None) -> list
             )
         )
         return out
-    from armlab.config import load_device
+    from armlab.config import selected_device
 
     try:
-        device = load_device(entry.path)
+        device = selected_device(entry.path, sim=sim)
     except Exception as exc:  # noqa: BLE001 - report any parse/validation error
         out.append(
             Check(
@@ -187,24 +189,38 @@ def _port_check(role: str, arm, listed: list[serialports.SerialPort]) -> Check:
 
 def _hardware_checks(device) -> list[Check]:
     out: list[Check] = []
-    version = _version("lerobot")
-    problem = lerobot_compat.problem(version)
-    if problem:
-        fix = "docs/install.md: which Python and LeRobot go together, or use an existing env"
-        out.append(Check(FAIL, "LeRobot", problem, fix))
-    else:
-        line = lerobot_compat.line_for(version)
-        assert line is not None
-        out.append(Check(OK, "LeRobot", f"{version} ({line.name} line)"))
-        sdk = _has_module(line.motor_sdk_module)
+    from armlab import config
+
+    if device.is_sim:
+        available = config.sim_available()
         out.append(
             Check(
-                OK if sdk else FAIL,
-                "Motor driver",
-                f"{line.motor_sdk_pip}: {'found' if sdk else 'missing'}",
-                "" if sdk else "pip install 'lerobot[feetech]'",
+                OK if available else FAIL,
+                "MuJoCo",
+                "found" if available else "missing",
+                config.SIM_INSTALL,
             )
         )
+    real_arms = not device.is_sim or device.teleop.type != "mock"
+    version = _version("lerobot") if real_arms else None
+    if real_arms:
+        problem = lerobot_compat.problem(version)
+        if problem:
+            fix = "docs/install.md: which Python and LeRobot go together, or use an existing env"
+            out.append(Check(FAIL, "LeRobot", problem, fix))
+        else:
+            line = lerobot_compat.line_for(version)
+            assert line is not None
+            out.append(Check(OK, "LeRobot", f"{version} ({line.name} line)"))
+            sdk = _has_module(line.motor_sdk_module)
+            out.append(
+                Check(
+                    OK if sdk else FAIL,
+                    "Motor driver",
+                    f"{line.motor_sdk_pip}: {'found' if sdk else 'missing'}",
+                    "" if sdk else "pip install 'lerobot[feetech]'",
+                )
+            )
     if device.cameras:
         cv2 = _has_module("cv2")
         out.append(
@@ -216,8 +232,11 @@ def _hardware_checks(device) -> list[Check]:
             )
         )
 
-    listed = serialports.list_ports()
-    for role, arm in (("follower", device.robot), ("leader", device.teleop)):
+    arms = [("follower", device.robot), ("leader", device.teleop)]
+    if device.is_sim:
+        arms = [(role, arm) for role, arm in arms if role == "leader" and arm.type != "mock"]
+    listed = serialports.list_ports() if arms else []
+    for role, arm in arms:
         out.append(_port_check(role, arm, listed))
 
     calib = Path(device.calibration_dir) if device.calibration_dir else None
@@ -226,10 +245,8 @@ def _hardware_checks(device) -> list[Check]:
 
         calib = default_calibration_dir()
     calib_files: dict[str, Path] = {}
-    for role, arm, sub in (
-        ("follower", device.robot, "robots/so_follower"),
-        ("leader", device.teleop, "teleoperators/so_leader"),
-    ):
+    for role, arm in arms:
+        sub = "robots/so_follower" if role == "follower" else "teleoperators/so_leader"
         f = calib / sub / f"{arm.id}.json"
         if f.is_file():
             calib_files[role] = f
@@ -254,7 +271,7 @@ def _hardware_checks(device) -> list[Check]:
         )
         if diffs:
             out.append(Check(WARN, "calibration span", "; ".join(d.message for d in diffs)))
-    for key, cam in device.cameras.items():
+    for key, cam in () if device.is_sim else device.cameras.items():
         if cam.path.startswith("/dev/") and not Path(cam.path).exists():
             out.append(Check(FAIL, f"camera {key}", f"{cam.path} not found", "plug in the camera"))
         elif camerasetup.is_index(
@@ -273,10 +290,14 @@ def _hardware_checks(device) -> list[Check]:
 
 
 def report(
-    device_spec: str | None, *, serving_port: int | None = None, redact: bool = False
+    device_spec: str | None,
+    *,
+    serving_port: int | None = None,
+    redact: bool = False,
+    sim: bool = False,
 ) -> dict:
     """The same read-only checks as the CLI, with local paths masked for browser callers."""
-    checks = collect(device_spec, serving_port=serving_port)
+    checks = collect(device_spec, serving_port=serving_port, sim=sim)
     rows = [c.to_dict() for c in checks]
     if redact:
         from armlab.jobs import mask_paths
@@ -303,10 +324,10 @@ def report(
 
 def run(args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
-        data = report(args.device)
+        data = report(args.device, sim=getattr(args, "sim", False))
         print(json.dumps(data, indent=2))
         return 0 if data["ok"] else 1
-    checks = collect(args.device)
+    checks = collect(args.device, sim=getattr(args, "sim", False))
     width = max(len(c.name) for c in checks)
     fancy = oscompat.can_print("".join(MARK.values()) + ARROW)
     mark, arrow = (MARK, ARROW) if fancy else (ASCII_MARK, ASCII_ARROW)

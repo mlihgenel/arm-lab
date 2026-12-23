@@ -19,6 +19,17 @@ operator has taken it. Any paired tab can send **E-STOP**, even
 while its live status connection is reconnecting. A disconnected network can still prevent
 delivery, so check the confirmation.
 
+## Simulation selection
+
+Install the optional simulation dependencies with `pip install "arm-lab[sim]"`.
+Use `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim` to select a
+virtual follower while retaining the configured leader. For a mock leader, use `--device sim`
+with `serve` or `start`, or `armlab open --local sim`. The panel displays **Simulation**.
+An agent in the other mode must be stopped before opening the requested mode. Restarting a
+running simulation retains that mode. Recording, hardware setup and device settings changes
+are unavailable in simulation at this stage. `armlab doctor --sim` checks the simulation profile.
+The `--sim` flag is for local agents.
+
 ## Panel tour
 
 Button labels below use the English interface. If a label differs slightly in your version, the

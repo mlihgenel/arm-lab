@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 from typing import Literal
@@ -25,7 +26,7 @@ class _Strict(BaseModel):
 
 
 class ArmConfig(_Strict):
-    type: str  # so101_follower | so101_leader | mock
+    type: str  # so101_follower | so101_leader | mock | sim
     id: str
     port: str
     expected_voltage: tuple[float, float]
@@ -50,7 +51,7 @@ class ArmConfig(_Strict):
 
 
 class CameraConfig(_Strict):
-    type: str = "opencv"  # opencv | mock
+    type: str = "opencv"  # opencv | mock | sim
     path: str
     width: int = 640
     height: int = 480
@@ -138,9 +139,79 @@ class DeviceConfig(_Strict):
             )
         return self
 
+    @model_validator(mode="after")
+    def _simulation(self) -> DeviceConfig:
+        if self.teleop.type == "sim":
+            raise ValueError("teleop.type cannot be sim")
+        if self.is_sim:
+            if self.robot.port != "sim://follower" or self.robot.usb_serial is not None:
+                raise ValueError(
+                    "robot.port must be sim://follower and robot.usb_serial must be empty"
+                )
+            _check_sim_leader(self)
+            if len(self.cameras) > 1:
+                raise ValueError("cameras: simulation supports at most one recording camera")
+        for name, camera in self.cameras.items():
+            if (camera.type == "sim") != self.is_sim:
+                raise ValueError(f"cameras.{name}.type must match the robot's simulation mode")
+            if camera.type == "sim" and camera.path != "sim://gripper":
+                raise ValueError(f"cameras.{name}.path must be sim://gripper")
+        return self
+
+    @property
+    def is_sim(self) -> bool:
+        return self.robot.type == "sim"
+
     @property
     def is_mock(self) -> bool:
         return self.robot.type == "mock" and self.teleop.type == "mock"
+
+
+SIM_INSTALL = 'Install simulation support with pip install "arm-lab[sim]".'
+
+
+def sim_available() -> bool:
+    """Check the optional package without importing the simulator."""
+    return importlib.util.find_spec("mujoco") is not None
+
+
+def _check_sim_leader(device: DeviceConfig) -> None:
+    from armlab.serialports import port_key
+
+    robot, leader = device.robot, device.teleop
+    if port_key(robot.port) == port_key(leader.port) or (
+        robot.usb_serial and robot.usb_serial == leader.usb_serial
+    ):
+        raise ValueError(
+            "teleop.port or teleop.usb_serial matches the follower; run `armlab setup`"
+        )
+    if leader.type == "mock":
+        return
+    if leader.type != "so101_leader" or leader.port.startswith(("sim://", "mock")):
+        raise ValueError("teleop.type and teleop.port must identify a real or mock leader")
+    if not leader.usb_serial and not leader.port.startswith(BY_ID_PREFIX):
+        raise ValueError("teleop.usb_serial or a stable by-id port is required; run `armlab setup`")
+
+
+def sim_variant(device: DeviceConfig) -> DeviceConfig:
+    """Derive an isolated follower profile, retaining only the primary recording camera."""
+    _check_sim_leader(device)  # compare the original physical ports before replacing the follower
+    data = device.model_dump()
+    if not device.is_sim:
+        data["name"] += "-sim"
+        data["robot"].update(type="sim", port="sim://follower", id="sim-follower", usb_serial=None)
+        first = next(iter(data["cameras"].items()), None)
+        data["cameras"] = (
+            {}
+            if first is None
+            else {first[0]: {**first[1], "type": "sim", "path": "sim://gripper"}}
+        )
+    return DeviceConfig.model_validate(data)
+
+
+def selected_device(path: str | Path, *, sim: bool = False) -> DeviceConfig:
+    device = load_device(path)
+    return sim_variant(device) if sim else device
 
 
 class TempThresholds(_Strict):

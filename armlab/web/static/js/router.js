@@ -204,6 +204,7 @@ const routerMixin = {
       const c = this.cfg || {};
       const rows = [[T.cfgDevice, c.name]];
       if (c.host) rows.push([T.machine, c.host]);
+      if (c.sim) rows.push([T.cfgKind, T.simulation]);
       if (c.mock) rows.push([T.cfgKind, T.cfgMock]);
       for (const arm of ARMS) {
         const side = arm === "follower" ? c.robot : c.teleop;

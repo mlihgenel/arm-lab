@@ -34,7 +34,7 @@ The rest pose is saved next to the device file. The built-in `mock` device keeps
 `--device` accepts a name or a path. `armlab devices` lists what is available.
 
 1. A value ending in `.yaml`/`.yml` or containing `/` is a file path.
-2. Otherwise it is a name: `<config>/devices/<name>.yaml`, or the built-in `mock`. A file of the
+2. Otherwise it is a name: `<config>/devices/<name>.yaml`, or the built-in `mock` or `sim`. A file of the
    same name in your folder hides the built-in one.
 3. With no `--device`: `default_device` from `config.yaml`; else the only device in
    `<config>/devices/`. With none or several (and no default) the command fails and lists the
@@ -44,6 +44,16 @@ The rest pose is saved next to the device file. The built-in `mock` device keeps
 # <config>/config.yaml
 default_device: so101
 ```
+
+## Simulation profiles
+
+Use `--sim` to derive a virtual follower from a configured device without changing its YAML.
+The leader, loop, dataset folder and primary camera name, size and frame rate are retained.
+The follower uses `robot.type: sim`, `robot.port: sim://follower` and a separate calibration id.
+Only the primary camera is retained, with `type: sim` and `path: sim://gripper`.
+A real leader needs a USB serial number or a stable `/dev/serial/by-id/` port. A shared follower
+and leader port or USB serial is refused. A simulation profile has its own rest pose file.
+The built-in `sim` profile uses a mock leader and needs no physical devices.
 
 ## Device file
 
@@ -66,7 +76,7 @@ is expanded.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `type` | string | required | `so101_follower` / `so101_leader` (or `mock`) |
+| `type` | string | required | `so101_follower` / `so101_leader` (or `mock`, `sim` for follower only) |
 | `id` | string | required | Calibration id: the file name (without `.json`) in LeRobot's calibration folder |
 | `port` | string | required | Serial port: `/dev/serial/by-id/...` on Linux, `/dev/tty.usbmodem...` on macOS, `COM4` on Windows. `armlab setup` lists them |
 | `expected_voltage` | [low, high] | required | Plausible supply voltage in volts, `low < high`. A reading outside it is reported as swapped ports. Follower about 12 V, leader about 5 V |
@@ -87,7 +97,7 @@ keep `usb_serial` set there.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `type` | string | `opencv` | `opencv` or `mock` |
+| `type` | string | `opencv` | `opencv`, `mock` or `sim` |
 | `path` | string | required | Device path (`/dev/v4l/by-id/...` on Linux) or an index such as `"0"` (macOS and Windows have only indexes; `0` is the first camera) |
 | `width`, `height` | int | 640, 480 | Capture size |
 | `fps` | int | 30 | Capture rate |

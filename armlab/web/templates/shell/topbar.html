@@ -1,6 +1,7 @@
 <header class="topbar">
   <div class="topinfo">
     <h1 class="pagetitle" tabindex="-1" x-text="T.pages[page]"></h1>
+    <span class="lamp simulation" x-show="status.sim || cfg?.sim" x-text="T.simulation"></span>
     <div class="lamp" x-show="!recordingActive()" :class="badgeClass()">
       <span class="lamp-dot" aria-hidden="true"></span>
       <span class="lamp-text" x-text="stateText() || stateLabel()"></span>

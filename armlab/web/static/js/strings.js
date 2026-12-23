@@ -635,6 +635,7 @@ const T = {
   cfgDevice: "name",
   cfgKind: "kind",
   cfgMock: "mock (no hardware)",
+  simulation: "Simulation",
   cfgLoop: "loop",
   cfgEstop: "emergency stop",
   themeTitle: "Colour theme: follow the system, light or dark",

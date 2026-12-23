@@ -22,7 +22,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from armlab import __version__, oscompat, paths
+from armlab import __version__, config, oscompat, paths
 from armlab.cli.panel import local_opener, local_request
 from armlab.config import DEFAULT_PORT, port_number
 
@@ -36,6 +36,7 @@ def add_start_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--device", default=None, help="device name or YAML path")
     p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--safety", default=None, help="safety YAML")
+    p.add_argument("--sim", action="store_true", help="use a simulated follower")
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
 
 
@@ -93,6 +94,26 @@ def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry | None, int]:
     return entry, port
 
 
+def requested_sim(entry: paths.DeviceEntry | None, sim: bool) -> bool:
+    if entry is None:
+        if sim:
+            raise ValueError(
+                "--sim requires a device profile; use --device sim or run armlab setup"
+            )
+        return False
+    return config.selected_device(entry.path, sim=sim).is_sim
+
+
+def matching_sim(record: dict, sim: bool) -> bool:
+    # Older agents only ran real or mock devices, so a missing field means non-simulation.
+    return record.get("sim", False) is sim
+
+
+def sim_conflict(record: dict) -> str:
+    mode = "Simulation" if record.get("sim") is True else "non-simulation"
+    return f"A {mode} agent is already running. Stop it before selecting another mode."
+
+
 def update_agent_record(
     entry: paths.DeviceEntry | None,
     mode: str,
@@ -100,6 +121,7 @@ def update_agent_record(
     *,
     port: int,
     token: str | None,
+    sim: bool,
 ) -> None:
     """Update only the daemon record belonging to this agent; foreground agents have no token."""
     if token is None:
@@ -124,6 +146,8 @@ def update_agent_record(
             device=entry.name if entry else None,
             device_path=str(entry.path.resolve()) if entry else None,
         )
+        if sim or "sim" in info:
+            info["sim"] = sim
         oscompat.atomic_write_text(path, json.dumps(info))
     except (ValueError, AttributeError, TypeError, OSError) as exc:
         raise OSError(f"could not update the agent record: {exc}") from exc
@@ -150,13 +174,29 @@ def start(args: argparse.Namespace) -> int:
 
 def _start(args: argparse.Namespace) -> int:
     running = _read_pid()
-    if running:
-        print(f"Agent already running (pid {running['pid']}, port {running['port']}).")
-        return 0
     try:
         entry, port = _resolve(args)
+        sim = requested_sim(entry, getattr(args, "sim", False))
     except (paths.DeviceNotFound, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if running:
+        if not matching_sim(running, sim):
+            print(f"error: {sim_conflict(running)}", file=sys.stderr)
+            return 1
+        if sim:
+            recorded = running.get("device_path")
+            if not recorded or entry is None or Path(recorded).resolve() != entry.path.resolve():
+                print("error: a different simulation profile is already running", file=sys.stderr)
+                return 1
+            snap = status_json(int(running["port"]), timeout=1.0)
+            if not running.get("verified", True) or snap is None or not matching_sim(snap, sim):
+                print("error: cannot verify the running simulation agent", file=sys.stderr)
+                return 1
+        print(f"Agent already running (pid {running['pid']}, port {running['port']}).")
+        return 0
+    if sim and not config.sim_available():
+        print(f"error: {config.SIM_INSTALL}", file=sys.stderr)
         return 2
     mock_setup = getattr(args, "mock_setup", False)
     if mock_setup and entry is not None:
@@ -165,6 +205,12 @@ def _start(args: argparse.Namespace) -> int:
     existing = status_json(port, timeout=0.5)
     if existing is not None:
         if existing.get("type") == "status":  # an agent started some other way (service?)
+            if not matching_sim(existing, sim):
+                print(f"error: {sim_conflict(existing)}", file=sys.stderr)
+                return 1
+            if sim:
+                print("error: cannot verify the simulation profile on this port", file=sys.stderr)
+                return 1
             print(f"An agent already answers on port {port} (state {existing.get('state')}).")
             return 0
         print(f"error: something else answers on port {port}; pass --port", file=sys.stderr)
@@ -174,6 +220,8 @@ def _start(args: argparse.Namespace) -> int:
         cmd += ["--device", str(entry.path)]
     if mock_setup:
         cmd += ["--mock-setup"]
+    if sim:
+        cmd += ["--sim"]
     if args.safety:
         cmd += ["--safety", str(args.safety)]
     log = console_log()
@@ -192,6 +240,7 @@ def _start(args: argparse.Namespace) -> int:
         "device": entry.name if entry else None,
         "device_path": str(entry.path.resolve()) if entry else None,
         "mode": "run" if entry else "setup",
+        "sim": sim,
         "generation": 0,
         "stop_token": token,
         "identity": oscompat.process_identity(proc.pid, AGENT_COMMAND),
@@ -204,7 +253,11 @@ def _start(args: argparse.Namespace) -> int:
             print("error: the agent exited while starting:", file=sys.stderr)
             print(_tail(log, 20), file=sys.stderr)
             return 1
-        if status_json(port, timeout=0.5) is not None:
+        snap = status_json(port, timeout=0.5)
+        if snap is not None:
+            if not matching_sim(snap, sim):
+                print(f"error: {sim_conflict(snap)}", file=sys.stderr)
+                return 1
             device_label = entry.name if entry else "setup"
             print(
                 f"Agent running (pid {proc.pid}, device {device_label}, http://127.0.0.1:{port})."
@@ -237,9 +290,15 @@ def stop(args: argparse.Namespace) -> int:
         pid_file().unlink(missing_ok=True)
         print("Agent is not running.")
         return 0
+    if getattr(args, "sim_only", False) and not matching_sim(info, True):
+        print(f"error: {sim_conflict(info)}", file=sys.stderr)
+        return 1
     pid = int(info["pid"])
-    print(f"Stopping agent (pid {pid}); it parks the arm before exiting...")
     snap = status_json(int(info["port"]), timeout=1.0) or {}
+    if getattr(args, "sim_only", False) and snap and not matching_sim(snap, True):
+        print("error: cannot verify the running simulation agent", file=sys.stderr)
+        return 1
+    print(f"Stopping agent (pid {pid}); it parks the arm before exiting...")
     if (snap.get("job") or {}).get("dataset"):
         print("A recording is open: waiting for the dataset to be saved (can take minutes).")
     token = info.get("stop_token")
@@ -282,7 +341,37 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def restart(args: argparse.Namespace) -> int:
-    stopped = stop(argparse.Namespace(timeout=STOP_TIMEOUT_S))
+    running = _read_pid()
+    running_sim = bool(running and running.get("sim") is True)
+    sim = running_sim or getattr(args, "sim", False)
+    if not sim and getattr(args, "device", None) is not None:
+        # An explicitly selected simulation profile must also be protected. Other profile
+        # errors belong to start, after the usual stop has completed.
+        try:
+            sim = config.load_device(paths.resolve_device(args.device).path).is_sim
+        except (paths.DeviceNotFound, OSError, ValueError):
+            pass
+    stop_args = argparse.Namespace(timeout=STOP_TIMEOUT_S)
+    if sim:
+        args = argparse.Namespace(**vars(args))
+        args.sim = True
+        if running_sim and getattr(args, "device", None) is None:
+            args.device = running.get("device_path")
+            if not args.device:
+                print("error: cannot identify the simulation profile", file=sys.stderr)
+                return 1
+        try:
+            entry, _ = _resolve(args)
+            requested_sim(entry, True)
+        except (paths.DeviceNotFound, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if running and not running_sim:
+            print(f"error: {sim_conflict(running)}", file=sys.stderr)
+            return 1
+        args.device = str(entry.path)
+        stop_args.sim_only = True
+    stopped = stop(stop_args)
     if stopped != 0:
         print("error: not starting again while the old agent may still run", file=sys.stderr)
         return stopped
@@ -298,19 +387,20 @@ def _health_json(port: int) -> dict | None:
         return None
 
 
-def status_report(device: str | None = None, port: int | None = None) -> dict:
+def status_report(device: str | None = None, port: int | None = None, *, sim: bool = False) -> dict:
     """Safe machine-readable launch probe. Only the daemon's own record proves profile identity."""
     from armlab.cli.launch_common import recording_status
-    from armlab.config import load_device
     from armlab.web.sessions import PANEL_PROTOCOL
 
     entry = None
     profile_error = None
     setup_required = False
     configured_port = port
+    wanted_sim = sim
     try:
         entry = paths.resolve_device(device)
-        loaded = load_device(entry.path)
+        loaded = config.selected_device(entry.path, sim=sim)
+        wanted_sim = loaded.is_sim
         configured_port = port or loaded.server.port
     except paths.DeviceNotFound as exc:
         # A genuinely absent profile is different from a bad config or an ambiguous default.
@@ -364,6 +454,16 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
             and snap_generation != health_generation
         )
     )
+    actual_sim = (health or {}).get("sim", (snap or {}).get("sim", (info or {}).get("sim", False)))
+    if (info is not None and not matching_sim(info, actual_sim)) or (
+        snap is not None
+        and health is not None
+        and "sim" in snap
+        and "sim" in health
+        and snap["sim"] is not health["sim"]
+    ):
+        identity = None
+        identity_path = None
     if transitioning or (
         info is not None
         and (
@@ -379,17 +479,18 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
         identity_path = None
     matches = None
     if (
-        device is not None
+        (device is not None or sim)
         and identity_path is not None
         and entry is not None
         and profile_error is None
     ):
-        matches = identity_path.resolve() == entry.path.resolve()
+        matches = identity_path.resolve() == entry.path.resolve() and actual_sim is wanted_sim
     occupied = damaged or running or not oscompat.port_free(probe_port)
     return {
         "version": __version__,
         "panel_protocol": PANEL_PROTOCOL,
         "running": running,
+        "sim": actual_sim if running else False,
         "device": identity,
         "device_matches": matches,
         "port": probe_port,
@@ -410,11 +511,19 @@ def status_report(device: str | None = None, port: int | None = None) -> dict:
 
 def status(args: argparse.Namespace) -> int:
     if getattr(args, "json", False):
-        data = status_report(getattr(args, "device", None), getattr(args, "port", None))
+        data = status_report(
+            getattr(args, "device", None),
+            getattr(args, "port", None),
+            sim=getattr(args, "sim", False),
+        )
         print(json.dumps(data))
         return 0 if data["running"] else 3
-    if getattr(args, "device", None) is not None or getattr(args, "port", None) is not None:
-        print("error: --device and --port require status --json", file=sys.stderr)
+    if (
+        getattr(args, "device", None) is not None
+        or getattr(args, "port", None) is not None
+        or getattr(args, "sim", False)
+    ):
+        print("error: --device, --port and --sim require status --json", file=sys.stderr)
         return 2
     info = _read_pid()
     if not info:
@@ -433,8 +542,9 @@ def status(args: argparse.Namespace) -> int:
         return 3
     snap = status_json(int(info["port"]))
     state = snap.get("state") if snap else "not answering"
+    mode = " (Simulation)" if info.get("sim") is True else ""
     print(
-        f"Agent running: pid {info['pid']}, device {info.get('device') or 'setup'}, "
+        f"Agent running{mode}: pid {info['pid']}, device {info.get('device') or 'setup'}, "
         f"port {info['port']}, state {state}"
     )
     return 0

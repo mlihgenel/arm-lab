@@ -12,6 +12,19 @@ def build_backends(
     device: DeviceConfig, faults: Iterable[str] = ()
 ) -> tuple[ArmBackend, ArmBackend, CameraBackend | None]:
     """Return ``(follower, leader, camera)``. Mock devices need no LeRobot."""
+    if device.is_sim:
+        from armlab.hw.sim import build_sim
+
+        follower, camera = build_sim(device.robot, device.cameras)
+        if device.teleop.type == "mock":
+            from armlab.hw.mock import MockArm
+
+            leader = MockArm("leader", device.teleop, faults=frozenset(faults))
+        else:
+            from armlab.hw.lerobot_backend import LeRobotArm
+
+            leader = LeRobotArm("leader", device.teleop, device.calibration_dir)
+        return follower, leader, camera
     if device.is_mock:
         from armlab.hw.mock import MockArm, MockCamera
 
@@ -54,6 +67,8 @@ def _camera_faults(key: str, primary: bool, faults: frozenset[str]) -> frozenset
 
 def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: Iterable[str] = ()):
     """Factory the worker calls on record_start (mock datasets on mock devices)."""
+    if device.is_sim:
+        return None  # simulation recording is not available yet
     if device.is_mock:
         from armlab.recording import mock_dataset_factory
 
@@ -74,7 +89,7 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
 
 
 def backend_versions(device: DeviceConfig) -> dict[str, str | None]:
-    if device.is_mock:
+    if device.is_mock or (device.is_sim and device.teleop.type == "mock"):
         return {"lerobot": None, "lerobot_commit": None}
     from armlab.hw.lerobot_backend import lerobot_versions
 

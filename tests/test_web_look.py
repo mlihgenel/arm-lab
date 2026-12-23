@@ -159,3 +159,17 @@ def test_emergency_stop_keeps_its_place_in_the_top_bar():
     rule = re.search(r"\n  \.topinfo \{(.*?)\}", CSS, re.S)[1]
     assert "flex-wrap: wrap" in rule and "min-width: 0" in rule
     assert "flex: none" in re.search(r"\n  \.estop \{(.*?)\}", CSS, re.S)[1]
+
+
+@pytest.mark.parametrize("theme", [0, 1], ids=["light", "dark"])
+def test_simulation_badge_has_a_distinct_readable_fill(theme):
+    top = (page.TEMPLATES / "shell/topbar.html").read_text(encoding="utf-8")
+    tag = re.search(r'<span[^>]*x-text="T\.simulation"[^>]*>', top)[0]
+    assert 'class="lamp simulation"' in tag
+    assert 'x-show="status.sim || cfg?.sim"' in tag
+    rule = re.search(r"\.lamp\.simulation\s*\{([^}]+)\}", CSS)[1]
+    assert "background: var(--accent)" in rule
+    assert "--c: var(--on-accent)" in rule
+    assert "font-weight: 700" in rule
+    known = colours(theme)
+    assert contrast(known["on-accent"], known["accent"]) >= 4.5
