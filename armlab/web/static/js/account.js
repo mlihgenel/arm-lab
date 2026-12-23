@@ -18,6 +18,7 @@ const accountMixin = {
     hubLoginBusy: "", // the address of the change that is being sent
     hubLoginError: "",
     hubSignedIn: "", // the user of a sign-in that ended while this page was open
+    hubOpened: false, // its page was opened for the code that waits
     hubAsk: null, // null | "in" | "out": what waits for a yes
 
     async loadHubAccount(refresh = false) {
@@ -105,8 +106,23 @@ const accountMixin = {
     hubStarting() { return this.hubLoginBusy === HUB_LOGIN_URL || this.hubLogin?.state === "starting"; },
     async startHubSignIn() {
       this.hubSignedIn = "";
-      await this.postHub(HUB_LOGIN_URL);
+      this.hubOpened = false;
+      if (!(await this.postHub(HUB_LOGIN_URL))) return;
+      const { user_code: code, url } = this.hubLogin || {};
+      if (!code || !url) return;
+      // Hugging Face asks for the code. Copied before its page takes the focus; when that does not
+      // work, the user must read the code here first and opens the page with the button.
+      await this.copyRevision("hub-code", code);
+      if (this.revisionCopy?.ok) this.openHubPage(url);
     },
+    openHubPage(url) {
+      const tab = open("", "_blank");
+      if (!tab) return; // blocked by the browser
+      tab.opener = null;
+      tab.location = url;
+      this.hubOpened = true;
+    },
+    hubStep() { return this.hubOpened ? T.hubLogin.opened : T.hubLogin.stepOpen; },
     async cancelHubSignIn() { await this.postHub(`${HUB_LOGIN_URL}/cancel`); },
     askHubSignOut() {
       if (!this.hubCanSignOut()) return;

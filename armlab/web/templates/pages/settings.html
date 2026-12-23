@@ -217,9 +217,9 @@
             <p role="status" x-show="hubStarting()" x-text="T.hubLogin.asking"></p>
             <p role="status" x-show="hubLogin?.state === 'saving'" x-text="T.hubLogin.saving"></p>
             <ol class="hub-steps" x-show="hubLogin?.user_code">
-              <li><span x-text="T.hubLogin.stepOpen"></span>
-                <a class="btn primary" :href="hubLogin?.url || null" target="_blank" rel="noopener noreferrer" x-text="T.hubLogin.open"></a></li>
-              <li><span x-text="T.hubLogin.stepCheck"></span>
+              <li><span x-text="hubStep()"></span>
+                <a class="btn" :class="{ primary: !hubOpened }" :href="hubLogin?.url || null" target="_blank" rel="noopener noreferrer" x-text="T.hubLogin.open"></a></li>
+              <li><span x-text="T.hubLogin.stepCode"></span>
                 <strong class="mono hub-code" x-text="hubLogin?.user_code"></strong>
                 <button type="button" class="btn small quiet" @click="copyRevision('hub-code', hubLogin.user_code)" x-text="copyLabel('hub-code')"></button></li>
               <li><span x-text="T.hubLogin.stepApprove(hubAccount?.computer || T.importThisComputer)"></span>

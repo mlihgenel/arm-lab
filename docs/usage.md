@@ -293,9 +293,10 @@ is unknown, even if the local files still match.
 Sign in once on the computer that holds the datasets (the robot computer). In the panel, open
 **Settings → Hugging Face** and check the computer name, which matters when you use a tunnel. Then:
 
-1. Choose **Sign in**. The panel shows a short code.
-2. Choose **Open Hugging Face** and sign in to your account there.
-3. Check that the page shows the same code, and approve it. The panel then shows your account.
+1. Choose **Sign in**. The panel copies a short code and opens Hugging Face in a new tab. If your
+   browser does not allow that, copy the code and choose **Open Hugging Face**.
+2. Sign in to your account there, paste the code and approve. The code is good for a few minutes.
+3. Close that tab. The panel shows your account by itself.
 
 Hugging Face sends the token straight to that computer, where the Hugging Face client saves it for
 every program. arm-lab never asks for the token and the panel never sees it. Only the tab in

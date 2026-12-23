@@ -14,8 +14,8 @@ const hub = {
     sign_in_problem: null, sign_out_problem: null },
   refuse: null,
 };
-const waiting = { ...hub.login, state: "waiting", user_code: "ABCD-1234", expires_in: 872,
-  url: "https://huggingface.co/oauth/device?user_code=ABCD-1234" };
+const waiting = { ...hub.login, state: "waiting", user_code: "ABCD-1234", expires_in: 272,
+  url: "https://hf.co/oauth/device" };
 globalThis.fetch = async (url, options = {}) => {
   const method = options.method || "GET";
   calls.push(method + " " + url);
@@ -30,6 +30,14 @@ globalThis.fetch = async (url, options = {}) => {
   return say(url.startsWith("/api/hub/login") ? { ...hub.login } : { ...hub.account });
 };
 const posts = () => calls.filter((c) => c.startsWith("POST"));
+const did = []; // what the browser was asked to do, in order
+const tab = { opener: "panel", location: "", close() { did.push("close"); } };
+let clipboard = true, popups = true;
+globalThis.navigator = { clipboard: { writeText: async (text) => {
+  if (!clipboard) throw new Error("not allowed");
+  did.push("copy " + text);
+} } };
+globalThis.open = (url) => { did.push("open " + url); return popups ? tab : null; };
 view.operator = true;
 view.page = "settings";
 view.settingsTab = "hub";
@@ -42,13 +50,14 @@ def script(body: str) -> None:
 
 def test_the_code_is_shown_and_followed_until_signed_in():
     script("""
+    clipboard = false;
     hub.account = { ...hub.account, state: "no_login", user: null, token_source: null };
     await view.loadHub();
     assert.equal(view.hubSignInLabel(), T.hubLogin.signIn);
     await view.askHubSignIn();
     assert.equal(view.hubAsk, null, "nothing to replace: no question");
     assert.equal(view.hubLogin.user_code, "ABCD-1234");
-    assert.equal(view.hubLeft(), T.hubLogin.left("14:32"));
+    assert.equal(view.hubLeft(), T.hubLogin.left("4:32"));
     const poll = timers.at(-1);
     assert.equal(poll.ms, 2000);
     hub.login = { ...hub.login, state: "done", user_code: null, url: null, user: "me" };
@@ -58,6 +67,51 @@ def test_the_code_is_shown_and_followed_until_signed_in():
     assert.equal(view.hubAccount.user, "me", "the account is read again");
     assert.equal(view.hubOutcome(), T.hubLogin.done("me"));
     assert.equal(timers.length, before, "nothing left to ask about");
+    """)
+
+
+def test_one_click_copies_the_code_and_opens_hugging_face():
+    """Copied first: a page in the background may not use the clipboard."""
+    script("""
+    await view.loadHub();
+    await view.startHubSignIn();
+    assert.deepEqual(did, ["copy ABCD-1234", "open "]);
+    assert.equal(tab.location, "https://hf.co/oauth/device");
+    assert.equal(tab.opener, null, "the other page gets no hold on the panel");
+    assert.equal(view.hubStep(), T.hubLogin.opened);
+    """)
+
+
+def test_without_the_clipboard_the_code_is_read_before_the_page_opens():
+    script("""
+    clipboard = false;
+    await view.loadHub();
+    await view.startHubSignIn();
+    assert.deepEqual(did, [], "the code would be out of sight behind the new tab");
+    assert.equal(view.hubStep(), T.hubLogin.stepOpen);
+    """)
+
+
+def test_a_blocked_tab_leaves_the_button():
+    script("""
+    popups = false;
+    await view.loadHub();
+    await view.startHubSignIn();
+    assert.equal(view.hubLogin.state, "waiting");
+    assert.equal(view.hubStep(), T.hubLogin.stepOpen);
+    """)
+
+
+def test_no_tab_opens_without_a_new_code():
+    script("""
+    await view.loadHub();
+    hub.refuse = "Wait for running uploads to finish first.";
+    await view.startHubSignIn();
+    hub.refuse = null;
+    hub.login = { ...waiting };
+    await view.loadHubLogin();
+    await view.loadHubLogin();
+    assert.deepEqual(did, [], "neither after a refusal nor when the page is only read again");
     """)
 
 
