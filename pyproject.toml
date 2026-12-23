@@ -11,6 +11,7 @@ license-files = [
     "armlab/web/static/vendor/three/LICENSE",
     "armlab/web/static/vendor/fonts/*-OFL.txt",
     "armlab/web/static/assets/so101/LICENSE",
+    "armlab/sim/assets/LICENSE",
 ]
 requires-python = ">=3.10"
 keywords = ["robotics", "lerobot", "so-101", "teleoperation", "dataset"]
@@ -76,7 +77,15 @@ build-backend = "setuptools.build_meta"
 include = ["armlab*"]
 
 [tool.setuptools.package-data]
-armlab = ["web/static/*", "web/static/**/*", "web/templates/**/*", "devices/*.yaml"]
+armlab = [
+    "web/static/*",
+    "web/static/**/*",
+    "web/templates/**/*",
+    "devices/*.yaml",
+    "sim/assets/*.xml",
+    "sim/assets/LICENSE",
+    "sim/assets/assets/*.stl",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
