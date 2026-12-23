@@ -99,7 +99,7 @@ def run_server(
         os.dup2(2, 1)
     inp = in_stream if in_stream is not None else sys.stdin.buffer
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stderr)
 
     try:
         cameras = parse_camera_specs(args.camera)

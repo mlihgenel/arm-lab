@@ -453,7 +453,12 @@ class SimArm:
             if not self._stderr_logged:
                 self._stderr_logged = True
                 log.warning("sim process stderr:\n%s", "\n".join(self._stderr_tail))
-            last_line = self._stderr_tail[-1]
+            meaningful = [
+                line
+                for line in self._stderr_tail
+                if not line.startswith(("INFO:", "sim server starting"))
+            ]
+            last_line = meaningful[-1] if meaningful else ""
             if last_line and last_line not in message:
                 return f"{message} ({last_line})"
         return message

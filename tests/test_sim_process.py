@@ -478,3 +478,17 @@ def test_connect_waits_for_first_recording_camera_frame():
     with pytest.raises(SimLost):
         arm_none.connect()
     arm_none.disconnect(torque_off=True)
+
+
+def test_info_stderr_lines_are_not_included_in_sim_lost_reason():
+    arm = SimArm(_arm_cfg(), command=_fake_cmd())
+    with arm._lock:
+        arm._stderr_tail.append("INFO: sim server starting (seed=1384339770)")
+        msg = arm._append_stderr_locked("sim process closed its output")
+    assert "seed=" not in msg
+    assert msg == "sim process closed its output"
+
+    with arm._lock:
+        arm._stderr_tail.append("WARNING: something went wrong")
+        msg2 = arm._append_stderr_locked("sim process closed its output")
+    assert "WARNING: something went wrong" in msg2
