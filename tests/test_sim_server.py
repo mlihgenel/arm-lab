@@ -398,3 +398,74 @@ def test_mujoco_overview_immediate_front_and_sigkill_parent(tmp_path):
         if parent.poll() is None:
             parent.kill()
             parent.wait(timeout=2.0)
+
+
+def test_pick_render_target_prioritizes_recording_without_starving_overview():
+    targets = [
+        ("front", "wrist_cam", 640, 480, 30.0, True),
+        ("overview", "overview", 640, 480, 30.0, False),
+    ]
+    # 1. Both due in same phase: front goes first, then overview right after (no 100ms deferral)
+    next_due = {"front": 1.0, "overview": 1.0}
+    last_rendered = {"front": 0.967, "overview": 0.967}
+    t1, _ = server.pick_render_target(targets, next_due, last_rendered, 1.0)
+    assert t1 is not None and t1[0] == "front"
+    next_due["front"] = 1.0333
+    last_rendered["front"] = 1.002
+
+    t2, _ = server.pick_render_target(targets, next_due, last_rendered, 1.002)
+    assert t2 is not None and t2[0] == "overview"
+
+    # 2. Under 25ms render load where front is always due, overview still runs within ~100ms
+    next_due = {"front": 1.0, "overview": 1.0}
+    last_rendered = {"front": 0.975, "overview": 0.900}
+    t3, _ = server.pick_render_target(targets, next_due, last_rendered, 1.025)
+    assert t3 is not None and t3[0] == "overview"
+
+    # 3. After a long pause, front runs first and overview is not starved
+    next_due = {"front": 1.0, "overview": 1.0}
+    last_rendered = {"front": 0.967, "overview": 0.967}
+    t4, _ = server.pick_render_target(targets, next_due, last_rendered, 5.0)
+    assert t4 is not None and t4[0] == "overview"  # both >= 100ms overdue; overview guaranteed
+    last_rendered["overview"] = 5.002
+    next_due["overview"] = 5.0353
+    t5, _ = server.pick_render_target(targets, next_due, last_rendered, 5.002)
+    assert t5 is not None and t5[0] == "front"
+
+
+@pytest.mark.parametrize("render_ms", [5.0, 20.0, 25.0])
+def test_simulated_render_loop_keeps_front_fps_and_overview_freshness(render_ms):
+    targets = [
+        ("front", "wrist_cam", 640, 480, 30.0, True),
+        ("overview", "overview", 640, 480, 30.0, False),
+    ]
+    now = 0.0
+    next_due = {"front": 0.0, "overview": 0.0}
+    last_rendered = {"front": 0.0, "overview": 0.0}
+    counts = {"front": 0, "overview": 0}
+    ov_max_gap = 0.0
+    render_s = render_ms / 1000.0
+    duration_s = 10.0
+
+    while now < duration_s:
+        target, wait_s = server.pick_render_target(targets, next_due, last_rendered, now)
+        if target is None:
+            now += wait_s
+            continue
+        name, _, _, _, fps, is_rec = target
+        copied_at = now
+        now += render_s
+        counts[name] += 1
+        if not is_rec:
+            ov_max_gap = max(ov_max_gap, now - last_rendered[name])
+        last_rendered[name] = now
+        next_due[name] = server.schedule_next_due(next_due[name], copied_at, now, fps, is_rec)
+
+    front_fps = counts["front"] / now
+    ov_fps = counts["overview"] / now
+    if render_ms == 5.0:
+        assert front_fps >= 29.0
+        assert ov_fps >= 29.0
+    else:
+        assert front_fps >= 27.0
+        assert ov_max_gap < 0.200
