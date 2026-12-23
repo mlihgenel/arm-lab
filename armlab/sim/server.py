@@ -31,8 +31,50 @@ SILENCE_TIMEOUT_S = 0.2
 MAX_CATCHUP_S = 0.05
 OVERVIEW_FPS = 30.0
 OVERVIEW_MIN_FPS = 10.0
+OVERVIEW_MAX_AGE_S = 0.10
+SLOW_RENDER_S = 0.015
 
 _CAMERA_SOURCES = {"sim://gripper": "wrist_cam"}
+
+
+def schedule_next_due(
+    prev_due: float,
+    copied_at: float,
+    rendered_at: float,
+    fps: float,
+    is_recording: bool,
+    *,
+    slow_render_s: float = SLOW_RENDER_S,
+    slow_overview_period_s: float = 1.0 / OVERVIEW_MIN_FPS,
+) -> float:
+    """Compute the next render deadline, throttling ``overview`` to 10 fps after slow renders."""
+    period = 1.0 / fps
+    nxt = max(rendered_at, prev_due + period)
+    if not is_recording and rendered_at - copied_at > slow_render_s:
+        nxt = max(nxt, rendered_at + slow_overview_period_s)
+    return nxt
+
+
+def pick_render_target(
+    targets: list[tuple[str, str, int, int, float, bool]],
+    next_due: dict[str, float],
+    last_rendered: dict[str, float],
+    now: float,
+    *,
+    overview_max_age_s: float = OVERVIEW_MAX_AGE_S,
+) -> tuple[tuple[str, str, int, int, float, bool] | None, float]:
+    """Choose the next due camera target, prioritizing recording without starving ``overview``."""
+    due = [t for t in targets if now >= next_due[t[0]]]
+    if not due:
+        soonest = min(next_due.values())
+        return None, min(0.01, max(0.001, soonest - now))
+    overdue_overview = [
+        t for t in due if not t[5] and now - last_rendered.get(t[0], now) >= overview_max_age_s
+    ]
+    if overdue_overview:
+        return overdue_overview[0], 0.0
+    due.sort(key=lambda t: (not t[5], next_due[t[0]]))
+    return due[0], 0.0
 
 
 def parse_camera_specs(specs: list[str]) -> list[tuple[str, str, int, int, int]]:
@@ -222,24 +264,17 @@ def run_server(
 
         render_data = mujoco.MjData(model)
         stamps = {t[0]: 0 for t in render_targets}
-        next_due = {t[0]: time.perf_counter() for t in render_targets}
+        t_init = time.perf_counter()
+        next_due = {t[0]: t_init for t in render_targets}
+        last_rendered = {t[0]: t_init for t in render_targets}
         try:
             while not stopped.is_set():
                 now = time.perf_counter()
-                # Pick due target: recording cameras first!
-                due = [t for t in render_targets if now >= next_due[t[0]]]
-                if not due:
-                    soonest = min(next_due.values())
-                    time.sleep(min(0.01, max(0.001, soonest - now)))
+                target, wait_s = pick_render_target(render_targets, next_due, last_rendered, now)
+                if target is None:
+                    time.sleep(wait_s)
                     continue
-                due.sort(key=lambda t: (not t[5], next_due[t[0]]))
-                name, cam_name, w, h, fps, is_rec = due[0]
-                # If recording camera is due or close, drop overview to 10 fps under load
-                if not is_rec and any(
-                    t[5] and now + 0.005 >= next_due[t[0]] for t in render_targets
-                ):
-                    next_due[name] = now + 1.0 / OVERVIEW_MIN_FPS
-                    continue
+                name, cam_name, w, h, fps, is_rec = target
 
                 with state_lock:
                     render_data.qpos[:] = full_qpos
@@ -250,12 +285,12 @@ def run_server(
                 rgb = np.ascontiguousarray(ren.render(), dtype=np.uint8)
                 rendered_at = time.perf_counter()
                 stamps[name] += 1
+                last_rendered[name] = rendered_at
                 with state_lock:
                     latest_frames[name] = (rgb, copied_at, stamps[name])
-                period = 1.0 / fps
-                next_due[name] = max(rendered_at, next_due[name] + period)
-                if not is_rec and rendered_at - copied_at > 0.02:
-                    next_due[name] = max(next_due[name], rendered_at + 1.0 / OVERVIEW_MIN_FPS)
+                next_due[name] = schedule_next_due(
+                    next_due[name], copied_at, rendered_at, fps, is_rec
+                )
         finally:
             for r in renderers.values():
                 r.close()
