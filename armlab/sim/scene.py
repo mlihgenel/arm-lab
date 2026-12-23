@@ -46,23 +46,43 @@ ARM_BASE_CLEARANCE = 0.11
 BIN_CLEARANCE = 0.025
 MAX_PLACEMENT_ATTEMPTS = 200
 
-# Overview camera (640x480, non-recording)
+# Overview cameras (640x480, non-recording)
 OVERVIEW_CAMERA = "overview"
+OVERVIEW_ANGLES = ("behind", "side", "top")
+DEFAULT_OVERVIEW_ANGLE = "behind"
 OVERVIEW_SIZE = (640, 480)
-OVERVIEW_POS = (0.62, -0.40, 0.58)
-OVERVIEW_TARGET = (0.10, 0.01, 0.16)
-OVERVIEW_FOVY = 55.0
+OVERVIEW_POS = (-0.42, -0.36, 0.58)
+OVERVIEW_TARGET = (0.12, 0.02, 0.13)
+OVERVIEW_FOVY = 58.0
+OVERVIEW_CAMERAS: dict[
+    str,
+    tuple[
+        tuple[float, float, float], tuple[float, float, float], float, tuple[float, float, float]
+    ],
+] = {
+    "behind": (OVERVIEW_POS, OVERVIEW_TARGET, OVERVIEW_FOVY, (0.0, 0.0, 1.0)),
+    "side": ((0.24, -0.55, 0.22), (0.20, 0.03, 0.06), 45.0, (0.0, 0.0, 1.0)),
+    "top": ((0.10, 0.0, 0.72), (0.20, 0.03, 0.0), 48.0, (1.0, 0.0, 0.0)),
+}
 
 
-def _lookat_xyaxes(pos: tuple[float, float, float], target: tuple[float, float, float]) -> str:
-    """Compute MuJoCo ``xyaxes`` string looking from ``pos`` toward ``target`` with +Z up."""
+def _lookat_xyaxes(
+    pos: tuple[float, float, float],
+    target: tuple[float, float, float],
+    up: tuple[float, float, float] = (0.0, 0.0, 1.0),
+) -> str:
+    """Compute MuJoCo ``xyaxes`` string looking from ``pos`` toward ``target``."""
     fx = target[0] - pos[0]
     fy = target[1] - pos[1]
     fz = target[2] - pos[2]
-    # Right = forward x world_up(0, 0, 1) = (fy, -fx, 0)
-    rx, ry, rz = fy, -fx, 0.0
-    rn = math.hypot(rx, ry) or 1.0
-    rx, ry = rx / rn, ry / rn
+    fn = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
+    fx, fy, fz = fx / fn, fy / fn, fz / fn
+    # right = forward x up
+    rx = fy * up[2] - fz * up[1]
+    ry = fz * up[0] - fx * up[2]
+    rz = fx * up[1] - fy * up[0]
+    rn = math.sqrt(rx * rx + ry * ry + rz * rz) or 1.0
+    rx, ry, rz = rx / rn, ry / rn, rz / rn
     # Camera +Y = (-Z_cam) x X_cam = (-forward) x right.
     ux = -fy * rz + fz * ry
     uy = -fz * rx + fx * rz
@@ -173,16 +193,20 @@ def build_scene_xml(
         castshadow="false",
     )
 
-    # Overview camera
-    ET.SubElement(
-        worldbody,
-        "camera",
-        name=OVERVIEW_CAMERA,
-        mode="fixed",
-        pos=" ".join(map(str, OVERVIEW_POS)),
-        xyaxes=_lookat_xyaxes(OVERVIEW_POS, OVERVIEW_TARGET),
-        fovy=str(OVERVIEW_FOVY),
-    )
+    # Overview cameras (default alias + behind/side/top)
+    for cam_name, (cpos, ctgt, cfov, cup) in [
+        (OVERVIEW_CAMERA, OVERVIEW_CAMERAS[DEFAULT_OVERVIEW_ANGLE]),
+        *OVERVIEW_CAMERAS.items(),
+    ]:
+        ET.SubElement(
+            worldbody,
+            "camera",
+            name=cam_name,
+            mode="fixed",
+            pos=" ".join(map(str, cpos)),
+            xyaxes=_lookat_xyaxes(cpos, ctgt, cup),
+            fovy=str(cfov),
+        )
 
     # White table (top at z = 0)
     ET.SubElement(

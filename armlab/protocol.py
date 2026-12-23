@@ -205,6 +205,7 @@ class CameraStatus(BaseModel):
     preview_stale: bool = False
     preview: str = "off"
     preview_view: Literal["table", "recorded"] = "recorded"
+    preview_angle: Literal["behind", "side", "top"] = "behind"
     preview_capture_age_ms: float | None = None  # selected view, independently of recording
     preview_fps: float | None = None  # selected upper limit of the normal mode
     preview_width: int | None = None  # JPEG width in pixels

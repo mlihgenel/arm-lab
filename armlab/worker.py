@@ -267,6 +267,7 @@ class Worker:
         self._overview = getattr(follower, "overview", None) if device.is_sim else None
         self._overview_ok = False
         self._preview_view = "table" if device.is_sim else "recorded"
+        self._preview_angle = "behind"
 
         self._state = State.DISCONNECTED
         self._lock = threading.Lock()
@@ -311,7 +312,8 @@ class Worker:
         self._port_list_at = -PORT_LIST_S
         self._port_list_job: threading.Thread | None = None
         self._comm_errors: deque[float] = deque(maxlen=COMM_CONFIRM_N)
-        self._preview_enc = PreviewEncoder(width=pv.width, quality=pv.quality, fps=pv.fps)
+        pv_width = max(pv.width, 640) if device.is_sim else pv.width
+        self._preview_enc = PreviewEncoder(width=pv_width, quality=pv.quality, fps=pv.fps)
         self._clients = 0
         self._metrics: dict[str, float | None] = {}
         self._tick_stamps: deque[float] = deque(maxlen=120)
@@ -1990,7 +1992,7 @@ class Worker:
     # ------------------------------------------------------------------ recording
 
     def _preview_set(self, cmd: Command) -> Result:
-        """Any subset of mode, fps, width and simulation view."""
+        """Any subset of mode, fps, width and simulation view/angle."""
         view = cmd.args.get("view", self._preview_view)
         if "view" in cmd.args:
             if not self.device.is_sim:
@@ -1999,6 +2001,14 @@ class Worker:
                 )
             if view not in ("table", "recorded"):
                 return self._err(cmd, ErrorCode.RANGE, "view must be table or recorded")
+        angle = cmd.args.get("angle", self._preview_angle)
+        if "angle" in cmd.args:
+            if not self.device.is_sim:
+                return self._err(
+                    cmd, ErrorCode.UNSUPPORTED, "Preview angle selection is simulation only."
+                )
+            if angle not in ("behind", "side", "top"):
+                return self._err(cmd, ErrorCode.RANGE, "angle must be behind, side or top")
         mode = cmd.args.get("mode", self._preview)
         fps = cmd.args.get("fps")
         width = cmd.args.get("width")
@@ -2017,6 +2027,10 @@ class Worker:
         if view != self._preview_view:
             self._preview_view = view
             self._preview_enc.attach(self._selected_preview_camera())
+        if angle != self._preview_angle:
+            self._preview_angle = angle
+            if hasattr(self.follower, "set_overview_angle"):
+                self.follower.set_overview_angle(angle)
         self._preview = mode
         self._apply_preview()
         return self._ack(cmd)
@@ -2822,6 +2836,7 @@ class Worker:
                 age_ms=age,
                 preview=self._effective_preview,
                 preview_view=self._preview_view,
+                preview_angle=self._preview_angle,
                 preview_stale=True,
                 preview_watched=False,
                 preview_fps=self._preview_enc.normal_fps,
@@ -2849,6 +2864,7 @@ class Worker:
             or capture_age > MAX_FRAME_AGE_MS,
             preview=self._effective_preview,
             preview_view=self._preview_view,
+            preview_angle=self._preview_angle,
             preview_fps=self._preview_enc.normal_fps,
             preview_width=self._preview_enc.width,
         )

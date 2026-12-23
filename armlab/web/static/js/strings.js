@@ -951,4 +951,6 @@ const T = {
   simulation: "Simulation",
   simSwitchDisconnect: "Disconnect first to switch.",
   switching: "Switching…",
+  previewAngle: "Table camera angle",
+  previewAngles: { behind: "Behind", side: "Side", top: "Top" },
 };

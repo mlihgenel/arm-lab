@@ -36,6 +36,14 @@
         <button :class="previewView() === 'recorded' ? 'active' : ''" @click="setPreviewView('recorded')"
           :aria-pressed="previewView() === 'recorded'" :disabled="!allowed('preview_set')" x-text="T.previewRecorded"></button>
       </div>
+      <div class="seg" role="group" :aria-label="T.previewAngle" x-show="(status.sim || cfg?.sim) && previewView() === 'table'">
+        <button :class="previewAngle() === 'behind' ? 'active' : ''" @click="setPreviewAngle('behind')"
+          :aria-pressed="previewAngle() === 'behind'" :disabled="!allowed('preview_set')" x-text="T.previewAngles.behind"></button>
+        <button :class="previewAngle() === 'side' ? 'active' : ''" @click="setPreviewAngle('side')"
+          :aria-pressed="previewAngle() === 'side'" :disabled="!allowed('preview_set')" x-text="T.previewAngles.side"></button>
+        <button :class="previewAngle() === 'top' ? 'active' : ''" @click="setPreviewAngle('top')"
+          :aria-pressed="previewAngle() === 'top'" :disabled="!allowed('preview_set')" x-text="T.previewAngles.top"></button>
+      </div>
       <div class="screen">
         <img x-ref="cam" x-show="camLive && !camError" width="640" height="480" alt=""
           @load="onCameraLoad()" @error="onCameraError($event)">

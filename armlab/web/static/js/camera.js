@@ -82,6 +82,12 @@ const cameraMixin = {
     setPreviewView(view) {
       if (this.allowed("preview_set") && view !== this.previewView()) this.cmd("preview_set", { view });
     },
+    previewAngle() {
+      return this.status.camera?.preview_angle || "behind";
+    },
+    setPreviewAngle(angle) {
+      if (this.allowed("preview_set") && angle !== this.previewAngle()) this.cmd("preview_set", { angle });
+    },
     previewWidth() {
       return (this.status.camera || {}).preview_width ?? null;
     },

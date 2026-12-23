@@ -20,6 +20,7 @@ MAX_BYTES = 16 << 20
 MSG_GOAL = "goal"
 MSG_HOLD = "hold"
 MSG_TORQUE = "torque"
+MSG_ANGLE = "angle"
 MSG_PING = "ping"
 MSG_CLOSE = "close"
 

@@ -159,7 +159,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
 | `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
 | `replay_start` | — | reserved: no state accepts it, so a valid request always answers `busy` |
-| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded"}` | any subset; applied while running, recording is not affected; `view` is simulation only |
+| `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded", "angle"?: "behind"\|"side"\|"top"}` | any subset; applied while running, recording is not affected; `view` and `angle` are simulation only |
 | `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
 
 Replies:
@@ -273,7 +273,8 @@ A command that the current state does not list is refused with `busy` (`camera_r
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
 and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
   camera is named in the warning, and no episode is recorded until it delivers frames again.
-- `camera.preview_view` is `table` or `recorded`. Simulation defaults to `table` and only the
+- `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
+  `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
   selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.
   `preview_set` accepts an optional `view` with those values on simulation devices only.
   `camera.preview_capture_age_ms` is the selected source's capture age. Recording camera

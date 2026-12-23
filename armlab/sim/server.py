@@ -110,6 +110,56 @@ def parse_camera_specs(specs: list[str]) -> list[tuple[str, str, int, int, int]]
     return out
 
 
+def _add_depth_cue(mujoco: Any, scn: Any, tip: np.ndarray) -> None:
+    """Add a translucent ring on the table and a vertical drop line under the gripper tip."""
+    x, y, z = float(tip[0]), float(tip[1]), float(tip[2])
+    floor_z = 0.001
+    if scn.ngeom < scn.maxgeom:
+        g = scn.geoms[scn.ngeom]
+        mujoco.mjv_initGeom(
+            g,
+            mujoco.mjtGeom.mjGEOM_CYLINDER,
+            np.array([0.022, 0.0008, 0.0], dtype=np.float64),
+            np.array([x, y, floor_z], dtype=np.float64),
+            np.eye(3, dtype=np.float64).ravel(),
+            np.array([0.1, 0.65, 0.95, 0.45], dtype=np.float32),
+        )
+        scn.ngeom += 1
+    if z > floor_z + 0.004 and scn.ngeom < scn.maxgeom:
+        g = scn.geoms[scn.ngeom]
+        mujoco.mjv_initGeom(
+            g,
+            mujoco.mjtGeom.mjGEOM_LINE,
+            np.zeros(3, dtype=np.float64),
+            np.zeros(3, dtype=np.float64),
+            np.eye(3, dtype=np.float64).ravel(),
+            np.array([0.1, 0.65, 0.95, 0.75], dtype=np.float32),
+        )
+        mujoco.mjv_connector(
+            g,
+            mujoco.mjtGeom.mjGEOM_LINE,
+            2.0,
+            np.array([x, y, floor_z], dtype=np.float64),
+            np.array([x, y, z], dtype=np.float64),
+        )
+        scn.ngeom += 1
+
+
+def _overlay_pip(overview: np.ndarray, rec_rgb: np.ndarray) -> np.ndarray:
+    """Composite a 213x160 wrist-camera thumbnail in the top-left corner of ``overview``."""
+    pip_h, pip_w = 160, 213
+    rh, rw = rec_rgb.shape[:2]
+    ys = np.linspace(0, rh - 1, pip_h, dtype=np.intp)
+    xs = np.linspace(0, rw - 1, pip_w, dtype=np.intp)
+    thumb = rec_rgb[np.ix_(ys, xs)]
+    out = overview.copy()
+    m, b = 8, 2
+    if m + pip_h + 2 * b <= out.shape[0] and m + pip_w + 2 * b <= out.shape[1]:
+        out[m : m + pip_h + 2 * b, m : m + pip_w + 2 * b] = 245
+        out[m + b : m + b + pip_h, m + b : m + b + pip_w] = thumb
+    return out
+
+
 def _exit_process(out: BinaryIO, code: int, *, flush_out: bool = True) -> int:
     if flush_out:
         try:
@@ -134,6 +184,9 @@ def run_server(
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--camera", action="append", default=[])
+    parser.add_argument(
+        "--angle", default=scene.DEFAULT_OVERVIEW_ANGLE, choices=scene.OVERVIEW_ANGLES
+    )
     args = parser.parse_args(argv)
 
     out = out_stream if out_stream is not None else os.fdopen(os.dup(1), "wb")
@@ -192,6 +245,7 @@ def run_server(
     }
     act_idx = {j: int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, j)) for j in JOINTS}
     orig_gain = model.actuator_gainprm[:, 0].copy()
+    gripper_site_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe"))
     orig_bias = model.actuator_biasprm[:, 1:3].copy()
 
     rest_rad = units.positions_to_radians(REST_POSE, limits)
@@ -217,12 +271,14 @@ def run_server(
 
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
+    active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
     latest_frames: dict[
         str, tuple[np.ndarray, float, int]
     ] = {}  # name -> (rgb, rendered_at, stamp)
     sent_stamps: dict[str, int] = {}
+    rec_names = [t[0] for t in render_targets if t[5]]
 
     def reader_loop() -> None:
         nonlocal pending_goal, last_msg_at
@@ -242,8 +298,9 @@ def run_server(
                     if mtype == protocol.MSG_GOAL:
                         pos = msg.get("positions") or {}
                         pending_goal = (seq, {j: float(v) for j, v in pos.items() if j in JOINTS})
-                    elif mtype in (protocol.MSG_HOLD, protocol.MSG_TORQUE):
-                        pending_goal = None
+                    elif mtype in (protocol.MSG_HOLD, protocol.MSG_TORQUE, protocol.MSG_ANGLE):
+                        if mtype != protocol.MSG_ANGLE:
+                            pending_goal = None
                         pending_ctrls.append(msg)
         except (EOFError, OSError, ValueError):
             stopped.set()
@@ -278,11 +335,21 @@ def run_server(
 
                 with state_lock:
                     render_data.qpos[:] = full_qpos
+                    angle_now = active_angle
+                    rec_thumb_src = (
+                        latest_frames[rec_names[0]][0]
+                        if (not is_rec and rec_names and rec_names[0] in latest_frames)
+                        else None
+                    )
                     copied_at = time.perf_counter()
                 mujoco.mj_forward(model, render_data)
                 ren = renderers[(h, w)]
-                ren.update_scene(render_data, camera=cam_name)
+                ren.update_scene(render_data, camera=cam_name if is_rec else angle_now)
+                if not is_rec and gripper_site_id >= 0:
+                    _add_depth_cue(mujoco, ren.scene, render_data.site_xpos[gripper_site_id])
                 rgb = np.ascontiguousarray(ren.render(), dtype=np.uint8)
+                if not is_rec and rec_thumb_src is not None:
+                    rgb = _overlay_pip(rgb, rec_thumb_src)
                 rendered_at = time.perf_counter()
                 stamps[name] += 1
                 last_rendered[name] = rendered_at
@@ -429,6 +496,12 @@ def run_server(
                             model.actuator_gainprm[:, 0] = 0.0
                             model.actuator_biasprm[:, 1:3] = 0.0
                         torque_on = on
+                        applied_seq = max(applied_seq, seq)
+                    elif c["type"] == protocol.MSG_ANGLE:
+                        angle = str(c.get("angle", ""))
+                        if angle in scene.OVERVIEW_ANGLES:
+                            with state_lock:
+                                active_angle = angle
                         applied_seq = max(applied_seq, seq)
                 if goal is not None:
                     g_seq, g_pos = goal

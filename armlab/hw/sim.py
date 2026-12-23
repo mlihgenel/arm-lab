@@ -31,7 +31,7 @@ from armlab.hw.base import (
     Health,
     Positions,
 )
-from armlab.sim import protocol, units
+from armlab.sim import protocol, scene, units
 
 log = logging.getLogger("armlab.sim")
 
@@ -94,6 +94,7 @@ class SimArm:
     ) -> None:
         self.cfg = cfg
         self._camera_cfgs: dict[str, CameraConfig] = dict(cameras or {})
+        self._custom_command = command is not None
         if command is not None:
             self._command = list(command)
         else:
@@ -113,6 +114,7 @@ class SimArm:
         self._proc: subprocess.Popen[bytes] | None = None
         self._threads: list[threading.Thread] = []
         self._log_thread: threading.Thread | None = None
+        self._overview_angle = scene.DEFAULT_OVERVIEW_ANGLE
 
         self._connected = False
         self._ready = False
@@ -188,9 +190,14 @@ class SimArm:
 
         root = str(Path(__file__).resolve().parents[2])
         py_path = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
+        cmd = (
+            list(self._command)
+            if self._custom_command
+            else [*self._command, "--angle", self._overview_angle]
+        )
         try:
             proc = subprocess.Popen(
-                self._command,
+                cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -238,6 +245,9 @@ class SimArm:
         with self._lock:
             self._connected = True
             self._last_state_at = time.perf_counter()
+            if self._overview_angle != scene.DEFAULT_OVERVIEW_ANGLE:
+                self._enqueue_ctrl(protocol.MSG_ANGLE, {"angle": self._overview_angle})
+                self._cond.notify_all()
         self.overview.connect()
         if self.camera is not None:
             self.camera[1].connect()
@@ -373,6 +383,15 @@ class SimArm:
                 self._goal_rad = dict(self._last_qpos)
             self._enqueue_ctrl(protocol.MSG_TORQUE, {"on": bool(on)})
             self._cond.notify_all()
+
+    def set_overview_angle(self, angle: str) -> None:
+        if angle not in scene.OVERVIEW_ANGLES:
+            raise ValueError(f"angle must be one of {scene.OVERVIEW_ANGLES}, got {angle!r}")
+        with self._cond:
+            self._overview_angle = angle
+            if self._connected and self._lost is None:
+                self._enqueue_ctrl(protocol.MSG_ANGLE, {"angle": angle})
+                self._cond.notify_all()
 
     def joint_limits(self, margin_deg: float) -> dict[str, tuple[float, float]]:
         self._require_alive()

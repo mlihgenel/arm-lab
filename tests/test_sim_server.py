@@ -469,3 +469,83 @@ def test_simulated_render_loop_keeps_front_fps_and_overview_freshness(render_ms)
     else:
         assert front_fps >= 27.0
         assert ov_max_gap < 0.200
+
+
+def test_mujoco_angle_switch_pip_depth_cue_and_reconnect_persistence():
+    mujoco = pytest.importorskip("mujoco")
+    import numpy as np
+
+    from armlab.sim import scene
+
+    # 1. Exact same physics state: depth cue & PiP change overview only, never recording frame
+    model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(seed=1000))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    ren = mujoco.Renderer(model, height=480, width=640)
+    try:
+        ren.update_scene(data, camera="wrist_cam")
+        rec_plain = ren.render().copy()
+        ren.update_scene(data, camera="behind")
+        ov_plain = ren.render().copy()
+        ren.update_scene(data, camera="behind")
+        gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+        server._add_depth_cue(mujoco, ren.scene, data.site_xpos[gid])
+        ov_cued = server._overlay_pip(ren.render().copy(), rec_plain)
+        ren.update_scene(data, camera="wrist_cam")
+        rec_after = ren.render().copy()
+        assert np.array_equal(rec_plain, rec_after)
+        assert not np.array_equal(ov_plain, ov_cued)
+    finally:
+        ren.close()
+
+    # 2. Live server: angle switch without reconnect and preserved across reconnect
+    arm, _ = _sim_arm_with_cameras()
+    arm.connect()
+    try:
+        arm.hold()
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None, timeout=3.0)
+        front_behind = arm.observe()["front"].copy()
+        ov_behind, _ = arm.overview.read_latest(500)
+        ov_behind = ov_behind.copy()
+
+        # Switch angle without reconnecting -> overview changes, recording frame stays unaffected
+        arm.set_overview_angle("side")
+        _wait_until(
+            lambda: (
+                np.mean(
+                    np.abs(arm.overview.read_latest(500)[0].astype(float) - ov_behind.astype(float))
+                )
+                > 15.0
+            ),
+            timeout=3.0,
+        )
+        ov_side, _ = arm.overview.read_latest(500)
+        ov_side = ov_side.copy()
+        front_side = arm.observe()["front"].copy()
+        assert np.mean(np.abs(front_behind.astype(float) - front_side.astype(float))) < 2.0
+
+        arm.set_overview_angle("top")
+        _wait_until(
+            lambda: (
+                np.mean(
+                    np.abs(arm.overview.read_latest(500)[0].astype(float) - ov_side.astype(float))
+                )
+                > 15.0
+            ),
+            timeout=3.0,
+        )
+        ov_top, _ = arm.overview.read_latest(500)
+        ov_top = ov_top.copy()
+        front_top = arm.observe()["front"].copy()
+        assert np.mean(np.abs(front_behind.astype(float) - front_top.astype(float))) < 2.0
+    finally:
+        arm.disconnect(torque_off=True)
+
+    # Reconnect preserves selected angle ("top")
+    arm.connect()
+    try:
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None, timeout=3.0)
+        ov_reconn, _ = arm.overview.read_latest(500)
+        assert np.mean(np.abs(ov_reconn.astype(float) - ov_top.astype(float))) < 5.0
+    finally:
+        arm.disconnect(torque_off=True)
