@@ -1671,6 +1671,8 @@ def create_app(
                             {
                                 **snapshot.model_dump(mode="json"),
                                 "operator": sessions.controls(tab),
+                                "control_free": sessions.operator is None
+                                or not sessions.controls(sessions.operator),
                             }
                         )
                 await asyncio.sleep(PUSH_INTERVAL_S)

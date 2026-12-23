@@ -128,6 +128,27 @@ def test_one_live_operator_and_viewer_estop(panel):
         assert worker.clients_log[:3] == [1, 0, 1]
 
 
+def test_the_status_says_whether_control_is_free(panel):
+    client, _, sessions = panel
+    first = tab(client, issue(client, sessions))
+    second = tab(client)
+
+    def wait_free(socket, expected):
+        for _ in range(15):
+            socket.send_text("ping")
+            if socket.receive_json()["control_free"] is expected:
+                return
+        pytest.fail(f"control_free did not become {expected}")
+
+    with socket_for(client, second) as viewer:
+        with socket_for(client, first) as operator:
+            wait_free(viewer, True)
+            assert client.post("/api/session/take", headers=first).status_code == 200
+            wait_free(viewer, False)
+            wait_free(operator, False)
+        wait_free(viewer, True)  # its connection ended
+
+
 def test_lost_operator_socket_does_not_let_a_viewer_mask_the_disconnect(panel):
     client, worker, sessions = panel
     first = tab(client, issue(client, sessions))
