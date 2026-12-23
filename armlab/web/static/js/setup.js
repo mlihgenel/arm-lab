@@ -33,6 +33,7 @@ function newSetup() {
     calib: { dir: "", follower: [], leader: [] }, followerId: "", leaderId: "",
     check: { follower: null, leader: null }, checking: { follower: false, leader: false },
     checkError: { follower: "", leader: "" }, extraDir: "", extraError: "",
+    spanWarnings: [],
     cal: { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false, moving: "" },
     writing: { follower: false, leader: false }, writeAsk: null,
     name: "so101", saved: null, devices: [], mode: "new", updateName: "",
@@ -193,7 +194,10 @@ const setupMixin = {
       this.setup.step = step;
       document.querySelector(".setup-scroll")?.scrollTo?.(0, 0);
       if (step === "save") this.setupLoadDevices();
-      if (step === "calibration") await this.setupReadArms();
+      if (step === "calibration") {
+        await this.setupReadArms();
+        await this.setupCheckSpan();
+      }
     },
     setupBack() { this.setupGo(SETUP_STEPS[Math.max(0, this.setupStepNo() - 1)]); },
     // One place for all steps: a second click was meant for the step before.
@@ -380,6 +384,7 @@ const setupMixin = {
       s.calib = r;
       if (!s.followerId) s.followerId = r.follower[0] || "follower_arm";
       if (!s.leaderId) s.leaderId = r.leader[0] || "leader_arm";
+      await this.setupCheckSpan();
     },
     // Compare both arms with the files as the step opens. Reading moves nothing, but it never takes
     // the control from another tab: there the user presses Read.
@@ -424,6 +429,18 @@ const setupMixin = {
         if (role === "follower") s.followerId = r.matches[0];
         else s.leaderId = r.matches[0];
       }
+      await this.setupCheckSpan();
+    },
+    async setupCheckSpan() {
+      const s = this.setup;
+      const f = s.followerId.trim(), l = s.leaderId.trim();
+      if (!f || !l) { s.spanWarnings = []; return; }
+      const r = await this.setupApi(
+        "GET",
+        `/api/setup/calibration/span?follower_id=${encodeURIComponent(f)}&leader_id=${encodeURIComponent(l)}`
+      );
+      if (this.setup !== s || s.followerId.trim() !== f || s.leaderId.trim() !== l) return;
+      s.spanWarnings = r.ok ? (r.warnings || []) : [];
     },
     // Where a calibration file was found, when that is not LeRobot's own current folder.
     setupFileWhere(f) {
@@ -440,6 +457,7 @@ const setupMixin = {
       if (!r.ok) { s.extraError = r.error; return; }
       s.calib = r;
       s.extraDir = "";
+      await this.setupCheckSpan();
     },
     // --- calibrate an arm in the page (LeRobot's steps; see armlab/calibsession.py) ------------
     setupCalActive() { return Boolean(this.setup.cal.role); },

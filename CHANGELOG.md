@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - See the models of your trainings on the Training page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
 - Run a trained model on the arm from the new Run page: it is downloaded once, the arm goes to where the recordings began, and Stop, the emergency stop and the health checks work as in teleop. Whether each try worked is kept with the model.
 - See advisory motion warnings for still joints, an arm that did not follow, and duplicate episodes in recording and dataset checks.
+- Warn in `armlab doctor` and setup when one arm's calibration file covers noticeably less of a joint than the other arm's file.
 
 ### Changed
 

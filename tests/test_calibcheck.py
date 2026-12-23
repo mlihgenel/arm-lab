@@ -132,3 +132,145 @@ def test_the_parent_reports_a_hung_or_crashed_child(monkeypatch):
     )
     with pytest.raises(CalibCheckError, match="Killed"):
         calibcheck.read("leader", "p", None, 5)
+
+
+def _cal_for_spans(spans_deg: dict[str, float]) -> dict[str, dict[str, int]]:
+    from armlab.hw.base import TICKS_PER_TURN
+
+    out = {}
+    for i, (joint, deg) in enumerate(spans_deg.items()):
+        ticks = round(deg * (TICKS_PER_TURN - 1) / 360.0)
+        out[joint] = {
+            "homing_offset": i,
+            "range_min": 2048 - ticks // 2,
+            "range_max": 2048 + (ticks - ticks // 2),
+        }
+    return out
+
+
+def test_span_differences_thresholds_and_narrower_arm():
+    # Just below body threshold (227 ticks = 19.956 deg) and gripper threshold (34%)
+    f_ok = {
+        "shoulder_pan": {"homing_offset": 0, "range_min": 1000, "range_max": 3000},
+        "gripper": {"homing_offset": 0, "range_min": 1000, "range_max": 1660},
+        "wrist_roll": {"homing_offset": 0, "range_min": 0, "range_max": 500},
+    }
+    l_ok = {
+        "shoulder_pan": {"homing_offset": 0, "range_min": 1000, "range_max": 3227},
+        "gripper": {"homing_offset": 0, "range_min": 1000, "range_max": 2000},
+        "wrist_roll": {"homing_offset": 0, "range_min": 0, "range_max": 4095},
+    }
+    assert calibcheck.span_differences(f_ok, l_ok) == []
+
+    # At/above thresholds: body >= 20 deg (228 ticks), gripper >= 35% (650 vs 1000)
+    f_warn = {
+        "shoulder_pan": {"homing_offset": 0, "range_min": 1000, "range_max": 3000},
+        "elbow_flex": {"homing_offset": 0, "range_min": 1000, "range_max": 3200},
+        "gripper": {"homing_offset": 0, "range_min": 1000, "range_max": 2000},
+        "wrist_roll": {"homing_offset": 0, "range_min": 0, "range_max": 100},
+    }
+    l_warn = {
+        "shoulder_pan": {"homing_offset": 0, "range_min": 1000, "range_max": 3228},
+        "elbow_flex": {"homing_offset": 0, "range_min": 1000, "range_max": 2365},
+        "gripper": {"homing_offset": 0, "range_min": 1000, "range_max": 1650},
+        "wrist_roll": {"homing_offset": 0, "range_min": 0, "range_max": 4095},
+    }
+    diffs = calibcheck.span_differences(f_warn, l_warn)
+    assert [d.joint for d in diffs] == ["shoulder_pan", "elbow_flex", "gripper"]
+    assert diffs[0].narrower == "follower"
+    assert "apart" in diffs[0].message
+    assert "Calibrate the follower again" in diffs[0].message
+    assert diffs[1].narrower == "leader"
+    assert diffs[1].offset_deg == pytest.approx((2200 - 1365) * 360.0 / 4095 / 2.0)
+    assert "Calibrate the leader again" in diffs[1].message
+    assert diffs[2].narrower == "leader"
+    assert diffs[2].offset_deg is None
+    assert "apart" not in diffs[2].message
+    assert "Calibrate the leader again" in diffs[2].message
+
+
+def test_span_differences_skips_missing_joints_and_passes_reference_values():
+    f_cal = _cal_for_spans(
+        {
+            "shoulder_pan": 169.6,
+            "shoulder_lift": 206.5,
+            "elbow_flex": 194.1,
+            "wrist_flex": 201.1,
+            "wrist_roll": 360.0,
+            "gripper": 130.2,
+        }
+    )
+    l_cal = _cal_for_spans(
+        {
+            "shoulder_pan": 161.9,
+            "shoulder_lift": 207.9,
+            "elbow_flex": 193.4,
+            "wrist_flex": 201.6,
+            "wrist_roll": 360.0,
+            "gripper": 108.3,
+        }
+    )
+    assert calibcheck.span_differences(f_cal, l_cal) == []
+    l_partial = {k: v for k, v in l_cal.items() if k != "elbow_flex"}
+    assert calibcheck.span_differences(f_cal, l_partial) == []
+
+
+def test_doctor_warns_on_calibration_span_without_failing(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from armlab.cli import doctor
+
+    monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    calib_dir = tmp_path / "calib"
+    monkeypatch.setenv("HF_LEROBOT_CALIBRATION", str(calib_dir))
+
+    dev_dir = tmp_path / "cfg" / "devices"
+    dev_dir.mkdir(parents=True)
+    (dev_dir / "bench.yaml").write_text(
+        "name: bench\n"
+        f"calibration_dir: {calib_dir}\n"
+        "robot:\n"
+        "  type: so101_follower\n"
+        "  port: /dev/mock-f\n"
+        "  id: f1\n"
+        "  expected_voltage: [10.0, 14.0]\n"
+        "teleop:\n"
+        "  type: so101_leader\n"
+        "  port: /dev/mock-l\n"
+        "  id: l1\n"
+        "  expected_voltage: [4.5, 6.0]\n"
+        "datasets:\n  write_root: " + str(tmp_path / "data") + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(doctor.serialports, "list_ports", lambda: [])
+    monkeypatch.setattr(doctor.serialports, "present", lambda port, listed: True)
+    monkeypatch.setattr(doctor.os, "access", lambda p, mode: True)
+    ver = "0.7.1" if sys.version_info >= (3, 12) else "0.4.4"
+    monkeypatch.setattr(doctor, "_version", lambda dist: ver)
+    monkeypatch.setattr(doctor, "_has_module", lambda mod: True)
+
+    f_vals = _cal_for_spans({"shoulder_pan": 120.0, "elbow_flex": 120.0, "gripper": 120.0})
+    l_vals = _cal_for_spans({"shoulder_pan": 125.0, "elbow_flex": 193.0, "gripper": 120.0})
+    write(calib_dir, "follower", "f1", f_vals)
+
+    # Only follower calibrated: silent
+    rep = doctor.report("bench", redact=True)
+    assert not any(c["name"] == "calibration span" for c in rep["checks"])
+
+    # Both calibrated with wide span mismatch: WARN, exit code still 0
+    write(calib_dir, "leader", "l1", l_vals)
+    rep = doctor.report("bench", redact=True)
+    span_checks = [c for c in rep["checks"] if c["name"] == "calibration span"]
+    assert len(span_checks) == 1
+    assert span_checks[0]["status"] == doctor.WARN
+    assert "elbow_flex" in span_checks[0]["detail"]
+    assert rep["ok"] is True
+    assert doctor.run(SimpleNamespace(device="bench", json=True)) == 0
+
+    # Corrupt leader file: does not crash doctor
+    (calib_dir / "teleoperators" / "so_leader" / "l1.json").write_text("{broken", encoding="utf-8")
+    rep = doctor.report("bench", redact=True)
+    assert not any(c["name"] == "calibration span" for c in rep["checks"])

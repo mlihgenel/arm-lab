@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
-from armlab import __version__, camerasetup, oscompat, paths, serialports
+from armlab import __version__, calibcheck, camerasetup, oscompat, paths, serialports
 from armlab.hw import lerobot_compat
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -225,12 +225,14 @@ def _hardware_checks(device) -> list[Check]:
         from armlab.cli.setup import default_calibration_dir
 
         calib = default_calibration_dir()
+    calib_files: dict[str, Path] = {}
     for role, arm, sub in (
         ("follower", device.robot, "robots/so_follower"),
         ("leader", device.teleop, "teleoperators/so_leader"),
     ):
         f = calib / sub / f"{arm.id}.json"
         if f.is_file():
+            calib_files[role] = f
             out.append(Check(OK, f"{role} calibration", str(f), private_paths=(calib, f)))
         else:
             from armlab.calibfiles import LEGACY
@@ -246,6 +248,12 @@ def _hardware_checks(device) -> list[Check]:
                 flag = "robot" if role == "follower" else "teleop"
                 fix = f"calibrate with `lerobot-calibrate --{flag}.id={arm.id} ...` (LeRobot docs)"
             out.append(Check(FAIL, f"{role} calibration", f"{f} not found", fix, (calib, f, old)))
+    if len(calib_files) == 2:
+        diffs = calibcheck.span_differences_from_files(
+            calib_files["follower"], calib_files["leader"]
+        )
+        if diffs:
+            out.append(Check(WARN, "calibration span", "; ".join(d.message for d in diffs)))
     for key, cam in device.cameras.items():
         if cam.path.startswith("/dev/") and not Path(cam.path).exists():
             out.append(Check(FAIL, f"camera {key}", f"{cam.path} not found", "plug in the camera"))

@@ -690,6 +690,31 @@ class Wizard:
         self._matched[role] = matched
         return {"role": role, "files": files, "matches": list(matched), "joints": len(motors)}
 
+    def _calibration_file(self, role: str, calib_id: str) -> Path | None:
+        calib_id = calib_id.strip()
+        if not calib_id or role not in ROLES:
+            return None
+        matched = self._matched[role].get(calib_id)
+        if matched is not None and matched.is_file():
+            return matched
+        for found in calibfiles.find(role, self._extra_dirs):
+            if found.id == calib_id and found.path.is_file():
+                return found.path
+        return None
+
+    def calibration_span(self, follower_id: str, leader_id: str) -> dict[str, Any]:
+        """Compare the two selected calibration files' joint spans; advisory warnings only."""
+        f_path = self._calibration_file("follower", follower_id)
+        l_path = self._calibration_file("leader", leader_id)
+        if f_path is None or l_path is None:
+            return {"warnings": []}
+        diffs = calibcheck.span_differences_from_files(f_path, l_path)
+        return {
+            "warnings": [
+                {"joint": d.joint, "narrower": d.narrower, "message": d.message} for d in diffs
+            ]
+        }
+
     @staticmethod
     def _device_calibration_root(name: str) -> Path | None:
         """The ``calibration_dir`` of an existing device file, or None."""

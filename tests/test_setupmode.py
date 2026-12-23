@@ -883,3 +883,32 @@ def test_after_a_calibration_reading_the_arm_matches_the_new_file(wizard, dirs):
     wizard.calibrate_finish()
     wizard.calibrate_save("bench_follower")
     assert wizard.check_calibration("follower")["matches"] == ["bench_follower"]
+
+
+def test_calibration_span_warns_when_both_files_exist_and_never_blocks_save(client, wizard, dirs):
+    from tests.test_calibcheck import _cal_for_spans, write
+
+    find_both(wizard)
+    f_narrow = _cal_for_spans({"shoulder_pan": 150.0, "elbow_flex": 120.0, "gripper": 120.0})
+    l_wide = _cal_for_spans({"shoulder_pan": 155.0, "elbow_flex": 193.0, "gripper": 120.0})
+    write(dirs / "calib", "follower", "f1", f_narrow)
+
+    # Single arm calibrated: no warning
+    r = client.get("/api/setup/calibration/span", params={"follower_id": "f1", "leader_id": "l1"})
+    assert r.status_code == 200 and r.json()["warnings"] == []
+
+    # Second arm calibrated with wide difference: warning returned, save still works
+    write(dirs / "calib", "leader", "l1", l_wide)
+    r = client.get("/api/setup/calibration/span", params={"follower_id": "f1", "leader_id": "l1"})
+    assert r.status_code == 200
+    warnings = r.json()["warnings"]
+    assert len(warnings) == 1
+    assert warnings[0]["joint"] == "elbow_flex"
+    assert warnings[0]["narrower"] == "follower"
+    assert "Calibrate the follower again" in warnings[0]["message"]
+
+    saved = client.post(
+        "/api/setup/save",
+        json={"name": "bench", "follower_id": "f1", "leader_id": "l1", "cameras": []},
+    )
+    assert saved.status_code == 200 and saved.json()["ok"] is True
