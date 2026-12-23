@@ -93,7 +93,8 @@ const recordMixin = {
       if (message.startsWith("episode count must be")) return "episodes";
       if (message.startsWith("episode duration must be")) return "episode_s";
       if (message.startsWith("countdown must be")) return "countdown_s";
-      if (message === "episode count and durations must be numbers" || message === "append must be true or false") return "form";
+      if (message === "episode count and durations must be numbers" || message === "append must be true or false" ||
+          message === "only_successes must be true or false") return "form";
       return null;
     },
     recordErrorMatches(command, field, args) {
@@ -104,7 +105,8 @@ const recordMixin = {
       if (field === "dataset") return f.dataset === args.dataset && Boolean(f.append) === args.append &&
         (!f.append || f.dataset_id === args.dataset_id);
       if (field === "task") return String(f.task).trim() === args.task;
-      if (field === "form") return ["episode_s", "countdown_s", "episodes"].every(k => f[k] === args[k]) && Boolean(f.append) === args.append;
+      if (field === "form") return ["episode_s", "countdown_s", "episodes"].every(k => f[k] === args[k]) && Boolean(f.append) === args.append &&
+        (args.only_successes === undefined || Boolean(f.only_successes) === args.only_successes);
       return f[field] === args[field];
     },
     recordCameraHealthy() {
@@ -193,6 +195,7 @@ const recordMixin = {
         dataset: f.dataset, task: String(f.task).trim(), episodes: f.episodes,
         episode_s: f.episode_s, countdown_s: f.countdown_s, append: Boolean(f.append),
         dataset_id: f.append ? f.dataset_id : undefined,
+        only_successes: this.isSimMode() ? Boolean(f.only_successes) : undefined,
       };
       const result = await this.cmd("record_start", args);
       if (result?.type === "ack" && this.recordErrorMatches("record_start", "dataset", args)) {
@@ -219,6 +222,11 @@ const recordMixin = {
       if (event?.detail > 1) return;
       if (this.recNextEnabled()) return this.cmd("record_next");
     },
+    // Another place for the simulated cube, if the user does not like the one it was given.
+    resetSceneEnabled() { return this.isSimMode() && this.phase() === "ready" && this.allowed("sim_reset"); },
+    resetScene() {
+      if (this.resetSceneEnabled()) this.cmd("sim_reset");
+    },
     rerecordEnabled() { return this.phase() === "recording" && this.allowed("record_rerecord"); },
     askRerecord() {
       if (this.rerecordEnabled()) this.rerecordConfirming = true;
@@ -237,7 +245,8 @@ const recordMixin = {
     recordStopLabel() {
       const j = this.job();
       if (this.phase() !== "recording" || j.min_frames_to_save == null) return T.recordStop;
-      return j.frame >= j.min_frames_to_save ? T.recordStopSave : T.recordStopShort;
+      if (j.frame < j.min_frames_to_save) return T.recordStopShort;
+      return typeof j.failed_takes === "number" && j.cube_in_bin === false ? T.recordStopDrop : T.recordStopSave;
     },
     confirmStopText() {
       return this.phase() === "recording" && this.job().min_frames_to_save == null
@@ -294,9 +303,9 @@ const recordMixin = {
       if (audioEnabled) beep(880, 0.08);
     },
     observeDiscardEvent(status) {
-      // This sentence is emitted by the agent only after discard_episode succeeds. Other
+      // These sentences are emitted by the agent only after discard_episode succeeds. Other
       // camera problems, refusal messages and short frames do not prove that an episode was lost.
-      const match = (status.message || "").match(/(?:^|; )((?:Camera(?: ['"].*?['"])?|Cameras .+?) lost: episode [0-9]+ was discarded\. Reconnect the camera, then record it again\.)(?=$|; )/);
+      const match = (status.message || "").match(/(?:^|; )((?:Camera(?: ['"].*?['"])?|Cameras .+?) lost: episode [0-9]+ was discarded\. Reconnect the camera, then record it again\.|The cube was not in the bin, so this episode was not kept\.)(?=$|; )/);
       const note = match?.[1] || "";
       if (!note) {
         // A new take with a cleared agent note can later discard the same episode index again.
@@ -313,6 +322,15 @@ const recordMixin = {
       const j = this.status.job || {};
       const n = typeof j.episode === "number" ? j.episode + 1 : T.none;
       return T.episodeProgress(n, j.episodes_total ?? T.none, j.episodes_saved ?? 0);
+    },
+    // Simulation only: where the cube is while an episode is recorded.
+    cubeText() {
+      const there = this.job().cube_in_bin;
+      return this.phase() === "recording" && typeof there === "boolean" ? T.cubeInBin(there) : "";
+    },
+    failedTakesText() {
+      const n = this.job().failed_takes;
+      return n > 0 ? T.failedTakes(n) : "";
     },
     lastEpisodeMotion() {
       const still = this.job().last_episode?.still_joints || [];

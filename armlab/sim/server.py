@@ -1,9 +1,9 @@
 """MuJoCo simulation subprocess (``python -m armlab.sim.server``).
 
 Real-time physics runs in the main thread without ever waiting on the pipe or renderer.
-A background reader thread receives ``goal``, ``hold``, ``torque``, ``ping`` and ``close``;
-a renderer thread copies ``qpos`` into its own ``MjData`` and renders recording cameras first
-(dropping ``overview`` frames under load); a sender thread emits ~100 Hz ``state`` messages.
+A background reader thread receives ``goal``, ``hold``, ``torque``, ``reset``, ``ping`` and
+``close``; a renderer thread copies ``qpos`` into its own ``MjData`` and renders recording cameras
+first (dropping ``overview`` frames under load); a sender thread emits ~100 Hz ``state`` messages.
 """
 
 from __future__ import annotations
@@ -35,6 +35,12 @@ OVERVIEW_MAX_AGE_S = 0.10
 SLOW_RENDER_S = 0.015
 
 _CAMERA_SOURCES = {"sim://gripper": "wrist_cam"}
+
+
+def draw_rate(camera_fps: float) -> float:
+    """How often a recorded camera is drawn. Its frames are read ``camera_fps`` times a second by
+    another process's clock: at that same rate, reads near an arrival got one picture twice."""
+    return 2.0 * camera_fps
 
 
 def schedule_next_due(
@@ -219,7 +225,7 @@ def run_server(
         mujoco.set_mju_user_warning(lambda msg: log.warning("mujoco: %s", msg))
 
     render_targets: list[tuple[str, str, int, int, float, bool]] = [
-        (name, _CAMERA_SOURCES[src], w, h, float(fps), True) for name, src, w, h, fps in cameras
+        (name, _CAMERA_SOURCES[src], w, h, draw_rate(fps), True) for name, src, w, h, fps in cameras
     ]
     render_targets.append(
         (scene.OVERVIEW_CAMERA, scene.OVERVIEW_CAMERA, 640, 480, OVERVIEW_FPS, False)
@@ -227,7 +233,7 @@ def run_server(
     max_w = max(t[2] for t in render_targets)
     max_h = max(t[3] for t in render_targets)
 
-    seed = args.seed if args.seed is not None else random.SystemRandom().randint(0, 2**31 - 1)
+    seed = args.seed if args.seed is not None else random.SystemRandom().randint(0, scene.MAX_SEED)
     log.info("sim server starting (seed=%d)", seed)
 
     try:
@@ -276,12 +282,17 @@ def run_server(
 
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
+    cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the cube there
+    cube_in_bin = scene.CubeInBin(model)
+    success = False
+    reset_probe = mujoco.MjData(model)
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
+    clock = (float(data.time), time.perf_counter())  # simulated time and the wall time it is for
     latest_frames: dict[
-        str, tuple[np.ndarray, float, int]
-    ] = {}  # name -> (rgb, rendered_at, stamp)
+        str, tuple[np.ndarray, float, int, int]
+    ] = {}  # name -> (rgb, copied_at, stamp, cube resets when drawn)
     sent_stamps: dict[str, int] = {}
     rec_names = [t[0] for t in render_targets if t[5]]
 
@@ -308,6 +319,7 @@ def run_server(
                         protocol.MSG_TORQUE,
                         protocol.MSG_ANGLE,
                         protocol.MSG_GRIPPER,
+                        protocol.MSG_RESET,
                     ):
                         if mtype in (protocol.MSG_HOLD, protocol.MSG_TORQUE):
                             pending_goal = None
@@ -345,6 +357,7 @@ def run_server(
 
                 with state_lock:
                     render_data.qpos[:] = full_qpos
+                    drawn_resets = cube_resets
                     angle_now = active_angle
                     rec_thumb_src = (
                         latest_frames[rec_names[0]][0]
@@ -364,7 +377,7 @@ def run_server(
                 stamps[name] += 1
                 last_rendered[name] = rendered_at
                 with state_lock:
-                    latest_frames[name] = (rgb, copied_at, stamps[name])
+                    latest_frames[name] = (rgb, copied_at, stamps[name], drawn_resets)
                 next_due[name] = schedule_next_due(
                     next_due[name], copied_at, rendered_at, fps, is_rec
                 )
@@ -404,9 +417,12 @@ def run_server(
                     continue
                 seq_now = applied_seq
                 qpos_now = dict(latest_qpos)
+                scene_now = {"seed": cube_seed, "resets": cube_resets, "seq": cube_seq}
+                scene_now["success"] = success
+                clock_now = list(clock)
                 frames_meta: dict[str, dict[str, Any]] = {}
                 arrays: list[np.ndarray] = []
-                for name, (rgb, copied_at, stamp) in list(latest_frames.items()):
+                for name, (rgb, copied_at, stamp, resets) in list(latest_frames.items()):
                     if sent_stamps.get(name) == stamp:
                         continue
                     sent_stamps[name] = stamp
@@ -414,6 +430,7 @@ def run_server(
                         "shape": [int(rgb.shape[0]), int(rgb.shape[1]), 3],
                         "age_s": max(0.0, now - copied_at),
                         "stamp": stamp,
+                        "scene": resets,
                     }
                     arrays.append(rgb)
             try:
@@ -423,6 +440,8 @@ def run_server(
                         "type": protocol.MSG_STATE,
                         "seq": seq_now,
                         "qpos": qpos_now,
+                        "scene": scene_now,
+                        "clock": clock_now,
                         "frames": frames_meta,
                     },
                     *arrays,
@@ -450,6 +469,7 @@ def run_server(
         {
             "type": protocol.MSG_READY,
             "scene_id": scene_id,
+            "mujoco": mujoco.__version__,
             "limits": {j: [limits[j][0], limits[j][1]] for j in JOINTS},
             "cameras": {name: [h, w, 3] for name, _, w, h, _, _ in render_targets},
         },
@@ -517,6 +537,18 @@ def run_server(
                         if (turn := c.get("turn")) in scene.GRIPPER_TURNS:
                             model.body_quat[gripper_body] = scene.turned(gripper_quat, turn)
                         applied_seq = max(applied_seq, seq)
+                    elif c["type"] == protocol.MSG_RESET:
+                        wanted = c.get("seed")
+                        if type(wanted) is int and 0 <= wanted <= scene.MAX_SEED:
+                            used = scene.reset_cube(model, data, reset_probe, wanted)
+                            if used is not None:
+                                cube_in_bin.reset()
+                                with state_lock:  # the count and the picture change together
+                                    full_qpos[:] = data.qpos
+                                    cube_seed, cube_resets = used, cube_resets + 1
+                                    cube_seq = seq
+                                    success = False
+                        applied_seq = max(applied_seq, seq)
                 if goal is not None:
                     g_seq, g_pos = goal
                     if torque_on:
@@ -528,8 +560,10 @@ def run_server(
             now = time.perf_counter()
             if now - sim_wall > MAX_CATCHUP_S:
                 sim_wall = now - MAX_CATCHUP_S
+            in_bin = success
             while sim_wall + dt <= now and not stopped.is_set():
                 mujoco.mj_step(model, data)
+                in_bin = cube_in_bin.update(data)
                 sim_wall += dt
                 unstable = not (
                     np.isfinite(data.qpos).all()
@@ -546,6 +580,8 @@ def run_server(
 
             with state_lock:
                 full_qpos[:] = data.qpos
+                clock = (float(data.time), sim_wall)
+                success = in_bin
                 for j in JOINTS:
                     latest_qpos[j] = float(data.qpos[qpos_idx[j]])
 

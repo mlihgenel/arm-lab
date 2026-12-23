@@ -7,10 +7,11 @@ const ALLOWED = {
   DISCONNECTED: ["connect"],
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
-    "record_start", "policy_home", "policy_start", "preview_set", "sim_gripper", "camera_reconnect"],
-  TELEOP: ["record_start", "preview_set", "sim_gripper", "camera_reconnect"],
+    "record_start", "policy_home", "policy_start", "preview_set", "sim_gripper", "sim_reset",
+    "camera_reconnect"],
+  TELEOP: ["record_start", "preview_set", "sim_gripper", "sim_reset", "camera_reconnect"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
-  RESETTING: ["record_next", "record_stop", "preview_set", "camera_reconnect"],
+  RESETTING: ["record_next", "record_stop", "preview_set", "sim_reset", "camera_reconnect"],
   SAVING: ["record_next", "record_stop", "preview_set"],
   REPLAY: ["preview_set"],
   PARKING: [],
@@ -68,7 +69,7 @@ function loadForm() {
   // ``append`` must exist from the start: Alpine writes an attribute such as readonly for an
   // *undefined* value bound with a dot in it, which locked the dataset name on every fresh page.
   const form = { dataset: defaultDatasetName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3,
-    append: false };
+    only_successes: false, append: false };
   try {
     const saved = JSON.parse(localStorage.getItem(FORM_KEY) || "null");
     if (saved && typeof saved === "object") {

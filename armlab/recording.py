@@ -95,6 +95,9 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
     append = args.get("append", False)
     if not isinstance(append, bool):
         return None, "append must be true or false"
+    only_successes = args.get("only_successes", False)
+    if not isinstance(only_successes, bool):
+        return None, "only_successes must be true or false"
     # `reset_s` (old fixed pause between episodes) is ignored: the user starts each episode.
     return {
         "dataset": name,
@@ -103,6 +106,7 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         "episode_s": episode_s,
         "countdown_s": countdown_s,
         "append": append,
+        "only_successes": only_successes,
     }, None
 
 
@@ -148,9 +152,23 @@ def _timing_episodes(episodes: list[Any], total: int | None, fps: float | None) 
             "dup_frames": reused,
             "missing": missing,
         }
+        if (speed := _number(e.get("realtime_factor"))) is not None:
+            found[index]["realtime_factor"] = speed
     return [found[index] for index in sorted(found)]
 
 
+def _successes(episodes: list[Any], total: int | None) -> dict[str, int] | None:
+    """In how many of the simulated episodes with a known result the cube ended in the bin."""
+    results = {}
+    for e in episodes:
+        index = _number(_dict(e).get("index"), count=True)
+        success = _dict(_dict(e).get("sim")).get("success")
+        if index is not None and (total is None or index < total) and isinstance(success, bool):
+            results[index] = success
+    return {"known": len(results), "in_bin": sum(results.values())} if results else None
+
+
+SOURCES = ("sim", "real", "mock")  # which arm the episodes were recorded with
 NEW_META = ("info.json", "stats.json", SIDECAR, "tasks.parquet", "tasks.jsonl")
 
 
@@ -278,13 +296,39 @@ def camera_schema_problem(info: object, cameras: dict[str, tuple[int, int]]) -> 
     return None
 
 
+def _source_problem(side: dict[str, Any], source: str, sim: dict[str, Any]) -> str | None:
+    """Simulated and other episodes never share a dataset, nor do two different simulations. A
+    dataset without a source (older ones) counts as not simulated."""
+    if source != "sim":
+        if side.get("source") == "sim":
+            return "the dataset was recorded in simulation; record a new one with this arm"
+        return None
+    if side.get("source") != "sim":
+        return "the dataset was not recorded in simulation; record a new one"
+    old = _dict(side.get("sim"))
+    if old.get("scene_id") != sim.get("scene_id"):
+        return "the simulated scene changed since this dataset was recorded; record a new one"
+    if old.get("gripper_turn") != sim.get("gripper_turn"):
+        return (
+            f"the dataset was recorded with the gripper turned {old.get('gripper_turn')} degrees, "
+            f"now it is {sim.get('gripper_turn')}: turn it on the Simulation page"
+        )
+    return None
+
+
 def append_problem(
     path: Path,
     fps: int,
     calibration: dict[str, str | None],
     cameras: dict[str, tuple[int, int]] | None = None,
+    *,
+    source: str | None = None,
+    sim: dict[str, Any] | None = None,
 ) -> str | None:
     """Why more episodes must not be added to the dataset at ``path``, or None.
+
+    ``source`` and ``sim`` are what ``new_sidecar`` would write now; without ``source`` they
+    are not compared.
 
     With ``cameras`` (name -> (height, width)) the cameras are compared too, before a session
     opens, instead of at the first frame."""
@@ -314,6 +358,8 @@ def append_problem(
         )
     if info.get("fps") != fps:
         return f"the dataset has {info.get('fps')} fps, this device records {fps}"
+    if source is not None and (problem := _source_problem(side, source, sim or {})):
+        return problem
     for role, sha in (side.get("calibration") or {}).items():
         if sha and calibration.get(role) and sha != calibration[role]:
             return f"the {role} calibration changed since this dataset was recorded"
@@ -420,6 +466,12 @@ def verify_dataset(path: Path, expected: str) -> None:
     raise DatasetConflict("dataset changed or disappeared; select it again")
 
 
+def dataset_source(side: dict[str, Any]) -> str | None:
+    """``"sim"``, ``"real"`` or ``"mock"``; None where nobody wrote it down (never a guess)."""
+    source = side.get("source")
+    return source if source in SOURCES else None
+
+
 def list_datasets(
     write_root: str | Path,
     read_roots: list[str],
@@ -503,6 +555,7 @@ def list_datasets(
                     "name": name,
                     "root_kind": kind,
                     "imported": _dict(side.get("imported")) or None,
+                    "source": dataset_source(side),
                     "dataset_id": identity,
                     "linked": linked,
                     "path": str(ds),
@@ -525,6 +578,10 @@ def list_datasets(
                         marked,
                         _number(meta.get("total_episodes"), count=True),
                         _number(meta.get("fps")),
+                    ),
+                    "successes": _successes(
+                        _list(side.get("episodes")),
+                        _number(meta.get("total_episodes"), count=True),
                     ),
                     "hub": history.get("url"),
                     "hub_revision": commit_id(history.get("revision"))
@@ -1038,10 +1095,22 @@ def lerobot_dataset_factory(robot: Any, cfg: Any) -> DatasetFactory:
     return make
 
 
-def new_sidecar(task: str, device: str, calibration: dict[str, str | None], versions: dict) -> dict:
+def new_sidecar(
+    task: str,
+    device: str,
+    calibration: dict[str, str | None],
+    versions: dict,
+    *,
+    source: str | None = None,
+    sim: dict[str, Any] | None = None,
+) -> dict:
+    origin: dict[str, Any] = {} if source is None else {"source": source}
+    if sim is not None:
+        origin["sim"] = sim
     return {
         "task": task,
         "device": device,
+        **origin,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "calibration": calibration,
         "versions": versions,

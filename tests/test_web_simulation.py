@@ -39,7 +39,7 @@ def test_the_mode_decides_which_page_drives_and_shows_the_pictures():
       assert.deepEqual(shown("simulation"), [true, true, false]);
       for (const sim of [false, true]) {
         mode(sim);
-        assert.deepEqual(shown("record"), [false, true, true]);
+        assert.deepEqual(shown("record"), [false, true, !sim]);
         assert.deepEqual(shown("datasets"), [false, false, false]);
       }
     """

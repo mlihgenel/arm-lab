@@ -62,6 +62,10 @@
               <small id="rec-countdown-error" :class="recordFieldError('countdown_s') ? 'bad' : 'hint'"
                 x-text="recordFieldError('countdown_s') || T.countdownHint"></small></label>
           </div>
+          <label class="check" for="rec-successes" x-show="isSimMode()">
+            <input id="rec-successes" type="checkbox" x-model="form.only_successes" aria-describedby="rec-successes-hint">
+            <span x-text="T.onlySuccesses"></span></label>
+          <p id="rec-successes-hint" class="hint" x-show="isSimMode() && form.only_successes" x-text="T.onlySuccessesHint"></p>
           <p class="bad" x-show="recordError('record_start', 'form')" x-text="recordError('record_start', 'form')"></p>
           <p class="hint" x-show="recordEstimate()" x-text="recordEstimate()"></p>
           <div class="startbar">
@@ -83,6 +87,7 @@
             <div class="recbar"><div class="fill recording" id="rec-fill"></div></div>
             <p class="mono recmeta"><span id="rec-time"></span>
               <span x-text="recFrameText()"></span></p>
+            <p class="stage cube" role="status" x-show="cubeText()" :class="{ ok: job().cube_in_bin }" x-text="cubeText()"></p>
           </div>
           <div x-show="phase() === 'saving'">
             <p class="stage mono" id="rec-save"></p>
@@ -91,6 +96,7 @@
           <p class="stage" x-show="phase() === 'finalizing'" x-text="T.finalizingText"></p>
           <p class="hint mono" x-show="lastEpisodeText()" :class="{ bad: job().last_episode?.timing_ok === false, late: lastEpisodeMotion().warning }"
             x-text="lastEpisodeText()"></p>
+          <p class="hint mono" x-show="failedTakesText()" x-text="failedTakesText()"></p>
           <p class="stage bad" x-show="job().stop_requested" x-text="T.stopRequested"></p>
         </div>
         <p class="bad" x-show="recordError('record_next', 'camera')" x-text="recordError('record_next', 'camera')"></p>
@@ -101,6 +107,8 @@
             x-text="recNextLabel()"></button>
           <button class="btn big" @click="askRerecord()" x-show="phase() === 'recording'" :disabled="!rerecordEnabled()"
             x-text="T.recordRerecord"></button>
+          <button class="btn big" @click="resetScene()" x-show="isSimMode()" :disabled="!resetSceneEnabled()"
+            x-text="T.sim.reset"></button>
           <button class="btn stop big" @click="askStop()" :disabled="!stopEnabledRec()" :title="T.recordStopTitle"
             x-text="recordStopLabel()"></button>
         </div>

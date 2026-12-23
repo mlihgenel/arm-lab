@@ -206,6 +206,23 @@ def test_episodes_of_an_imported_dataset_can_be_deleted(case, monkeypatch):
     assert recording.read_sidecar(case.dst)["imported"]["source"] == "folder"
 
 
+def test_the_source_is_kept_only_if_the_dataset_names_one(case):
+    side = recording.read_sidecar(case.src)
+    sim = {"scene_id": "s1", "mujoco": "3", "gripper_turn": 90}
+    recording.write_sidecar(case.src, {**side, "source": "sim", "sim": sim})
+    case.run()
+    kept = recording.read_sidecar(case.dst)
+    assert (kept["source"], kept["sim"]) == ("sim", sim)
+    assert recording.list_datasets(case.root, [])[0]["source"] == "sim"
+
+
+def test_no_source_is_made_up_for_a_dataset_without_one(case):
+    case.run()
+    side = recording.read_sidecar(case.dst)
+    assert "source" not in side and "sim" not in side
+    assert recording.list_datasets(case.root, [])[0]["source"] is None
+
+
 def test_imported_mark_is_not_sent_to_the_hub(case):
     case.run()
     side = recording.read_sidecar(case.dst)

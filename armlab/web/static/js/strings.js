@@ -753,6 +753,7 @@ const T = {
   recordStop: "Finish recording",
   recordStopSave: "Save episode and finish",
   recordStopShort: "Finish recording (episode still too short)",
+  recordStopDrop: "Finish recording (this episode is not kept)",
   recordStopTitle: "While recording: this episode is saved (if ≥1 s) and the dataset is closed",
   recordStopAccepted: "Finish recording accepted.",
   confirmStop: "Finish the recording? The dataset will be closed.",
@@ -861,6 +862,14 @@ const T = {
   colRoot: "Source",
   rootKinds: { write: "Writable folder", read: "Read-only folder" },
   addedFrom: "Added from",
+  recordedWith: "Recorded with",
+  simArm: "Simulated arm",
+  simTag: "Sim",
+  simResult: "Result",
+  simSuccesses: ({ known, in_bin: n }, total) =>
+    `${n} of ${known} ${known === 1 ? "episode" : "episodes"} ended with the cube in the bin` +
+    (total > known ? ` (${total - known} without a result)` : ""),
+  simSource: "Source: recorded in simulation, not with a real arm",
   addedFolder: "a folder on this computer",
   datasetLabels: {
     open: "Open session", linked: "Linked folder", incomplete: "Not completed", invalid: "Check failed", changed: "Local changes",
@@ -882,21 +891,30 @@ const T = {
   checkRepairedNote: "What an interrupted save left behind was removed.",
   checkNone: "Not checked by arm-lab",
   checkTiming: "No timing problems",
-  checkTimingNote: "Camera frames came late or were used twice there. The Edit tab marks these episodes.",
+  checkTimingNote: "Camera frames came late or were used twice there, or the simulation ran slowly. The Edit tab marks these episodes.",
   checkCalibSame: "Recorded with the calibration in use now",
   checkCalibOther: "Recorded with another calibration",
   checkCalibOtherNote: "Episodes recorded now would not fit it.",
   checkCalibNone: "Calibration not compared",
   checkCalibNoneNote: "Connect the arms to compare it.",
   timingProblems: (n) => `${n} ${n === 1 ? "episode" : "episodes"} with timing problems`,
-  timingEpisode: ({ index, frames, dup_frames: reused, missing }) => {
+  slowSim: (e) => typeof e.realtime_factor === "number" && e.realtime_factor < 0.95 // REALTIME_OK in worker.py
+    ? `the simulation ran at ${Math.floor(e.realtime_factor * 100)}% speed` : "",
+  timingEpisode: (e) => {
+    const { index, frames, dup_frames: reused, missing } = e;
     const name = `Episode ${index + 1}: `;
+    if (T.slowSim(e)) return name + T.slowSim(e);
     if (missing > 0 && missing >= (reused || 0)) return `${name}${missing} of ${frames + missing} frames missing`;
     return name + (reused > 0 ? `${reused} of ${frames} camera frames repeated` : "timing problem");
   },
   timingMarks: "Marked with ! for a timing problem:",
   lastEpisode: (e) => `Episode ${e.index + 1} saved: ${e.frames} frames, ${e.dup_frames} reused camera frames` +
-    (e.timing_ok ? "" : " · timing problem"),
+    (typeof e.success === "boolean" ? ` · ${T.cubeInBin(e.success).toLowerCase()}` : "") +
+    (e.timing_ok ? "" : ` · ${T.slowSim(e) || "timing problem"}`),
+  cubeInBin: (there) => there ? "Cube in the bin" : "Cube not in the bin",
+  failedTakes: (n) => `${n} ${n === 1 ? "episode" : "episodes"} not kept`,
+  onlySuccesses: "Keep only successful episodes",
+  onlySuccessesHint: "An episode that ends without the cube in the bin is recorded again.",
   motionWarnings: (n) => `${n} motion warning${n === 1 ? "" : "s"}`,
   motionWarningNote: "Check whether this motion was needed for the task.",
   episodeArmStill: "The arm never moved in this episode.",
@@ -958,8 +976,9 @@ const T = {
     onText: "This page drives the real arm. The simulated arm has its own page.",
     open: "Open Simulation",
     toReal: "Switch to the real arm",
+    reset: "Reset scene",
     turn: "Turn gripper 90°",
-    turnNote: "Press until the gripper points like your leader. Joint values do not change.",
+    sceneNote: "Reset puts the cube in a new place. Turn the gripper until it points like your leader.",
   },
   previewAngle: "Table camera angle",
   previewAngles: { behind: "Behind", side: "Side", top: "Top" },

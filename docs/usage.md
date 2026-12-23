@@ -31,12 +31,30 @@ virtual and the configured leader stays. Switching never connects an arm. While 
 or `armlab open --local sim`; that device has no real arm to switch to. The panel displays
 **Simulation** on every page.
 An agent in the other mode must be stopped before opening the requested mode. Restarting a
-running simulation retains that mode. Recording, hardware setup and device settings changes
-are unavailable in simulation at this stage. `armlab doctor --sim` checks the simulation profile.
+running simulation retains that mode. Hardware setup and device settings changes
+are unavailable in simulation. `armlab doctor --sim` checks the simulation profile.
 The `--sim` flag is for local agents.
 If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
 the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
 calibration; the choice is kept, and joint values do not change.
+**Reset scene** puts the cube in a new place for another try, also during teleop; the arm stays
+connected and does not move.
+
+The **Record** page works in simulation as with a real arm, and needs LeRobot
+(`pip install 'arm-lab[lerobot]'`). Before every episode, a re-recorded one included, the cube gets a
+new place by itself; you see it before you press Next, and **Reset scene** gives it another one. If no
+place is free the episode does not start: move the arm away and press Next again. Only the wrist
+camera is recorded, whichever view is on screen. The dataset has the same structure as one from a real
+SO-101 and is marked **Sim** in Datasets. Simulated and real episodes cannot be put in one dataset, and
+a simulated one is only continued with the same scene and gripper turn. An episode during which the
+simulation ran at less than 95% of real time is marked with a timing problem.
+
+While an episode is recorded, the page says **Cube in the bin** once the cube has lain there, let go
+and still, for half a second. What it says when the episode ends is the episode's result; a cube that
+falls in later does not count. The dataset's page tells how many episodes succeeded. With **Keep only
+successful episodes** an episode that ends without the cube in the bin is not saved: you record it
+again, with the cube in a new place, until the number of episodes you asked for is reached.
+
 The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
 gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
 **Behind**, **Side**, and **Top** switch the table camera angle (persisted across reconnects).
@@ -616,8 +634,10 @@ recovered.
 
 Each recording creates `<datasets.write_root>/<name>` (default
 `~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
-`local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity and
-software versions. A recording never overwrites an existing dataset; **Continue recording**
+`local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity,
+software versions and where it was recorded (`source`: `real`, `sim` or `mock`; for a simulated arm
+also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin). Datasets from before this was
+written have no `source`. A recording never overwrites an existing dataset; **Continue recording**
 only adds to it.
 
 Next steps with LeRobot:

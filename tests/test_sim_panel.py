@@ -247,9 +247,9 @@ def test_sim_with_real_leader_loss_keeps_cable_message(monkeypatch):
 
 
 def test_record_unavailable_reason_is_shared_by_config_and_command(sim_worker):
-    worker, _, _ = sim_worker
+    worker, _, _ = sim_worker  # built without a recorder
     reason = worker.public_config()["recording_unavailable"]
-    assert reason == "Simulation recording is not available yet."
+    assert reason
     reply = cmd(worker, C.RECORD_START)
     assert isinstance(reply, ErrorMsg) and reply.message == reason
 
@@ -257,7 +257,7 @@ def test_record_unavailable_reason_is_shared_by_config_and_command(sim_worker):
 def test_panel_view_switch_and_unavailable_record():
     _run_panel_script("""
     view.status = {...view.status, state: "IDLE", sim: true, camera: {preview_view: "table"}};
-    view.cfg = {sim: true, recording_unavailable: "Simulation recording is not available yet."};
+    view.cfg = {sim: true, recording_unavailable: "Recording needs LeRobot."};
     view.operator = true;
     view.connected = true;
     view.allowed = () => true;
