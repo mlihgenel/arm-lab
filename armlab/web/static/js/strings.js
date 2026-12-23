@@ -861,6 +861,10 @@ const T = {
   colRoot: "Source",
   rootKinds: { write: "Writable folder", read: "Read-only folder" },
   addedFrom: "Added from",
+  recordedWith: "Recorded with",
+  simArm: "Simulated arm",
+  simTag: "Sim",
+  simSource: "Source: recorded in simulation, not with a real arm",
   addedFolder: "a folder on this computer",
   datasetLabels: {
     open: "Open session", linked: "Linked folder", incomplete: "Not completed", invalid: "Check failed", changed: "Local changes",
@@ -882,21 +886,25 @@ const T = {
   checkRepairedNote: "What an interrupted save left behind was removed.",
   checkNone: "Not checked by arm-lab",
   checkTiming: "No timing problems",
-  checkTimingNote: "Camera frames came late or were used twice there. The Edit tab marks these episodes.",
+  checkTimingNote: "Camera frames came late or were used twice there, or the simulation ran slowly. The Edit tab marks these episodes.",
   checkCalibSame: "Recorded with the calibration in use now",
   checkCalibOther: "Recorded with another calibration",
   checkCalibOtherNote: "Episodes recorded now would not fit it.",
   checkCalibNone: "Calibration not compared",
   checkCalibNoneNote: "Connect the arms to compare it.",
   timingProblems: (n) => `${n} ${n === 1 ? "episode" : "episodes"} with timing problems`,
-  timingEpisode: ({ index, frames, dup_frames: reused, missing }) => {
+  slowSim: (e) => typeof e.realtime_factor === "number" && e.realtime_factor < 0.95 // REALTIME_OK in worker.py
+    ? `the simulation ran at ${Math.floor(e.realtime_factor * 100)}% speed` : "",
+  timingEpisode: (e) => {
+    const { index, frames, dup_frames: reused, missing } = e;
     const name = `Episode ${index + 1}: `;
+    if (T.slowSim(e)) return name + T.slowSim(e);
     if (missing > 0 && missing >= (reused || 0)) return `${name}${missing} of ${frames + missing} frames missing`;
     return name + (reused > 0 ? `${reused} of ${frames} camera frames repeated` : "timing problem");
   },
   timingMarks: "Marked with ! for a timing problem:",
   lastEpisode: (e) => `Episode ${e.index + 1} saved: ${e.frames} frames, ${e.dup_frames} reused camera frames` +
-    (e.timing_ok ? "" : " · timing problem"),
+    (e.timing_ok ? "" : ` · ${T.slowSim(e) || "timing problem"}`),
   motionWarnings: (n) => `${n} motion warning${n === 1 ? "" : "s"}`,
   motionWarningNote: "Check whether this motion was needed for the task.",
   episodeArmStill: "The arm never moved in this episode.",

@@ -25,12 +25,15 @@ def _send_state(
     stamp: int,
     age_s: float,
     scene: dict[str, int],
+    drawn: int = 0,
+    clock: list[float] | None = None,
 ) -> None:
     frames_meta: dict[str, dict[str, Any]] = {}
     arrays: list[np.ndarray] = []
     for name, (h, w) in cameras.items():
         arr = np.full((h, w, 3), (stamp % 250) + 1, dtype=np.uint8)
-        frames_meta[name] = {"shape": [h, w, 3], "age_s": age_s, "stamp": stamp}
+        arr[-1, -1] = drawn  # which scene the picture shows, for tests that look at it
+        frames_meta[name] = {"shape": [h, w, 3], "age_s": age_s, "stamp": stamp, "scene": drawn}
         arrays.append(arr)
     with lock:
         protocol.send(
@@ -41,6 +44,7 @@ def _send_state(
                 "qpos": dict(qpos),
                 "frames": frames_meta,
                 "scene": scene,
+                "clock": clock,
             },
             *arrays,
         )
@@ -53,6 +57,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pid-file", default="")
     parser.add_argument("--init-pan", type=float, default=0.0)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed-shift", type=int, default=0)  # places passed over at a reset
+    parser.add_argument("--reset-delay", type=float, default=0.0)  # until the cube has moved
+    parser.add_argument("--draw-delay", type=float, default=0.0)  # until pictures show it
+    parser.add_argument("--blocked-file", default="")  # no free place while this file exists
+    parser.add_argument("--speed", type=float, default=1.0)  # of the physics clock
     args = parser.parse_args(argv)
 
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -87,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "type": "ready",
                 "scene_id": "fake_scene_v1",
+                "mujoco": "0.0.fake",
                 "limits": bad_limits,
                 "cameras": {k: [h, w, 3] for k, (h, w) in cameras.items()},
             },
@@ -100,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         {
             "type": "ready",
             "scene_id": "fake_scene_v1",
+            "mujoco": "0.0.fake",
             "limits": limits,
             "cameras": {k: [h, w, 3] for k, (h, w) in cameras.items()},
         },
@@ -125,7 +136,10 @@ def main(argv: list[str] | None = None) -> int:
     target = dict(qpos)
     last_seq = 0
     last_ctrl_seq = 0
-    scene = {"seed": args.seed, "resets": 0}
+    scene = {"seed": args.seed, "resets": 0, "seq": 0}
+    resets_due: list[tuple[float, int, int]] = []  # (when, seed, command number)
+    pictures_due: list[tuple[float, int]] = [(0.0, 0)]  # (when, scene they show from then on)
+    started = time.perf_counter()
     torque_on = True
     holding = False
     last_cmd_at = time.monotonic()
@@ -179,7 +193,9 @@ def main(argv: list[str] | None = None) -> int:
                             target = dict(qpos)
                     elif mtype == "reset":
                         last_seq = seq
-                        scene.update(seed=int(msg["seed"]), resets=scene["resets"] + 1)
+                        if not (args.blocked_file and os.path.exists(args.blocked_file)):
+                            due = time.monotonic() + args.reset_delay
+                            resets_due.append((due, int(msg["seed"]) + args.seed_shift, seq))
         except (EOFError, OSError, ValueError):
             if args.fault != "ignore_close":
                 stopped.set()
@@ -223,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
     while not stopped.is_set():
         now = time.monotonic()
         with state_lock:
+            while resets_due and now >= resets_due[0][0]:
+                _, seed, number = resets_due.pop(0)
+                scene.update(seed=seed, resets=scene["resets"] + 1, seq=number)
+                pictures_due.append((now + args.draw_delay, scene["resets"]))
+            drawn = max(n for due, n in pictures_due if now >= due)
             if now - last_cmd_at > 0.2:
                 # Heartbeat timeout: stop driving toward old target, hold present position.
                 target = dict(qpos)
@@ -249,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.fault != "dup_camera":
             stamp += 1
 
+        wall = time.perf_counter() - started
+        clock = [wall * args.speed, wall]
         if args.fault == "nan_qpos" and sent_once:
             qpos_now["shoulder_pan"] = float("nan")
         if args.fault == "missing_joint" and sent_once:
@@ -265,7 +288,9 @@ def main(argv: list[str] | None = None) -> int:
             bad_cams = cameras
 
         try:
-            _send_state(out, lock, seq_now, qpos_now, bad_cams, stamp, age_s, scene_now)
+            _send_state(
+                out, lock, seq_now, qpos_now, bad_cams, stamp, age_s, scene_now, drawn, clock
+            )
         except OSError:
             break
         sent_once = True

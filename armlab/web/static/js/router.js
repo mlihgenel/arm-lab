@@ -39,7 +39,8 @@ const routerMixin = {
       return CAMERA_PAGES.includes(this.page) &&
         (!["control", "simulation"].includes(this.page) || this.driving());
     },
-    armShown() { return this.cameraShown() && this.page !== "simulation"; }, // its picture shows the arm
+    // In simulation the picture shows the arm, with the gripper turned as it is.
+    armShown() { return this.cameraShown() && this.page !== "simulation" && !(this.page === "record" && this.isSimMode()); },
     route() {
       const moved = movedHash(location.hash);
       if (moved) history.replaceState(null, "", moved); // Back does not lead into the old address again

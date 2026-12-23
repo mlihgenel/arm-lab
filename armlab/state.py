@@ -32,8 +32,10 @@ ALLOWED: dict[S, frozenset[C]] = {
         {C.RECORD_START, C.PREVIEW_SET, C.SIM_GRIPPER, C.SIM_RESET, C.CAMERA_RECONNECT}
     ),
     S.RECORDING: frozenset({C.RECORD_NEXT, C.RECORD_RERECORD, C.RECORD_STOP, C.PREVIEW_SET}),
-    # camera_reconnect: only between episodes (the worker checks the "ready" phase).
-    S.RESETTING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET, C.CAMERA_RECONNECT}),
+    # camera_reconnect, sim_reset: only between episodes (the worker checks the "ready" phase).
+    S.RESETTING: frozenset(
+        {C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET, C.SIM_RESET, C.CAMERA_RECONNECT}
+    ),
     S.SAVING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET}),
     S.REPLAY: frozenset({C.PREVIEW_SET}),
     S.PARKING: frozenset(),

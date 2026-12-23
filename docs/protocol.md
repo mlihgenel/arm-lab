@@ -149,7 +149,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
-| `sim_reset` | — | put the simulated cube at rest in a new random place, clear of the arm and the bin; the arm keeps its position, goal and torque. Refused with a real arm |
+| `sim_reset` | — | put the simulated cube at rest in a new random place, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
@@ -192,7 +192,7 @@ or eviction the GET returns 404.
 | `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
-| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `camera_reconnect` |
+| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
 | `REPLAY` | Reserved, never entered | `preview_set` |
 | `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to a model's start pose (`policy_home`, `job.phase` `to_start`) | none |
@@ -210,8 +210,8 @@ following at once. `finalizing` (in `SAVING`) goes to `IDLE` after a successful 
 when the dataset could not be closed; an emergency stop during it latches `ESTOP` and the background
 write goes on.
 
-A command that the current state does not list is refused with `busy` (`camera_reconnect` in
-`RESETTING` is also refused outside the `ready` phase). Legal transitions follow
+A command that the current state does not list is refused with `busy` (`camera_reconnect` and
+`sim_reset` in `RESETTING` are also refused outside the `ready` phase). Legal transitions follow
 `armlab/state.py` (`VALID_TRANSITIONS`). The panel keeps a copy of the command table
 (`js/state.js`); a test keeps the two equal, and the agent checks every command itself.
 
@@ -339,11 +339,14 @@ not loaded.
 
 `host.disk_free_gb` is the free space where recordings are written. `job.last_episode` describes
 the newest saved episode (`index`, `frames`, `wall_s`, `dup_frames`, `late_ticks`,
-`max_tick_late_ms`, `camera_wait_max_ms`, `timing_ok`, `still_joints` (joint names whose recorded
+`max_tick_late_ms`, `camera_wait_max_ms`, `realtime_factor` (simulated time per
+elapsed time, null on a real arm; under 0.95 `timing_ok` is false), `timing_ok`, `still_joints` (joint names whose recorded
 commands span at most 1 degree or gripper unit)). `/api/datasets` entries also carry
+`source` (`sim`, `real` or `mock`: the arm it was recorded with; null when the dataset does not say),
 `problems` (dataset findings), `warnings` (advisory motion findings, an array of strings), `timing_problems` (how many episodes are marked) and
 `timing_episodes`: of each marked episode its `index` (from 0), `frames`, `dup_frames` and
-`missing`, the frames that its duration needed but that were not recorded. A number that the
+`missing`, the frames that its duration needed but that were not recorded, and in simulation
+`realtime_factor`. A number that the
 dataset's own record does not have is null; an episode without a usable index is left out.
 
 Use the opaque `dataset_id` from that list together with the dataset name. Pass it at the

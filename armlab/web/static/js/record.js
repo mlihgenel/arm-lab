@@ -219,6 +219,11 @@ const recordMixin = {
       if (event?.detail > 1) return;
       if (this.recNextEnabled()) return this.cmd("record_next");
     },
+    // Another place for the simulated cube, if the user does not like the one it was given.
+    resetSceneEnabled() { return this.isSimMode() && this.phase() === "ready" && this.allowed("sim_reset"); },
+    resetScene() {
+      if (this.resetSceneEnabled()) this.cmd("sim_reset");
+    },
     rerecordEnabled() { return this.phase() === "recording" && this.allowed("record_rerecord"); },
     askRerecord() {
       if (this.rerecordEnabled()) this.rerecordConfirming = true;

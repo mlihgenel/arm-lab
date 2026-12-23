@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from armlab.config import DeviceConfig
+from armlab.hw import lerobot_compat
 from armlab.hw.base import ArmBackend, CameraBackend
 
 
@@ -66,9 +67,10 @@ def _camera_faults(key: str, primary: bool, faults: frozenset[str]) -> frozenset
 
 
 def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: Iterable[str] = ()):
-    """Factory the worker calls on record_start (mock datasets on mock devices)."""
-    if device.is_sim:
-        return None  # simulation recording is not available yet
+    """Factory the worker calls on record_start (mock datasets on mock devices). None for a
+    simulated arm without a usable LeRobot: everything but recording works then."""
+    if device.is_sim and lerobot_compat.problem(lerobot_compat.installed_version()):
+        return None
     if device.is_mock:
         from armlab.recording import mock_dataset_factory
 
@@ -79,7 +81,7 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
     from armlab.recording import lerobot_dataset_factory, preload_lerobot
 
     def make(path, repo_id, task, fps, *, append=False):
-        # follower.dev exists once connected; recording needs a connected arm anyway
+        # a real follower.dev exists once connected; recording needs a connected arm anyway
         robot = follower.dev  # type: ignore[attr-defined]
         build = lerobot_dataset_factory(robot, device.record)
         return build(path, repo_id, task, fps, append=append)
@@ -89,7 +91,7 @@ def build_dataset_factory(device: DeviceConfig, follower: ArmBackend, faults: It
 
 
 def backend_versions(device: DeviceConfig) -> dict[str, str | None]:
-    if device.is_mock or (device.is_sim and device.teleop.type == "mock"):
+    if device.is_mock:
         return {"lerobot": None, "lerobot_commit": None}
     from armlab.hw.lerobot_backend import lerobot_versions
 

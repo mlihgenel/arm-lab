@@ -99,7 +99,16 @@ def sidecar_payload(raw: dict) -> bytes:
         raise ValueError("dataset sidecar must be a JSON object")
     # Keep what a receiving arm-lab needs to interpret the recording. Local
     # validation, repair and transfer history can contain machine paths.
-    fields = ("task", "created_at", "calibration", "versions", "episodes_saved", "recording_status")
+    fields = (
+        "task",
+        "source",
+        "sim",
+        "created_at",
+        "calibration",
+        "versions",
+        "episodes_saved",
+        "recording_status",
+    )
     payload = {key: raw[key] for key in fields if key in raw}
     return json.dumps(payload).encode("utf-8")
 

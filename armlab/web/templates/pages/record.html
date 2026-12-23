@@ -101,6 +101,8 @@
             x-text="recNextLabel()"></button>
           <button class="btn big" @click="askRerecord()" x-show="phase() === 'recording'" :disabled="!rerecordEnabled()"
             x-text="T.recordRerecord"></button>
+          <button class="btn big" @click="resetScene()" x-show="isSimMode()" :disabled="!resetSceneEnabled()"
+            x-text="T.sim.reset"></button>
           <button class="btn stop big" @click="askStop()" :disabled="!stopEnabledRec()" :title="T.recordStopTitle"
             x-text="recordStopLabel()"></button>
         </div>

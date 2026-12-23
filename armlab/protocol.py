@@ -133,7 +133,9 @@ class EpisodeStats(BaseModel):
     late_ticks: int  # control ticks more than one period late
     max_tick_late_ms: float
     camera_wait_max_ms: float
-    timing_ok: bool  # frames match the elapsed time and few camera frames were reused
+    realtime_factor: float | None = None  # simulated time / elapsed time; None on a real arm
+    # frames match the elapsed time, few camera frames were reused, the simulation kept up
+    timing_ok: bool
     still_joints: list[str] = Field(default_factory=list)
 
 

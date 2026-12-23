@@ -37,6 +37,12 @@ SLOW_RENDER_S = 0.015
 _CAMERA_SOURCES = {"sim://gripper": "wrist_cam"}
 
 
+def draw_rate(camera_fps: float) -> float:
+    """How often a recorded camera is drawn. Its frames are read ``camera_fps`` times a second by
+    another process's clock: at that same rate, reads near an arrival got one picture twice."""
+    return 2.0 * camera_fps
+
+
 def schedule_next_due(
     prev_due: float,
     copied_at: float,
@@ -219,7 +225,7 @@ def run_server(
         mujoco.set_mju_user_warning(lambda msg: log.warning("mujoco: %s", msg))
 
     render_targets: list[tuple[str, str, int, int, float, bool]] = [
-        (name, _CAMERA_SOURCES[src], w, h, float(fps), True) for name, src, w, h, fps in cameras
+        (name, _CAMERA_SOURCES[src], w, h, draw_rate(fps), True) for name, src, w, h, fps in cameras
     ]
     render_targets.append(
         (scene.OVERVIEW_CAMERA, scene.OVERVIEW_CAMERA, 640, 480, OVERVIEW_FPS, False)
@@ -276,14 +282,15 @@ def run_server(
 
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
-    cube_seed, cube_resets = seed, 0
+    cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the cube there
     reset_probe = mujoco.MjData(model)
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
+    clock = (float(data.time), time.perf_counter())  # simulated time and the wall time it is for
     latest_frames: dict[
-        str, tuple[np.ndarray, float, int]
-    ] = {}  # name -> (rgb, rendered_at, stamp)
+        str, tuple[np.ndarray, float, int, int]
+    ] = {}  # name -> (rgb, copied_at, stamp, cube resets when drawn)
     sent_stamps: dict[str, int] = {}
     rec_names = [t[0] for t in render_targets if t[5]]
 
@@ -348,6 +355,7 @@ def run_server(
 
                 with state_lock:
                     render_data.qpos[:] = full_qpos
+                    drawn_resets = cube_resets
                     angle_now = active_angle
                     rec_thumb_src = (
                         latest_frames[rec_names[0]][0]
@@ -367,7 +375,7 @@ def run_server(
                 stamps[name] += 1
                 last_rendered[name] = rendered_at
                 with state_lock:
-                    latest_frames[name] = (rgb, copied_at, stamps[name])
+                    latest_frames[name] = (rgb, copied_at, stamps[name], drawn_resets)
                 next_due[name] = schedule_next_due(
                     next_due[name], copied_at, rendered_at, fps, is_rec
                 )
@@ -407,10 +415,11 @@ def run_server(
                     continue
                 seq_now = applied_seq
                 qpos_now = dict(latest_qpos)
-                scene_now = {"seed": cube_seed, "resets": cube_resets}
+                scene_now = {"seed": cube_seed, "resets": cube_resets, "seq": cube_seq}
+                clock_now = list(clock)
                 frames_meta: dict[str, dict[str, Any]] = {}
                 arrays: list[np.ndarray] = []
-                for name, (rgb, copied_at, stamp) in list(latest_frames.items()):
+                for name, (rgb, copied_at, stamp, resets) in list(latest_frames.items()):
                     if sent_stamps.get(name) == stamp:
                         continue
                     sent_stamps[name] = stamp
@@ -418,6 +427,7 @@ def run_server(
                         "shape": [int(rgb.shape[0]), int(rgb.shape[1]), 3],
                         "age_s": max(0.0, now - copied_at),
                         "stamp": stamp,
+                        "scene": resets,
                     }
                     arrays.append(rgb)
             try:
@@ -428,6 +438,7 @@ def run_server(
                         "seq": seq_now,
                         "qpos": qpos_now,
                         "scene": scene_now,
+                        "clock": clock_now,
                         "frames": frames_meta,
                     },
                     *arrays,
@@ -455,6 +466,7 @@ def run_server(
         {
             "type": protocol.MSG_READY,
             "scene_id": scene_id,
+            "mujoco": mujoco.__version__,
             "limits": {j: [limits[j][0], limits[j][1]] for j in JOINTS},
             "cameras": {name: [h, w, 3] for name, _, w, h, _, _ in render_targets},
         },
@@ -530,6 +542,7 @@ def run_server(
                                 with state_lock:  # the count and the picture change together
                                     full_qpos[:] = data.qpos
                                     cube_seed, cube_resets = used, cube_resets + 1
+                                    cube_seq = seq
                         applied_seq = max(applied_seq, seq)
                 if goal is not None:
                     g_seq, g_pos = goal
@@ -560,6 +573,7 @@ def run_server(
 
             with state_lock:
                 full_qpos[:] = data.qpos
+                clock = (float(data.time), sim_wall)
                 for j in JOINTS:
                     latest_qpos[j] = float(data.qpos[qpos_idx[j]])
 

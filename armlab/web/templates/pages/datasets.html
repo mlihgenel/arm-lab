@@ -38,6 +38,7 @@
                 <template x-for="d in shownDatasets()" :key="d.id">
                   <tr class="clickable" @click="openDataset(d.id)">
                     <th scope="row"><a :href="`#/datasets/id:${d.id}`" x-text="d.name"></a>
+                      <span class="tag origin" x-show="d.sim" x-text="T.simTag"></span>
                       <span class="task" x-text="d.task"></span>
                       <small class="mono task" x-show="d.twin" x-text="d.path"></small>
                       <small class="bad" x-show="datasetRowError(d.id)" x-text="datasetRowError(d.id)"></small></th>
@@ -64,6 +65,7 @@
           <div class="dataset-head">
             <div class="dataset-title">
               <div class="work-head"><h2 class="view-title" tabindex="-1" x-init="focusTitle($el)" x-text="d.name"></h2>
+                <span class="tag origin" x-show="d.sim" x-text="T.simTag"></span>
                 <span class="tag" :class="d.status.tone" x-text="d.status.label"></span></div>
               <p class="task" x-text="d.task"></p>
             </div>
