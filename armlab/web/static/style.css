@@ -557,7 +557,8 @@
   .recform small.bad { color: var(--danger); }
   .recform .nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .recform .nums label { grid-template-rows: auto auto; }
-  .recform .btn.primary { margin-top: 4px; }
+  .startbar { display: grid; gap: 8px; margin-top: 4px; }
+  .startbar p { margin: 0; }
   .recstage .mono { text-align: center; }
 
   .record.active { padding: 0; }
@@ -1109,7 +1110,7 @@
     .page-record:not(.is-recording) .session { overflow: auto; contain: size; }
     .page-control .camera, .page-control .arm, .page-record .camera, .page-record .arm { display: flex; flex-direction: column; min-height: 0; }
     .page-control .screen, .page-record .screen, .page-control .view3d, .page-record .view3d { flex: 1; min-height: 0; aspect-ratio: auto; }
-    .page-record .recform .btn.primary { position: sticky; bottom: 0; box-shadow: 0 -8px 0 var(--surface), 0 18px 0 var(--surface); }
+    .page-record .startbar { position: sticky; bottom: 0; background: var(--raised); box-shadow: 0 -8px 0 var(--raised), 0 18px 0 var(--raised); }
     .page-control .pose, .page-record .pose { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
     .page-control .schematic, .page-record .schematic { height: 100%; }
   }

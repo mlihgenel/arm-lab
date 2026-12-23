@@ -27,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The panel takes control by itself when it opens and no other tab has it. **Take control** is only needed when another tab had it.
+- Start recording while teleop runs: the arm holds still while the dataset opens, then follows the leader again. When **Start recording** is closed, the reason is written under it.
 - The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.
 - The menu shows how many background tasks are waiting or running, and a notice tells when one ends while another page is open.
 - The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.

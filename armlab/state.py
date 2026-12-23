@@ -26,7 +26,7 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.CAMERA_RECONNECT,
         }
     ),
-    S.TELEOP: frozenset({C.PREVIEW_SET, C.CAMERA_RECONNECT}),
+    S.TELEOP: frozenset({C.RECORD_START, C.PREVIEW_SET, C.CAMERA_RECONNECT}),
     S.RECORDING: frozenset({C.RECORD_NEXT, C.RECORD_RERECORD, C.RECORD_STOP, C.PREVIEW_SET}),
     # camera_reconnect: only between episodes (the worker checks the "ready" phase).
     S.RESETTING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET, C.CAMERA_RECONNECT}),

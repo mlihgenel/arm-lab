@@ -11,10 +11,11 @@ armlab serve --device mock     # no hardware
 using `serve --no-open`, run `armlab panel` to open a tab. Pass `--port` when serving on a
 non-default port. From another computer, use `armlab connect` ([remote guide](remote.md)).
 
-Select **Take control** to run the robot or change datasets. A paired tab starts in **View only**.
+One tab at a time runs the robot and changes datasets. A page that opens takes control by itself
+when no other tab has it; otherwise it is **View only** until you select **Take control**.
 Use **You have control → Release control** in the top bar before handing over to another tab. If
 the live connection drops, the same tab can recover control after reconnecting unless another
-operator has taken it. Reloading creates a fresh viewer. Any paired tab can send **E-STOP**, even
+operator has taken it. Any paired tab can send **E-STOP**, even
 while its live status connection is reconnecting. A disconnected network can still prevent
 delivery, so check the confirmation.
 
@@ -141,7 +142,8 @@ solves it, for example **Connect** or **Reconnect camera**; when nothing is miss
 **Ready to record**. For a finished dataset that was
 recorded here, **Add to it** appears under its name; an imported one does not take new episodes.
 
-Press **Start recording** on the Record page. The follower moves to the leader's pose, then you pace the episodes:
+Press **Start recording** on the Record page, also while teleop runs: the arm then holds still until
+the dataset is open. The follower moves to the leader's pose, then you pace the episodes:
 
 1. **Ready**: wait. Press the primary button (**Start episode N**) when you want to begin.
 2. **Countdown**: optional. The same button skips it.
