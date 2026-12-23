@@ -70,6 +70,7 @@ class ErrorCode(str, Enum):
 
 class FailureHint(str, Enum):
     LINK_LOST = "link_lost"
+    SIM_LOST = "sim_lost"
     OVERTEMP = "overtemp"
     UNDERVOLT = "undervolt"
     CALIB_MISMATCH = "calib_mismatch"
@@ -198,11 +199,13 @@ class ModelStatus(BaseModel):
 
 class CameraStatus(BaseModel):
     fps: float | None = None  # JPEG output rate
-    age_ms: float | None = None  # age of last capture, independent of JPEG encoding
+    age_ms: float | None = None  # primary recording camera capture age (not JPEG age)
     preview_age_ms: float | None = None
     preview_watched: bool | None = None  # a live stream is subscribed; None on older agents
     preview_stale: bool = False
     preview: str = "off"
+    preview_view: Literal["table", "recorded"] = "recorded"
+    preview_capture_age_ms: float | None = None  # selected view, independently of recording
     preview_fps: float | None = None  # selected upper limit of the normal mode
     preview_width: int | None = None  # JPEG width in pixels
     problem: str | None = None  # camera not open or silent; `camera_reconnect` may fix it
@@ -211,7 +214,7 @@ class CameraStatus(BaseModel):
 class CameraKeyStatus(BaseModel):
     """One configured camera, by the name in the device file (``cameras:`` key)."""
 
-    primary: bool = False  # the one the preview shows; ``StatusSnapshot.camera`` describes it
+    primary: bool = False  # primary recording camera; ``StatusSnapshot.camera`` describes it
     age_ms: float | None = None  # age of its newest capture; None: no frame yet or not open
     problem: str | None = None  # silent for seconds: the camera needs attention
     ready: bool = False  # newest capture is fresh enough for a recording observation (200 ms)

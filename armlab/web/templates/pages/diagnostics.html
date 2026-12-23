@@ -46,7 +46,7 @@
                   <strong x-text="h.arm"></strong>
                   <small class="hint" x-text="diagnosticHealthAge(h.arm)"></small>
                 </div>
-                <p class="hint diagnostic-port"><span x-text="T.diagnostics.port"></span> · <span class="mono" x-text="diagnosticPort(h.arm)"></span></p>
+                <p class="hint diagnostic-port"><span x-text="virtualPort(h.arm) ? T.virtualPortLabel : T.diagnostics.port"></span> · <span class="mono" x-text="diagnosticPort(h.arm)"></span></p>
                 <div class="volt" :class="voltRow(h.arm).level">
                   <span class="volt-value mono"><span x-text="voltRow(h.arm).text"></span><small>V</small></span>
                   <span class="volt-track" :title="voltRow(h.arm).scale">
