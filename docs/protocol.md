@@ -95,7 +95,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/replay/unload` | Let go of the loaded episode |
 | POST | `/api/models/{id}/try` | `{attempt, worked}`: note the result of the last run (`policy.attempt`) |
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
-| GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
+| GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off, or when four are open in this browser: the other connections stay free for requests such as E-STOP) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
 | GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `sim_switch` (null or refusal reason), `sim_switch_available`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null) and the current `setup_profile` when re-running setup |

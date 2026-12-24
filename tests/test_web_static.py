@@ -2111,3 +2111,26 @@ def test_sim_switch_reasons_follow_the_live_status():
       assert.equal(view.simSwitchReason(), T.switching);
     """
     )
+
+
+def test_a_tab_in_the_background_lets_go_of_the_camera():
+    """Each stream takes one of the browser's six connections, which E-STOP needs too."""
+    _run_panel_script(
+        """
+    const img = { src: "", removeAttribute() { this.src = ""; } };
+    Object.assign(view, { $refs: { cam: img }, connected: true, paired: false, page: "control",
+      cameraShown: () => true, setupMode: () => false });
+    view.status = { state: "IDLE", camera: { preview: "normal" } };
+    document.hidden = false;
+    view.syncCamera();
+    assert(img.src.startsWith("/api/camera.mjpg"));
+    document.hidden = true;
+    view.tabShown();
+    assert.equal(img.src, "", "let go at once");
+    view.syncCamera();
+    assert.equal(img.src, "", "a status message does not bring it back");
+    document.hidden = false;
+    view.tabShown();
+    assert(img.src.startsWith("/api/camera.mjpg"), "back when the tab is shown");
+    """
+    )

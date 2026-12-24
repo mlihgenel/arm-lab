@@ -8,9 +8,6 @@ const ROUNDS = 10;
 for (const panel of ["current", "new"] as const) {
   for (const count of [1, 6]) {
     test(`${panel} panel, ${count} tab(s)`, async ({ context, agent }) => {
-      // Six camera streams take all six connections a browser opens to one address, so the request
-      // of the current panel never leaves. The new panel has one socket for all its pictures.
-      test.fail(panel === "current" && count === 6);
       const tabs = [];
       for (let i = 0; i < count; i++) {
         const page = await context.newPage();
