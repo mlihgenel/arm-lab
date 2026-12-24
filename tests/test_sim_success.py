@@ -287,8 +287,9 @@ def make_rig(tmp_path, cube):
         rig.worker.shutdown()
 
 
-def _start(rig, only=None, name="demo", episodes=3, episode_s=0.3, append=False):
-    args = {} if only is None else {"only_successes": only}
+def _start(rig, only=None, name="demo", episodes=3, episode_s=0.3, append=False, **args):
+    if only is not None:
+        args["only_successes"] = only
     return rig.cmd(
         C.RECORD_START,
         dataset=name,
@@ -440,6 +441,23 @@ def test_failed_takes_leave_the_continued_dataset_as_it_was(make_rig, cube):
     side = rig.side()
     assert side["episodes_saved"] == 1 and len(side["episodes"]) == 1
     assert side["recording_status"] == "complete"
+
+
+def test_only_a_successful_take_is_put_to_the_question(make_rig, cube):
+    """The option already decides about the others: they are left out without asking."""
+    rig = make_rig()
+    assert isinstance(_start(rig, only=True, review=True), Ack)
+    cube.seen(rig, False)
+    _take(rig)
+    rig.phase("ready")
+    job = rig.snap().job
+    assert job.failed_takes == 1 and job.take is None and job.episodes_saved == 0
+    cube.seen(rig, True)
+    _take(rig)
+    rig.phase("review")
+    assert rig.snap().job.take.success is True
+    rig.next()
+    rig.until(lambda s: s.job.episodes_saved == 1)
 
 
 @pytest.mark.parametrize("value", ["yes", 1, None])

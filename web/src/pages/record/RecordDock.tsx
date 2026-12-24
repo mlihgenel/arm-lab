@@ -13,8 +13,9 @@ const words = text.record;
 const TICK_MS = 100;
 
 /** A question about what runs now. It goes when that is over. */
-function Ask({ kind, onClose }: { kind: "redo" | "finish"; onClose: () => void }) {
+function Ask({ kind, settled, onClose }: { kind: "redo" | "finish"; settled: boolean; onClose: () => void }) {
   const job = useStatus((status) => status.job, null);
+  const token = job?.phase_token ?? "";
   const type = kind === "redo" ? "record_rerecord" as const : "record_stop" as const;
   const refused = useRefusal(type);
   const recording = job?.phase === "recording";
@@ -28,14 +29,16 @@ function Ask({ kind, onClose }: { kind: "redo" | "finish"; onClose: () => void }
   return (
     <Dialog title={title} onClose={onClose} actions={<>
       <Button onClick={onClose}>{words.ask.cancel}</Button>
-      {waits && <Button variant="danger" onClick={() => { onClose(); void recordCommand(type, { keep: false }); }}>{words.ask.finish.discard}</Button>}
-      <Button variant="primary" onClick={() => { onClose(); void recordCommand(type); }}>{waits ? words.ask.finish.keep : yes}</Button></>}>{what}</Dialog>
+      {/* It takes the place of Cancel when the episode ends while this is open. */}
+      {waits && <Button variant="danger" disabled={!settled} onClick={() => { onClose(); void recordCommand(type, token, { keep: false }); }}>{words.ask.finish.discard}</Button>}
+      <Button variant="primary" onClick={() => { onClose(); void recordCommand(type, token); }}>{waits ? words.ask.finish.keep : yes}</Button></>}>{what}</Dialog>
   );
 }
 
 /** Buttons and keys of a running recording. */
 function Session({ settled }: { settled: boolean }) {
   const phase = useStatus((status) => status.job.phase ?? "", "");
+  const token = useStatus((status) => status.job.phase_token ?? "", "");
   const number = useStatus((status) => (status.job.episode ?? 0) + 1, 1);
   const total = useStatus((status) => status.job.episodes_total ?? 0, 0);
   const queued = useStatus((status) => Boolean(status.job.next_queued), false);
@@ -48,17 +51,17 @@ function Session({ settled }: { settled: boolean }) {
   const waits = phase === "review";
   const decided = !waits || settled;
   const redo = (phase === "recording" || waits) && decided && !refused;
-  const again = () => { if (redo) { if (waits) void recordCommand("record_rerecord"); else ask("redo"); } };
+  const again = () => { if (redo) { if (waits) void recordCommand("record_rerecord", token); else ask("redo"); } };
   const finish = !refused && !stopping && phase !== "finalizing";
   const sim = useStatus((status) => status.sim, false);
-  useRecordKeys({ next: () => { if (goesOn && decided && !refused) void recordCommand("record_next"); }, redo: again, finish: () => { if (finish) ask("finish"); } });
+  useRecordKeys({ next: () => { if (goesOn && decided && !refused) void recordCommand("record_next", token); }, redo: again, finish: () => { if (finish) ask("finish"); } });
   return <>
     <p className={css.doing} role="status"><strong>{words.episode(number, total)}</strong><span>{refused ?? (stopping ? words.stopping : words.phases[phase] ?? phase)}</span></p>
     {(phase === "recording" || waits) && <Button size="l" disabled={!redo} onClick={again}>{words.redo}</Button>}
     {sim && phase === "ready" && <Button size="l" disabled={Boolean(refused)} onClick={() => void command("sim_reset")}>{text.sim.reset}</Button>}
     <Button size="l" disabled={!finish} onClick={() => ask("finish")}>{words.finish}</Button>
-    <MainButton settled={settled} action={{ type: "record_next", label: queued ? words.queued : words.next[phase]?.(number) ?? words.nextOther, off: !goesOn, tucked: true, run: () => recordCommand("record_next") }} />
-    {asked && <Ask kind={asked} onClose={close} />}
+    <MainButton settled={settled} action={{ type: "record_next", label: queued ? words.queued : words.next[phase]?.(number) ?? words.nextOther, off: !goesOn, tucked: true, run: () => recordCommand("record_next", token) }} />
+    {asked && <Ask kind={asked} settled={settled} onClose={close} />}
   </>;
 }
 

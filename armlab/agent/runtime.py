@@ -264,13 +264,16 @@ class AgentRuntime:
         return self._switch.start(to, leave)
 
     def submit(self, cmd: Command) -> Future:
-        if self._switch.active:
-            message = "The arm is being switched. Wait a moment, or press Stop."
-            return self._completed(
-                ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=message)
-            )
-        self._switch.forget()
-        return self.submit_for_switch(cmd)
+        if (future := self._switch.admit(cmd)) is not None:
+            return future
+        message = "The arm is being switched. Wait a moment, or press Stop."
+        return self._completed(
+            ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=message)
+        )
+
+    def commands_running(self) -> bool:
+        with self._lock:
+            return any(not future.done() for future in self._commands)
 
     def submit_for_switch(self, cmd: Command) -> Future:
         """Past the gate that keeps others out while the arm is being switched."""

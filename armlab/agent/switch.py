@@ -59,6 +59,7 @@ class TargetSwitch:
         self._thread: threading.Thread | None = None
         self._why: str | None = None  # why it was given up
         self._stops = 0  # counts every stop, also one that arrives while a switch is still checked
+        self._commands = 0  # counts what others sent: it may make the finished check untrue
         self._given_up = threading.Event()
         self._sent: concurrent.futures.Future | None = None
 
@@ -75,11 +76,16 @@ class TargetSwitch:
     def mine(self) -> bool:
         return threading.current_thread() is self._thread
 
-    def forget(self) -> None:
-        """A new command: how the last switch ended is no longer news."""
+    def admit(self, cmd: Command) -> concurrent.futures.Future | None:
+        """Pass a command on, unless the arm is being switched (None). Under the lock, so that a
+        command and a switch that begin together never both go ahead."""
         with self._lock:
-            if not self.active:
-                self._status = None
+            if self.active:
+                return None
+            self._status = None  # how the last switch ended is no longer news
+            if cmd.type is not CommandType.PREVIEW_SET:  # the pictures only
+                self._commands += 1
+            return self._runtime.submit_for_switch(cmd)
 
     def cancel(self, why: str) -> bool:
         """Give up a switch, also one that is still being checked; False if none was running."""
@@ -102,8 +108,9 @@ class TargetSwitch:
         """Check everything that can be checked while the arm still holds, then begin."""
         # Not under the lock: an E-STOP takes it, and the check reads files. What changes after the
         # check ends the switch when it meets a state that it does not expect. A stop leaves no such
-        # state behind, so it is counted: the arm must not start to move after it.
-        stops = self._stops
+        # state behind, so it is counted: the arm must not start to move after it. So is any other
+        # command: a recording that begins now must not be ended by a switch checked before it.
+        stops, commands = self._stops, self._commands
         busy = SwitchRefused("busy", "The arm is being switched already.")
         if self.active:
             raise busy
@@ -115,6 +122,8 @@ class TargetSwitch:
                 raise busy
             if self._stops != stops:
                 raise SwitchRefused("busy", "Stopped. The arm was not switched.")
+            if self._commands != commands or self._runtime.commands_running():
+                raise SwitchRefused("busy", "The arm just got another command. Try again.")
             status = SwitchStatus(id=uuid.uuid4().hex[:12], to=to, step="releasing")
             if state is State.TELEOP:
                 status.step = "stopping"

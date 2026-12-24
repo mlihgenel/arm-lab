@@ -118,11 +118,10 @@ export async function startRecording(sim: boolean) {
 export const RECORDING_STATES = ["RECORDING", "RESETTING", "SAVING"];
 export const recordingNow = (status: PanelStatus) => RECORDING_STATES.includes(status.state) && Boolean(status.job.dataset);
 
-/** A command for what is on the screen: the agent refuses it when the recording went on meanwhile. */
-export const recordCommand = (type: Extract<CommandType, `record_${string}`>, args: Record<string, unknown> = {}) => {
-  const token = usePanel.getState().status?.job.phase_token;
-  return command(type, token ? { ...args, expected_phase_token: token } : args);
-};
+/** A command for the phase that is on the screen (`token`, as it was drawn): the agent refuses it
+ * when the recording went on meanwhile. */
+export const recordCommand = (type: Extract<CommandType, `record_${string}`>, token: string, args: Record<string, unknown> = {}) =>
+  command(type, token ? { ...args, expected_phase_token: token } : args);
 export function mayGoOn({ job }: PanelStatus): boolean {
   if (job.stop_requested) return false;
   return ["ready", "countdown", "recording", "review"].includes(job.phase ?? "") || (job.phase === "saving" && !job.next_queued);

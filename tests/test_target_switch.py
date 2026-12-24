@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import threading
 import time
 
@@ -340,6 +341,9 @@ def test_the_route_answers_at_once_and_needs_control(bench):
             assert post({"to": "sim", "leave": "release"}, viewer).status_code == 403
             for body in ({}, {"to": "moon", "leave": None}, {"to": "sim", "leave": "drop"}):
                 assert post(body).status_code == 400
+            for raw in (b"", b"{bad json", b"[" * 5_000):
+                answer = client.post("/api/target", headers=operator, content=raw)
+                assert answer.status_code == 400
             asked = post({"to": "sim", "leave": None})
             assert asked.status_code == 409 and asked.json()["code"] == "needs_choice"
             answer = post({"to": "sim", "leave": "release"})
@@ -385,6 +389,71 @@ def test_a_stop_during_the_check_is_not_forgotten(bench, monkeypatch, how):
     assert bench.sent == []
     assert bench.runtime.sim is False
     assert [exc.code for exc in refused] == ["busy"]
+
+
+def _switch_with(bench, monkeypatch, during):
+    """Ask for a switch and call ``during`` while it is being checked. Returns the refusals."""
+    checking, go_on, refused = threading.Event(), threading.Event(), []
+
+    def slow():
+        checking.set()
+        go_on.wait(5)
+        return True
+
+    def ask():
+        try:
+            bench.runtime.switch_target("sim", "rest")
+        except RuntimeConflict as exc:
+            refused.append(exc)
+
+    monkeypatch.setattr(bench.runtime.jobs, "is_idle", slow)
+    asked = threading.Thread(target=ask)
+    asked.start()
+    assert checking.wait(5)
+    during()
+    go_on.set()
+    asked.join(5)
+    return refused
+
+
+def test_a_command_during_the_check_keeps_the_arm(bench, monkeypatch):
+    """What was checked is no longer true: a recording that just began must not be ended."""
+    bench.connect()
+    bench.teleop()
+    stopped = []
+    stop = bench.runtime.stop_worker_motion
+    monkeypatch.setattr(
+        bench.runtime, "stop_worker_motion", lambda why: stopped.append(why) or stop(why)
+    )
+    refused = _switch_with(bench, monkeypatch, lambda: bench.cmd(CommandType.RECORD_START))
+    assert [exc.code for exc in refused] == ["busy"]
+    assert stopped == [] and bench.runtime.sim is False
+
+
+def test_a_command_that_still_runs_keeps_the_arm(bench, monkeypatch):
+    """Opening a dataset takes a while, and the arm still says TELEOP meanwhile."""
+    bench.connect()
+    bench.teleop()
+    running = concurrent.futures.Future()
+    worker = bench.runtime._worker
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "submit", lambda cmd: running)
+        bench.runtime.submit(Command(type=CommandType.RECORD_START))
+    with pytest.raises(RuntimeConflict) as caught:
+        bench.runtime.switch_target("sim", "rest")
+    assert caught.value.code == "busy"
+    running.set_result(None)
+    bench.runtime.switch_target("sim", "rest")
+    assert bench.end().step == "done"
+
+
+def test_the_live_view_may_change_during_the_check(bench, monkeypatch):
+    bench.connect()
+    look = lambda: bench.runtime.submit(  # noqa: E731
+        Command(type=CommandType.PREVIEW_SET, args={"mode": "low"})
+    ).result(5)
+    assert _switch_with(bench, monkeypatch, look) == []
+    assert bench.end().step == "done"
 
 
 def test_a_stop_after_the_change_does_not_say_that_nothing_changed(bench, monkeypatch):

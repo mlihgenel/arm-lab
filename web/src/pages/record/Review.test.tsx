@@ -106,6 +106,7 @@ test("a key meant for the running episode decides nothing about the take", async
 });
 test("finishing asks what happens to the take", async () => {
   await show(review());
+  await settle();
   await userEvent.click(button("Finish recording"));
   await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Keep it and finish" }));
   await userEvent.click(button("Finish recording"));
@@ -172,4 +173,23 @@ test.each([[900, "a narrow window"], [1366, "a panel that was hidden"]])("the ta
   expect(screen.getByRole("button", { name: "Show panel" })).toBeTruthy();
   await become({ state: "RESETTING", job: job("review", { take: good, phase_token: "id:2:review" }) });
   expect(await screen.findByRole("img", { name: "Episode 2, as recorded" })).toBeTruthy();
+});
+test("Discard takes the place of Cancel in an open question: it cannot be pressed at once", async () => {
+  await show(recording);
+  await settle();
+  await userEvent.click(button("Finish recording"));
+  await become(review());
+  const discard = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Discard it and finish" }) as HTMLButtonElement;
+  expect(discard().disabled).toBe(true);
+  await settle();
+  expect(discard().disabled).toBe(false);
+});
+test("a press goes with the phase that was on the screen, not with one that just arrived", async () => {
+  await show(recording);
+  await settle();
+  await act(async () => {
+    usePanel.setState({ status: status({ ...base, ...review() }) }); // not drawn yet
+    fireEvent.keyDown(document.body, { key: "Enter", code: "Enter" });
+  });
+  expect(sent).toEqual([{ type: "record_next", args: { expected_phase_token: "id:1:recording" } }]);
 });

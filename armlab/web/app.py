@@ -423,7 +423,10 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     @app.post("/api/target")
     async def switch_target(request: Request) -> JSONResponse:
         """Park, let go and change to the other arm; how far it is stands in the status."""
-        body = _parse_json(await request.body())
+        try:
+            body = _parse_json(await request.body())
+        except ValueError:
+            body = None
         if (
             not isinstance(body, dict)
             or body.keys() != {"to", "leave"}
