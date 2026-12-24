@@ -33,6 +33,8 @@ def report(file: scenefile.SceneFile, **options) -> dict:
     found = scenecheck.check(file, **options)
     assert found["ok"] is not any(problem["blocking"] for problem in found["problems"])
     json.dumps(found, allow_nan=False)
+    told = [(problem["code"], problem["object"]) for problem in found["problems"]]
+    assert len(told) == len(set(told)), "each thing is said once"
     return found
 
 
@@ -87,15 +89,41 @@ def test_containers_in_each_other_in_the_arm_and_off_the_table_are_named():
     assert ("overlap", "tray") not in found, "each pair once, with the later one"
 
 
+def test_a_container_where_the_arm_rests_is_named():
+    def under(data):
+        data["objects"][1]["start"] = {"x": 0.3, "y": 0.3, "turn": 0}
+        data["objects"][0]["start"] = {"x": 0.2, "y": -0.15, "turn": 0}
+        data["containers"][0].update(at=[0.2, 0.0], inner=[0.08, 0.08], height=0.18)
+
+    assert problems(under)[("overlap", "tray")]["blocking"]
+
+
+def test_an_object_that_falls_is_found_though_the_first_seeds_have_no_room(monkeypatch):
+    pytest.importorskip("mujoco")
+    from armlab.sim import scenebuild, scenecheck
+
+    real, seen = scenebuild.places, []
+
+    def tight(file, seed):
+        if seed < scenecheck.SETTLE_SEEDS:
+            raise scenebuild.NoPlace("no room", "block")
+        return real(file, seed)
+
+    monkeypatch.setattr(scenebuild, "places", tight)
+    monkeypatch.setattr(scenecheck.Room, "settle", lambda self, begins: seen.extend(begins) or [])
+    report(SCENES["tidy-desk"])
+    assert len(seen) == scenecheck.SETTLE_SEEDS
+
+
 def test_an_object_that_does_not_stay_is_named():
-    from armlab.sim import scenecheck
+    from armlab.sim import scenebuild, scenecheck
 
     pytest.importorskip("mujoco")
     file = SCENES["tidy-desk"]
-    room = scenecheck.Room(file)
-    assert list(room.settle()) == []
+    room, places = scenecheck.Room(file), scenebuild.places(file, 1)
+    assert list(room.settle([places])) == []
     room.model.opt.gravity[:] = (12.0, 0.0, -9.81)  # as on a table that is not level
-    moved = {problem["object"] for problem in room.settle()}
+    moved = {problem["object"] for problem in room.settle([places])}
     assert moved & {"block", "mug"}
 
 
@@ -208,6 +236,50 @@ def test_a_long_object_is_held_across():
     assert ("grip", "block") not in problems(block(size=[0.12, 0.025, 0.03]))
 
 
+@pytest.mark.parametrize(
+    ("thing", "into", "fits"),
+    [
+        ({"size": [0.06, 0.06, 0.04]}, {"shape": "cup", "inner": [0.04, 0.04]}, False),
+        ({"size": [0.06, 0.06, 0.04]}, {"shape": "bin", "inner": [0.04, 0.04]}, False),
+        ({"shape": "sphere", "size": [0.06] * 3}, {"shape": "cup", "inner": [0.04, 0.04]}, False),
+        ({"size": [0.05, 0.12, 0.1]}, {"shape": "bin", "inner": [0.14, 0.07]}, True),  # turned
+        ({"size": [0.03, 0.03, 0.12]}, {"shape": "tray", "inner": [0.16, 0.12]}, True),
+        ({"size": [0.12, 0.03, 0.03]}, {"shape": "cup", "inner": [0.06, 0.06]}, True),  # on end
+    ],
+)
+def test_the_object_must_fit_in_the_container(thing, into, fits):
+    def change(data):
+        data["objects"][0].update(thing)
+        old = data["containers"][0]
+        data["containers"] = [{"id": "tray", "at": old["at"], "turn": 20, "height": 0.04, **into}]
+
+    found = problems(change)
+    assert (("fit", "tray") not in found) is fits, found
+    assert fits or found[("fit", "tray")]["blocking"]
+
+
+def test_the_resting_arm_is_not_in_the_way_of_letting_go():
+    def low(data):
+        data["objects"][0]["start"] = {"x": 0.2, "y": -0.16, "turn": 0}
+        data["containers"][0].update(at=[0.17, 0.0], height=0.1, inner=[0.06, 0.06])
+
+    assert not [key for key in problems(low) if key[0] in ("fit", "overlap")]
+
+
+@pytest.mark.parametrize("size", [[0.25, 0.025, 0.1], [0.025, 0.25, 0.1]])
+def test_a_side_that_cannot_be_held_does_not_make_the_arm_longer(size):
+    pytest.importorskip("mujoco")
+    from armlab.sim import scenecheck
+
+    def far(data):
+        data["objects"][0].update(size=size, start={"x": 0.46, "y": 0.0, "turn": 0})
+        data["containers"][0].update(at=[0.46, 0.0], height=0.04)
+
+    room = scenecheck.Room(changed(far))
+    assert not room.over_container()
+    assert not room.reach([{room.target.id: (0.46, 0.0, 0.0)}])[0]["ok"]
+
+
 # ---------------------------------------------------------------- pictures and speed
 
 
@@ -269,6 +341,13 @@ def test_the_process_answers_with_the_report():
     pytest.importorskip("mujoco")
     asked = json.dumps({"scene": scenefile.content(SCENES["smallest"])}).encode()
     assert run(asked)["report"]["ok"] is True
+
+
+def test_the_process_works_where_it_may_not_step_back():
+    pytest.importorskip("mujoco")
+    refuse = "import os\ndef no(n): raise PermissionError(1, 'no')\nos.nice = no\n"
+    asked = json.dumps({"scene": scenefile.content(SCENES["smallest"])}).encode()
+    assert run(asked, refuse)["report"]["ok"] is True
 
 
 def test_without_mujoco_it_says_so():

@@ -6,6 +6,7 @@ moved without a controller: this says what is possible, not how well somebody do
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import math
@@ -37,6 +38,7 @@ FINGER_X, FINGER_Z, FREE_M = -0.0075, -0.092, 0.004
 LOWEST_M, PALM_M = 0.013, 0.045  # the finger tips above the table, and what fits above them
 LIFT_M = 0.08
 GRIP_PLACES = 3
+WIDEST_M = 0.085  # it lifts blocks of 0.08 m, not of 0.09 m; ``lift`` tries it for real
 SIZE = (640, 480)
 MIN_SHARE = 0.0005  # of the picture, as for generated episodes
 FAST_ENOUGH = 1.25  # simulated per elapsed time: the server also sends, and draws an overview
@@ -121,16 +123,34 @@ class Room:
                         _problem("overlap", part.id, "It stands over the edge of the table.", True)
                     )
             areas.append((part.id, area))
+        told = {problem["object"] for problem in wrong}
+        for name in self._under_the_arm() - told:
+            wrong.append(_problem("overlap", name, "It stands where the arm rests.", True))
         return found, wrong
 
-    def settle(self, seeds: int = SETTLE_SEEDS) -> Iterator[dict[str, Any]]:
+    def _under_the_arm(self) -> set[str]:
+        """Containers that the arm touches before anybody has moved it."""
+        self.mj.mj_resetData(self.model, self.data)
+        self.data.qpos[self.qpos] = self.rest
+        self._away(self.data, self.file.objects)
+        self.mj.mj_forward(self.model, self.data)
+        owner = self.model.geom_bodyid
+        names = {
+            int(self.model.body(scenebuild.item(part.id)).id): part.id
+            for part in self.file.containers
+        }
+        return {
+            names[int(owner[other])]
+            for pair in self.data.contact.geom.tolist()
+            for one, other in (pair, pair[::-1])
+            if self.is_arm[one] and int(owner[other]) in names
+        }
+
+    def settle(self, begins: list[dict[str, scenebuild.Place]]) -> Iterator[dict[str, Any]]:
         """Objects that do not stay where they begin."""
         told: set[str] = set()
-        for seed in range(seeds):
-            try:
-                self.lay(scenebuild.places(self.file, seed))
-            except scenebuild.NoPlace:
-                continue
+        for places in begins:
+            self.lay(places)
             before = self.data.qpos.copy()
             for _ in range(round(SETTLE_S / self.model.opt.timestep)):
                 self.mj.mj_step(self.model, self.data)
@@ -191,7 +211,9 @@ class Room:
             return [(0.0, width), (math.pi / 2, width), (math.pi / 4, width)]
         if self.target.shape == "pencil":
             return [(math.pi / 2, width)]
-        return [(0.0, length), (math.pi / 2, width)]
+        sides = [(0.0, length), (math.pi / 2, width)]
+        narrow = [side for side in sides if side[1] <= WIDEST_M]
+        return narrow or [min(sides, key=lambda side: side[1])]
 
     def _hold(self, place: scenebuild.Place) -> Iterator[tuple[Any, tuple]]:
         """Each way in which the arm reaches the target at ``place``: the joints, and what they
@@ -225,13 +247,44 @@ class Room:
         """Whether the gripper gets over the container with the target in it."""
         np = self.np
         z = scenebuild.BOTTOM + self.into.height + self.target.size[2] / 2 + 0.01
-        grasp = np.array([FINGER_X + self.target.size[1] / 2, 0.0, FINGER_Z])
+        grasp = np.array([FINGER_X + min(self.target.size[:2]) / 2, 0.0, FINGER_Z])
         self._away(self.arm, self.file.objects)
         return any(
             self._reach(np.array([*self.into.at, z]), n * math.pi / 4, lean, grasp, 0.5) is not None
             for lean in HIGH_LEANS_DEG
             for n in range(8)
         )
+
+    def fits(self) -> bool:
+        """Whether the target counts as put down after it was let go over the container: lying or
+        on end, along one side or the other."""
+        mj, m, d, np = self.mj, self.model, self.data, self.np
+        done = self.table.success(m)
+        at = self.places[self.target.id]
+        x, y = self.into.at
+        half = math.pi / 4
+        ends = (((1, 0, 0, 0), 2), ((math.cos(half), 0, math.sin(half), 0), 0))
+        ends += (((math.cos(half), math.sin(half), 0, 0), 1),)
+        away = 1.5 if y > 0 else -1.5  # the arm looks to the other side
+        for tipped, up in ends:
+            for side in (0.0, math.pi / 2):
+                turn = (math.radians(self.into.turn) + side) / 2
+                quat = np.zeros(4)
+                about = np.array([math.cos(turn), 0, 0, math.sin(turn)])
+                mj.mju_mulQuat(quat, about, np.array(tipped, dtype=float))
+                mj.mj_resetData(m, d)
+                d.qpos[self.qpos] = self.rest
+                d.qpos[self.qpos[0]] = away
+                self._away(d, self.file.objects)
+                z = scenebuild.BOTTOM + self.into.height + self.target.size[up] / 2 + 0.005
+                d.qpos[at : at + 7] = [x, y, z, *quat]
+                scene.hold(m, d)
+                done.reset()
+                for _ in range(round(SETTLE_S / m.opt.timestep)):
+                    mj.mj_step(m, d)
+                    if done.update(d):
+                        return True
+        return False
 
     def lift(self, place: scenebuild.Place) -> bool:
         """Whether the gripper lifts the target from ``place``, in one of the ways to hold it."""
@@ -325,7 +378,7 @@ def check(file: SceneFile) -> dict[str, Any]:
     picture, speed = None, None
     target, into = room.target.id, room.into.id
     if begins:
-        problems += room.settle()
+        problems += room.settle(begins[:SETTLE_SEEDS])
         reach_map = room.reach(begins)
         good = [begins[n][target] for n, point in enumerate(reach_map) if point["ok"]]
         share = len(good) / len(reach_map)
@@ -339,6 +392,9 @@ def check(file: SceneFile) -> dict[str, Any]:
             problems.append(_problem("grip", target, why, True))
     if not room.over_container():
         problems.append(_problem("target", into, "The arm does not get over it.", True))
+    if not room.fits():
+        why = f'"{target}" does not fit in it, or does not stay in it.'
+        problems.append(_problem("fit", into, why, True))
     if begins:
         try:
             hidden, picture, speed = room.look(begins)
@@ -363,7 +419,8 @@ def check(file: SceneFile) -> dict[str, Any]:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stderr)
     if hasattr(os, "nice"):
-        os.nice(10)  # an arm or a recording may be running: they go first
+        with contextlib.suppress(OSError):  # not allowed everywhere
+            os.nice(10)  # an arm or a recording may be running: they go first
     file = scenefile.validate(json.load(sys.stdin)["scene"])
     try:
         import mujoco  # noqa: F401
