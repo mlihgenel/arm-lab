@@ -40,6 +40,13 @@ export function useScenes(always = false): SceneRow[] {
   }, [sim, open, choosing]);
   return useStore((store) => store.rows);
 }
+export const sceneNames = () => useStore.getState().rows.map(({ name }) => name);
+
+/** Where this browser keeps the changes of a scene that are not saved. */
+export const draftKey = (name: string) => `armlab.scene.${name}`;
+export function forgetDraft(name: string) { try { localStorage.removeItem(draftKey(name)); } catch { /* storage unavailable */ } }
+export function hasDraft(name: string) { try { return localStorage.getItem(draftKey(name)) !== null; } catch { return false; } }
+
 export const useSceneList = () => useStore();
 /** What a person calls the scene. */
 export const sceneTitle = (name: string, rows = useStore.getState().rows) =>
@@ -58,17 +65,21 @@ async function change(work: () => Promise<unknown>): Promise<boolean> {
 }
 const post = (name: string, what: string) => api(`/api/scenes/${encodeURIComponent(name)}/${what}`, { method: "POST" });
 export const copyScene = (name: string) => change(() => post(name, "copy"));
-export const trashScene = (name: string) => change(() => post(name, "trash"));
+export const trashScene = (name: string) => change(async () => { await post(name, "trash"); forgetDraft(name); });
 
-/** Try the stored version in a simulation of its own. The agent keeps the answer. */
-export async function checkScene(name: string) {
-  if (useStore.getState().checking) return;
+/** What a check found. `picture`: what the second camera sees, a JPEG in base64. */
+export interface Report { ok: boolean; problems: Problem[]; picture?: string | null }
+/** Try the stored version, or a draft, in a simulation of its own. The agent keeps the answer. */
+export async function checkScene(name: string, draft?: unknown): Promise<Report | null> {
+  if (useStore.getState().checking) return null;
   useStore.setState({ checking: name });
+  let report: Report | null = null;
   await change(async () => {
-    const { scene } = await api<{ scene: unknown }>(`/api/scenes/${encodeURIComponent(name)}`);
-    await api("/api/scenes/check", { method: "POST", body: { scene }, timeout: CHECK_MS });
+    const scene = draft ?? (await api<{ scene: unknown }>(`/api/scenes/${encodeURIComponent(name)}`)).scene;
+    report = (await api<{ report: Report }>("/api/scenes/check", { method: "POST", body: { scene }, timeout: CHECK_MS })).report;
   });
   useStore.setState({ checking: null });
+  return report;
 }
 
 /** The scene that is simulated, if its file is still that version. The agent tells a version only

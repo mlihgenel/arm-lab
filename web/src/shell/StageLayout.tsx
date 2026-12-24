@@ -9,11 +9,11 @@ import { useWidth } from "./useWidth";
 const TOP_BAR_PX = 64; // margin and height of TopBar where it floats
 
 /** `asks`: names a question that the panel shows now. It opens for each one, whatever was chosen before. */
-interface Props { children: ReactNode; asks?: string; panel?: ReactNode; cameras?: ReactNode; dock?: ReactNode }
+interface Props { children: ReactNode; asks?: string; panel?: ReactNode; aside?: ReactNode; cameras?: ReactNode; dock?: ReactNode }
 
 /** The working pages: the stage fills the window and the rest floats on it. On narrow windows
  * nothing floats and everything follows below the stage. The dock can never be hidden. */
-export function StageLayout({ children, asks = "", panel, cameras, dock }: Props) {
+export function StageLayout({ children, asks = "", panel, aside, cameras, dock }: Props) {
   const floats = useWidth(900);
   const wide = useWidth(1200);
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -22,14 +22,16 @@ export function StageLayout({ children, asks = "", panel, cameras, dock }: Props
   const [area, setArea] = useState(NOTHING_COVERED);
   const stage = useRef<HTMLDivElement>(null);
   const side = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const left = useRef<HTMLDivElement>(null);
   const right = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    const boxes = [stage, side, left, right].map((ref) => ref.current).filter((box) => box !== null);
+    const boxes = [stage, side, list, left, right].map((ref) => ref.current).filter((box) => box !== null);
     const measure = () => setArea((before) => {
       const next = floats ? safeArea(stage.current!.getBoundingClientRect(), {
         top: TOP_BAR_PX,
+        aside: list.current?.getBoundingClientRect() ?? null,
         panel: open ? side.current?.getBoundingClientRect() ?? null : null,
         bottom: [left, right].flatMap((ref) => ref.current?.getBoundingClientRect() ?? []),
       }) : NOTHING_COVERED;
@@ -45,6 +47,7 @@ export function StageLayout({ children, asks = "", panel, cameras, dock }: Props
     <div className={css.layout} data-floating={floats || undefined}>
       <div ref={stage} className={css.stage}><SafeAreaContext value={area}>{children}</SafeAreaContext></div>
       {dock && <div ref={right} role="group" aria-label={text.stage.dock} className={css.dock}>{dock}</div>}
+      {aside && <div ref={list} role="group" aria-label={text.stage.aside} className={css.aside}>{aside}</div>}
       {panel && <div className={css.side}>
         {floats && <Button size="s" icon={PanelRight} aria-expanded={open} onClick={() => { if (asks) setShut(open ? asks : ""); else setChosen(!open); }}>
           {open ? text.stage.hide : text.stage.show}</Button>}

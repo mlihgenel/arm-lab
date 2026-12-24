@@ -35,3 +35,18 @@ def test_the_panel_knows_which_commands_each_state_allows():
 
     written = json.loads((ROOT / "web" / "src" / "api" / "allowed.gen.json").read_text("utf-8"))
     assert written == {state.value: sorted(c.value for c in ok) for state, ok in ALLOWED.items()}
+
+
+def test_the_editor_knows_the_shapes_and_describes_scenes_as_the_agent_does():
+    shapes = json.loads((ROOT / "web" / "src" / "api" / "scene.gen.json").read_text("utf-8"))
+    assert shapes == json.loads(json.dumps(_tool().shapes())), (
+        "run: uv run python tools/export_schema.py"
+    )
+    examples = json.loads((ROOT / "tests" / "fixtures" / "scene3d.json").read_text("utf-8"))
+    assert examples == _tool().examples(), "run: uv run python tools/export_schema.py"
+    drawn = {part["shape"] for one in examples for part in _parts(one["scene"])}
+    assert drawn == {*shapes["objects"], *shapes["containers"]}
+
+
+def _parts(scene):
+    return [*scene["objects"], *scene["containers"]]

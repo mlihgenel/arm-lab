@@ -440,3 +440,29 @@ def test_a_scene_has_at_most_twenty_objects():
     assert len(changed(many(20)).objects) == 20
     with pytest.raises(scenefile.SceneError, match="objects"):
         changed(many(21))
+
+
+@pytest.mark.parametrize("degrees", [-90, 0, 90])
+def test_the_arm_reaches_about_as_far_as_the_editor_shows(degrees):
+    pytest.importorskip("mujoco")
+    from armlab.sim import scenecheck
+
+    nearest, farthest = scenecheck.ABOUT_REACH_M
+    room = scenecheck.Room(SCENES["tidy-desk"])
+    turn = math.radians(degrees)
+
+    def reached(far):
+        x, y = scene.PAN_X + far * math.cos(turn), far * math.sin(turn)
+        return next(room._hold((x, y, 0.0)), None) is not None
+
+    assert reached(nearest + 0.01) and reached(farthest - 0.02)
+    assert not reached(farthest + 0.02)
+
+
+NEW_SCENES = json.loads((Path(__file__).parent / "fixtures/new_scenes.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("scene", NEW_SCENES, ids=lambda scene: scene["title"].replace(" ", "-"))
+def test_every_new_scene_of_the_editor_can_be_done(scene):
+    found = report(scenefile.validate(scene))
+    assert [problem for problem in found["problems"] if problem["blocking"]] == []

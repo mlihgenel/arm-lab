@@ -1,23 +1,18 @@
-import { ArrowRight, Boxes, Copy, ShieldCheck, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, Boxes, Copy, PencilRuler, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { go } from "../../routes";
-import { command, refusal } from "../../state/arm";
+import { command } from "../../state/arm";
 import { usePanel, useStatus } from "../../state/panel";
 import { loadDatasets, useRecording } from "../../state/recording";
-import { checkScene, copyScene, loadScenes, problemText, sceneTitle, trashScene, useSceneList, useScenes, type SceneRow } from "../../state/scenes";
+import { checkScene, copyScene, hasDraft, loadScenes, problemText, sceneTitle, trashScene, useSceneList, useScenes, type SceneRow } from "../../state/scenes";
 import { text } from "../../text/en";
 import { Button, Dialog, EmptyState, StatusDot } from "../../ui";
 import css from "./Scenes.module.css";
+import { useNoChoice, useNoControl } from "./why";
+
+const NewScene = lazy(() => import("./NewScene"));
 
 const words = text.scenes;
-
-/** Why this scene cannot be simulated next. */
-function useNoChoice() {
-  return usePanel((panel) => (panel.link !== "open" ? text.why.link : panel.status && !panel.status.sim ? words.realArm
-    : panel.status?.operator && !["", "DISCONNECTED"].includes(panel.status.state) ? text.sim.sceneNote : refusal("sim_scene", panel)));
-}
-
-const useNoControl = () => usePanel(({ link, status }) => (link !== "open" ? text.why.link : status?.operator ? null : text.why.control));
 
 function Trash({ row, used, onClose }: { row: SceneRow; used: boolean; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -51,15 +46,16 @@ function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
   const why = used ? undefined : noChoice ?? undefined;
   return (
     <article ref={card} tabIndex={-1} aria-label={title} className={css.card}>
-      <header className={css.head}><h2>{title}</h2>{used && <span className={css.used}>{words.used}</span>}</header>
+      <header className={css.head}><h2>{title}</h2>{!builtin && hasDraft(name) && <span className={css.draft}>{words.draft}</span>}{used && <span className={css.used}>{words.used}</span>}</header>
       {problem ? <p className={css.problem}>{words.broken(problem)}</p> : <p className={css.task}>{row.task}</p>}
       <p className={css.facts}>{facts}</p>
       {!builtin && !problem && <div className={css.check}>{state}
         {check && check.problems.length > 0 && <ul>{check.problems.map((one) => <li key={`${one.code}.${one.object}`}>{problemText(one)}</li>)}</ul>}</div>}
       <footer className={css.actions}>
         {!problem && <Button size="s" icon={ArrowRight} aria-label={used ? words.openLong : undefined} why={why} tucked={Boolean(why)} onClick={() => void choose()}>{used ? words.open : words.use}</Button>}
+        {!problem && !builtin && <Button size="s" icon={PencilRuler} onClick={() => go(`scenes/edit/${name}`)}>{words.edit}</Button>}
         {!problem && !builtin && <Button size="s" icon={ShieldCheck} why={noControl ?? undefined} tucked disabled={checking !== null} busy={checking === name} onClick={() => void checkScene(name)}>{words.check}</Button>}
-        {!problem && <Button size="s" icon={Copy} why={noControl ?? undefined} tucked onClick={() => void copyScene(name)}>{words.copy}</Button>}
+        {!problem && <Button size="s" icon={Copy} variant="quiet" why={noControl ?? undefined} tucked aria-label={words.copy} title={words.copy} onClick={() => void copyScene(name)} />}
         {!builtin && <Button size="s" variant="quiet" icon={Trash2} why={noControl ?? undefined} tucked aria-label={words.trash} title={words.trash} onClick={() => setThrowing(true)} />}
       </footer>
       {throwing && <Trash row={row} used={used} onClose={close} />}
@@ -73,13 +69,17 @@ export function Scenes({ open }: { open: string | undefined }) {
   const { known, failed } = useSceneList();
   const noChoice = useNoChoice();
   const link = usePanel((panel) => panel.link);
+  const [making, setMaking] = useState(false);
+  const close = useCallback(() => setMaking(false), []);
   useEffect(() => { if (link === "open") void loadDatasets(); }, [link]);
   if (!known) {
     return failed ? <div className={css.page}><EmptyState title={words.failed} text={failed} action={<Button onClick={() => void loadScenes()}>{words.again}</Button>} /></div> : null;
   }
   return (
     <div className={css.page}>
-      <p className={css.note}><Boxes size={16} strokeWidth={1.8} aria-hidden />{words.note}{noChoice && ` ${noChoice}`}</p>
+      <div className={css.top}><p className={css.note}><Boxes size={16} strokeWidth={1.8} aria-hidden />{words.note}{noChoice && ` ${noChoice}`}</p>
+        <Button variant="primary" icon={Plus} onClick={() => setMaking(true)}>{text.editor.create}</Button></div>
+      {making && <Suspense><NewScene onClose={close} /></Suspense>}
       <div className={css.cards}>{rows.map((row) => <Card key={row.name} row={row} asked={row.name === open} />)}</div>
     </div>
   );

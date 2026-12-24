@@ -18,12 +18,14 @@ import { text } from "./text/en";
 import { DialogSafety } from "./ui";
 import css from "./App.module.css";
 
+const Editor = lazy(() => import("./pages/scenes/Editor"));
 const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/dev/Gallery")) : null;
 
 export function App() {
   const { page, parts, moved } = useRoute();
   const access = usePanel((panel) => panel.access);
-  const floats = useWidth(900) && STAGE_PAGES.includes(page);
+  const edited = page === "scenes" && parts[0] === "edit" ? parts[1] : undefined;
+  const floats = useWidth(900) && (STAGE_PAGES.includes(page) || edited !== undefined);
   useSpaceIsEstop();
   useWatchRecording();
   useWatchModel();
@@ -50,7 +52,7 @@ export function App() {
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : page === "scenes" ? <Scenes open={parts[0]} /> : <NotYet page={page} />}
+          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

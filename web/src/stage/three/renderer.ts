@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { Joints } from "../../api/live";
 import type { RobotDescription } from "../../api/types.gen";
 import { NOTHING_COVERED, type SafeArea } from "../../shell/safeArea";
+import { Editing, type Draft3d, type Hands } from "./editing";
 import { Arm, creased, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
 import { LEVELS, Quality, type Graphics } from "./quality";
@@ -18,6 +19,7 @@ export type ViewName = keyof typeof VIEWS;
 const TARGET = new Vector3(0.12, 0.15, 0);
 const TURN_RAD = 0.12;
 const FAR_M = 0.4; // the view slides at most this far from the arm
+const THIN_RAD = 0.6; // from straight above
 const SLIDE = 0.05; // of the distance, for one key press
 const SLIDES: Record<string, [right: number, up: number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 const KEYS: Record<string, [turn: number, tilt: number, zoom: number]> = {
@@ -47,6 +49,7 @@ export class StageRenderer {
   private objects: Joints["objects"]; // where they were last told to be: only changes are told
   private leaderKnown = false;
   private table: Table | null = null;
+  private editing: Editing | null = null;
   private readonly world = new Group();
 
   constructor(private readonly gl: WebGLRenderer, private readonly robot: RobotDescription, model: ArmModel, parts: Object3D, graphics: Graphics) {
@@ -65,7 +68,7 @@ export class StageRenderer {
     this.controls = new OrbitControls(this.camera, gl.domElement);
     Object.assign(this.controls, { enableDamping: false, maxTargetRadius: FAR_M, cursorStyle: "grab", minDistance: 0.25, maxDistance: 2, maxPolarAngle: Math.PI / 2 - 0.02 });
     this.controls.cursor.copy(TARGET); // what maxTargetRadius is measured from
-    this.controls.addEventListener("change", () => { this.stayAbove(); this.draw(); });
+    this.controls.addEventListener("change", () => { this.stayAbove(); this.uncover(); this.draw(); });
     this.quality = new Quality(graphics);
     this.applyQuality();
     this.setView("home");
@@ -114,6 +117,24 @@ export class StageRenderer {
     this.placeObjects(true);
     this.draw();
   }
+  /** The scene editor takes the view over: what lies on the table can be picked and pulled. The arm
+   *  stands still meanwhile. Null: back to the arm. */
+  edit(hands: Hands | null) {
+    this.editing?.dispose();
+    this.editing = hands && new Editing(hands, this.camera, this.controls, this.world, () => this.draw());
+    this.setTable(null);
+    if (hands) this.setLive(false);
+    this.uncover();
+  }
+  /** Seen from above the arm hides the table: in the editor one looks through it then. */
+  private uncover() { this.look.thin(this.editing !== null && this.controls.getPolarAngle() < THIN_RAD); }
+  showDraft(draft: Draft3d) {
+    if (!this.editing) return;
+    if (this.table) this.table.update(draft.drawn); else this.setTable(draft.drawn);
+    this.table!.move(draft.places);
+    this.editing.show(draft, this.table!);
+    this.draw();
+  }
   turnGripper(degrees: number) {
     const turned = this.follower.turnGripper(this.robot.joints, degrees);
     if (this.leader.turnGripper(this.robot.joints, degrees) || turned) this.draw();
@@ -147,6 +168,16 @@ export class StageRenderer {
     if (target.y >= 0) return;
     this.camera.position.y -= target.y;
     target.y = 0;
+  }
+
+  /** Which way along x or y of the table an arrow key pushes, as the person sees it. */
+  push(key: string): [number, number] | null {
+    const arrow = SLIDES[key];
+    if (!arrow) return null;
+    const { x, z } = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion); // to the right; the arm's y is -z
+    const right = Math.abs(x) > Math.abs(z) ? [Math.sign(x), 0] : [0, -Math.sign(z)];
+    const [across, away] = arrow;
+    return [across * right[0]! - away * right[1]! + 0, across * right[1]! + away * right[0]! + 0];
   }
 
   /** Arrow keys turn, with Shift they slide; +/− zoom. True when the key was one of them. */

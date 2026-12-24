@@ -1,12 +1,14 @@
 .layout { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px; }
 .stage { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius); background: var(--mat); }
-.panel, .side { display: flex; flex-direction: column; gap: 12px; }
+.panel, .side, .aside { display: flex; flex-direction: column; gap: 12px; }
 .dock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow); }
 .cameras { display: flex; gap: 12px; overflow-x: auto; }
 
 .layout[data-floating] { position: absolute; inset: 0; display: block; padding: 0; }
 .layout[data-floating] .stage { position: absolute; inset: 0; aspect-ratio: auto; border-radius: 0; }
 .layout[data-floating] .side { position: absolute; top: 80px; right: 20px; bottom: 100px; width: 312px; align-items: flex-end; pointer-events: none; }
+.layout[data-floating] .aside { position: absolute; top: 80px; left: 0; bottom: 20px; box-sizing: border-box; width: 276px; padding: 0 20px 24px; overflow-y: auto; pointer-events: none; }
+.aside > * { flex: none; pointer-events: auto; }
 .layout[data-floating] .side > * { pointer-events: auto; }
 .layout[data-floating] .side > button, .panel > * { flex: none; }
 /* Wider than its cards, so that scrolling does not cut their shadows. */

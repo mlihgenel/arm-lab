@@ -1,0 +1,38 @@
+.failed { margin: 0; padding: 20px; color: var(--muted); }
+.top { display: flex; gap: 8px; }
+.top button { box-shadow: var(--shadow); }
+.list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; margin: 0 -8px; overflow-y: auto; }
+.row { display: flex; flex: none; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: 400 14px/20px var(--font); text-align: left; cursor: pointer; }
+.row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row svg { flex: none; color: var(--muted); }
+.row:hover { background: var(--inset); }
+.row[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.row .role { color: var(--accent-text); }
+.row .far { color: var(--warn); }
+.library { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shape { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--raised); color: var(--ink); font: 600 13px/1 var(--font); cursor: pointer; }
+.shape:hover:enabled { border-color: var(--accent); }
+.shape:disabled { opacity: 0.55; cursor: default; }
+.failed h2, .problem span { overflow-wrap: anywhere; }
+.heading { margin: 4px 0 -4px; font-size: 13px; font-weight: 600; line-height: 18px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.pair > * { min-width: 0; }
+.pair input[type="color"], .pair input[type="color"]:hover { padding: 4px; cursor: pointer; }
+.note { margin: 0; color: var(--muted); font-size: 13px; line-height: 18px; }
+.warn { margin: 0; color: var(--warn); font-size: 13px; font-weight: 600; line-height: 18px; }
+.verdict { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--warn); font-size: 14px; font-weight: 600; line-height: 20px; }
+.verdict[data-ok="true"] { color: var(--ok); }
+.problem { display: flex; gap: 8px; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); color: var(--ink); font: 400 13px/18px var(--font); text-align: left; }
+.problem svg { flex: none; margin-top: 1px; color: var(--muted); }
+.problem[data-blocking="true"] svg { color: var(--warn); }
+button.problem { cursor: pointer; }
+button.problem:hover { border-color: var(--accent); }
+.picture { width: 100%; border-radius: var(--radius-control); }
+.state { display: flex; flex-direction: column; gap: 2px; min-width: 120px; padding: 0 8px; font-size: 13px; line-height: 18px; }
+.state > span:last-child:not(:first-child) { max-width: 220px; color: var(--muted); }
+.steps { display: flex; flex-direction: column; gap: 16px; min-width: min(420px, 70vw); }
+.progress { display: flex; gap: 8px; margin: 0; padding: 0; color: var(--muted); font-size: 13px; line-height: 20px; list-style: none; counter-reset: step; }
+.progress li { counter-increment: step; }
+.progress li::before { content: counter(step) ". "; }
+.progress li:not(:last-child)::after { content: "·"; margin-left: 8px; }
+.progress [aria-current] { color: var(--ink); font-weight: 600; }

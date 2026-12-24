@@ -6,7 +6,7 @@ import { live } from "../../api/live";
 import { resetConfig } from "../../state/config";
 import { resetRecording } from "../../state/recording";
 import { usePanel } from "../../state/panel";
-import { resetScenes, type SceneRow } from "../../state/scenes";
+import { draftKey, hasDraft, resetScenes, type SceneRow } from "../../state/scenes";
 import { text } from "../../text/en";
 import { ack, json, resetPanel, robot, screenWidth, status } from "../../test/panel";
 
@@ -125,6 +125,7 @@ test("a copy appears in the list", async () => {
 });
 
 test("the trash asks first, and says that datasets keep their scene", async () => {
+  localStorage.setItem(draftKey("desk"), "{}");
   await show();
   await userEvent.click(button("Tidy desk", "Move to trash"));
   const dialog = within(screen.getByRole("dialog"));
@@ -133,6 +134,7 @@ test("the trash asks first, and says that datasets keep their scene", async () =
   rows = [cube];
   await userEvent.click(dialog.getByRole("button", { name: "Move to trash" }));
   expect(posted.at(-1)!.path).toBe("/api/scenes/desk/trash");
+  expect(hasDraft("desk")).toBe(false); // a new scene of that name does not find it
   await waitFor(() => expect(screen.queryByRole("article", { name: "Tidy desk" })).toBeNull());
   expect(screen.queryByRole("dialog")).toBeNull();
 });

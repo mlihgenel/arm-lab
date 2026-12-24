@@ -5,16 +5,13 @@ import { useSafeArea } from "../shell/safeArea";
 import { setPrefs, usePrefs } from "../state/prefs";
 import { text } from "../text/en";
 import { Button } from "../ui";
+import { Angles } from "./Angles";
 import { Arm3d } from "./Arm3d";
 import { CameraView } from "./CameraView";
-import { loadRenderer } from "./loadRenderer";
 import css from "./Stage.module.css";
-import type { ViewName } from "./three/renderer";
 import { useRendererState } from "./useRenderer";
 import { cameraOf, useStageView, type ViewId } from "./useStageView";
 import { ViewLabel, viewName } from "./ViewLabel";
-
-const ANGLES: ViewName[] = ["home", "front", "side", "behind", "top"];
 
 export function View({ view, large }: { view: ViewId; large: boolean }) {
   const camera = cameraOf(view);
@@ -52,10 +49,7 @@ export function Stage({ page }: { page: Page }) {
           </section>}
       <div className={css.tools} style={{ top: area.top + 16, left: free.left }}>
         {views.length > 1 && <Button size="s" icon={grid ? Maximize : Grid2x2} onClick={() => setGrid(!grid)}>{grid ? text.views.one : text.views.grid}</Button>}
-        {!grid && (main !== "3d" ? <ViewLabel view={main} /> : drawn && <div role="group" aria-label={text.views.angle} className={css.angles}>
-          {ANGLES.map((name) => <button key={name} type="button"
-            onClick={() => void loadRenderer().then((renderer) => renderer?.setView(name))}>{text.views.angles[name]}</button>)}
-        </div>)}
+        {!grid && (main !== "3d" ? <ViewLabel view={main} /> : drawn && <Angles />)}
         {!grid && main === "3d" && drawn && !turned && <p className={css.hint}>{matchMedia("(pointer: coarse)").matches ? text.views.hintTouch : text.views.hint}</p>}
       </div>
     </div>

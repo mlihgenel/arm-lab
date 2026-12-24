@@ -1,0 +1,130 @@
+import { create } from "zustand";
+import { api, ApiError } from "../../api/http";
+import { notify } from "../../state/panel";
+import { forgetDraft, loadScenes, draftKey, sceneNames } from "../../state/scenes";
+import type { SceneFile } from "./catalog";
+import { fileName, find } from "./draft";
+
+export { draftKey };
+const STEPS = 50;
+
+interface State {
+  name: string; scene: SceneFile | null; stored: SceneFile | null; revision: string;
+  past: SceneFile[]; future: SceneFile[]; tag: string; // what the last step was: more of the same is one step
+  selected: string | null; dirty: boolean; saving: boolean; failed: string;
+  restored: boolean; // from before, not saved then
+  conflict: boolean; // somebody else saved another version
+}
+const empty: State = {
+  name: "", scene: null, stored: null, revision: "", past: [], future: [], tag: "", selected: null, dirty: false, saving: false, failed: "",
+  restored: false, conflict: false,
+};
+/** The scene that is edited, saved or not. */
+export const useDraft = create<State>(() => empty);
+const get = useDraft.getState;
+const set = useDraft.setState;
+const equal = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+const load = (name: string) => api<{ scene: SceneFile; revision: string }>(`/api/scenes/${encodeURIComponent(name)}`);
+const store = (name: string, scene: SceneFile, expected: string | null) =>
+  api<{ revision: string }>(`/api/scenes/${encodeURIComponent(name)}/save`, { method: "POST", body: { scene, expected } });
+
+/** What this browser kept. It may be from another version of the panel, or changed by hand. */
+function kept(name: string): { scene: SceneFile; revision: string } | null {
+  try {
+    const { scene, revision } = JSON.parse(localStorage.getItem(draftKey(name)) ?? "");
+    const whole = typeof revision === "string" && scene.version === 1 && scene.table.size.length === 2 && scene.cameras.scene
+      && scene.objects.length && scene.containers.length && find(scene, scene.task.put) && find(scene, scene.task.in);
+    return whole ? { scene, revision } : null;
+  } catch { return null; }
+}
+/** Shows this scene, and keeps it in the browser while it is not saved. */
+function show(scene: SceneFile, more: Partial<State> = {}) {
+  const { stored, revision, name, selected } = { ...get(), ...more };
+  const dirty = !equal(scene, stored);
+  set({ ...more, scene, dirty, selected: find(scene, selected) ? selected : null });
+  if (!dirty) return forgetDraft(name);
+  try { localStorage.setItem(draftKey(name), JSON.stringify({ scene, revision })); } catch { /* storage unavailable */ }
+}
+
+export const edits = {
+  async open(name: string) {
+    set({ ...empty, name });
+    try {
+      const { scene, revision } = await load(name);
+      if (get().name !== name) return;
+      const draft = kept(name);
+      const mine = draft && !equal(draft.scene, scene) ? draft : null;
+      show(mine?.scene ?? scene, { stored: scene, revision: mine?.revision ?? revision, restored: mine !== null, conflict: mine !== null && mine.revision !== revision });
+    } catch (error) { if (get().name === name) set({ failed: (error as Error).message }); }
+  },
+  close() { set(empty); },
+  select(id: string | null) { set({ selected: id, tag: "" }); },
+
+  /** `tag`: more changes with the same one are undone together, until `settle`. */
+  change(step: (scene: SceneFile) => SceneFile, tag = "") {
+    const { scene, past, tag: before } = get();
+    if (!scene) return;
+    const next = step(scene);
+    if (equal(next, scene)) return;
+    const more = tag !== "" && tag === before;
+    show(next, { tag, past: more ? past : [...past, scene].slice(-STEPS), future: [] });
+  },
+  settle() { if (get().tag) set({ tag: "" }); },
+  undo() {
+    const { scene, past, future } = get();
+    if (scene && past.length) show(past.at(-1)!, { past: past.slice(0, -1), future: [scene, ...future], tag: "" });
+  },
+  redo() {
+    const { scene, past, future } = get();
+    if (scene && future.length) show(future[0]!, { past: [...past, scene], future: future.slice(1), tag: "" });
+  },
+  discard() { const { stored, conflict } = get(); if (stored && !conflict) show(stored, { past: [], future: [], tag: "", restored: false }); },
+
+  /** True when the agent has it. Never over a version that this page has not seen. */
+  async save(): Promise<boolean> {
+    const { name, scene, revision, saving, dirty } = get();
+    if (!scene || saving) return false;
+    if (!dirty) return true;
+    set({ saving: true });
+    try {
+      const saved = await store(name, scene, revision);
+      void loadScenes();
+      if (get().name === name) show(get().scene!, { stored: scene, revision: saved.revision, restored: false, conflict: false });
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "changed") set({ conflict: true });
+      else notify({ text: (error as Error).message, source: "scenes" });
+      return false;
+    } finally { if (get().name === name) set({ saving: false }); }
+  },
+  /** Under a name of its own; the name, or null. */
+  async saveCopy(): Promise<string | null> {
+    const { scene, name } = get();
+    if (!scene) return null;
+    const made = await createScene(scene);
+    if (made) forgetDraft(name);
+    return made;
+  },
+  async takeStored() {
+    const { name } = get();
+    forgetDraft(name);
+    await edits.open(name);
+  },
+};
+
+/** Store a new scene under a free name made from its title; the name, or null after a refusal. */
+export async function createScene(scene: SceneFile): Promise<string | null> {
+  const taken = sceneNames();
+  for (let tries = 0; ; tries++) {
+    const name = fileName(scene.title, taken);
+    try {
+      await store(name, scene, null);
+      await loadScenes();
+      return name;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "changed" && tries < 20) { taken.push(name); continue; } // somebody has it
+      notify({ text: (error as Error).message, source: "scenes" });
+      return null;
+    }
+  }
+}

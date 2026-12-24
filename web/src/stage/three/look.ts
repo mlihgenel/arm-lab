@@ -84,6 +84,12 @@ export class Look {
     scene.add(this.grid);
   }
 
+  /** The solid arm, see-through or not. */
+  thin(yes: boolean) {
+    if (this.print.transparent === yes) return;
+    for (const material of [this.print, this.motor]) { material.transparent = yes; material.opacity = yes ? 0.35 : 1; material.needsUpdate = true; }
+  }
+
   /** With a table the floor is below it, and the grid would only be in the way. */
   setTable(there: boolean) {
     this.table = there;

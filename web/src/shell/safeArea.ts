@@ -8,10 +8,10 @@ export const SafeAreaContext = createContext(NOTHING_COVERED);
 /** The part of the stage that no panel covers: the 3D view keeps the arm in its middle. */
 export const useSafeArea = () => use(SafeAreaContext);
 
-export function safeArea(stage: DOMRect, over: { top: number; panel: DOMRect | null; bottom: DOMRect[] }): SafeArea {
+export function safeArea(stage: DOMRect, over: { top: number; aside?: DOMRect | null; panel: DOMRect | null; bottom: DOMRect[] }): SafeArea {
   const covered = over.bottom.filter((box) => box.height > 0).map((box) => stage.bottom - box.top);
   return {
-    left: 0,
+    left: over.aside && over.aside.width > 0 ? over.aside.right - stage.left - 20 : 0,
     top: over.top,
     right: over.panel && over.panel.width > 0 ? stage.right - over.panel.left : 0,
     bottom: Math.max(0, ...covered),

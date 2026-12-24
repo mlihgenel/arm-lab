@@ -31,6 +31,8 @@ REACHED = 0.9  # of them must be in reach; the rest is only a warning
 SETTLE_SEEDS, SETTLE_S, MOVED_M, TURNED_DEG = 3, 3.0, 0.005, 5.0
 # Measured on the SO-101: upright it reaches 0.32 m from its foot, leaning 45 degrees about 0.43 m.
 LEANS_DEG = (0, 15, 30, 45)
+# From the axis around which the arm turns, for a small block; the editor draws it.
+ABOUT_REACH_M = (0.10, 0.39)
 HIGH_LEANS_DEG = (*LEANS_DEG, 60)  # above the table the hand can tip more
 IK_ERROR_M, DEPTH_M = 0.003, 0.003
 # Of the gripper's own frame: the inner side of the still finger and how far down it holds.

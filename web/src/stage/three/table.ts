@@ -32,12 +32,19 @@ const place = (node: Object3D, [x, y, z]: number[], [w, i, j, k]: number[]) => {
   node.quaternion.set(i!, j!, k!, w!);
 };
 
+const dropped = (root: Object3D) => root.traverse((node) => {
+  if (!(node instanceof Mesh)) return;
+  node.geometry.dispose();
+  for (const material of [node.material].flat()) material.dispose();
+});
+
 /** The simulated table and what is on it, in the frame of the arm. */
 export class Table {
   readonly root = new Group();
+  private readonly made = new Map<string, { key: string; group: Group }>();
   private readonly bodies = new Map<string, Group>();
   private readonly last = new Map<string, string>();
-  private readonly surfaces: { material: MeshStandardMaterial; color: string }[] = [];
+  private readonly surfaces: { id: string; material: MeshStandardMaterial; color: string }[] = [];
   private theme: Theme = "light";
   private gone = false;
   // The sides of the table are not shaded: a dark band there would run behind the panels.
@@ -46,26 +53,48 @@ export class Table {
   private readonly ring = new Mesh(new RingGeometry(0.013, 0.016, 40), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.75, side: DoubleSide, depthWrite: false }));
   private readonly drop = new Mesh(new CylinderGeometry(0.0006, 0.0006, 1, 6), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.45, depthWrite: false }));
 
-  constructor(readonly scene: Scene3d, private readonly changed: () => void = () => {}) {
-    for (const { id, pos, quat, geoms } of scene.statics) place(this.add(id, geoms, false), pos, quat);
-    for (const { id, geoms } of scene.bodies) {
-      const body = this.add(id, geoms, true);
-      body.visible = false; // until its place is known
-      this.bodies.set(id, body);
-    }
+  constructor(public scene: Scene3d, private readonly changed: () => void = () => {}) {
+    this.update(scene);
     this.drop.rotation.x = Math.PI / 2;
     this.ring.visible = this.drop.visible = false;
     this.root.add(this.ring, this.drop);
   }
 
+  /** Another version of the scene. What looks the same stays, with its picture. */
+  update(scene: Scene3d) {
+    this.scene = scene;
+    const ids = new Set([...scene.statics, ...scene.bodies].map(({ id }) => id));
+    for (const id of this.made.keys()) if (!ids.has(id)) this.remove(id);
+    for (const { id, pos, quat, geoms } of scene.statics) place(this.add(id, geoms, false), pos, quat);
+    for (const { id, geoms } of scene.bodies) {
+      const body = this.add(id, geoms, true);
+      if (this.bodies.get(id) === body) continue;
+      body.visible = false; // until its place is known
+      this.bodies.set(id, body);
+    }
+  }
+  private remove(id: string) {
+    const { group } = this.made.get(id)!;
+    for (const table of this.surfaces.filter((one) => one.id === id)) { table.material.map?.dispose(); this.surfaces.splice(this.surfaces.indexOf(table), 1); }
+    group.removeFromParent();
+    dropped(group);
+    this.made.delete(id);
+    this.bodies.delete(id);
+    this.last.delete(id);
+  }
+
   private add(id: string, geoms: Geom[], loose: boolean): Group {
+    const key = JSON.stringify([loose, geoms]);
+    const there = this.made.get(id);
+    if (there?.key === key) return there.group;
+    if (there) this.remove(id);
     const group = new Group();
     group.name = id;
     for (const geom of geoms) {
       const material = new MeshStandardMaterial({ color: geom.color, roughness: id === "table" ? 0.85 : 0.55 });
       const surface = id === "table";
       if (surface) {
-        const part = { material, color: geom.color };
+        const part = { id, material, color: geom.color };
         this.surfaces.push(part);
         if (geom.surface && geom.shape === "box") this.cover(part, geom.surface, geom.size);
       }
@@ -77,13 +106,15 @@ export class Table {
       group.add(mesh);
     }
     this.root.add(group);
+    this.made.set(id, { key, group });
+    if (id === "table") this.setLook(this.theme);
     return group;
   }
 
   /** The picture is as wide as a metre. It comes later: until then there is only the colour. */
   private cover(part: { material: MeshStandardMaterial; color: string }, name: string, [width, depth]: number[]) {
     new TextureLoader().load(`/static/assets/table/${encodeURIComponent(name)}.png`, (texture: Texture) => {
-      if (this.gone) { texture.dispose(); return; }
+      if (this.gone || !this.surfaces.some((one) => one.material === part.material)) { texture.dispose(); return; }
       texture.wrapS = texture.wrapT = RepeatWrapping;
       texture.repeat.set(width!, depth!);
       texture.colorSpace = SRGBColorSpace;
@@ -135,10 +166,6 @@ export class Table {
     this.gone = true;
     for (const { material } of this.surfaces) material.map?.dispose();
     this.root.removeFromParent();
-    this.root.traverse((node) => {
-      if (!(node instanceof Mesh)) return;
-      node.geometry.dispose();
-      for (const material of [node.material].flat()) material.dispose();
-    });
+    dropped(this.root);
   }
 }
