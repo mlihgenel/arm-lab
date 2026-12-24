@@ -39,7 +39,11 @@ MATERIALS = {"oak": "#c8a47a", "white": "#f5f5f5", "felt": "#4f6f64", "steel": "
 
 
 class NoPlace(RuntimeError):
-    """The start areas leave no room for an object."""
+    """The start areas leave no room for an object: ``thing``, if it is one of them."""
+
+    def __init__(self, why: str, thing: str | None = None) -> None:
+        super().__init__(why)
+        self.thing = thing
 
 
 class Setup(Protocol):
@@ -106,7 +110,7 @@ def _object_area(part: Object, place: Place) -> Polygon:
     return _turned(_round(length / 2) if round_ else _rectangle(length / 2, width / 2), *place)
 
 
-def _container_area(part: Container) -> Polygon:
+def container_area(part: Container) -> Polygon:
     half_x, half_y = (inner / 2 + WALL for inner in part.inner)
     if part.shape == "cup":  # its corners
         half_x /= math.cos(math.pi / CUP_SIDES)
@@ -114,8 +118,13 @@ def _container_area(part: Container) -> Polygon:
     return _turned(shape, *part.at, part.turn)
 
 
-def _gap(first: Polygon, second: Polygon) -> float:
-    """At least this far apart; negative when they overlap (both are convex)."""
+def arm_area() -> Polygon:
+    return _round(scene.ARM_BASE_CLEARANCE)
+
+
+def gap(first: Polygon, second: Polygon, enough: float = math.inf) -> float:
+    """At least this far apart; negative when they overlap (both are convex). More than ``enough``
+    is not worked out."""
     best = -math.inf
     for shape in (first, second):
         for (ax, ay), (bx, by) in zip(shape, shape[1:] + shape[:1], strict=True):
@@ -124,10 +133,12 @@ def _gap(first: Polygon, second: Polygon) -> float:
             one = [nx * x + ny * y for x, y in first]
             other = [nx * x + ny * y for x, y in second]
             best = max(best, min(other) - max(one), min(one) - max(other))
+            if best >= enough:
+                return best
     return best
 
 
-def _on_table(file: SceneFile, area: Polygon) -> bool:
+def on_table(file: SceneFile, area: Polygon) -> bool:
     half_x, half_y = (length / 2 for length in file.table.size)
     middle_x, middle_y, _ = scene.TABLE_POS
     return all(abs(x - middle_x) <= half_x and abs(y - middle_y) <= half_y for x, y in area)
@@ -141,10 +152,10 @@ def places(file: SceneFile, seed: int) -> dict[str, Place]:
     """Where each object begins with ``seed``: in its area, on the table and touching nothing.
     ``NoPlace`` names an object for which there is no room."""
     rng = random.Random(seed)
-    fixed = [(_round(scene.ARM_BASE_CLEARANCE), 0.0, 0.0)]
+    fixed = [(arm_area(), 0.0, 0.0)]
     for container in file.containers:
         # A pencil is grasped in its middle, far from its ends: it can begin beside a container.
-        fixed.append((_container_area(container), APART, FINGERS))
+        fixed.append((container_area(container), APART, FINGERS))
     # Who has only one place goes first, so that nobody else takes it.
     order = sorted(file.objects, key=lambda part: any(isinstance(v, tuple) for _, v in part.start))
     crowded = ""
@@ -156,9 +167,11 @@ def places(file: SceneFile, seed: int) -> dict[str, Place]:
             for _ in range(TRIES):
                 place = tuple(_draw(rng, v) for v in (part.start.x, part.start.y, part.start.turn))
                 area = _object_area(part, place)
-                if _on_table(file, area) and all(
-                    _gap(area, other) >= (wide if fingers else narrow)
-                    for other, narrow, wide in taken
+                if on_table(file, area) and all(
+                    gap(area, other, far) >= far
+                    for other, far in (
+                        (o, wide if fingers else narrow) for o, narrow, wide in taken
+                    )
                 ):
                     found[part.id] = place
                     taken.append((area, APART, APART))
@@ -168,7 +181,7 @@ def places(file: SceneFile, seed: int) -> dict[str, Place]:
                 break
         if len(found) == len(order):
             return found
-    raise NoPlace(f'there is no free place for "{crowded}" in its start area')
+    raise NoPlace(f'there is no free place for "{crowded}" in its start area', crowded)
 
 
 def pose(part: Object, x: float, y: float, degrees: float) -> list[float]:

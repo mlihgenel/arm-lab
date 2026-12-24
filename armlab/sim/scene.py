@@ -136,6 +136,7 @@ PENCIL_REACH_Y_MAX = -0.079 + 0.03
 PENCIL_YAW_MIN = math.radians(-9 - 15)
 PENCIL_YAW_MAX = math.radians(4 + 15)
 ARM_BASE_CLEARANCE = 0.11
+PAN_X = 0.0388  # where the arm turns to the side
 BIN_CLEARANCE = 0.025  # room for the gripper beside the cube
 HOLDER_CLEARANCE = 0.005  # the pencil is grasped in the middle, far from its ends
 MAX_PLACEMENT_ATTEMPTS = 200

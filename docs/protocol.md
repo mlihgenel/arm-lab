@@ -114,6 +114,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision` and, for a file that cannot be used, `problem` |
+| POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed` and `picture` (JPEG, base64). A newer check ends the one before (409); 503 without MuJoCo |
 | GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the new panel ([below](#live-pictures-and-joints-wslive)) |
 

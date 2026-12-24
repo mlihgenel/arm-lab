@@ -57,6 +57,7 @@ from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
 from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
+from armlab.sim import scenefile
 from armlab.sim.scene import SCENES
 from armlab.sim.scene3d import describe
 from armlab.sim.scenefile import SceneError
@@ -66,6 +67,7 @@ from armlab.targets import load_targets, targets_file
 from armlab.web import live, page
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
+from armlab.web.scenechecks import SceneCheck
 from armlab.web.sessions import (
     BROWSER_HEADER,
     PANEL_HEADER,
@@ -353,8 +355,9 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        if (merge_check := getattr(app.state, "merge_check", None)) is not None:
-            merge_check.close()
+        for name in ("merge_check", "scene_check"):
+            if (check := getattr(app.state, name, None)) is not None:
+                check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()
@@ -1585,6 +1588,27 @@ def create_app(
     async def scenes() -> JSONResponse:
         rows = await run_in_threadpool(lambda: SceneStore().list())
         return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
+
+    scene_check = app.state.scene_check = SceneCheck()
+
+    @app.post("/api/scenes/check")
+    async def check_scene(request: Request) -> JSONResponse:
+        """A scene that need not be saved yet."""
+
+        def check(body: Any) -> dict[str, Any]:
+            if not isinstance(body, dict) or body.keys() != {"scene"}:
+                raise ValueError("body must be {scene}")
+            return scene_check.run({"scene": scenefile.content(scenefile.validate(body["scene"]))})
+
+        try:
+            report = await run_in_threadpool(check, _parse_json(await request.body()))
+            return _json({"ok": True, "report": report})
+        except ValueError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        except Refused as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        except ImportError:
+            return _json({"ok": False, "error": "Checking a scene needs MuJoCo."}, 503)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:

@@ -215,7 +215,7 @@ def test_only_the_tab_with_control_may_check(worker, jobs, make):
 )
 def test_a_check_that_fails_says_why(api, make, monkeypatch, answer, status, text):
     script = f"print({json.dumps(json.dumps(answer))})" if answer else "raise SystemExit(3)"
-    monkeypatch.setattr("armlab.web.mergecheck.COMMAND", ("-c", script))
+    monkeypatch.setattr("armlab.web.mergecheck.MergeCheck.COMMAND", ("-c", script))
     reply = api.post(CHECK, json={"datasets": [make("a"), make("b")]})
     assert reply.status_code == status and text in reply.json()["error"]
 
@@ -239,7 +239,7 @@ def test_a_newer_check_ends_the_older_one(monkeypatch):
     from armlab.web.mergecheck import MergeCheck
 
     monkeypatch.setattr(
-        "armlab.web.mergecheck.COMMAND",
+        "armlab.web.mergecheck.MergeCheck.COMMAND",
         (
             "-c",
             "import json,sys,time; d=json.load(sys.stdin); time.sleep(d['s']); "

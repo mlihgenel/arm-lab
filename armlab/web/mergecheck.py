@@ -12,35 +12,38 @@ import threading
 from armlab.jobs.manager import Refused
 
 log = logging.getLogger(__name__)
-COMMAND = ("-m", "armlab.jobs.merge_datasets")
-TIMEOUT_S = 300
-FAILED = "These datasets could not be compared. Check the agent log."
 
 
-class MergeCheck:
+class OneCheck:
     """One check at a time: only the newest choice matters, so it ends the one before."""
+
+    COMMAND: tuple[str, ...]
+    ANSWER: str  # the field of what the process says that holds the answer
+    TIMEOUT_S: float
+    FAILED: str
+    SLOW: str
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
 
     def run(self, params: dict) -> dict:
-        """The answer of ``merge_datasets.check``. ImportError when a package is missing;
+        """What the process answers to ``params``. ImportError when a package is missing;
         ``Refused`` when there is no answer."""
         with self._lock:
             self._end()
             proc = self._proc = subprocess.Popen(
-                [sys.executable, *COMMAND],
+                [sys.executable, *self.COMMAND],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
         try:
-            out, err = proc.communicate(json.dumps(params).encode(), timeout=TIMEOUT_S)
+            out, err = proc.communicate(json.dumps(params).encode(), timeout=self.TIMEOUT_S)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
-            raise Refused("Comparing these datasets takes too long.") from None
+            raise Refused(self.SLOW) from None
         finally:
             with self._lock:
                 newest = self._proc is proc
@@ -51,13 +54,13 @@ class MergeCheck:
         try:
             answer = json.loads(out.decode("utf-8").splitlines()[-1])
         except (ValueError, IndexError):
-            log.warning("merge check failed: %s", err.decode("utf-8", "replace")[-2000:])
-            raise Refused(FAILED) from None
+            log.warning("%s failed: %s", self.COMMAND[-1], err.decode("utf-8", "replace")[-2000:])
+            raise Refused(self.FAILED) from None
         if "missing" in answer:
             raise ImportError(answer["missing"])
         if "error" in answer:
             raise Refused(answer["error"])
-        return answer["plan"]
+        return answer[self.ANSWER]
 
     def close(self) -> None:
         with self._lock:
@@ -67,3 +70,11 @@ class MergeCheck:
         proc, self._proc = self._proc, None
         if proc is not None:
             proc.kill()  # it only reads
+
+
+class MergeCheck(OneCheck):
+    COMMAND = ("-m", "armlab.jobs.merge_datasets")
+    ANSWER = "plan"
+    TIMEOUT_S = 300
+    FAILED = "These datasets could not be compared. Check the agent log."
+    SLOW = "Comparing these datasets takes too long."
