@@ -441,6 +441,13 @@
   .run-body label { display: grid; gap: 4px; align-content: start; min-width: 0; }
   .run-body select, .run-body input { width: 100%; min-width: 0; }
   .run-time, .run-result { display: grid; gap: 8px; }
+  .replay { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .replay > p { margin: 0; }
+  .replay-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .replay-head h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .replay-choice > .why { margin: 10px 0 0; }
+  .replay-pick { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+  .replay-pick label { display: grid; gap: 4px; }
   .run-result h3 { margin: 0; }
   .run-result .btn { flex: 1; min-height: var(--h-lg); }
   .run-more > summary { cursor: pointer; }

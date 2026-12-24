@@ -7,6 +7,7 @@ latest immutable snapshot. ``stop`` / ``estop`` use a fast path that wakes the w
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import json
 import logging
@@ -23,7 +24,7 @@ from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from armlab import __version__, oscompat, preload, serialports
+from armlab import __version__, oscompat, preload, replay, serialports
 from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.hub import check_request
@@ -53,6 +54,7 @@ from armlab.protocol import (
     HostStatus,
     JobStatus,
     ModelStatus,
+    ReplayStatus,
     RestStatus,
     State,
     StatusSnapshot,
@@ -76,6 +78,7 @@ from armlab.recording import (
     verify_dataset,
     write_sidecar,
 )
+from armlab.replay import Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.sim.scene import GRIPPER_TURNS
 from armlab.state import check_transition, is_allowed, is_valid_transition
@@ -102,7 +105,8 @@ NOT_IN_BIN = "The cube was not in the bin, so this episode was not kept."
 SCENE_BLOCKED = "The cube could not be placed. Move the arm away, then press Next."
 REC_STATES = frozenset({State.RECORDING, State.RESETTING, State.SAVING})
 MONITORED = (
-    frozenset({State.IDLE, State.TELEOP, State.PARKING, State.POLICY, State.ESTOP, State.ERROR})
+    frozenset({State.IDLE, State.TELEOP, State.PARKING, State.POLICY, State.REPLAY})
+    | {State.ESTOP, State.ERROR}
     | REC_STATES
 )
 # Control runs at teleop_hz in all of these, recording included (frames are taken every 2nd tick).
@@ -111,12 +115,14 @@ FAST_STATES = frozenset(
         State.TELEOP,
         State.PARKING,
         State.POLICY,
+        State.REPLAY,
         State.RECORDING,
         State.RESETTING,
         State.SAVING,
     }
 )
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
+SIM_ONLY = "Episodes are replayed on the simulated arm only."
 HOLD_FAILED = (
     "STOP: the arm could not be held, so the panel is locked like E-STOP (torque is still on)"
 )
@@ -166,6 +172,7 @@ MOTION_COMMANDS = frozenset(
         CommandType.REST_GO,
         CommandType.PARK,
         CommandType.RECORD_START,
+        CommandType.REPLAY_HOME,
         CommandType.REPLAY_START,
         CommandType.POLICY_HOME,
         CommandType.POLICY_START,
@@ -177,6 +184,8 @@ POLICY_LOOK_S = (0.3, 10.0)  # how often it may look at the camera again
 # "The arm is where the recordings began": degrees, and 0..100 for the gripper.
 AT_START = {"gripper": 10.0}
 AT_START_DEG = 5.0
+NEAR_START = 20.0  # how far off a finished move to an episode's start may end
+STUCK = "The arm could not reach the start: something is in its way. Move it with teleop first."
 START_PROBLEMS = {
     "calibration": "the follower was calibrated again after the model's data was recorded",
     "camera": "a camera sends no fresh pictures",
@@ -390,6 +399,12 @@ class Worker:
         self._policy: PolicyRun | None = None
         self._policy_note: str | None = None  # why the last run ended early
         self._attempt: tuple[str, str, float] | None = None  # id, how it ended, seconds
+        self._episode: Recorded | None = None  # set by other threads, see load_replay
+        self._replay: ReplayRun | None = None
+        self._replay_end: tuple[str, str | None] | None = None  # how the last one ended, why
+        self._replay_homing: str | None = None  # episode whose first pose the arm is moving to
+        self._replay_homed: str | None = None  # it finished that move and was not moved since
+        self._cube_moved = False  # the cube of the last replay is not where it was recorded
         self._dup_base = 0
         self._snap = StatusSnapshot(versions=self._versions)
 
@@ -523,6 +538,41 @@ class Worker:
         self._policy_note = self._attempt = None
         if old is not None:
             old.client.close()
+
+    def load_replay(self, name: str, dataset_id: str, episode: int) -> None:
+        """Read an episode for ``replay_start``. Any thread but the control thread. ValueError: it
+        cannot be played; RuntimeError: not now, or not with this arm."""
+        if not self._can_replay():
+            raise ReplayUnsupported(SIM_ONLY)
+        if type(episode) is not int or episode < 0:
+            raise ValueError("episode must be a number from 0")
+        self._replay_idle()
+        if self.recording_dataset() is not None:
+            raise RuntimeError("Finish the recording first.")
+        found = [d for d in self.datasets() if (d["name"], d["dataset_id"]) == (name, dataset_id)]
+        if not found:
+            raise DatasetConflict("dataset changed or disappeared; select it again")
+        row = found[0]
+        if row["linked"] or row["recording_status"] in ("in_progress", "incomplete", "invalid"):
+            raise ValueError("This dataset cannot be played: it is not complete.")
+        with self._dataset_guard(name, thorough=True) as free:
+            if not free:
+                raise RuntimeError("a job or command is working on this dataset")
+            verify_dataset(Path(row["path"]), dataset_id)
+            loaded = replay.load(Path(row["path"]), episode)
+        self._set_episode(dataclasses.replace(loaded, dataset=name, dataset_id=dataset_id))
+
+    def unload_replay(self) -> None:
+        self._set_episode(None)
+
+    def _replay_idle(self) -> None:
+        if self._replay is not None:
+            raise RuntimeError("Stop the replay first.")
+
+    def _set_episode(self, episode: Recorded | None) -> None:
+        with self._lock:
+            self._replay_idle()
+            self._episode, self._replay_end, self._cube_moved = episode, None, False
 
     def camera_jpeg(self) -> bytes | None:
         """JPEG of the newest frame, or None. Safe from any thread: ``read_latest`` only peeks
@@ -878,6 +928,8 @@ class Worker:
                 foll = self._parking_step(now)
             elif self._state == State.POLICY:
                 self._policy_step(now)
+            elif self._state == State.REPLAY:
+                self._replay_step(now)
             elif self._state in REC_STATES:
                 foll = self._record_step(now, lead)
             observed = self._state == State.RECORDING and foll is not None
@@ -1008,6 +1060,10 @@ class Worker:
             return self._policy_home(cmd)
         if t == CommandType.POLICY_START:
             return self._policy_start(cmd)
+        if t == CommandType.REPLAY_HOME:
+            return self._replay_home(cmd)
+        if t == CommandType.REPLAY_START:
+            return self._replay_start(cmd)
         if t == CommandType.ESTOP_RESET:
             problem = self._do_estop_reset()
             return self._err(cmd, ErrorCode.BUSY, problem) if problem else self._ack(cmd)
@@ -1062,6 +1118,10 @@ class Worker:
             self._percentiles_at = 0.0  # and so must the p99 values
         if self._policy is not None and dst != State.POLICY:
             self._close_policy(dst)
+        if self._replay is not None and dst != State.REPLAY:
+            self._close_replay(dst)
+        if dst != State.IDLE:
+            self._replay_homing = self._replay_homed = None
         if dst not in MOTION_STATES:
             self._move = None
             self._phase = None
@@ -1878,6 +1938,9 @@ class Worker:
             self._do_disconnect()
             return None
         self._set_state(State.IDLE)
+        self._replay_homed = self._replay_homing
+        if self._replay_homed is not None and err > NEAR_START:
+            self._replay_end = ("problem", STUCK)
         return pos
 
     def _send(self, goal: Positions) -> Positions:
@@ -1938,10 +2001,10 @@ class Worker:
 
     # ------------------------------------------------------------------ a trained model
 
-    def _start_target(self, model: RunnableModel) -> Positions:
+    def _start_target(self, model: RunnableModel | Recorded) -> Positions:
         return clip(model.start, self._limits)[0]  # a goal is clipped the same way
 
-    def _at_start(self, model: RunnableModel) -> bool:
+    def _at_start(self, model: RunnableModel | Recorded) -> bool:
         now = self._joints.get("follower") or {}
         return all(
             j in now and abs(now[j] - v) <= AT_START.get(j, AT_START_DEG)
@@ -2069,6 +2132,132 @@ class Worker:
             attempt=attempt,
             attempt_end=how,
             attempt_s=seconds,
+        )
+
+    # ------------------------------------------------------------------ a recorded episode
+
+    def _can_replay(self) -> bool:
+        return self.device.is_sim or self.device.is_mock
+
+    def _ready_episode(self, cmd: Command) -> Recorded | ErrorMsg:
+        if not self._can_replay():
+            return self._err(cmd, ErrorCode.UNSUPPORTED, SIM_ONLY)
+        episode = self._episode
+        if episode is None:
+            return self._err(cmd, ErrorCode.BUSY, "no episode is loaded")
+        if cmd.args.get("replay") != episode.id:
+            return self._err(cmd, ErrorCode.RANGE, "another episode is loaded")
+        return episode
+
+    def _at_episode_start(self, episode: Recorded) -> bool:
+        """The arm is at the first pose, or went as close as it could and was not moved since: a
+        first goal below the table was not reached in the recording either."""
+        return self._at_start(episode) or (
+            self._replay_homed == episode.id and self._start_error(episode) <= NEAR_START
+        )
+
+    def _start_error(self, episode: Recorded) -> float:
+        now = self._joints.get("follower") or {}
+        goal = self._start_target(episode)
+        return max(abs(now[j] - v) if j in now else math.inf for j, v in goal.items())
+
+    def _replay_home(self, cmd: Command) -> Result:
+        episode = self._ready_episode(cmd)
+        if isinstance(episode, ErrorMsg):
+            return episode
+        self._start_move(episode.start, "to_start", "idle")
+        self._replay_homing, self._replay_end = episode.id, None
+        return self._ack(cmd)
+
+    def _replay_start(self, cmd: Command) -> Result:
+        episode = self._ready_episode(cmd)
+        if isinstance(episode, ErrorMsg):
+            return episode
+        if self._clients == 0:
+            return self._err(cmd, ErrorCode.BUSY, "no panel is open to stop the arm")
+        self.follower.torque(True)
+        self._torque = True
+        position = self.follower.read_positions()
+        self._joints = {**self._joints, "follower": position}
+        if not self._at_episode_start(episode):
+            return self._err(cmd, ErrorCode.BUSY, "the arm is not where the episode began")
+        scene = self.device.is_sim and episode.seed is not None
+        with self._lock:
+            if self._episode is not episode:  # replaced this very moment
+                return self._err(cmd, ErrorCode.BUSY, "another episode is being loaded")
+            self._replay = run = ReplayRun(
+                episode,
+                max_speed=self.safety.policy_max_speed,
+                position=position,
+                now=time.perf_counter(),
+                ready=(lambda: self.follower.scene_ready) if scene else None,
+            )
+        self._replay_end, self._cube_moved = None, False
+        self._client_gone_at = None  # of a tab that left before this
+        self._set_state(State.REPLAY)
+        self._phase = run.phase
+        if scene:
+            # Only now: on its way to the start the arm could have pushed the cube away.
+            self.follower.reset_scene(episode.seed)
+        log.info("replay of %s, episode %d", episode.dataset, episode.episode + 1)
+        return self._ack(cmd)
+
+    def _replay_step(self, now: float) -> None:
+        run = self._replay
+        if run is None:  # should not happen
+            self._do_stop()
+            return
+        placing = run.began is None
+        goal = run.step(now)
+        self._phase = run.phase
+        if placing and run.began is not None and self.device.is_sim:
+            seed = run.recorded.seed
+            self._cube_moved = seed is not None and self.follower.scene_seed != seed
+        if run.ended is not None:
+            self._do_stop()
+        elif goal is not None:
+            run.sent(self._send(goal))
+
+    def _close_replay(self, dst: State) -> None:
+        with self._lock:
+            run, self._replay = self._replay, None
+        assert run is not None
+        how = run.ended or {State.IDLE: "stop", State.ESTOP: "estop"}.get(dst, "problem")
+        self._replay_end = (how, run.problem)
+        seconds = run.elapsed(time.perf_counter())
+        log.info("replay ended after %.1f s: %s %s", seconds, how, run.problem or "")
+
+    def _replay_notes(self, episode: Recorded) -> list[str]:
+        """What is not as it was in the recording."""
+        if episode.source != "sim" or not self.device.is_sim:
+            return ["no_objects"]
+        notes = []
+        if self._hw_connected:  # the simulation says which scene it has once it runs
+            here = self.follower.scene_info()
+            if episode.scene_id != here["scene_id"]:
+                notes.append("scene")
+            if episode.gripper_turn != here["gripper_turn"]:
+                notes.append("gripper")
+        if episode.seed is None or self._cube_moved:
+            notes.append("cube")
+        return notes
+
+    def _replay_status(self) -> ReplayStatus:
+        episode = self._episode
+        if episode is None:
+            return ReplayStatus()
+        ended, message = self._replay_end or (None, None)
+        return ReplayStatus(
+            id=episode.id,
+            dataset=episode.dataset,
+            dataset_id=episode.dataset_id,
+            episode=episode.episode,
+            seconds=round(episode.seconds, 3),
+            source=episode.source,
+            at_start=self._hw_connected and self._at_episode_start(episode),
+            notes=self._replay_notes(episode),
+            ended=ended,
+            message=message,
         )
 
     # ------------------------------------------------------------------ recording
@@ -2916,10 +3105,11 @@ class Worker:
         """Act on "last web client gone" only after CLIENT_GONE_GRACE_S without a reconnect."""
         if self._client_gone_at is None:
             return
-        if self._policy is not None:
+        run = self._policy or self._replay
+        if run is not None:
             # No grace: the arm moves by itself, and whoever could stop it has just left.
             self._client_gone_at = None
-            self._policy.fail("The panel that had control was closed or lost its connection.")
+            run.fail("The panel that had control was closed or lost its connection.")
             return  # the step of this tick stops the arm
         if self._clients > 0:
             rec = self._rec
@@ -3080,6 +3270,13 @@ class Worker:
 
     def _job_status(self, now: float) -> JobStatus:
         rec, run = self._rec, self._policy
+        if self._replay is not None:
+            return JobStatus(
+                phase=self._phase,
+                elapsed_s=round(self._replay.elapsed(now), 3),
+                duration_s=self._replay.recorded.seconds,
+                timer_running=self._replay.began is not None,
+            )
         if run is not None:
             return JobStatus(
                 phase=self._phase,
@@ -3183,6 +3380,7 @@ class Worker:
             job=self._job_status(now),
             rest=self._rest_status(),
             policy=self._model_status(now),
+            replay=self._replay_status(),
             torque=self._torque,
             camera=self._camera_status(),
             cameras=self._cameras_status(),

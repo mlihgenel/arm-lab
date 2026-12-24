@@ -89,6 +89,8 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/models/{id}/download` | Queue the download of a model and of its recordings' joint values, 202 `{job}` |
 | POST | `/api/models/{id}/load` | Start the process of a downloaded model; `policy` in the status says when it is ready. Moves nothing. Refused with 409 while a recording or a model runs |
 | POST | `/api/models/unload` | End the process of the loaded model |
+| POST | `/api/replay/load` | `{dataset, dataset_id, episode}` (counted from 0): read an episode for `replay_home` and `replay_start`; `replay` in the status shows it. Moves nothing. 400 when it cannot be played, 409 when not now or, with `code: "unsupported"`, not on this device |
+| POST | `/api/replay/unload` | Let go of the loaded episode |
 | POST | `/api/models/{id}/try` | `{attempt, worked}`: note the result of the last run (`policy.attempt`) |
 | POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
@@ -145,7 +147,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `connect` | — | |
 | `disconnect` | `{"park": bool}` | `park: true` goes to the rest pose first (IDLE only) |
 | `teleop_start` | — | |
-| `stop` | — | hold, torque on (in `TELEOP`, `PARKING`, `POLICY`, `RECORDING`, `RESETTING` and `SAVING`; elsewhere nothing moves and it is just acknowledged). If the arm cannot be held (a failed bus read), the state is latched as `ESTOP` (torque stays on) and the reply is an `internal` error, so a follower never keeps following the leader behind a failed stop |
+| `stop` | — | hold, torque on (in `TELEOP`, `PARKING`, `POLICY`, `REPLAY`, `RECORDING`, `RESETTING` and `SAVING`; elsewhere nothing moves and it is just acknowledged). If the arm cannot be held (a failed bus read), the state is latched as `ESTOP` (torque stays on) and the reply is an `internal` error, so a follower never keeps following the leader behind a failed stop |
 | `estop` | — | hold and latch. With no hardware connected (`DISCONNECTED`) or in `ERROR` there is nothing to latch: it is acknowledged and the state stays. If the hold or the torque-off did not reach the arm, the state is still latched but the reply is an `internal` error that says so (`… Cut the power.`). A press while latched does not write a new goal, unless the earlier hold or torque-off failed: then it is tried again. The panel tries up to three times per press and shows "NOT confirmed" only when every attempt failed |
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
@@ -162,7 +164,8 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
 | `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
 | `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
-| `replay_start` | — | reserved: no state accepts it, so a valid request always answers `busy` |
+| `replay_home` | `{"replay": id}` | move slowly to the first pose of the loaded episode. Simulated and mock arm only, a real arm answers `unsupported` |
+| `replay_start` | `{"replay": id}` | play the loaded episode: its recorded goals, at its own speed, no joint faster than `policy_max_speed`. `busy` unless `replay.at_start`. The simulated cube is first put where it was. `stop`, `estop` and the end of the episode all hold the arm in place with torque on. Simulated and mock arm only, a real arm answers `unsupported` |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded", "angle"?: "behind"\|"side"\|"top"}` | any subset; applied while running, recording is not affected; `view` and `angle` are simulation only |
 | `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
 
@@ -174,7 +177,7 @@ Replies:
 ```
 
 Error codes: `schema` (invalid body), `range` (value out of range), `busy` (not allowed in this
-state), `version`, `internal`, `unsupported` (known but not implemented), `stale_phase` (the
+state), `version`, `internal`, `unsupported` (known, but not on this device), `stale_phase` (the
 recording phase changed since the client read it).
 
 The panel adds a client-generated `request_id` to ordinary commands. A command not taken from the
@@ -191,13 +194,13 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
-| `REPLAY` | Reserved, never entered | `preview_set` |
-| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to a model's start pose (`policy_home`, `job.phase` `to_start`) | none |
+| `REPLAY` | A recorded episode is played (`job.phase` `placing` until the simulated cube is in its place, then `playing`) | `preview_set` |
+| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to where a model or an episode starts (`policy_home`, `replay_home`, `job.phase` `to_start`) | none |
 | `POLICY` | A trained model drives the follower (`job.phase` `thinking` until its first plan, then `running`) | `preview_set` |
 | `ERROR` | A fault, with `failure_hint` and `message` | `connect`, `disconnect`, `calib_write`, `preview_set` |
 | `ESTOP` | Emergency stop latched: no goal is written until `estop_reset` | `estop_reset`, `disconnect` |
@@ -270,6 +273,13 @@ A command that the current state does not list is refused with `busy` (`camera_r
   or `problem`, with the reason in `message`. The arm is held at once when the model's process fails
   or the operator tab goes away. When only new plans or fresh camera frames are missing, the plan at
   hand is played to its end and the arm is held half a second later.
+- `replay` describes the recorded episode that is loaded: `id` (the commands name it), `dataset`,
+  `dataset_id`, `episode` (counted from 0), `seconds`, `source` (`sim`, `real`, `mock` or `null`) and
+  `at_start`: the arm is at the first pose, or `replay_home` ended within 20 units of it and nothing
+  moved the arm since (a first goal below the table is not reached exactly). `notes` lists what is not as it was recorded: `scene` (another simulated scene),
+  `gripper` (turned differently), `cube` (its place is not known, or the arm was in the way and it
+  lies elsewhere) or `no_objects` (not a simulated episode: only the arm moves). `ended` is how the
+  last replay (or the move to its start) ended: `time`, `stop`, `estop` or `problem`, with the reason in `message`.
 - `worker_stale` is true when the worker is late, independent of background saving.
 - `cameras` lists every configured camera by its name in the device file: `primary` (the primary recording camera described by
   `camera.age_ms` and `camera.problem`), `age_ms` of its newest capture and `problem` (`"no frames"`). It is

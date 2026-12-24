@@ -139,15 +139,22 @@ def test_the_safety_defaults_in_the_configuration_doc_are_the_models():
     assert checked >= 8, f"the table no longer parses: only {checked} defaults compared"
 
 
-def test_replay_start_is_reserved_and_answers_busy():
+def test_replay_on_a_real_arm_answers_unsupported_as_documented():
     from armlab.protocol import Command, CommandType, ErrorCode, ErrorMsg
     from tests.test_worker import C, Rig
 
+    rows = {
+        row[0].strip("`"): row
+        for row in _table_rows(DOC, "| `type` | `args` | Note |", header=True)
+    }
     rig = Rig()
     try:
         rig.cmd(C.CONNECT)
-        reply = rig.worker.submit(Command(type=CommandType.REPLAY_START)).result(3)
-        assert isinstance(reply, ErrorMsg) and reply.code == ErrorCode.BUSY
+        rig.worker.device.robot.type = "so101_follower"
+        for command in (CommandType.REPLAY_HOME, CommandType.REPLAY_START):
+            assert "`unsupported`" in rows[command.value][-1]
+            reply = rig.worker.submit(Command(type=command)).result(3)
+            assert isinstance(reply, ErrorMsg) and reply.code == ErrorCode.UNSUPPORTED
     finally:
         rig.close()
 

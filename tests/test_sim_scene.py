@@ -49,8 +49,7 @@ def test_mujoco_scene_loads_rest_pose_and_cube_stays_still():
         jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
         qadr = model.jnt_qposadr[jid]
         data.qpos[qadr] = rad
-        aid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
-        data.ctrl[aid] = rad
+    scene.hold(model, data)
 
     mujoco.mj_forward(model, data)
     # Check no deep penetration at REST_POSE
@@ -134,3 +133,45 @@ def test_three_overview_angles_direction_and_framing():
         assert 10.0 <= u <= 630.0 and 10.0 <= v <= 470.0
     low, high = project("behind", (0.20, 0.0, 0.0)), project("behind", (0.20, 0.0, 0.03))
     assert low[1] - high[1] >= 18.0
+
+
+def _resting_arm():
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(seed=7))
+    data = mujoco.MjData(model)
+    rest = units.positions_to_radians(REST_POSE, scene.joint_limits(model))
+    for joint, rad in rest.items():
+        data.joint(joint).qpos[0] = rad
+    scene.hold(model, data)
+    return mujoco, model, data
+
+
+def test_a_goal_reaches_the_motors_late_as_on_the_real_arm():
+    mujoco, model, data = _resting_arm()
+    mujoco.mj_step(model, data, nstep=100)  # at rest, and not drawn to zero at the start
+    start = data.joint("shoulder_pan").qpos[0]
+    assert start == pytest.approx(math.radians(REST_POSE["shoulder_pan"]), abs=0.01)
+    data.actuator("shoulder_pan").ctrl[0] = start + 0.3
+    sent, waited = data.time, 0
+    while abs(data.actuator("shoulder_pan").force[0]) < 1 and waited < 100:
+        mujoco.mj_step(model, data)
+        waited += 1
+    late = data.time - sent - model.opt.timestep
+    assert late == pytest.approx(scene.GOAL_DELAY_S, abs=1e-6)
+
+
+def test_hold_is_at_once_and_drops_the_goals_on_their_way():
+    mujoco, model, data = _resting_arm()
+    mujoco.mj_step(model, data, nstep=100)
+    start = data.joint("shoulder_pan").qpos[0]
+    data.actuator("shoulder_pan").ctrl[0] = start + 1.0
+    mujoco.mj_step(model, data, nstep=10)  # sent, not there yet
+    scene.hold(model, data)
+    mujoco.mj_step(model, data, nstep=100)
+    assert data.joint("shoulder_pan").qpos[0] == pytest.approx(start, abs=0.005)
+
+
+def test_scene_id_changes_with_the_response_of_the_arm(monkeypatch):
+    before = scene.compute_scene_id()
+    monkeypatch.setattr(scene, "GOAL_DELAY_S", 0.0)
+    assert scene.compute_scene_id() != before

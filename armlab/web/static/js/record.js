@@ -176,7 +176,7 @@ const recordMixin = {
       if (stale) return T.workerOffline;
       if (this.pendingCommand) return this.pendingCommand === "record_start" ? T.recordOpening : T.recordWait;
       if (transitioning || !this.statusReady) return T.recordWait;
-      if (state === "PARKING" || state === "POLICY") return T.recordBusy[state];
+      if (MOVING_STATES.includes(state)) return T.recordBusy[state];
       if (!this.operator) return T.viewOnlyWhy;
       if (!this.allowed("record_start")) return T.recordChecks;
       if (this.restSaveConfirming) return T.recordRestAsked;
@@ -185,7 +185,7 @@ const recordMixin = {
     },
     checksHeading() {
       if (this.recordingUnavailable() || !this.preflightReady()) return T.recordChecksTitle;
-      return `✔ ${["PARKING", "POLICY"].includes(this.status.state) ? T.checksPassed : T.readyToRecord}`;
+      return `✔ ${MOVING_STATES.includes(this.status.state) ? T.checksPassed : T.readyToRecord}`;
     },
     async recordStart() {
       if (!this.recordStartEnabled()) return;

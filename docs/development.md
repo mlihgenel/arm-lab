@@ -99,6 +99,11 @@ The 3D view (`js/arm3d/`) is the one ES module; the page maps `three` to the ven
 SO-ARM100 simulation files with `tools/build_arm_assets.py` (see its docstring). Joint values map
 to URDF angles in `js/arm3d/mapping.mjs`.
 
+The simulated arm is as late as a real one (`GOAL_DELAY_S` in `armlab/sim/scene.py`).
+`tools/measure_sim_response.py` compares it with a recording of a real arm. Code that puts the
+simulated arm in a pose must call `scene.hold`, or goals of zero are still on their way to its
+motors.
+
 User-visible text lives in the `T` object in `js/strings.js`. Add new strings there rather than in
 the markup or in the middle of the code, and keep them in English.
 
