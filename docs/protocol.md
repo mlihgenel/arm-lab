@@ -56,6 +56,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/target` | Operator only. Go to the other arm in one request, also while connected: `{to: "sim"\|"real", leave: "rest"\|"release"\|null}` -> 202 `{switch}`. It stops teleop, moves the real arm to its rest pose (`rest`) or lets it go where it is (`release`), changes, and connects the simulated arm; the real arm is never connected. Progress, and why it ended, is `switch` in the status. A stop, an E-STOP or a closed tab gives it up. 409 with `code`: `needs_choice` (connected, `leave` missing), `needs_rest`, `busy`, `locked`, `unavailable` |
 | POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
 | POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
+| GET | `/api/record/take?token=` | The preview pictures of the take that waits in `review`; `token` is its `job.phase_token`. `application/octet-stream`: `{"times": [s, ...]}` and then one JPEG per time, every part behind its length (4 bytes, big-endian). No pictures when the preview is off while recording. 409 when that take does not wait any more |
 | GET | `/api/status` | Current `StatusSnapshot` |
 | GET | `/api/benchmark/samples?after=0` | Read-only buffered control-loop tick samples after `after` (`{generation, next_seq, dropped, rss_current_mb, rss_peak_mb, samples}`); requires a paired viewer tab |
 | POST | `/api/cmd` | Send a command; returns `ack`, `error`, or `pending` for a tracked command |
@@ -165,8 +166,9 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
 | `record_start` with `"only_successes": true` | (with the other `record_start` arguments; default `false`) | simulated arm only, others answer `unsupported`: an episode that ends (time, `record_next` or `record_stop`) while the cube is not in the bin is discarded and recorded again in a new place. One whose result is not known is kept |
 | `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
-| `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
-| `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
+| `record_start` with `"review": true` | (with the other `record_start` arguments; default `false`) | an episode that ends by time or with `record_next` waits in the phase `review` before it is saved: `record_next` keeps it, `record_rerecord` discards it. The arm goes on following. The take waits in memory (or in unfinished video files), so a power cut loses it; a stop, an E-STOP, a fault, a closed tab and the end of the agent save it |
+| `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode, or the take that waits in `review` |
+| `record_stop` | `{"expected_phase_token"?, "keep"?}` | close the session, saving an episode that has enough frames, or the take that waits in `review`. `"keep": false` discards it |
 | `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
 | `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
 | `replay_home` | `{"replay": id}` | move slowly to the first pose of the loaded episode. Simulated and mock arm only, a real arm answers `unsupported` |
@@ -202,7 +204,7 @@ or eviction the GET returns 404.
 | `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
-| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
+| `RESETTING` | Between episodes (`job.phase` `ready`, `countdown` or `review`); teleop runs, nothing is recorded | `record_next`, `record_rerecord`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
 | `REPLAY` | A recorded episode is played (`job.phase` `placing` until the simulated cube is in its place, then `playing`) | `preview_set` |
 | `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to where a model or an episode starts (`policy_home`, `replay_home`, `job.phase` `to_start`) | none |
@@ -221,7 +223,8 @@ when the dataset could not be closed; an emergency stop during it latches `ESTOP
 write goes on.
 
 A command that the current state does not list is refused with `busy` (`camera_reconnect` and
-`sim_reset` in `RESETTING` are also refused outside the `ready` phase). Legal transitions follow
+`sim_reset` in `RESETTING` are also refused outside the `ready` phase, `record_rerecord` outside
+`review`). Legal transitions follow
 `armlab/state.py` (`VALID_TRANSITIONS`). The panel keeps a copy of the command table
 (`js/state.js`); a test keeps the two equal, and the agent checks every command itself.
 
@@ -296,6 +299,8 @@ and the agent's refusal all follow it. `problem` means silent for seconds. The a
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
 - `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
+  `sim_success` says whether its object is in its place now, also outside a recording; null with a
+  real arm or when it is not known.
 - `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
   `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
   selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.
@@ -335,7 +340,7 @@ messages, measured at the message's `t`), `countdown_s`, `min_frames_to_save`, `
 the last episode or the camera or disk is not ready, which returns to `ready`) and
 `stop_requested`. Only while recording with a simulated arm, `cube_in_bin` says whether the cube lies
 in the bin now (let go and still for half a second), and with `only_successes` `failed_takes` counts
-the episodes that were not kept; otherwise both are `null`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
+the episodes that were not kept; otherwise both are `null`. `phase` is `approach` (ramp to the leader, nothing recorded), `review` (a finished take waits, see `record_start`; `take` holds its statistics and `redone` counts the discarded ones), `follow` (teleop),
 `parking`, `ready` (waits for `record_next`), `countdown`, `recording`, `saving` or `finalizing`
 (closing the dataset, then `IDLE`).
 

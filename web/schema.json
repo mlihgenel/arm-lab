@@ -617,7 +617,7 @@
       ]
     },
     "JobStatus": {
-      "description": "Current job. ``phase``:\nteleop: \"approach\" | \"follow\"; rest/park: \"parking\";\na trained model: \"to_start\" (PARKING, on the way to its start pose), then \"thinking\" (POLICY,\nwaits for the first plan) and \"running\" (POLICY, ends by itself after ``duration_s``);\nrecording (user-paced, no reset timer):\n  \"approach\"   RECORDING  ramp to the leader, nothing recorded\n  \"ready\"      RESETTING  waits for the user (record_next) as long as needed, teleop runs\n  \"countdown\"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded\n  \"recording\"  RECORDING  frames are recorded; ends by itself after ``duration_s``\n  \"saving\"     SAVING     episode written in the background, follower keeps following\n  \"finalizing\" SAVING     closing the dataset, then IDLE\n\nThe clock: ``elapsed_s`` was measured at snapshot time ``t`` (wall clock of the status message);\n``timer_running`` tells the client it may extrapolate ``elapsed_s`` between messages.",
+      "description": "Current job. ``phase``:\nteleop: \"approach\" | \"follow\"; rest/park: \"parking\";\na trained model: \"to_start\" (PARKING, on the way to its start pose), then \"thinking\" (POLICY,\nwaits for the first plan) and \"running\" (POLICY, ends by itself after ``duration_s``);\nrecording (user-paced, no reset timer):\n  \"approach\"   RECORDING  ramp to the leader, nothing recorded\n  \"ready\"      RESETTING  waits for the user (record_next) as long as needed, teleop runs\n  \"countdown\"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded\n  \"recording\"  RECORDING  frames are recorded; ends by itself after ``duration_s``\n  \"review\"     RESETTING  a finished take waits for a decision (``record_start`` with\n                          ``review``): record_next keeps it, record_rerecord discards it\n  \"saving\"     SAVING     episode written in the background, follower keeps following\n  \"finalizing\" SAVING     closing the dataset, then IDLE\n\nThe clock: ``elapsed_s`` was measured at snapshot time ``t`` (wall clock of the status message);\n``timer_running`` tells the client it may extrapolate ``elapsed_s`` between messages.",
       "properties": {
         "dataset": {
           "anyOf": [
@@ -792,6 +792,28 @@
           ],
           "default": null
         },
+        "take": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EpisodeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redone": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "cube_in_bin": {
           "anyOf": [
             {
@@ -834,6 +856,8 @@
         "countdown_s",
         "stop_requested",
         "last_episode",
+        "take",
+        "redone",
         "cube_in_bin",
         "failed_takes"
       ]
@@ -1038,6 +1062,17 @@
           ],
           "default": null
         },
+        "sim_success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "transitioning": {
           "default": false,
           "type": "boolean"
@@ -1228,6 +1263,7 @@
         "sim",
         "sim_gripper_turn",
         "sim_scene",
+        "sim_success",
         "transitioning",
         "switch",
         "generation",
@@ -1612,6 +1648,17 @@
           ],
           "default": null
         },
+        "sim_success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "transitioning": {
           "default": false,
           "type": "boolean"
@@ -1794,6 +1841,7 @@
         "sim",
         "sim_gripper_turn",
         "sim_scene",
+        "sim_success",
         "transitioning",
         "switch",
         "generation",

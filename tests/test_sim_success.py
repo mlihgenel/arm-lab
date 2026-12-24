@@ -717,3 +717,23 @@ def test_the_page_of_a_dataset_says_how_many_succeeded():
       assert.equal(fact(null), undefined);
       assert.equal(fact(undefined), undefined);
     """)
+
+
+def test_success_is_told_outside_a_recording(make_rig, cube, tmp_path):
+    rig = make_rig()
+    cube.seen(rig, True)
+    rig.until(lambda s: s.sim_success is True)
+    assert isinstance(rig.cmd(C.TELEOP_START), Ack)
+    cube(False)
+    rig.until(lambda s: s.state == State.TELEOP and s.sim_success is False)
+
+
+def test_a_real_arm_tells_no_success():
+    from tests.test_worker import Rig
+
+    rig = Rig()
+    try:
+        rig.cmd(C.CONNECT)
+        assert rig.worker.snapshot().sim_success is None
+    finally:
+        rig.close()

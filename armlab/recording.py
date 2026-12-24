@@ -100,6 +100,9 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
     only_successes = args.get("only_successes", False)
     if not isinstance(only_successes, bool):
         return None, "only_successes must be true or false"
+    review = args.get("review", False)
+    if not isinstance(review, bool):
+        return None, "review must be true or false"
     # `reset_s` (old fixed pause between episodes) is ignored: the user starts each episode.
     return {
         "dataset": name,
@@ -109,6 +112,7 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         "countdown_s": countdown_s,
         "append": append,
         "only_successes": only_successes,
+        "review": review,
     }, None
 
 

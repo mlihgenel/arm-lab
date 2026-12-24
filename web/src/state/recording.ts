@@ -12,7 +12,7 @@ export type Take = NonNullable<Job["last_episode"]>;
 /** `null`: what was typed is not a number in range. */
 export interface RecordForm {
   dataset: string; task: string; episodes: number | null; episode_s: number | null; countdown_s: number | null;
-  only_successes: boolean; append: boolean; dataset_id?: string;
+  only_successes: boolean; review: boolean; append: boolean; dataset_id?: string;
 }
 export interface Dataset {
   name: string; dataset_id: string; root_kind?: string; recording_status?: string; source?: string; task?: string | null;
@@ -32,7 +32,7 @@ function freshName(taken: string[] = []) {
   return name;
 }
 function load(): RecordForm {
-  const form: RecordForm = { dataset: freshName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3, only_successes: false, append: false };
+  const form: RecordForm = { dataset: freshName(), task: "", episodes: 5, episode_s: 20, countdown_s: 3, only_successes: false, review: true, append: false };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
     for (const key of Object.keys(form) as (keyof RecordForm)[]) {
@@ -105,10 +105,10 @@ export function diskNeed(config: Config | null, seconds: number | null): number 
 }
 
 export async function startRecording(sim: boolean) {
-  const { dataset, task, episodes, episode_s, countdown_s, append, dataset_id, only_successes } = useForm.getState();
+  const { dataset, task, episodes, episode_s, countdown_s, append, dataset_id, only_successes, review } = useForm.getState();
   useRecording.setState({ refused: "", result: null });
   try {
-    await send("record_start", { dataset, task: task.trim(), episodes, episode_s, countdown_s, append,
+    await send("record_start", { dataset, task: task.trim(), episodes, episode_s, countdown_s, append, review,
       ...(append ? { dataset_id } : {}), ...(sim ? { only_successes } : {}) });
     dismissCommand("record_start");
     useForm.setState({ append: false, dataset_id: undefined });
@@ -119,13 +119,13 @@ export const RECORDING_STATES = ["RECORDING", "RESETTING", "SAVING"];
 export const recordingNow = (status: PanelStatus) => RECORDING_STATES.includes(status.state) && Boolean(status.job.dataset);
 
 /** A command for what is on the screen: the agent refuses it when the recording went on meanwhile. */
-export const recordCommand = (type: Extract<CommandType, `record_${string}`>) => {
+export const recordCommand = (type: Extract<CommandType, `record_${string}`>, args: Record<string, unknown> = {}) => {
   const token = usePanel.getState().status?.job.phase_token;
-  return command(type, token ? { expected_phase_token: token } : {});
+  return command(type, token ? { ...args, expected_phase_token: token } : args);
 };
 export function mayGoOn({ job }: PanelStatus): boolean {
   if (job.stop_requested) return false;
-  return ["ready", "countdown", "recording"].includes(job.phase ?? "") || (job.phase === "saving" && !job.next_queued);
+  return ["ready", "countdown", "recording", "review"].includes(job.phase ?? "") || (job.phase === "saving" && !job.next_queued);
 }
 
 /** Whether an episode has something the person should look at. */

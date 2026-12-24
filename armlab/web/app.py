@@ -57,6 +57,7 @@ from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
 from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
+from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
 from armlab.web import live, page
 from armlab.web.doctor import DoctorCache
@@ -204,6 +205,7 @@ class WorkerLike(Protocol):
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict: ...
     def public_config(self) -> dict: ...
     def camera_jpeg(self) -> bytes | None: ...
+    def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None: ...
 
     def preview_latest(self) -> tuple[int, bytes] | None: ...  # (seq, jpeg) of the live preview
 
@@ -1720,6 +1722,22 @@ def create_app(
         if jpeg is None:
             return _json({"detail": NO_FRAME_DETAIL}, status=503)
         return Response(content=jpeg, media_type="image/jpeg", headers=_NO_STORE)
+
+    @app.get("/api/record/take")
+    async def take_preview(token: str | None = None) -> Response:
+        """The pictures of the take that waits for a decision (see takepreview.pack)."""
+
+        def read() -> bytes | None:
+            found = worker.take_preview(token)
+            return None if found is None else pack(*found)
+
+        try:
+            data = await run_in_threadpool(read)
+        except RuntimeConflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        if data is None:
+            return _json({"ok": False, "error": "This take does not wait any more."}, 409)
+        return Response(content=data, media_type="application/octet-stream", headers=_NO_STORE)
 
     camera_streams: Counter[str] = Counter()  # by browser cookie
 

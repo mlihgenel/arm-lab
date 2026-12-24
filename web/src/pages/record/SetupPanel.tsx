@@ -74,6 +74,9 @@ export function SetupPanel() {
       {sim && <label className={css.check}>
         <input type="checkbox" checked={form.only_successes} onChange={({ target }) => setForm({ only_successes: target.checked })} />
         <span>{words.onlySuccesses}{form.only_successes && <small>{words.onlySuccessesHint}</small>}</span></label>}
+      <label className={css.check}>
+        <input type="checkbox" checked={form.review} onChange={({ target }) => setForm({ review: target.checked })} />
+        <span>{words.review.option}{form.review && <small>{words.review.optionHint}</small>}</span></label>
       {refused && <p role="alert" className={css.refused}>{refused}</p>}
       <Checks />
       <p className={css.fact}>{[minutes !== null && words.estimate(minutes), free !== null && words.free(free)].filter(Boolean).join(" · ")}</p>

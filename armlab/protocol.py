@@ -152,6 +152,8 @@ class JobStatus(BaseModel):
       "ready"      RESETTING  waits for the user (record_next) as long as needed, teleop runs
       "countdown"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded
       "recording"  RECORDING  frames are recorded; ends by itself after ``duration_s``
+      "review"     RESETTING  a finished take waits for a decision (``record_start`` with
+                              ``review``): record_next keeps it, record_rerecord discards it
       "saving"     SAVING     episode written in the background, follower keeps following
       "finalizing" SAVING     closing the dataset, then IDLE
 
@@ -176,6 +178,8 @@ class JobStatus(BaseModel):
     countdown_s: float | None = None
     stop_requested: bool | None = None
     last_episode: EpisodeStats | None = None  # the newest saved episode
+    take: EpisodeStats | None = None  # the finished take that waits in "review"
+    redone: int | None = None  # takes of this session that the person discarded
     cube_in_bin: bool | None = None  # now; None on a real arm or when it is not known
     failed_takes: int | None = None  # not kept by ``only_successes``; None without that option
 
@@ -286,6 +290,8 @@ class StatusSnapshot(BaseModel):
     sim: bool = False
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
     sim_scene: str | None = None  # "cube" or "pencil"; None with a real arm
+    # Whether the simulated object is in its place now; None with a real arm or when not known
+    sim_success: bool | None = None
     transitioning: bool = False
     switch: SwitchStatus | None = None
     generation: int = 0

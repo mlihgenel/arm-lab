@@ -19,6 +19,25 @@ test("three episodes from the keyboard, one of them again, then the result", asy
 
   const start = (number: number) => expect(dock.getByRole("button", { name: `Start episode ${number}` })).toBeEnabled({ timeout: 20_000 });
   const running = () => expect(dock.getByText("Recording", { exact: true })).toBeVisible({ timeout: 10_000 });
+  // Every take is played before it is saved; the first one is not good enough.
+  let again = true;
+  const decide = async (number: number) => {
+    const picture = page.getByRole("img", { name: `Episode ${number}, as recorded` });
+    await expect(picture).toBeVisible({ timeout: 10_000 });
+    const first = await picture.getAttribute("src");
+    await expect(picture).not.toHaveAttribute("src", first!);
+    await expect(dock.getByRole("button", { name: "Keep" })).toBeEnabled();
+    if (again) {
+      again = false;
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.getByText("2 episodes redone")).toBeVisible();
+      await start(number);
+      await page.keyboard.press("Enter");
+      await running();
+      await expect(dock.getByRole("button", { name: "Keep" })).toBeEnabled({ timeout: 10_000 });
+    }
+    await page.keyboard.press("Enter");
+  };
   await start(1);
   await page.keyboard.press("Enter");
   await running();
@@ -30,6 +49,7 @@ test("three episodes from the keyboard, one of them again, then the result", asy
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("Enter");
     await running();
+    await decide(number);
   }
   await expect(page.getByRole("region", { name: "Recorded" })).toContainText("3 episodes in this dataset", { timeout: 20_000 });
   await page.getByRole("button", { name: "Record more" }).click();

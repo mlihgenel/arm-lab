@@ -8,15 +8,17 @@ import { useWidth } from "./useWidth";
 
 const TOP_BAR_PX = 64; // margin and height of TopBar where it floats
 
-interface Props { children: ReactNode; panel?: ReactNode; cameras?: ReactNode; dock?: ReactNode }
+/** `asks`: names a question that the panel shows now. It opens for each one, whatever was chosen before. */
+interface Props { children: ReactNode; asks?: string; panel?: ReactNode; cameras?: ReactNode; dock?: ReactNode }
 
 /** The working pages: the stage fills the window and the rest floats on it. On narrow windows
  * nothing floats and everything follows below the stage. The dock can never be hidden. */
-export function StageLayout({ children, panel, cameras, dock }: Props) {
+export function StageLayout({ children, asks = "", panel, cameras, dock }: Props) {
   const floats = useWidth(900);
   const wide = useWidth(1200);
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = !floats || (chosen ?? wide);
+  const [shut, setShut] = useState(""); // the question for which it was closed again
+  const open = !floats || (asks ? shut !== asks : chosen ?? wide);
   const [area, setArea] = useState(NOTHING_COVERED);
   const stage = useRef<HTMLDivElement>(null);
   const side = useRef<HTMLDivElement>(null);
@@ -44,7 +46,7 @@ export function StageLayout({ children, panel, cameras, dock }: Props) {
       <div ref={stage} className={css.stage}><SafeAreaContext value={area}>{children}</SafeAreaContext></div>
       {dock && <div ref={right} role="group" aria-label={text.stage.dock} className={css.dock}>{dock}</div>}
       {panel && <div className={css.side}>
-        {floats && <Button size="s" icon={PanelRight} aria-expanded={open} onClick={() => setChosen(!open)}>
+        {floats && <Button size="s" icon={PanelRight} aria-expanded={open} onClick={() => { if (asks) setShut(open ? asks : ""); else setChosen(!open); }}>
           {open ? text.stage.hide : text.stage.show}</Button>}
         {open && <div ref={side} role="group" aria-label={text.stage.side} className={css.panel}>{panel}</div>}
       </div>}

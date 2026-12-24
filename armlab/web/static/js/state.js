@@ -11,7 +11,7 @@ const ALLOWED = {
     "sim_gripper", "sim_reset", "camera_reconnect"],
   TELEOP: ["record_start", "preview_set", "sim_gripper", "sim_reset", "camera_reconnect"],
   RECORDING: ["record_next", "record_rerecord", "record_stop", "preview_set"],
-  RESETTING: ["record_next", "record_stop", "preview_set", "sim_reset", "camera_reconnect"],
+  RESETTING: ["record_next", "record_rerecord", "record_stop", "preview_set", "sim_reset", "camera_reconnect"],
   SAVING: ["record_next", "record_stop", "preview_set"],
   REPLAY: ["preview_set"],
   PARKING: [],

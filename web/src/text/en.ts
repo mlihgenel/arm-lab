@@ -123,14 +123,14 @@ export const text = {
     sound: "Sounds for the countdown and the end of an episode",
     start: "Start recording", fields: "Check the marked fields.", noTask: "Write the task first.", fromTeleop: "The arm holds still for a moment, then follows you again.",
     rehearse: "Rehearse", rehearsal: (now: number, all: number) => `Rehearsal: ${Math.floor(now)} of ${all} s`, rehearsalNote: "Nothing is recorded.",
-    enough: (seconds: number) => `Was ${seconds} s enough?`, make: (seconds: number) => `Make it ${seconds} s`, fine: "It was enough",
+    enough: (seconds: number) => `Was ${seconds} s enough?`, make: (seconds: number) => `Make it ${seconds} s`, fine: "It was enough", placed: (seconds: number) => `The object was in its place after ${seconds.toFixed(1)} s.`,
     episode: (number: number, total: number) => `Episode ${number} of ${total}`, running: (number: number, total: number) => `Recording episode ${number} of ${total}`, goOn: "Go to Record",
     phases: {
-      approach: "The arm moves to the leader's pose…", ready: "Prepare the table, then start.", countdown: "Starting…", recording: "Recording",
+      approach: "The arm moves to the leader's pose…", ready: "Prepare the table, then start.", countdown: "Starting…", recording: "Recording", review: "Keep this episode?",
       saving: "Saving. The arm follows you.", finalizing: "Closing the dataset…",
     } as Record<string, string>,
     next: {
-      ready: (number: number) => `Start episode ${number}`, countdown: () => "Start now", recording: () => "End episode", saving: () => "Queue next",
+      ready: (number: number) => `Start episode ${number}`, countdown: () => "Start now", recording: () => "End episode", review: () => "Keep", saving: () => "Queue next",
     } as Record<string, (number: number) => string>,
     nextOther: "Next", queued: "Next is queued", redo: "Redo", finish: "Finish recording", stopping: "The recording ends.",
     ask: {
@@ -139,6 +139,7 @@ export const text = {
       finish: {
         title: "Finish the recording?", yes: "Finish recording", text: "The dataset is closed. You can add episodes later.",
         running: "The running episode is saved, then the dataset is closed.", short: "The running episode is too short to be saved. The dataset is closed.",
+        waits: "This episode is not saved yet.", keep: "Keep it and finish", discard: "Discard it and finish",
         dropped: "The running episode is not kept, because the object is not in its place. The dataset is closed.",
       },
     },
@@ -149,6 +150,13 @@ export const text = {
     success: "The object is in its place.", noSuccess: "The object is not in its place.", slow: "The simulation ran slower than real time.",
     repeated: (count: number, frames: number) => `${count} of ${frames} camera frames repeated.`, timing: "The timing was uneven.",
     still: (joints: string[]) => `${joints.join(", ")} did not move.`, failed: (count: number) => `${count} ${count === 1 ? "episode" : "episodes"} not kept`,
+    redone: (count: number) => `${count} ${count === 1 ? "episode" : "episodes"} redone`,
+    review: {
+      option: "Show each episode before it is saved", optionHint: "You keep it, or record it again.",
+      title: (number: number) => `Episode ${number} is not saved yet`, picture: (number: number) => `Episode ${number}, as recorded`, play: "Play", pause: "Pause",
+      reading: "Reading the preview…", off: "There is no preview: it is off while recording.", failed: "The preview could not be read.",
+      keys: "Enter or → keeps it, ← redoes it, Esc finishes. Space is E-STOP.",
+    },
     keys: "Enter or → goes on, ← redoes, Esc finishes. Space is E-STOP.",
     recorded: "Recorded", nothing: "Nothing was saved.", inDataset: (count: number) => `${count} ${count === 1 ? "episode" : "episodes"} in this dataset`, look: "Open the dataset", more: "Record more", another: "New recording",
   },

@@ -23,6 +23,10 @@
 .last span { color: var(--muted); }
 .last .warn { color: var(--warn); font-weight: 600; }
 
+.review { margin: 0; }
+.review img { display: block; width: 100%; border-radius: var(--radius-control); background: var(--line); }
+.review figcaption { display: flex; align-items: center; gap: 4px; color: var(--muted); font: 500 12px/18px var(--mono); font-variant-numeric: tabular-nums; }
+
 .countdown { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; pointer-events: none; }
 .countdown span { display: grid; place-items: center; width: 200px; height: 200px; border-radius: 100px; background: var(--glass); box-shadow: var(--shadow); color: var(--ink); font: 700 128px/1 var(--font); font-variant-numeric: tabular-nums; }
 .line { position: absolute; z-index: 1; top: 0; left: 0; right: 0; height: 4px; pointer-events: none; }

@@ -38,6 +38,7 @@
     "camera_reconnect",
     "preview_set",
     "record_next",
+    "record_rerecord",
     "record_stop",
     "sim_reset"
   ],

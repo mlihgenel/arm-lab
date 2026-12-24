@@ -85,6 +85,7 @@ from armlab.sim.scene import GRIPPER_TURNS, SCENES, objects
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
+from armlab.takepreview import TakePreview
 from armlab.targets import target as find_target
 from armlab.transfer_files import SOURCES
 
@@ -261,6 +262,9 @@ class RecSession:
     clock_start: tuple[float, float] | None = None
     only_successes: bool = False  # keep an episode only if the cube ended in the bin
     failed_takes: int = 0  # takes that were not kept for that reason
+    review: bool = False  # a finished take waits for the person's decision before it is saved
+    held: bool = False  # ``pending`` is such a take: complete, in the buffer, not saved yet
+    redone: int = 0  # takes that the person discarded
 
 
 def _guard_from(busy: Callable[[str], bool]):
@@ -386,6 +390,8 @@ class Worker:
         self._motion_from: float | None = None  # when a slow command's motion really began
         self._rec: RecSession | None = None
         self._client_gone_at: float | None = None
+        self._take_preview: TakePreview | None = None  # of the take being recorded or decided on
+        self._take_unsubscribe: Callable[[], None] | None = None
         self._model: RunnableModel | None = None  # set by other threads, see set_model
         self._policy: PolicyRun | None = None
         self._policy_note: str | None = None  # why the last run ended early
@@ -589,6 +595,33 @@ class Worker:
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Run ``callback`` after every new preview JPEG (preview thread); returns unsubscribe."""
         return self._preview_enc.subscribe(callback)
+
+    def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
+        """Times and JPEGs of the take that waits in "review"; None if ``token`` is not of its
+        visit to that phase. Any thread."""
+        kept = self._take_preview  # first: a decision made meanwhile then shows in the status
+        with self._lock:
+            job = self._snap.job
+        if job.phase != "review" or token != job.phase_token or kept is None:
+            return None
+        return kept.read()
+
+    def _collect_take(self) -> None:
+        """Keep the preview pictures of the episode that begins now."""
+        kept, began, encoder = TakePreview(), time.perf_counter(), self._preview_enc
+
+        def add() -> None:  # on the preview thread; a late call can only reach its own take
+            latest = encoder.latest()
+            if latest is not None:
+                kept.add(latest[1], time.perf_counter() - began)
+
+        self._take_preview = kept
+        self._take_unsubscribe = encoder.subscribe(add)
+
+    def _end_collecting(self) -> None:
+        unsubscribe, self._take_unsubscribe = self._take_unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
 
     def _selected_preview_camera(self) -> CameraBackend | None:
         if self._preview_view == "table":
@@ -1120,6 +1153,10 @@ class Worker:
             self._phase = None
             self._limit_hits = set()
         self._state = dst
+        if dst != State.RECORDING:
+            self._end_collecting()
+            if self._rec is None or not self._rec.held:
+                self._take_preview = None
         self._apply_preview()
         self._next_t = 0.0  # run a tick right away with the new period
 
@@ -2528,6 +2565,7 @@ class Worker:
             base=base,
             source=source["source"],
             only_successes=clean["only_successes"],
+            review=clean["review"],
         )
         self._metrics["camera_wait_max_ms"] = None
         self._record_note = None
@@ -2629,7 +2667,7 @@ class Worker:
             if now - rec.phase_t0 >= rec.episode_s:
                 self._end_episode(now)
             return positions
-        if self._state == State.RESETTING:  # ready (waits for the user) or countdown
+        if self._state == State.RESETTING:  # ready / review (wait for the user) or countdown
             self._send(lead)
             if self._phase == "countdown" and (
                 rec.scene_wait_t0 is not None or now - rec.phase_t0 >= rec.countdown_s
@@ -2656,6 +2694,7 @@ class Worker:
 
     def _take_again(self, rec: RecSession, now: float) -> None:
         """Discard the take in progress, and wait for the user to record the episode again."""
+        rec.held, rec.pending = False, None
         rec.ds.discard_episode()
         rec.frames = 0
         rec.attempt += 1
@@ -2732,6 +2771,8 @@ class Worker:
             rec.clock_start = self.follower.clock
         self._set_state(State.RECORDING)
         self._phase = "recording"
+        if rec.review:
+            self._collect_take()
         log.info("recording episode %d/%d", rec.index + 1, rec.total)
 
     def _end_episode(self, now: float) -> None:
@@ -2760,14 +2801,27 @@ class Worker:
                 self._finalize_recording()
             return
         log.info(
-            "episode %d done (%d frames, %d reused camera frames, %d late ticks), saving",
+            "episode %d done (%d frames, %d reused camera frames, %d late ticks)",
             rec.index + 1,
             stats.frames,
             stats.dup_frames,
             stats.late_ticks,
         )
-        self._set_state(State.SAVING)
-        self._phase = "saving"
+        if rec.review and not rec.stop_requested:
+            rec.held = True
+            rec.phase_t0 = now
+            self._set_state(State.RESETTING)
+            self._phase = "review"
+            return
+        self._save_take(rec)
+
+    def _save_take(self, rec: RecSession) -> None:
+        """Write the finished take in the background. The arm can be stopped already."""
+        rec.held = False
+        self._take_preview = None
+        if self._state in REC_STATES:
+            self._set_state(State.SAVING)
+            self._phase = "saving"
         self._start_background("save", lambda: self._save_episode(rec))
 
     def _episode_stats(self, rec: RecSession, now: float) -> EpisodeStats:
@@ -3000,6 +3054,10 @@ class Worker:
         rec = self._rec
         if rec is None or rec.finalizing:
             return
+        if rec.held:  # complete: only the person may discard it. _poll_background closes after it
+            rec.stop_requested = True
+            self._save_take(rec)
+            return
         if self._phase == "approach":
             # The approach ramp is unfinished: never jump to the raw leader pose while closing.
             rec.follow = False
@@ -3022,7 +3080,8 @@ class Worker:
         recording: bool | None = None,
         discard_empty: bool = False,
     ) -> None:
-        """Stop/estop/fault: drop the episode in progress (never save half an episode).
+        """Stop/estop/fault: drop the episode in progress (never save half an episode), but save
+        a finished take that still waits for a decision.
         ``recording`` says whether one was in progress when the state was already latched."""
         rec = self._rec
         if recording is None:
@@ -3042,7 +3101,7 @@ class Worker:
                 log.exception("discarding the episode failed")
                 rec.save_failed = True
             rec.frames = 0
-        if change_state:
+        if change_state or rec.held:
             self._finalize_recording()
         else:
             self._start_background("finalize", lambda: self._close_dataset(rec))
@@ -3052,6 +3111,8 @@ class Worker:
         rec = self._rec
         if rec is None:
             return
+        if rec.held:
+            self._save_take(rec)
         if rec.bg is not None:
             rec.bg.join(BG_SHUTDOWN_TIMEOUT_S)
             if rec.bg.is_alive():  # never close a dataset that is still being written
@@ -3096,6 +3157,8 @@ class Worker:
             if rec.frames < rec.fps:  # same 1 s minimum as record_stop
                 return self._err(cmd, ErrorCode.BUSY, "episode must be at least 1 s")
             self._end_episode(now)
+        elif phase == "review":
+            self._save_take(rec)
         elif phase == "saving" and not rec.stop_requested:
             rec.next_queued = True
         elif phase == "approach":
@@ -3104,9 +3167,10 @@ class Worker:
 
     def _record_rerecord(self, cmd: Command) -> Result:
         rec = self._rec
-        if rec is None or self._phase != "recording":
+        if rec is None or self._phase not in ("recording", "review"):
             return self._err(cmd, ErrorCode.BUSY, "only while an episode is being recorded")
         log.info("episode %d discarded for re-recording", rec.index + 1)
+        rec.redone += 1
         self._take_again(rec, time.perf_counter())
         return self._ack(cmd)
 
@@ -3114,9 +3178,17 @@ class Worker:
         rec = self._rec
         if rec is None:
             return self._err(cmd, ErrorCode.BUSY, "no recording")
+        keep = cmd.args.get("keep", True)
+        if not isinstance(keep, bool):
+            return self._err(cmd, ErrorCode.RANGE, "keep must be true or false")
         rec.stop_requested = True
         rec.next_queued = False
-        if self._state == State.RECORDING and self._phase == "recording" and rec.frames >= rec.fps:
+        if rec.held and not keep:
+            rec.held, rec.pending = False, None
+            rec.ds.discard_episode()
+            rec.frames = 0
+        long_enough = self._phase == "recording" and rec.frames >= rec.fps
+        if self._state == State.RECORDING and long_enough and keep:
             self._end_episode(time.perf_counter())  # keep it (>= 1 s); finalize after the save
         elif self._state != State.SAVING:
             self._finalize_recording()
@@ -3334,6 +3406,8 @@ class Worker:
             countdown_s=rec.countdown_s,
             stop_requested=rec.stop_requested,
             last_episode=rec.last,
+            take=rec.pending if rec.held else None,
+            redone=rec.redone,
             cube_in_bin=self._cube_in_bin(rec),
             failed_takes=rec.failed_takes if rec.only_successes else None,
         )
@@ -3385,6 +3459,7 @@ class Worker:
             sim=self.device.is_sim,
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             sim_scene=getattr(self.follower, "scene_name", None),
+            sim_success=getattr(self.follower, "scene_success", None),
             hz=self._hz(),
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,

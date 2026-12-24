@@ -18,16 +18,18 @@ function Ask({ kind, onClose }: { kind: "redo" | "finish"; onClose: () => void }
   const type = kind === "redo" ? "record_rerecord" as const : "record_stop" as const;
   const refused = useRefusal(type);
   const recording = job?.phase === "recording";
+  const waits = kind === "finish" && job?.phase === "review";
   const over = Boolean(refused) || Boolean(job?.stop_requested) || (kind === "redo" && !recording);
   useEffect(() => { if (over) onClose(); }, [over, onClose]);
   const short = recording && (job?.frame ?? 0) < (job?.min_frames_to_save ?? 0);
   const dropped = recording && typeof job?.failed_takes === "number" && job.cube_in_bin === false;
   const { title, yes } = words.ask[kind];
-  const what = kind === "redo" ? words.ask.redo.text : short ? words.ask.finish.short : dropped ? words.ask.finish.dropped : recording ? words.ask.finish.running : words.ask.finish.text;
+  const what = kind === "redo" ? words.ask.redo.text : waits ? words.ask.finish.waits : short ? words.ask.finish.short : dropped ? words.ask.finish.dropped : recording ? words.ask.finish.running : words.ask.finish.text;
   return (
     <Dialog title={title} onClose={onClose} actions={<>
       <Button onClick={onClose}>{words.ask.cancel}</Button>
-      <Button variant="primary" onClick={() => { onClose(); void recordCommand(type); }}>{yes}</Button></>}>{what}</Dialog>
+      {waits && <Button variant="danger" onClick={() => { onClose(); void recordCommand(type, { keep: false }); }}>{words.ask.finish.discard}</Button>}
+      <Button variant="primary" onClick={() => { onClose(); void recordCommand(type); }}>{waits ? words.ask.finish.keep : yes}</Button></>}>{what}</Dialog>
   );
 }
 
@@ -42,13 +44,17 @@ function Session({ settled }: { settled: boolean }) {
   const refused = useRefusal("record_next");
   const [asked, ask] = useState<"redo" | "finish" | null>(null);
   const close = useCallback(() => ask(null), []);
-  const redo = phase === "recording" && !refused;
+  // In a review the answer counts at once, so it must not be a press that was meant for the episode.
+  const waits = phase === "review";
+  const decided = !waits || settled;
+  const redo = (phase === "recording" || waits) && decided && !refused;
+  const again = () => { if (redo) { if (waits) void recordCommand("record_rerecord"); else ask("redo"); } };
   const finish = !refused && !stopping && phase !== "finalizing";
   const sim = useStatus((status) => status.sim, false);
-  useRecordKeys({ next: () => { if (goesOn && !refused) void recordCommand("record_next"); }, redo: () => { if (redo) ask("redo"); }, finish: () => { if (finish) ask("finish"); } });
+  useRecordKeys({ next: () => { if (goesOn && decided && !refused) void recordCommand("record_next"); }, redo: again, finish: () => { if (finish) ask("finish"); } });
   return <>
     <p className={css.doing} role="status"><strong>{words.episode(number, total)}</strong><span>{refused ?? (stopping ? words.stopping : words.phases[phase] ?? phase)}</span></p>
-    {phase === "recording" && <Button size="l" disabled={!redo} onClick={() => ask("redo")}>{words.redo}</Button>}
+    {(phase === "recording" || waits) && <Button size="l" disabled={!redo} onClick={again}>{words.redo}</Button>}
     {sim && phase === "ready" && <Button size="l" disabled={Boolean(refused)} onClick={() => void command("sim_reset")}>{text.sim.reset}</Button>}
     <Button size="l" disabled={!finish} onClick={() => ask("finish")}>{words.finish}</Button>
     <MainButton settled={settled} action={{ type: "record_next", label: queued ? words.queued : words.next[phase]?.(number) ?? words.nextOther, off: !goesOn, tucked: true, run: () => recordCommand("record_next") }} />
@@ -60,16 +66,21 @@ function Session({ settled }: { settled: boolean }) {
 function useRehearsal() {
   const [length, setLength] = useState<number | null>(null);
   const [shown, setShown] = useState(0);
+  const [placed, setPlaced] = useState<number | null>(null); // when the simulated object was in its place first
   const following = useStatus((status) => status.state === "TELEOP" && status.job.phase === "follow", false);
   const running = length !== null && following && shown < length;
   useEffect(() => {
     if (!running) return;
     const from = performance.now() - shown * 1000;
-    const timer = setInterval(() => setShown(Math.min(length, (performance.now() - from) / 1000)), TICK_MS);
+    const timer = setInterval(() => {
+      const now = Math.min(length, (performance.now() - from) / 1000);
+      setShown(now);
+      if (usePanel.getState().status?.sim_success) setPlaced((first) => first ?? now);
+    }, TICK_MS);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `shown` is where it starts, not a reason to start again
   }, [running, length]);
-  return { length, shown, following, start: (seconds: number) => { setShown(0); setLength(seconds); }, end: () => setLength(null) };
+  return { length, shown, placed, following, start: (seconds: number) => { setShown(0); setPlaced(null); setLength(seconds); }, end: () => setLength(null) };
 }
 const longer = (seconds: number) => Math.min(600, Math.ceil((seconds * 1.25) / 5) * 5);
 
@@ -85,7 +96,7 @@ function Before({ settled }: { settled: boolean }) {
   const wrong = problems.length === 1 && !form.task ? words.noTask : problems.length ? words.fields : undefined;
   const why = config?.recording_unavailable || refusal("record_start", { link, status }) || wrong;
   const noTeleop = refusal("teleop_start", { link, status });
-  const { length, shown, following } = rehearsal;
+  const { length, shown, placed, following } = rehearsal;
   const done = length !== null && shown >= length;
   async function rehearse() {
     if (status!.sim) await command("sim_reset");
@@ -94,7 +105,7 @@ function Before({ settled }: { settled: boolean }) {
   return <>
     <div className={css.doing} role="status">
       <strong>{length === null || !following ? text.operate.states[status.state] : done ? words.enough(length) : words.rehearsal(shown, length)}</strong>
-      {why ? <span>{why}</span> : status.state === "TELEOP" && length === null ? <span>{words.fromTeleop}</span> : status.state === "TELEOP" && length !== null && !done && <span>{words.rehearsalNote}</span>}
+      {why ? <span>{why}</span> : status.state === "TELEOP" && length === null ? <span>{words.fromTeleop}</span> : status.state === "TELEOP" && length !== null && (placed !== null ? <span>{words.placed(placed)}</span> : !done && <span>{words.rehearsalNote}</span>)}
     </div>
     {status.state === "IDLE" && !noTeleop && <Button size="l" onClick={() => void rehearse()}>{words.rehearse}</Button>}
     {done && following && <>

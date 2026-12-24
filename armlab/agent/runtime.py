@@ -422,6 +422,10 @@ class AgentRuntime:
         with self.operation() as worker:
             return worker.camera_jpeg()
 
+    def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
+        with self.operation() as worker:
+            return worker.take_preview(token)
+
     def preview_owner(self) -> WorkerLike | None:
         with self._lock:
             if self._transitioning or self._blocked or not self._worker.preview_active():

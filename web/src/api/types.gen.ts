@@ -103,6 +103,7 @@ export interface StatusSnapshot {
   sim: boolean;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
+  sim_success: boolean | null;
   transitioning: boolean;
   switch: SwitchStatus | null;
   generation: number;
@@ -186,6 +187,8 @@ export interface CalibrationStatus {
  *   "ready"      RESETTING  waits for the user (record_next) as long as needed, teleop runs
  *   "countdown"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded
  *   "recording"  RECORDING  frames are recorded; ends by itself after ``duration_s``
+ *   "review"     RESETTING  a finished take waits for a decision (``record_start`` with
+ *                           ``review``): record_next keeps it, record_rerecord discards it
  *   "saving"     SAVING     episode written in the background, follower keeps following
  *   "finalizing" SAVING     closing the dataset, then IDLE
  *
@@ -210,6 +213,8 @@ export interface JobStatus {
   countdown_s: number | null;
   stop_requested: boolean | null;
   last_episode: EpisodeStats | null;
+  take: EpisodeStats | null;
+  redone: number | null;
   cube_in_bin: boolean | null;
   failed_takes: number | null;
 }
@@ -330,6 +335,7 @@ export interface PanelStatus {
   sim: boolean;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
+  sim_success: boolean | null;
   transitioning: boolean;
   switch: SwitchStatus | null;
   generation: number;

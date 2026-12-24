@@ -4,6 +4,7 @@ import { useRobot } from "../../state/robot";
 import { text } from "../../text/en";
 import { Panel, Progress } from "../../ui";
 import css from "./Record.module.css";
+import { Review } from "./Review";
 import { SoundSwitch } from "./SetupPanel";
 
 const words = text.record;
@@ -21,13 +22,14 @@ function EpisodeStrip({ total, saved, now, takes }: { total: number; saved: numb
   );
 }
 
-function LastTake({ take }: { take: Take }) {
+/** How the newest episode went. `waits`: it is not saved yet, and is the `number`th of this recording. */
+function TakeFacts({ take, waits = false, number = 0 }: { take: Take; waits?: boolean; number?: number }) {
   const robot = useRobot();
   const titles = new Map(robot?.joints.map(({ name, title }) => [`${name}.pos`, title]));
   const still = (take.still_joints ?? []).map((joint) => titles.get(joint) ?? joint);
   return (
     <div className={css.last} data-problem={troubled(take) || undefined}>
-      <strong>{words.last(take.index + 1)}</strong>
+      <strong>{waits ? words.review.title(number) : words.last(take.index + 1)}</strong>
       <span>{words.lastFacts(take.frames, take.wall_s)}</span>
       {take.success != null && <span>{take.success ? words.success : words.noSuccess}</span>}
       {!take.timing_ok && <span className={css.warn}>{(take.realtime_factor ?? 1) < 0.95 ? words.slow : take.dup_frames ? words.repeated(take.dup_frames, take.frames) : words.timing}</span>}
@@ -48,10 +50,13 @@ export function TakePanel() {
       <p className={css.task}>{job.task}</p>
       <EpisodeStrip total={job.episodes_total ?? 0} saved={job.episodes_saved ?? 0} now={job.episode ?? 0} takes={last ? { ...takes, [last.index]: last } : takes} />
       {job.phase === "recording" && job.cube_in_bin != null && <p role="status" className={css.fact}>{job.cube_in_bin ? words.success : words.noSuccess}</p>}
-      {last && <LastTake take={last} />}
+      {job.phase === "review" && job.take
+        ? <><Review key={job.phase_token} token={job.phase_token ?? ""} number={(job.episode ?? 0) + 1} /><TakeFacts take={job.take} waits number={(job.episode ?? 0) + 1} /></>
+        : last && <TakeFacts take={last} />}
+      {Boolean(job.redone) && <p className={css.fact}>{words.redone(job.redone!)}</p>}
       {Boolean(job.failed_takes) && <p className={css.fact}>{words.failed(job.failed_takes!)}</p>}
       {message && <p role="status" className={css.refused}>{message}</p>}
-      <p className={css.fact}>{words.keys}</p>
+      <p className={css.fact}>{job.phase === "review" ? words.review.keys : words.keys}</p>
     </Panel>
   );
 }

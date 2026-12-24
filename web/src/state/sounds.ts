@@ -50,7 +50,7 @@ export function RecordingSounds() {
     return () => { window.removeEventListener("pointerdown", wake); window.removeEventListener("keydown", wake); };
   }, []);
   useEffect(() => {
-    if (before.current === "recording" && (phase === "saving" || phase === "finalizing")) { beep(880, 0.15); beep(587, 0.2, 0.17); }
+    if (before.current === "recording" && ["review", "saving", "finalizing"].includes(phase ?? "")) { beep(880, 0.15); beep(587, 0.2, 0.17); }
     if (before.current && before.current !== "recording" && phase === "recording") beep(1320, 0.25);
     before.current = phase;
   }, [phase]);

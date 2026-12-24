@@ -60,7 +60,7 @@ test("a new dataset is recorded with what the form says, and the form is remembe
   await type("Task", "Put the pencil in the cup");
   await type("Episodes", "12");
   await userEvent.click(button("Start recording"));
-  expect(sent).toEqual([{ type: "record_start", args: { dataset: "my-set", task: "Put the pencil in the cup", episodes: 12, episode_s: 20, countdown_s: 3, append: false } }]);
+  expect(sent).toEqual([{ type: "record_start", args: { dataset: "my-set", task: "Put the pencil in the cup", episodes: 12, episode_s: 20, countdown_s: 3, append: false, review: true } }]);
   expect(JSON.parse(localStorage.getItem("armlab.recordForm")!)).toMatchObject({ dataset: "my-set", episodes: 12, append: false });
 });
 test("a bad form names each field and cannot be sent", async () => {
