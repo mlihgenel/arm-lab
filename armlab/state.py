@@ -9,7 +9,7 @@ from armlab.protocol import State as S
 ALWAYS_ALLOWED: frozenset[C] = frozenset({C.STOP, C.ESTOP})
 
 ALLOWED: dict[S, frozenset[C]] = {
-    S.DISCONNECTED: frozenset({C.CONNECT}),
+    S.DISCONNECTED: frozenset({C.CONNECT, C.SIM_SCENE}),
     S.CONNECTING: frozenset(),
     S.IDLE: frozenset(
         {

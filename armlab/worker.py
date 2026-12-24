@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
-import json
 import logging
 import math
 import platform
@@ -23,6 +22,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from armlab import __version__, oscompat, preload, replay, serialports
 from armlab.benchmark import TickRing
@@ -80,7 +80,8 @@ from armlab.recording import (
 )
 from armlab.replay import Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
-from armlab.sim.scene import GRIPPER_TURNS
+from armlab.sim import settings as sim_settings
+from armlab.sim.scene import GRIPPER_TURNS, SCENES, objects
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
@@ -101,8 +102,8 @@ DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
 REALTIME_OK = 0.95  # simulated time per elapsed time below which an episode is marked
 CAMERA_LATE = "No new camera picture, so the next episode did not start. Press Next to try again."
 SCENE_WAIT_S = 1.0  # longest wait for the simulated cube's new place and pictures of it
-NOT_IN_BIN = "The cube was not in the bin, so this episode was not kept."
-SCENE_BLOCKED = "The cube could not be placed. Move the arm away, then press Next."
+NOT_IN_BIN = "The {} was not in the {}, so this episode was not kept."
+SCENE_BLOCKED = "The {} could not be placed. Move the arm away, then press Next."
 REC_STATES = frozenset({State.RECORDING, State.RESETTING, State.SAVING})
 MONITORED = (
     frozenset({State.IDLE, State.TELEOP, State.PARKING, State.POLICY, State.REPLAY})
@@ -272,18 +273,6 @@ def _guard_from(busy: Callable[[str], bool]):
     return guard
 
 
-def _load_gripper_turn(path: Path | None) -> int:
-    """The saved turn of the simulated gripper; 0 without a usable file."""
-    try:
-        turn = json.loads(path.read_text(encoding="utf-8"))["gripper_turn"] if path else 0
-    except FileNotFoundError:
-        return 0
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        log.warning("simulation settings not read (%s): %s", path, exc)
-        return 0
-    return turn if type(turn) is int and turn in GRIPPER_TURNS else 0
-
-
 class Worker:
     def __init__(
         self,
@@ -376,7 +365,9 @@ class Worker:
         self._rest: RestPose | None = load_rest(rest_path)
         self._sim_settings_path = sim_settings_path
         if device.is_sim and hasattr(follower, "set_gripper_turn"):
-            follower.set_gripper_turn(_load_gripper_turn(sim_settings_path))
+            saved = sim_settings.load(sim_settings_path)
+            follower.set_gripper_turn(saved["gripper_turn"])
+            follower.set_scene(saved["scene"])
         self._limits: dict[str, tuple[float, float]] = {}
         self._move: Move | None = None
         self._phase: str | None = None
@@ -1093,6 +1084,8 @@ class Worker:
             return self._preview_set(cmd)
         if t == CommandType.SIM_GRIPPER:
             return self._sim_gripper(cmd)
+        if t == CommandType.SIM_SCENE:
+            return self._sim_scene(cmd)
         if t == CommandType.SIM_RESET:
             return self._sim_reset(cmd)
         if t == CommandType.CAMERA_RECONNECT:
@@ -1173,6 +1166,7 @@ class Worker:
         self._health_at.clear()
         self._temp.clear()
         self._voltage.clear()
+        self._replay_end = None
         self._failure_hint = None
         self._error_msg = None
         self._warning = None
@@ -2181,7 +2175,8 @@ class Worker:
         self._joints = {**self._joints, "follower": position}
         if not self._at_episode_start(episode):
             return self._err(cmd, ErrorCode.BUSY, "the arm is not where the episode began")
-        scene = self.device.is_sim and episode.seed is not None
+        # In another scene the place means nothing: only the arm moves.
+        scene = self.device.is_sim and episode.seed is not None and self._same_scene(episode)
         with self._lock:
             if self._episode is not episode:  # replaced this very moment
                 return self._err(cmd, ErrorCode.BUSY, "another episode is being loaded")
@@ -2191,6 +2186,7 @@ class Worker:
                 position=position,
                 now=time.perf_counter(),
                 ready=(lambda: self.follower.scene_ready) if scene else None,
+                thing=objects(self.follower.scene_name)[0] if scene else "",
             )
         self._replay_end, self._cube_moved = None, False
         self._client_gone_at = None  # of a tab that left before this
@@ -2210,7 +2206,7 @@ class Worker:
         placing = run.began is None
         goal = run.step(now)
         self._phase = run.phase
-        if placing and run.began is not None and self.device.is_sim:
+        if placing and run.began is not None and self._same_scene(run.recorded):
             seed = run.recorded.seed
             self._cube_moved = seed is not None and self.follower.scene_seed != seed
         if run.ended is not None:
@@ -2227,10 +2223,15 @@ class Worker:
         seconds = run.elapsed(time.perf_counter())
         log.info("replay ended after %.1f s: %s %s", seconds, how, run.problem or "")
 
+    def _same_scene(self, episode: Recorded) -> bool:
+        return self.device.is_sim and episode.scene in (None, self.follower.scene_name)
+
     def _replay_notes(self, episode: Recorded) -> list[str]:
         """What is not as it was in the recording."""
         if episode.source != "sim" or not self.device.is_sim:
             return ["no_objects"]
+        if not self._same_scene(episode):
+            return ["scene"]
         notes = []
         if self._hw_connected:  # the simulation says which scene it has once it runs
             here = self.follower.scene_info()
@@ -2254,6 +2255,7 @@ class Worker:
             episode=episode.episode,
             seconds=round(episode.seconds, 3),
             source=episode.source,
+            scene=episode.scene,
             at_start=self._hw_connected and self._at_episode_start(episode),
             notes=self._replay_notes(episode),
             ended=ended,
@@ -2313,15 +2315,32 @@ class Worker:
         turn = cmd.args.get("turn")
         if type(turn) is not int or turn not in GRIPPER_TURNS:
             return self._err(cmd, ErrorCode.RANGE, f"turn must be one of {GRIPPER_TURNS}")
-        if (path := self._sim_settings_path) is not None:
-            text = json.dumps({"gripper_turn": turn}) + "\n"
-            try:  # not durable: a sync could block the control loop
-                oscompat.atomic_write_text(path, text, durable=False)
-            except OSError as exc:
-                log.error("simulated gripper turn not saved: %s", exc)
-                return self._err(cmd, ErrorCode.INTERNAL, f"could not write {path}: {exc}")
+        if failed := self._save_sim(cmd, gripper_turn=turn):
+            return failed
         self.follower.set_gripper_turn(turn)
         log.info("simulated gripper turned to %d degrees", turn)
+        return self._ack(cmd)
+
+    def _save_sim(self, cmd: Command, **changes: Any) -> ErrorMsg | None:
+        if (path := self._sim_settings_path) is not None:
+            try:
+                sim_settings.save(path, **changes)
+            except OSError as exc:
+                log.error("simulation settings not saved: %s", exc)
+                return self._err(cmd, ErrorCode.INTERNAL, f"could not write {path}: {exc}")
+        return None
+
+    def _sim_scene(self, cmd: Command) -> Result:
+        """Choose what is on the simulated table when the arm is next connected, and keep that."""
+        if not hasattr(self.follower, "set_scene"):
+            return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated arm has scenes.")
+        name = cmd.args.get("scene")
+        if not isinstance(name, str) or name not in SCENES:
+            return self._err(cmd, ErrorCode.RANGE, f"scene must be one of {SCENES}")
+        if failed := self._save_sim(cmd, scene=name):
+            return failed
+        self.follower.set_scene(name)
+        log.info("simulated scene: %s", name)
         return self._ack(cmd)
 
     def _sim_reset(self, cmd: Command) -> Result:
@@ -2690,7 +2709,8 @@ class Worker:
                 self._phase = "countdown"
         elif now - rec.scene_wait_t0 >= SCENE_WAIT_S:
             log.warning("recording: the simulated cube has no new place after %g s", SCENE_WAIT_S)
-            self._record_note = self._warning = SCENE_BLOCKED
+            thing, _ = objects(self.follower.scene_name)
+            self._record_note = self._warning = SCENE_BLOCKED.format(thing)
             rec.scene_new = False  # the next try asks for a place again
             self._enter_ready(now, renew=False)
 
@@ -2734,7 +2754,8 @@ class Worker:
             rec.pending = None
             rec.failed_takes += 1
             self._take_again(rec, now)
-            self._record_note = self._warning = NOT_IN_BIN
+            names = objects(self.follower.scene_name)
+            self._record_note = self._warning = NOT_IN_BIN.format(*names)
             if rec.stop_requested:
                 self._finalize_recording()
             return
@@ -3363,6 +3384,7 @@ class Worker:
             state=self._state,
             sim=self.device.is_sim,
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
+            sim_scene=getattr(self.follower, "scene_name", None),
             hz=self._hz(),
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,

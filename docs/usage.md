@@ -39,6 +39,10 @@ stop are not late.
 If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
 the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
 calibration; the choice is kept, and joint values do not change.
+Under **Scene** choose what is on the table: **Cube** (a cube and a bin) or **Pencil** (a pencil and a
+holder). This is possible only while the arm is disconnected, and the choice is kept. In a terminal:
+`armlab start --sim --scene pencil`. Where this guide says cube and bin, the pencil scene has the
+pencil and its holder.
 **Reset scene** puts the cube in a new place for another try, also during teleop; the arm stays
 connected and does not move.
 
@@ -48,7 +52,8 @@ new place by itself; you see it before you press Next, and **Reset scene** gives
 place is free the episode does not start: move the arm away and press Next again. Only the wrist
 camera is recorded, whichever view is on screen. The dataset has the same structure as one from a real
 SO-101 and is marked **Sim** in Datasets. Simulated and real episodes cannot be put in one dataset, and
-a simulated one is only continued with the same scene and gripper turn. An episode during which the
+a simulated one is only continued in the same scene (the dataset keeps its name) and with the same
+gripper turn. An episode during which the
 simulation ran at less than 95% of real time is marked with a timing problem.
 
 While an episode is recorded, the page says **Cube in the bin** once the cube has lain there, let go
@@ -75,7 +80,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Page | What is there |
 |---|---|
 | Control | Camera, arm view, arm controls, joints, a health summary |
-| Simulation | Drive a simulated arm on a table with a cube and a bin: a large picture, camera angles, arm controls, joints |
+| Simulation | Drive a simulated arm on a table with a cube and a bin, or a pencil and a holder: a large picture, camera angles, arm controls, joints |
 | Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
 | Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
@@ -578,7 +583,8 @@ page then shows the episode, with **Stop** beside the next step:
    holds its position at the end. **Go to start** plays it once more.
 
 In an episode that was recorded in simulation the cube is put back where it was. The page says so
-when something is different: another version of the scene, a gripper that is turned differently, or
+when something is different: another scene (then only the arm moves; the page says which scene to
+choose), another version of the scene, a gripper that is turned differently, or
 a cube that could not be put in its place. An episode of the real arm moves only the arm: its
 objects are not in the simulation.
 

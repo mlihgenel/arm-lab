@@ -384,6 +384,17 @@ def test_an_arm_that_is_stuck_far_from_the_start_does_not_start(rig):
     assert rig.worker.snapshot().replay.message is None
 
 
+def test_how_the_last_replay_ended_is_forgotten_when_the_arm_connects_again(rig):
+    playing(rig)
+    assert isinstance(rig.worker.request_stop("s").result(timeout=1), Ack)
+    rig.cmd(C.DISCONNECT)
+    assert rig.wait_for(lambda s: s.state is State.DISCONNECTED and s.replay.ended == "stop")
+    rig.cmd(C.CONNECT)
+    assert rig.wait_for(lambda s: s.state is State.IDLE)
+    status = rig.worker.snapshot().replay
+    assert status.id and status.ended is None
+
+
 def test_it_plays_the_episode_and_holds_at_the_end(rig):
     loaded = playing(rig)
     job = rig.worker.snapshot().job

@@ -416,6 +416,7 @@ def test_a_simulated_dataset_says_so_and_can_be_continued(make_rig):
     side = rig.side()
     assert side["source"] == "sim"
     assert side["sim"] == {
+        "scene": "cube",
         "scene_id": "fake_scene_v1",
         "mujoco": "0.0.fake",
         "gripper_turn": 270,

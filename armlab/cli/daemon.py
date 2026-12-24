@@ -37,6 +37,11 @@ def add_start_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--safety", default=None, help="safety YAML")
     p.add_argument("--sim", action="store_true", help="use a simulated follower")
+    p.add_argument(
+        "--scene",
+        default=None,
+        help="what is on the simulated table: cube or pencil (with --sim; it is kept)",
+    )
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
 
 
@@ -102,6 +107,15 @@ def requested_sim(entry: paths.DeviceEntry | None, sim: bool) -> bool:
             )
         return False
     return config.selected_device(entry.path, sim=sim).is_sim
+
+
+def check_scene(scene: str, sim: bool) -> None:
+    """ValueError: the scene cannot be chosen, and why."""
+    from armlab.sim.scene import validate_scene
+
+    validate_scene(scene)
+    if not sim:
+        raise ValueError("--scene is only for the simulated arm; add --sim")
 
 
 def matching_sim(record: dict, sim: bool) -> bool:
@@ -177,6 +191,8 @@ def _start(args: argparse.Namespace) -> int:
     try:
         entry, port = _resolve(args)
         sim = requested_sim(entry, getattr(args, "sim", False))
+        if (scene := getattr(args, "scene", None)) is not None:
+            check_scene(scene, sim)
     except (paths.DeviceNotFound, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -192,6 +208,13 @@ def _start(args: argparse.Namespace) -> int:
             snap = status_json(int(running["port"]), timeout=1.0)
             if not running.get("verified", True) or snap is None or not matching_sim(snap, sim):
                 print("error: cannot verify the running simulation agent", file=sys.stderr)
+                return 1
+            if scene is not None and snap.get("sim_scene") != scene:
+                print(
+                    f"error: the simulation is running with the {snap.get('sim_scene')} scene; "
+                    "choose the scene on its Simulation page, or run armlab stop first",
+                    file=sys.stderr,
+                )
                 return 1
         print(f"Agent already running (pid {running['pid']}, port {running['port']}).")
         return 0
@@ -222,6 +245,8 @@ def _start(args: argparse.Namespace) -> int:
         cmd += ["--mock-setup"]
     if sim:
         cmd += ["--sim"]
+    if scene is not None:
+        cmd += ["--scene", scene]
     if args.safety:
         cmd += ["--safety", str(args.safety)]
     log = console_log()
@@ -352,6 +377,12 @@ def restart(args: argparse.Namespace) -> int:
         except (paths.DeviceNotFound, OSError, ValueError):
             pass
     stop_args = argparse.Namespace(timeout=STOP_TIMEOUT_S)
+    if (scene := getattr(args, "scene", None)) is not None:
+        try:  # before the agent is stopped
+            check_scene(scene, sim)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     if sim:
         args = argparse.Namespace(**vars(args))
         args.sim = True

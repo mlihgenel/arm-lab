@@ -26,6 +26,7 @@ from armlab import datasets_tools, oscompat
 from armlab.gcutil import freeze_startup_objects
 from armlab.hw import lerobot_compat
 from armlab.hw.base import Positions
+from armlab.sim.scene import DEFAULT_SCENE
 from armlab.transfer_files import MIXED, SOURCES
 
 log = logging.getLogger(__name__)
@@ -308,6 +309,11 @@ def _source_problem(side: dict[str, Any], source: str, sim: dict[str, Any]) -> s
     if side.get("source") != "sim":
         return "the dataset was not recorded in simulation; record a new one"
     old = _dict(side.get("sim"))
+    if (name := scene_name(old)) != scene_name(sim):
+        return (
+            f"the dataset was recorded in the {name} scene, now it is the {scene_name(sim)} "
+            f"scene: disconnect and choose {name} on the Simulation page"
+        )
     if old.get("scene_id") != sim.get("scene_id"):
         return "the simulated scene changed since this dataset was recorded; record a new one"
     if old.get("gripper_turn") != sim.get("gripper_turn"):
@@ -475,6 +481,21 @@ def dataset_source(side: dict[str, Any]) -> str | None:
     return source if source in (*SOURCES, MIXED) else None
 
 
+def scene_name(sim: dict[str, Any]) -> str:
+    """The scene by name. Before scenes had names there was only the one with the cube."""
+    name = sim.get("scene")
+    return name if isinstance(name, str) and name else DEFAULT_SCENE
+
+
+def _sim_scene(side: dict[str, Any]) -> str | None:
+    """The scene of a dataset's simulated episodes; None without any, or in different ones."""
+    if "merged" in side:
+        parts = [_dict(s) for s in _list(_dict(side.get("merged")).get("sources"))]
+        names = {scene_name(_dict(s.get("sim"))) for s in parts if s.get("source") == "sim"}
+        return names.pop() if len(names) == 1 else None
+    return scene_name(_dict(side.get("sim"))) if side.get("source") == "sim" else None
+
+
 def _merged(side: dict[str, Any], total: int | None) -> dict[str, Any] | None:
     """What a merged dataset is made of, counted from the episodes it still has; None for others."""
     if "merged" not in side:
@@ -609,6 +630,7 @@ def list_datasets(
                         _number(meta.get("total_episodes"), count=True),
                         _number(meta.get("fps")),
                     ),
+                    "sim_scene": _sim_scene(side),
                     "successes": _successes(
                         _list(side.get("episodes")),
                         _number(meta.get("total_episodes"), count=True),
