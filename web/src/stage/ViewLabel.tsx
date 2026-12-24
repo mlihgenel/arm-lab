@@ -1,5 +1,5 @@
 import { command, useRefusal } from "../state/arm";
-import { useStatus } from "../state/panel";
+import { cameraProblem, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import css from "./Stage.module.css";
@@ -17,7 +17,7 @@ export function ViewLabel({ view }: { view: ViewId }) {
     return camera.primary && !camera.problem && status.camera.fps !== null && status.camera.fps !== undefined ? text.camera.fps(status.camera.fps) : "";
   }, "");
   const recording = useStatus((status) => name in status.cameras && status.job.phase === "recording", false);
-  const silent = useStatus((status) => Boolean(status.cameras[name]?.primary && status.camera.problem), false);
+  const silent = useStatus((status) => Boolean(cameraProblem(status, name)), false);
   const refused = useRefusal("camera_reconnect");
   return (
     <div className={css.label}>

@@ -291,7 +291,7 @@ def test_build_sim_and_camera_observe_dup_and_stale():
     )
     arm_dup.connect()
     try:
-        assert arm_dup.connect_extra_cameras("front") == {}
+        arm_dup.open_extra_camera("wrist")
         _wait_until(lambda: arm_dup.camera_ages()["front"] is not None)
         obs1 = arm_dup.observe()
         assert obs1["front"].shape == (24, 32, 3)
@@ -299,7 +299,7 @@ def test_build_sim_and_camera_observe_dup_and_stale():
         obs2 = arm_dup.observe()
         assert obs2["front"].shape == (24, 32, 3)
         assert arm_dup.dup_frames >= 2
-        arm_dup.disconnect_extra_cameras("front")
+        arm_dup.close_extra_camera("wrist")
     finally:
         arm_dup.disconnect(torque_off=True)
 

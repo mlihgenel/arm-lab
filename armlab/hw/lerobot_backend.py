@@ -279,35 +279,20 @@ class LeRobotArm:
             obs[key] = frame
         return obs
 
-    def connect_extra_cameras(self, primary: str | None) -> dict[str, str]:
-        """Open every configured camera but the primary one, which the worker owns (and can
-        reopen on its own). Returns ``{camera: why}`` for the ones that did not open."""
-        failed: dict[str, str] = {}
-        for key, cam in self.dev.cameras.items():
-            if key == primary:
-                continue
-            try:
-                self._check_camera_release(key, cam)
-                if not cam.is_connected:
-                    cam.connect()
-            except Exception as exc:  # noqa: BLE001 - one dead camera must not stop the others
-                failed[key] = f"{type(exc).__name__}: {exc}"
-        return failed
+    def open_extra_camera(self, key: str) -> None:
+        """Open a camera other than the primary one (which has its own object, LeRobotCamera)."""
+        cam = self.dev.cameras[key]
+        self._check_camera_release(key, cam)
+        if not cam.is_connected:
+            cam.connect()
 
-    def disconnect_extra_cameras(self, primary: str | None) -> bool:
+    def close_extra_camera(self, key: str) -> None:
         if self._dev is None:
-            return True
-        released = True
-        for key, cam in self._dev.cameras.items():
-            if key == primary:
-                continue
-            try:  # also after the device vanished: the reader thread may outlive the connection
-                self._disconnect_camera(key, cam)
-            except Exception as exc:  # noqa: BLE001
-                released = False
-                log.warning("camera %s disconnect failed: %s", key, exc)
-        self._seen_stamps.clear()
-        return released
+            return
+        try:  # also after the device vanished: the reader thread may outlive the connection
+            self._disconnect_camera(key, self._dev.cameras[key])
+        finally:
+            self._seen_stamps.pop(key, None)
 
     def _check_camera_release(self, key: str, cam: Any, *, closing: bool = False) -> None:
         if key not in self._unreleased_cameras:

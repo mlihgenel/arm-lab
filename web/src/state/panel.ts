@@ -68,6 +68,12 @@ export async function control(action: "take" | "release", quiet = false) {
   }
 }
 
+/** What is wrong with a camera, "" if nothing. The primary one has a longer explanation of its own. */
+export function cameraProblem(status: PanelStatus, name: string): string {
+  const camera = status.cameras[name];
+  return (camera?.primary ? status.camera.problem : camera?.problem) ?? "";
+}
+
 /** Every status passes here. A page that just opened takes control when nobody has it: with one
  * tab there is nothing to choose. It tries once, so control that is released later stays free. */
 export function receive(status: PanelStatus) {

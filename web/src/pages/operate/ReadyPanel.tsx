@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { PanelStatus, RobotDescription } from "../../api/types.gen";
 import { command, connected, refusal, useRefusal } from "../../state/arm";
 import { useConfig, type Config } from "../../state/config";
-import { usePanel, useStatus } from "../../state/panel";
+import { cameraProblem, usePanel, useStatus } from "../../state/panel";
 import { useRobot } from "../../state/robot";
 import { text } from "../../text/en";
 import { Button, CheckList, Panel, type CheckItem } from "../../ui";
@@ -46,10 +46,10 @@ export function readiness(status: PanelStatus, config: Config | null, robot: Rob
   return items;
 }
 
-/** The camera that can be opened again gets a button. */
+/** A camera that can be opened again gets a button. */
 export function withReopen(items: CheckItem[], status: PanelStatus): CheckItem[] {
-  if (refusal("camera_reconnect", { link: "open", status }) || !status.camera.problem) return items;
-  return items.map((item) => (status.cameras[item.key.replace(/^camera\./, "")]?.primary
+  if (refusal("camera_reconnect", { link: "open", status })) return items;
+  return items.map((item) => (item.key.startsWith("camera.") && cameraProblem(status, item.key.slice("camera.".length))
     ? { ...item, fix: { label: text.camera.reopen, run: () => void command("camera_reconnect") } } : item));
 }
 

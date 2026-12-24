@@ -343,7 +343,8 @@ class SimArm:
         self.overview.disconnect()
         if self.camera is not None:
             self.camera[1].disconnect()
-        self.disconnect_extra_cameras(self.camera[0] if self.camera else None)
+        for cam in self.extra_cameras.values():
+            cam.disconnect()
 
         with self._cond:
             self._closing = True
@@ -557,14 +558,11 @@ class SimArm:
                 obs[key] = frame
         return obs
 
-    def connect_extra_cameras(self, primary: str | None) -> dict[str, str]:
-        for cam in self.extra_cameras.values():
-            cam.connect()
-        return {}
+    def open_extra_camera(self, key: str) -> None:
+        self.extra_cameras[key].connect()
 
-    def disconnect_extra_cameras(self, primary: str | None) -> None:
-        for cam in self.extra_cameras.values():
-            cam.disconnect()
+    def close_extra_camera(self, key: str) -> None:
+        self.extra_cameras[key].disconnect()
 
     def camera_ages(self) -> dict[str, float | None]:
         if self.camera is None:

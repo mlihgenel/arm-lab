@@ -256,7 +256,8 @@ new episode does not start while the camera sends no frames.
 
 The agent reopens a camera that went silent by itself, without touching the arms: teleoperation
 goes on meanwhile. If it cannot, it tries again after 2, 5, 10 and then every 30 seconds, and the
-**Reconnect camera** button tries at once. The Diagnostics page counts the drops; a camera that drops
+**Reconnect camera** button tries at once. Further cameras come back in the same way, but while a
+recording is open only when you ask for it: **Reopen** in the new panel, or disconnect and connect. The Diagnostics page counts the drops; a camera that drops
 repeatedly usually has a bad cable.
 
 ### Arms, calibration and log (Diagnostics)

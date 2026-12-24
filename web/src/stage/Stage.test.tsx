@@ -98,6 +98,16 @@ test("a silent camera offers Reopen", async () => {
   expect(fetch).toHaveBeenCalledWith("/api/cmd", expect.objectContaining({ body: expect.stringContaining("camera_reconnect") }));
 });
 
+test("a silent second camera offers Reopen, and only that one", async () => {
+  resetPanel({ cameras: { front: front.front, wrist: { ...front.front, primary: false, problem: "no frames", ready: false } } });
+  const fetch = vi.fn(async () => ack("camera_reconnect"));
+  vi.stubGlobal("fetch", fetch);
+  await open();
+  expect(screen.queryByRole("button", { name: "Reopen front" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Reopen wrist" }));
+  expect(fetch).toHaveBeenCalledWith("/api/cmd", expect.objectContaining({ body: expect.stringContaining("camera_reconnect") }));
+});
+
 test("odd camera names work", async () => {
   const odd = 'front "x"/ü';
   resetPanel({ cameras: { [odd]: front.front } });

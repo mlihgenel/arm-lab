@@ -27,6 +27,7 @@ from typing import Any
 from armlab import __version__, oscompat, preload, replay, serialports
 from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
+from armlab.extracameras import ExtraCameras
 from armlab.hub import check_request
 from armlab.hw import lerobot_compat
 from armlab.hw.base import (
@@ -132,17 +133,19 @@ CAMERA_WAIT_LOG_MS = 150
 CAMERA_SILENT_S = 3.0  # no new frame for this long outside a recording -> camera warning
 CAMERA_VERIFY_S = 2.0  # a reopened camera must deliver a second, newer frame within this
 CAMERA_RETRY_S = (2.0, 5.0, 10.0, 30.0)  # waits between automatic reconnects; the last repeats
+EXTRA_CLOSE_TIMEOUT_S = 5.0  # longest wait for the cameras after the first one to close
 CAMERA_JOIN_TIMEOUT_S = 15.0  # longest wait for a running reconnect before the hardware closes
 CAMERA_SILENT_MSG = "Camera sends no frames: reconnecting. If it keeps failing, check its cable."
 
 
 def _extra_camera_msg(keys: list[str]) -> str:
-    # Only the primary camera is reopened by the agent; the others come back with the arm.
+    """While recording: these cameras are then reopened only when the user asks for it."""
     names = ", ".join(repr(k) for k in keys)
-    plural = "s" if len(keys) > 1 else ""
+    many = len(keys) > 1
     return (
-        f"Camera{plural} {names} send{'' if plural else 's'} no frames: check the cable, "
-        "then disconnect and connect again. No episode is recorded until it is back."
+        f"Camera{'s' if many else ''} {names} send{'' if many else 's'} no frames: check the "
+        f"cable, then reopen {'them' if many else 'it'}, or disconnect and connect again. "
+        "No episode is recorded until then."
     )
 
 
@@ -319,6 +322,7 @@ class Worker:
         self._camera_leaked: threading.Thread | None = None  # reconnect that would not finish
         self._camera_failures = 0  # reconnects in a row that did not work
         self._camera_retry_at = 0.0
+        self._extras = ExtraCameras(follower, retry_s=CAMERA_RETRY_S, verify_s=CAMERA_VERIFY_S)
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
         self._hold_failed = False  # the last hold did not reach the arm
@@ -942,6 +946,7 @@ class Worker:
         self._poll_background(now)
         self._check_client_gone(now)
         self._watch_camera(now)
+        self._watch_extra_cameras(now)
         if self._hw_connected and self._state in MONITORED:
             lead = self.leader.read_positions()
             self._trip_control_timeout(time.perf_counter())
@@ -1366,16 +1371,15 @@ class Worker:
         self._failure_hint = None
         self._error_msg = None
 
+    def _extra_camera_keys(self) -> list[str]:
+        """Every configured camera but the primary one, which the worker opens itself."""
+        if not hasattr(self.follower, "open_extra_camera"):
+            return []
+        return list(self.device.cameras)[1:]
+
     def _open_extra_cameras(self) -> None:
-        """Open every configured camera but the primary one. The agent reopens only the primary
-        camera by itself, so a failure here is reported by name and the arms stay usable."""
-        opener = getattr(self.follower, "connect_extra_cameras", None)
-        if opener is None or not self.device.cameras:
-            return
-        try:
-            failed = opener(next(iter(self.device.cameras)))
-        except Exception as exc:  # noqa: BLE001
-            failed = {k: str(exc) for k in list(self.device.cameras)[1:]}
+        """A failure here is reported by name; the arms stay usable, and it is tried again."""
+        failed = self._extras.open(self._extra_camera_keys(), time.perf_counter())
         for key, why in failed.items():
             log.warning("camera %s could not be opened: %s", key, why)
         if failed:
@@ -1419,14 +1423,8 @@ class Worker:
                 log.warning("disconnect failed: %s", exc)
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)  # stop peeking before the camera goes away
-        closer = getattr(self.follower, "disconnect_extra_cameras", None)
-        if closer is not None:
-            try:
-                if closer(next(iter(self.device.cameras), None)) is False:
-                    self._release_failed = True
-            except Exception as exc:  # noqa: BLE001
-                self._release_failed = True
-                log.warning("closing the other cameras failed: %s", exc)
+        if not self._extras.close(EXTRA_CLOSE_TIMEOUT_S):
+            self._release_failed = True
         if self.camera is not None and not self._camera_is_leaked():
             try:
                 self.camera.disconnect()
@@ -1587,10 +1585,16 @@ class Worker:
         lost = self._rec is not None and self._rec.camera_note
         limit = OBS_MAX_FRAME_AGE_MS / 1000 if lost else CAMERA_SILENT_S
         silent = self._silent_extra_cameras(limit)
-        return _extra_camera_msg(silent) if silent else None
+        if not silent or self._rec is not None:
+            return _extra_camera_msg(silent) if silent else None
+        why = [e for k in silent if (e := self._extras.error(k))]
+        names = f"camera{'s' if len(silent) > 1 else ''} {', '.join(map(repr, silent))}"
+        if why:
+            return f"Could not open {names}: {'; '.join(why)}. Trying again; check the cable."
+        return f"No frames from {names}: reopening. If this stays, check the cable."
 
     def _primary_camera_trouble(self) -> str | None:
-        """The same for the primary camera only: the one the agent can reopen by itself."""
+        """The same for the primary camera only."""
         if self.camera is None or not self._hw_connected:
             return None
         if self._camera_problem:
@@ -1644,16 +1648,31 @@ class Worker:
         return lost
 
     def _camera_reconnect(self, cmd: Command) -> Result:
-        """The panel's button: reopen the camera now instead of waiting for the next retry."""
+        """The panel's button: reopen what is silent now instead of waiting for the next retry (the
+        primary camera if all of them deliver)."""
         if self.camera is None:
             return self._err(cmd, ErrorCode.RANGE, "no camera in the device file")
         if not self._hw_connected:
             return self._err(cmd, ErrorCode.BUSY, "hardware not connected")
         if self._state == State.RESETTING and self._phase != "ready":
             return self._err(cmd, ErrorCode.BUSY, "only between episodes")
-        self._camera_failures = 0
-        self._start_camera_job()
+        silent = self._silent_extra_cameras(OBS_MAX_FRAME_AGE_MS / 1000)
+        self._extras.reopen(silent, time.perf_counter(), at_once=True)
+        if not silent or self._primary_camera_trouble() is not None:
+            self._camera_failures = 0
+            self._start_camera_job()
         return self._ack(cmd)
+
+    def _watch_extra_cameras(self, now: float) -> None:
+        """Reopen the other cameras too, but by itself only without a recording: there the user
+        decides when (``camera_reconnect``), so that no camera changes between two episodes."""
+        self._extras.collect(now)
+        if (
+            self._hw_connected
+            and self._rec is None
+            and self._state not in (State.DISCONNECTED, State.CONNECTING, State.PARKING)
+        ):
+            self._extras.reopen(self._silent_extra_cameras(CAMERA_SILENT_S), now)
 
     def _watch_camera(self, now: float) -> None:
         """Collect a finished reconnect, or start one when the camera went silent.

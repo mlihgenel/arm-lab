@@ -52,6 +52,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A second camera that stops is reopened by itself, like the first one; before, it came back only after disconnecting the arms. While a recording is open it waits for your **Reopen**.
+- A second camera that hangs no longer holds up Disconnect.
 - The emergency stop works with any number of panel tabs open. With the camera shown in six tabs of one browser, the browser held the request back. Tabs in the background now let go of the camera, and at most four tabs of a browser show it.
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 - A trained model that was deleted from the Hub is no longer checked again and again.

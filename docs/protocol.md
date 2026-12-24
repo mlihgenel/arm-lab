@@ -174,7 +174,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `replay_home` | `{"replay": id}` | move slowly to the first pose of the loaded episode. Simulated and mock arm only, a real arm answers `unsupported` |
 | `replay_start` | `{"replay": id}` | play the loaded episode: its recorded goals, at its own speed, no joint faster than `policy_max_speed`. `busy` unless `replay.at_start`. The simulated cube is first put where it was. `stop`, `estop` and the end of the episode all hold the arm in place with torque on. Simulated and mock arm only, a real arm answers `unsupported` |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded", "angle"?: "behind"\|"side"\|"top"}` | any subset; applied while running, recording is not affected; `view` and `angle` are simulation only |
-| `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
+| `camera_reconnect` | — | reopen the silent cameras now, in the background (IDLE, TELEOP, or between episodes); if all of them deliver, the primary one. The ack means it started, the outcome shows in `camera.problem` and `cameras`. The agent also does this by itself: the primary camera whenever no episode runs, the others only without a recording |
 
 Replies:
 
@@ -294,8 +294,9 @@ A command that the current state does not list is refused with `busy` (`camera_r
   `camera.age_ms` and `camera.problem`), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
   empty while disconnected. `ready` is the agent's own answer to "would a recording observation get
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
-and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
-  camera is named in the warning, and no episode is recorded until it delivers frames again.
+and the agent's refusal all follow it. `problem` means silent for seconds. A silent second camera is
+  named in the warning and reopened by the agent, but during a recording only by `camera_reconnect`; no
+  episode is recorded until it delivers frames again.
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
 - `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
