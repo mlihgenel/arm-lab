@@ -104,6 +104,7 @@ export interface StatusSnapshot {
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   transitioning: boolean;
+  switch: SwitchStatus | null;
   generation: number;
   hz: number | null;
   worker_stale: boolean;
@@ -148,6 +149,17 @@ export interface StatusSnapshot {
   metrics: {
     [k: string]: number | null;
   };
+}
+/**
+ * The way from the real arm to the simulated one or back (``POST /api/target``).
+ *
+ * How it ended is kept until the next command.
+ */
+export interface SwitchStatus {
+  id: string;
+  to: "sim" | "real";
+  step: "stopping" | "parking" | "releasing" | "starting" | "connecting" | "done" | "failed";
+  message: string | null;
 }
 export interface HealthSampleStatus {
   age_ms: number | null;
@@ -319,6 +331,7 @@ export interface PanelStatus {
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   transitioning: boolean;
+  switch: SwitchStatus | null;
   generation: number;
   hz: number | null;
   worker_stale: boolean;

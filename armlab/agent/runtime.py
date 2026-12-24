@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from armlab import config, paths, settings
+from armlab.agent.conflict import OperationRunning, RuntimeConflict
+from armlab.agent.switch import TargetSwitch
 from armlab.config import SIM_INSTALL, SafetyConfig, selected_device
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
@@ -22,10 +24,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 TRANSITION_SHUTDOWN_TIMEOUT_S = 5.0
-
-
-class RuntimeConflict(RuntimeError):
-    """An incompatible operation or mode; the panel should show the reason."""
 
 
 class AgentRuntime:
@@ -81,6 +79,7 @@ class AgentRuntime:
         self._generation = 0
         self._saved: tuple[dict, dict] | None = None
         self._setup_profile: dict | None = None
+        self._switch = TargetSwitch(self)
 
     def _import_root(self):
         device = getattr(self._worker, "device", None)
@@ -166,6 +165,7 @@ class AgentRuntime:
                 "transitioning": self._transitioning,
                 "generation": self._generation,
                 "clients": self._clients,
+                "switch": self._switch.status(),
             }
             if self._blocked:
                 updates.update(
@@ -198,6 +198,10 @@ class AgentRuntime:
         if self._blocked:
             return True, "Hardware release not confirmed. Restart the agent."
         return True, None
+
+    def sim_switch_info(self) -> tuple[bool, str | None]:
+        with self._lock:
+            return self._sim_switch_info()
 
     def public_config(self) -> dict:
         with self._lock:
@@ -254,7 +258,22 @@ class AgentRuntime:
         with self.operation(setup=True) as wizard:
             return getattr(wizard, method)(*args)
 
+    def switch_target(self, to: str, leave: str | None) -> str:
+        """Go to the simulated or the real arm: park, let go, change. Progress is in the status."""
+        self._require_managed()
+        return self._switch.start(to, leave)
+
     def submit(self, cmd: Command) -> Future:
+        if self._switch.active:
+            message = "The arm is being switched. Wait a moment, or press Stop."
+            return self._completed(
+                ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=message)
+            )
+        self._switch.forget()
+        return self.submit_for_switch(cmd)
+
+    def submit_for_switch(self, cmd: Command) -> Future:
+        """Past the gate that keeps others out while the arm is being switched."""
         with self._lock:
             try:
                 self._check_available()
@@ -327,10 +346,16 @@ class AgentRuntime:
             stop_setup()
         return future
 
+    def stop_worker_motion(self, cmd_id: str) -> Future:
+        """A stop that belongs to the switch itself, and does not give it up."""
+        return self._safety_request(cmd_id, estop=False)
+
     def request_estop(self, cmd_id: str) -> Future:
+        self._switch.cancel("Emergency stop.")
         return self._safety_request(cmd_id, estop=True)
 
     def request_stop(self, cmd_id: str) -> Future:
+        self._switch.cancel("Stopped.")
         return self._safety_request(cmd_id, estop=False)
 
     def set_clients(self, n: int) -> None:
@@ -339,6 +364,8 @@ class AgentRuntime:
             self._worker.set_clients(n)
 
     def client_gone(self) -> None:
+        if self._switch.cancel("The panel that had control was closed."):
+            self.stop_worker_motion("client-gone")  # whoever could stop it has just left
         with self._lock:
             worker = self._worker
             if self._transitioning:
@@ -407,12 +434,14 @@ class AgentRuntime:
 
     @contextlib.contextmanager
     def _transition(self, *, setup: bool, cancel: bool = False):
+        if self._switch.active and not self._switch.mine():
+            raise RuntimeConflict("The arm is being switched. Wait a moment.")
         with self._lock:
             self._check_available()
             if (self._wizard is not None) != setup:
                 raise RuntimeConflict("The agent is not in the required mode.")
             if self._operations or any(not fut.done() for fut in self._commands):
-                raise RuntimeConflict("Another operation is still running. Wait a moment.")
+                raise OperationRunning("Another operation is still running. Wait a moment.")
             if setup:
                 if cancel:
                     if self._setup_profile is None or self.entry is None:
@@ -757,6 +786,8 @@ class AgentRuntime:
     def shutdown(self) -> None:
         with self._lock:
             self._closing = True
+        if self._switch.cancel("The agent is shutting down."):
+            self._switch.join(TRANSITION_SHUTDOWN_TIMEOUT_S)
         timed_out = not self._transition_done.wait(TRANSITION_SHUTDOWN_TIMEOUT_S)
         if timed_out:
             log.warning("mode transition did not finish before shutdown; closing active owner")

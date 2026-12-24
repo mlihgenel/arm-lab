@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/http";
-import { command, useRefusal } from "../state/arm";
+import { command, switching, useRefusal } from "../state/arm";
 import { useConfig } from "../state/config";
-import { notify, useSession, useStatus } from "../state/panel";
+import { dismiss, notify, useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button, Dialog, Segmented } from "../ui";
 
@@ -39,25 +39,55 @@ export function Disconnect() {
   </>;
 }
 
-/** Simulated or real arm. Switching connects and moves nothing. */
+const switchable = (state: string) => ["DISCONNECTED", "IDLE", "TELEOP", "ERROR"].includes(state);
+
+/** How the real arm lets go before the simulated one takes over. */
+function AskSwitch({ onGo, onClose }: { onGo: (leave: "rest" | "release") => void; onClose: () => void }) {
+  const state = useStatus((status) => status.state, "DISCONNECTED");
+  const rested = useStatus((status) => status.rest.valid, false);
+  const over = !switchable(state) || state === "DISCONNECTED";
+  useEffect(() => { if (over) onClose(); }, [over, onClose]); // an old question
+  const parks = state !== "ERROR" && rested;
+  return (
+    <Dialog title={text.target.ask} onClose={onClose} actions={<>
+      <Button onClick={onClose}>{words.cancel}</Button>
+      <Button variant="danger" onClick={() => onGo("release")}>{text.target.now}</Button>
+      {parks && <Button variant="primary" onClick={() => onGo("rest")}>{text.target.parkFirst}</Button>}</>}>
+      {state === "TELEOP" && `${text.target.teleop} `}
+      {parks ? text.target.rest : `${state === "ERROR" ? words.still : words.noRest} ${words.drop}`}
+    </Dialog>
+  );
+}
+
+/** Simulated or real arm. The agent parks, lets go and changes; only the simulated arm connects by itself. */
 export function TargetSwitch() {
   const config = useConfig();
   const { operator } = useSession();
   const sim = useStatus((status) => status.sim, false);
   const state = useStatus((status) => status.state, "CONNECTING");
-  const changing = useStatus((status) => status.transitioning, false);
+  const changing = useStatus((status) => status.transitioning || switching(status), false);
   const [busy, setBusy] = useState(false);
+  const [asking, ask] = useState(false);
+  const close = useCallback(() => ask(false), []);
   if (!config?.sim_switch_available) return null;
   const why = busy || changing ? text.why.wait : config.sim_switch ? config.sim_switch : !operator ? text.why.control
-    : state === "ESTOP" ? text.why.states.ESTOP : state !== "DISCONNECTED" ? text.why.disconnect : undefined;
-  async function change(to: "sim" | "real") {
-    if ((to === "sim") === sim) return;
+    : switchable(state) ? undefined : text.why.states[state];
+  async function go(to: "sim" | "real", leave: "rest" | "release" | null) {
+    ask(false);
     setBusy(true);
-    try { await api("/api/sim", { method: "POST", body: { sim: to === "sim" }, timeout: 15_000 }); } catch (error) {
-      notify({ text: (error as Error).message, source: "target" });
-    }
+    try {
+      await api("/api/target", { method: "POST", body: { to, leave }, timeout: 15_000 });
+      dismiss(({ source }) => source === "target");
+    } catch (error) { notify({ text: (error as Error).message, source: "target" }); }
     setBusy(false);
   }
-  return <Segmented label={text.target.label} value={sim ? "sim" : "real"} disabled={Boolean(why)} title={why} onChange={(to) => void change(to)}
-    options={[{ value: "sim", label: text.target.sim }, { value: "real", label: text.target.real }]} />;
+  function choose(to: "sim" | "real") {
+    if ((to === "sim") === sim) return;
+    if (to === "sim" && state !== "DISCONNECTED") ask(true); else void go(to, null);
+  }
+  return <>
+    <Segmented label={text.target.label} value={sim ? "sim" : "real"} disabled={Boolean(why)} title={why} onChange={choose}
+      options={[{ value: "sim", label: text.target.sim }, { value: "real", label: text.target.real }]} />
+    {asking && <AskSwitch onClose={close} onGo={(leave) => void go("sim", leave)} />}
+  </>;
 }

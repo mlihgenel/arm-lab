@@ -264,6 +264,18 @@ class HealthSampleStatus(BaseModel):
     live: bool = False
 
 
+class SwitchStatus(BaseModel):
+    """The way from the real arm to the simulated one or back (``POST /api/target``).
+
+    How it ended is kept until the next command.
+    """
+
+    id: str
+    to: Literal["sim", "real"]
+    step: Literal["stopping", "parking", "releasing", "starting", "connecting", "done", "failed"]
+    message: str | None = None  # why it failed
+
+
 class StatusSnapshot(BaseModel):
     type: Literal["status"] = "status"
     v: int = SCHEMA_VERSION
@@ -275,6 +287,7 @@ class StatusSnapshot(BaseModel):
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
     sim_scene: str | None = None  # "cube" or "pencil"; None with a real arm
     transitioning: bool = False
+    switch: SwitchStatus | None = None
     generation: int = 0
     hz: float | None = None
     worker_stale: bool = False

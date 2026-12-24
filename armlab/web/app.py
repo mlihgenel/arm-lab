@@ -418,6 +418,24 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
         return await answer(switch, request)
 
+    @app.post("/api/target")
+    async def switch_target(request: Request) -> JSONResponse:
+        """Park, let go and change to the other arm; how far it is stands in the status."""
+        body = _parse_json(await request.body())
+        if (
+            not isinstance(body, dict)
+            or body.keys() != {"to", "leave"}
+            or body["to"] not in ("sim", "real")
+            or body["leave"] not in ("rest", "release", None)
+        ):
+            return _json({"ok": False, "error": "to: sim or real; leave: rest, release, null"}, 400)
+        try:
+            found = await run_in_threadpool(runtime.switch_target, body["to"], body["leave"])
+        except RuntimeConflict as exc:
+            code = getattr(exc, "code", "unavailable")
+            return _json({"ok": False, "error": str(exc), "code": code}, 409)
+        return _json({"ok": True, "switch": found}, 202)
+
     @app.post("/api/settings/device")
     async def save_device(request: Request):
         def save(body):

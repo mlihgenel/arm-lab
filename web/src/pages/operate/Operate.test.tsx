@@ -155,15 +155,6 @@ test("the disconnect question closes when the arm starts to move", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("simulation and real arm are switched in the top bar, only while disconnected", async () => {
-  await show({ state: "DISCONNECTED" });
-  await userEvent.click(screen.getByRole("radio", { name: "Simulation" }));
-  expect(sent).toContainEqual({ path: "/api/sim", body: { sim: true } });
-  expect(commands()).toEqual([]); // switching connects nothing
-  become({ state: "IDLE" });
-  expect((screen.getByRole("radio", { name: "Simulation" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByRole("radiogroup", { name: "Arm" }).getAttribute("title")).toBe("Disconnect first.");
-});
 test("a device without a real arm has nothing to switch", async () => {
   config.sim_switch_available = false;
   await show({ sim: true, state: "DISCONNECTED" });

@@ -53,6 +53,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
 | POST | `/api/sim` | Operator only. Switch between real arm and simulation (`{sim: true\|false}` -> `{sim}`) while disconnected and idle; 400 on non-boolean, 409 when busy, in setup, missing MuJoCo, or on built-in `sim` |
+| POST | `/api/target` | Operator only. Go to the other arm in one request, also while connected: `{to: "sim"\|"real", leave: "rest"\|"release"\|null}` -> 202 `{switch}`. It stops teleop, moves the real arm to its rest pose (`rest`) or lets it go where it is (`release`), changes, and connects the simulated arm; the real arm is never connected. Progress, and why it ended, is `switch` in the status. A stop, an E-STOP or a closed tab gives it up. 409 with `code`: `needs_choice` (connected, `leave` missing), `needs_rest`, `busy`, `locked`, `unavailable` |
 | POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
 | POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
 | GET | `/api/status` | Current `StatusSnapshot` |

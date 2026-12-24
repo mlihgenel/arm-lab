@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
-import { command, refusal, stop, stoppable, useRefusal } from "../../state/arm";
+import { command, refusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
 import { usePanel, useStatus } from "../../state/panel";
 import { text } from "../../text/en";
@@ -74,16 +74,26 @@ export function Actions({ settled }: { settled: boolean }) {
   </>;
 }
 
+/** The agent changes from one arm to the other: which step, and nothing to press but Stop. */
+function Switching() {
+  const change = useStatus((status) => status.switch, null);
+  if (!change) return null;
+  const words = text.target;
+  return <p className={css.doing} role="status"><strong>{change.to === "sim" ? words.toSim : words.toReal}</strong>
+    <span>{change.step === "starting" && change.to === "real" ? words.startingReal : words.steps[change.step]}</span></p>;
+}
+
 /** What the arm does and what it can do next. Stop keeps its place and never needs control. */
 export function Dock({ page }: { page: Page }) {
   const state = useStatus((status) => status.state, "DISCONNECTED");
   const replay = useStatus((status) => Boolean(status.replay.id), false);
   const settled = useSettled(useStatus((status) => `${state} ${status.job.phase} ${status.replay.id} ${status.replay.at_start}`, ""));
   const discards = useStatus((status) => status.job.phase === "recording", false);
+  const changing = useStatus(switching, false);
   const moving = state === "REPLAY" || state === "PARKING";
   const recording = ["RECORDING", "RESETTING", "SAVING", "TELEOP", "POLICY"].includes(state);
   return <>
-    {page === "run" ? <RunDock /> : page === "record" && !(replay && moving) ? <RecordDock settled={settled} /> : replay && !recording ? <ReplayDock settled={settled} /> : <Actions settled={settled} />}
-    <Button size="l" className={css.stop} disabled={!stoppable(state)} onClick={() => void stop()}>{discards ? text.stop.discard : text.stop.label}</Button>
+    {changing ? <Switching /> : page === "run" ? <RunDock /> : page === "record" && !(replay && moving) ? <RecordDock settled={settled} /> : replay && !recording ? <ReplayDock settled={settled} /> : <Actions settled={settled} />}
+    <Button size="l" className={css.stop} disabled={!stoppable(state) && !changing} onClick={() => void stop()}>{discards ? text.stop.discard : text.stop.label}</Button>
   </>;
 }

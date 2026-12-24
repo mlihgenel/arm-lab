@@ -8,6 +8,8 @@ import { dismiss, notify, usePanel } from "./panel";
 export type State = PanelStatus["state"];
 const STOPPABLE: readonly State[] = ["TELEOP", "PARKING", "POLICY", "REPLAY", "RECORDING", "RESETTING", "SAVING"];
 export const stoppable = (state: State) => STOPPABLE.includes(state);
+/** The agent goes from the real arm to the simulated one, or back. */
+export const switching = (status: PanelStatus) => Boolean(status.switch && !["done", "failed"].includes(status.switch.step));
 export const connected = (state: State | "") => !["", "DISCONNECTED", "CONNECTING", "ERROR"].includes(state);
 
 interface Known { link: "connecting" | "open" | "lost"; status: PanelStatus | null }
@@ -18,7 +20,7 @@ export function refusal(command: CommandType, { link, status }: Known): string |
   if (link !== "open" || !status) return why.link;
   if (status.mode === "setup") return why.setup;
   if (status.worker_stale) return why.stale;
-  if (status.transitioning) return why.wait;
+  if (status.transitioning || switching(status)) return why.wait;
   if (!status.operator) return why.control;
   if ((allowed[status.state] as string[]).includes(command)) return null;
   return (status.state === "DISCONNECTED" || !allowed.DISCONNECTED.includes(command) ? why.states[status.state] : null)

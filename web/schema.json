@@ -1042,6 +1042,17 @@
           "default": false,
           "type": "boolean"
         },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "generation": {
           "default": 0,
           "type": "integer"
@@ -1218,6 +1229,7 @@
         "sim_gripper_turn",
         "sim_scene",
         "transitioning",
+        "switch",
         "generation",
         "hz",
         "worker_stale",
@@ -1604,6 +1616,17 @@
           "default": false,
           "type": "boolean"
         },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "generation": {
           "default": 0,
           "type": "integer"
@@ -1772,6 +1795,7 @@
         "sim_gripper_turn",
         "sim_scene",
         "transitioning",
+        "switch",
         "generation",
         "hz",
         "worker_stale",
@@ -1795,6 +1819,51 @@
         "versions",
         "metrics"
       ]
+    },
+    "SwitchStatus": {
+      "description": "The way from the real arm to the simulated one or back (``POST /api/target``).\n\nHow it ended is kept until the next command.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "to": {
+          "enum": [
+            "sim",
+            "real"
+          ],
+          "type": "string"
+        },
+        "step": {
+          "enum": [
+            "stopping",
+            "parking",
+            "releasing",
+            "starting",
+            "connecting",
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "to",
+        "step",
+        "message"
+      ],
+      "type": "object"
     }
   }
 }

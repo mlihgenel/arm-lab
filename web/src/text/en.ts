@@ -68,7 +68,16 @@ export const text = {
     fps: (fps: number) => `${Math.round(fps)} fps`, recording: "REC", reopen: "Reopen", reopenNamed: (name: string) => `Reopen ${name}`,
     picture: "Live view", rate: "Pictures per second", off0: "Off", width: "Width in pixels", snapshot: "Open one picture",
   },
-  target: { label: "Arm", sim: "Simulation", real: "Real arm" },
+  target: {
+    label: "Arm", sim: "Simulation", real: "Real arm", ask: "Switch to simulation?", teleop: "Teleop stops first.",
+    rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and switch” it drops where it is: hold it first.",
+    parkFirst: "Move to rest and switch", now: "Let go and switch", toSim: "Switching to simulation", toReal: "Switching to the real arm",
+    startingReal: "Getting the real arm ready…",
+    steps: {
+      stopping: "Stopping teleop…", parking: "Moving to the rest pose…", releasing: "Letting go…",
+      starting: "Starting the simulation…", connecting: "Connecting…",
+    } as Record<string, string>,
+  },
   disconnect: {
     button: "Disconnect", title: "Disconnect the arm?",
     rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and disconnect” it drops where it is: hold it first.",
