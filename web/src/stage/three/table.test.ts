@@ -1,5 +1,5 @@
-import { Box3, Mesh, MeshStandardMaterial, Vector3 } from "three";
-import { expect, test } from "vitest";
+import { Box3, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
+import { afterEach, expect, test, vi } from "vitest";
 import type { Scene3d } from "../../state/scene3d";
 import { Table } from "./table";
 
@@ -69,4 +69,53 @@ test("round things stand upright and have their size", () => {
   expect(high).toBe(0.1);
   expect(Math.max(wide!, deep!)).toBeCloseTo(0.06, 3);
   expect(size(table, "ball")[2]).toBeCloseTo(0.04, 3);
+});
+
+const [flat, ...rest] = scene.statics;
+const oak: Scene3d = { ...scene, statics: [{ ...flat!, geoms: [{ ...flat!.geoms[0]!, color: "#c8a47a", surface: "oak" }] }, ...rest] };
+const top = (table: Table) => ((table.root.getObjectByName("table")!.children[0] as Mesh).material as MeshStandardMaterial[])[4]!;
+afterEach(() => { vi.restoreAllMocks(); });
+
+test("the table has its surface when the picture is there, and its colour until then", () => {
+  let arrived = () => {};
+  const load = vi.spyOn(TextureLoader.prototype, "load").mockImplementation((_url, done) => {
+    const texture = new Texture<HTMLImageElement>();
+    arrived = () => done?.(texture);
+    return texture;
+  });
+  const changed = vi.fn();
+  const table = new Table(oak, changed);
+  expect(load.mock.calls[0]![0]).toBe("/static/assets/table/oak.png");
+  expect(top(table).map).toBeNull();
+  expect(top(table).color.getHexString()).toBe("c8a47a");
+  arrived();
+  const { map, color } = top(table);
+  expect(changed).toHaveBeenCalledOnce();
+  expect(color.getHexString()).toBe("ffffff"); // the picture has the colour
+  expect([map!.wrapS, map!.wrapT, map!.colorSpace]).toEqual([RepeatWrapping, RepeatWrapping, SRGBColorSpace]);
+  expect(map!.repeat.toArray()).toEqual([0.9, 0.9]); // one picture is a metre wide
+  table.setLook("dark");
+  expect(top(table).color.getHexString()).not.toBe("ffffff");
+  const freed = vi.spyOn(map!, "dispose");
+  table.dispose();
+  expect(freed).toHaveBeenCalledOnce();
+});
+
+test("a picture that comes after the table is gone is thrown away", () => {
+  const texture = new Texture<HTMLImageElement>();
+  let arrived = () => {};
+  vi.spyOn(TextureLoader.prototype, "load").mockImplementation((_url, done) => { arrived = () => done?.(texture); return texture; });
+  const changed = vi.fn();
+  const table = new Table(oak, changed);
+  table.dispose();
+  const freed = vi.spyOn(texture, "dispose");
+  arrived();
+  expect(freed).toHaveBeenCalledOnce();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+test("a built-in table asks for no picture", () => {
+  const load = vi.spyOn(TextureLoader.prototype, "load");
+  new Table(scene);
+  expect(load).not.toHaveBeenCalled();
 });

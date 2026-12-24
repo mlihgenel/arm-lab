@@ -1,16 +1,19 @@
 """What the panel draws of a simulated scene (``armlab.sim.scene3d``)."""
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from armlab.sim import scene
+from armlab.sim import scene, scenefile, scenelook
 from armlab.sim.scene3d import describe
 from armlab.web.app import create_app
 from armlab.web.sessions import PanelSessions
 from tests.test_panel_sessions import ORIGIN, issue, tab
 from tests.test_web_app import FakeWorker
+
+DESK = Path(__file__).parent / "fixtures/scenes/tidy-desk.yaml"
 
 
 @pytest.mark.parametrize("name", scene.SCENES)
@@ -68,3 +71,19 @@ def test_the_panel_asks_for_a_scene_by_name():
         assert client.get("/api/scene3d/cube", headers=credentials).json() == describe("cube")
         missing = client.get("/api/scene3d/nothing", headers=credentials)
         assert missing.status_code == 404 and "nothing" in missing.json()["error"]
+
+
+def test_the_table_of_a_user_scene_names_its_surface():
+    file = scenefile.parse(DESK.read_text(encoding="utf-8"))
+    (table,) = describe("desk", file)["statics"][0]["geoms"]
+    assert table["surface"] == "oak" and table["color"] == scenelook.MATERIALS["oak"]
+    others = [g for part in describe("desk", file)["statics"][1:] for g in part["geoms"]]
+    assert others and not any("surface" in geom for geom in others)
+    assert "surface" not in describe("cube")["statics"][0]["geoms"][0]
+
+
+def test_the_panel_can_load_every_surface():
+    with TestClient(create_app(FakeWorker(), sessions=None), base_url="http://127.0.0.1") as client:
+        for name in scenelook.MATERIALS:
+            answer = client.get(f"/static/assets/table/{name}.png")
+            assert answer.status_code == 200 and answer.headers["content-type"] == "image/png"

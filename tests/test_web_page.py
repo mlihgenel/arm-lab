@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from armlab.sim import scenelook
 from armlab.web import page
 from armlab.web.app import create_app
 from tests.panel_page import html
@@ -135,6 +136,7 @@ def test_wheel_contains_the_templates(tmp_path):
         for p in page.TEMPLATES.rglob("*.html")
     }
     assert parts and parts <= names
+    assert {f"armlab/web/static/assets/table/{n}.png" for n in scenelook.MATERIALS} <= names
 
 
 def test_the_sidebar_links_to_the_new_panel():

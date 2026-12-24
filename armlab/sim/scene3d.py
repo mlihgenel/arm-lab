@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from typing import Any
 
-from armlab.sim import scene, scenebuild
+from armlab.sim import scene, scenebuild, scenelook
 from armlab.sim.scenefile import SceneFile
 
 PHYSICS_ONLY = "3"  # the geom group of shapes that are only there to be touched
@@ -79,7 +79,10 @@ def _describe(name: str, xml: str, things: Iterable[str]) -> dict[str, Any]:
     statics, bodies = [], []
     for geom in world.findall("geom"):
         part = {"id": geom.get("name"), "pos": [0.0, 0.0, 0.0], "quat": UPRIGHT}
-        statics.append({**part, "geoms": [_geom(geom, meshes)]})
+        drawn = _geom(geom, meshes)
+        if geom.get("name") == "table" and (surface := scenelook.surface(root)) is not None:
+            drawn |= {"color": scenelook.MATERIALS[surface], "surface": surface}
+        statics.append({**part, "geoms": [drawn]})
     for thing in things:
         body = world.find(f"body[@name='{thing}']")
         assert body is not None

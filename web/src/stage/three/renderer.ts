@@ -108,7 +108,7 @@ export class StageRenderer {
   setTable(scene: Scene3d | null) {
     if (this.table?.scene === scene || (!this.table && !scene)) return;
     this.table?.dispose();
-    this.table = scene && new Table(scene);
+    this.table = scene && new Table(scene, () => this.draw());
     if (this.table) { this.table.setLook(this.theme); this.world.add(this.table.root); }
     this.look.setTable(scene !== null);
     this.placeObjects(true);

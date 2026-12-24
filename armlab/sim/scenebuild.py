@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from typing import Any, Protocol
 
-from armlab.sim import scene, scenefile
+from armlab.sim import scene, scenefile, scenelook
 from armlab.sim.scenefile import Container, Object, SceneFile
 
 log = logging.getLogger("armlab.sim.scenebuild")
@@ -35,7 +35,6 @@ APART = 0.005  # between any two things when an episode begins
 FINGERS = 0.025  # room for the gripper between the object to move and a container
 TRIES, STARTS = 100, 5  # the arm is not simulated while a place is looked for
 FULL = 3  # seeds in a row without a place: there is hardly any room
-MATERIALS = {"oak": "#c8a47a", "white": "#f5f5f5", "felt": "#4f6f64", "steel": "#aab0b8"}
 
 
 class NoPlace(RuntimeError):
@@ -284,9 +283,13 @@ def build_user_scene_xml(
     assert asset is not None and worldbody is not None
     if any(part.shape == "pencil" for part in file.objects):
         scene.add_pencil_mesh(asset)
-    scene.add_sky(asset)
     scene.set_picture_size(root, offwidth, offheight)
-    scene.add_light(worldbody, "0.9 0.9 0.9")
+    plain = file.look == "classic"  # only a built-in scene that is described as a file
+    if plain:
+        scene.add_sky(asset)
+        scene.add_light(worldbody, "0.9 0.9 0.9")
+    else:
+        scenelook.add_light_and_sky(root, file.look)
     scene.add_camera(
         worldbody,
         scene.OVERVIEW_CAMERA,
@@ -296,7 +299,10 @@ def build_user_scene_xml(
         scene.add_camera(worldbody, name, *view)
     _add_scene_camera(worldbody, file)
     half = (file.table.size[0] / 2, file.table.size[1] / 2, scene.TABLE_HALF[2])
-    scene.add_table(worldbody, half, _rgba(MATERIALS[file.table.material]))
+    scene.add_table(worldbody, half, _rgba(scenelook.MATERIALS[file.table.material]))
+    if not plain:
+        folder = None if meshdir is None else "textures"
+        scenelook.add_surface(root, file.table.material, folder)
     for container in file.containers:
         _add_container(worldbody, container)
     for part in file.objects:
@@ -357,7 +363,8 @@ class UserTable:
         content = scenefile.content(self.file)
         begins = {part["id"]: part["start"] for part in content["objects"]}
         task = (self.file.task.put, self.file.task.into)
-        rules = json.dumps([begins, task, WALL, APART, FINGERS], sort_keys=True)
+        surface = scenelook.fingerprint(self.file.table.material)
+        rules = json.dumps([begins, task, WALL, APART, FINGERS, surface], sort_keys=True)
         return scene.identity(build_user_scene_xml(self.file, meshdir="assets") + rules)
 
     def success(self, model: Any) -> scene.InBin:

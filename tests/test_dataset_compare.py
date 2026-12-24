@@ -519,6 +519,48 @@ def test_a_simulated_arm_has_no_calibration_to_compare(tmp_path, source):
     ]
 
 
+def in_look(look, material, **more):
+    file = {"look": look, "table": {"material": material}}
+    return {"source": "sim", "sim": {"scene": "desk", "scene_id": "x", "file": file, **more}}
+
+
+CUBE = {"source": "sim", "sim": {"scene": "cube", "scene_id": "y"}}
+
+
+def test_merging_two_looks_warns(tmp_path):
+    a = make(tmp_path, "a", side=in_look("studio", "oak"))
+    b = make(tmp_path, "b", seed=100, side=in_look("dusk", "oak"))
+    c = make(tmp_path, "c", seed=200, side=CUBE)
+    result = compare(a, b, c)
+    assert result.ok and messages(result.warnings, "look") == [
+        "The simulated scenes look different: studio light on oak (a), dusk light on oak (b), "
+        "built-in (c). A model sees the difference."
+    ]
+
+
+def test_one_look_is_nothing_to_warn_about(tmp_path):
+    a = make(tmp_path, "a", side=in_look("studio", "oak"))
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak", scene="other"))
+    real = make(tmp_path, "real", seed=200)
+    assert "look" not in codes(compare(a, b, real).warnings)
+
+
+def test_a_merged_dataset_has_the_looks_of_its_parts(tmp_path):
+    parts = [in_look("studio", "oak"), in_look("dusk", "felt"), in_look("studio", "oak")]
+    merged = {"source": "sim", "merged": {"sources": parts}}
+    a = make(tmp_path, "a", side=merged)
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak"))
+    (said,) = messages(compare(a, b).warnings, "look")
+    assert "dusk light on felt and studio light on oak (a), studio light on oak (b)" in said
+
+
+@pytest.mark.parametrize("sim", [None, 3, [], {"file": 3}, {"file": {"look": ["x"], "table": 4}}])
+def test_a_damaged_scene_record_has_no_look(tmp_path, sim):
+    a = make(tmp_path, "a", side={"source": "sim", "sim": sim})
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak"))
+    assert "look" not in codes(compare(a, b).warnings)
+
+
 def test_old_datasets_without_a_source_compare_their_calibration(tmp_path):
     paths = [
         make(tmp_path, n, seed=s, side={"calibration": {"follower": n * 64}})

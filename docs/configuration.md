@@ -102,8 +102,12 @@ cameras:
   on the bottom of the container, let go and still. `text` is suggested as the task of a recording.
 - `cameras.scene` is what a second camera sees: `from: behind`, `side` or `top`, or a place of its own
   with `pos`, `target` and `fov`.
-- `size`, `mass`, `color`, `table`, `look`, `cameras` and `turn` can be left out. `look` and the material
-  of the table only choose a plain colour for now.
+- `size`, `mass`, `color`, `table`, `look`, `cameras` and `turn` can be left out. A scene has at
+  most 20 objects and 20 containers.
+- `look` is the light: `studio` (bright and even), `workshop` (a lamp on one side) or `dusk` (low and
+  warm). The `material` of the table is `oak`, `white`, `felt` or `steel`. Both are in the recorded
+  pictures, so a model sees them: datasets with different looks can be merged, with a warning. The 3D
+  view of the panel has the same table, in its own light.
 
 A dataset keeps a copy of the scene it was recorded in. Once the scene has changed, more than its title or
 text, episodes cannot be added to that dataset: record a new one, or copy the file under another name first.

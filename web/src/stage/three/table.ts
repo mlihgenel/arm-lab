@@ -1,6 +1,6 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RingGeometry,
-  CylinderGeometry, SphereGeometry, type Object3D, type Vector3,
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
+  CylinderGeometry, SphereGeometry, SRGBColorSpace, TextureLoader, type Object3D, type Texture, type Vector3,
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Geom, Scene3d } from "../../state/scene3d";
@@ -38,13 +38,15 @@ export class Table {
   private readonly bodies = new Map<string, Group>();
   private readonly last = new Map<string, string>();
   private readonly surfaces: { material: MeshStandardMaterial; color: string }[] = [];
+  private theme: Theme = "light";
+  private gone = false;
   // The sides of the table are not shaded: a dark band there would run behind the panels.
   private readonly side = new MeshBasicMaterial({ color: LOOKS.light.bg });
   // The table is seen from one side: this shows how high the gripper is, and over what.
   private readonly ring = new Mesh(new RingGeometry(0.013, 0.016, 40), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.75, side: DoubleSide, depthWrite: false }));
   private readonly drop = new Mesh(new CylinderGeometry(0.0006, 0.0006, 1, 6), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.45, depthWrite: false }));
 
-  constructor(readonly scene: Scene3d) {
+  constructor(readonly scene: Scene3d, private readonly changed: () => void = () => {}) {
     for (const { id, pos, quat, geoms } of scene.statics) place(this.add(id, geoms, false), pos, quat);
     for (const { id, geoms } of scene.bodies) {
       const body = this.add(id, geoms, true);
@@ -62,7 +64,11 @@ export class Table {
     for (const geom of geoms) {
       const material = new MeshStandardMaterial({ color: geom.color, roughness: id === "table" ? 0.85 : 0.55 });
       const surface = id === "table";
-      if (surface) this.surfaces.push({ material, color: geom.color });
+      if (surface) {
+        const part = { material, color: geom.color };
+        this.surfaces.push(part);
+        if (geom.surface && geom.shape === "box") this.cover(part, geom.surface, geom.size);
+      }
       const { side } = this;
       const mesh = new Mesh(geometry(geom, loose), surface ? [side, side, side, side, material, side] : material); // top: +z
       mesh.castShadow = !surface;
@@ -72,6 +78,22 @@ export class Table {
     }
     this.root.add(group);
     return group;
+  }
+
+  /** The picture is as wide as a metre. It comes later: until then there is only the colour. */
+  private cover(part: { material: MeshStandardMaterial; color: string }, name: string, [width, depth]: number[]) {
+    new TextureLoader().load(`/static/assets/table/${encodeURIComponent(name)}.png`, (texture: Texture) => {
+      if (this.gone) { texture.dispose(); return; }
+      texture.wrapS = texture.wrapT = RepeatWrapping;
+      texture.repeat.set(width!, depth!);
+      texture.colorSpace = SRGBColorSpace;
+      texture.anisotropy = 8; // the table is seen from the side
+      part.material.map = texture;
+      part.material.needsUpdate = true;
+      part.color = "#ffffff"; // the picture has the colour
+      this.setLook(this.theme);
+      this.changed();
+    });
   }
 
   /** True when something moved. An object that is not told is not shown. */
@@ -101,6 +123,7 @@ export class Table {
   }
 
   setLook(theme: Theme) {
+    this.theme = theme;
     this.side.color.setHex(LOOKS[theme].bg);
     for (const { material, color } of this.surfaces) {
       material.color = new Color(color);
@@ -109,6 +132,8 @@ export class Table {
   }
 
   dispose() {
+    this.gone = true;
+    for (const { material } of this.surfaces) material.map?.dispose();
     this.root.removeFromParent();
     this.root.traverse((node) => {
       if (!(node instanceof Mesh)) return;

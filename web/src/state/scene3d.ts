@@ -4,7 +4,8 @@ import { useStatus } from "./panel";
 
 type Three = [number, number, number];
 type Turn = [w: number, x: number, y: number, z: number];
-interface Shape { pos: Three; quat: Turn; color: string }
+/** `surface`: a picture in /static/assets/table, a metre wide, with this colour on the whole. */
+interface Shape { pos: Three; quat: Turn; color: string; surface?: string }
 /** Whole lengths in metres; z is up. */
 export type Geom = Shape & ({ shape: "box"; size: Three } | { shape: "cylinder"; width: number; height: number } | { shape: "sphere"; width: number }
   | { shape: "mesh"; vertices: number[]; faces: number[] });
