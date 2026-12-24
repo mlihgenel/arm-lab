@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import re
 from pathlib import Path
 from typing import Literal
@@ -11,6 +12,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from armlab import paths
+
+log = logging.getLogger("armlab.config")
 
 # IPv4 loopback only: `armlab stop`, the panel link and the SSH tunnel all reach the agent at
 # 127.0.0.1, so an agent on "::1" could not be stopped cleanly (it was killed without parking).
@@ -149,13 +152,14 @@ class DeviceConfig(_Strict):
                     "robot.port must be sim://follower and robot.usb_serial must be empty"
                 )
             _check_sim_leader(self)
-            if len(self.cameras) > 1:
-                raise ValueError("cameras: simulation supports at most one recording camera")
+            views = [camera.path for camera in self.cameras.values()]
+            if len(set(views)) < len(views):
+                raise ValueError("cameras: every simulated camera needs a path of its own")
         for name, camera in self.cameras.items():
             if (camera.type == "sim") != self.is_sim:
                 raise ValueError(f"cameras.{name}.type must match the robot's simulation mode")
-            if camera.type == "sim" and camera.path != "sim://gripper":
-                raise ValueError(f"cameras.{name}.path must be sim://gripper")
+            if camera.type == "sim" and camera.path not in SIM_CAMERAS:
+                raise ValueError(f"cameras.{name}.path must be {' or '.join(SIM_CAMERAS)}")
         return self
 
     @property
@@ -165,6 +169,10 @@ class DeviceConfig(_Strict):
     @property
     def is_mock(self) -> bool:
         return self.robot.type == "mock" and self.teleop.type == "mock"
+
+
+# What a simulated camera can show: the view of the one on the gripper, or the whole table.
+SIM_CAMERAS = ("sim://gripper", "sim://scene")
 
 
 SIM_INSTALL = 'Install simulation support with pip install "arm-lab[sim]".'
@@ -193,19 +201,31 @@ def _check_sim_leader(device: DeviceConfig) -> None:
         raise ValueError("teleop.usb_serial or a stable by-id port is required; run `armlab setup`")
 
 
+def _sim_cameras(cameras: dict[str, dict]) -> dict[str, dict]:
+    """The same names, sizes and rates. The first camera is on the gripper and the second sees the
+    table, unless only the second one's name says that it is the one on the wrist."""
+    names = list(cameras)
+    if left := names[len(SIM_CAMERAS) :]:
+        log.warning("not simulated: camera %s", ", ".join(map(repr, left)))
+    names = names[: len(SIM_CAMERAS)]
+    views = list(SIM_CAMERAS)
+    on_wrist = [bool(re.search("wrist|gripper|hand", name, re.IGNORECASE)) for name in names]
+    if on_wrist == [False, True]:
+        views.reverse()
+    return {
+        name: {**cameras[name], "type": "sim", "path": view}
+        for name, view in zip(names, views, strict=False)
+    }
+
+
 def sim_variant(device: DeviceConfig) -> DeviceConfig:
-    """Derive an isolated follower profile, retaining only the primary recording camera."""
+    """Derive an isolated follower profile that records like the device: with its cameras."""
     _check_sim_leader(device)  # compare the original physical ports before replacing the follower
     data = device.model_dump()
     if not device.is_sim:
         data["name"] += "-sim"
         data["robot"].update(type="sim", port="sim://follower", id="sim-follower", usb_serial=None)
-        first = next(iter(data["cameras"].items()), None)
-        data["cameras"] = (
-            {}
-            if first is None
-            else {first[0]: {**first[1], "type": "sim", "path": "sim://gripper"}}
-        )
+        data["cameras"] = _sim_cameras(data["cameras"])
     return DeviceConfig.model_validate(data)
 
 

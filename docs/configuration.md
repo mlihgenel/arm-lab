@@ -48,9 +48,12 @@ default_device: so101
 ## Simulation profiles
 
 Use `--sim` to derive a virtual follower from a configured device without changing its YAML.
-The leader, loop, dataset folder and primary camera name, size and frame rate are retained.
+The leader, loop, dataset folder and the names, sizes and frame rates of up to two cameras are kept.
 The follower uses `robot.type: sim`, `robot.port: sim://follower` and a separate calibration id.
-Only the primary camera is retained, with `type: sim` and `path: sim://gripper`.
+The cameras get `type: sim` and one of two views: `path: sim://gripper` is the camera on the gripper,
+`path: sim://scene` sees the whole table. The first camera is the one on the gripper, unless only the
+second one's name contains `wrist`, `gripper` or `hand`. A third camera is not simulated. With two
+cameras every simulated episode has both, also those of `armlab sim generate`.
 A real leader needs a USB serial number or a stable `/dev/serial/by-id/` port. A shared follower
 and leader port or USB serial is refused. A simulation profile has its own rest pose file.
 The built-in `sim` profile uses a mock leader and needs no physical devices.

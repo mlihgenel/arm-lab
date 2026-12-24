@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from armlab.config import ArmConfig, CameraConfig
@@ -41,6 +42,39 @@ def test_parse_cameras_rejects_overview_and_unknown_sources():
 
     with pytest.raises(ValueError, match="sim://gripper"):
         server.parse_camera_specs(["front:/dev/video0:640x480@30"])
+
+
+def test_two_cameras_send_the_wrist_and_the_whole_table():
+    mujoco = pytest.importorskip("mujoco")
+    cfg = ArmConfig(
+        type="sim", id="sim_follower", port="sim://follower", expected_voltage=(11.5, 13.5)
+    )
+    sizes = {"wrist": ("sim://gripper", 320, 240), "front": ("sim://scene", 640, 480)}
+    cams = {
+        name: CameraConfig(type="sim", path=path, width=w, height=h, fps=30)
+        for name, (path, w, h) in sizes.items()
+    }
+    arm, _ = build_sim(cfg, cams)
+    arm.connect()
+    try:
+        arm.open_extra_camera("front")
+        seen = arm.observe()
+        assert seen["wrist"].shape == (240, 320, 3) and seen["front"].shape == (480, 640, 3)
+        seed = arm.scene_seed
+        qpos = dict(arm._last_qpos)
+    finally:
+        arm.disconnect(torque_off=True)
+    # The recorded picture is the plain scene: no ring, no line and no inset of the table view.
+    model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(seed, offwidth=640, offheight=480))
+    data = mujoco.MjData(model)
+    for joint, value in qpos.items():
+        data.joint(joint).qpos[0] = value
+    mujoco.mj_forward(model, data)
+    with mujoco.Renderer(model, height=480, width=640) as drawn:
+        drawn.update_scene(data, camera=scene.RECORDED_CAMERAS["sim://scene"])
+        same = drawn.render()
+    different = (np.abs(seen["front"].astype(int) - same.astype(int)).max(axis=2) > 12).mean()
+    assert different < 0.01
 
 
 def test_missing_mujoco_sends_clear_error_message(monkeypatch):

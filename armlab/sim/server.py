@@ -35,8 +35,6 @@ OVERVIEW_IDLE_FPS = 4.0  # nobody looks: only so often that the picture is not o
 OVERVIEW_MAX_AGE_S = 0.10
 SLOW_RENDER_S = 0.015
 
-_CAMERA_SOURCES = {"sim://gripper": "wrist_cam"}
-
 
 def draw_rate(camera_fps: float) -> float:
     """How often a recorded camera is drawn. Its frames are read ``camera_fps`` times a second by
@@ -99,10 +97,9 @@ def parse_camera_specs(specs: list[str]) -> list[tuple[str, str, int, int, int]]
             raise ValueError(f"camera name {name!r} is reserved")
         if name in seen:
             raise ValueError(f"duplicate camera name {name!r}")
-        if source not in _CAMERA_SOURCES:
-            raise ValueError(
-                f"unknown sim camera source {source!r}; expected one of {sorted(_CAMERA_SOURCES)}"
-            )
+        if source not in scene.RECORDED_CAMERAS:
+            known = sorted(scene.RECORDED_CAMERAS)
+            raise ValueError(f"unknown sim camera source {source!r}; expected one of {known}")
         if "@" in dim_part:
             wh_s, fps_s = dim_part.split("@", 1)
             fps = max(1, int(fps_s))
@@ -228,7 +225,8 @@ def run_server(
         mujoco.set_mju_user_warning(lambda msg: log.warning("mujoco: %s", msg))
 
     render_targets: list[tuple[str, str, int, int, float, bool]] = [
-        (name, _CAMERA_SOURCES[src], w, h, draw_rate(fps), True) for name, src, w, h, fps in cameras
+        (name, scene.RECORDED_CAMERAS[src], w, h, draw_rate(fps), True)
+        for name, src, w, h, fps in cameras
     ]
     render_targets.append(
         (scene.OVERVIEW_CAMERA, scene.OVERVIEW_CAMERA, 640, 480, OVERVIEW_FPS, False)

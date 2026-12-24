@@ -91,14 +91,13 @@ class _Dataset:
         self.sidecar |= {"recording_status": status, "episodes_saved": self.saved}
         recording.write_sidecar(self.path, self.sidecar)
 
-    def add(self, picture, state, action) -> None:
+    def add(self, pictures: dict[str, Any], state, action) -> None:
         if self._ds is None:
             self._ds = open_dataset(self._params, self.path)
             self._write("in_progress")
-        camera = next(iter(self._params["cameras"]))
         joints = {f"{j}.pos": float(v) for j, v in zip(JOINTS, state, strict=True)}
         self._ds.add_frame(
-            {**joints, camera: picture}, {j: float(v) for j, v in zip(JOINTS, action, strict=True)}
+            {**joints, **pictures}, {j: float(v) for j, v in zip(JOINTS, action, strict=True)}
         )
 
     def discard(self) -> None:
@@ -190,13 +189,18 @@ def _sidecar(params: dict) -> dict[str, Any]:
 
 
 def run(params: dict, ctx) -> dict:
-    from armlab.sim.generate import Generator, Rejected
+    from armlab.sim import scene
+    from armlab.sim.generate import CAMERA, Generator, Rejected
 
     root, name = Path(params["write_root"]).expanduser().resolve(), params["name"]
     clear_leftover(root / name)
     dataset_import.check_target(root, name)
     root.mkdir(parents=True, exist_ok=True)
-    wanted, camera = params["episodes"], next(iter(params["cameras"].values()))
+    wanted = params["episodes"]
+    sizes = {name: (c["width"], c["height"]) for name, c in params["cameras"].items()}
+    views = {name: scene.RECORDED_CAMERAS[c["path"]] for name, c in params["cameras"].items()}
+    on_gripper = next(name for name, view in views.items() if view == CAMERA)
+    others = [name for name in views if name != on_gripper]
     cancelled: threading.Event = ctx.stop_when_asked()
     refused: Counter = Counter()
     dataset = _Dataset(params, root / name, _sidecar(params))
@@ -223,7 +227,8 @@ def run(params: dict, ctx) -> dict:
         scene=params["scene"],
         variation=params["variation"],
         gripper_turn=params["gripper_turn"],
-        size=(camera["width"], camera["height"]),
+        size=sizes[on_gripper],
+        other_sizes=[sizes[name] for name in others],
         max_relative_target=params["robot"]["max_relative_target"],
         joint_margin_deg=params["joint_margin_deg"],
         between=between,
@@ -241,15 +246,16 @@ def run(params: dict, ctx) -> dict:
             try:
                 take = maker.take(seed)
                 seconds = len(take.actions) / params["fps"]
-                need = recording.episode_bytes(
-                    [(camera["width"], camera["height"])], params["fps"], seconds
-                )
+                need = recording.episode_bytes(list(sizes.values()), params["fps"], seconds)
                 if short := recording.disk_shortfall(root, need):
                     raise Stopped("failed", short)
-                for picture, at, sent in zip(
-                    maker.pictures(take), take.states, take.actions, strict=True
+                for picture, pose, at, sent in zip(
+                    maker.pictures(take), take.poses, take.states, take.actions, strict=True
                 ):
-                    dataset.add(picture, at, sent)
+                    pictures = {on_gripper: picture}
+                    for name in others:
+                        pictures[name] = maker.draw(pose, camera=views[name], size=sizes[name])
+                    dataset.add(pictures, at, sent)
             except Rejected as exc:
                 refused[exc.gate] += 1
                 dataset.discard()

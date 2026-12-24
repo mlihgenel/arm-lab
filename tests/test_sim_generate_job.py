@@ -314,6 +314,27 @@ def test_a_real_dataset_is_valid_and_can_be_replayed(lerobot, ctx, tmp_path, mon
     }  # nothing tells the model where the pencil is  # fmt: skip
 
 
+def test_every_camera_is_in_a_generated_dataset(lerobot, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(sim_generate, "arm_connected", lambda port: False)
+    drawn = []
+    draw = generate.Generator.draw
+
+    def spy(self, pose, *, camera=generate.CAMERA, size=None):
+        drawn.append((camera, size))
+        return draw(self, pose, camera=camera, size=size)
+
+    monkeypatch.setattr(generate.Generator, "draw", spy)
+    table = {**CAMERA, "path": "sim://scene", "width": 96, "height": 64}
+    cameras = {"front": table, "wrist": CAMERA}  # the first one is not the one on the gripper
+    sim_generate.run(request(tmp_path, episodes=1, cameras=cameras), ctx)
+    report = datasets_tools.validate(tmp_path / "made")
+    assert report.ok and not report.warnings, report
+    features = json.loads((tmp_path / "made/meta/info.json").read_text())["features"]
+    assert features["observation.images.front"]["shape"] == [64, 96, 3]
+    assert features["observation.images.wrist"]["shape"] == [48, 64, 3]
+    assert ("behind", (96, 64)) in drawn
+
+
 @pytest.mark.skipif(os.name == "nt", reason="a kill that cannot be caught")
 def test_a_killed_run_can_be_repaired(lerobot, tmp_path, monkeypatch):
     """After the first episode is saved, in the middle of the second."""

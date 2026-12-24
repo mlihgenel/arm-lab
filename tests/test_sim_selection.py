@@ -34,7 +34,7 @@ def source(tmp_path, monkeypatch):
     return path
 
 
-def test_variant_preserves_source_and_uses_only_primary_camera(source):
+def test_variant_preserves_source_and_uses_its_cameras(source):
     from armlab.config import sim_variant
 
     before = load_device(source)
@@ -45,11 +45,56 @@ def test_variant_preserves_source_and_uses_only_primary_camera(source):
     assert (
         sim.teleop == before.teleop and sim.loop == before.loop and sim.datasets == before.datasets
     )
-    assert list(sim.cameras) == ["front"]
-    assert sim.cameras["front"].path == "sim://gripper"
+    assert {name: camera.path for name, camera in sim.cameras.items()} == {
+        "front": "sim://gripper",
+        "side": "sim://scene",
+    }
+    assert {camera.type for camera in sim.cameras.values()} == {"sim"}
     assert sim.cameras["front"].width == before.cameras["front"].width
     assert load_device(source) == before and before.robot.type == "so101_follower"
     assert sim_variant(sim) == sim
+
+
+@pytest.mark.parametrize(
+    "names, views",
+    [
+        (["front"], ["gripper"]),  # as before there was a second one, whatever its name
+        (["wrist"], ["gripper"]),
+        (["wrist", "front"], ["gripper", "scene"]),
+        (["front", "wrist"], ["scene", "gripper"]),
+        (["top", "Gripper_cam"], ["scene", "gripper"]),
+        (["wrist_left", "wrist_right"], ["gripper", "scene"]),
+        (["front", "side", "wrist"], ["gripper", "scene"]),  # the third is left out
+    ],
+)
+def test_a_camera_named_after_the_wrist_is_the_one_on_the_gripper(source, names, views, caplog):
+    from armlab.config import sim_variant
+
+    device = load_device(source)
+    camera = device.cameras["front"]
+    device.cameras = {n: camera.model_copy(update={"path": str(i)}) for i, n in enumerate(names)}
+    sim = sim_variant(device)
+    assert [camera.path for camera in sim.cameras.values()] == [f"sim://{view}" for view in views]
+    assert list(sim.cameras) == names[:2]
+    assert ("'wrist'" in caplog.text) == (len(names) == 3)
+
+
+def test_a_simulation_profile_can_have_both_cameras_once(source):
+    from armlab.config import sim_variant
+
+    data = sim_variant(load_device(source)).model_dump()
+    assert len(DeviceConfig.model_validate(data).cameras) == 2
+    for path in ("sim://gripper", "sim://side"):
+        data["cameras"]["side"]["path"] = path
+        with pytest.raises(ValueError, match="cameras"):
+            DeviceConfig.model_validate(data)
+
+
+def test_every_camera_of_a_profile_can_be_drawn():
+    from armlab.config import SIM_CAMERAS
+    from armlab.sim import scene
+
+    assert set(SIM_CAMERAS) == set(scene.RECORDED_CAMERAS)
 
 
 @pytest.mark.parametrize("bad", ["leader", "sim_camera", "real_camera", "mock_camera", "path"])
@@ -112,6 +157,7 @@ def fake_backends(monkeypatch):
         camera = MockCamera(next(iter(cameras.values()))) if cameras else None
         if camera:
             follower.camera = (next(iter(cameras)), camera)
+            follower.extra_cameras = {n: MockCamera(c) for n, c in list(cameras.items())[1:]}
         return follower, camera
 
     monkeypatch.setattr(serialports, "list_ports", lambda: [])

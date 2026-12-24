@@ -204,6 +204,8 @@ _SCENE_SPECS = {"cube": _CUBE_SPEC, "pencil": _PENCIL_SPEC}
 OVERVIEW_CAMERA = "overview"
 OVERVIEW_ANGLES = ("behind", "side", "top")
 DEFAULT_OVERVIEW_ANGLE = "behind"
+# What a recorded camera shows (config.SIM_CAMERAS), and the camera of the model that sees it.
+RECORDED_CAMERAS = {"sim://gripper": "wrist_cam", "sim://scene": "behind"}
 OVERVIEW_SIZE = (640, 480)
 # Behind the arm and to its right: the picture moves like the hand on the leader, and the arm does
 # not cover the cube under the gripper. Closer than the whole reach of an upright arm needs.

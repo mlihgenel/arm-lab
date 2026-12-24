@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -29,7 +29,7 @@ __all__ = ["Generator", "PictureCheck", "Rejected", "Take", "check_motion", "rep
 
 CONTROL_HZ = 60
 RECORD_HZ = 30
-CAMERA = "wrist_cam"
+CAMERA = _scene.RECORDED_CAMERAS["sim://gripper"]
 SIZE = (640, 480)
 
 # Where the 30 recorded pencil episodes begin: the mean of their first frames, and how far they
@@ -185,6 +185,7 @@ class Generator:
         variation: str,
         gripper_turn: int = 0,
         size: tuple[int, int] = SIZE,
+        other_sizes: Sequence[tuple[int, int]] = (),  # of pictures that ``draw`` is asked for
         max_relative_target: float | None = 10.0,
         joint_margin_deg: float = 3.0,
         between: Callable[[], None] = lambda: None,
@@ -194,7 +195,8 @@ class Generator:
         self.scene, self.variation, self.between = scene, variation, between
         self.size = size
         self._max_step = max_relative_target
-        xml = _scene.build_scene_xml(0, scene=scene, offwidth=size[0], offheight=size[1])
+        width, height = (max(sides) for sides in zip(size, *other_sizes, strict=True))
+        xml = _scene.build_scene_xml(0, scene=scene, offwidth=width, offheight=height)
         self.model = m = mujoco.MjModel.from_xml_string(xml)
         gripper = m.body("gripper").id
         m.body_quat[gripper] = _scene.turned(m.body_quat[gripper].copy(), gripper_turn)
@@ -216,15 +218,15 @@ class Generator:
         self._is_target = m.geom_bodyid == self._target
         self._is_arm = ~np.isin(m.geom_bodyid, still)
         self._box = _scene.InBin(m, scene=scene)
-        self._renderer: mujoco.Renderer | None = None
+        self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self._kept: set[str] = set()
         self.place = 0
         self.values: dict[str, Any] = {}
 
     def close(self) -> None:
-        if self._renderer is not None:
-            self._renderer.close()
-            self._renderer = None
+        for renderer in self._renderers.values():
+            renderer.close()
+        self._renderers.clear()
 
     # ------------------------------------------------------------ the scene of a seed
 
@@ -379,19 +381,22 @@ class Generator:
 
     # ------------------------------------------------------------ pictures
 
-    def draw(self, pose: np.ndarray, *, camera: str = CAMERA) -> np.ndarray:
-        if self._renderer is None:
-            self._renderer = mujoco.Renderer(self.model, height=self.size[1], width=self.size[0])
+    def draw(
+        self, pose: np.ndarray, *, camera: str = CAMERA, size: tuple[int, int] | None = None
+    ) -> np.ndarray:
+        size = size or self.size
+        if size not in self._renderers:
+            self._renderers[size] = mujoco.Renderer(self.model, height=size[1], width=size[0])
+        renderer = self._renderers[size]
         self._drawn.qpos[:] = pose
         mujoco.mj_forward(self.model, self._drawn)
-        self._renderer.update_scene(self._drawn, camera=camera)
-        return np.ascontiguousarray(self._renderer.render(), dtype=np.uint8)
+        renderer.update_scene(self._drawn, camera=camera)
+        return np.ascontiguousarray(renderer.render(), dtype=np.uint8)
 
     def _target_share(self, pose: np.ndarray) -> float:
         """How much of the picture at ``pose`` shows the target."""
         self.draw(pose)
-        renderer = self._renderer
-        assert renderer is not None
+        renderer = self._renderers[self.size]
         renderer.enable_segmentation_rendering()
         try:
             renderer.update_scene(self._drawn, camera=CAMERA)
@@ -402,7 +407,7 @@ class Generator:
         return float(self._is_target[geoms].sum()) / (seen.shape[0] * seen.shape[1])
 
     def pictures(self, take: Take) -> Iterator[np.ndarray]:
-        """The camera's picture of every frame; ``Rejected`` at the first that is not usable."""
+        """What the gripper camera sees in every frame; ``Rejected`` at the first unusable one."""
         self.dress(take.values)
         if self._target_share(take.poses[0]) < MIN_TARGET_SHARE:
             raise Rejected("picture", "the target is not in the first picture")
