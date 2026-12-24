@@ -62,6 +62,35 @@ falls in later does not count. The dataset's page tells how many episodes succee
 successful episodes** an episode that ends without the cube in the bin is not saved: you record it
 again, with the cube in a new place, until the number of episodes you asked for is reached.
 
+#### Make episodes without a person
+
+A program can do the task instead of you, faster than in real time, and make a new dataset:
+
+```bash
+armlab sim generate --name <new name> --episodes 60 --seed 1                 # pencil and holder
+armlab sim generate --name <new name> --episodes 60 --seed 1 --scene cube
+```
+
+It needs LeRobot and the simulation packages. Disconnect the arm first. The work is a background job:
+the terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
+the others were not and, after three episodes, about how long it still takes. An episode takes about
+6 s and 1 MB on a MacBook Air M1.
+
+- Each episode has another place and speed. `--variation all` (the default) also changes the camera's
+  position a little, light, colours, friction and weight; `look` leaves out friction and weight, and
+  `place` changes only place and speed. The same options and seed make the same movements.
+- An episode is kept only if the object ends in its container, the movement and the physics are
+  plausible, and the object is in the first picture. After three tries per wanted episode the job
+  stops as failed, and the dataset keeps what there is.
+- The gripper is turned as saved on the Simulation page; `--gripper-turn` changes it for this dataset.
+  The camera, its size and the dataset folder are the device's (`--device`).
+- **Cancel**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
+  in the middle, run `armlab dataset repair <name>`.
+- While an arm is connected in the panel, real or simulated, the job waits. It goes on when the arm is
+  disconnected.
+- Nothing can be added to a generated dataset, and an existing one is never written over. To train on
+  it together with others, merge them.
+
 The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
 gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
 **Behind**, **Side**, and **Top** switch the table camera angle (persisted across reconnects).
@@ -670,7 +699,8 @@ Each recording creates `<datasets.write_root>/<name>` (default
 `~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
 `local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity,
 software versions and where it was recorded (`source`: `real`, `sim` or `mock`; for a simulated arm
-also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin). Datasets from before this was
+also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin; for a generated
+one also `method`: `scripted`, and what varied in each episode). Datasets from before this was
 written have no `source`. A recording never overwrites an existing dataset; **Continue recording**
 only adds to it.
 

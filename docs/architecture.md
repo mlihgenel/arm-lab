@@ -171,6 +171,13 @@ The runner checks the folder again before dispatch. Editing requires the writabl
 Foreground commands resolve aliases before taking the lock. Locks remain conservative:
 datasets with the same final folder name serialize even when their IDs differ.
 
+`armlab sim generate` queues such a job (`armlab/jobs/sim_generate.py`). `armlab/sim/generate.py` makes
+one episode from one seed: scene, plan (`armlab/sim/expert.py`), physics at 60 Hz with the action chain
+of the worker, then the gates, and only then the pictures. It never uses the worker or real time. The
+object's position stays out of the dataset. The job asks the local agent about once a second and pauses
+while an arm is connected, so that it takes no processor time from the control loop. It ends itself when
+cancelled (`Context.stop_when_asked`, `Stopped`) to close the dataset; other jobs are ended at once.
+
 ## Recording
 
 `record_start` creates a LeRobot v3 dataset under `datasets.write_root/<name>`. Episodes are

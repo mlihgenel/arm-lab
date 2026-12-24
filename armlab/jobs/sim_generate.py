@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 TRIES = 3  # at most, per wanted episode
 LOOK_S = 1.0  # how often the job looks whether an arm was connected
 WAIT_S = 2.0
+EPISODE_BYTES = 1_500_000  # a finished 640x480 episode takes about 1 MB
+LONGEST_S = 20.0
 TIMED = 3  # episodes before the time left is estimated
 GATES = {
     "plan": "no way to grasp it",
@@ -158,7 +160,7 @@ def _summary(saved: int, wanted: int, tries: int, refused: Counter) -> str:
     """For example: 57 of 60 episodes, 79 tries, 72% kept (no way to grasp it 2)"""
     text = f"{saved} of {wanted} episodes"
     if tries:
-        text += f", {tries} tries, {round(100 * saved / tries)}% kept"
+        text += f", {tries} {'try' if tries == 1 else 'tries'}, {round(100 * saved / tries)}% kept"
     return text + (f" (not kept: {_refusals(refused)})" if refused else "")
 
 

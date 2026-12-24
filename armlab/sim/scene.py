@@ -127,10 +127,11 @@ REACH_Y_MAX = 0.06
 FAR_CORNER_X = 0.28
 FAR_CORNER_Y = -0.12
 # The pencil lies where the recorded episodes grasped it and up to 3 cm around, as far as the holder
-# leaves room. Its tip (+x) points forward like theirs, up to 15 degrees further to each side.
+# leaves room, but not further to the right (-y) than theirs: the wrist camera would not see it when
+# an episode begins. Its tip (+x) points forward like theirs, up to 15 degrees further to each side.
 PENCIL_REACH_X_MIN = 0.162 - 0.03
 PENCIL_REACH_X_MAX = 0.252 + 0.03
-PENCIL_REACH_Y_MIN = -0.110 - 0.03
+PENCIL_REACH_Y_MIN = -0.110
 PENCIL_REACH_Y_MAX = -0.079 + 0.03
 PENCIL_YAW_MIN = math.radians(-9 - 15)
 PENCIL_YAW_MAX = math.radians(4 + 15)

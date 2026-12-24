@@ -198,6 +198,16 @@ def test_the_same_motion_is_kept_once(taken):
 # ---------------------------------------------------------------- pictures
 
 
+def test_the_pencil_is_in_nearly_every_first_picture():
+    """As in the recordings: it does not lie so far to the side that the camera misses it."""
+    maker = make()
+    hidden = 0
+    for seed in range(1000, 1040):
+        maker.prepare(seed)
+        hidden += maker._target_share(maker.data.qpos) < generate.MIN_TARGET_SHARE
+    assert hidden <= 3
+
+
 def test_the_look_changes_the_picture_and_not_the_motion(taken):
     _, take = taken
     maker = make(variation="look")

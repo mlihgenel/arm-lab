@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from armlab import oscompat
-from armlab.jobs import KINDS, Store, mask, mask_job, now, runner_identity
+from armlab.jobs import KINDS, Stopped, Store, mask, mask_job, now, runner_identity
 
 CANCEL_POLL_S = 0.3
 
@@ -78,6 +78,7 @@ class Context:
         self._child: subprocess.Popen | None = None
         self._finished = threading.Event()
         self._committing = False
+        self._asked: threading.Event | None = None
         self._written = 0.0
 
     def progress(self, fraction: float | None, phase: str) -> None:
@@ -131,6 +132,13 @@ class Context:
         with self._lock:
             self._committing = True
 
+    def stop_when_asked(self) -> threading.Event:
+        """From now on a cancel only sets this event: the job closes its files and raises
+        ``Stopped`` itself."""
+        with self._lock:
+            self._asked = self._asked or threading.Event()
+            return self._asked
+
     def _finish(self, state: str, **changes: Any) -> bool:
         """Caller holds the context lock. Persist exactly one terminal state."""
         if self.record["state"] != "running":
@@ -151,6 +159,9 @@ class Context:
                 return
         with self._lock:
             if self._committing or self.record["state"] != "running":
+                return
+            if self._asked is not None:
+                self._asked.set()
                 return
             child = self._child
             if child is not None:
@@ -194,11 +205,16 @@ def run_job(store: Store, job_id: str) -> int:
 
             verify_dataset(Path(params["path"]), params["dataset_id"])
         result = module.run(params, ctx)
+    except Stopped as exc:
+        message = mask_job(str(exc), record, store.folder) or None
+        ctx.finish(exc.state, message=message, result=exc.result)
+        return 0 if exc.state == "cancelled" else 1
     except BaseException as exc:  # noqa: BLE001 - everything ends up in the record
         traceback.print_exc()
         ctx.finish("failed", message=mask_job(str(exc) or type(exc).__name__, record, store.folder))
         return 1
-    ctx.finish("done", progress=1.0, result=result)
+    said = result.get("message") if isinstance(result, dict) else None
+    ctx.finish("done", progress=1.0, result=result, message=said)
     return 0
 
 

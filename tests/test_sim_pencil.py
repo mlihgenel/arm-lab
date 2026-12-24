@@ -61,7 +61,7 @@ def test_the_pencil_lies_like_in_the_recordings():
     assert scene.HOLDER_POS[:2] == pytest.approx((0.40, -0.045), abs=0.02)
     poses = [scene.sample_pose(seed=s, scene="pencil") for s in range(1000)]
     assert min(p[0] for p in poses) < 0.162 and max(p[0] for p in poses) > 0.235
-    assert min(p[1] for p in poses) < -0.11 and max(p[1] for p in poses) > -0.079
+    assert min(p[1] for p in poses) < -0.109 and max(p[1] for p in poses) > -0.079
     assert min(p[2] for p in poses) < math.radians(-20)
     assert math.radians(15) < max(p[2] for p in poses) < math.radians(20)
 

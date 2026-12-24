@@ -87,7 +87,8 @@ const jobsMixin = {
         // finished only when the job says so: a full bar would promise too much
         const fraction = running && Number.isFinite(j.progress)
           ? Math.min(99, Math.max(0, Math.floor(100 * j.progress))) / 100 : null;
-        const safe = j.state === "lost" && JOBS_KEEP_DATA.includes(j.kind) ? T.jobDataSafe : "";
+        const safe = j.state !== "lost" ? "" : JOBS_KEEP_DATA.includes(j.kind) ? T.jobDataSafe
+          : j.kind === "sim_generate" ? T.jobGenerateLost : "";
         const bad = j.state === "failed" || j.state === "lost";
         return {
           id: j.id,
@@ -95,7 +96,7 @@ const jobsMixin = {
           dataset: j.dataset || T.none,
           from: j.sources?.length ? T.merge.jobFrom(j.sources) : "",
           // an edit gives the dataset a new id, and a merge makes one: only the name leads there
-          href: ["delete_episodes", "merge_datasets"].includes(j.kind) && j.state === "done" ? `#/datasets/${encodeURIComponent(j.dataset)}`
+          href: ["delete_episodes", "merge_datasets", "sim_generate"].includes(j.kind) && j.state === "done" ? `#/datasets/${encodeURIComponent(j.dataset)}`
             : j.dataset_id ? `#/datasets/id:${j.dataset_id}` : "",
           group: running ? "running" : j.state === "queued" ? "queued" : "finished",
           state: T.jobStates[j.state] || j.state,

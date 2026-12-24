@@ -309,6 +309,8 @@ def _source_problem(side: dict[str, Any], source: str, sim: dict[str, Any]) -> s
     if side.get("source") != "sim":
         return "the dataset was not recorded in simulation; record a new one"
     old = _dict(side.get("sim"))
+    if old.get("method") != sim.get("method"):
+        return "the episodes of this dataset were generated; record a new one"
     if (name := scene_name(old)) != scene_name(sim):
         return (
             f"the dataset was recorded in the {name} scene, now it is the {scene_name(sim)} "
