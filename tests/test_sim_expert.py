@@ -8,11 +8,14 @@ import pytest
 
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
-from armlab.sim import expert, scene, units
+from armlab.sim import scene, units
+
+mujoco = pytest.importorskip("mujoco")
+
+from armlab.sim import expert  # noqa: E402 - needs MuJoCo
 
 
 def test_20261225_jaw_does_not_hit_holder():
-    mujoco = pytest.importorskip("mujoco")
     model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(20261225, scene="pencil"))
     data = mujoco.MjData(model)
     ep, reason = expert.plan_episode(model, data, scene="pencil")
@@ -52,7 +55,6 @@ REAL_START = dict(zip(JOINTS, (14.9, -97.0, 92.1, 64.3, 12.1, 13.5), strict=True
 
 def _pencil_bench(seed: int, turn: int = 270):
     """The pencil scene with the arm where the real recordings begin."""
-    mujoco = pytest.importorskip("mujoco")
     model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(seed, scene="pencil"))
     gripper = model.body("gripper").id
     model.body_quat[gripper] = scene.turned(model.body_quat[gripper].copy(), turn)
@@ -111,7 +113,6 @@ def test_stretching_a_phase_only_makes_it_longer():
 
 
 def test_unreachable_pose_returns_none_and_reason():
-    mujoco = pytest.importorskip("mujoco")
     xml = scene.build_scene_xml(0, scene="pencil", cube_pose=(0.45, -0.35, 0.0))
     model = mujoco.MjModel.from_xml_string(xml)
     data = mujoco.MjData(model)
@@ -121,7 +122,6 @@ def test_unreachable_pose_returns_none_and_reason():
 
 
 def test_speed_limit_140_units_per_sec():
-    mujoco = pytest.importorskip("mujoco")
     model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(20261224, scene="pencil"))
     data = mujoco.MjData(model)
     ep, reason = expert.plan_episode(model, data, scene="pencil")
@@ -137,7 +137,6 @@ def test_speed_limit_140_units_per_sec():
 
 
 def test_same_seed_produces_identical_targets():
-    mujoco = pytest.importorskip("mujoco")
     targets_a = []
     targets_b = []
     for out in (targets_a, targets_b):
@@ -152,7 +151,6 @@ def test_same_seed_produces_identical_targets():
 
 @pytest.mark.parametrize("scene_name", ["cube", "pencil"])
 def test_full_episode_puts_target_in_container(scene_name: str):
-    mujoco = pytest.importorskip("mujoco")
     model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(20261224, scene=scene_name))
     data = mujoco.MjData(model)
     limits = scene.joint_limits(model)
