@@ -12,7 +12,9 @@ const cameraMixin = {
     },
     camWanted() {
       return this.cameraShown() && !this.setupMode() && !this.status.transitioning && this.cameraReachable() && this.previewMode() !== "off" &&
-        !this.status.worker_stale && !this.status.camera?.preview_stale;
+        !this.status.worker_stale && !this.status.camera?.preview_stale &&
+        // a stream keeps one of the browser's few connections: a tab nobody sees gives it back
+        !document.hidden;
     },
 
     // Attach/detach the MJPEG stream to match the current state; idempotent, called on every

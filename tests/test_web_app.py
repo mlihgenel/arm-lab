@@ -311,6 +311,40 @@ def test_camera_mjpg_waits_for_the_new_frame_signal(worker, monkeypatch):
     assert r.content.count(b"--frame\r\n") >= 3
 
 
+def test_camera_streams_leave_connections_free_for_the_emergency_stop(worker, monkeypatch):
+    """A browser opens six connections to one address; six streams held back E-STOP."""
+    monkeypatch.setattr(webapp, "MJPEG_POLL_S", 0.005)
+    showing = threading.Event()
+    showing.set()
+    worker.preview_active = showing.is_set
+    worker.preview_latest = lambda: (time.monotonic_ns(), b"\xff\xd8A\xff\xd9")
+
+    def wait_for(count):
+        deadline = time.monotonic() + 3
+        while len(worker.preview_listeners) != count and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert len(worker.preview_listeners) == count
+
+    with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:
+        streams = [threading.Thread(target=c.get, args=("/api/camera.mjpg",)) for _ in range(4)]
+        for stream in streams:
+            stream.start()
+        try:
+            wait_for(4)
+            late = threading.Timer(1, showing.clear)  # ends a fifth stream that was let in
+            late.start()
+            refused = c.get("/api/camera.mjpg")
+            late.cancel()
+            assert refused.status_code == 503
+            assert "other tabs" in refused.json()["detail"]
+        finally:
+            showing.clear()
+            for stream in streams:
+                stream.join()
+        wait_for(0)
+        assert c.get("/api/camera.mjpg").json()["detail"] == webapp.PREVIEW_OFF_DETAIL
+
+
 def test_ws_status_and_client_tracking(worker, monkeypatch):
     monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.02)
     with TestClient(webapp.create_app(worker, sessions=None), base_url="http://localhost") as c:

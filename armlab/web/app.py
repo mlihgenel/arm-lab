@@ -17,6 +17,7 @@ import re
 import secrets
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
@@ -169,6 +170,10 @@ _NO_STORE = {"Cache-Control": "no-store"}
 NO_FRAME_DETAIL = "No camera image (not connected or frame is stale)."
 PREVIEW_OFF_DETAIL = "Live preview is off or the camera is not connected."
 MJPEG_BOUNDARY = "frame"
+# A browser opens at most six connections to one address and each stream keeps one. The rest stay
+# free for requests: with six streams the browser held back POST /api/estop.
+MJPEG_PER_BROWSER = 4
+TOO_MANY_STREAMS_DETAIL = "The live view is open in other tabs. Close one to see it here."
 # The stream sleeps until the encoder announces a new frame (no per-client polling: a 5 ms poll
 # cost ~18 % of an Orin core per viewer). This is only the longest sleep, so mode changes and
 # disconnects are still noticed.
@@ -1634,6 +1639,8 @@ def create_app(
             return _json({"detail": NO_FRAME_DETAIL}, status=503)
         return Response(content=jpeg, media_type="image/jpeg", headers=_NO_STORE)
 
+    camera_streams: Counter[str] = Counter()  # by browser cookie
+
     @app.get("/api/camera.mjpg")
     async def camera_stream(request: Request) -> Response:
         owner = runtime.preview_owner()
@@ -1641,16 +1648,24 @@ def create_app(
             return _json({"detail": PREVIEW_OFF_DETAIL}, status=503)
         host = request.headers["host"]
         cookie = "" if sessions is None else request.cookies.get(sessions.cookie_name(host), "")
+        if camera_streams[cookie] >= MJPEG_PER_BROWSER:
+            return _json({"detail": TOO_MANY_STREAMS_DETAIL}, status=503)
 
         async def frames():
+            if camera_streams[cookie] >= MJPEG_PER_BROWSER:
+                return  # several were asked for at once; the page tries again
             loop = asyncio.get_running_loop()
             new_frame = asyncio.Event()
             unsubscribe = owner.preview_subscribe(lambda: loop.call_soon_threadsafe(new_frame.set))
+            camera_streams[cookie] += 1
             try:
                 async for part in _frames(new_frame):
                     yield part
             finally:
                 unsubscribe()
+                camera_streams[cookie] -= 1
+                if not camera_streams[cookie]:
+                    del camera_streams[cookie]
 
         async def _frames(new_frame: asyncio.Event):
             last_seq = -1
