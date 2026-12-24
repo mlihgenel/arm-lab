@@ -49,6 +49,7 @@ export function resetAgent() {
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     if (path === "/api/robot") return json(robot);
+    if (path === "/api/scenes") return json({ scenes: [] });
     if (path === "/api/config") return json({ generation: 1, mode: "run", cameras: {}, loop: { record_hz: 30 } });
     if (path === "/api/datasets") return json({ datasets: [] });
     if (path.startsWith("/api/scene3d/")) return json({ scene: path.split("/").at(-1), statics: [], bodies: [] });

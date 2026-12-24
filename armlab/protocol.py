@@ -56,7 +56,7 @@ class CommandType(str, Enum):
     POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
     SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
-    SIM_SCENE = "sim_scene"  # {"scene": "cube"|"pencil"}: only the simulated arm, disconnected
+    SIM_SCENE = "sim_scene"  # {"scene": <name>}: only the simulated arm, disconnected
     SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
     CAMERA_RECONNECT = "camera_reconnect"
 
@@ -298,7 +298,8 @@ class StatusSnapshot(BaseModel):
     # passes the number it knows to `policy_home` and `policy_start`: another one refuses them.
     stops: int = 0
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
-    sim_scene: str | None = None  # "cube" or "pencil"; None with a real arm
+    sim_scene: str | None = None  # "cube", "pencil" or a scene of the user; None with a real arm
+    sim_scene_revision: str | None = None  # version of the user's scene that is used
     # Whether the simulated object is in its place now; None with a real arm or when not known
     sim_success: bool | None = None
     sim_scene_id: str | None = None  # changes with everything that is in the scene

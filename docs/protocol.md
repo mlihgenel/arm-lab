@@ -113,6 +113,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
+| GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision` and, for a file that cannot be used, `problem` |
 | GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the new panel ([below](#live-pictures-and-joints-wslive)) |
 
@@ -163,7 +164,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
-| `sim_scene` | `scene`: `cube` or `pencil` | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
+| `sim_scene` | `scene`: `cube`, `pencil` or the name of a scene of the user | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
 | `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
@@ -313,7 +314,10 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   another stop they answer `busy`, so nobody's stop is followed by a move that was on its way.
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
-- `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
+- `sim_scene` is what is on the simulated table: `cube`, `pencil` or the name of a scene of the user;
+  null with a real arm. `sim_scene_revision` is the version of the user's scene that is used: the file is
+  read when the scene is chosen and again when the arm connects, never in between. Null for the built-in
+  scenes.
   `sim_success` says whether its object is in its place now, also outside a recording; null with a
   real arm or when it is not known.
 - `sim_scene_id` changes with everything that is in the simulated scene; null while disconnected and

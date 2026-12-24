@@ -225,10 +225,6 @@ class Task(_Part):
     text: _text(200)
 
 
-class GripperCamera(_Part):
-    turn: Literal[0, 90, 180, 270] = 0
-
-
 class SceneCamera(_Part):
     """What the second camera sees: a named view, or a place and what it looks at."""
 
@@ -251,7 +247,6 @@ class SceneCamera(_Part):
 
 
 class Cameras(_Part):
-    gripper: GripperCamera = Field(default_factory=GripperCamera)
     scene: SceneCamera = Field(default_factory=lambda: SceneCamera.model_validate({}))
 
 
@@ -286,7 +281,6 @@ class SceneFile(_Part):
 LOOKS = "must be 'studio', 'workshop' or 'dusk'"
 _REASONS = {
     "string_unicode": "has a character that cannot be shown",
-    "int_parsing_size": "is too large",
     "missing": "is missing",
     "extra_forbidden": "is not known",
     "invalid_key": "is not known",

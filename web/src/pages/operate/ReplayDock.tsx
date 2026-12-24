@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../../api/http";
 import type { PanelStatus } from "../../api/types.gen";
 import { notify, usePanel, useSession } from "../../state/panel";
+import { sceneTitle } from "../../state/scenes";
 import { text } from "../../text/en";
 import { Button, Progress } from "../../ui";
 import { MainButton } from "./Dock";
@@ -12,7 +13,7 @@ const words = text.replay;
 function notes({ replay, sim_scene }: PanelStatus): string[] {
   if (replay.ended && replay.message) return [replay.message];
   const all = replay.notes.map((note) => (note === "scene" && replay.scene && replay.scene !== (sim_scene ?? "cube")
-    ? words.otherScene(text.sim.scenes[replay.scene] ?? replay.scene) : words.notes[note] ?? note));
+    ? words.otherScene(sceneTitle(replay.scene)) : words.notes[note] ?? note));
   return replay.ended ? [words.ended[replay.ended] ?? "", ...all] : all;
 }
 

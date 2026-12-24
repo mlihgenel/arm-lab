@@ -24,7 +24,8 @@ TRASH = ".trash"
 
 
 class SceneNotFound(LookupError):
-    pass
+    def __init__(self, name: str) -> None:
+        super().__init__(f'There is no scene "{name}".')
 
 
 class SceneConflict(Exception):
@@ -106,6 +107,32 @@ def _built_in(name: str) -> SceneFile:
     )
 
 
+def _there(path: Path) -> bool:
+    return path.is_symlink() or path.exists()
+
+
+def read_scene(path: Path) -> SceneFile:
+    """The scene in a file; ``SceneNotFound`` or a ``SceneError`` that says what is wrong."""
+    if not _there(path):
+        raise SceneNotFound(path.stem)
+    try:
+        if not path.is_file():  # reading a pipe would wait for ever
+            raise SceneError([("", "this is not a file")])
+        with path.open("rb") as stream:
+            content = stream.read(scenefile.MAX_BYTES + 1)
+    except FileNotFoundError:
+        raise SceneNotFound(path.stem) from None
+    except OSError as exc:
+        raise SceneError([("", f"cannot be opened: {exc.strerror}")]) from None
+    try:
+        # Too long files may end within a letter: ``parse`` tells how long one can be.
+        errors = "replace" if len(content) > scenefile.MAX_BYTES else "strict"
+        text = content.decode("utf-8", errors)
+    except UnicodeDecodeError:
+        raise SceneError([("", "this is not a text file in UTF-8")]) from None
+    return scenefile.parse(text)
+
+
 class SceneStore:
     def __init__(self, folder: Path | None = None) -> None:
         self.folder = folder or paths.scenes_dir()
@@ -117,15 +144,18 @@ class SceneStore:
             if path.name.startswith("."):
                 continue
             try:
-                rows.append(self._row(path.stem, self._read(path)))
+                rows.append(self._row(path.stem, read_scene(path)))
             except SceneNotFound:  # moved away since the folder was read
                 continue
             except SceneError as exc:
                 rows.append(SceneRow(path.stem, problem=str(exc)))
         return rows
 
+    def file(self, name: str) -> Path:
+        return self._path(name)
+
     def get(self, name: str) -> SceneFile:
-        return _built_in(name) if name in built_in.SCENES else self._read(self._path(name))
+        return _built_in(name) if name in built_in.SCENES else read_scene(self._path(name))
 
     def save(self, name: str, scene: SceneFile, expected: str | None) -> str:
         """Store ``scene`` and return its revision. ``expected`` is the revision that was edited,
@@ -135,7 +165,7 @@ class SceneStore:
         saved = scenefile.revision(scenefile.parse(text))  # never a file that cannot be read back
         with self._lock():
             try:
-                current = scenefile.revision(self._read(path))
+                current = scenefile.revision(read_scene(path))
             except SceneNotFound:
                 if expected is not None:
                     raise SceneConflict(f'The scene "{name}" is no longer there') from None
@@ -159,10 +189,10 @@ class SceneStore:
 
     def trash(self, name: str) -> None:
         path = self._path(name)
-        if not self._there(path):
+        if not _there(path):
             raise SceneNotFound(name)
         with self._lock():
-            if not self._there(path):
+            if not _there(path):
                 raise SceneNotFound(name)
             folder = self.folder / TRASH
             folder.mkdir(exist_ok=True)
@@ -179,30 +209,6 @@ class SceneStore:
 
     def _path(self, name: str) -> Path:
         return self.folder / f"{scenefile.check_name(name)}.yaml"
-
-    @staticmethod
-    def _there(path: Path) -> bool:
-        return path.is_symlink() or path.exists()
-
-    def _read(self, path: Path) -> SceneFile:
-        if not self._there(path):
-            raise SceneNotFound(path.stem)
-        try:
-            if not path.is_file():  # reading a pipe would wait for ever
-                raise SceneError([("", "this is not a file")])
-            with path.open("rb") as stream:
-                content = stream.read(scenefile.MAX_BYTES + 1)
-        except FileNotFoundError:
-            raise SceneNotFound(path.stem) from None
-        except OSError as exc:
-            raise SceneError([("", f"cannot be opened: {exc.strerror}")]) from None
-        try:
-            # Too long files may end within a letter: ``parse`` tells how long one can be.
-            errors = "replace" if len(content) > scenefile.MAX_BYTES else "strict"
-            text = content.decode("utf-8", errors)
-        except UnicodeDecodeError:
-            raise SceneError([("", "this is not a text file in UTF-8")]) from None
-        return scenefile.parse(text)
 
     @contextmanager
     def _lock(self) -> Iterator[None]:

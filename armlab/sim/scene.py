@@ -447,6 +447,21 @@ class InBin:
             self._since = float(data.time)
         return data.time - self._since >= IN_BIN_S
 
+    def _is_still(self, data: Any) -> bool:
+        velocity = data.qvel[self._vel : self._vel + 6].tolist()
+        return (
+            math.hypot(*velocity[:3]) + math.hypot(*velocity[3:]) * self._corner_radius
+            < STILL_SPEED
+        )
+
+    def _is_held(self, data: Any) -> bool:
+        """The arm touches it."""
+        return any(
+            (pair[0] in self._target_geoms or pair[1] in self._target_geoms)
+            and (self._arm[pair[0]] or self._arm[pair[1]])
+            for pair in data.contact.geom.tolist()
+        )
+
     def _lies_there(self, data: Any) -> bool:
         x, y, z = data.qpos[self._pos : self._pos + 3].tolist()
         bx, by, bz = self._container_pos
@@ -456,17 +471,7 @@ class InBin:
             or not bz < z < bz + self._bottom_thickness + self._wall_height
         ):
             return False
-        velocity = data.qvel[self._vel : self._vel + 6].tolist()
-        if (
-            math.hypot(*velocity[:3]) + math.hypot(*velocity[3:]) * self._corner_radius
-            >= STILL_SPEED
-        ):
-            return False
-        return not any(
-            (pair[0] in self._target_geoms or pair[1] in self._target_geoms)
-            and (self._arm[pair[0]] or self._arm[pair[1]])
-            for pair in data.contact.geom.tolist()
-        )
+        return self._is_still(data) and not self._is_held(data)
 
 
 CubeInBin = InBin
@@ -493,6 +498,10 @@ def compute_scene_id(*, scene: str = DEFAULT_SCENE, model_xml_path: Path = SO101
         cube_pose=(0.20, 0.0, 0.0),
         meshdir="assets",
     )
+    return identity(xml, model_xml_path)
+
+
+def identity(xml: str, model_xml_path: Path = SO101_XML) -> str:
     h = hashlib.sha256()
     h.update(xml.encode("utf-8"))
     assets_dir = model_xml_path.parent / "assets"
@@ -543,6 +552,151 @@ def _add_container(
         )
 
 
+def grip_firmly(root: ET.Element) -> None:
+    """Settings with which the gripper holds a thin round thing."""
+    option = root.find("option")
+    if option is not None:
+        # Contact recipe from hashtag-robotics-app/src/hashtag_robotics/sim_scene.py:322
+        option.set("noslip_iterations", "10")
+        option.set("timestep", "0.002")
+    for default_el in root.iter("default"):
+        if default_el.get("class") in ("collision_gripper", "collision_gripper_mesh"):
+            geom_el = default_el.find("geom")
+            if geom_el is not None:
+                # Gripper-only contact settings (sim_scene.py:348-355); priority=1 keeps
+                # pencil-table and pencil-holder contacts soft so the pencil settles cleanly.
+                geom_el.set("friction", "2.0 0.05 0.01")
+                geom_el.set("solref", "0.005 1")
+                geom_el.set("solimp", "0.95 0.99 0.001")
+
+
+def set_meshdir(root: ET.Element, model_xml_path: Path, meshdir: str | None) -> None:
+    """Where the meshes are; ``meshdir`` instead for a text that is the same everywhere."""
+    compiler = root.find("compiler")
+    if compiler is not None:
+        compiler.set(
+            "meshdir",
+            meshdir if meshdir is not None else str((model_xml_path.parent / "assets").resolve()),
+        )
+
+
+def add_pencil_mesh(asset: ET.Element) -> None:
+    """The form that is drawn; ``add_pencil`` uses it."""
+    ET.SubElement(
+        asset,
+        "mesh",
+        name="pencil_mesh",
+        vertex=PENCIL_MESH_VERTEX,
+        face=PENCIL_MESH_FACE,
+    )
+
+
+def add_sky(asset: ET.Element) -> None:
+    """A plain light background."""
+    ET.SubElement(
+        asset,
+        "texture",
+        type="skybox",
+        builtin="flat",
+        rgb1="0.88 0.90 0.92",
+        rgb2="0.88 0.90 0.92",
+        width="64",
+        height="64",
+    )
+
+
+def set_picture_size(root: ET.Element, offwidth: int, offheight: int) -> None:
+    """The largest picture that can be drawn."""
+    visual = root.find("visual")
+    if visual is None:
+        visual = ET.SubElement(root, "visual")
+    glob = visual.find("global")
+    if glob is None:
+        glob = ET.SubElement(visual, "global")
+    glob.set("offwidth", str(offwidth))
+    glob.set("offheight", str(offheight))
+
+
+def add_light(worldbody: ET.Element, diffuse: str) -> None:
+    """One light above the table, without shadows."""
+    ET.SubElement(
+        worldbody,
+        "light",
+        pos="0.2 0.0 1.2",
+        dir="0 0 -1",
+        diffuse=diffuse,
+        specular="0.1 0.1 0.1",
+        castshadow="false",
+    )
+
+
+def add_camera(
+    worldbody: ET.Element,
+    name: str,
+    pos: tuple[float, float, float],
+    target: tuple[float, float, float],
+    fov: float,
+    up: tuple[float, float, float],
+) -> None:
+    ET.SubElement(
+        worldbody,
+        "camera",
+        name=name,
+        mode="fixed",
+        pos=" ".join(map(str, pos)),
+        xyaxes=_lookat_xyaxes(pos, target, up),
+        fovy=str(fov),
+    )
+
+
+def add_table(
+    worldbody: ET.Element, half: tuple[float, float, float], rgba: tuple[float, ...]
+) -> None:
+    """The table; its top is at z = 0."""
+    ET.SubElement(
+        worldbody,
+        "geom",
+        name="table",
+        type="box",
+        pos=" ".join(map(str, TABLE_POS)),
+        size=" ".join(map(str, half)),
+        rgba=" ".join(map(str, rgba)),
+        condim="3",
+        friction="0.8 0.005 0.0001",
+    )
+
+
+def add_pencil(body: ET.Element, name: str, mass: float, rgba: tuple[float, ...]) -> None:
+    """What is drawn, and a capsule that is touched in its place."""
+    pencil_rgba = " ".join(map(str, rgba))
+    ET.SubElement(
+        body,
+        "geom",
+        name=f"{name}_visual",
+        type="mesh",
+        mesh="pencil_mesh",
+        mass="0",
+        contype="0",
+        conaffinity="0",
+        group="2",
+        rgba=pencil_rgba,
+    )
+    ET.SubElement(
+        body,
+        "geom",
+        name=f"{name}_col",
+        type="capsule",
+        pos="0 0 0",
+        euler="0 1.5707963 0",
+        size=(f"{PENCIL_COLLISION_RADIUS:.6f} {PENCIL_LENGTH / 2 - PENCIL_COLLISION_RADIUS:.6f}"),
+        mass=str(mass),
+        group="3",
+        rgba=pencil_rgba,
+        condim="6",
+        friction="1.0 0.005 0.0005",
+    )
+
+
 def build_scene_xml(
     seed: int,
     *,
@@ -560,27 +714,9 @@ def build_scene_xml(
     root = tree.getroot()
 
     if scene == "pencil":
-        option = root.find("option")
-        if option is not None:
-            # Contact recipe from hashtag-robotics-app/src/hashtag_robotics/sim_scene.py:322
-            option.set("noslip_iterations", "10")
-            option.set("timestep", "0.002")
-        for default_el in root.iter("default"):
-            if default_el.get("class") in ("collision_gripper", "collision_gripper_mesh"):
-                geom_el = default_el.find("geom")
-                if geom_el is not None:
-                    # Gripper-only contact settings (sim_scene.py:348-355); priority=1 keeps
-                    # pencil-table and pencil-holder contacts soft so the pencil settles cleanly.
-                    geom_el.set("friction", "2.0 0.05 0.01")
-                    geom_el.set("solref", "0.005 1")
-                    geom_el.set("solimp", "0.95 0.99 0.001")
+        grip_firmly(root)
 
-    compiler = root.find("compiler")
-    if compiler is not None:
-        compiler.set(
-            "meshdir",
-            meshdir if meshdir is not None else str((model_xml_path.parent / "assets").resolve()),
-        )
+    set_meshdir(root, model_xml_path, meshdir)
 
     delay_goals(root, GOAL_DELAY_S)
 
@@ -591,75 +727,25 @@ def build_scene_xml(
         for mat in asset.findall("material"):
             if mat.get("rgba") == "1 0.82 0.12 1":
                 mat.set("rgba", PENCIL_ARM_RGBA)
-        ET.SubElement(
-            asset,
-            "mesh",
-            name="pencil_mesh",
-            vertex=PENCIL_MESH_VERTEX,
-            face=PENCIL_MESH_FACE,
-        )
-    ET.SubElement(
-        asset,
-        "texture",
-        type="skybox",
-        builtin="flat",
-        rgb1="0.88 0.90 0.92",
-        rgb2="0.88 0.90 0.92",
-        width="64",
-        height="64",
-    )
+        add_pencil_mesh(asset)
+    add_sky(asset)
 
-    visual = root.find("visual")
-    if visual is None:
-        visual = ET.SubElement(root, "visual")
-    glob = visual.find("global")
-    if glob is None:
-        glob = ET.SubElement(visual, "global")
-    glob.set("offwidth", str(offwidth))
-    glob.set("offheight", str(offheight))
+    set_picture_size(root, offwidth, offheight)
 
     worldbody = root.find("worldbody")
     assert worldbody is not None
 
     # Lights (shadows off)
-    ET.SubElement(
-        worldbody,
-        "light",
-        pos="0.2 0.0 1.2",
-        dir="0 0 -1",
-        diffuse=PENCIL_LIGHT_DIFFUSE if scene == "pencil" else "0.9 0.9 0.9",
-        specular="0.1 0.1 0.1",
-        castshadow="false",
-    )
+    add_light(worldbody, PENCIL_LIGHT_DIFFUSE if scene == "pencil" else "0.9 0.9 0.9")
 
     # Overview cameras (default alias + behind/side/top)
-    for cam_name, (cpos, ctgt, cfov, cup) in [
-        (OVERVIEW_CAMERA, OVERVIEW_CAMERAS[DEFAULT_OVERVIEW_ANGLE]),
-        *OVERVIEW_CAMERAS.items(),
-    ]:
-        ET.SubElement(
-            worldbody,
-            "camera",
-            name=cam_name,
-            mode="fixed",
-            pos=" ".join(map(str, cpos)),
-            xyaxes=_lookat_xyaxes(cpos, ctgt, cup),
-            fovy=str(cfov),
-        )
+    add_camera(worldbody, OVERVIEW_CAMERA, *OVERVIEW_CAMERAS[DEFAULT_OVERVIEW_ANGLE])
+    for cam_name, view in OVERVIEW_CAMERAS.items():
+        add_camera(worldbody, cam_name, *view)
 
     # Table (top at z = 0)
     table_rgba = PENCIL_TABLE_RGBA if scene == "pencil" else TABLE_RGBA
-    ET.SubElement(
-        worldbody,
-        "geom",
-        name="table",
-        type="box",
-        pos=" ".join(map(str, TABLE_POS)),
-        size=" ".join(map(str, TABLE_HALF)),
-        rgba=" ".join(map(str, table_rgba)),
-        condim="3",
-        friction="0.8 0.005 0.0001",
-    )
+    add_table(worldbody, TABLE_HALF, table_rgba)
 
     qw, _, _, qz = _yaw_quat(yaw)
     if scene == "cube":
@@ -711,35 +797,7 @@ def build_scene_xml(
             quat=f"{qw:.6f} 0 0 {qz:.6f}",
         )
         ET.SubElement(pencil_body, "freejoint", name=PENCIL_JOINT)
-        pencil_rgba = " ".join(map(str, PENCIL_RGBA))
-        ET.SubElement(
-            pencil_body,
-            "geom",
-            name="pencil_visual",
-            type="mesh",
-            mesh="pencil_mesh",
-            mass="0",
-            contype="0",
-            conaffinity="0",
-            group="2",
-            rgba=pencil_rgba,
-        )
-        ET.SubElement(
-            pencil_body,
-            "geom",
-            name="pencil_col",
-            type="capsule",
-            pos="0 0 0",
-            euler="0 1.5707963 0",
-            size=(
-                f"{PENCIL_COLLISION_RADIUS:.6f} {PENCIL_LENGTH / 2 - PENCIL_COLLISION_RADIUS:.6f}"
-            ),
-            mass=str(PENCIL_MASS),
-            group="3",
-            rgba=pencil_rgba,
-            condim="6",
-            friction="1.0 0.005 0.0005",
-        )
+        add_pencil(pencil_body, "pencil", PENCIL_MASS, PENCIL_RGBA)
 
     return ET.tostring(root, encoding="unicode")
 

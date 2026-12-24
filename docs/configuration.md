@@ -9,7 +9,7 @@ Linux.
 | Folder | Environment variable | XDG fallback | Default (Linux, macOS) | Default (Windows) | Contents |
 |---|---|---|---|---|---|
 | Config | `ARMLAB_CONFIG_DIR` | `$XDG_CONFIG_HOME/armlab` | `~/.config/armlab` | `%APPDATA%\armlab` | `config.yaml`, `safety.yaml`, `remotes.yaml`, `targets.yaml`, `training.yaml`, `devices/` |
-| Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `%LOCALAPPDATA%\armlab` | `datasets/` |
+| Data | `ARMLAB_DATA_DIR` | `$XDG_DATA_HOME/armlab` | `~/.local/share/armlab` | `%LOCALAPPDATA%\armlab` | `datasets/`, `scenes/` |
 | State | `ARMLAB_STATE_DIR` | `$XDG_STATE_HOME/armlab` | `~/.local/state/armlab` | `%LOCALAPPDATA%\armlab` | `logs/`, `jobs/` (background job records), `training/` (trainings of this computer, and those found on Hugging Face), the pid file of a background agent, `panel-<port>.key` (the local key `armlab panel` uses) |
 
 `armlab doctor` prints the folders in use.
@@ -24,6 +24,7 @@ Linux.
 | `<config>/devices/<name>.yaml` | One device file per arm pair (preview, recording rate and dataset folders are also editable in **Settings** while disconnected; a `.bak-*` backup is saved first) |
 | `<config>/devices/<name>.rest.yaml` | The saved rest pose of that device |
 | `<data>/datasets/<name>/` | Recorded datasets (default `datasets.write_root`) |
+| `<data>/scenes/<name>.yaml` | [Scenes of your own](#scenes-of-your-own) for the simulation |
 | `<state>/logs/` | Agent logs |
 
 The rest pose is saved next to the device file. The built-in `mock` device keeps its rest pose in
@@ -57,6 +58,55 @@ cameras every simulated episode has both, also those of `armlab sim generate`.
 A real leader needs a USB serial number or a stable `/dev/serial/by-id/` port. A shared follower
 and leader port or USB serial is refused. A simulation profile has its own rest pose file.
 The built-in `sim` profile uses a mock leader and needs no physical devices.
+
+### Scenes of your own
+
+A scene is a file `<data>/scenes/<name>.yaml` (`<name>`: up to 40 of `a-z`, `0-9` and `-`). It is in the
+list of the Operate, Record and Run pages after you disconnect, and `armlab start --sim --scene <name>`
+starts with it. The file is read when the scene is chosen and again when the arm connects: changing it
+does not touch a simulation that is running.
+
+```yaml
+version: 1
+title: Tidy desk
+look: studio
+table: {size: [0.9, 0.9], material: oak}
+objects:
+  - id: block
+    shape: box
+    size: [0.03, 0.03, 0.03]
+    mass: 0.02
+    color: "#ff5f12"
+    start: {x: [0.13, 0.26], y: [-0.13, 0.06], turn: [-180, 180]}
+  - id: mug
+    shape: cylinder
+    size: [0.07, 0.07, 0.09]
+    mass: 0.2
+    color: "#3f9f8c"
+    start: {x: 0.30, y: -0.12, turn: 0}
+containers:
+  - {id: tray, shape: bin, inner: [0.10, 0.10], height: 0.045, at: [0.18, 0.17], turn: 0, color: "#7889a3"}
+task: {put: block, in: tray, text: "Put the block in the tray"}
+cameras:
+  scene: {from: behind}
+```
+
+- Lengths are in metres, turns in degrees and masses in kilograms. The arm stands at `x: 0, y: 0`, `x`
+  points away from it and `y` to its left; the top of the table is at height 0.
+- `objects` can move. `shape` is `box`, `cylinder` (standing), `sphere` or `pencil`; `size` is the
+  whole length along x, y and z. `start` is where the middle lies when an episode begins: a number, or
+  `[from, to]` for a new place in every episode. Things never begin touching each other or a container.
+- `containers` stay where they are. `shape` is `bin`, `tray` (low) or `cup` (round); `inner` is the
+  room inside.
+- `task` names one object and the container it belongs in. The episode is a success when the object lies
+  on the bottom of the container, let go and still. `text` is suggested as the task of a recording.
+- `cameras.scene` is what a second camera sees: `from: behind`, `side` or `top`, or a place of its own
+  with `pos`, `target` and `fov`.
+- `size`, `mass`, `color`, `table`, `look`, `cameras` and `turn` can be left out. `look` and the material
+  of the table only choose a plain colour for now.
+
+A dataset keeps a copy of the scene it was recorded in. Once the scene has changed, more than its title or
+text, episodes cannot be added to that dataset: record a new one, or copy the file under another name first.
 
 ## Device file
 

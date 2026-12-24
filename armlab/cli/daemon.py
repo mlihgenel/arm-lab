@@ -40,7 +40,8 @@ def add_start_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--scene",
         default=None,
-        help="what is on the simulated table: cube or pencil (with --sim; it is kept)",
+        help="what is on the simulated table: cube, pencil or one of your scenes "
+        "(with --sim; it is kept)",
     )
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
 
@@ -111,9 +112,12 @@ def requested_sim(entry: paths.DeviceEntry | None, sim: bool) -> bool:
 
 def check_scene(scene: str, sim: bool) -> None:
     """ValueError: the scene cannot be chosen, and why."""
-    from armlab.sim.scene import validate_scene
+    from armlab.sim.scenestore import SceneNotFound, SceneStore
 
-    validate_scene(scene)
+    try:
+        SceneStore().get(scene)
+    except SceneNotFound as exc:
+        raise ValueError(str(exc)) from None
     if not sim:
         raise ValueError("--scene is only for the simulated arm; add --sim")
 

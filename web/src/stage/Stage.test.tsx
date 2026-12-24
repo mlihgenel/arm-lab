@@ -73,6 +73,21 @@ test("two views of the same scene ask for it once", async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+test("another version of a scene is asked for again, and the old one is not shown meanwhile", async () => {
+  const fetch = scenes(() => json({ ...described, scene: "desk" }));
+  const desk = (sim_scene_revision: string) => ({ sim: true, sim_scene: "desk", sim_scene_revision, cameras: front });
+  resetPanel(desk("a"));
+  await open();
+  const newer = { ...described, scene: "desk", bodies: [{ id: "item-mug", geoms: [] }] };
+  let answer: (response: Response) => void = () => {};
+  fetch.mockImplementation(() => new Promise((done) => { answer = done; }));
+  await act(async () => usePanel.setState({ status: status(desk("b")) }));
+  expect(renderer.setTable).toHaveBeenLastCalledWith(null);
+  await act(async () => answer(json(newer)));
+  expect(renderer.setTable).toHaveBeenLastCalledWith(newer);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 test("without the description the arm is shown alone, and it is asked for again", async () => {
   vi.useFakeTimers();
   const fetch = scenes(() => new Response("", { status: 500 }));

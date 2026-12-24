@@ -6,7 +6,8 @@ type Three = [number, number, number];
 type Turn = [w: number, x: number, y: number, z: number];
 interface Shape { pos: Three; quat: Turn; color: string }
 /** Whole lengths in metres; z is up. */
-export type Geom = Shape & ({ shape: "box"; size: Three } | { shape: "mesh"; vertices: number[]; faces: number[] });
+export type Geom = Shape & ({ shape: "box"; size: Three } | { shape: "cylinder"; width: number; height: number } | { shape: "sphere"; width: number }
+  | { shape: "mesh"; vertices: number[]; faces: number[] });
 /** `GET /api/scene3d/{name}`: what stays where it is, and what can move. */
 export interface Scene3d {
   scene: string;
@@ -18,31 +19,33 @@ const RETRY_MS = 3000;
 const known = new Map<string, Scene3d>();
 const asked = new Map<string, Promise<Scene3d>>();
 
-/** Asked for once; again after a failure. */
-function loadScene(name: string): Promise<Scene3d> {
-  const waiting = asked.get(name);
+/** Asked for once; again after a failure. The agent answers with the version that is simulated. */
+function loadScene(name: string, key: string): Promise<Scene3d> {
+  const waiting = asked.get(key);
   if (waiting) return waiting;
   const answer = api<Scene3d>(`/api/scene3d/${encodeURIComponent(name)}`).then(
-    (scene) => { known.set(name, scene); return scene; },
-    (error) => { asked.delete(name); throw error; });
-  asked.set(name, answer);
+    (scene) => { known.set(key, scene); return scene; },
+    (error) => { asked.delete(key); throw error; });
+  asked.set(key, answer);
   return answer;
 }
 
 /** The scene on the simulated table; null for a real arm and until it is known. */
 export function useScene3d(): Scene3d | null {
   const name = useStatus((status) => (status.sim ? status.sim_scene : null), null);
-  const [found, setFound] = useState<Scene3d | null>(null);
+  const revision = useStatus((status) => status.sim_scene_revision, null);
+  const key = `${name}@${revision ?? ""}`;
+  const [, found] = useState<Scene3d>(); // drawn again when it is known
   useEffect(() => {
-    if (!name || known.has(name)) return;
+    if (!name || known.has(key)) return;
     let wanted = true;
     let timer: ReturnType<typeof setTimeout>;
-    const load = () => loadScene(name).then(
-      (scene) => { if (wanted) setFound(scene); },
+    const load = () => loadScene(name, key).then(
+      (scene) => { if (wanted) found(scene); },
       () => { if (wanted) timer = setTimeout(load, RETRY_MS); });
     void load();
     return () => { wanted = false; clearTimeout(timer); };
-  }, [name]);
-  return name ? known.get(name) ?? (found?.scene === name ? found : null) : null;
+  }, [name, key]);
+  return name ? known.get(key) ?? null : null;
 }
 export const forgetScenes = () => { known.clear(); asked.clear(); };

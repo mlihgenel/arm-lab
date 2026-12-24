@@ -83,7 +83,7 @@ from armlab.recording import (
 from armlab.replay import Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.sim import settings as sim_settings
-from armlab.sim.scene import GRIPPER_TURNS, MAX_SEED, SCENES, objects
+from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS, MAX_SEED
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
@@ -382,7 +382,7 @@ class Worker:
         if device.is_sim and hasattr(follower, "set_gripper_turn"):
             saved = sim_settings.load(sim_settings_path)
             follower.set_gripper_turn(saved["gripper_turn"])
-            follower.set_scene(saved["scene"])
+            self._use_saved_scene(saved["scene"])
         self._limits: dict[str, tuple[float, float]] = {}
         self._move: Move | None = None
         self._phase: str | None = None
@@ -2328,7 +2328,7 @@ class Worker:
                 position=position,
                 now=time.perf_counter(),
                 ready=(lambda: self.follower.scene_ready) if scene else None,
-                thing=objects(self.follower.scene_name)[0] if scene else "",
+                thing=self.follower.scene_objects[0] if scene else "",
             )
         self._replay_end, self._cube_moved = None, False
         self._client_gone_at = None  # of a tab that left before this
@@ -2480,13 +2480,26 @@ class Worker:
         if not hasattr(self.follower, "set_scene"):
             return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated arm has scenes.")
         name = cmd.args.get("scene")
-        if not isinstance(name, str) or name not in SCENES:
-            return self._err(cmd, ErrorCode.RANGE, f"scene must be one of {SCENES}")
+        before = self.follower.scene_name
+        try:
+            self.follower.set_scene(name)
+        except ValueError as exc:
+            return self._err(cmd, ErrorCode.RANGE, f"This scene cannot be used. {exc}")
         if failed := self._save_sim(cmd, scene=name):
+            self._use_saved_scene(before)
             return failed
-        self.follower.set_scene(name)
+        self._warning = None  # of a scene that could not be used
         log.info("simulated scene: %s", name)
         return self._ack(cmd)
+
+    def _use_saved_scene(self, name: str) -> None:
+        """A scene of the user may be gone or broken. The choice is kept: it can come back."""
+        try:
+            self.follower.set_scene(name)
+        except ValueError as exc:
+            log.warning("simulated scene %s not used: %s", name, exc)
+            self.follower.set_scene(DEFAULT_SCENE)
+            self._warning = f'The scene "{name}" cannot be used, so the cube is on the table. {exc}'
 
     def _sim_reset(self, cmd: Command) -> Result:
         """Put the simulated cube in a new place; the arm and what it is doing stay."""
@@ -2876,7 +2889,7 @@ class Worker:
                 self._phase = "countdown"
         elif now - rec.scene_wait_t0 >= SCENE_WAIT_S:
             log.warning("recording: the simulated cube has no new place after %g s", SCENE_WAIT_S)
-            thing, _ = objects(self.follower.scene_name)
+            thing, _ = self.follower.scene_objects
             self._record_note = self._warning = SCENE_BLOCKED.format(thing)
             rec.scene_new = False  # the next try asks for a place again
             self._enter_ready(now, renew=False)
@@ -2923,7 +2936,7 @@ class Worker:
             rec.pending = None
             rec.failed_takes += 1
             self._take_again(rec, now)
-            names = objects(self.follower.scene_name)
+            names = self.follower.scene_objects
             self._record_note = self._warning = NOT_IN_BIN.format(*names)
             if rec.stop_requested:
                 self._finalize_recording()
@@ -3619,6 +3632,7 @@ class Worker:
             stops=self._stops,
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             sim_scene=getattr(self.follower, "scene_name", None),
+            sim_scene_revision=getattr(self.follower, "scene_revision", None),
             sim_success=getattr(self.follower, "scene_success", None),
             sim_scene_id=self._scene_id(),
             sim_seed=self._placed_seed(),

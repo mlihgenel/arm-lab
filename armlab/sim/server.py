@@ -16,13 +16,15 @@ import signal
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, BinaryIO
 
 import numpy as np
 
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
-from armlab.sim import protocol, scene, units
+from armlab.sim import protocol, scene, scenebuild, scenefile, units
+from armlab.sim.scenestore import read_scene
 
 log = logging.getLogger("armlab.sim.server")
 
@@ -188,6 +190,9 @@ def run_server(
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--scene", default=scene.DEFAULT_SCENE)
+    # A scene of the user, and which version of it the agent has read.
+    parser.add_argument("--scene-file", type=Path, default=None)
+    parser.add_argument("--scene-revision", default="")
     parser.add_argument("--camera", action="append", default=[])
     parser.add_argument(
         "--angle", default=scene.DEFAULT_OVERVIEW_ANGLE, choices=scene.OVERVIEW_ANGLES
@@ -203,9 +208,14 @@ def run_server(
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stderr)
 
     try:
-        scene_name = scene.validate_scene(args.scene)
+        user_scene = None
+        if args.scene_file is not None:
+            user_scene = read_scene(args.scene_file)
+            if scenefile.revision(user_scene) != args.scene_revision:
+                raise ValueError(f"the scene {args.scene!r} was changed just now; connect again")
+        table = scenebuild.setup(args.scene, user_scene)
         cameras = parse_camera_specs(args.camera)
-    except ValueError as exc:
+    except (ValueError, LookupError) as exc:
         protocol.send(out, {"type": protocol.MSG_ERROR, "message": str(exc)})
         return 1
 
@@ -225,8 +235,7 @@ def run_server(
         mujoco.set_mju_user_warning(lambda msg: log.warning("mujoco: %s", msg))
 
     render_targets: list[tuple[str, str, int, int, float, bool]] = [
-        (name, scene.RECORDED_CAMERAS[src], w, h, draw_rate(fps), True)
-        for name, src, w, h, fps in cameras
+        (name, table.cameras[src], w, h, draw_rate(fps), True) for name, src, w, h, fps in cameras
     ]
     render_targets.append(
         (scene.OVERVIEW_CAMERA, scene.OVERVIEW_CAMERA, 640, 480, OVERVIEW_FPS, False)
@@ -238,7 +247,7 @@ def run_server(
     log.info("sim server starting (seed=%d)", seed)
 
     try:
-        xml = scene.build_scene_xml(seed, scene=scene_name, offwidth=max_w, offheight=max_h)
+        xml = table.xml(seed, max_w, max_h)
         model = mujoco.MjModel.from_xml_string(xml)
         data = mujoco.MjData(model)
         limits = scene.joint_limits(model)
@@ -264,6 +273,12 @@ def run_server(
     for j, rad in rest_rad.items():
         data.qpos[qpos_idx[j]] = rad
     scene.hold(model, data)
+    reset_probe = mujoco.MjData(model)
+    try:
+        seed = table.begin(model, data, reset_probe, seed)
+    except scenebuild.NoPlace as exc:
+        protocol.send(out, {"type": protocol.MSG_ERROR, "message": f"the scene is full: {exc}"})
+        return 1
     mujoco.mj_forward(model, data)
 
     render_ready = threading.Event()
@@ -285,9 +300,8 @@ def run_server(
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
     cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the target there
-    cube_in_bin = scene.InBin(model, scene=scene_name)
+    cube_in_bin = table.success(model)
     success = False
-    reset_probe = mujoco.MjData(model)
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
@@ -479,7 +493,7 @@ def run_server(
         )
         return 1
 
-    scene_id = scene.compute_scene_id(scene=scene_name)
+    scene_id = table.scene_id()
     protocol.send(
         out,
         {
@@ -553,12 +567,7 @@ def run_server(
                     elif c["type"] == protocol.MSG_RESET:
                         wanted = c.get("seed")
                         if type(wanted) is int and 0 <= wanted <= scene.MAX_SEED:
-                            if scene_name == scene.DEFAULT_SCENE:
-                                used = scene.reset_cube(model, data, reset_probe, wanted)
-                            else:
-                                used = scene.reset_object(
-                                    model, data, reset_probe, wanted, scene=scene_name
-                                )
+                            used = table.reset(model, data, reset_probe, wanted)
                             if used is not None:
                                 cube_in_bin.reset()
                                 with state_lock:  # the count and the picture change together

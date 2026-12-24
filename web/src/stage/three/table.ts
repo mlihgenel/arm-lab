@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RingGeometry,
-  CylinderGeometry, type Object3D, type Vector3,
+  CylinderGeometry, SphereGeometry, type Object3D, type Vector3,
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Geom, Scene3d } from "../../state/scene3d";
@@ -20,6 +20,8 @@ function geometry(geom: Geom, loose: boolean): BufferGeometry {
     const { size } = geom;
     return loose ? new RoundedBoxGeometry(...size, 3, Math.min(...size) * ROUNDING) : new BoxGeometry(...size);
   }
+  if (geom.shape === "cylinder") return new CylinderGeometry(geom.width / 2, geom.width / 2, geom.height, 48).rotateX(Math.PI / 2); // z is up
+  if (geom.shape === "sphere") return new SphereGeometry(geom.width / 2, 40, 24);
   const made = new BufferGeometry();
   made.setAttribute("position", new BufferAttribute(new Float32Array(geom.vertices), 3));
   made.setIndex(geom.faces);

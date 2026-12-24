@@ -9,5 +9,4 @@ containers:
   - {id: high, shape: bin, at: [0.2, -0.2]}
 task: {put: ball, in: low, text: "Roll: the ball #1"}
 cameras:
-  gripper: {turn: 270}
   scene: {pos: [0.6, -0.4, 0.5], target: [0.2, 0.0, 0.0], fov: 50}

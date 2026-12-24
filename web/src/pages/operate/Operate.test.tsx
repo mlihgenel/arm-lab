@@ -5,12 +5,14 @@ import { App } from "../../App";
 import { live, type Joints } from "../../api/live";
 import { usePanel } from "../../state/panel";
 import { setPrefs } from "../../state/prefs";
+import { resetScenes } from "../../state/scenes";
 import { resetConfig } from "../../state/config";
 import { ack, front, json, resetPanel, robot, screenWidth, status } from "../../test/panel";
 
 vi.mock("../../stage/loadRenderer", () => ({ loadRenderer: async () => null }));
 let sent: { path: string; body: Record<string, unknown> | null }[];
 let config: Record<string, unknown>;
+let scenes: Record<string, unknown>[];
 let listeners: Set<(joints: Joints) => void>;
 const tellJoints = (joints: Joints) => listeners.forEach((tell) => tell(joints));
 
@@ -21,6 +23,8 @@ beforeEach(() => {
   screenWidth(1366);
   location.hash = "#/operate";
   sent = [];
+  scenes = [];
+  resetScenes();
   listeners = new Set();
   config = { sim_switch_available: true, sim_switch: null, generation: 1, mode: "run",
     temperature_c: { warn: 65, stop: 70 }, voltage_v: { follower: { warn: 11, stop: 10.5 }, leader: { warn: 4.6, stop: 4.3 } } };
@@ -30,6 +34,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/robot") return json(robot);
     if (path === "/api/config") return json(config);
+    if (path === "/api/scenes") return json({ scenes });
     sent.push({ path, body: init?.body ? JSON.parse(String(init.body)) : null });
     return path === "/api/cmd" || path === "/api/stop" ? ack("x") : json({ ok: true });
   }));
@@ -205,6 +210,33 @@ test("simulation: scene only while disconnected, reset and gripper while connect
   become({ sim: true, sim_scene: "cube", state: "DISCONNECTED" });
   await userEvent.click(screen.getByRole("radio", { name: "Pencil" }));
   expect(commands().at(-1)).toEqual({ type: "sim_scene", args: { scene: "pencil" } });
+});
+const own = (name: string, title: string, more = {}) => ({ name, title, task: `Do ${title}`, builtin: false, revision: "r", problem: null, ...more });
+const known = [{ ...own("cube", "Cube in the bin"), builtin: true }, { ...own("pencil", "Pencil in the holder"), builtin: true }];
+test("simulation: a scene of the user is chosen from a list", async () => {
+  scenes = [...known, own("desk", "Tidy desk"), own("old", "", { problem: "line 3: \"look\" stands twice" })];
+  await show({ sim: true, sim_scene: "cube", state: "DISCONNECTED" });
+  const list = screen.getByRole("combobox", { name: "Scene" }) as HTMLSelectElement;
+  expect([...list.options].map(({ text, disabled }) => [text, disabled])).toEqual([["Cube", false], ["Pencil", false], ["Tidy desk", false], ["old", true]]);
+  expect(screen.getByText(/old.*stands twice/)).toBeTruthy();
+  await userEvent.selectOptions(list, "desk");
+  expect(commands()).toEqual([{ type: "sim_scene", args: { scene: "desk" } }]);
+  become({ sim: true, sim_scene: "desk" });
+  expect(list.value).toBe("desk");
+  expect(list.disabled).toBe(true);
+});
+test("simulation: a file that was put there meanwhile is in the list after disconnecting", async () => {
+  scenes = known;
+  await show({ sim: true, sim_scene: "cube" });
+  expect(screen.queryByRole("combobox", { name: "Scene" })).toBeNull();
+  scenes = [...known, own("desk", "Tidy desk")];
+  await act(async () => become({ sim: true, sim_scene: "cube", state: "DISCONNECTED" }));
+  expect(await screen.findByRole("combobox", { name: "Scene" })).toBeTruthy();
+});
+test("simulation: a chosen scene that is not in the list any more is still named", async () => {
+  scenes = [...known, own("desk", "Tidy desk")];
+  await show({ sim: true, sim_scene: "gone", state: "DISCONNECTED" });
+  expect((screen.getByRole("combobox", { name: "Scene" }) as HTMLSelectElement).value).toBe("gone");
 });
 test("simulation: this panel does not change what the current panel's live view shows", async () => {
   await show({ sim: true, camera: { preview: "normal", preview_view: "table", preview_angle: "behind", problem: null } });

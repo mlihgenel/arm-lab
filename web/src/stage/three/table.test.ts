@@ -59,3 +59,14 @@ test("only the table gets darker in the dark look", () => {
   table.setLook("light");
   expect(color("table")).toBe(before[0]);
 });
+
+test("round things stand upright and have their size", () => {
+  const table = new Table({ ...scene, bodies: [
+    { id: "can", geoms: [{ shape: "cylinder", width: 0.06, height: 0.1, ...at, color: "#3f9f8c" }] },
+    { id: "ball", geoms: [{ shape: "sphere", width: 0.04, ...at, color: "#f0b429" }] },
+  ] });
+  const [wide, deep, high] = size(table, "can");
+  expect(high).toBe(0.1);
+  expect(Math.max(wide!, deep!)).toBeCloseTo(0.06, 3);
+  expect(size(table, "ball")[2]).toBeCloseTo(0.04, 3);
+});

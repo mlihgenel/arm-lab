@@ -6,6 +6,7 @@ import { useConfig, type Config } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { addTo, appendable, diskNeed, formProblems, LIMITS, loadDatasets, setForm, startNew, TASK_LENGTH, useForm, useRecording } from "../../state/recording";
 import { useRobot } from "../../state/robot";
+import { useScenes } from "../../state/scenes";
 import { setSound, useSound } from "../../state/sounds";
 import { text } from "../../text/en";
 import { Button, CheckList, Field, NumberField, Panel, Segmented, type CheckItem } from "../../ui";
@@ -43,13 +44,14 @@ export function SetupPanel() {
   const refused = useRecording((recording) => recording.refused);
   const sim = useStatus((status) => status.sim, false);
   const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
+  const scenes = useScenes();
   const free = useStatus((status) => status.host?.disk_free_gb ?? null, null);
   const link = usePanel((panel) => panel.link);
   useEffect(() => { if (link === "open") void loadDatasets(); }, [link]);
   const problems = formProblems(form, datasets);
   const rows = appendable(datasets, sim);
   const same = rows.find(({ name }) => name === form.dataset);
-  const suggested = sim ? words.sceneTask[scene] : undefined;
+  const suggested = sim ? words.sceneTask[scene] ?? scenes.find(({ name }) => name === scene)?.task : undefined;
   const minutes = form.episodes !== null && form.episode_s !== null ? (form.episodes * form.episode_s) / 60 : null;
   const number = (key: keyof typeof LIMITS, label: string, unit?: string, hint?: string) => (
     <NumberField label={label} value={form[key]} min={LIMITS[key][0]} max={LIMITS[key][1]} unit={unit} hint={hint}

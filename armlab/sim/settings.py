@@ -8,13 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from armlab import oscompat
-from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS, SCENES
+from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS
+from armlab.sim.scenefile import ID
 
 log = logging.getLogger("armlab.sim.settings")
 
 
 def load(path: Path | None) -> dict[str, Any]:
-    """``gripper_turn`` and ``scene``; the default for each that has no usable value."""
+    """``gripper_turn`` and ``scene``; the default for each that has no usable value.
+    Whether there is still a scene with that name shows when it is used."""
     try:
         saved = json.loads(path.read_text(encoding="utf-8")) if path else {}
         if not isinstance(saved, dict):
@@ -27,7 +29,7 @@ def load(path: Path | None) -> dict[str, Any]:
     turn, scene = saved.get("gripper_turn"), saved.get("scene")
     return {
         "gripper_turn": turn if type(turn) is int and turn in GRIPPER_TURNS else 0,
-        "scene": scene if isinstance(scene, str) and scene in SCENES else DEFAULT_SCENE,
+        "scene": scene if isinstance(scene, str) and ID.fullmatch(scene) else DEFAULT_SCENE,
     }
 
 

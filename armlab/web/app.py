@@ -59,6 +59,8 @@ from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
 from armlab.sim.scene import SCENES
 from armlab.sim.scene3d import describe
+from armlab.sim.scenefile import SceneError
+from armlab.sim.scenestore import SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
 from armlab.web import live, page
@@ -1560,9 +1562,27 @@ def create_app(
 
     @app.get("/api/scene3d/{name}")
     async def scene3d(name: str) -> JSONResponse:
-        if name not in SCENES:
-            return _json({"ok": False, "error": f"There is no scene {name!r}."}, 404)
-        return _json(await run_in_threadpool(describe, name))
+        def drawn() -> dict[str, Any]:
+            if name in SCENES:
+                return describe(name)
+            with runtime.operation() as worker:
+                # What the simulation has, although the file may have been changed since.
+                arm = getattr(worker, "follower", None)
+                used = getattr(arm, "scene_file", None) if worker is not None else None
+                running = used if getattr(arm, "scene_name", None) == name else None
+            return describe(name, running or SceneStore().get(name))
+
+        try:
+            return _json(await run_in_threadpool(drawn))
+        except SceneNotFound as exc:
+            return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneError as exc:
+            return _json({"ok": False, "error": str(exc)}, 422)
+
+    @app.get("/api/scenes")
+    async def scenes() -> JSONResponse:
+        rows = await run_in_threadpool(lambda: SceneStore().list())
+        return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
 
     @app.get("/api/health")
     async def health() -> JSONResponse:

@@ -20,5 +20,4 @@ containers:
   - {id: tray, shape: bin, inner: [0.10, 0.10], height: 0.045, at: [0.18, 0.17], turn: 0, color: "#7889a3"}
 task: {put: block, in: tray, text: "Put the block in the tray"}
 cameras:
-  gripper: {turn: 0}
   scene: {from: behind}

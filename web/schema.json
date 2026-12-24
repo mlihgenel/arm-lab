@@ -1106,6 +1106,17 @@
           ],
           "default": null
         },
+        "sim_scene_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "sim_success": {
           "anyOf": [
             {
@@ -1331,6 +1342,7 @@
         "stops",
         "sim_gripper_turn",
         "sim_scene",
+        "sim_scene_revision",
         "sim_success",
         "sim_scene_id",
         "sim_seed",
@@ -1726,6 +1738,17 @@
           ],
           "default": null
         },
+        "sim_scene_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "sim_success": {
           "anyOf": [
             {
@@ -1943,6 +1966,7 @@
         "stops",
         "sim_gripper_turn",
         "sim_scene",
+        "sim_scene_revision",
         "sim_success",
         "sim_scene_id",
         "sim_seed",

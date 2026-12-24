@@ -105,6 +105,7 @@ export interface StatusSnapshot {
   stops: number;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
+  sim_scene_revision: string | null;
   sim_success: boolean | null;
   sim_scene_id: string | null;
   sim_seed: number | null;
@@ -344,6 +345,7 @@ export interface PanelStatus {
   stops: number;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
+  sim_scene_revision: string | null;
   sim_success: boolean | null;
   sim_scene_id: string | null;
   sim_seed: number | null;

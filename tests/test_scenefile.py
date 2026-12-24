@@ -43,6 +43,12 @@ def test_a_scene_is_the_same_after_it_was_written(file):
     assert again == read and revision(again) == revision(read)
 
 
+def test_the_example_of_the_documentation_works():
+    text = (Path(__file__).parents[1] / "docs/configuration.md").read_text(encoding="utf-8")
+    part = text.split("### Scenes of your own")[1].split("```yaml\n")[1].split("```")[0]
+    assert parse(part) == parse(EXAMPLE)
+
+
 def test_what_is_left_out_gets_the_default_of_its_shape():
     small = parse((FILES[0].parent / "smallest.yaml").read_text(encoding="utf-8"))
     pencil, cup = small.objects[0], small.containers[0]
@@ -78,7 +84,6 @@ def test_what_is_left_out_gets_the_default_of_its_shape():
         ("objects/0/mass", 0, "objects.0.mass"),
         ("objects/0/mass", True, "objects.0.mass"),
         ("look", "\ud800", "look"),
-        ("cameras/gripper/turn", 10**400, "cameras.gripper.turn"),
         ("objects/0/color", None, "objects.0.color"),  # color: #ff5f12 without quotes
         ("objects/0/color", "red", "objects.0.color"),
         ("objects/0/start/x", [0.3, 0.1], "objects.0.start.x"),
@@ -93,7 +98,7 @@ def test_what_is_left_out_gets_the_default_of_its_shape():
         ("task/put", "tray", "task.put"),
         ("task/in", "block", "task.in"),
         ("task/text", " \n ", "task.text"),
-        ("cameras/gripper/turn", 45, "cameras.gripper.turn"),
+        ("cameras/gripper", {"turn": 90}, "cameras.gripper"),  # belongs to the device
         ("cameras/scene/from", "below", "cameras.scene.from"),
         ("cameras/scene/fov", 45, "cameras.scene"),  # both a name and an own place
         ("cameras/scene", {"pos": [0.5, 0, 0.5]}, "cameras.scene"),
@@ -136,7 +141,7 @@ def test_duplicate_ids_are_refused():
 
 
 def test_links_within_a_file_are_refused():
-    text = EXAMPLE.replace("gripper: {turn: 0}", "gripper: &g {turn: 0}")
+    text = EXAMPLE.replace("scene: {from: behind}", "scene: &g {from: behind}")
     parse(text)
     [why] = problems(text.replace("look: studio", "look: *g")).values()
     assert "links" in why and "line" in why
@@ -183,7 +188,7 @@ def test_the_revision_ignores_comments_and_order():
     assert len(first) == 12 and int(first, 16) >= 0
     assert revision(parse(yaml.safe_dump(turned(data), sort_keys=False))) == first
     assert revision(parse(EXAMPLE.replace("#ff5f12", "#FF5F12"))) == first
-    assert revision(parse(EXAMPLE.replace("turn: 0", "turn: -0.0", 1))) == first
+    assert revision(parse(EXAMPLE.replace("turn: 0", "turn: -0.0"))) == first
     less = copy.deepcopy(data)
     del less["look"], less["cameras"]  # what the defaults say
     assert revision(parse(yaml.safe_dump(less))) == first
@@ -199,7 +204,7 @@ def test_the_revision_follows_every_value(path, value):
 
 def test_the_revision_of_a_known_file_stays_the_same():
     """Datasets and open editors hold it: a change here makes every saved scene look edited."""
-    assert revision(parse(EXAMPLE)) == "a612458659a6"
+    assert revision(parse(EXAMPLE)) == "e917bb4a2e39"
 
 
 @pytest.mark.parametrize("name", ["tidy-desk", "2", "a" * 40, "com", "con-1", "nul-desk"])
@@ -217,9 +222,7 @@ def test_reserved_and_windows_names_are_refused(name):
         scenefile.check_name(name)
 
 
-def test_the_file_knows_the_turns_and_views_of_the_simulation():
-    for turn in scene.GRIPPER_TURNS:
-        parse(changed("cameras/gripper/turn", turn))
+def test_the_file_knows_the_views_of_the_simulation():
     for view in scene.OVERVIEW_ANGLES:
         parse(changed("cameras/scene/from", view))
     width = 2 * scene.PENCIL_MAX_RADIUS

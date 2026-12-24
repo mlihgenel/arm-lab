@@ -31,6 +31,7 @@ beforeEach(() => {
     if (path === "/api/robot") return json(robot);
     if (path === "/api/config") return json(config);
     if (path === "/api/datasets") return json({ datasets });
+    if (path === "/api/scenes") return json({ scenes: [{ name: "desk", title: "Tidy desk", task: "Clear the desk", builtin: false, revision: "r", problem: null }] });
     if (path === "/api/stop") { sent.push({ type: "STOP", args: {} }); return ack("stop"); }
     if (path !== "/api/cmd") return json({ ok: true });
     const { type, args } = JSON.parse(String(init!.body));
@@ -139,6 +140,12 @@ test("a rehearsal sends no record command, counts the length and offers a longer
   expect(useForm.getState().episode_s).toBe(5);
   expect(sent.some(({ type }) => type.startsWith("record"))).toBe(false);
 });
+test("in a scene of the user its own task is suggested", async () => {
+  await show({ sim: true, sim_scene: "desk", state: "DISCONNECTED" });
+  await userEvent.click(screen.getByRole("button", { name: /Clear the desk/ }));
+  expect((screen.getByLabelText("Task") as HTMLInputElement).value).toBe("Clear the desk");
+});
+
 test("a rehearsal in the simulation starts with a new scene", async () => {
   await show({ sim: true });
   await userEvent.click(button("Rehearse"));

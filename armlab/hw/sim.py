@@ -34,7 +34,8 @@ from armlab.hw.base import (
     Health,
     Positions,
 )
-from armlab.sim import protocol, scene, units
+from armlab.sim import protocol, scene, scenefile, units
+from armlab.sim.scenestore import SceneNotFound, SceneStore
 
 log = logging.getLogger("armlab.sim")
 
@@ -131,6 +132,9 @@ class SimArm:
         self._overview_angle = scene.DEFAULT_OVERVIEW_ANGLE
         self.gripper_turn = 0  # degrees, see scene.GRIPPER_TURNS
         self.scene_name = scene.DEFAULT_SCENE  # see scene.SCENES
+        # The user's scene as it was read when it was chosen or, later, when the arm connected:
+        # the file can change while the simulation runs. None for a built-in scene.
+        self.scene_file: scenefile.SceneFile | None = None
 
         self._connected = False
         self._ready = False
@@ -224,12 +228,26 @@ class SimArm:
     def scene_info(self) -> dict[str, Any]:
         """What a dataset must keep to say in which simulation it was recorded."""
         with self._lock:
-            return {
+            info = {
                 "scene": self.scene_name,
                 "scene_id": self._scene_id,
                 "mujoco": self._mujoco,
                 "gripper_turn": self.gripper_turn,
             }
+            if self.scene_file is not None:
+                info["file"] = scenefile.content(self.scene_file)
+            return info
+
+    @property
+    def scene_revision(self) -> str | None:
+        file = self.scene_file
+        return None if file is None else scenefile.revision(file)
+
+    @property
+    def scene_objects(self) -> tuple[str, str]:
+        """What is picked up and what it is put in, as messages call them."""
+        file = self.scene_file
+        return scene.objects(self.scene_name) if file is None else (file.task.put, file.task.into)
 
     @property
     def dev(self) -> SimRobot:
@@ -274,6 +292,17 @@ class SimArm:
             self._last_observed_stamps.clear()
             self.dup_frames = 0
 
+        user_scene = []
+        if self.scene_file is not None:
+            store = SceneStore()
+            try:
+                self.scene_file = store.get(self.scene_name)
+            except (LookupError, ValueError) as exc:
+                why = f'the scene "{self.scene_name}" cannot be used ({exc}); choose another one'
+                raise SimLost(why) from exc
+            file, revision = store.file(self.scene_name), scenefile.revision(self.scene_file)
+            user_scene = ["--scene-file", str(file), "--scene-revision", revision]
+
         root = str(Path(__file__).resolve().parents[2])
         py_path = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
         cmd = (
@@ -284,6 +313,7 @@ class SimArm:
                 *("--angle", self._overview_angle),
                 *("--gripper-turn", str(self.gripper_turn)),
                 *("--scene", self.scene_name),
+                *user_scene,
             ]
         )
         try:
@@ -516,12 +546,16 @@ class SimArm:
                 self._cond.notify_all()
 
     def set_scene(self, name: str) -> None:
-        """Choose what is on the table, for later connections."""
-        scene.validate_scene(name)
+        """Choose what is on the table, for later connections. ValueError: there is no such
+        scene, or its file cannot be used."""
+        try:
+            file = None if name in scene.SCENES else SceneStore().get(name)
+        except SceneNotFound as exc:
+            raise ValueError(str(exc)) from None
         with self._lock:
             if self._proc is not None:
                 raise RuntimeError("the scene cannot change while the sim arm is connected")
-            self.scene_name = name
+            self.scene_name, self.scene_file = name, file
 
     def reset_scene(self, seed: int | None = None) -> int:
         """Put the cube in the place of ``seed`` (random without one); the arm does not move.

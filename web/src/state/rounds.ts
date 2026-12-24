@@ -6,6 +6,7 @@ import { go, useRoute } from "../routes";
 import { text } from "../text/en";
 import { nextStep, type Step } from "./models";
 import { dismiss, notify, usePanel } from "./panel";
+import { sceneTitle } from "./scenes";
 
 export const WHY = ["reach", "grip", "drop", "miss", "help", "other"] as const;
 export type Why = (typeof WHY)[number];
@@ -126,7 +127,7 @@ export function obstacle(round: Round, status: PanelStatus): string {
   const { scene } = round;
   if (!scene) return "";
   const other = status.sim_scene !== scene.name || status.sim_gripper_turn !== scene.gripper_turn || (status.sim_scene_id ?? scene.scene_id) !== scene.scene_id;
-  return other ? words.otherScene(text.sim.scenes[scene.name] ?? scene.name, scene.gripper_turn) : "";
+  return other ? words.otherScene(sceneTitle(scene.name), scene.gripper_turn) : "";
 }
 
 /** The steps of a free try, and one more in the simulation: put the object in the place of the try. */
