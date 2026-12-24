@@ -1,0 +1,13 @@
+version: 1
+title: "yes"
+look: dusk
+table: {size: [1.2, 0.8], material: felt}
+objects:
+  - {id: ball, shape: sphere, size: [0.04, 0.04, 0.04], start: {x: [0.15, 0.2], y: 0}}
+containers:
+  - {id: low, shape: tray, at: [0.2, 0.2], turn: 45}
+  - {id: high, shape: bin, at: [0.2, -0.2]}
+task: {put: ball, in: low, text: "Roll: the ball #1"}
+cameras:
+  gripper: {turn: 270}
+  scene: {pos: [0.6, -0.4, 0.5], target: [0.2, 0.0, 0.0], fov: 50}

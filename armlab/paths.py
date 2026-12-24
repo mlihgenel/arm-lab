@@ -7,7 +7,7 @@ then the XDG base directory, then the usual default of the operating system:
   (Windows: ``%APPDATA%\\armlab``) for ``config.yaml``, ``safety.yaml``, ``remotes.yaml``,
   ``devices/<name>.yaml`` and rest poses
 - data: ``ARMLAB_DATA_DIR`` → ``$XDG_DATA_HOME/armlab`` → ``~/.local/share/armlab``
-  (Windows: ``%LOCALAPPDATA%\\armlab``) for ``datasets/``
+  (Windows: ``%LOCALAPPDATA%\\armlab``) for ``datasets/`` and ``scenes/``
 - state: ``ARMLAB_STATE_DIR`` → ``$XDG_STATE_HOME/armlab`` → ``~/.local/state/armlab``
   (Windows: ``%LOCALAPPDATA%\\armlab``) for ``logs/`` and the pid file of a background agent
 
@@ -56,6 +56,11 @@ def devices_dir() -> Path:
 
 def default_datasets_dir() -> Path:
     return data_dir() / "datasets"
+
+
+def scenes_dir() -> Path:
+    """The simulated scenes that the user made."""
+    return data_dir() / "scenes"
 
 
 def default_log_dir() -> Path:
