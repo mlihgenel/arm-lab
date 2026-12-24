@@ -3,6 +3,7 @@
 .space { flex: 1; }
 .bar > :last-child { flex: none; } /* whatever the others need, E-STOP stays in its corner */
 .icon { padding: 0 12px; }
+.recording { padding: 8px 14px; border: 1px solid var(--stop); border-radius: var(--radius-control); background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .group { min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 3px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .connection { padding: 0 12px; }
 .other { padding: 0 12px; color: var(--muted); font-size: 13px; }
@@ -21,6 +22,6 @@
   .bar { flex-wrap: wrap; padding: 12px 16px; gap: 8px 12px; }
   .bar > :last-child { order: 1; }
   .bar::after { content: ""; order: 2; flex-basis: 100%; }
-  .group, .target { order: 3; }
+  .group, .target, .recording { order: 3; }
   .target:empty { display: none; }
 }

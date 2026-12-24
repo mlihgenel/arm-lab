@@ -46,6 +46,13 @@ export function readiness(status: PanelStatus, config: Config | null, robot: Rob
   return items;
 }
 
+/** The camera that can be opened again gets a button. */
+export function withReopen(items: CheckItem[], status: PanelStatus): CheckItem[] {
+  if (refusal("camera_reconnect", { link: "open", status }) || !status.camera.problem) return items;
+  return items.map((item) => (status.cameras[item.key.replace(/^camera\./, "")]?.primary
+    ? { ...item, fix: { label: text.camera.reopen, run: () => void command("camera_reconnect") } } : item));
+}
+
 export function ReadyPanel() {
   const status = usePanel((panel) => panel.status);
   const config = useConfig();
@@ -54,10 +61,7 @@ export function ReadyPanel() {
   const hz = useStatus((now) => now.hz, null);
   const refused = useRefusal("rest_save");
   if (!status) return null;
-  const mayReopen = !refusal("camera_reconnect", { link: "open", status }) && status.camera.problem;
-  const items = readiness(status, config, robot).map((item) =>
-    mayReopen && status.cameras[item.key.replace(/^camera\./, "")]?.primary
-      ? { ...item, fix: { label: text.camera.reopen, run: () => void command("camera_reconnect") } } : item);
+  const items = withReopen(readiness(status, config, robot), status);
   const wrong = items.filter(({ ok }) => !ok);
   const stopped = status.state === "ERROR" || status.state === "ESTOP"; // the message above says why
   if (stopped && !wrong.length) return null;

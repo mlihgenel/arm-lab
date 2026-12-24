@@ -32,9 +32,11 @@ export async function command(type: CommandType, args: Record<string, unknown> =
     notify({ text: (error as Error).message, source: type });
     return false;
   }
-  dismiss(({ source }) => source === type);
+  dismissCommand(type);
   return true;
 }
+
+export const dismissCommand = (type: CommandType) => dismiss(({ source }) => source === type);
 
 /** Stop what runs; the arm holds its position. Any tab may, also without control. */
 export async function stop() {

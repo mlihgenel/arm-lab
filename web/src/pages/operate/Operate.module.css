@@ -19,4 +19,6 @@
 .doing { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; min-width: 150px; margin: 0; padding: 0 8px; font-size: 13px; line-height: 18px; }
 .doing strong { font-size: 14px; }
 .doing span { color: var(--muted); }
+.stop { margin-left: auto; }
 .stop:enabled { background: var(--stop); border-color: var(--stop); color: var(--on-stop); }
+.doing a { color: var(--ink); font-size: 13px; font-weight: 600; }

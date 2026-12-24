@@ -1,0 +1,32 @@
+import { useEffect, useState } from "react";
+import { usePanel, useStatus } from "./panel";
+
+const TICK_MS = 100;
+/** Seconds spent in the running phase, counted on between two messages of the agent. */
+export function usePhaseClock(): number {
+  const [shown, setShown] = useState(0);
+  const running = useStatus((status) => Boolean(status.job.timer_running), false);
+  useEffect(() => {
+    let phase: string | null | undefined;
+    let base = 0;
+    let at = 0;
+    let last = 0;
+    const show = () => {
+      const now = base + (running ? (performance.now() - at) / 1000 : 0);
+      last = Math.max(last, now); // a late message never turns the clock back
+      setShown(last);
+    };
+    const take = () => {
+      const job = usePanel.getState().status?.job;
+      if (job?.phase_token !== phase) { phase = job?.phase_token; last = 0; }
+      base = job?.elapsed_s ?? job?.save_elapsed_s ?? 0;
+      at = performance.now();
+      show();
+    };
+    take();
+    const off = usePanel.subscribe((panel, before) => { if (panel.status !== before.status) take(); });
+    const timer = running ? setInterval(show, TICK_MS) : undefined;
+    return () => { off(); clearInterval(timer); };
+  }, [running]);
+  return shown;
+}

@@ -12,3 +12,4 @@
 .layout[data-floating] .panel { box-sizing: border-box; width: 100%; min-height: 0; overflow-y: auto; }
 .layout[data-floating] .dock { position: absolute; z-index: 1; right: 20px; bottom: 20px; flex-wrap: nowrap; max-width: 60%; }
 .layout[data-floating] .cameras { position: absolute; left: 20px; bottom: 20px; max-width: calc(40% - 56px); }
+@media (max-width: 1199px) { .layout[data-floating] .dock { flex-wrap: wrap; max-width: calc(100% - 276px); } }

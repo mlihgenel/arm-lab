@@ -2,6 +2,7 @@ import { Undo2 } from "lucide-react";
 import { useState } from "react";
 import { STAGE_PAGES, type Page } from "../routes";
 import { control, useSession, useStatus } from "../state/panel";
+import { recordingNow } from "../state/recording";
 import { text } from "../text/en";
 import { Button, Dialog, Menu, StatusDot, type Tone } from "../ui";
 import { Disconnect, TargetSwitch } from "./ArmLink";
@@ -42,11 +43,19 @@ export function CurrentPanel({ page }: { page: Page }) {
   </>;
 }
 
+/** A recording goes on when its page is left: every other page says so. */
+function RunningRecording() {
+  const label = useStatus((status) => (recordingNow(status)
+    ? text.record.running((status.job.episode ?? 0) + 1, status.job.episodes_total ?? 0) : ""), "");
+  return label ? <a className={css.recording} href="#/record">{label}</a> : null;
+}
+
 export function TopBar({ page, floating }: { page: Page; floating: boolean }) {
   return (
     <header className={css.bar} data-floating={floating || undefined}>
       <h1>{text.pages[page]}</h1>
       <span className={css.space} />
+      {page !== "record" && <RunningRecording />}
       {STAGE_PAGES.includes(page) && <div className={css.target}><TargetSwitch /></div>}
       <div className={css.group}><CurrentPanel page={page} /></div>
       <div className={css.group}><span className={css.connection}><Connection /></span><Disconnect /><Control /></div>

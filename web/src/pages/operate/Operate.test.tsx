@@ -103,7 +103,7 @@ test("dock: ESTOP moves nothing", async () => {
 });
 test("dock: a recording says that Stop discards the episode", async () => {
   await show({ state: "RECORDING", job: { phase: "recording", dataset: "a" } });
-  expect(button("Stop and discard the episode").disabled).toBe(false);
+  expect(button("Stop and discard").disabled).toBe(false);
 });
 test("the second click of a double click never presses the next action", async () => {
   await show({ state: "TELEOP", job: { phase: "follow" } });

@@ -10,6 +10,8 @@ import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
 import { usePanel } from "./state/panel";
+import { useWatchRecording } from "./state/recording";
+import { RecordingSounds } from "./state/sounds";
 import { text } from "./text/en";
 import { DialogSafety } from "./ui";
 import css from "./App.module.css";
@@ -21,6 +23,7 @@ export function App() {
   const access = usePanel((panel) => panel.access);
   const floats = useWidth(900) && STAGE_PAGES.includes(page);
   useSpaceIsEstop();
+  useWatchRecording();
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);
@@ -42,6 +45,7 @@ export function App() {
         <Rail page={page} />
         <main className={css.main}>
           <TopBar page={page} floating={floats} />
+          <RecordingSounds />
           <Banners floating={floats} />
           {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : <NotYet page={page} />}
         </main>

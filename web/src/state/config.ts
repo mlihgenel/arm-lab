@@ -10,6 +10,9 @@ export interface Config {
   generation: number;
   sim_switch_available?: boolean;
   sim_switch?: string | null; // why switching is not possible
+  recording_unavailable?: string | null; // why nothing can be recorded here
+  cameras?: Record<string, { width: number; height: number }>;
+  loop?: { record_hz: number };
   temperature_c?: Limits;
   voltage_v?: Record<string, Limits>;
 }
