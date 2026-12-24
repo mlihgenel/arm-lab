@@ -13,17 +13,20 @@ const words = text.scenes;
 
 /** Why this scene cannot be simulated next. */
 function useNoChoice() {
-  return usePanel((panel) => (panel.status && !panel.status.sim ? words.realArm
+  return usePanel((panel) => (panel.link !== "open" ? text.why.link : panel.status && !panel.status.sim ? words.realArm
     : panel.status?.operator && !["", "DISCONNECTED"].includes(panel.status.state) ? text.sim.sceneNote : refusal("sim_scene", panel)));
 }
 
+const useNoControl = () => usePanel(({ link, status }) => (link !== "open" ? text.why.link : status?.operator ? null : text.why.control));
+
 function Trash({ row, used, onClose }: { row: SceneRow; used: boolean; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
+  const noControl = useNoControl();
   const move = async () => { setBusy(true); await trashScene(row.name); onClose(); };
   return (
     <Dialog title={words.trashTitle(row.title || row.name)} onClose={onClose} actions={<>
       <Button onClick={onClose}>{words.cancel}</Button>
-      <Button variant="danger" busy={busy} onClick={() => void move()}>{words.trash}</Button></>}>
+      <Button variant="danger" busy={busy} why={noControl ?? undefined} onClick={() => void move()}>{words.trash}</Button></>}>
       <p>{words.trashText}{used && ` ${words.trashUsed}`}</p>
     </Dialog>
   );
@@ -37,7 +40,7 @@ function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
   const { checking } = useSceneList();
   const used = useStatus((status) => status.sim && status.sim_scene === name, false);
   const count = useRecording((recording) => recording.datasets.filter(({ sim_scene }) => sim_scene === name).length);
-  const noControl = usePanel(({ link, status }) => (link !== "open" ? text.why.link : status?.operator ? null : text.why.control));
+  const noControl = useNoControl();
   const noChoice = useNoChoice();
   const title = problem ? name : sceneTitle(name);
   useEffect(() => { if (asked) { card.current?.focus(); card.current?.scrollIntoView?.({ block: "nearest" }); } }, [asked]);

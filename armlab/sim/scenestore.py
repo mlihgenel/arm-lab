@@ -224,6 +224,15 @@ class SceneStore:
         title = f"{scene.title[:75].rstrip()} copy"
         return self.save(new, scene.model_copy(update={"look": look, "title": title}), None)
 
+    def copy_free(self, name: str) -> tuple[str, str]:
+        """Copy under the first free name; the name and the revision of the copy."""
+        while True:
+            new = self.free_name(f"{name[:35]}-copy")
+            try:
+                return new, self.copy(name, new)
+            except SceneConflict:  # someone took the name just now: the next one
+                continue
+
     def trash(self, name: str) -> None:
         path = self._path(name)
         if not _there(path):

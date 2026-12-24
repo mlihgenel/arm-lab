@@ -88,15 +88,18 @@ export const useSceneFailure = () => {
   return sceneFailure(status, rows);
 };
 
-/** Has the simulated scene checked, once for each version, when nobody did. */
+/** Has the simulated scene checked, once for each version, when nobody did. Not while the arm records,
+ *  plays or runs a model: the check needs the computer too. */
+const CALM = ["DISCONNECTED", "IDLE", "TELEOP"];
 export function useCheckedScene() {
   const rows = useStore((store) => store.rows);
-  const row = usePanel((panel) => (panel.link === "open" && panel.status?.operator ? running(panel.status, rows) : undefined));
+  const row = usePanel((panel) => (panel.link === "open" && panel.status?.operator && CALM.includes(panel.status.state) ? running(panel.status, rows) : undefined));
   const revision = row && !row.check ? row.revision : null;
   const name = row?.name;
+  const busy = useStore((store) => store.checking !== null);
   useEffect(() => {
-    if (!revision || !name || tried.has(revision)) return;
+    if (busy || !revision || !name || tried.has(revision)) return;
     tried.add(revision);
     void checkScene(name);
-  }, [name, revision]);
+  }, [busy, name, revision]);
 }

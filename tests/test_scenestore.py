@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -235,3 +236,17 @@ def test_a_link_that_a_person_made_is_read_and_what_it_points_to_is_never_writte
     assert store.get("desk").title == "Other"
     store.trash("desk")
     assert outside.read_bytes() == EXAMPLE.read_bytes()
+
+
+def test_copies_made_at_the_same_time_all_get_a_name(store):
+    store.save("desk", DESK, None)
+    together = threading.Barrier(6)
+
+    def copy(_):
+        together.wait(5)
+        return store.copy_free("desk")
+
+    with ThreadPoolExecutor(6) as pool:
+        names = [name for name, _ in pool.map(copy, range(6))]
+    assert sorted(names) == ["desk-copy", *(f"desk-copy-{n}" for n in range(2, 7))]
+    assert all(store.get(name).title == "Tidy desk copy" for name in names)

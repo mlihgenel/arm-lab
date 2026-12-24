@@ -5,7 +5,9 @@ import { App } from "../../App";
 import { live } from "../../api/live";
 import { resetConfig } from "../../state/config";
 import { resetRecording } from "../../state/recording";
+import { usePanel } from "../../state/panel";
 import { resetScenes, type SceneRow } from "../../state/scenes";
+import { text } from "../../text/en";
 import { ack, json, resetPanel, robot, screenWidth, status } from "../../test/panel";
 
 vi.mock("../../stage/loadRenderer", () => ({ loadRenderer: async () => null }));
@@ -209,4 +211,43 @@ test("Record says nothing about a built-in scene or a check that only warns", as
   expect(screen.queryByRole("button", { name: "Open scene" })).toBeNull();
   await act(async () => resetPanel({ ...onDesk, sim_scene: "cube", sim_scene_revision: null }));
   expect(checks()).toBe(0);
+});
+
+test("Record does not have a scene checked while it records, but afterwards", async () => {
+  location.hash = "#/record";
+  await show({ ...onDesk, state: "RECORDING" });
+  expect(checks()).toBe(0);
+  await act(async () => resetPanel({ ...onDesk }));
+  await waitFor(() => expect(checks()).toBe(1));
+});
+
+test("Record waits for a check that runs already, then has its own scene checked", async () => {
+  rows = [cube, desk, { ...desk, name: "other", title: "Other", revision: "o1" }];
+  replies["/api/scenes/other"] = () => json({ scene: { title: "Other" } });
+  let answer: (reply: Response) => void = () => {};
+  replies["/api/scenes/check"] = () => new Promise((done) => { answer = done; });
+  await show(onDesk);
+  await userEvent.click(button("Other", "Check"));
+  await act(async () => { location.hash = "#/record"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(start()).toBeTruthy();
+  expect(checks()).toBe(1);
+  await act(async () => answer(json({ ok: true, report: {} })));
+  await waitFor(() => expect(checks()).toBe(2));
+  expect(posted.filter(({ path }) => path === "/api/scenes/check")[1]!.body).toEqual({ scene: { title: "Tidy desk" } });
+});
+
+test("without the agent the reason is the connection, not the arm", async () => {
+  await show({ state: "IDLE" });
+  await act(async () => usePanel.setState({ link: "lost" }));
+  expect(screen.queryByText(/Disconnect to change the scene/)).toBeNull();
+  expect(card("Tidy desk").getAllByText(text.why.link).length).toBe(4);
+});
+
+test("nothing is thrown away after control went to another tab", async () => {
+  await show();
+  await userEvent.click(button("Tidy desk", "Move to trash"));
+  await act(async () => resetPanel({ state: "DISCONNECTED", sim: true, sim_scene: "cube", operator: false }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect((dialog.getByRole("button", { name: "Move to trash" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(dialog.getByText(/Take control/)).toBeTruthy();
 });

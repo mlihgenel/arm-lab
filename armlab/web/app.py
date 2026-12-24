@@ -1385,9 +1385,8 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     @app.post("/api/scenes/{name}/copy")
     async def copy_scene(name: str) -> JSONResponse:
         def copy() -> dict[str, Any]:
-            store = SceneStore()
-            new = store.free_name(f"{name[:35]}-copy")
-            return {"ok": True, "name": new, "revision": store.copy(name, new)}
+            new, revision = SceneStore().copy_free(name)
+            return {"ok": True, "name": new, "revision": revision}
 
         return await answer(copy, unreadable=422)
 
