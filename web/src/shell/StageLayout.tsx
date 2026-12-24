@@ -1,0 +1,54 @@
+import { PanelRight } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { text } from "../text/en";
+import { Button } from "../ui";
+import { NOTHING_COVERED, SafeAreaContext, safeArea } from "./safeArea";
+import css from "./StageLayout.module.css";
+import { useWidth } from "./useWidth";
+
+const TOP_BAR_PX = 64; // margin and height of TopBar where it floats
+
+interface Props { children: ReactNode; panel?: ReactNode; cameras?: ReactNode; dock?: ReactNode }
+
+/** The working pages: the stage fills the window and the rest floats on it. On narrow windows
+ * nothing floats and everything follows below the stage. The dock can never be hidden. */
+export function StageLayout({ children, panel, cameras, dock }: Props) {
+  const floats = useWidth(900);
+  const wide = useWidth(1200);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = !floats || (chosen ?? wide);
+  const [area, setArea] = useState(NOTHING_COVERED);
+  const stage = useRef<HTMLDivElement>(null);
+  const side = useRef<HTMLDivElement>(null);
+  const left = useRef<HTMLDivElement>(null);
+  const right = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const boxes = [stage, side, left, right].map((ref) => ref.current).filter((box) => box !== null);
+    const measure = () => setArea((before) => {
+      const next = floats ? safeArea(stage.current!.getBoundingClientRect(), {
+        top: TOP_BAR_PX,
+        panel: open ? side.current?.getBoundingClientRect() ?? null : null,
+        bottom: [left, right].flatMap((ref) => ref.current?.getBoundingClientRect() ?? []),
+      }) : NOTHING_COVERED;
+      return JSON.stringify(next) === JSON.stringify(before) ? before : next;
+    });
+    measure();
+    const observer = new ResizeObserver(measure);
+    boxes.forEach((box) => observer.observe(box));
+    return () => observer.disconnect();
+  }, [floats, open]);
+
+  return (
+    <div className={css.layout} data-floating={floats || undefined}>
+      <div ref={stage} className={css.stage}><SafeAreaContext value={area}>{children}</SafeAreaContext></div>
+      {dock && <div ref={right} role="group" aria-label={text.stage.dock} className={css.dock}>{dock}</div>}
+      {panel && <div className={css.side}>
+        {floats && <Button size="s" icon={PanelRight} aria-expanded={open} onClick={() => setChosen(!open)}>
+          {open ? text.stage.hide : text.stage.show}</Button>}
+        {open && <div ref={side} role="group" aria-label={text.stage.side} className={css.panel}>{panel}</div>}
+      </div>}
+      {cameras && <div ref={left} role="group" aria-label={text.stage.cameras} className={css.cameras}>{cameras}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,50 @@
+import { lazy, Suspense, useEffect } from "react";
+import { NotYet } from "./pages/NotYet";
+import { Settings } from "./pages/Settings";
+import { parseRoute, STAGE_PAGES, useRoute } from "./routes";
+import { Banners } from "./shell/Banners";
+import { EstopButton, useSpaceIsEstop } from "./shell/EstopButton";
+import { NoAccess } from "./shell/NoAccess";
+import { Rail } from "./shell/Rail";
+import { TopBar } from "./shell/TopBar";
+import { useWidth } from "./shell/useWidth";
+import { usePanel } from "./state/panel";
+import { text } from "./text/en";
+import { DialogSafety } from "./ui";
+import css from "./App.module.css";
+
+const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/dev/Gallery")) : null;
+
+export function App() {
+  const { page, moved } = useRoute();
+  const access = usePanel((panel) => panel.access);
+  const floats = useWidth(900) && STAGE_PAGES.includes(page);
+  useSpaceIsEstop();
+  useEffect(() => {
+    if (moved) { // Back does not lead into the old address again
+      history.replaceState(null, "", moved);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+    document.title = `${text.pages[parseRoute(location.hash).page]} · ${text.title}`;
+  }, [page, moved]);
+  useEffect(() => {
+    const gone = (event: Event) => { event.preventDefault(); usePanel.setState({ updated: true }); };
+    window.addEventListener("vite:preloadError", gone);
+    return () => window.removeEventListener("vite:preloadError", gone);
+  }, []);
+
+  if (Gallery && location.hash === "#/dev/gallery") return <Suspense><Gallery /></Suspense>;
+  if (access !== "open") return <NoAccess />;
+  return (
+    <DialogSafety value={<EstopButton />}>
+      <div className={css.app}>
+        <Rail page={page} />
+        <main className={css.main}>
+          <TopBar page={page} floating={floats} />
+          <Banners />
+          {page === "settings" ? <Settings /> : <NotYet key={page} page={page} stage={STAGE_PAGES.includes(page)} />}
+        </main>
+      </div>
+    </DialogSafety>
+  );
+}

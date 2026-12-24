@@ -68,6 +68,7 @@ backend covers the worker, the state machine and the web layer.
 | `armlab/hub.py`, `targets.py`, `transfer_files.py` | Sending a dataset to the Hugging Face Hub or over SSH |
 | `armlab/web/` | FastAPI app and the static panel |
 | `armlab/paths.py`, `config.py` | Folders, device and safety configuration |
+| `web/` | Source of the new panel (React, TypeScript), compiled to `armlab/web/static/app/` |
 | `tests/` | pytest tests |
 
 Read [architecture.md](architecture.md) before you change the worker or the web layer. Its rules
@@ -75,6 +76,8 @@ Read [architecture.md](architecture.md) before you change the worker or the web 
 are what keep the control loop safe. The wire formats are in [protocol.md](protocol.md).
 
 ## The panel has no build step
+
+This is about the panel at `/`. The new one at `/next` is described [below](#the-new-panel-web).
 
 The panel is plain files: the markup in `armlab/web/templates/`, and in `armlab/web/static/` the
 `style.css`, the scripts in `js/` and a vendored `alpine.min.js` (Alpine.js). There is no npm,
@@ -106,6 +109,32 @@ motors.
 
 User-visible text lives in the `T` object in `js/strings.js`. Add new strings there rather than in
 the markup or in the middle of the code, and keep them in English.
+
+## The new panel (`web/`)
+
+It needs Node 24, only to work on it: the compiled files are in the repository, so users and
+robots never need Node. Start an agent with the mock device on port 8765 (see above), then:
+
+```bash
+cd web
+npm ci
+npm run dev        # http://127.0.0.1:5173, every other request goes to the agent
+armlab panel --port 8765 --local-port 5173 --url   # a link that pairs the browser with it
+```
+
+| Command | What it does |
+|---|---|
+| `npm test`, `npm run lint` | Unit tests; types of imports, layers and raw joint names |
+| `npm run build` | Type check, then the compiled panel, the licences and the digest of the source |
+| `npm run e2e` | Playwright against the compiled panel and mock agents: build first. Uses the installed Chrome |
+| `npm run types` | `src/api/types.gen.ts` from `schema.json`; first `uv run python tools/export_schema.py` after a change to `armlab/protocol.py` |
+
+Layers, checked by the linter: `pages` use `shell`, which uses `ui`, `state` and `api`. All text is
+in `src/text/en.ts`, all colours are in `src/styles/tokens.css`. `http://127.0.0.1:5173/#/dev/gallery`
+shows every component.
+
+Commit the compiled files only in the last commit before a merge. In a conflict, build again. CI
+compares the digest in `build.json` with the source (`tests/test_web_build.py`).
 
 ## Docs
 

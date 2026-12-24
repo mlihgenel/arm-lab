@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- A first look at the new panel at `/next`: navigation, connection state, control of the arm between tabs and E-STOP. Its pages follow one by one; the panel at `/` stays as it is until then.
 - Drive a simulated SO-101 follower with your leader arm on the new Simulation page (or with `armlab start --sim`), with the optional `arm-lab[sim]` packages. A table with a cube and a bin is shown from behind, from the side or from above, and **Reset scene** puts the cube in a new place without disconnecting. **Scene** (or `--scene pencil`) puts a pencil and a holder on the table instead.
 - Record in simulation from the Record page: the cube gets a new place before every episode, the dataset has the structure of a real SO-101's and is marked **Sim**, and simulated and real episodes are never mixed in one dataset. The page shows whether the cube is in the bin, and **Keep only successful episodes** leaves out the episodes that end without it.
 - Make simulated episodes without a person with `armlab sim generate`: a program does the task with places, look and physics that differ from episode to episode, and only episodes that pass every check are kept. Activity shows the progress.

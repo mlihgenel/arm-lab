@@ -9,6 +9,7 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -48,13 +49,15 @@ from armlab.protocol import (
     ErrorCode,
     ErrorMsg,
     PendingCommand,
+    RobotDescription,
     StatusSnapshot,
 )
 from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
+from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
-from armlab.web import page
+from armlab.web import live, page
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.sessions import (
@@ -166,9 +169,15 @@ CMD_TIMEOUT_S = 2.0  # max wait for the worker to answer a command
 COMMAND_HISTORY_SIZE = 256
 log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "no-store"}
+IMMUTABLE = "public, max-age=31536000, immutable"
 NO_FRAME_DETAIL = "No camera image (not connected or frame is stale)."
 PREVIEW_OFF_DETAIL = "Live preview is off or the camera is not connected."
 MJPEG_BOUNDARY = "frame"
+NO_BUILD = (
+    "<!doctype html><title>arm-lab</title><p>The new panel is not compiled in this copy. "
+    'Run <code>npm ci && npm run build</code> in <code>web/</code>, or use <a href="/">the '
+    "panel</a>.</p>"
+)
 # The stream sleeps until the encoder announces a new frame (no per-client polling: a 5 ms poll
 # cost ~18 % of an Orin core per viewer). This is only the longest sleep, so mode changes and
 # disconnects are still noticed.
@@ -211,6 +220,33 @@ def origin_problem(host: str | None, origin: str | None, changes_state: bool) ->
         return f"host {host!r} is not this computer"
     if changes_state and origin is not None and origin.lower() != f"http://{host.lower()}":
         return f"origin {origin!r} is not the panel"
+    return None
+
+
+async def _socket_tab(
+    ws: WebSocket, sessions: PanelSessions | None
+) -> tuple[Tab | None, str] | None:
+    """The tab that opens a WebSocket and its token, or None when it was refused (and closed).
+    Every WebSocket of the panel passes here. Without sessions (route tests) the tab is None."""
+    problem = origin_problem(ws.headers.get("host"), ws.headers.get("origin"), True)
+    if problem:
+        log.warning("refused WebSocket: %s", problem)
+        await ws.close(code=1008)  # before accept: the handshake gets HTTP 403
+        return None
+    if sessions is None:
+        return None, ""
+    host = ws.headers["host"]
+    browser = sessions.browser(ws.cookies.get(sessions.cookie_name(host), ""), host)
+    protocols = ws.scope["subprotocols"]
+    if (
+        ws.headers.get("origin") == f"http://{host.lower()}"
+        and len(protocols) == 2
+        and protocols[0] == SUBPROTOCOL
+    ):
+        tab = sessions.tab(protocols[1], browser)
+        if tab is not None:
+            return tab, protocols[1]
+    await ws.close(code=1008)
     return None
 
 
@@ -316,10 +352,19 @@ def content_security_policy(html: str) -> str:
             r'<script type="importmap">(.*?)</script>', html.replace("\r\n", "\n"), re.S
         )
     ]
+    return _policy(" ".join(["script-src 'self' 'unsafe-eval'", *hashes]))
+
+
+def next_security_policy() -> str:
+    """The new panel (web/) is compiled: it needs neither inline scripts nor 'unsafe-eval'."""
+    return _policy("script-src 'self'")
+
+
+def _policy(scripts: str) -> str:
     return "; ".join(
         [
             "default-src 'self'",
-            " ".join(["script-src 'self' 'unsafe-eval'", *hashes]),
+            scripts,
             "style-src 'self' 'unsafe-inline'",
             "img-src 'self' data: blob:",
             "font-src 'self'",
@@ -1304,6 +1349,25 @@ def create_app(
     async def index() -> HTMLResponse:
         return HTMLResponse(panel, headers={**_NO_STORE, "Content-Security-Policy": policy})
 
+    next_headers = {
+        "Cache-Control": "no-cache",
+        "Content-Security-Policy": next_security_policy(),
+    }
+
+    @app.get("/next")
+    def next_index() -> HTMLResponse:
+        """The new panel, read on every request: an update needs no restart of the agent."""
+        try:
+            built = (STATIC_DIR / "app" / "index.html").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return HTMLResponse(NO_BUILD, status_code=503, headers=next_headers)
+        return HTMLResponse(built, headers=next_headers)
+
+    @app.get("/api/robot")
+    async def robot() -> JSONResponse:
+        described = {**dataclasses.asdict(SO101), "can": sorted(SO101.can)}
+        return _json(RobotDescription.model_validate(described))
+
     @app.get("/api/health")
     async def health() -> JSONResponse:
         return _json(
@@ -1681,30 +1745,29 @@ def create_app(
             headers=_NO_STORE,
         )
 
+    @app.websocket("/ws/live")
+    async def live_endpoint(ws: WebSocket) -> None:
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
+            return
+        tab, token = entry
+
+        def allowed() -> bool:
+            return sessions is None or (
+                tab is not None and sessions.tab(token, tab.browser) is not None
+            )
+
+        # Neither counted in `tab.sockets` nor touched: only `/ws` keeps control of the arm.
+        await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
+        await live.serve_live(ws, runtime, allowed=allowed)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         nonlocal clients
-        problem = origin_problem(ws.headers.get("host"), ws.headers.get("origin"), True)
-        if problem:
-            log.warning("refused WebSocket: %s", problem)
-            await ws.close(code=1008)  # before accept: the handshake gets HTTP 403
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
             return
-        tab = None
-        token = ""
-        if sessions is not None:
-            host = ws.headers["host"]
-            browser = sessions.browser(ws.cookies.get(sessions.cookie_name(host), ""), host)
-            protocols = ws.scope["subprotocols"]
-            if (
-                ws.headers.get("origin") == f"http://{host.lower()}"
-                and len(protocols) == 2
-                and protocols[0] == SUBPROTOCOL
-            ):
-                token = protocols[1]
-                tab = sessions.tab(token, browser)
-            if tab is None:
-                await ws.close(code=1008)
-                return
+        tab, token = entry
         await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
         if sessions is None:
             clients += 1
@@ -1867,6 +1930,7 @@ def create_app(
                 return
             path = scope["path"]
             started = False
+            named_by_content = path.startswith("/static/app/assets/")
 
             async def send_with_headers(message: Message) -> None:
                 nonlocal started
@@ -1879,7 +1943,9 @@ def create_app(
                         headers["Cache-Control"] = "no-store"
                     elif path.startswith("/static/"):
                         # revalidate (cheap 304 via ETag): a UI update is never served stale
-                        headers["Cache-Control"] = "no-cache"
+                        # except the compiled panel's files, whose names change with their content
+                        kept = named_by_content and message["status"] in (200, 304)
+                        headers["Cache-Control"] = IMMUTABLE if kept else "no-cache"
                 await send(message)
 
             try:

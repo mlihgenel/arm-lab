@@ -1,0 +1,100 @@
+import { create } from "zustand";
+import { estop as sendEstop } from "../api/commands";
+import { ApiError } from "../api/http";
+import { changeControl, openSession, parsePairing } from "../api/session";
+import { connectStatus } from "../api/status";
+import type { PanelStatus } from "../api/types.gen";
+import { text } from "../text/en";
+
+export interface Notice { id: number; tone: "ok" | "stop"; text: string; sticky: boolean; source: string }
+
+interface Panel {
+  access: "opening" | "open" | "refused" | "unreachable";
+  link: "connecting" | "open" | "lost";
+  status: PanelStatus | null;
+  estop: "" | "sending" | "confirmed" | "failed";
+  updated: boolean; // files of this version are gone: another one was installed
+  notices: Notice[];
+  mayTakeControl: boolean;
+}
+
+export const emptyPanel: Panel = {
+  access: "opening", link: "connecting", status: null, estop: "", updated: false, notices: [],
+  mayTakeControl: true,
+};
+export const usePanel = create<Panel>(() => emptyPanel);
+const { setState: set, getState: get } = usePanel;
+
+/** Part of the last status, or `before` while there is none. Draws again only when it changes. */
+export function useStatus<T>(select: (status: PanelStatus) => T, before: T): T {
+  return usePanel((panel) => (panel.status ? select(panel.status) : before));
+}
+
+/** Who has control. Nothing is known while the link is down. */
+export function useSession() {
+  const link = usePanel((panel) => panel.link);
+  const operator = useStatus((status) => status.operator, false);
+  const free = useStatus((status) => status.control_free, false);
+  return { link, operator: link === "open" && operator, controlFree: link === "open" && free };
+}
+
+let noticeId = 0;
+export function notify(notice: Partial<Notice> & { text: string }) {
+  const made = { id: ++noticeId, tone: "stop" as const, sticky: false, source: "", ...notice };
+  set({ notices: [...get().notices.filter(({ source, text }) => (source || text) !== (made.source || made.text)), made] });
+}
+export const dismiss = (which: (notice: Notice) => boolean) =>
+  set({ notices: get().notices.filter((notice) => !which(notice)) });
+
+const ESTOP_SHOWN_MS = 4000;
+let estopTimer: ReturnType<typeof setTimeout> | undefined;
+export async function pressEstop() {
+  if (get().estop === "sending") return;
+  clearTimeout(estopTimer);
+  set({ estop: "sending" });
+  const { confirmed, reason } = await sendEstop();
+  set({ estop: confirmed ? "confirmed" : "failed" });
+  if (!confirmed) {
+    notify({ text: `${text.estop.failed}. ${reason}`, sticky: true, source: "estop" });
+    return;
+  }
+  dismiss(({ source }) => source === "estop");
+  estopTimer = setTimeout(() => set({ estop: "" }), ESTOP_SHOWN_MS);
+}
+
+export async function control(action: "take" | "release", quiet = false) {
+  try { await changeControl(action); } catch (error) {
+    if (!quiet) notify({ text: (error as Error).message });
+  }
+}
+
+/** Every status passes here. A page that just opened takes control when nobody has it: with one
+ * tab there is nothing to choose. It tries once, so control that is released later stays free. */
+export function receive(status: PanelStatus) {
+  const ask = get().mayTakeControl && !status.operator && status.control_free && !status.worker_stale;
+  if (ask || status.operator) set({ mayTakeControl: false });
+  set({ status, link: "open" });
+  if (ask) void control("take", true);
+}
+
+/** Once per page load, outside React. */
+export async function start() {
+  // A new link pasted into this tab changes only the part after `#`: that loads nothing by itself.
+  window.addEventListener("hashchange", () => {
+    if (parsePairing(location.hash) !== null && get().access !== "open") location.reload();
+  });
+  const ticket = parsePairing(location.hash);
+  if (ticket !== null) history.replaceState(null, "", location.pathname);
+  try { await openSession(ticket); } catch (error) {
+    set({ access: (error as ApiError).status === 0 ? "unreachable" : "refused" });
+    return;
+  }
+  set({ access: "open" });
+  // A reloaded page finds its own old connection still open for a moment; later is too late.
+  setTimeout(() => set({ mayTakeControl: false }), 3000);
+  connectStatus({
+    onStatus: receive,
+    onLost: () => set({ link: "lost" }),
+    onRefused: () => set({ access: "refused" }),
+  });
+}

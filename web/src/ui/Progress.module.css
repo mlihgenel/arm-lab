@@ -1,0 +1,6 @@
+.progress { display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 18px; }
+.value { float: right; color: var(--muted); }
+.track { height: 6px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.fill, .moving { display: block; height: 100%; border-radius: 3px; background: var(--ink); }
+.moving { width: 30%; animation: moving 1.4s infinite var(--ease); }
+@keyframes moving { from { transform: translateX(-100%); } to { transform: translateX(340%); } }

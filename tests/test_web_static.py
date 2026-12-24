@@ -62,7 +62,9 @@ def test_javascript_parses():
 def test_no_cdn_references():
     for path in own_files(".html", ".js", ".mjs", ".css", ".json"):
         text = path.read_text(encoding="utf-8")
-        assert not re.search(r"https?://(?!127\.0\.0\.1|localhost|www\.w3\.org/)", text), path.name
+        # react.dev/errors/ is text in React's own error messages, nothing is loaded from there
+        allowed = r"127\.0\.0\.1|localhost|www\.w3\.org/|react\.dev/errors/"
+        assert not re.search(rf"https?://(?!{allowed})", text), path.name
 
 
 def test_m1_features_referenced():

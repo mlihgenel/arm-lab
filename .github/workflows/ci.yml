@@ -49,6 +49,43 @@ jobs:
       # asks for 1 ms timer resolution (armlab/oscompat.py).
       - run: uv run pytest -q
 
+  # The new panel (web/): types, unit tests, build and a few end-to-end tests in Chromium against
+  # agents with the mock device. The compiled files in armlab/web/static/app are renewed only
+  # before a merge, so drafts are not compared with their source.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --extra dev
+      - name: The committed panel belongs to this source
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        env:
+          ARMLAB_CHECK_BUILD: "1"
+        run: uv run pytest -q tests/test_web_build.py
+      - run: npm ci
+        working-directory: web
+      - name: Types are current
+        working-directory: web
+        run: npm run types && git diff --exit-code src/api/types.gen.ts
+      - run: npm run lint
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npm run e2e
+        working-directory: web
+
   # GitHub's shared macOS VMs exhibit severe timer coalescing (80-200 ms stalls) that make
   # real-time control-loop tests flaky. Run the full macOS suite weekly and on demand; macOS
   # wheel smoke tests also run on every release (.github/workflows/release.yml).
@@ -96,6 +133,7 @@ jobs:
             curl -fsS -o /dev/null "http://127.0.0.1:8123/static/$f"
           done
           curl -fsS -o /dev/null http://127.0.0.1:8123/
+          curl -fsS -o /dev/null http://127.0.0.1:8123/next
           armlab status
           armlab stop
           armlab logs -n 200 | grep -q 'shutdown requested by `armlab stop`'
@@ -129,6 +167,7 @@ jobs:
           if (-not ((armlab doctor --device mock --json | Out-String | ConvertFrom-Json).ok)) { throw "doctor reported a problem" }
           armlab start --device mock --port 8123
           armlab panel --port 8123 --url | Out-Null
+          Invoke-WebRequest "http://127.0.0.1:8123/next" -UseBasicParsing | Out-Null
           foreach ($f in "js/panel.js", "js/arm3d/viewer.mjs", "vendor/three/build/three.core.min.js", "assets/so101/follower.glb") {
             Invoke-WebRequest "http://127.0.0.1:8123/static/$f" -UseBasicParsing | Out-Null
           }

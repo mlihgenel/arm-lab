@@ -306,3 +306,39 @@ class StatusSnapshot(BaseModel):
     versions: dict[str, str | None] = Field(default_factory=dict)
     # Free-form measurements, e.g. {"estop_latency_ms": 3.2, "tick_p99_ms": 1.1}
     metrics: dict[str, float | None] = Field(default_factory=dict)
+
+
+class PanelStatus(StatusSnapshot):
+    """What `/ws` sends to a panel tab: the snapshot and who has control."""
+
+    operator: bool = False  # this tab has control
+    control_free: bool = False  # nobody has
+
+
+class CameraWant(BaseModel):
+    width: int = Field(ge=160, le=1280)
+    fps: int = Field(ge=1, le=30)
+
+
+class LiveWant(BaseModel):
+    """What a tab wants to see on `/ws/live`. Each message replaces the one before."""
+
+    cameras: dict[str, CameraWant] = Field(default_factory=dict)
+    joints: int = Field(default=0, ge=0, le=30)  # messages per second, 0: none
+
+
+class RobotJoint(BaseModel):
+    name: str
+    title: str
+    group: Literal["arm", "gripper", "base"]
+    unit: Literal["deg", "percent", "m_s", "deg_s"]
+
+
+class RobotDescription(BaseModel):
+    """`GET /api/robot` (armlab/robots.py)."""
+
+    kind: str
+    title: str
+    joints: list[RobotJoint]
+    model3d: str | None
+    can: list[str]

@@ -1,0 +1,8 @@
+.list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 20px; }
+.list li { display: flex; align-items: center; gap: 8px; }
+.mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 10px; background: var(--ok-soft); color: var(--ok); }
+.missing .mark { background: var(--inset); color: var(--warn); }
+.what { flex: 1; }
+.hint { display: block; color: var(--muted); }
+.state { color: var(--muted); }
+.missing .state { color: var(--warn); }

@@ -47,6 +47,8 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | Method | Path | Description |
 |---|---|---|
 | GET | `/` | The panel |
+| GET | `/next` | The new panel, while it is being built; 503 when it is not compiled |
+| GET | `/api/robot` | The robot: `{kind, title, joints: [{name, title, group, unit}], model3d, can}` |
 | GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
 | POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
@@ -104,6 +106,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
+| WS | `/ws/live` | Camera pictures and joint values for the new panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
 as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `id`, `status`,
@@ -397,7 +400,7 @@ requests. The agent therefore refuses (HTTP 403, logged) every request that:
 
 - names a host other than `localhost`, `127.0.0.1` or `[::1]` in its `Host` header (a site
   whose name was made to resolve to 127.0.0.1, known as DNS rebinding), or
-- changes something (`POST`, the `/ws` WebSocket) and carries an `Origin` other than the
+- changes something (`POST`, the `/ws` and `/ws/live` WebSockets) and carries an `Origin` other than the
   panel's own address. Browsers always send `Origin` on such requests from another site.
 
 Clients that send no `Origin`, such as `curl`, scripts and `armlab stop`, are not affected. Through
@@ -428,6 +431,37 @@ The panel closes and reopens its socket when no status arrives for 6 s (`STATUS_
 This limit must not be shorter than the agent's ping timeout: with a shorter one a slow link made
 the page reconnect in a loop. The close code and reason are shown in the panel's log. Reconnect
 delays are 1, 2 and then 5 s.
+
+## Live pictures and joints (`/ws/live`)
+
+A second WebSocket with the same origin, cookie and tab checks as `/ws`. It is **not** a heartbeat:
+control of the arm depends on `/ws` alone, and the arm stops when that one closes.
+
+The client says what it wants to see, as JSON of at most 4 KB. Each message replaces the one
+before, and `{}` ends everything:
+
+```json
+{"cameras": {"front": {"width": 640, "fps": 15}}, "joints": 30}
+```
+
+`width` is 160 to 1280, `fps` 1 to 30, `joints` 0 to 30 messages per second. A message that is not
+valid closes the socket (1008). For now only the primary camera is sent, in the width set with
+`preview_set`; other names are ignored. Nothing is encoded for a camera nobody asked for.
+
+The agent answers with binary messages:
+
+| Bytes | Content |
+|---|---|
+| 0 | layout version, `1` |
+| 1 | kind: `1` JPEG picture, `2` joint values |
+| 2–3 | length of the header, little-endian |
+| 4… | the header as JSON, then the payload |
+
+- Kind 1: header `{camera, seq, age_ms}`, payload the JPEG.
+- Kind 2: header `{seq, t, follower, leader}` with the joint values, no payload. Sent only when they
+  changed.
+
+There is no queue. A slow client gets the newest picture and misses the ones in between.
 
 ## Versioning
 

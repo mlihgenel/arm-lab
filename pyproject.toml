@@ -10,6 +10,7 @@ license-files = [
     "armlab/web/static/alpine.min.js.LICENSE.md",
     "armlab/web/static/vendor/three/LICENSE",
     "armlab/web/static/vendor/fonts/*-OFL.txt",
+    "armlab/web/static/app/licenses/*.txt",
     "armlab/web/static/assets/so101/LICENSE",
     "armlab/sim/assets/LICENSE",
 ]

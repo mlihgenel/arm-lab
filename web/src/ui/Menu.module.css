@@ -1,0 +1,6 @@
+.menu { position: relative; }
+.opener { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink); font: 600 13px/1 var(--font); white-space: nowrap; cursor: pointer; }
+.opener:hover { background: var(--inset); }
+.list { position: absolute; top: calc(100% + 8px); right: 0; display: flex; flex-direction: column; min-width: 200px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--raised); box-shadow: var(--shadow); }
+.list button { height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: 500 14px/1 var(--font); text-align: left; cursor: pointer; }
+.list button:hover { background: var(--inset); }

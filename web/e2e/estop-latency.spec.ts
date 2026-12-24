@@ -1,0 +1,41 @@
+// How long from the key press until the agent has latched the stop, in both panels. Not part of
+// CI: MEASURE=1 npx playwright test estop-latency
+import { expect, test } from "./agent";
+
+test.skip(!process.env.MEASURE, "a measurement, not a check");
+const ROUNDS = 10;
+
+for (const panel of ["current", "new"] as const) {
+  for (const count of [1, 6]) {
+    test(`${panel} panel, ${count} tab(s)`, async ({ context, agent }) => {
+      const tabs = [];
+      for (let i = 0; i < count; i++) {
+        const page = await context.newPage();
+        await page.goto(agent.link(panel === "new" ? "/next" : "/"));
+        await page.waitForTimeout(500);
+        tabs.push(page);
+      }
+      const last = tabs.at(-1)!;
+      // The key press and the confirmed answer, read, in the page itself.
+      await last.evaluate(() => {
+        const w = window as unknown as { took: number[] };
+        w.took = [];
+        const real = window.fetch;
+        let pressed = 0;
+        window.addEventListener("keydown", (event) => { if (event.code === "Space") pressed = performance.now(); }, true);
+        window.fetch = async (input, init) => {
+          const answer = await real(input, init);
+          if (String(input).endsWith("/api/estop") && answer.ok) w.took.push(performance.now() - pressed);
+          return answer;
+        };
+      });
+      for (let i = 1; i <= ROUNDS; i++) {
+        await last.keyboard.press("Space");
+        await expect.poll(() => last.evaluate(() => (window as unknown as { took: number[] }).took.length), { timeout: 12_000 }).toBe(i);
+        await last.waitForTimeout(200);
+      }
+      const took = (await last.evaluate(() => (window as unknown as { took: number[] }).took)).sort((a, b) => a - b);
+      console.log(`${panel}, ${count} tab(s): median ${took[ROUNDS / 2]!.toFixed(1)} ms, worst ${took.at(-1)!.toFixed(1)} ms`);
+    });
+  }
+}

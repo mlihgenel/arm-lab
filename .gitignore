@@ -25,6 +25,11 @@ wandb/
 !tests/fixtures/**/*.parquet
 !tests/fixtures/**/*.mp4
 
+# Web panel
+web/node_modules/
+web/test-results/
+web/playwright-report/
+
 # Sistem / editör
 .DS_Store
 .vscode/

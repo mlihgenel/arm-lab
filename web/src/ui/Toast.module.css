@@ -1,0 +1,4 @@
+.toast { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: var(--radius-control); background: var(--raised); box-shadow: var(--shadow); }
+.stop { border-left-color: var(--stop); }
+.toast span { flex: 1; }
+.toast button { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
