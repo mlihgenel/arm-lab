@@ -64,6 +64,7 @@ const jobsMixin = {
       if (wait) this.jobsTimer = setTimeout(() => { if (!document.hidden) this.loadJobs(); }, wait);
     },
     tabShown() {
+      this.syncCamera();
       // back from huggingface.co, where the code was approved
       if (!document.hidden && this.paired && this.hubShown()) this.loadHubLogin();
       if (!document.hidden && this.paired && (this.page === "activity" || this.activeJobs())) this.loadJobs();
