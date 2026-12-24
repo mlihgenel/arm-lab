@@ -24,7 +24,8 @@ const replayMixin = {
       return this.operator ? "" : T.viewOnlyWhy;
     },
     replayNote(d) {
-      return d.sim ? T.replay.simNote : d.bySource?.sim ? T.replay.mixedNote : T.replay.realNote;
+      const note = d.sim ? T.replay.simNote : d.bySource?.sim ? T.replay.mixedNote : T.replay.realNote;
+      return sceneText(note, d.simScene);
     },
     async loadReplay(d) {
       if (this.replayWhy(d)) return;
@@ -59,11 +60,17 @@ const replayMixin = {
       const r = this.status.replay;
       return r?.id ? T.replay.title(r.dataset, r.episode + 1) : "";
     },
-    replayNotes() { return (this.status.replay?.notes || []).map((key) => T.replay.notes[key] || key); },
+    replayNotes() {
+      const { notes, scene } = this.status.replay || {};
+      return (notes || []).map((key) => {
+        if (key === "scene" && scene && scene !== (this.status.sim_scene || "cube")) return T.replay.notes.otherScene(scene);
+        return this.inScene(T.replay.notes[key] || key);
+      });
+    },
     // {key, label, enabled, why}: `why` says what is in the way.
     replayStep() {
       const step = (key, enabled, why = "") => ({
-        key, why, label: T.replay.steps[key], enabled: Boolean(enabled) && !this.replayWaiting && !this.replayBusy,
+        key, why, label: this.inScene(T.replay.steps[key]), enabled: Boolean(enabled) && !this.replayWaiting && !this.replayBusy,
       });
       const { state } = this.status, why = this.operator ? "" : T.viewOnlyWhy;
       if (state === "REPLAY") return step(this.phase() === "placing" ? "placing" : "playing", false);

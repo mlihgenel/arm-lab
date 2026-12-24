@@ -130,6 +130,16 @@ const controlMixin = {
     turnGripper() {
       this.cmd("sim_gripper", { turn: ((this.status.sim_gripper_turn || 0) + 270) % 360 });
     },
+    // What is on the simulated table. Only for the next connection: the process starts with it.
+    sceneNames() { return Object.keys(T.sim.scenes); },
+    sceneWhy() {
+      if (this.status.state !== "DISCONNECTED") return T.sim.sceneConnected;
+      return this.operator ? "" : T.viewOnlyWhy;
+    },
+    chooseScene(scene) {
+      if (scene !== this.status.sim_scene && this.allowed("sim_scene")) this.cmd("sim_scene", { scene });
+    },
+    inScene(text, scene = this.status.sim_scene || "cube") { return sceneText(text, scene); },
     // --- switching between the real and the simulated arm: never connects one ----------------
     simSwitching: false,
     isSimMode() { return Boolean(this.statusReady ? this.status.sim : this.cfg?.sim); },

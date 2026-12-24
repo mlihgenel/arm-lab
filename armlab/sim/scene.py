@@ -251,6 +251,12 @@ def validate_scene(scene_name: str) -> str:
     return scene_name
 
 
+def objects(scene: str) -> tuple[str, str]:
+    """What is picked up in ``scene`` and what it is put in, as messages call them."""
+    spec = _scene_spec(scene)
+    return spec.body_name, spec.container_name
+
+
 def _scene_spec(scene_name: str) -> _SceneSpec:
     return _SCENE_SPECS[validate_scene(scene_name)]
 

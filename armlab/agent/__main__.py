@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from armlab import config, oscompat, paths
-from armlab.cli.daemon import STOP_TOKEN_ENV, update_agent_record
+from armlab.cli.daemon import STOP_TOKEN_ENV, check_scene, update_agent_record
 from armlab.config import DEFAULT_PORT, load_safety, port_number
 
 if TYPE_CHECKING:
@@ -146,6 +146,11 @@ def add_serve_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--port", type=port_number, default=None, help="override server.port")
     p.add_argument("--sim", action="store_true", help="use a simulated follower")
+    p.add_argument(
+        "--scene",
+        default=None,
+        help="what is on the simulated table: cube or pencil (with --sim; it is kept)",
+    )
     p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
@@ -233,6 +238,11 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         if device and device.is_sim and not config.sim_available():
             raise ValueError(config.SIM_INSTALL)
         safety = load_safety(safety_path)
+        if (scene := getattr(args, "scene", None)) is not None:
+            from armlab.sim import settings as sim_settings
+
+            check_scene(scene, bool(device and device.is_sim))
+            sim_settings.save(paths.sim_settings_file(entry), scene=scene)
     except (ValidationError, ValueError, OSError) as exc:  # YAML errors are ValueErrors
         p.error(f"cannot start: {exc}")  # a message, not a traceback
     log.info(

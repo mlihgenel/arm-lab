@@ -44,10 +44,21 @@
           <button class="btn quiet" @click="confirming = false" x-text="T.cancel"></button>
         </div>
       </div>
+      <div class="simback scene" x-show="isSimMode()">
+        <div class="scene-pick" role="group" aria-labelledby="scene-label">
+          <span id="scene-label" x-text="T.sim.scene"></span>
+          <div class="seg">
+            <template x-for="name in sceneNames()" :key="name">
+              <button type="button" @click="chooseScene(name)" :class="{ active: (status.sim_scene || 'cube') === name }" :aria-pressed="(status.sim_scene || 'cube') === name"
+                :disabled="!allowed('sim_scene')" x-text="T.sim.scenes[name]"></button>
+            </template>
+          </div></div>
+        <p class="why" x-show="sceneWhy()" x-text="sceneWhy()"></p>
+      </div>
       <div class="simback pair" x-show="isSimMode()">
         <button class="btn" @click="cmd('sim_reset')" :disabled="!allowed('sim_reset')" x-text="T.sim.reset"></button>
         <button class="btn" @click="turnGripper()" :disabled="!allowed('sim_gripper')" x-text="T.sim.turn"></button>
-        <p class="why" x-text="T.sim.sceneNote"></p>
+        <p class="why" x-text="inScene(T.sim.sceneNote)"></p>
       </div>
       <div class="simback" x-show="isSimMode() && simSwitchShown()">
         <button class="btn" @click="switchSim(false)" :disabled="!simSwitchEnabled()" x-text="T.sim.toReal"></button>

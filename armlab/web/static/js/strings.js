@@ -407,6 +407,7 @@ const T = {
       start: "The arm repeats the episode and holds its position at the end." },
     notes: {
       scene: "The episode was recorded in another version of the scene, so the cube may move differently.",
+      otherScene: (scene) => `This was recorded in the ${scene} scene, so only the arm moves here. To replay it with the ${scene}, disconnect and set ${T.sim.scene} to ${T.sim.scenes[scene] || scene}.`,
       gripper: "The gripper was turned differently when this was recorded.",
       cube: "The cube is not where it was in the recording.",
       no_objects: "Only the arm moves: the objects of this recording are not in the simulation.",
@@ -921,6 +922,7 @@ const T = {
   addedFrom: "Added from",
   recordedWith: "Recorded with",
   simArm: "Simulated arm",
+  simArmScene: (scene) => `Simulated arm, ${scene} scene`,
   simTag: "Sim",
   simResult: "Result",
   simSuccesses: ({ known, in_bin: n }, total) =>
@@ -1026,7 +1028,7 @@ const T = {
   switching: "Switching…",
   sim: {
     startTitle: "Simulated arm",
-    startText: "Practise with a virtual follower on a table with a cube and a bin. Your leader arm drives it. The real follower is not used.",
+    startText: "Practise with a virtual follower on a table with a cube and a bin, or a pencil and a holder. Your leader arm drives it. The real follower is not used.",
     start: "Switch to simulation",
     startNote: "This does not connect or move anything.",
     onTitle: "Simulation is on",
@@ -1035,8 +1037,22 @@ const T = {
     toReal: "Switch to the real arm",
     reset: "Reset scene",
     turn: "Turn gripper 90°",
+    scene: "Scene",
+    scenes: { cube: "Cube", pencil: "Pencil" },
+    sceneConnected: "Disconnect to change the scene.",
     sceneNote: "Reset puts the cube in a new place. Turn the gripper until it points like your leader.",
   },
   previewAngle: "Table camera angle",
   previewAngles: { behind: "Behind", side: "Side", top: "Top" },
 };
+
+// Texts are written for the scene with the cube and the bin; the other scenes have other objects.
+// `scene` is null for a dataset of several scenes, and undefined from an older agent (the cube).
+const SCENE_OBJECTS = { cube: ["cube", "bin"], pencil: ["pencil", "holder"] };
+function sceneText(text, scene = "cube") {
+  const [thing, container] = SCENE_OBJECTS[scene] || ["object", "container"];
+  return text.replace(/\b(cube|bin)\b/gi, (word) => {
+    const name = word.toLowerCase() === "cube" ? thing : container;
+    return word[0] === word[0].toLowerCase() ? name : name[0].toUpperCase() + name.slice(1);
+  });
+}

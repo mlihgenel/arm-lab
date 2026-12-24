@@ -152,6 +152,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
+| `sim_scene` | `scene`: `cube` or `pencil` | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
 | `sim_reset` | — | put the simulated cube at rest in a new random place, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
@@ -192,7 +193,7 @@ or eviction the GET returns 404.
 
 | State | Meaning | Commands accepted (besides `stop` and `estop`, which every state takes) |
 |---|---|---|
-| `DISCONNECTED` | No hardware connection | `connect` |
+| `DISCONNECTED` | No hardware connection | `connect`, `sim_scene` |
 | `CONNECTING` | `connect` is running | none |
 | `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
@@ -274,9 +275,10 @@ A command that the current state does not list is refused with `busy` (`camera_r
   or the operator tab goes away. When only new plans or fresh camera frames are missing, the plan at
   hand is played to its end and the arm is held half a second later.
 - `replay` describes the recorded episode that is loaded: `id` (the commands name it), `dataset`,
-  `dataset_id`, `episode` (counted from 0), `seconds`, `source` (`sim`, `real`, `mock` or `null`) and
-  `at_start`: the arm is at the first pose, or `replay_home` ended within 20 units of it and nothing
-  moved the arm since (a first goal below the table is not reached exactly). `notes` lists what is not as it was recorded: `scene` (another simulated scene),
+  `dataset_id`, `episode` (counted from 0), `seconds`, `source` (`sim`, `real`, `mock` or `null`), `scene` (`cube` or
+  `pencil`: where a simulated episode was recorded) and `at_start`: the arm is at the first pose, or `replay_home` ended within 20 units of it and nothing
+  moved the arm since (a first goal below the table is not reached exactly). `notes` lists what is not as it was recorded: `scene` (another simulated scene, or
+  another version of it when `replay.scene` equals `sim_scene`; in another scene only the arm moves),
   `gripper` (turned differently), `cube` (its place is not known, or the arm was in the way and it
   lies elsewhere) or `no_objects` (not a simulated episode: only the arm moves). `ended` is how the
   last replay (or the move to its start) ended: `time`, `stop`, `estop` or `problem`, with the reason in `message`.
@@ -289,6 +291,7 @@ and the agent's refusal all follow it. `problem` means silent for seconds. The a
   camera is named in the warning, and no episode is recorded until it delivers frames again.
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
+- `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
 - `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
   `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
   selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.
@@ -360,6 +363,7 @@ when the episode ended; null on a real arm or when not known; it does not change
 `source` (`sim`, `real` or `mock`: the arm it was recorded with; `mixed` for a merged dataset with more
 than one; null when the dataset does not say), `merged` (null, or `sources`: the `name` (null when it was
 received from elsewhere), `source` and number of `episodes` of each original, and `by_source`: episodes per source),
+`sim_scene` (the scene of the simulated episodes; null without any, or when they are of different scenes),
 `successes` (`known`: episodes with a result, `in_bin`: those that ended with the simulated cube in
 the bin; null when there is no result), `problems` (dataset findings), `warnings` (advisory motion findings, an array of strings), `timing_problems` (how many episodes are marked) and
 `timing_episodes`: of each marked episode its `index` (from 0), `frames`, `dup_frames` and

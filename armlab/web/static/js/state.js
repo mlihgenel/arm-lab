@@ -4,7 +4,7 @@
 // Mirror of armlab/state.py ALLOWED (+ ALWAYS_ALLOWED stop/estop).
 const ALWAYS_ALLOWED = ["stop", "estop"];
 const ALLOWED = {
-  DISCONNECTED: ["connect"],
+  DISCONNECTED: ["connect", "sim_scene"],
   CONNECTING: [],
   IDLE: ["disconnect", "teleop_start", "rest_save", "rest_go", "park", "calib_write",
     "record_start", "policy_home", "policy_start", "replay_home", "replay_start", "preview_set",

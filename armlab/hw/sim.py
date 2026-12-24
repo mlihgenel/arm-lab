@@ -129,6 +129,7 @@ class SimArm:
         self._log_thread: threading.Thread | None = None
         self._overview_angle = scene.DEFAULT_OVERVIEW_ANGLE
         self.gripper_turn = 0  # degrees, see scene.GRIPPER_TURNS
+        self.scene_name = scene.DEFAULT_SCENE  # see scene.SCENES
 
         self._connected = False
         self._ready = False
@@ -221,6 +222,7 @@ class SimArm:
         """What a dataset must keep to say in which simulation it was recorded."""
         with self._lock:
             return {
+                "scene": self.scene_name,
                 "scene_id": self._scene_id,
                 "mujoco": self._mujoco,
                 "gripper_turn": self.gripper_turn,
@@ -277,6 +279,7 @@ class SimArm:
                 *self._command,
                 *("--angle", self._overview_angle),
                 *("--gripper-turn", str(self.gripper_turn)),
+                *("--scene", self.scene_name),
             ]
         )
         try:
@@ -490,6 +493,14 @@ class SimArm:
             if self._connected and self._lost is None:
                 self._enqueue_ctrl(protocol.MSG_GRIPPER, {"turn": turn})
                 self._cond.notify_all()
+
+    def set_scene(self, name: str) -> None:
+        """Choose what is on the table, for later connections."""
+        scene.validate_scene(name)
+        with self._lock:
+            if self._proc is not None:
+                raise RuntimeError("the scene cannot change while the sim arm is connected")
+            self.scene_name = name
 
     def reset_scene(self, seed: int | None = None) -> int:
         """Put the cube in the place of ``seed`` (random without one); the arm does not move.
