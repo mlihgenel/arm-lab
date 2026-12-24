@@ -119,7 +119,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
 | POST | `/api/scenes/{name}/copy` | A copy under a free name, also of a built-in scene: `{name, revision}` |
 | POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |
-| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, for drawing it in the browser |
+| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, and what its `cameras` see, for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the new panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
@@ -313,6 +313,9 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   episode is recorded until it delivers frames again. `preview_fps` is the rate of its live pictures on
   `/ws/live`; null while nobody looks, and for the primary camera of a real arm (that is
   `camera.fps`).
+  In a simulation `source` says which camera of the scene it is (a key of `cameras` in
+  `/api/scene3d/{name}`) and `size` how wide and high its pictures are: the panel at `/next` draws what it
+  sees itself. Recordings and models always get the pictures of the simulation. Both are `null` for a real camera.
 - `mock` is true for the demo device, which has no hardware.
 - `stops` counts how often Stop or E-STOP was pressed, by any client. A client that sends the next
   step by itself passes the number it knows as `stops` to `policy_home` and `policy_start`: after

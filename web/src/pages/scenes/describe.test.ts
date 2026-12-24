@@ -16,7 +16,10 @@ function same(mine: unknown, theirs: unknown, where = ""): void {
 
 test("the browser and Python describe a scene alike", () => {
   expect(examples.length).toBeGreaterThan(3);
-  for (const { scene, described } of examples) same(describeScene("draft", scene), described, scene.title);
+  for (const { scene, described: { cameras, ...rest } } of examples) {
+    expect(Object.keys(cameras!)).toHaveLength(2); // the editor shows none
+    same(describeScene("draft", scene), rest, scene.title);
+  }
 });
 
 test("in the editor everything on the table can be moved, and stands where the draft says", () => {

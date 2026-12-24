@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { live } from "../api/live";
 import type { PanelStatus } from "../api/types.gen";
 import { usePanel, useStatus } from "../state/panel";
+import type { SceneCamera } from "../state/scene3d";
 import { text } from "../text/en";
 import css from "./Stage.module.css";
+import { useDrawnCamera } from "./useDrawnCamera";
+import { useLiveRenderer } from "./useLiveRenderer";
 
-/** A tile is up to 240 px wide. */
-const sizeOf = (large: boolean) => (large ? { width: 960, fps: 30 } : { width: devicePixelRatio > 1 ? 480 : 320, fps: 15 });
+const SIZES = { tile: { width: 320, fps: 15 }, large: { width: 960, fps: 30 } };
 
 /** Why this camera shows no picture now; "" when one should come. */
 function missing(status: PanelStatus, name: string): string {
@@ -45,7 +47,7 @@ function LivePicture({ name, large }: { name: string; large: boolean }) {
       }
       busy = false;
     }
-    const off = live.camera(name, sizeOf(large), ({ jpeg }) => { next = jpeg; if (!busy) void draw(); });
+    const off = live.camera(name, SIZES[large ? "large" : "tile"], ({ jpeg }) => { next = jpeg; if (!busy) void draw(); });
     return () => { wanted = false; off(); };
   }, [name, large]);
   return <>
@@ -54,9 +56,20 @@ function LivePicture({ name, large }: { name: string; large: boolean }) {
   </>;
 }
 
+/** What a simulated camera sees, drawn here: as sharp as the 3D view at every size. */
+function DrawnPicture({ name, seen, size }: { name: string; seen: SceneCamera; size: [number, number] }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const renderer = useLiveRenderer();
+  const [width, height] = size;
+  useEffect(() => renderer?.film(canvas.current!, seen, [width, height]), [renderer, seen, width, height]);
+  return <canvas ref={canvas} role="img" aria-label={text.ui.pictureOf(name)} className={css.picture} />;
+}
+
 export function CameraView({ name, large }: { name: string; large: boolean }) {
   const lost = usePanel((panel) => panel.link !== "open");
   const why = useStatus((status) => missing(status, name), "");
+  const drawn = useDrawnCamera(name);
   if (why || lost) return <p className={css.empty}>{why || text.camera.waiting}</p>;
+  if (drawn) return <DrawnPicture name={name} {...drawn} />;
   return <LivePicture name={name} large={large} />;
 }

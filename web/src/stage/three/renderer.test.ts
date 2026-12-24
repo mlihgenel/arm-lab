@@ -1,7 +1,7 @@
-import { Object3D, Vector3, type Camera, type Mesh, type Scene, type WebGLRenderer } from "three";
+import { Object3D, Vector3, type Camera, type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer } from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { RobotDescription } from "../../api/types.gen";
-import type { Scene3d } from "../../state/scene3d";
+import type { Scene3d, SceneCamera } from "../../state/scene3d";
 import type { ArmModel } from "./arm";
 import { StageRenderer } from "./renderer";
 
@@ -13,7 +13,7 @@ const gl = () => ({
   render: (scene: Scene, camera: Camera) => { drawn = scene; eye = camera; },
 }) as unknown as WebGLRenderer;
 const cube: Scene3d = {
-  scene: "cube", statics: [],
+  scene: "cube", statics: [], cameras: {},
   bodies: [{ id: "cube", geoms: [{ shape: "box", size: [0.03, 0.03, 0.03], pos: [0, 0, 0], quat: [1, 0, 0, 0], color: "#dd2222" }] }],
 };
 const there = { follower: {}, leader: {}, objects: { cube: [0.2, 0.1, 0.015, 1, 0, 0, 0] } };
@@ -101,4 +101,98 @@ test("the view cannot slide away from the arm, nor below the table", () => {
   for (let i = 0; i < 200; i++) renderer.key("ArrowDown", true);
   settle();
   expect(look().from.y).toBeGreaterThan(0);
+});
+
+const above: SceneCamera = { on: null, pos: [0.2, 0, 0.7], right: [0, -1, 0], up: [1, 0, 0], fovy: 48, aspect: null };
+const held: SceneCamera = { on: "gripper", pos: [0, 0.055, -0.045], right: [1, 0, 0], up: [0, 1, 0], fovy: 48, aspect: 16 / 9 };
+
+/** Every picture that was drawn: through which camera, and what was hidden then. */
+function filming() {
+  let renderer: StageRenderer | undefined = undefined as StageRenderer | undefined;
+  const made: { eye: PerspectiveCamera; ghost: boolean; marks: boolean; shadows: boolean }[] = [];
+  const fake = gl() as unknown as Record<string, unknown> & { shadowMap: { autoUpdate: boolean } };
+  const arm = { model: "", root: "base", joints: [
+    { name: "wrist_roll", type: "revolute", parent: "base", child: "hand", xyz: [0, 0, 0.3], rpy: [0, 0, 0], axis: [0, 0, 1], lower: -3, upper: 3 },
+    { name: "gripper", type: "revolute", parent: "hand", child: "jaw", xyz: [0, 0, 0], rpy: [0, 0, 0], axis: [0, 0, 1], lower: -1, upper: 1 },
+    { name: "tip", type: "fixed", parent: "hand", child: "point", xyz: [0, 0, 0], rpy: [0, 0, 0] },
+  ] } as unknown as ArmModel;
+  const robot = { joints: [{ name: "wrist_roll", unit: "degrees" }, { name: "gripper", unit: "percent", group: "gripper" }] } as unknown as RobotDescription;
+  const parts = new Object3D();
+  const base = new Object3D(); base.name = "base"; parts.add(base);
+  const built = renderer = new StageRenderer(Object.assign(fake, {
+    setViewport: vi.fn(),
+    render: (scene: Scene, through: PerspectiveCamera) => {
+      scene.updateMatrixWorld();
+      const ghosts = renderer ? (renderer as unknown as { leader: { root: Object3D } }).leader.root.visible : false;
+      made.push({ eye: through, ghost: ghosts, marks: ((renderer as unknown as { table?: { marks: Object3D } })?.table?.marks.visible) ?? false, shadows: fake.shadowMap.autoUpdate });
+    },
+  }) as unknown as WebGLRenderer, robot, arm, parts, "high");
+  fake.shadowMap.autoUpdate = true;
+  const box = (width: number, height: number) => Object.defineProperties(document.createElement("canvas"), { clientWidth: { value: width }, clientHeight: { value: height } });
+  return { renderer: built, made, fake, box };
+}
+const direction = (camera: Camera) => camera.getWorldDirection(new Vector3());
+
+test("a camera of the scene is drawn from its place, without the leader and the marks", () => {
+  const { renderer, made, box } = filming();
+  const host = document.createElement("div");
+  Object.defineProperties(host, { clientWidth: { value: 200 }, clientHeight: { value: 150 } });
+  renderer.attach(host);
+  renderer.setLive(true);
+  renderer.setTable(cube);
+  renderer.setJoints({ ...there, leader: { wrist_roll: 40 } });
+  const canvas = box(1000, 600);
+  const stop = renderer.film(canvas, above, [640, 480]);
+  made.length = 0;
+  renderer.setJoints({ ...there, follower: { wrist_roll: 10 }, leader: { wrist_roll: 30 } });
+  settle();
+  const [camera, own] = made;
+  expect(made).toHaveLength(2);
+  near(camera!.eye.getWorldPosition(new Vector3()), new Vector3(0.2, 0.7, 0)); // z is up in the scene, y in the view
+  near(direction(camera!.eye), new Vector3(0, -1, 0));
+  expect(camera).toMatchObject({ ghost: false, marks: false, shadows: true });
+  expect(own).toMatchObject({ ghost: true, marks: true, shadows: false }); // the shadows are the same
+  expect([canvas.width, canvas.height]).toEqual([800, 600]); // the shape of what is recorded
+  stop();
+  expect(camera!.eye.parent).toBeNull();
+  made.length = 0;
+  renderer.setJoints({ ...there, follower: { wrist_roll: 20 } });
+  settle();
+  expect(made).toHaveLength(1);
+});
+
+test("the camera on the gripper goes with it", () => {
+  const { renderer, made, box } = filming();
+  renderer.setLive(true);
+  renderer.film(box(400, 300), held, [640, 480]);
+  settle();
+  const { eye } = made.at(-1)!;
+  near(eye.getWorldPosition(new Vector3()), new Vector3(0, 0.255, -0.055));
+  expect(eye.aspect).toBeCloseTo(16 / 9);
+  renderer.setJoints({ follower: { wrist_roll: 90 }, leader: {} });
+  settle();
+  near(eye.getWorldPosition(new Vector3()), new Vector3(-0.055, 0.255, 0));
+});
+
+test("cameras are drawn sharp when the 3D view itself is small or not on the page", () => {
+  const { renderer, fake, box } = filming();
+  const setRatio = fake.setPixelRatio as ReturnType<typeof vi.fn>;
+  const setSize = fake.setSize as ReturnType<typeof vi.fn>;
+  renderer.film(box(1000, 750), above, [640, 480]);
+  expect(setSize.mock.lastCall!.slice(0, 2)).toEqual([1000, 750]);
+  const host = document.createElement("div");
+  Object.defineProperties(host, { clientWidth: { value: 200 }, clientHeight: { value: 150 } });
+  renderer.attach(host);
+  expect(setSize.mock.lastCall!.slice(0, 2)).toEqual([200, 150]);
+  expect(setRatio.mock.lastCall![0] * 200).toBeGreaterThanOrEqual(1000);
+  renderer.film(box(3000, 300), above, [1000, 100]);
+  expect(setRatio.mock.lastCall![0] * 200).toBeGreaterThanOrEqual(3000);
+  expect(fake.setViewport).toHaveBeenLastCalledWith(0, 0, 200, 150); // the 3D view fills the canvas again
+});
+
+test("a picture of a scene does not disturb the cameras that are shown", async () => {
+  const { renderer, fake, box } = filming();
+  (fake.domElement as HTMLCanvasElement).toDataURL = () => "data:image/jpeg;base64,AA";
+  renderer.film(box(400, 300), above, [640, 480]);
+  expect(await renderer.picture(cube, {})).toBeNull();
 });

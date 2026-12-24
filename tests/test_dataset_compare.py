@@ -545,6 +545,25 @@ def test_one_look_is_nothing_to_warn_about(tmp_path):
     assert "look" not in codes(compare(a, b, real).warnings)
 
 
+def test_one_scene_that_was_drawn_differently_warns(tmp_path):
+    """Its file is the same, but the arm in the pictures was yellow and is white now."""
+    a = make(tmp_path, "a", side=in_look("studio", "oak", scene_id="old"))
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak", scene_id="new"))
+    parts = [in_look("studio", "oak", scene_id="new"), in_look("dusk", "oak")]
+    c = make(tmp_path, "c", seed=200, side={"source": "sim", "merged": {"sources": parts}})
+    said = [
+        "The same scene was simulated by different versions of arm-lab and may look different: "
+        "a, b. A model sees the difference."
+    ]
+    assert messages(compare(a, b).warnings, "look") == said
+    assert said[0].replace("a, b.", "a, c.") in messages(compare(a, c).warnings, "look")
+    assert "look" not in codes(compare(b, make(tmp_path, "d", seed=300, side=b_side())).warnings)
+
+
+def b_side():
+    return in_look("studio", "oak", scene_id="new")
+
+
 def test_a_merged_dataset_has_the_looks_of_its_parts(tmp_path):
     parts = [in_look("studio", "oak"), in_look("dusk", "felt"), in_look("studio", "oak")]
     merged = {"source": "sim", "merged": {"sources": parts}}

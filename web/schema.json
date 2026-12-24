@@ -255,6 +255,38 @@
             }
           ],
           "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "type": "object",
@@ -263,7 +295,9 @@
         "age_ms",
         "problem",
         "ready",
-        "preview_fps"
+        "preview_fps",
+        "source",
+        "size"
       ]
     },
     "CameraStatus": {

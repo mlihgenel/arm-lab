@@ -226,6 +226,30 @@ def _looks(side: dict[str, Any]) -> str | None:
     return " and ".join(sorted(found)) or None
 
 
+def _versions(side: dict[str, Any]) -> dict[str, set[str]]:
+    """The ids of each simulated scene of the user, by what is in its file."""
+    merged = side.get("merged")
+    parts = merged.get("sources") if isinstance(merged, dict) else [side]
+    found: dict[str, set[str]] = {}
+    for part in parts if isinstance(parts, list) else []:
+        sim = part.get("sim") if isinstance(part, dict) else None
+        if isinstance(sim, dict) and isinstance(sim.get("file"), dict):
+            if isinstance(known := sim.get("scene_id"), str) and known:
+                found.setdefault(json.dumps(sim["file"], sort_keys=True), set()).add(known)
+    return found
+
+
+def _drawn_differently(datasets: list[Dataset]) -> list[Dataset]:
+    """Those with a scene whose file is the same in another one but whose id is not."""
+    versions = [_versions(d.side) for d in datasets]
+    ids: dict[str, set[str]] = {}
+    for one in versions:
+        for file, known in one.items():
+            ids.setdefault(file, set()).update(known)
+    changed = {file for file, known in ids.items() if len(known) > 1}
+    return [d for d, one in zip(datasets, versions, strict=True) if changed & one.keys()]
+
+
 def _feature_problems(feature: Any) -> dict[str, Any]:
     if not isinstance(feature, dict):
         return {"": feature}
@@ -691,6 +715,13 @@ def _compare_contents(datasets: list[Dataset], result: Comparison) -> None:
         listing = _listing(_groups(looks), str)
         message = f"The simulated scenes look different: {listing}. A model sees the difference."
         warnings.append(_record("look", message, [d for d, _ in looks]))
+    if changed := _drawn_differently(datasets):
+        names = ", ".join(d.name for d in changed)
+        message = (
+            "The same scene was simulated by different versions of arm-lab and may look "
+            f"different: {names}. A model sees the difference."
+        )
+        warnings.append(_record("look", message, changed))
     unknown = [d for d in datasets if d.source is None]
     if unknown and len(unknown) < len(datasets):  # old datasets never say: the table shows it
         names = ", ".join(d.name for d in unknown)

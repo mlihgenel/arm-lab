@@ -144,3 +144,21 @@ def test_panel_angle_buttons_when_sim_and_table_view():
       assert.deepEqual(sent, [["preview_set", { angle: "side" }]]);
     """
     )
+
+
+def test_the_status_says_what_a_simulated_camera_looks_at():
+    from armlab.config import SafetyConfig
+    from armlab.hw.mock import MockArm
+    from armlab.worker import Worker
+
+    sim = _sim_device()
+    real = sim.model_copy(update={"robot": sim.teleop})
+    for device, known in ((sim, True), (real, False)):
+        arms = MockArm("follower", device.teleop), MockArm("leader", device.teleop)
+        arms[0].camera_ages = dict
+        worker = Worker(device, SafetyConfig(), *arms)
+        worker._hw_connected, worker.camera = True, object()
+        told = worker._cameras_status()
+        for key, camera in device.cameras.items():
+            wanted = (camera.path, (camera.width, camera.height)) if known else (None, None)
+            assert (told[key].source, told[key].size) == wanted

@@ -12,8 +12,8 @@ import { CameraStrip } from "./CameraStrip";
 import { Stage } from "./Stage";
 
 vi.mock("./loadRenderer", () => ({ loadRenderer: vi.fn() }));
-const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn() };
-const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true, preview_fps: null } };
+const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn(), film: vi.fn() };
+const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true, preview_fps: null, source: null, size: null } };
 let watch: ReturnType<typeof vi.spyOn>;
 let shown: Set<string>;
 
@@ -21,7 +21,7 @@ afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
   forgetScenes();
   localStorage.clear();
-  setPrefs({ views: {} });
+  setPrefs({ views: {}, recorded: false });
   screenWidth(1366);
   resetPanel({ cameras: { ...front, ...wrist } });
   vi.mocked(loadRenderer).mockResolvedValue(renderer as never);
@@ -37,7 +37,7 @@ const page = (name: "operate" | "record" = "operate") =>
 const open = async (name?: "operate" | "record") => { const made = render(page(name)); await act(async () => {}); return made; };
 const main = () => screen.getByRole("region", { name: "Main view" });
 
-const described = { scene: "cube", statics: [], bodies: [] };
+const described = { scene: "cube", statics: [], bodies: [], cameras: {} };
 const scenes = (answer: () => Response = () => json(described)) => {
   const fetch = vi.fn<(path: string) => Promise<Response>>(async () => answer());
   vi.stubGlobal("fetch", fetch);
@@ -141,10 +141,43 @@ test("the cameras on the page are asked for, in the size they need, and only whi
   expect([...shown]).toEqual([]);
 });
 
-test("a small picture has as many pixels as a sharp screen shows", async () => {
-  vi.stubGlobal("devicePixelRatio", 2);
+const eye = { on: null, pos: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0], fovy: 45, aspect: null };
+const simulated = () => {
+  scenes(() => json({ ...described, cameras: { "sim://scene": eye } }));
+  const size = [640, 480] as [number, number];
+  resetPanel({ sim: true, sim_scene: "cube", cameras: {
+    front: { ...front.front, source: "sim://scene", size }, wrist: { ...wrist.wrist, source: "sim://unknown", size } } });
+};
+
+test("a simulated camera is drawn like the 3D view, and its recorded picture can be seen", async () => {
+  const stop = vi.fn();
+  renderer.film.mockReset().mockReturnValue(stop);
+  simulated();
   await open();
-  expect(watch.mock.calls[0]![1]).toMatchObject({ width: 480 });
+  await userEvent.click(screen.getByRole("button", { name: "Show front large" }));
+  expect(renderer.film).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), eye, [640, 480]);
+  expect([...shown]).toEqual(["wrist"]); // nobody knows where this one is: the picture of the agent
+  stop.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: "Show recorded picture" }));
+  expect(stop).toHaveBeenCalled();
+  expect([...shown].sort()).toEqual(["front", "wrist"]);
+  await userEvent.click(screen.getByRole("button", { name: "Show sharp picture" }));
+  expect([...shown]).toEqual(["wrist"]);
+});
+
+test("a simulated camera that stopped says so instead of being drawn", async () => {
+  renderer.film.mockReset().mockReturnValue(() => {});
+  simulated();
+  act(() => usePanel.setState(({ status: now }) => ({ status: { ...now!, cameras: { front: { ...now!.cameras.front!, problem: "no frames" } } } })));
+  await open();
+  expect(renderer.film).not.toHaveBeenCalled();
+  expect(screen.getByText("no frames")).toBeTruthy();
+});
+
+test("the real arm has only the pictures of its cameras", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Show front large" }));
+  expect(screen.queryByRole("button", { name: "Show recorded picture" })).toBeNull();
 });
 
 test("the grid shows every view at once", async () => {

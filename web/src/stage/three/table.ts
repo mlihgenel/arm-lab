@@ -54,11 +54,15 @@ export class Table {
   private readonly ring = new Mesh(new RingGeometry(0.013, 0.016, 40), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.75, side: DoubleSide, depthWrite: false }));
   private readonly drop = new Mesh(new CylinderGeometry(0.0006, 0.0006, 1, 6), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.45, depthWrite: false }));
 
+  /** They help the person: a camera does not see them. */
+  readonly marks = new Group();
+
   constructor(public scene: Scene3d, private readonly changed: () => void = () => {}) {
     this.update(scene);
     this.drop.rotation.x = Math.PI / 2;
     this.ring.visible = this.drop.visible = false;
-    this.root.add(this.ring, this.drop);
+    this.marks.add(this.ring, this.drop);
+    this.root.add(this.marks);
   }
 
   /** Another version of the scene. What looks the same stays, with its picture. */

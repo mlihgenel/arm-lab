@@ -1,4 +1,4 @@
-import { Grid2x2, Maximize } from "lucide-react";
+import { Film, Grid2x2, Maximize } from "lucide-react";
 import { useEffect } from "react";
 import type { Page } from "../routes";
 import { useSafeArea } from "../shell/safeArea";
@@ -9,6 +9,7 @@ import { Angles } from "./Angles";
 import { Arm3d } from "./Arm3d";
 import { CameraView } from "./CameraView";
 import css from "./Stage.module.css";
+import { useCanDraw } from "./useDrawnCamera";
 import { useRendererState } from "./useRenderer";
 import { cameraOf, useStageView, type ViewId } from "./useStageView";
 import { ViewLabel, viewName } from "./ViewLabel";
@@ -23,6 +24,8 @@ export function Stage({ page }: { page: Page }) {
   const { views, main, grid, show, setGrid } = useStageView(page);
   const area = useSafeArea();
   const drawn = useRendererState() === "ready";
+  const recorded = usePrefs((prefs) => prefs.recorded);
+  const both = useCanDraw(cameraOf(grid ? views[1] ?? "3d" : main) ?? "");
   const turned = usePrefs((prefs) => prefs.turned);
   const learn = () => { if (!turned) setPrefs({ turned: true }); };
   useEffect(() => {
@@ -49,6 +52,7 @@ export function Stage({ page }: { page: Page }) {
           </section>}
       <div className={css.tools} style={{ top: area.top + 16, left: free.left }}>
         {views.length > 1 && <Button size="s" icon={grid ? Maximize : Grid2x2} onClick={() => setGrid(!grid)}>{grid ? text.views.one : text.views.grid}</Button>}
+        {both && <Button size="s" icon={Film} title={text.camera.why} onClick={() => setPrefs({ recorded: !recorded })}>{recorded ? text.camera.sharp : text.camera.recorded}</Button>}
         {!grid && (main !== "3d" ? <ViewLabel view={main} /> : drawn && <Angles />)}
         {!grid && main === "3d" && drawn && !turned && <p className={css.hint}>{matchMedia("(pointer: coarse)").matches ? text.views.hintTouch : text.views.hint}</p>}
       </div>

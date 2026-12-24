@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from armlab.sim import scene, scenefile, scenelook
+from armlab.sim import scene, scenebuild, scenefile, scenelook
 from armlab.sim.scene3d import describe
 from armlab.web.app import create_app
 from armlab.web.sessions import PanelSessions
@@ -87,3 +87,39 @@ def test_the_panel_can_load_every_surface():
         for name in scenelook.MATERIALS:
             answer = client.get(f"/static/assets/table/{name}.png")
             assert answer.status_code == 200 and answer.headers["content-type"] == "image/png"
+
+
+def _seen_by(told, model, name, mujoco, np):
+    """Position, right, up of a camera of the model, in the frame that the description names."""
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    pos, turn = data.camera(name).xpos, data.camera(name).xmat.reshape(3, 3)
+    if told["on"] == "gripper":
+        hand = data.body("gripper")
+        frame = hand.xmat.reshape(3, 3)
+        pos, turn = frame.T @ (pos - hand.xpos), frame.T @ turn
+    return pos, turn[:, 0], turn[:, 1]
+
+
+@pytest.mark.parametrize("name", [*scene.SCENES, "desk"])
+def test_the_cameras_are_where_the_simulation_has_them(name):
+    """The panel draws what they see itself: it must be what is recorded."""
+    mujoco, np = pytest.importorskip("mujoco"), pytest.importorskip("numpy")
+    file = scenefile.parse(DESK.read_text("utf-8")) if name == "desk" else None
+    table = scenebuild.UserTable(file) if file else scenebuild.BuiltInTable(name)
+    model = mujoco.MjModel.from_xml_string(table.xml(0, 640, 480))
+    told = describe(name, file)["cameras"]
+    assert set(told) == set(table.cameras) == {"sim://gripper", "sim://scene"}
+    for source, camera in told.items():
+        there = table.cameras[source]
+        for mine, real in zip(
+            (camera["pos"], camera["right"], camera["up"]),
+            _seen_by(camera, model, there, mujoco, np),
+            strict=True,
+        ):
+            assert real == pytest.approx(mine, abs=1e-4)
+        assert model.camera(there).fovy[0] == pytest.approx(camera["fovy"], abs=0.01)
+    wrist = told["sim://gripper"]
+    assert (wrist["on"], told["sim://scene"]["on"]) == ("gripper", None)
+    assert wrist["aspect"] == pytest.approx(16 / 9)  # squeezed into the picture, as recorded
+    assert told["sim://scene"]["aspect"] is None

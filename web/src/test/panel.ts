@@ -11,7 +11,7 @@ export function status(over: { [K in keyof PanelStatus]?: Partial<PanelStatus[K]
     rest: { available: true, valid: true, positions: {} }, replay: { id: null }, ...over,
   } as PanelStatus;
 }
-export const front = { front: { primary: true, age_ms: 10, problem: null, ready: true, preview_fps: null } };
+export const front = { front: { primary: true, age_ms: 10, problem: null, ready: true, preview_fps: null, source: null, size: null } };
 export const robot = {
   kind: "so101", title: "SO-101", model3d: null, can: ["sim"],
   joints: [

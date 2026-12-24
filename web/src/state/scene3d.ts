@@ -9,11 +9,14 @@ interface Shape { pos: Three; quat: Turn; color: string; surface?: string }
 /** Whole lengths in metres; z is up. */
 export type Geom = Shape & ({ shape: "box"; size: Three } | { shape: "cylinder"; width: number; height: number } | { shape: "sphere"; width: number }
   | { shape: "mesh"; vertices: number[]; faces: number[] });
+/** What a camera of the simulation sees. `on` the gripper it is in the frame of that link; `right` and `up` are those of its picture. */
+export interface SceneCamera { on: "gripper" | null; pos: Three; right: Three; up: Three; fovy: number; aspect: number | null }
 /** `GET /api/scene3d/{name}`: what stays where it is, and what can move. */
 export interface Scene3d {
   scene: string;
   statics: { id: string; pos: Three; quat: Turn; geoms: Geom[] }[];
   bodies: { id: string; geoms: Geom[] }[];
+  cameras?: Record<string, SceneCamera>; // by the source of the camera in the status
 }
 
 const RETRY_MS = 3000;

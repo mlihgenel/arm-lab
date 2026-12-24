@@ -67,6 +67,8 @@ export const text = {
     connect: "Connect the arm to see this camera.", off: "The live view is off.", waiting: "Waiting for a picture…",
     fps: (fps: number) => `${Math.round(fps)} fps`, recording: "REC", reopen: "Reopen", reopenNamed: (name: string) => `Reopen ${name}`,
     picture: "Live view", rate: "Pictures per second", off0: "Off", width: "Width in pixels", snapshot: "Open one picture",
+    recorded: "Show recorded picture", sharp: "Show sharp picture",
+    why: "The panel draws this picture as sharp as the 3D view. Datasets and models get the one of the simulation.",
   },
   target: {
     label: "Arm", sim: "Simulation", real: "Real arm", ask: "Switch to simulation?", teleop: "Teleop stops first.",

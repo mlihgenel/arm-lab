@@ -8,7 +8,8 @@ import { Editing, type Draft3d, type Hands } from "./editing";
 import { Arm, creased, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
 import { LEVELS, Quality, type Graphics } from "./quality";
-import type { Scene3d } from "../../state/scene3d";
+import type { Scene3d, SceneCamera } from "../../state/scene3d";
+import { filmed, fit, shoot, type Film } from "./filming";
 import { Table, type Places } from "./table";
 import { framing } from "./view";
 
@@ -40,6 +41,7 @@ export class StageRenderer {
   private readonly leader: Arm;
   private readonly sizes = new ResizeObserver(() => this.resize());
   private quality: Quality;
+  private sharpness = 1; // pixels that a picture gets for one of the page
   private host: HTMLElement | null = null;
   private covered: SafeArea = NOTHING_COVERED;
   private theme: Theme = "light";
@@ -52,6 +54,8 @@ export class StageRenderer {
   private table: Table | null = null;
   private editing: Editing | null = null;
   private readonly world = new Group();
+  private readonly films = new Set<Film>();
+  private ratio = 1; // pixels of the canvas for one of the page
 
   constructor(private readonly gl: WebGLRenderer, private readonly robot: RobotDescription, model: ArmModel, parts: Object3D, graphics: Graphics) {
     gl.shadowMap.enabled = true;
@@ -118,6 +122,21 @@ export class StageRenderer {
     this.placeObjects(true);
     this.draw();
   }
+  /** Shows on `canvas` what a camera of the scene sees, until the answer is called. `size` is that
+   *  of the recorded picture: it has the same shape. */
+  film(canvas: HTMLCanvasElement, seen: SceneCamera, size: [number, number]): () => void {
+    const holder = (seen.on === "gripper" ? this.follower.held(this.robot.joints) : null) ?? this.world;
+    const film = filmed(canvas, seen, size, holder);
+    this.films.add(film);
+    this.sizes.observe(canvas);
+    this.resize();
+    return () => {
+      this.sizes.unobserve(canvas);
+      film.camera.removeFromParent();
+      this.films.delete(film);
+      this.resize();
+    };
+  }
   /** The scene editor takes the view over: what lies on the table can be picked and pulled. The arm
    *  stands still meanwhile. Null: back to the arm. */
   edit(hands: Hands | null) {
@@ -133,7 +152,7 @@ export class StageRenderer {
   async picture(drawn: Scene3d, places: Places): Promise<string | null> {
     const table = new Table(drawn);
     await table.whole();
-    if (this.host) { table.dispose(); return null; }
+    if (this.host || this.films.size) { table.dispose(); return null; }
     const others = [this.follower.root, this.leader.root, ...(this.table ? [this.table.root] : [])].filter(({ visible }) => visible);
     try {
       table.setLook(this.theme);
@@ -237,17 +256,45 @@ export class StageRenderer {
 
   private applyQuality() {
     const { shadow, pixelRatio } = LEVELS[this.quality.level];
-    this.gl.setPixelRatio(Math.min(devicePixelRatio || 1, pixelRatio));
+    this.sharpness = Math.min(devicePixelRatio || 1, pixelRatio);
     this.look.shadows(shadow);
     this.resize();
   }
+  /** The canvas has room for every picture that is drawn on it, also when the view itself is small. */
   private resize() {
-    if (!this.host) return;
-    const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height) return;
-    this.gl.setSize(width, height, false);
-    this.frameArm();
-    this.gl.render(this.scene, this.camera); // setSize empties the canvas: never show that
+    let [wide, high] = [0, 0];
+    for (const film of this.films) {
+      fit(film, this.sharpness);
+      [wide, high] = [Math.max(wide, film.width), Math.max(high, film.height)];
+    }
+    const { clientWidth: width = 0, clientHeight: height = 0 } = this.host ?? {};
+    if (width && height) {
+      this.ratio = Math.max(this.sharpness, wide && (wide + 1) / width, high && (high + 1) / height);
+      this.gl.setPixelRatio(this.ratio);
+      this.gl.setSize(width, height, false);
+      this.frameArm();
+    } else if (wide && high) {
+      this.gl.setPixelRatio(this.ratio = 1);
+      this.gl.setSize(wide, high, false);
+    } else return;
+    this.render(); // setSize empties the canvas: never show that
+  }
+  private render() {
+    const { gl, films, leader, table, host } = this;
+    if (films.size) {
+      const ghost = leader.root.visible;
+      leader.root.visible = false;
+      if (table) table.marks.visible = false;
+      try { shoot(gl, this.scene, films, this.ratio); } finally {
+        leader.root.visible = ghost;
+        if (table) table.marks.visible = true;
+      }
+    }
+    if (host) {
+      if (films.size) gl.setViewport(0, 0, host.clientWidth, host.clientHeight);
+      gl.render(this.scene, this.camera);
+    }
+    gl.shadowMap.autoUpdate = true;
   }
   private frameArm() {
     if (!this.host) return;
@@ -261,16 +308,16 @@ export class StageRenderer {
   }
 
   private draw() {
-    if (!this.host || this.planned) return;
+    if ((!this.host && !this.films.size) || this.planned) return;
     this.asked = performance.now();
     this.planned = requestAnimationFrame(this.frame);
   }
   private readonly frame = (now: number) => {
     this.planned = 0;
-    if (!this.host) return;
+    if (!this.host && !this.films.size) return;
     if (now - this.last < FRAME_MS) { this.planned = requestAnimationFrame(this.frame); return; }
     this.last = now;
-    this.gl.render(this.scene, this.camera);
+    this.render();
     if (this.quality.drawn(now, this.asked)) this.applyQuality();
   };
 }

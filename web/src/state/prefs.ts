@@ -1,8 +1,8 @@
 import { create } from "zustand";
 
 const KEY = "armlab.panel";
-export interface Prefs { graphics: "auto" | "high" | "low"; views: Record<string, { main?: string; grid?: boolean }>; turned: boolean }
-const defaults: Prefs = { graphics: "auto", views: {}, turned: false };
+export interface Prefs { graphics: "auto" | "high" | "low"; views: Record<string, { main?: string; grid?: boolean }>; turned: boolean; recorded: boolean }
+const defaults: Prefs = { graphics: "auto", views: {}, turned: false, recorded: false };
 
 function read(): Prefs {
   try {
@@ -11,6 +11,7 @@ function read(): Prefs {
       graphics: ["high", "low"].includes(saved.graphics) ? saved.graphics : "auto",
       views: saved.views && typeof saved.views === "object" ? saved.views : {},
       turned: saved.turned === true,
+      recorded: saved.recorded === true,
     };
   } catch { return defaults; }
 }

@@ -3483,18 +3483,18 @@ class Worker:
             seen = {}
         primary = next(iter(self.device.cameras), None)
         out = {}
-        for key in self.device.cameras:  # the configured cameras, whatever the backend returns
+        sim = self.device.is_sim
+        # the configured cameras, whatever the backend returns
+        for key, configured in self.device.cameras.items():
             age = seen.get(key)
             out[key] = CameraKeyStatus(
                 primary=key == primary,
                 age_ms=None if age is None else round(age * 1000, 1),
                 problem="no frames" if age is None or age > CAMERA_SILENT_S else None,
                 ready=age is not None and age <= OBS_MAX_FRAME_AGE_MS / 1000,
-                preview_fps=(
-                    None
-                    if key == primary and not self.device.is_sim
-                    else self._extra_previews.fps(key)
-                ),
+                preview_fps=(None if key == primary and not sim else self._extra_previews.fps(key)),
+                source=configured.path if sim else None,
+                size=(configured.width, configured.height) if sim else None,
             )
         return out
 

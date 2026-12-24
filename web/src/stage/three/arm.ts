@@ -117,6 +117,9 @@ export class Arm {
     return true;
   }
 
+  /** What is fixed to the gripper goes here. */
+  held(joints: RobotJoint[]): Object3D | null { return this.links.get(this.hand(joints) ?? "") ?? null; }
+
   /** Where the gripper grasps, in the frame of the arm. */
   tip(joints: RobotJoint[]): Vector3 | null {
     const hand = this.hand(joints);

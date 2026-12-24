@@ -255,6 +255,10 @@ class CameraKeyStatus(BaseModel):
     ready: bool = False  # newest capture is fresh enough for a recording observation (200 ms)
     # Live pictures per second; None: nobody looks (the primary one: ``StatusSnapshot.camera.fps``)
     preview_fps: float | None = None
+    # Of a simulated camera: which one of the scene it is, as in `/api/scene3d`, and the width and
+    # height of its pictures. The panel can draw what it sees; what is recorded comes from here.
+    source: str | None = None
+    size: tuple[int, int] | None = None
 
 
 class HostStatus(BaseModel):
