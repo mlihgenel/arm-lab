@@ -147,3 +147,13 @@ def test_every_control_has_a_name_and_the_reason_is_tied_to_it():
     assert 'for="replay-episode"' in form and 'id="replay-episode"' in form
     assert 'aria-describedby="replay-choice-why"' in form and 'id="replay-choice-why"' in form
     assert not re.search(r">[^<>\s][^<>]*<", card + form)  # every text comes from strings.js
+
+
+def test_the_note_says_whether_the_objects_are_in_the_simulation():
+    run("""
+    const note = (sim, bySource = null) => view.replayNote({ sim, bySource });
+    assert.equal(note(true), T.replay.simNote);
+    assert.equal(note(false, { real: 2, sim: 1 }), T.replay.mixedNote);
+    assert.equal(note(false, { real: 2, mock: 1 }), T.replay.realNote);
+    assert.equal(note(false), T.replay.realNote);
+    """)

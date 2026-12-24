@@ -34,6 +34,8 @@ An agent in the other mode must be stopped before opening the requested mode. Re
 running simulation retains that mode. Hardware setup and device settings changes
 are unavailable in simulation. `armlab doctor --sim` checks the simulation profile.
 The `--sim` flag is for local agents.
+The simulated arm follows its goals about 0.1 s late, as a real SO-101 does; Stop and the emergency
+stop are not late.
 If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
 the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
 calibration; the choice is kept, and joint values do not change.

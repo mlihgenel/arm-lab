@@ -23,6 +23,9 @@ const replayMixin = {
       if (MOVING_STATES.includes(this.status.state)) return T.recordBusy.PARKING;
       return this.operator ? "" : T.viewOnlyWhy;
     },
+    replayNote(d) {
+      return d.sim ? T.replay.simNote : d.bySource?.sim ? T.replay.mixedNote : T.replay.realNote;
+    },
     async loadReplay(d) {
       if (this.replayWhy(d)) return;
       const n = Number(this.replayEpisode);

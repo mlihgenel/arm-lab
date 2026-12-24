@@ -15,8 +15,9 @@ import pytest
 
 from armlab.config import ArmConfig, CameraConfig
 from armlab.hw.base import JOINTS
+from armlab.hw.mock import REST_POSE
 from armlab.hw.sim import SimArm, build_sim
-from armlab.sim import protocol, server
+from armlab.sim import protocol, server, units
 
 
 def _wait_until(pred, timeout: float = 4.0, step: float = 0.02) -> None:
@@ -192,6 +193,47 @@ def test_mujoco_server_exits_on_stdin_close_and_freezes_on_silence():
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=2.0)
+
+
+def test_the_arm_does_not_move_before_its_first_goal():
+    pytest.importorskip("mujoco")
+    root = str(Path(__file__).resolve().parents[1])
+    env = {**os.environ, "PYTHONPATH": root}
+    command = [sys.executable, "-m", "armlab.sim.server", "--seed", "7"]
+    command += ["--camera", "front:sim://gripper:640x480@30"]
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    try:
+        ready, _ = protocol.receive(proc.stdout)
+        limits = {j: tuple(ready["limits"][j]) for j in JOINTS}
+        farthest = 0.0
+        for _ in range(20):
+            protocol.send(proc.stdin, {"type": "ping"})
+            state, _ = protocol.receive(proc.stdout)
+            now = units.radians_to_positions(state["qpos"], limits)
+            farthest = max(farthest, *(abs(now[j] - REST_POSE[j]) for j in JOINTS))
+        assert farthest < 1
+    finally:
+        proc.kill()
+        proc.communicate(timeout=5)
+
+
+def test_a_hold_is_not_late_and_drops_the_goals_before_it():
+    pytest.importorskip("mujoco")
+    arm, _ = _sim_arm_with_cameras()
+    arm.connect()
+    try:
+        start = arm.read_positions()
+        arm.write_goal({"shoulder_pan": start["shoulder_pan"] + 60.0})
+        time.sleep(0.03)  # the server has the goal, the motors do not
+        arm.hold()
+        end, farthest = time.monotonic() + 0.4, 0.0
+        while time.monotonic() < end:
+            moved = arm.read_positions()["shoulder_pan"] - start["shoulder_pan"]
+            farthest = max(farthest, abs(moved))
+            time.sleep(0.004)
+        assert farthest < 1
+    finally:
+        arm.disconnect(torque_off=True)
 
 
 def test_mujoco_server_holds_under_gravity_on_silence_and_supports_1280x720():

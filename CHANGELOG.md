@@ -34,6 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The simulated arm follows its goals as late as a real SO-101 (about 0.1 s). This makes it a new version of the scene: recordings made in the earlier one cannot be continued.
 - The panel takes control by itself when it opens and no other tab has it. **Take control** is only needed when another tab had it.
 - Start recording while teleop runs: the arm holds still while the dataset opens, then follows the leader again. When **Start recording** is closed, the reason is written under it.
 - The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.

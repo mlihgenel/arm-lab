@@ -170,7 +170,7 @@ class Bench:
         self.probe = mujoco.MjData(self.model)
         for joint, rad in units.positions_to_radians(pose, scene.joint_limits(self.model)).items():
             self.data.qpos[self.model.joint(joint).qposadr[0]] = rad
-            self.data.ctrl[self.model.actuator(joint).id] = rad
+        scene.hold(self.model, self.data)
         mujoco.mj_forward(self.model, self.data)
         self.cube_q = int(self.model.joint(scene.CUBE_JOINT).qposadr[0])
         self.cube_v = int(self.model.joint(scene.CUBE_JOINT).dofadr[0])

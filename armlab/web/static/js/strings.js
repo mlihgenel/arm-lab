@@ -396,6 +396,7 @@ const T = {
     episode: "Episode",
     button: "Replay in simulation",
     simNote: "The simulated arm repeats the movement, with the cube where it was.",
+    mixedNote: "The simulated arm repeats the movement. In a simulated episode the cube is where it was; in a real one only the arm moves.",
     realNote: "The simulated arm repeats the movement. Only the arm moves: the objects are not in the simulation.",
     simOnly: "The real arm is on. Episodes are replayed on the simulated arm only: switch to simulation on the Simulation page.",
     empty: "This dataset has no episodes.",

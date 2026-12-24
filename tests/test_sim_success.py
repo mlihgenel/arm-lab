@@ -65,7 +65,7 @@ class Bench:
         limits = scene.joint_limits(self.model)
         for joint, rad in units.positions_to_radians(positions, limits).items():
             self.data.qpos[self.model.joint(joint).qposadr[0]] = rad
-            self.data.ctrl[self.model.actuator(joint).id] = rad
+        scene.hold(self.model, self.data)
 
     def put(self, x, y, z, yaw=0.0):
         half = yaw / 2

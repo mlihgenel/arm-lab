@@ -8,5 +8,5 @@
                   <button type="button" class="btn" @click="loadReplay(d)" :disabled="Boolean(replayWhy(d)) || replayBusy"
                     aria-describedby="replay-choice-why" x-text="T.replay.button"></button>
                 </div>
-                <p class="why" id="replay-choice-why" x-text="replayWhy(d) || (d.sim ? T.replay.simNote : T.replay.realNote)"></p>
+                <p class="why" id="replay-choice-why" x-text="replayWhy(d) || replayNote(d)"></p>
               </section>
