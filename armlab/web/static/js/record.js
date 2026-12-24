@@ -305,7 +305,7 @@ const recordMixin = {
     observeDiscardEvent(status) {
       // These sentences are emitted by the agent only after discard_episode succeeds. Other
       // camera problems, refusal messages and short frames do not prove that an episode was lost.
-      const match = (status.message || "").match(/(?:^|; )((?:Camera(?: ['"].*?['"])?|Cameras .+?) lost: episode [0-9]+ was discarded\. Reconnect the camera, then record it again\.|The cube was not in the bin, so this episode was not kept\.)(?=$|; )/);
+      const match = (status.message || "").match(/(?:^|; )((?:Camera(?: ['"].*?['"])?|Cameras .+?) lost: episode [0-9]+ was discarded\. Reconnect the camera, then record it again\.|The (?:cube was not in the bin|pencil was not in the holder), so this episode was not kept\.)(?=$|; )/);
       const note = match?.[1] || "";
       if (!note) {
         // A new take with a cleared agent note can later discard the same episode index again.
@@ -326,7 +326,7 @@ const recordMixin = {
     // Simulation only: where the cube is while an episode is recorded.
     cubeText() {
       const there = this.job().cube_in_bin;
-      return this.phase() === "recording" && typeof there === "boolean" ? T.cubeInBin(there) : "";
+      return this.phase() === "recording" && typeof there === "boolean" ? this.inScene(T.cubeInBin(there)) : "";
     },
     failedTakesText() {
       const n = this.job().failed_takes;
@@ -347,7 +347,7 @@ const recordMixin = {
     },
     lastEpisodeText() {
       const e = this.job().last_episode;
-      return e ? [T.lastEpisode(e), ...this.lastEpisodeMotion().text].join(" · ") : "";
+      return e ? [this.inScene(T.lastEpisode(e)), ...this.lastEpisodeMotion().text].join(" · ") : "";
     },
     recPhaseText() { return T.recPhases[this.phase()] || this.phase() || T.none; },
     recFrameText() {

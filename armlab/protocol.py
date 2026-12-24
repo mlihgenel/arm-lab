@@ -56,6 +56,7 @@ class CommandType(str, Enum):
     POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
     SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
+    SIM_SCENE = "sim_scene"  # {"scene": "cube"|"pencil"}: only the simulated arm, disconnected
     SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
     CAMERA_RECONNECT = "camera_reconnect"
 
@@ -214,6 +215,7 @@ class ReplayStatus(BaseModel):
     episode: int | None = None  # counted from 0
     seconds: float | None = None
     source: Literal["sim", "real", "mock"] | None = None
+    scene: str | None = None  # the scene of a simulated episode, by name
     at_start: bool = False  # the arm is where the episode began
     # what is not as it was recorded: another scene, another turn of the gripper, the cube in
     # another place; or there are no objects, only the arm moves
@@ -271,6 +273,7 @@ class StatusSnapshot(BaseModel):
     mode: Literal["setup", "run"] = "run"
     sim: bool = False
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
+    sim_scene: str | None = None  # "cube" or "pencil"; None with a real arm
     transitioning: bool = False
     generation: int = 0
     hz: float | None = None

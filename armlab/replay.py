@@ -17,7 +17,7 @@ import numpy as np
 
 from armlab.hw.base import JOINTS, Positions
 from armlab.motion import limit_step
-from armlab.recording import dataset_source, read_sidecar
+from armlab.recording import dataset_source, read_sidecar, scene_name
 from armlab.sim.scene import MAX_SEED
 from armlab.transfer_files import MIXED, SOURCES
 
@@ -43,6 +43,7 @@ class Recorded:
     scene_id: str | None
     gripper_turn: int | None
     dataset_id: str | None = None
+    scene: str | None = None  # of a simulated episode, by name
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     @property
@@ -79,6 +80,7 @@ def load(path: Path, episode: int) -> Recorded:
         seed=_seed(row),
         scene_id=scene_id if isinstance(scene_id, str) else None,
         gripper_turn=turn if type(turn) is int else None,
+        scene=scene_name(scene) if source == "sim" else None,
     )
 
 
@@ -155,12 +157,14 @@ class ReplayRun:
         position: Positions,
         now: float,
         ready: Callable[[], bool] | None = None,
+        thing: str = "cube",
     ) -> None:
         self.recorded, self.max_speed = recorded, max_speed
         self.began: float | None = None
         self.ended: Literal["time", "problem"] | None = None
         self.problem: str | None = None
         self._ready = ready  # the cube is in its place
+        self._thing = thing  # what it is called in this scene
         self._t0 = self._last = now
         self._sent = dict(position)
         self._moving = True  # the last goal sent was another one than before
@@ -184,7 +188,7 @@ class ReplayRun:
         if self.began is None:
             if self._ready is not None and not self._ready():
                 if now - self._t0 > SCENE_WAIT_S:
-                    self.fail("The cube could not be put in its place.")
+                    self.fail(f"The {self._thing} could not be put in its place.")
                 return None
             self.began = now
         over = now - self.began - self.recorded.seconds

@@ -39,6 +39,10 @@ stop are not late.
 If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
 the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
 calibration; the choice is kept, and joint values do not change.
+Under **Scene** choose what is on the table: **Cube** (a cube and a bin) or **Pencil** (a pencil and a
+holder). This is possible only while the arm is disconnected, and the choice is kept. In a terminal:
+`armlab start --sim --scene pencil`. Where this guide says cube and bin, the pencil scene has the
+pencil and its holder.
 **Reset scene** puts the cube in a new place for another try, also during teleop; the arm stays
 connected and does not move.
 
@@ -48,7 +52,8 @@ new place by itself; you see it before you press Next, and **Reset scene** gives
 place is free the episode does not start: move the arm away and press Next again. Only the wrist
 camera is recorded, whichever view is on screen. The dataset has the same structure as one from a real
 SO-101 and is marked **Sim** in Datasets. Simulated and real episodes cannot be put in one dataset, and
-a simulated one is only continued with the same scene and gripper turn. An episode during which the
+a simulated one is only continued in the same scene (the dataset keeps its name) and with the same
+gripper turn. An episode during which the
 simulation ran at less than 95% of real time is marked with a timing problem.
 
 While an episode is recorded, the page says **Cube in the bin** once the cube has lain there, let go
@@ -56,6 +61,35 @@ and still, for half a second. What it says when the episode ends is the episode'
 falls in later does not count. The dataset's page tells how many episodes succeeded. With **Keep only
 successful episodes** an episode that ends without the cube in the bin is not saved: you record it
 again, with the cube in a new place, until the number of episodes you asked for is reached.
+
+#### Make episodes without a person
+
+A program can do the task instead of you, faster than in real time, and make a new dataset:
+
+```bash
+armlab sim generate --name <new name> --episodes 60 --seed 1                 # pencil and holder
+armlab sim generate --name <new name> --episodes 60 --seed 1 --scene cube
+```
+
+It needs LeRobot and the simulation packages. Disconnect the arm first. The work is a background job:
+the terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
+the others were not and, after three episodes, about how long it still takes. An episode takes about
+6 s and 1 MB on a MacBook Air M1.
+
+- Each episode has another place and speed. `--variation all` (the default) also changes the camera's
+  position a little, light, colours, friction and weight; `look` leaves out friction and weight, and
+  `place` changes only place and speed. The same options and seed make the same movements.
+- An episode is kept only if the object ends in its container, the movement and the physics are
+  plausible, and the object is in the first picture. After three tries per wanted episode the job
+  stops as failed, and the dataset keeps what there is.
+- The gripper is turned as saved on the Simulation page; `--gripper-turn` changes it for this dataset.
+  The camera, its size and the dataset folder are the device's (`--device`).
+- **Cancel**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
+  in the middle, run `armlab dataset repair <name>`.
+- While an arm is connected in the panel, real or simulated, the job waits. It goes on when the arm is
+  disconnected.
+- Nothing can be added to a generated dataset, and an existing one is never written over. To train on
+  it together with others, merge them.
 
 The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
 gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
@@ -75,7 +109,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Page | What is there |
 |---|---|
 | Control | Camera, arm view, arm controls, joints, a health summary |
-| Simulation | Drive a simulated arm on a table with a cube and a bin: a large picture, camera angles, arm controls, joints |
+| Simulation | Drive a simulated arm on a table with a cube and a bin, or a pencil and a holder: a large picture, camera angles, arm controls, joints |
 | Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
 | Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
@@ -578,7 +612,8 @@ page then shows the episode, with **Stop** beside the next step:
    holds its position at the end. **Go to start** plays it once more.
 
 In an episode that was recorded in simulation the cube is put back where it was. The page says so
-when something is different: another version of the scene, a gripper that is turned differently, or
+when something is different: another scene (then only the arm moves; the page says which scene to
+choose), another version of the scene, a gripper that is turned differently, or
 a cube that could not be put in its place. An episode of the real arm moves only the arm: its
 objects are not in the simulation.
 
@@ -664,7 +699,8 @@ Each recording creates `<datasets.write_root>/<name>` (default
 `~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
 `local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity,
 software versions and where it was recorded (`source`: `real`, `sim` or `mock`; for a simulated arm
-also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin). Datasets from before this was
+also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin; for a generated
+one also `method`: `scripted`, and what varied in each episode). Datasets from before this was
 written have no `source`. A recording never overwrites an existing dataset; **Continue recording**
 only adds to it.
 

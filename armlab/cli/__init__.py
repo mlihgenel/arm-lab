@@ -10,6 +10,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab dataset list|import|validate|compare|merge|repair|delete|restore|empty-trash
                              recorded datasets; check, merge, repair after a crash, trash
     armlab jobs list|logs|cancel            background tasks
+    armlab sim generate      make simulated episodes without a person
     armlab send NAME --hub|--to TARGET      upload or copy a dataset
     armlab train hardware|plan|start|list|status|logs|cancel
                              train on Hugging Face Jobs (paid)
@@ -106,6 +107,11 @@ def _parser() -> argparse.ArgumentParser:
 
     jobs.add_arguments(s)
 
+    s = sub.add_parser("sim", help="make simulated episodes without a person")
+    from armlab.cli import sim
+
+    sim.add_arguments(s)
+
     s = sub.add_parser("send", help="upload a dataset to Hugging Face or copy it over SSH")
     from armlab.cli import send
 
@@ -180,6 +186,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "jobs":
         from armlab.cli.jobs import run
+
+        return run(args)
+    if cmd == "sim":
+        from armlab.cli.sim import run
 
         return run(args)
     if cmd == "send":

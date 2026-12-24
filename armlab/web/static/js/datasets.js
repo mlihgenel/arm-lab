@@ -247,10 +247,10 @@ const datasetsMixin = {
         { label: T.colTask, value: d.task },
         { label: T.colDate, value: d.date },
         { label: T.device, value: this.cfg?.name || T.none },
-        ...(d.sim ? [{ label: T.recordedWith, value: T.simArm }] : []),
+        ...(d.sim ? [{ label: T.recordedWith, value: d.simScene ? T.simArmScene(d.simScene) : T.simArm }] : []),
         ...(d.bySource ? [{ label: T.recordedWith, value: T.merge.bySource(d.bySource) }] : []),
         // the real episodes of a merged dataset have no such result to miss
-        ...(d.successes ? [{ label: T.simResult, value: T.simSuccesses(d.successes, d.bySource?.sim ?? d.episodes) }] : []),
+        ...(d.successes ? [{ label: T.simResult, value: sceneText(T.simSuccesses(d.successes, d.bySource?.sim ?? d.episodes), d.simScene) }] : []),
         ...(d.mergedFrom.length ? [{ label: T.merge.from, value: T.merge.origins(d.mergedFrom) }] : []),
         { label: T.colRoot, value: d.root },
         ...(from ? [{ label: T.addedFrom, value: origin + when }] : []),
@@ -382,6 +382,7 @@ const datasetsMixin = {
           timing: timingText(d, timing),
           timingEpisodes: timing,
           successes: d.successes || null,
+          simScene: d.sim_scene, // null: several, or none; undefined: an older agent
           date: d.created_at ? shortDate(d.created_at) : T.none,
           day: dayText(d.created_at),
           root: T.rootKinds[d.root_kind] || d.root_kind || T.none,

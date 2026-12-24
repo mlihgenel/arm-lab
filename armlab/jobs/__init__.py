@@ -37,6 +37,7 @@ KINDS = {
     "merge_datasets": "armlab.jobs.merge_datasets",
     "hub_push": "armlab.hub",
     "ssh_send": "armlab.targets",
+    "sim_generate": "armlab.jobs.sim_generate",
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
@@ -52,6 +53,16 @@ _SECRET_FIELD = re.compile(
     (?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&,;\]}]+)
     """
 )
+
+
+class Stopped(Exception):
+    """A job ends early but in order: as ``cancelled`` or ``failed``, with what it did in
+    ``result``."""
+
+    def __init__(self, state: str, message: str = "", result: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.state = state
+        self.result = result
 
 
 def _readable(output: str) -> list[str]:

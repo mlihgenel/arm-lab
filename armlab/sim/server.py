@@ -189,6 +189,7 @@ def run_server(
 ) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--scene", default=scene.DEFAULT_SCENE)
     parser.add_argument("--camera", action="append", default=[])
     parser.add_argument(
         "--angle", default=scene.DEFAULT_OVERVIEW_ANGLE, choices=scene.OVERVIEW_ANGLES
@@ -204,6 +205,7 @@ def run_server(
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stderr)
 
     try:
+        scene_name = scene.validate_scene(args.scene)
         cameras = parse_camera_specs(args.camera)
     except ValueError as exc:
         protocol.send(out, {"type": protocol.MSG_ERROR, "message": str(exc)})
@@ -237,7 +239,7 @@ def run_server(
     log.info("sim server starting (seed=%d)", seed)
 
     try:
-        xml = scene.build_scene_xml(seed, offwidth=max_w, offheight=max_h)
+        xml = scene.build_scene_xml(seed, scene=scene_name, offwidth=max_w, offheight=max_h)
         model = mujoco.MjModel.from_xml_string(xml)
         data = mujoco.MjData(model)
         limits = scene.joint_limits(model)
@@ -282,8 +284,8 @@ def run_server(
 
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
-    cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the cube there
-    cube_in_bin = scene.CubeInBin(model)
+    cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the target there
+    cube_in_bin = scene.InBin(model, scene=scene_name)
     success = False
     reset_probe = mujoco.MjData(model)
     active_angle = args.angle
@@ -463,7 +465,7 @@ def run_server(
         )
         return 1
 
-    scene_id = scene.compute_scene_id()
+    scene_id = scene.compute_scene_id(scene=scene_name)
     protocol.send(
         out,
         {
@@ -537,7 +539,12 @@ def run_server(
                     elif c["type"] == protocol.MSG_RESET:
                         wanted = c.get("seed")
                         if type(wanted) is int and 0 <= wanted <= scene.MAX_SEED:
-                            used = scene.reset_cube(model, data, reset_probe, wanted)
+                            if scene_name == scene.DEFAULT_SCENE:
+                                used = scene.reset_cube(model, data, reset_probe, wanted)
+                            else:
+                                used = scene.reset_object(
+                                    model, data, reset_probe, wanted, scene=scene_name
+                                )
                             if used is not None:
                                 cube_in_bin.reset()
                                 with state_lock:  # the count and the picture change together
