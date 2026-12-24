@@ -159,6 +159,7 @@ COMM_WINERRORS = {2, 22, 31, 433, 995, 1167}
 # counts as lost after COMM_CONFIRM_N errors within COMM_CONFIRM_S (the loop runs every 16-100 ms,
 # so a dead bus is confirmed within a few ticks), or at once when the adapter is gone from the
 # system. Until then the follower is held and the loop carries on. Validate on real hardware.
+SIM_PREVIEW_QUALITY = 90  # hard edges and flat colours show what JPEG leaves out
 COMM_CONFIRM_N = 3
 COMM_CONFIRM_S = 0.5
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
@@ -357,8 +358,9 @@ class Worker:
         self._port_list_job: threading.Thread | None = None
         self._comm_errors: deque[float] = deque(maxlen=COMM_CONFIRM_N)
         pv_width = max(pv.width, 640) if device.is_sim else pv.width
-        self._preview_enc = PreviewEncoder(width=pv_width, quality=pv.quality, fps=pv.fps)
-        self._extra_previews = PreviewHub(width=pv_width, quality=pv.quality, fps=pv.fps)
+        quality = max(pv.quality, SIM_PREVIEW_QUALITY) if device.is_sim else pv.quality
+        self._preview_enc = PreviewEncoder(width=pv_width, quality=quality, fps=pv.fps)
+        self._extra_previews = PreviewHub(width=pv_width, quality=quality, fps=pv.fps)
         self._clients = 0
         self._metrics: dict[str, float | None] = {}
         self._tick_stamps: deque[float] = deque(maxlen=120)

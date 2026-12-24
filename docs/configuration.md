@@ -201,8 +201,8 @@ frame is taken every `teleop_hz / record_hz`th tick.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `width` | 320 | JPEG width; the panel can switch 320/640 live |
-| `quality` | 70 | JPEG quality |
+| `width` | 320 | JPEG width; the panel can switch 320/640 live. At least 640 in a simulation |
+| `quality` | 70 | JPEG quality. At least 90 in a simulation |
 | `fps` | 30 | Upper limit of the preview rate (greater than 0) |
 | `during_recording` | `normal` | `off`, `low` or `normal` |
 

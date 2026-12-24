@@ -125,3 +125,19 @@ def test_a_second_viewer_does_not_restart_the_rate_limit():
     enc.subscribe(lambda: None)  # a second viewer joins
     enc._tick()
     assert len(cam.reads) == 1
+
+
+def test_a_simulated_camera_is_sent_sharper_than_a_real_one():
+    """Its pictures are flat colours with hard edges, and drawing them costs more than sending."""
+    from armlab.config import PreviewConfig, SafetyConfig
+    from armlab.hw.mock import MockArm
+    from armlab.worker import Worker
+    from tests.test_sim_views import _sim_device
+
+    sim = _sim_device()
+    real = sim.model_copy(update={"robot": sim.teleop})
+    chosen = sim.model_copy(update={"preview": PreviewConfig(quality=97)})
+    for device, wanted in ((sim, 90), (real, 70), (chosen, 97)):
+        arms = MockArm("follower", device.teleop), MockArm("leader", device.teleop)
+        worker = Worker(device, SafetyConfig(), *arms)
+        assert worker._preview_enc.quality == worker._extra_previews._quality == wanted

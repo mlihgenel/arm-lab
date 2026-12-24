@@ -19,7 +19,12 @@ TEXTURES = Path(armlab.web.__file__).parent / "static" / "assets" / "table"
 MATERIALS = {"oak": "#c8a47a", "white": "#e6e6e4", "felt": "#4f6f64", "steel": "#aab0b8"}
 _SHINE = {"oak": (0.12, 0.3), "white": (0.25, 0.5), "felt": (0, 0), "steel": (0.5, 0.6)}
 _MIDDLE = (0.22, 0.0, 0.0)  # of what the light has to reach
-_SHADOW_PIXELS, _SHADOW_HALF_M = 2048, 0.6
+_SHADOW_PIXELS, _SHADOW_HALF_M = 4096, 0.6
+_EDGE_SAMPLES = 8  # for each pixel: smooth edges
+# The arm as the panel draws it (web/src/stage/three/look.ts). The file of the arm has a yellow one.
+PRINT = {"rgba": "0.937 0.937 0.925 1", "specular": "0.25", "shininess": "0.35"}
+MOTOR = {"rgba": "0.12 0.125 0.145 1", "specular": "0.4", "shininess": "0.6"}
+_MOTORS = "sts3215"  # in the names of their materials
 
 
 @dataclass(frozen=True)
@@ -94,9 +99,15 @@ def add_light_and_sky(root: ET.Element, name: str) -> None:
     dim = {"diffuse": "0.06 0.06 0.06", "specular": "0 0 0"}  # it moves with the camera
     ET.SubElement(visual, "headlight", ambient=look.ambient, **dim)
     # The pixels of the shadow are for the table, not for everything around it.
-    ET.SubElement(visual, "quality", shadowsize=str(_SHADOW_PIXELS))
+    ET.SubElement(visual, "quality", shadowsize=str(_SHADOW_PIXELS), offsamples=str(_EDGE_SAMPLES))
     ET.SubElement(visual, "map", shadowclip=str(_SHADOW_HALF_M))
     ET.SubElement(root, "statistic", extent="1", center="0.2 0 0.1")
+
+
+def paint_arm(root: ET.Element) -> None:
+    for material in root.iterfind("asset/material[@rgba]"):
+        for name, value in (MOTOR if _MOTORS in material.get("name", "") else PRINT).items():
+            material.set(name, value)
 
 
 def add_surface(root: ET.Element, material: str, folder: str | None = None) -> None:

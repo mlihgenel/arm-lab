@@ -40,6 +40,25 @@ def test_every_look_and_material_loads(look, material):
     assert surface >= 0 and max(model.mat_texid[surface]) >= 0
 
 
+def test_the_arm_is_white_as_in_the_panel_and_smooth():
+    root = ET.fromstring(scenebuild.build_user_scene_xml(desk()))
+    colors = {one.get("rgba") for one in root.iterfind("asset/material") if one.get("rgba")}
+    assert colors == {scenelook.PRINT["rgba"], scenelook.MOTOR["rgba"]}
+    look = (ROOT / "web/src/stage/three/look.ts").read_text("utf-8")
+    printed = "".join(
+        f"{round(float(part) * 255):02x}" for part in scenelook.PRINT["rgba"].split()[:3]
+    )
+    assert f"print: 0x{printed}" in look
+    quality = root.find("visual/quality")
+    assert int(quality.get("offsamples")) == 8 and int(quality.get("shadowsize")) >= 4096
+
+
+def test_the_built_in_scenes_keep_their_arm():
+    plain = DESK.model_copy(update={"look": "classic"})
+    for xml in (scene.build_scene_xml(0), scenebuild.build_user_scene_xml(plain)):
+        assert 'rgba="1 0.82 0.12 1"' in xml
+
+
 def test_every_look_and_material_gives_another_picture():
     mujoco = pytest.importorskip("mujoco")
     np = pytest.importorskip("numpy")

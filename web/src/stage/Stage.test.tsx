@@ -141,6 +141,12 @@ test("the cameras on the page are asked for, in the size they need, and only whi
   expect([...shown]).toEqual([]);
 });
 
+test("a small picture has as many pixels as a sharp screen shows", async () => {
+  vi.stubGlobal("devicePixelRatio", 2);
+  await open();
+  expect(watch.mock.calls[0]![1]).toMatchObject({ width: 480 });
+});
+
 test("the grid shows every view at once", async () => {
   await open();
   await userEvent.click(screen.getByRole("button", { name: "Grid" }));

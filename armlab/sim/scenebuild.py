@@ -289,6 +289,7 @@ def build_user_scene_xml(
         scene.add_sky(asset)
         scene.add_light(worldbody, "0.9 0.9 0.9")
     else:
+        scenelook.paint_arm(root)
         scenelook.add_light_and_sky(root, file.look)
     scene.add_camera(
         worldbody,

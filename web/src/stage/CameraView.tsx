@@ -5,7 +5,8 @@ import { usePanel, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import css from "./Stage.module.css";
 
-const SIZES = { tile: { width: 320, fps: 15 }, large: { width: 960, fps: 30 } };
+/** A tile is up to 240 px wide. */
+const sizeOf = (large: boolean) => (large ? { width: 960, fps: 30 } : { width: devicePixelRatio > 1 ? 480 : 320, fps: 15 });
 
 /** Why this camera shows no picture now; "" when one should come. */
 function missing(status: PanelStatus, name: string): string {
@@ -44,7 +45,7 @@ function LivePicture({ name, large }: { name: string; large: boolean }) {
       }
       busy = false;
     }
-    const off = live.camera(name, SIZES[large ? "large" : "tile"], ({ jpeg }) => { next = jpeg; if (!busy) void draw(); });
+    const off = live.camera(name, sizeOf(large), ({ jpeg }) => { next = jpeg; if (!busy) void draw(); });
     return () => { wanted = false; off(); };
   }, [name, large]);
   return <>
