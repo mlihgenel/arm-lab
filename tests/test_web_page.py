@@ -135,3 +135,7 @@ def test_wheel_contains_the_templates(tmp_path):
         for p in page.TEMPLATES.rglob("*.html")
     }
     assert parts and parts <= names
+
+
+def test_the_sidebar_links_to_the_new_panel():
+    assert 'href="/next#/operate"' in html()

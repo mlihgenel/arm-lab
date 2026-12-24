@@ -22,6 +22,7 @@
   --stop: #c62318;
   --on-stop: #ffffff;
   --mat: #08090c;
+  --on-mat: #c9ced6;
   --chart-accent: light-dark(#dd5a0c, #ff7a2f);
 
   --shadow-near: light-dark(rgb(22 24 29 / 0.05), rgb(0 0 0 / 0.4));

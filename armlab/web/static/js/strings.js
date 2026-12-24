@@ -755,6 +755,7 @@ const T = {
   cpuDevice: "device",
   cpuCores: "cores",
   cpuTitle: "CPU usage on the edge device. Agent: the arm-lab process (100 = one core, like top). Device: share of the total across all cores (Linux only).",
+  newPanel: "New panel",
   versions: "Versions",
   // --- recording ---
   record: "Recording",

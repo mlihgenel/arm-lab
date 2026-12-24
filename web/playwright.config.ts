@@ -5,7 +5,8 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
-  workers: 1, // the agents run a control loop: do not compete for the processor
+  fullyParallel: true,
+  workers: 3, // each test has an agent of its own; more would compete for the processor
   reporter: "list",
-  use: { channel: process.env.CI ? undefined : "chrome", viewport: { width: 1366, height: 768 }, trace: "retain-on-failure" },
+  use: { actionTimeout: 10_000, channel: process.env.CI ? undefined : "chrome", viewport: { width: 1366, height: 768 }, trace: "retain-on-failure" },
 });

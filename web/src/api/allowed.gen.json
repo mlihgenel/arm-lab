@@ -1,0 +1,66 @@
+{
+  "DISCONNECTED": [
+    "connect",
+    "sim_scene"
+  ],
+  "CONNECTING": [],
+  "IDLE": [
+    "calib_write",
+    "camera_reconnect",
+    "disconnect",
+    "park",
+    "policy_home",
+    "policy_start",
+    "preview_set",
+    "record_start",
+    "replay_home",
+    "replay_start",
+    "rest_go",
+    "rest_save",
+    "sim_gripper",
+    "sim_reset",
+    "teleop_start"
+  ],
+  "TELEOP": [
+    "camera_reconnect",
+    "preview_set",
+    "record_start",
+    "sim_gripper",
+    "sim_reset"
+  ],
+  "RECORDING": [
+    "preview_set",
+    "record_next",
+    "record_rerecord",
+    "record_stop"
+  ],
+  "RESETTING": [
+    "camera_reconnect",
+    "preview_set",
+    "record_next",
+    "record_stop",
+    "sim_reset"
+  ],
+  "SAVING": [
+    "preview_set",
+    "record_next",
+    "record_stop"
+  ],
+  "REPLAY": [
+    "preview_set"
+  ],
+  "PARKING": [],
+  "POLICY": [
+    "preview_set"
+  ],
+  "ERROR": [
+    "calib_write",
+    "connect",
+    "disconnect",
+    "preview_set"
+  ],
+  "ESTOP": [
+    "disconnect",
+    "estop_reset"
+  ]
+}

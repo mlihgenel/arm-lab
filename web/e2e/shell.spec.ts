@@ -86,7 +86,7 @@ test("nothing covers the emergency stop at any width", async ({ page, agent }) =
   await expect(page.getByText("You have control")).toBeVisible();
   for (const [width, height] of [[1366, 768], [900, 700], [683, 384], [500, 800], [360, 640]] as const) {
     await page.setViewportSize({ width, height });
-    for (const route of ["home", "operate", "settings"]) {
+    for (const route of ["home", "operate", "record", "settings"]) {
       await page.goto(`/next#/${route}`.replace(/^/, `http://127.0.0.1:${agent.port}`));
       const button = page.getByRole("button", { name: "E-STOP" });
       const box = (await button.boundingBox())!;

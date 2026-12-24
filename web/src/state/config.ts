@@ -1,0 +1,41 @@
+import { useEffect } from "react";
+import { create } from "zustand";
+import { api } from "../api/http";
+import { usePanel, useStatus } from "./panel";
+
+interface Limits { warn: number; stop: number }
+/** The parts of `GET /api/config` that the panel uses. */
+export interface Config {
+  mode: string;
+  generation: number;
+  sim_switch_available?: boolean;
+  sim_switch?: string | null; // why switching is not possible
+  temperature_c?: Limits;
+  voltage_v?: Record<string, Limits>;
+}
+const useStore = create<{ config: Config | null }>(() => ({ config: null }));
+export const resetConfig = () => useStore.setState({ config: null });
+
+const RETRY_MS = 3000;
+/** The device's configuration, read again when the agent starts another worker. */
+export function useConfig(): Config | null {
+  const generation = useStatus((status) => status.generation, null);
+  const open = usePanel((panel) => panel.link === "open");
+  const config = useStore((store) => store.config);
+  const current = config?.generation === generation;
+  useEffect(() => {
+    if (!open || current || generation === null) return;
+    let wanted = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = () => api<Config>("/api/config").then(
+      (found) => {
+        if (!wanted) return;
+        useStore.setState({ config: found });
+        if (found.generation !== generation) timer = setTimeout(load, RETRY_MS); // still changing
+      },
+      () => { if (wanted) timer = setTimeout(load, RETRY_MS); });
+    void load();
+    return () => { wanted = false; clearTimeout(timer); };
+  }, [open, current, generation]);
+  return config;
+}

@@ -1,0 +1,22 @@
+.joints { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.joint { display: grid; grid-template-columns: 1fr 52px 52px; align-items: baseline; gap: 2px 8px; line-height: 18px; }
+.jointHead { color: var(--muted); font-size: 12px; }
+.number, .asked { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.asked { color: var(--accent-text); }
+.jointHead .number, .jointHead .asked { font-family: var(--font); }
+.track { position: relative; grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--line); }
+.fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--ink); }
+.tick { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--chart-accent); }
+.tick[hidden] { display: none; }
+.restMark { position: absolute; top: -1px; width: 6px; height: 6px; margin-left: -3px; border-radius: 3px; background: var(--muted); }
+
+.fact, .choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 13px; }
+.choice { flex-wrap: wrap; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { margin: 0; color: var(--muted); font-size: 13px; line-height: 18px; }
+.note:empty { display: none; }
+
+.doing { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; min-width: 150px; margin: 0; padding: 0 8px; font-size: 13px; line-height: 18px; }
+.doing strong { font-size: 14px; }
+.doing span { color: var(--muted); }
+.stop:enabled { background: var(--stop); border-color: var(--stop); color: var(--on-stop); }

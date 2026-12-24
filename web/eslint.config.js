@@ -31,5 +31,6 @@ export default tseslint.config(
   only("src/ui/**", "api", "state", "shell", "stage", "pages"),
   only("src/api/**", "state", "shell", "stage", "pages", "ui"),
   only("src/state/**", "shell", "stage", "pages", "ui"),
-  only("src/shell/**", "pages"),
+  only("src/shell/**", "stage", "pages"),
+  only("src/stage/**", "pages"),
 );

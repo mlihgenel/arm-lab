@@ -24,7 +24,7 @@ function Unlock() {
 }
 
 /** What the person must know now, on every page, and the answers to what was pressed. */
-export function Banners() {
+export function Banners({ floating = false }: { floating?: boolean }) {
   const { link } = useSession();
   const updated = usePanel((panel) => panel.updated);
   const notices = usePanel((panel) => panel.notices);
@@ -36,7 +36,7 @@ export function Banners() {
   const message = useStatus((status) => status.message, null);
   const reload = <Button size="s" onClick={() => location.reload()}>{text.banner.reload}</Button>;
   return (
-    <div className={css.banners}>
+    <div className={css.banners} data-floating={floating || undefined}>
       {link === "lost" && <Banner tone="stop">{text.banner.lost}</Banner>}
       {updated ? <Banner tone="warn" action={reload}>{text.banner.updated}</Banner>
         : version !== SCHEMA && <Banner tone="warn" action={reload}>{text.banner.version}</Banner>}

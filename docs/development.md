@@ -127,9 +127,10 @@ armlab panel --port 8765 --local-port 5173 --url   # a link that pairs the brows
 | `npm test`, `npm run lint` | Unit tests; types of imports, layers and raw joint names |
 | `npm run build` | Type check, then the compiled panel, the licences and the digest of the source |
 | `npm run e2e` | Playwright against the compiled panel and mock agents: build first. Uses the installed Chrome |
-| `npm run types` | `src/api/types.gen.ts` from `schema.json`; first `uv run python tools/export_schema.py` after a change to `armlab/protocol.py` |
+| `npm run types` | `src/api/types.gen.ts` from `schema.json`; first `uv run python tools/export_schema.py` after a change to `armlab/protocol.py` or to the commands each state allows (`armlab/state.py`) |
 
-Layers, checked by the linter: `pages` use `shell`, which uses `ui`, `state` and `api`. All text is
+Layers, checked by the linter: `pages` use `stage` (3D view and cameras) and `shell`, which use `ui`,
+`state` and `api`. All text is
 in `src/text/en.ts`, all colours are in `src/styles/tokens.css`. `http://127.0.0.1:5173/#/dev/gallery`
 shows every component.
 

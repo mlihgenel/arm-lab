@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { usePanel } from "./state/panel";
-import { ack, json, resetPanel, screenWidth, status } from "./test/panel";
+import { ack, json, resetPanel, robot, screenWidth, status } from "./test/panel";
 
+vi.mock("./stage/loadRenderer", () => ({ loadRenderer: async () => null }));
+vi.mock("./api/live", () => ({ live: { camera: () => () => {}, joints: () => () => {} } }));
 let fetch: ReturnType<typeof vi.fn>;
 const stops = () => fetch.mock.calls.filter(([path]) => path === "/api/estop").length;
 
@@ -12,7 +14,7 @@ beforeEach(() => {
   location.hash = "";
   screenWidth(1366);
   resetPanel();
-  fetch = vi.fn(async (path: string) => (path === "/api/estop" ? ack("estop") : json({ ok: true })));
+  fetch = vi.fn(async (path: string) => (path === "/api/estop" ? ack("estop") : json(path === "/api/robot" ? robot : { ok: true })));
   vi.stubGlobal("fetch", fetch);
 });
 async function open(hash: string) {

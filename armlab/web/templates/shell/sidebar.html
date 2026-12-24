@@ -23,5 +23,6 @@
     :title="T.pages.diagnostics"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l7.5 3v5.2c0 4.4-3 7.6-7.5 9.3-4.5-1.7-7.5-4.9-7.5-9.3V6.5z"/><path d="M9 12l2.2 2.2 4-4.2"/></svg><span class="label" x-text="T.pages.diagnostics"></span></a>
   <a class="navlink" href="#/settings" :class="{ active: page === 'settings' }" :aria-current="page === 'settings' ? 'page' : false"
     :title="T.pages.settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="label" x-text="T.pages.settings"></span></a>
+  <a class="navlink newpanel" href="/next#/operate" :title="T.newPanel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg><span class="label" x-text="T.newPanel"></span></a>
   <footer class="versions" x-text="versionText()"></footer>
 </nav>

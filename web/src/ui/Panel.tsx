@@ -2,10 +2,10 @@ import { ChevronDown } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import css from "./Panel.module.css";
 
-interface Props { title: string; actions?: ReactNode; tone?: "glass" | "surface"; collapsible?: boolean; children: ReactNode }
+interface Props { title: string; actions?: ReactNode; tone?: "glass" | "surface"; collapsible?: boolean; closed?: boolean; children: ReactNode }
 
-export function Panel({ title, actions, tone = "surface", collapsible = false, children }: Props) {
-  const [open, setOpen] = useState(true);
+export function Panel({ title, actions, tone = "surface", collapsible = false, closed = false, children }: Props) {
+  const [open, setOpen] = useState(!closed);
   return (
     <section className={`${css.panel} ${css[tone]}`}>
       <header className={css.head}>

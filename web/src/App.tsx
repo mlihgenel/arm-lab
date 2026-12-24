@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { NotYet } from "./pages/NotYet";
 import { Settings } from "./pages/Settings";
+import { StagePage } from "./pages/StagePage";
 import { parseRoute, STAGE_PAGES, useRoute } from "./routes";
 import { Banners } from "./shell/Banners";
 import { EstopButton, useSpaceIsEstop } from "./shell/EstopButton";
@@ -41,8 +42,8 @@ export function App() {
         <Rail page={page} />
         <main className={css.main}>
           <TopBar page={page} floating={floats} />
-          <Banners />
-          {page === "settings" ? <Settings /> : <NotYet key={page} page={page} stage={STAGE_PAGES.includes(page)} />}
+          <Banners floating={floats} />
+          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

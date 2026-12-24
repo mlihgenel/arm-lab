@@ -25,7 +25,7 @@ for (const name of sources) digest.update(`${name}\0${sha(await readFile(join(we
 await writeFile(join(app, "build.json"), `${JSON.stringify({ source: digest.digest("hex") })}\n`);
 
 let notices = "Packages compiled into this panel, with their licences.\n";
-for (const name of ["react", "react-dom", "scheduler", "zustand", "lucide-react"]) {
+for (const name of ["react", "react-dom", "scheduler", "zustand", "lucide-react", "three"]) {
   const folder = join(web, "node_modules", name);
   const { version } = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
   notices += `\n${"=".repeat(72)}\n${name} ${version}\n\n${(await readFile(join(folder, "LICENSE"), "utf8")).trim()}\n`;

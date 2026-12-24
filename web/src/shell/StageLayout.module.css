@@ -8,6 +8,7 @@
 .layout[data-floating] .stage { position: absolute; inset: 0; aspect-ratio: auto; border-radius: 0; }
 .layout[data-floating] .side { position: absolute; top: 80px; right: 20px; bottom: 100px; width: 312px; align-items: flex-end; pointer-events: none; }
 .layout[data-floating] .side > * { pointer-events: auto; }
+.layout[data-floating] .side > button, .panel > * { flex: none; }
 .layout[data-floating] .panel { box-sizing: border-box; width: 100%; min-height: 0; overflow-y: auto; }
-.layout[data-floating] .dock { position: absolute; right: 20px; bottom: 20px; max-width: 60%; }
+.layout[data-floating] .dock { position: absolute; z-index: 1; right: 20px; bottom: 20px; flex-wrap: nowrap; max-width: 60%; }
 .layout[data-floating] .cameras { position: absolute; left: 20px; bottom: 20px; max-width: calc(40% - 56px); }

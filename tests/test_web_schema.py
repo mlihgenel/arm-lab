@@ -28,3 +28,10 @@ def test_the_schema_has_the_messages_the_panel_reads():
     )
     status = schema["$defs"]["StatusSnapshot"]
     assert {"state", "cameras", "job", "generation"} <= set(status["required"])
+
+
+def test_the_panel_knows_which_commands_each_state_allows():
+    from armlab.state import ALLOWED
+
+    written = json.loads((ROOT / "web" / "src" / "api" / "allowed.gen.json").read_text("utf-8"))
+    assert written == {state.value: sorted(c.value for c in ok) for state, ok in ALLOWED.items()}
