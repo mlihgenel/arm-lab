@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,12 @@ SAFE_SPEED_UNITS_PER_S = 135.0
 OPEN_RAD = 1.0
 MAX_IK_ERR_MM = 60.0
 MIN_LIFT_M = 0.095
+# The recorded episodes let go of the pencil at this height with its tip up (37 to 54 degrees),
+# after they carried it over the holder at 0.18 to 0.23 m.
+PENCIL_DROP_Z = 0.10
+PENCIL_OVER_Z = 0.18
+PENCIL_DROP_PITCH = math.radians(47)
+PATH_SAMPLES = 12
 
 
 def _rot_yaw(yaw: float) -> np.ndarray:
@@ -25,8 +32,11 @@ def _rot_yaw(yaw: float) -> np.ndarray:
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
-def _wrap_angle(a: float) -> float:
-    return (a + math.pi) % (2.0 * math.pi) - math.pi
+def _rot_pitch(heading: float, pitch: float) -> np.ndarray:
+    """Turn that raises what points at ``heading`` by ``pitch``."""
+    c, s = math.cos(pitch), math.sin(pitch)
+    up = np.array([[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]])
+    return _rot_yaw(heading) @ up @ _rot_yaw(-heading)
 
 
 def solve_ik(
@@ -42,10 +52,12 @@ def solve_ik(
     yaw: float,
     local_grasp: np.ndarray,
     w: float = 0.05,
+    tilt: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float, float, np.ndarray]:
-    """Solve 5-DOF damped least-squares IK; returns ``(q, err_mm, tilt_deg, achieved_pt)``."""
+    """Solve 5-DOF damped least-squares IK; returns ``(q, err_mm, tilt_deg, achieved_pt)``.
+    The gripper points straight down, turned by ``yaw`` and then by ``tilt``."""
     q = q0.copy()
-    R_des = _rot_yaw(yaw)
+    R_des = _rot_yaw(yaw) if tilt is None else tilt @ _rot_yaw(yaw)
     jp = np.zeros((3, model.nv))
     jr = np.zeros((3, model.nv))
     Rg = np.eye(3)
@@ -96,6 +108,38 @@ def _has_obstacle_contact(
             if not allow_shallow_table or float(kdata.contact[i].dist) < -0.003:
                 return True
     return False
+
+
+def _clears_container(
+    model: mujoco.MjModel,
+    kdata: mujoco.MjData,
+    qa: np.ndarray,
+    path: list[np.ndarray],
+    held: tuple[np.ndarray, np.ndarray],
+    target_name: str,
+    moving_geoms: set[int],
+    container_geoms: set[int],
+) -> bool:
+    """Whether the arm and the target in its gripper miss the container all along ``path``.
+    ``held`` is the target's position and rotation in the gripper's frame."""
+    gripper = model.body("gripper").id
+    place = int(model.jnt_qposadr[model.body_jntadr[model.body(target_name).id]])
+    for start, end in zip(path, path[1:], strict=False):
+        for step in range(PATH_SAMPLES + 1):
+            kdata.qpos[qa] = start + (end - start) * step / PATH_SAMPLES
+            mujoco.mj_kinematics(model, kdata)
+            turn = kdata.xmat[gripper].reshape(3, 3)
+            kdata.qpos[place : place + 3] = kdata.xpos[gripper] + turn @ held[0]
+            quat = np.zeros(4)
+            mujoco.mju_mat2Quat(quat, (turn @ held[1]).ravel())
+            kdata.qpos[place + 3 : place + 7] = quat
+            mujoco.mj_forward(model, kdata)
+            for g0, g1 in kdata.contact.geom.tolist():
+                if (g0 in moving_geoms and g1 in container_geoms) or (
+                    g1 in moving_geoms and g0 in container_geoms
+                ):
+                    return False
+    return True
 
 
 @dataclass
@@ -153,9 +197,11 @@ def plan_episode(
     data: Any,
     *,
     scene: str = scene.DEFAULT_SCENE,
+    stretch: Mapping[str, float] | None = None,
 ) -> tuple[ExpertEpisode | None, str | None]:
     """Plan a collision-free grasp-and-drop episode for the current state in ``data``.
 
+    ``stretch`` makes phases longer by a factor of at least 1 each.
     Returns ``(episode, None)`` on success, or ``(None, reason)`` if no valid trajectory exists.
     """
     from armlab.sim import scene as scene_mod
@@ -189,19 +235,21 @@ def plan_episode(
     if scene == "cube":
         local_grasp = np.array([-0.0075 + scene_mod.CUBE_HALF + 0.004, 0.0, -0.092])
         grasp_offsets = (0.0,)
+        w_up = 0.05
         yaw_offsets = (0.0, math.pi / 2.0, math.pi, -math.pi / 2.0)
         c_pos = scene_mod.BIN_POS
         c_top = c_pos[2] + scene_mod.BIN_BOTTOM_THICKNESS + scene_mod.BIN_WALL_HEIGHT
     else:
         local_grasp = np.array([-0.0075 + scene_mod.PENCIL_COLLISION_RADIUS + 0.004, 0.0, -0.096])
         grasp_offsets = (0.0, 0.02, -0.02)
+        w_up = 0.005  # it may lean once lifted: near the arm it cannot go up straight
         yaw_offsets = (math.pi / 2.0, -math.pi / 2.0)
         c_pos = scene_mod.HOLDER_POS
         c_top = c_pos[2] + scene_mod.HOLDER_BOTTOM_THICKNESS + scene_mod.HOLDER_WALL_HEIGHT
 
     q_start = data.qpos[qa].copy()
     c = kdata.xpos[target_id].copy()
-    R_target = kdata.xmat[target_id].reshape(3, 3)
+    R_target = kdata.xmat[target_id].reshape(3, 3).copy()
     yaw = math.atan2(float(R_target[1, 0]), float(R_target[0, 0]))
     axis_xy = np.array([math.cos(yaw), math.sin(yaw), 0.0])
 
@@ -210,7 +258,7 @@ def plan_episode(
     q0[0] = -pan
     q0[5] = OPEN_RAD
 
-    best = None
+    grasps: list[tuple[float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
     fail_reasons: list[str] = []
 
     for off in grasp_offsets:
@@ -258,6 +306,7 @@ def plan_episode(
                 grasp_pt + np.array([0.0, 0.0, 0.108]),
                 yy,
                 local_grasp,
+                w_up,
             )
 
             max_err = max(e_ab, e_at, e_mid, e_up)
@@ -294,55 +343,72 @@ def plan_episode(
                 continue
 
             cost = max_err + max(t_ab, t_at, t_up) + 0.5 * abs(float(q_at[4]))
-            if best is None or cost < best[0]:
-                best = (cost, yy, q_above_o, q_at_o, q_mid_c, q_up_c)
+            grasps.append((cost, yy, q_above_o, q_at_o, q_mid_c, q_up_c))
 
-    if best is None:
+    if not grasps:
         reason = fail_reasons[0] if fail_reasons else "no_valid_grasp"
         return None, reason
 
-    _, yy, q_above, q_at, q_mid, q_up = best
-
-    # Drop orientation: parallel to container walls for pencil, neutral for cube
+    # Drop orientation: leaning into the holder for the pencil, neutral for the cube
     over_pt = np.array([c_pos[0], c_pos[1], c_top + 0.05])
     in_pt = np.array([c_pos[0], c_pos[1], c_top + 0.02])
-    q_drop_seed = np.zeros_like(q_up)
-    q_drop_seed[0] = -math.atan2(c_pos[1], c_pos[0] - 0.0388)
+    ahead = math.atan2(c_pos[1], c_pos[0] - 0.0388)
+    q_drop_seed = np.zeros_like(q_start)
+    q_drop_seed[0] = -ahead
     q_drop_seed[5] = lo[5]
-    if scene == "pencil":
-        drop_yaws = sorted(
-            (0.0, math.pi / 2.0, math.pi, -math.pi / 2.0),
-            key=lambda a: abs(_wrap_angle(a - yy)),
-        )
+
+    def plan_drop(yy: float, q_at: np.ndarray, q_up: np.ndarray):
+        """Arm over and in the container after this grasp, or None."""
+        held = None
+        if scene == "pencil":
+            # The gripper keeps its turn to the pencil, whose tip points forward and up: straight
+            # ahead as in the recordings, or in line with the arm if that cannot be reached.
+            over_pt[2], in_pt[2] = PENCIL_OVER_Z, PENCIL_DROP_Z
+            drops = [
+                (heading + yy - yaw, _rot_pitch(heading, PENCIL_DROP_PITCH), 0.005)
+                for heading in (0.0, ahead)
+            ]
+            kdata.qpos[qa] = q_at
+            mujoco.mj_kinematics(model, kdata)
+            turn = kdata.xmat[gripper_id].reshape(3, 3)
+            held = (turn.T @ (c - kdata.xpos[gripper_id]), turn.T @ R_target)
+        else:
+            drops = [(dy, None, 0.002) for dy in (ahead, 0.0, math.pi / 2.0)]
+
+        for dy, tilt, w in drops:
+            arm = (model, kdata, qa, da, lo, hi, gripper_id)
+            q_over, e_ov, _, _ = solve_ik(*arm, q_drop_seed, over_pt, dy, local_grasp, w, tilt)
+            q_in, e_in, _, _ = solve_ik(*arm, q_over, in_pt, dy, local_grasp, w, tilt)
+            if e_ov > 50.0 or e_in > 40.0:
+                continue
+            q_over[5] = q_in[5] = lo[5]
+            if any(
+                _has_obstacle_contact(
+                    model, kdata, qa, q_chk, arm_geoms, container_geoms, table_geom
+                )
+                for q_chk in (q_over, q_in)
+            ):
+                continue
+            if held is None or _clears_container(
+                model,
+                kdata,
+                qa,
+                [q_up, q_over, q_in],
+                held,
+                target_name,
+                arm_geoms | {i for i, b in enumerate(model.geom_bodyid) if int(b) == target_id},
+                container_geoms,
+            ):
+                return q_over, q_in
+        return None
+
+    for _, yy, q_above, q_at, q_mid, q_up in sorted(grasps, key=lambda grasp: grasp[0]):  # noqa: B007
+        if (drop := plan_drop(yy, q_at, q_up)) is not None:
+            break
     else:
-        drop_yaws = [math.atan2(c_pos[1], c_pos[0] - 0.0388), 0.0, math.pi / 2.0]
-
-    drop_best = None
-    for dy in drop_yaws:
-        q_over, e_ov, _, _ = solve_ik(
-            model, kdata, qa, da, lo, hi, gripper_id, q_drop_seed, over_pt, dy, local_grasp, w=0.002
-        )
-        q_in, e_in, _, _ = solve_ik(
-            model, kdata, qa, da, lo, hi, gripper_id, q_over, in_pt, dy, local_grasp, w=0.002
-        )
-        if e_ov > 50.0 or e_in > 40.0:
-            continue
-        q_over_c = q_over.copy()
-        q_over_c[5] = lo[5]
-        q_in_c = q_in.copy()
-        q_in_c[5] = lo[5]
-        if any(
-            _has_obstacle_contact(model, kdata, qa, q_chk, arm_geoms, container_geoms, table_geom)
-            for q_chk in (q_over_c, q_in_c)
-        ):
-            continue
-        drop_best = (q_over_c, q_in_c)
-        break
-
-    if drop_best is None:
         return None, "drop_unreachable_or_collision"
 
-    q_over, q_in = drop_best
+    q_over, q_in = drop
     q_at_c = q_at.copy()
     q_at_c[5] = lo[5]
     q_in_o = q_in.copy()
@@ -369,7 +435,8 @@ def plan_episode(
         end_u = _to_units_vec(_clamp_rad(q_rad, lo, hi), limits)
         max_dq = float(np.max(np.abs(end_u - cur_u)))
         speed_sec = (math.pi / 2.0) * max_dq / SAFE_SPEED_UNITS_PER_S
-        n_ticks = max(1, int(math.ceil(max(min_sec, speed_sec) * CONTROL_HZ)))
+        seconds = max(min_sec, speed_sec) * max(1.0, (stretch or {}).get(phase, 1.0))
+        n_ticks = max(1, int(math.ceil(seconds * CONTROL_HZ)))
         segments.append(_Segment(phase=phase, start_units=cur_u, end_units=end_u, n_ticks=n_ticks))
         cur_u = end_u
 

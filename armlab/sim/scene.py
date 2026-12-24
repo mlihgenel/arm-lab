@@ -110,8 +110,9 @@ def _pencil_mesh_data() -> tuple[str, str]:
 
 PENCIL_MESH_VERTEX, PENCIL_MESH_FACE = _pencil_mesh_data()
 
-HOLDER_POS = (0.18, 0.18, 0.0)
-# Estimated size: enlarged to 16x16 cm after initial drop tests; Melih to measure real holder.
+# In front of the arm, where the recorded episodes let go of the pencil: x 0.37 to 0.42, y -0.045.
+HOLDER_POS = (0.41, -0.045, 0.0)
+# Estimated size, enlarged to 16x16 cm after the first drop tests: to be measured on the real one.
 HOLDER_INNER = (0.16, 0.16)
 HOLDER_WALL_THICKNESS = 0.006
 HOLDER_WALL_HEIGHT = 0.075
@@ -123,16 +124,19 @@ REACH_X_MIN = 0.13
 REACH_X_MAX = 0.26
 REACH_Y_MIN = -0.13
 REACH_Y_MAX = 0.06
-PENCIL_REACH_X_MIN = REACH_X_MIN
-PENCIL_REACH_X_MAX = REACH_X_MAX
-PENCIL_REACH_Y_MIN = REACH_Y_MIN
-PENCIL_REACH_Y_MAX = REACH_Y_MAX
 FAR_CORNER_X = 0.28
 FAR_CORNER_Y = -0.12
-PENCIL_FAR_CORNER_X = 0.25
-PENCIL_FAR_CORNER_Y = -0.10
+# The pencil lies where the recorded episodes grasped it and up to 3 cm around, as far as the holder
+# leaves room. Its tip (+x) points forward like theirs, up to 15 degrees further to each side.
+PENCIL_REACH_X_MIN = 0.162 - 0.03
+PENCIL_REACH_X_MAX = 0.252 + 0.03
+PENCIL_REACH_Y_MIN = -0.110 - 0.03
+PENCIL_REACH_Y_MAX = -0.079 + 0.03
+PENCIL_YAW_MIN = math.radians(-9 - 15)
+PENCIL_YAW_MAX = math.radians(4 + 15)
 ARM_BASE_CLEARANCE = 0.11
-BIN_CLEARANCE = 0.025
+BIN_CLEARANCE = 0.025  # room for the gripper beside the cube
+HOLDER_CLEARANCE = 0.005  # the pencil is grasped in the middle, far from its ends
 MAX_PLACEMENT_ATTEMPTS = 200
 
 
@@ -152,7 +156,9 @@ class _SceneSpec:
     clearance_radius: float
     reach_x: tuple[float, float]
     reach_y: tuple[float, float]
-    far_corner: tuple[float, float]
+    container_clearance: float
+    yaw: tuple[float, float] = (-math.pi, math.pi)
+    far_corner: tuple[float, float] | None = None
 
 
 _CUBE_SPEC = _SceneSpec(
@@ -170,6 +176,7 @@ _CUBE_SPEC = _SceneSpec(
     clearance_radius=CUBE_HALF,
     reach_x=(REACH_X_MIN, REACH_X_MAX),
     reach_y=(REACH_Y_MIN, REACH_Y_MAX),
+    container_clearance=BIN_CLEARANCE,
     far_corner=(FAR_CORNER_X, FAR_CORNER_Y),
 )
 _PENCIL_SPEC = _SceneSpec(
@@ -187,7 +194,8 @@ _PENCIL_SPEC = _SceneSpec(
     clearance_radius=PENCIL_COLLISION_RADIUS,
     reach_x=(PENCIL_REACH_X_MIN, PENCIL_REACH_X_MAX),
     reach_y=(PENCIL_REACH_Y_MIN, PENCIL_REACH_Y_MAX),
-    far_corner=(PENCIL_FAR_CORNER_X, PENCIL_FAR_CORNER_Y),
+    container_clearance=HOLDER_CLEARANCE,
+    yaw=(PENCIL_YAW_MIN, PENCIL_YAW_MAX),
 )
 _SCENE_SPECS = {"cube": _CUBE_SPEC, "pencil": _PENCIL_SPEC}
 
@@ -267,12 +275,8 @@ def overlaps_arm_base(x: float, y: float, *, yaw: float = 0.0, scene: str = DEFA
 
 def overlaps_bin(x: float, y: float, *, yaw: float = 0.0, scene: str = DEFAULT_SCENE) -> bool:
     spec = _scene_spec(scene)
-    half_x = (
-        spec.container_inner[0] / 2 + spec.wall_thickness + spec.clearance_radius + BIN_CLEARANCE
-    )
-    half_y = (
-        spec.container_inner[1] / 2 + spec.wall_thickness + spec.clearance_radius + BIN_CLEARANCE
-    )
+    room = spec.wall_thickness + spec.clearance_radius + spec.container_clearance
+    half_x, half_y = (inner / 2 + room for inner in spec.container_inner)
     bx, by, _ = spec.container_pos
     if spec.name == "cube":
         return abs(x - bx) < half_x and abs(y - by) < half_y
@@ -296,9 +300,10 @@ def _sample_pose_for_spec(spec: _SceneSpec, seed: int) -> tuple[float, float, fl
     for _ in range(MAX_PLACEMENT_ATTEMPTS):
         x = rng.uniform(*spec.reach_x)
         y = rng.uniform(*spec.reach_y)
-        if x >= spec.far_corner[0] and y <= spec.far_corner[1]:
+        far = spec.far_corner
+        if far is not None and x >= far[0] and y <= far[1]:
             continue
-        yaw = rng.uniform(-math.pi, math.pi)
+        yaw = rng.uniform(*spec.yaw)
         if spec.name == "cube":
             if overlaps_arm_base(x, y) or overlaps_bin(x, y):
                 continue

@@ -50,9 +50,20 @@ def test_same_seed_repeats_and_1000_seeds_are_valid():
     for x, y, yaw in poses:
         assert scene.PENCIL_REACH_X_MIN <= x <= scene.PENCIL_REACH_X_MAX
         assert scene.PENCIL_REACH_Y_MIN <= y <= scene.PENCIL_REACH_Y_MAX
-        assert -math.pi <= yaw <= math.pi
+        assert scene.PENCIL_YAW_MIN <= yaw <= scene.PENCIL_YAW_MAX
         assert not scene.overlaps_arm_base(x, y, yaw=yaw, scene="pencil")
         assert not scene.overlaps_bin(x, y, yaw=yaw, scene="pencil")
+
+
+def test_the_pencil_lies_like_in_the_recordings():
+    """Measured in the 30 real episodes: the holder stands in front of the arm, the pencil lies
+    between the two and points at it."""
+    assert scene.HOLDER_POS[:2] == pytest.approx((0.40, -0.045), abs=0.02)
+    poses = [scene.sample_pose(seed=s, scene="pencil") for s in range(1000)]
+    assert min(p[0] for p in poses) < 0.162 and max(p[0] for p in poses) > 0.235
+    assert min(p[1] for p in poses) < -0.11 and max(p[1] for p in poses) > -0.079
+    assert min(p[2] for p in poses) < math.radians(-20)
+    assert math.radians(15) < max(p[2] for p in poses) < math.radians(20)
 
 
 def test_pencil_loads_rest_pose_and_stays_still_for_2s():

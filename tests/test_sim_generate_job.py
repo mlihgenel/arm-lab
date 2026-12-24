@@ -1,0 +1,454 @@
+"""The job behind ``armlab sim generate``: what it keeps, whatever ends it."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+pytest.importorskip("mujoco")
+
+from armlab import datasets_tools, recording  # noqa: E402
+from armlab.cli import main  # noqa: E402
+from armlab.hw.base import JOINTS  # noqa: E402
+from armlab.jobs import KINDS, Stopped, Store, lock_dataset, sim_generate  # noqa: E402
+from armlab.recording import MockDataset, append_problem, list_datasets, read_sidecar  # noqa: E402
+from armlab.sim import generate  # noqa: E402
+
+CAMERA = {"type": "sim", "path": "sim://gripper", "width": 64, "height": 48, "fps": 30}
+ROBOT = {
+    "type": "sim",
+    "id": "sim-follower",
+    "port": "sim://follower",
+    "expected_voltage": [11.0, 13.5],
+    "max_relative_target": 10.0,
+}
+
+
+def request(root: Path, **changes) -> dict:
+    return {
+        "name": "made",
+        "write_root": str(root),
+        "device": "sim",
+        "scene": "pencil",
+        "variation": "place",
+        "gripper_turn": 270,
+        "episodes": 3,
+        "seed": 1000,
+        "task": "put the pencil in the holder",
+        "fps": 30,
+        "robot": ROBOT,
+        "cameras": {"front": CAMERA},
+        "record": {},
+        "joint_margin_deg": 3.0,
+        "port": 1,
+        **changes,
+    }
+
+
+class Context:
+    def __init__(self) -> None:
+        self.asked = threading.Event()
+        self.phases: list[str] = []
+        self.lines: list[str] = []
+
+    def stop_when_asked(self) -> threading.Event:
+        return self.asked
+
+    def progress(self, fraction, phase) -> None:
+        self.phases.append(phase)
+
+    def log(self, line) -> None:
+        self.lines.append(line)
+
+
+@pytest.fixture
+def ctx():
+    return Context()
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    """A generator without physics (seeds in ``bad`` are refused) and a dataset without video."""
+    settings = SimpleNamespace(bad={}, made=[], ds=None, on_save=lambda n: None, connected=[])
+
+    class Maker:
+        def __init__(self, *, between, **options) -> None:
+            self.between, self.options = between, options
+
+        def take(self, seed):
+            self.between()
+            if settings.bad.get(seed) == "task":
+                raise generate.Rejected("task", "missed")
+            settings.made.append(seed)
+            rows = np.full((4, len(JOINTS)), seed, dtype=np.float32)
+            return generate.Take(seed, seed + 5, {"start": {}}, rows, rows, np.zeros((4, 1)))
+
+        def pictures(self, take):
+            for n in range(4):
+                if n == 2 and settings.bad.get(take.seed) == "picture":
+                    raise generate.Rejected("picture", "black")
+                yield np.zeros((48, 64, 3), dtype=np.uint8)
+
+        def keep(self, take): ...
+        def close(self): ...
+
+    class Files(MockDataset):
+        save_delay_s = 0
+
+        def save_episode(self):
+            settings.on_save(len(self.episode_lengths))
+            super().save_episode()
+
+    def open_dataset(params, path):
+        settings.ds = Files(path, "local/x", params["task"], params["fps"])
+        return settings.ds
+
+    monkeypatch.setattr(generate, "Generator", Maker)
+    monkeypatch.setattr(sim_generate, "open_dataset", open_dataset)
+    monkeypatch.setattr(
+        sim_generate,
+        "arm_connected",
+        lambda port: bool(settings.connected and settings.connected.pop()),
+    )
+    monkeypatch.setattr(sim_generate, "WAIT_S", 0.01)
+    monkeypatch.setattr(sim_generate, "LOOK_S", 0.0)
+    return settings
+
+
+def stopped(params, ctx) -> Stopped:
+    with pytest.raises(Stopped) as found:
+        sim_generate.run(params, ctx)
+    return found.value
+
+
+# ---------------------------------------------------------------- the record
+
+
+def test_what_is_kept_of_every_episode(fake, ctx, tmp_path):
+    fake.bad = {1001: "task", 1002: "picture"}
+    result = sim_generate.run(request(tmp_path), ctx)
+    assert result["episodes"] == 3 and result["tries"] == 5
+    assert result["refused"] == {"task": 1, "picture": 1}
+    assert "3 of 3 episodes, 5 tries, 60% kept" in result["message"]
+    assert "picture check 1" in result["message"]
+    side = read_sidecar(tmp_path / "made")
+    assert side["source"] == "sim" and side["recording_status"] == "complete"
+    sim = side["sim"]
+    assert sim["method"] == "scripted" and sim["variation"] == "place"
+    assert sim["scene"] == "pencil" and sim["gripper_turn"] == 270 and sim["mujoco"]
+    assert side["calibration"] == {"follower": sim["scene_id"]}
+    assert side["generated"] == {"seed": 1000, "tries": 5, "refused": result["refused"]}
+    rows = side["episodes"]
+    assert [r["index"] for r in rows] == [0, 1, 2]
+    assert [r["sim"]["episode_seed"] for r in rows] == [1000, 1003, 1004]
+    assert [r["sim"]["seed"] for r in rows] == [1005, 1008, 1009]  # what a replay needs
+    assert all(r["source"] == "sim" and r["sim"]["success"] for r in rows)
+    assert fake.ds.episode_lengths == [4, 4, 4]  # nothing of the refused picture
+    [row] = list_datasets(tmp_path, [])
+    assert row["source"] == "sim" and row["recording_status"] == "complete"
+
+
+def test_recordings_are_not_added_to_a_generated_dataset(fake, ctx, tmp_path):
+    sim_generate.run(request(tmp_path), ctx)
+    side = read_sidecar(tmp_path / "made")
+    sim = {k: side["sim"][k] for k in ("scene_id", "mujoco", "gripper_turn")}
+    problem = append_problem(
+        tmp_path / "made", 30, {"follower": sim["scene_id"]}, source="sim", sim=sim
+    )
+    assert problem is not None and "generated" in problem
+
+
+# ---------------------------------------------------------------- ends
+
+
+def test_too_many_refusals_end_the_job_with_what_there_is(fake, ctx, tmp_path):
+    fake.bad = {seed: "task" for seed in range(1001, 1100)}
+    end = stopped(request(tmp_path), ctx)
+    assert end.state == "failed" and "Not finished" in str(end)
+    assert "1 of 3 episodes, 9 tries" in str(end)
+    assert read_sidecar(tmp_path / "made")["recording_status"] == "complete"
+
+
+def test_nothing_usable_leaves_no_folder(fake, ctx, tmp_path):
+    fake.bad = {seed: "picture" for seed in range(1000, 1100)}
+    assert "0 of 3 episodes" in str(stopped(request(tmp_path), ctx))
+    assert not (tmp_path / "made").exists()
+
+
+def test_cancelling_keeps_the_saved_episodes(fake, ctx, tmp_path):
+    fake.on_save = lambda n: ctx.asked.set() if n == 1 else None
+    end = stopped(request(tmp_path, episodes=10), ctx)
+    assert end.state == "cancelled" and "2 of 10 episodes" in str(end)
+    side = read_sidecar(tmp_path / "made")
+    assert side["recording_status"] == "complete" and side["episodes_saved"] == 2
+
+
+def test_a_full_disk_keeps_the_saved_episodes(fake, ctx, tmp_path):
+    def full(n):
+        if n == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    fake.on_save = full
+    end = stopped(request(tmp_path, episodes=10), ctx)
+    assert end.state == "failed" and "No space left on device" in str(end)
+    side = read_sidecar(tmp_path / "made")
+    assert side["recording_status"] == "repaired" and side["episodes_saved"] == 2
+    assert len(side["episodes"]) == 2
+
+
+def test_it_stops_before_the_disk_is_full(fake, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(recording, "free_bytes", lambda folder: 10_000)
+    end = stopped(request(tmp_path), ctx)
+    assert end.state == "failed" and "not enough disk space" in str(end)
+
+
+def test_it_waits_while_an_arm_is_connected(fake, ctx, tmp_path):
+    fake.connected = [True, True, False]
+    fake.connected.reverse()
+    sim_generate.run(request(tmp_path), ctx)
+    assert ctx.phases.count(sim_generate.CONNECTED) == 2
+
+
+def test_cancelling_works_while_it_waits(fake, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(sim_generate, "arm_connected", lambda port: True)
+    threading.Timer(0.1, ctx.asked.set).start()
+    assert stopped(request(tmp_path), ctx).state == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("status", "agent", "connected"),
+    [
+        (None, None, False),
+        (None, {"port": 5}, True),  # it runs but does not answer
+        ({"state": "DISCONNECTED"}, {"port": 5}, False),
+        ({"state": "IDLE"}, None, True),
+        ({"state": "RECORDING"}, {"port": 5}, True),
+        ({"detail": "something else on this port"}, None, False),
+    ],
+)
+def test_when_an_arm_counts_as_connected(monkeypatch, status, agent, connected):
+    from armlab.cli import daemon
+
+    monkeypatch.setattr(daemon, "_read_pid", lambda: agent)
+    monkeypatch.setattr(daemon, "status_json", lambda port, timeout: status)
+    assert sim_generate.arm_connected(8000) is connected
+
+
+# ---------------------------------------------------------------- existing folders
+
+
+def test_an_existing_name_is_never_written_over(fake, ctx, tmp_path):
+    sim_generate.run(request(tmp_path), ctx)
+    before = {p: p.read_bytes() for p in (tmp_path / "made").rglob("*") if p.is_file()}
+    with pytest.raises(ValueError):
+        sim_generate.run(request(tmp_path), ctx)
+    assert before == {p: p.read_bytes() for p in (tmp_path / "made").rglob("*") if p.is_file()}
+
+
+def test_only_its_own_empty_leftover_is_removed(tmp_path):
+    def folder(name, side, episodes=0):
+        path = tmp_path / name
+        (path / "meta").mkdir(parents=True)
+        (path / "images").mkdir()
+        (path / "images" / "frame.png").write_bytes(b"x")
+        (path / "meta/info.json").write_text(json.dumps({"total_episodes": episodes}))
+        (path / "meta/armlab.json").write_text(json.dumps(side))
+        return path
+
+    mine = {"generated": {}, "recording_status": "in_progress", "episodes_saved": 0}
+    left = folder("left", mine)
+    keep = [
+        folder("recorded", {k: v for k, v in mine.items() if k != "generated"}),
+        folder("saved", {**mine, "episodes_saved": 1}, 1),
+        folder("counted", mine, 1),
+        folder("closed", {**mine, "recording_status": "complete"}),
+    ]
+    for path in (left, *keep, tmp_path / "missing"):
+        sim_generate.clear_leftover(path)
+    assert not left.exists() and all(path.is_dir() for path in keep)
+
+
+# ---------------------------------------------------------------- the real thing
+
+
+@pytest.fixture
+def lerobot():
+    from armlab.hw import lerobot_compat
+
+    if problem := lerobot_compat.problem(lerobot_compat.installed_version()):
+        pytest.skip(problem)
+
+
+def test_a_real_dataset_is_valid_and_can_be_replayed(lerobot, ctx, tmp_path, monkeypatch):
+    from armlab import replay
+
+    monkeypatch.setattr(sim_generate, "arm_connected", lambda port: False)
+    result = sim_generate.run(request(tmp_path, episodes=2, variation="all"), ctx)
+    path = tmp_path / "made"
+    assert result["episodes"] == 2
+    report = datasets_tools.validate(path)
+    assert report.ok and report.episodes == 2 and not report.warnings, report
+    info = json.loads((path / "meta/info.json").read_text())
+    assert info["fps"] == 30 and info["features"]["observation.images.front"]["shape"] == [
+        48,
+        64,
+        3,
+    ]
+    first = replay.load(path, 0)
+    assert first.source == "sim" and first.gripper_turn == 270
+    assert first.seed == read_sidecar(path)["episodes"][0]["sim"]["seed"]
+    assert "scene" not in info["features"] and set(info["features"]) == {
+        "action", "observation.state", "observation.images.front", "timestamp", "frame_index",
+        "episode_index", "index", "task_index",
+    }  # nothing tells the model where the pencil is  # fmt: skip
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a kill that cannot be caught")
+def test_a_killed_run_can_be_repaired(lerobot, tmp_path, monkeypatch):
+    """After the first episode is saved, in the middle of the second."""
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    store = Store()
+    record = store.new("sim_generate", "made", request(tmp_path / "sets", episodes=20))
+    child = subprocess.Popen(
+        [sys.executable, "-m", "armlab.jobs.runner", record["id"], str(store.folder)]
+    )
+    path = tmp_path / "sets" / "made"
+    try:
+        end = time.monotonic() + 90
+        while read_sidecar(path).get("episodes_saved", 0) < 1:
+            assert child.poll() is None and time.monotonic() < end, store.log_tail(record["id"])
+            time.sleep(0.05)
+        time.sleep(0.3)
+    finally:
+        child.send_signal(signal.SIGKILL)
+        child.wait(10)
+    [row] = list_datasets(tmp_path / "sets", [])
+    assert row["recording_status"] == "incomplete"
+    kept = read_sidecar(path)["episodes_saved"]
+    assert datasets_tools.repair(path).usable
+    report = datasets_tools.validate(path)
+    assert report.ok and report.episodes >= kept >= 1
+
+
+def test_a_running_job_is_cancelled_through_its_runner(lerobot, tmp_path, monkeypatch):
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    store = Store()
+    record = store.new("sim_generate", "made", request(tmp_path / "sets", episodes=20))
+    child = subprocess.Popen(
+        [sys.executable, "-m", "armlab.jobs.runner", record["id"], str(store.folder)]
+    )
+    path = tmp_path / "sets" / "made"
+    try:
+        end = time.monotonic() + 90
+        while read_sidecar(path).get("episodes_saved", 0) < 1:
+            assert child.poll() is None and time.monotonic() < end, store.log_tail(record["id"])
+            time.sleep(0.05)
+        store.request_cancel(record["id"])
+        assert child.wait(60) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+    record = store.get(record["id"])
+    assert record["state"] == "cancelled" and "of 20 episodes" in record["message"]
+    side = read_sidecar(path)
+    assert side["recording_status"] == "complete" and side["validation"]["ok"]
+
+
+# ---------------------------------------------------------------- the command
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    for name in ("CONFIG", "DATA", "STATE"):
+        monkeypatch.setenv(f"ARMLAB_{name}_DIR", str(tmp_path / name.lower()))
+    from armlab.cli import daemon
+
+    status = SimpleNamespace(now=None)
+    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=2.0: status.now)
+    return status
+
+
+def command(*more) -> list[str]:
+    return ["sim", "generate", "--device", "sim", "--name", "made", "--episodes", "2", *more]
+
+
+def test_the_command_refuses_a_connected_arm_and_a_recording(home, capsys):
+    home.now = {"type": "status", "state": "IDLE"}
+    assert main(command()) == 2
+    assert "disconnect the arm first" in capsys.readouterr().err
+    home.now = {"type": "status", "state": "RECORDING", "job": {"dataset": "x"}}
+    assert main(command()) == 2
+    assert "finish the recording first" in capsys.readouterr().err
+    assert Store().list() == []
+
+
+@pytest.mark.parametrize(
+    "more", [["--episodes", "0"], ["--episodes", "501"], ["--seed", "-1"], ["--name", "Bad Name"]]
+)
+def test_the_command_refuses_bad_values(home, more, capsys):
+    try:
+        code = main(command(*more))
+    except SystemExit as exc:  # argparse
+        code = exc.code
+    assert code == 2 and Store().list() == []
+
+
+def test_the_command_refuses_a_taken_or_locked_name(home, tmp_path, capsys):
+    taken = tmp_path / "data/datasets/made"
+    with lock_dataset(taken):
+        assert main(command()) == 2
+    assert "another job" in capsys.readouterr().err
+    taken.mkdir(parents=True)
+    assert main(command()) == 2
+    assert Store().list() == []
+
+
+def test_the_command_says_what_is_missing(home, monkeypatch, capsys):
+    from armlab import config
+
+    monkeypatch.setattr(config, "sim_available", lambda: False)
+    assert main(command()) == 2
+    assert "arm-lab[sim]" in capsys.readouterr().err
+
+
+def test_the_command_runs_the_job_and_shows_how_it_ended(home, monkeypatch, capsys):
+    """With a stand-in for the job's process: the record is what the panel's Activity shows."""
+    from armlab.jobs.manager import JobManager
+
+    def spawn(self, record):
+        record.update(state="failed", message="Not finished: 1 of 2 episodes")
+        self.store.write(record)
+
+    monkeypatch.setattr(JobManager, "_spawn", spawn)
+    assert main(command("--seed", "7", "--gripper-turn", "270")) == 1
+    said = capsys.readouterr()
+    assert "Not finished: 1 of 2 episodes" in said.out + said.err
+    [record] = Store().list()
+    params = record["params"]
+    assert record["kind"] == "sim_generate" and record["dataset"] == "made"
+    assert params["seed"] == 7 and params["gripper_turn"] == 270
+    assert params["scene"] == "pencil" and params["variation"] == "all" and params["fps"] == 30
+    assert "sim_generate" in KINDS
+
+
+def test_the_command_says_which_gripper_turn_it_uses(home, monkeypatch, capsys):
+    from armlab.jobs.manager import JobManager
+
+    def spawn(self, record):
+        record.update(state="done", message="ok")
+        self.store.write(record)
+
+    monkeypatch.setattr(JobManager, "_spawn", spawn)
+    assert main(command()) == 0
+    assert "no saved gripper turn: using 0 degrees" in capsys.readouterr().out

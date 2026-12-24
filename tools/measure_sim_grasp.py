@@ -28,10 +28,13 @@ def measure(
     seed: int = 20261224,
     count: int = 20,
     img_dir: Path | None = None,
+    gripper_turn: int = 0,
 ) -> dict[str, object]:
     """Run grasp + drop trials across ``count`` sampled poses and return summary."""
     scene.validate_scene(scene_name)
     model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(seed, scene=scene_name))
+    gripper = model.body("gripper").id
+    model.body_quat[gripper] = scene.turned(model.body_quat[gripper].copy(), gripper_turn)
     data = mujoco.MjData(model)
     limits = scene.joint_limits(model)
     rest_rad = units.positions_to_radians(REST_POSE, limits)
@@ -184,9 +187,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scene", default="pencil", choices=scene.SCENES)
     parser.add_argument("--seed", type=int, default=20261224)
     parser.add_argument("--count", type=int, default=20)
+    parser.add_argument("--gripper-turn", type=int, default=0, choices=scene.GRIPPER_TURNS)
     parser.add_argument("--img-dir", type=Path, default=None)
     args = parser.parse_args(argv)
-    measure(args.scene, seed=args.seed, count=args.count, img_dir=args.img_dir)
+    measure(args.scene, args.seed, args.count, args.img_dir, args.gripper_turn)
     return 0
 
 
