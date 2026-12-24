@@ -1,26 +1,28 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
-import { command, stop, stoppable, useRefusal } from "../../state/arm";
+import { command, refusal, stop, stoppable, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
-import { useStatus } from "../../state/panel";
+import { usePanel, useStatus } from "../../state/panel";
 import { text } from "../../text/en";
 import { Button } from "../../ui";
 import css from "./Operate.module.css";
 import { ReplayDock } from "./ReplayDock";
 import { RecordDock } from "../record/RecordDock";
+import { RunDock } from "../run/RunDock";
 import { SaveRest } from "./SaveRest";
 
 const words = text.operate;
 const SETTLE_MS = 800;
 
 interface Action {
-  type: CommandType; label: string; args?: Record<string, unknown>;
+  type?: CommandType; // its refusal is the reason why not; without it the caller says so
+  label: string; args?: Record<string, unknown>;
   run?: () => Promise<unknown>; // instead of sending the command as it is
   off?: boolean; tucked?: boolean; // not now; its reason stands elsewhere
 }
 
 /** False for a moment after `step` changed. */
-function useSettled(step: string) {
+export function useSettled(step: string) {
   const [settled, setSettled] = useState(step);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(step), SETTLE_MS);
@@ -32,12 +34,12 @@ function useSettled(step: string) {
 /** The one large button. It changes its meaning in place, so it waits a moment after each change
  * and ignores the second click of a double click: that was meant for the action before. */
 export function MainButton({ action, settled }: { action: Action; settled: boolean }) {
-  const refused = useRefusal(action.type);
+  const refused = usePanel((panel) => (action.type ? refusal(action.type, panel) : null));
   const [busy, setBusy] = useState(false);
   async function press(event: MouseEvent) {
     if (event.detail > 1) return;
     setBusy(true);
-    await (action.run ?? (() => command(action.type, action.args)))();
+    await (action.run ?? (async () => { if (action.type) await command(action.type, action.args); }))();
     setBusy(false);
   }
   return <Button variant="primary" size="l" busy={busy} disabled={!settled || action.off} tucked={action.tucked} why={refused ?? undefined} onClick={(event) => void press(event)}>{action.label}</Button>;
@@ -60,11 +62,10 @@ export function Actions({ settled }: { settled: boolean }) {
     : state === "ERROR" ? { type: "connect", label: words.again }
     : state === "IDLE" ? { type: "teleop_start", label: words.teleop } : null;
   const note = state === "DISCONNECTED" ? (sim ? words.simNote : words.connectNote)
-    : state === "ESTOP" ? text.why.states.ESTOP
-    : state === "POLICY" ? words.elsewhere : "";
+    : state === "ESTOP" ? text.why.states.ESTOP : "";
   const recording = ["RECORDING", "RESETTING", "SAVING"].includes(state);
   return <>
-    <p className={css.doing} role="status"><strong>{label}</strong>{note && <span>{note}</span>}{recording && <a href="#/record">{text.record.goOn}</a>}</p>
+    <p className={css.doing} role="status"><strong>{label}</strong>{note && <span>{note}</span>}{recording && <a href="#/record">{text.record.goOn}</a>}{state === "POLICY" && <a href="#/run">{text.run.goOn}</a>}</p>
     {state === "IDLE" && !noRest && (rested
       ? <Button size="l" onClick={() => void command("rest_go")}>{words.rest}</Button>
       : <Button size="l" onClick={() => setSaving(true)}>{words.saveRest}</Button>)}
@@ -82,7 +83,7 @@ export function Dock({ page }: { page: Page }) {
   const moving = state === "REPLAY" || state === "PARKING";
   const recording = ["RECORDING", "RESETTING", "SAVING", "TELEOP", "POLICY"].includes(state);
   return <>
-    {page === "record" && !(replay && moving) ? <RecordDock settled={settled} /> : replay && !recording ? <ReplayDock settled={settled} /> : <Actions settled={settled} />}
+    {page === "run" ? <RunDock /> : page === "record" && !(replay && moving) ? <RecordDock settled={settled} /> : replay && !recording ? <ReplayDock settled={settled} /> : <Actions settled={settled} />}
     <Button size="l" className={css.stop} disabled={!stoppable(state)} onClick={() => void stop()}>{discards ? text.stop.discard : text.stop.label}</Button>
   </>;
 }

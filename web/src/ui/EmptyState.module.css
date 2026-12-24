@@ -1,3 +1,4 @@
 .empty { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 480px; padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow); }
 .empty h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -0.02em; }
 .empty p { margin: 0 0 4px; color: var(--muted); }
+.empty a { color: var(--ink); font-weight: 600; }

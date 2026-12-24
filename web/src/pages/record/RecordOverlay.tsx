@@ -17,12 +17,12 @@ function Clock({ phase }: { phase: string }) {
   }
   return <>
     <span className={css.line} aria-hidden><span style={{ width: `${length ? Math.min(100, (100 * elapsed) / length) : 0}%` }} /></span>
-    <p className={css.time} style={{ right: area.right, top: area.top + 16 }}><span aria-hidden />{words.time(elapsed, length)}</p>
+    <p className={css.time} style={{ right: area.right, top: area.top + 16 }}>{phase === "recording" && <span aria-hidden />}{words.time(elapsed, length)}</p>
   </>;
 }
 
-/** Large enough to be read from the arm: the countdown, then the running time. */
+/** Large enough to be read from the arm: the countdown, then the running time of an episode or a model. */
 export function RecordOverlay() {
-  const phase = useStatus((status) => (recordingNow(status) ? status.job.phase ?? "" : ""), "");
-  return phase === "countdown" || phase === "recording" ? <Clock key={phase} phase={phase} /> : null;
+  const phase = useStatus((status) => (recordingNow(status) || status.state === "POLICY" ? status.job.phase ?? "" : ""), "");
+  return ["countdown", "recording", "running"].includes(phase) ? <Clock key={phase} phase={phase} /> : null;
 }

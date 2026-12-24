@@ -7,7 +7,7 @@ export function usePhaseClock(): number {
   const [shown, setShown] = useState(0);
   const running = useStatus((status) => Boolean(status.job.timer_running), false);
   useEffect(() => {
-    let phase: string | null | undefined;
+    let phase = "";
     let base = 0;
     let at = 0;
     let last = 0;
@@ -18,7 +18,8 @@ export function usePhaseClock(): number {
     };
     const take = () => {
       const job = usePanel.getState().status?.job;
-      if (job?.phase_token !== phase) { phase = job?.phase_token; last = 0; }
+      const now = `${job?.phase_token} ${job?.phase}`;
+      if (now !== phase) { phase = now; last = 0; }
       base = job?.elapsed_s ?? job?.save_elapsed_s ?? 0;
       at = performance.now();
       show();

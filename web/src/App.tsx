@@ -9,6 +9,7 @@ import { NoAccess } from "./shell/NoAccess";
 import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
+import { useWatchModel } from "./state/models";
 import { usePanel } from "./state/panel";
 import { useWatchRecording } from "./state/recording";
 import { RecordingSounds } from "./state/sounds";
@@ -24,6 +25,7 @@ export function App() {
   const floats = useWidth(900) && STAGE_PAGES.includes(page);
   useSpaceIsEstop();
   useWatchRecording();
+  useWatchModel();
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);
