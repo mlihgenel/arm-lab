@@ -191,7 +191,8 @@ def test_runtime_keeps_sim_and_blocks_profile_mutation(source, fake_backends):
             runtime.begin_setup()
         with pytest.raises(RuntimeConflict, match="Simulation"):
             runtime.save_settings({}, "ignored")
-        reply = runtime.submit(Command(type=CommandType.CONNECT)).result(5)
+        # The first connection waits until torch and LeRobot were read from the disk.
+        reply = runtime.submit(Command(type=CommandType.CONNECT)).result(30)
         assert reply.type == "ack"
         assert "leader connected" in fake_backends
         assert source.read_bytes() == before

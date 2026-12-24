@@ -77,6 +77,34 @@ def test_two_cameras_send_the_wrist_and_the_whole_table():
     assert different < 0.01
 
 
+def test_the_small_picture_in_the_table_view_is_that_of_the_wrist():
+    pytest.importorskip("mujoco")
+    cfg = ArmConfig(
+        type="sim", id="sim_follower", port="sim://follower", expected_voltage=(11.5, 13.5)
+    )
+    cams = {
+        name: CameraConfig(type="sim", path=path, width=640, height=480, fps=30)
+        for name, path in {"front": "sim://scene", "wrist": "sim://gripper"}.items()
+    }
+    arm, _ = build_sim(cfg, cams)
+    arm.connect()
+    try:
+        arm.open_extra_camera("wrist")
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None)
+        first = arm.overview.latest_timestamp()
+        _wait_until(lambda: arm.overview.latest_timestamp() > first)  # the first may have none
+        shown, seen = arm.overview.read_latest(2000)[0], arm.observe()
+    finally:
+        arm.disconnect(torque_off=True)
+    (width, height), edge = scene.INSET_SIZE, scene.INSET_MARGIN + scene.INSET_BORDER
+    left = 640 - scene.INSET_SPAN[0] + scene.INSET_BORDER
+    small = shown[edge : edge + height, left : left + width].astype(int)
+    ys = np.linspace(0, 479, height, dtype=int)
+    xs = np.linspace(0, 639, width, dtype=int)
+    away = {name: np.abs(small - seen[name][np.ix_(ys, xs)]).mean() for name in cams}
+    assert away["wrist"] < 3 < away["front"], away
+
+
 def test_missing_mujoco_sends_clear_error_message(monkeypatch):
     real_import = builtins.__import__
 

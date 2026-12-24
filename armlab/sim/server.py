@@ -302,7 +302,8 @@ def run_server(
         str, tuple[np.ndarray, float, int, int]
     ] = {}  # name -> (rgb, copied_at, stamp, cube resets when drawn)
     sent_stamps: dict[str, int] = {}
-    rec_names = [t[0] for t in render_targets if t[5]]
+    on_gripper = scene.RECORDED_CAMERAS["sim://gripper"]
+    inset_name = next((t[0] for t in render_targets if t[5] and t[1] == on_gripper), None)
 
     def reader_loop() -> None:
         nonlocal pending_goal, last_msg_at, overview_watched
@@ -369,8 +370,8 @@ def run_server(
                     drawn_resets = cube_resets
                     angle_now = active_angle
                     rec_thumb_src = (
-                        latest_frames[rec_names[0]][0]
-                        if (not is_rec and rec_names and rec_names[0] in latest_frames)
+                        latest_frames[inset_name][0]
+                        if not is_rec and inset_name in latest_frames
                         else None
                     )
                     copied_at = time.perf_counter()
