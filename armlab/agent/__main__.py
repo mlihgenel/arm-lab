@@ -171,14 +171,19 @@ def _want_browser(choice: bool | None) -> bool:
     )
 
 
-def _agent_server(config, on_started):
+def _agent_server(config, on_started, release, stop):
     """uvicorn.Server that returns after a SIGTERM/SIGINT instead of dying.
 
     uvicorn (0.29+) catches the signal, shuts the server down, then raises the same signal again
     with the original handler. For SIGTERM that default action kills the process at once, so
     the ``finally`` below never parked the arm or released the torque: after `armlab stop`'s
     signal fallback, a systemd stop or a plain `kill`, the follower stayed locked in place.
+
+    ``release`` (park the arm, let go of the hardware) runs while the server still answers: the
+    arm moves, so the panel's E-STOP must reach it. A second Ctrl-C runs ``stop``: the arm is not
+    parked, a recording is still written. A third one leaves without waiting.
     """
+    import asyncio
     import contextlib
     import signal
     import threading
@@ -186,11 +191,34 @@ def _agent_server(config, on_started):
     import uvicorn
     from uvicorn.server import HANDLED_SIGNALS
 
+    log = logging.getLogger("armlab.agent")
+
     class AgentServer(uvicorn.Server):
         async def startup(self, sockets=None):
             await super().startup(sockets=sockets)
             if self.started:
                 on_started()
+
+        again = 0  # Ctrl-C after the end began, however it began
+
+        def handle_exit(self, sig, frame):
+            if self.should_exit and sig == signal.SIGINT:
+                self.again += 1
+                self.force_exit = self.again > 1
+            self.should_exit = True
+
+        async def shutdown(self, sockets=None):
+            work = threading.Thread(target=release, name="armlab-release", daemon=True)
+            work.start()
+            told = False
+            while work.is_alive() and not self.force_exit:
+                if self.again:
+                    if not told:
+                        log.warning("stopping the arm; Ctrl-C once more leaves without waiting")
+                        told = True
+                    stop()  # each time: the park may begin only after the first one
+                await asyncio.sleep(0.05)
+            await super().shutdown(sockets=sockets)
 
         @contextlib.contextmanager
         def capture_signals(self):
@@ -203,7 +231,7 @@ def _agent_server(config, on_started):
             finally:
                 for sig, handler in original.items():
                     signal.signal(sig, handler)
-            # deliberately no signal.raise_signal(): serve() goes on to park the arm
+            # deliberately no signal.raise_signal(): serve() goes on to clean up
 
     return AgentServer(config)
 
@@ -333,6 +361,16 @@ def serve_runtime(
     )
     credential = panel.key_file(port)
     key_written = False
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        released = True
+        runtime.shutdown()
+
+    def stop() -> None:
+        if runtime.mode_info()["mode"] == "run":  # setup moves nothing by itself
+            runtime.request_stop("exit")
 
     def on_started() -> None:
         nonlocal key_written
@@ -396,8 +434,10 @@ def serve_runtime(
                     timeout_graceful_shutdown=2,
                 ),
                 on_started,
+                release,
+                stop,
             )
-            # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
+            # Same path as SIGTERM/Ctrl-C: the worker parks the arm, then uvicorn stops.
             app.state.request_exit = lambda: setattr(server, "should_exit", True)
             if exit_on_stdin:
                 from armlab.setupserver import exit_when_closed
@@ -420,7 +460,8 @@ def serve_runtime(
                 except (OSError, ValueError):
                     log.warning("could not remove the local panel credential")
             sessions.clear()
-            runtime.shutdown()
+            if not released:  # the server never started
+                runtime.shutdown()
     return 0
 
 

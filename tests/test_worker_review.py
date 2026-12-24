@@ -223,17 +223,29 @@ def test_estop_holds_first_and_then_saves_the_take(setup):  # noqa: F811
 
     def noted():
         rig.calls.append(("dataset", "save"))
+        time.sleep(0.2)  # long enough for a second press
         save()
 
     factory.made[0].save_episode = noted
     mark = len(rig.calls)
     assert isinstance(rig.worker.request_estop("e").result(2), Ack)
+    assert isinstance(rig.worker.request_estop("again").result(2), Ack)
     closed(rig, State.ESTOP)
     after = [name for _, name in rig.calls[mark:]]
     assert after.index("hold") < after.index("save")
     assert "write_goal" not in after[after.index("hold") :]
     assert len(factory.made[0].episode_lengths) == 1 and factory.made[0].closed
     assert read_sidecar(root / "demo")["recording_status"] == "complete"
+    assert rig.worker.snapshot().message == "Episode 1 was complete, so it was saved."
+
+
+def test_only_a_take_that_a_stop_decided_about_is_reported(setup):  # noqa: F811
+    rig, _, _ = setup
+    begin(rig, episodes=1)
+    take(rig)
+    rig.cmd(C.RECORD_NEXT)
+    closed(rig)
+    assert rig.worker.snapshot().message is None
 
 
 def test_a_fault_saves_the_take(setup):  # noqa: F811

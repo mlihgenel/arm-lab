@@ -434,7 +434,8 @@ def test_doctor_prints_ascii_where_the_console_cannot_show_marks(cfg, capsys, mo
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
-def test_sigterm_still_parks_the_arm(cfg):
+@pytest.mark.parametrize("end", ["parks", "estop on the way", "ctrl-c on the way"])
+def test_sigterm_still_parks_the_arm(cfg, end):
     """uvicorn re-raises SIGTERM after shutting down, which killed the agent before the worker
     parked the arm (the follower stayed locked). A systemd stop and `kill` must park it."""
     import json
@@ -480,7 +481,17 @@ def test_sigterm_still_parks_the_arm(cfg):
             for kind in ("connect", "rest_save"):
                 assert post("/api/cmd", {"type": kind})["type"] == "ack"
                 time.sleep(0.5)
-        os.kill(pid, signal.SIGTERM)
+            if end != "parks":
+                assert post("/api/cmd", {"type": "teleop_start"})["type"] == "ack"
+                time.sleep(1.5)
+            os.kill(pid, signal.SIGTERM)
+            if end != "parks":  # the arm is on its way for seconds: the panel must still reach it
+                while (daemon.status_json(port) or {}).get("state") != "PARKING":
+                    time.sleep(0.02)
+                if end == "ctrl-c on the way":
+                    os.kill(pid, signal.SIGINT)
+                else:
+                    assert post("/api/estop", {})["type"] == "ack"
         deadline = time.monotonic() + 20
         while oscompat.pid_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -491,6 +502,7 @@ def test_sigterm_still_parks_the_arm(cfg):
         daemon.pid_file().unlink(missing_ok=True)
     log = (paths.default_log_dir() / "agent.log").read_text(encoding="utf-8")
     assert "exit: parking to rest pose" in log and "worker stopped" in log
+    assert ("exit park aborted" in log) is (end != "parks")
 
 
 def test_connect_refuses_an_incompatible_agent_and_closes_tunnel(

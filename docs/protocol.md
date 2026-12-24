@@ -96,7 +96,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/replay/load` | `{dataset, dataset_id, episode}` (counted from 0): read an episode for `replay_home` and `replay_start`; `replay` in the status shows it. Moves nothing. 400 when it cannot be played, 409 when not now or, with `code: "unsupported"`, not on this device |
 | POST | `/api/replay/unload` | Let go of the loaded episode |
 | POST | `/api/models/{id}/try` | `{attempt, worked}`: note the result of the last run (`policy.attempt`) |
-| POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
+| POST | `/api/shutdown` | Shut the agent down cleanly (close the dataset, park); used by `armlab stop`. The agent answers until the arm is released, so `/api/estop` and `stop` end the park; other commands are refused. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off, or when four are open in this browser: the other connections stay free for requests such as E-STOP) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |

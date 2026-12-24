@@ -43,7 +43,7 @@ export function TakePanel() {
   const status = usePanel((panel) => panel.status);
   const takes = useRecording((recording) => recording.takes);
   if (!status || !recordingNow(status)) return null;
-  const { job, message } = status;
+  const { job } = status;
   const last = job.last_episode;
   return (
     <Panel title={job.dataset!} tone="glass" actions={<SoundSwitch />}>
@@ -55,7 +55,6 @@ export function TakePanel() {
         : last && <TakeFacts take={last} />}
       {Boolean(job.redone) && <p className={css.fact}>{words.redone(job.redone!)}</p>}
       {Boolean(job.failed_takes) && <p className={css.fact}>{words.failed(job.failed_takes!)}</p>}
-      {message && <p role="status" className={css.refused}>{message}</p>}
       <p className={css.fact}>{job.phase === "review" ? words.review.keys : words.keys}</p>
     </Panel>
   );

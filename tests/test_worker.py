@@ -523,9 +523,10 @@ def test_all_hardware_calls_happen_on_the_worker_thread(rig):
     rig.cmd(C.ESTOP_RESET)
     rig.cmd(C.DISCONNECT)
     assert rig.calls, "mock should have recorded calls"
-    # The one documented exception: the preview thread may only *peek* at the camera.
+    # The documented exceptions, both only for the camera: the preview thread may *peek* at it, and
+    # it is closed on a thread of its own, for which the worker waits a limited time.
     other = {(n, m) for n, m in rig.calls if n != "armlab-worker"}
-    assert other <= {("armlab-preview", "read_latest")}, other
+    assert other <= {("armlab-preview", "read_latest"), ("camera-close", "disconnect")}, other
     assert any(n == "armlab-worker" for n, _ in rig.calls)
 
 

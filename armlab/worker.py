@@ -162,6 +162,8 @@ COMM_WINERRORS = {2, 22, 31, 433, 995, 1167}
 COMM_CONFIRM_N = 3
 COMM_CONFIRM_S = 0.5
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
+TAKE_KEPT = "Episode {} was complete, so it was saved."
+LOOP_HELD_UP = "The control loop was held up for {:.1f} s, so the arm was stopped."
 BG_SHUTDOWN_TIMEOUT_S = 300.0  # longest a background save/finalize may take at shutdown
 EXIT_PARK_TIMEOUT_S = 6.0
 SETTLE_TOLERANCE = 1.5  # degrees: "arrived" at the rest pose
@@ -267,6 +269,7 @@ class RecSession:
     only_successes: bool = False  # keep an episode only if the cube ended in the bin
     failed_takes: int = 0  # takes that were not kept for that reason
     review: bool = False  # a finished take waits for the person's decision before it is saved
+    kept_by_stop: bool = False  # nobody decided about the take: a stop saved it
     held: bool = False  # ``pending`` is such a take: complete, in the buffer, not saved yet
     redone: int = 0  # takes that the person discarded
 
@@ -310,6 +313,7 @@ class Worker:
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._quit = threading.Event()
+        self._last_tick_cpu = 0.0
         self._queue: queue.Queue[tuple[Command, Future[Result]]] = queue.Queue()
         self._fast: list[tuple[str, str, Future[Result], float]] = []
         self._thread: threading.Thread | None = None
@@ -320,7 +324,9 @@ class Worker:
         self._camera_problem: str | None = None  # why the camera is not open
         self._camera_job: threading.Thread | None = None  # reopens the camera off this thread
         self._camera_job_error: str | None = None
-        self._camera_leaked: threading.Thread | None = None  # reconnect that would not finish
+        self._camera_leaked: threading.Thread | None = (
+            None  # a reconnect or close that would not finish
+        )
         self._camera_failures = 0  # reconnects in a row that did not work
         self._camera_retry_at = 0.0
         self._extras = ExtraCameras(follower, retry_s=CAMERA_RETRY_S, verify_s=CAMERA_VERIFY_S)
@@ -937,8 +943,17 @@ class Worker:
             and self._state in MOTION_STATES
             and (now - self._last_tick) * 1000 > self.safety.worker_tick_timeout_ms
         ):
-            log.warning("control tick timed out; latching emergency stop")
+            gap_s = now - self._last_tick
+            # Little processor time: the loop waited (a device, a lock) or the whole computer
+            # stood still. Much: our own code was busy.
+            log.warning(
+                "control tick timed out: no tick for %.0f ms, %.0f ms of it processor time of this"
+                " thread; latching emergency stop",
+                gap_s * 1000,
+                (time.thread_time() - self._last_tick_cpu) * 1000,
+            )
             self._do_estop(now)
+            self._error_msg = LOOP_HELD_UP.format(gap_s)
             self._publish(force=True)
             return True
         return False
@@ -956,6 +971,7 @@ class Worker:
             )
         self._ticked_once = True
         self._last_tick = now
+        self._last_tick_cpu = time.thread_time()
         self._late_ms = max(0.0, gap_ms)
         self._poll_background(now)
         self._check_client_gone(now)
@@ -1049,6 +1065,7 @@ class Worker:
                     # Idle ticks are slower, so a command that starts the motion begins with a fresh
                     # control clock. While the arm moved, a gap is a real control gap.
                     self._last_tick = time.perf_counter() - self._period()
+                    self._last_tick_cpu = time.thread_time()
                 self._command_since = None  # only after the tick clock is current again
             try:
                 self._publish(force=True)
@@ -1405,7 +1422,7 @@ class Worker:
         )
 
     def _camera_is_leaked(self) -> bool:
-        """A reconnect thread outlived its join timeout and may still be inside the camera:
+        """A reconnect or close outlived its join timeout and may still be inside the camera:
         closing (or reopening) the camera now would race with it."""
         return self._camera_leaked is not None and self._camera_leaked.is_alive()
 
@@ -1445,11 +1462,7 @@ class Worker:
         if not self._extras.close(EXTRA_CLOSE_TIMEOUT_S):
             self._release_failed = True
         if self.camera is not None and not self._camera_is_leaked():
-            try:
-                self.camera.disconnect()
-            except Exception as exc:  # noqa: BLE001
-                self._release_failed = True
-                log.warning("camera disconnect failed: %s", exc)
+            self._close_primary_camera()
         self._hw_connected = False
         self._camera_ok = False
         self._camera_problem = None
@@ -1457,6 +1470,28 @@ class Worker:
         self._health_arm_idx = 0
         self._health_warnings = {}
         self._torque = None
+
+    def _close_primary_camera(self) -> None:
+        """On a thread of its own: a driver that hangs must not hold up Disconnect for ever."""
+        camera, failed = self.camera, []
+        assert camera is not None
+
+        def close() -> None:
+            try:
+                camera.disconnect()
+            except Exception as exc:  # noqa: BLE001
+                failed.append(exc)
+
+        job = threading.Thread(target=close, name="camera-close", daemon=True)
+        job.start()
+        job.join(EXTRA_CLOSE_TIMEOUT_S)
+        if job.is_alive():
+            log.error("the camera did not close within %.0f s", EXTRA_CLOSE_TIMEOUT_S)
+            self._camera_leaked = job
+            self._release_failed = True
+        elif failed:
+            self._release_failed = True
+            log.warning("camera disconnect failed: %s", failed[0])
 
     def _do_stop(self) -> None:
         """Hold position, keep torque on, leave the current job.
@@ -1911,14 +1946,18 @@ class Worker:
         """On shutdown (SIGTERM/SIGINT): park to the rest pose when that is safe, then disconnect.
 
         Without a valid rest pose the arm is held and disconnected (it goes limp)."""
+        # From here on a stop or an emergency stop also means: do not park.
+        stopped = self._process_fast()
+        if self._hw_connected and not self._latched():
+            # First of all: closing a recording can take minutes.
+            stopped = not self._hold_follower("exit") or stopped
         if self._rec is not None:
-            self._close_recording_now()
+            stopped = self._close_recording_now() or stopped
         if not self._hw_connected:
             return
         try:
-            if not self._latched():
-                self.follower.hold()
-            if self._state in {State.IDLE, State.PARKING} | MOTION_STATES and self._rest_valid():
+            may_move = self._state in {State.IDLE, State.PARKING} | MOTION_STATES
+            if may_move and not stopped and self._rest_valid():
                 self._blocking_park()
         except Exception:  # noqa: BLE001
             log.exception("park/hold on exit failed")
@@ -1929,13 +1968,18 @@ class Worker:
         target = self._rest.positions  # type: ignore[union-attr]
         dur = move_duration(start, target, self.safety.rest_speed, self.safety.rest_max_s)
         log.info("exit: parking to rest pose over %.1f s", dur)
+        if self._state is not State.PARKING:  # the panel is still there and shows it
+            self._set_state(State.IDLE)
+            self._set_state(State.PARKING)
+        self._phase = "parking"
         t0 = time.perf_counter()
         period = 1.0 / self.device.loop.teleop_hz
         while True:
             if self._process_fast():  # stop / e-stop pressed during the exit park: hold and quit
                 log.warning("exit park aborted by stop/estop")
                 break
-            now = time.perf_counter()
+            now = self._last_tick = time.perf_counter()
+            self._publish()
             a = Move("parking", start, target, t0, dur, "disconnect").alpha(now)
             goal, _ = clip(lerp(start, target, a), self._limits)
             self.follower.write_goal(goal)
@@ -3057,6 +3101,8 @@ class Worker:
                     self._to_error(FailureHint.SAVE_FAILED, f"Could not save episode: {error}")
                 return
             log.info("episode %d saved in %.1f s", rec.index + 1, took)
+            if rec.kept_by_stop and rec.pending is not None:
+                self._record_note = self._warning = TAKE_KEPT.format(rec.pending.index + 1)
             rec.last = rec.pending
             rec.index += 1
             rec.attempt = 0
@@ -3134,6 +3180,7 @@ class Worker:
         rec.follow = False
         rec.stop_requested = True
         rec.next_queued = False
+        rec.kept_by_stop = rec.kept_by_stop or rec.held  # a second press finds it saving
         if rec.bg is not None:
             return  # the running save/finalize finishes; _poll_background then finalizes
         if recording and (rec.frames or discard_empty):
@@ -3148,18 +3195,32 @@ class Worker:
         else:
             self._start_background("finalize", lambda: self._close_dataset(rec))
 
-    def _close_recording_now(self) -> None:
-        """Shutdown path: finish whatever runs, drop the partial episode, close synchronously."""
+    def _wait_at_exit(self, rec: RecSession, end: float) -> bool:
+        """Wait until ``end`` for the background work of a recording, and answer stop and E-STOP
+        meanwhile. True if there was one."""
+        stopped = False
+        while rec.bg is not None and rec.bg.is_alive() and time.perf_counter() < end:
+            stopped = self._process_fast() or stopped
+            self._last_tick = time.perf_counter()
+            self._publish()
+            rec.bg.join(0.02)
+        return stopped
+
+    def _close_recording_now(self) -> bool:
+        """Shutdown path: finish whatever runs, drop the partial episode, close the dataset.
+        True if a stop or an emergency stop came meanwhile."""
         rec = self._rec
         if rec is None:
-            return
+            return False
+        end = time.perf_counter() + BG_SHUTDOWN_TIMEOUT_S
+        stopped = False
         if rec.held:
             self._save_take(rec)
         if rec.bg is not None:
-            rec.bg.join(BG_SHUTDOWN_TIMEOUT_S)
+            stopped = self._wait_at_exit(rec, end)
             if rec.bg.is_alive():  # never close a dataset that is still being written
                 log.error("background %s still running at shutdown; dataset left open", rec.bg_kind)
-                return
+                return stopped
             if rec.bg_kind == "save":
                 self._account_save(rec, rec.bg_error)
             if rec.bg_error is not None:
@@ -3168,10 +3229,18 @@ class Worker:
             try:
                 if rec.frames and self._state == State.RECORDING:
                     rec.ds.discard_episode()
-                self._close_dataset(rec)
+                rec.bg = None
+                self._start_background("finalize", lambda: self._close_dataset(rec))
+                stopped = self._wait_at_exit(rec, end) or stopped
+                if rec.bg.is_alive():
+                    log.error("closing the dataset did not finish at shutdown")
+                    return stopped
+                if rec.bg_error is not None:
+                    raise rec.bg_error
             except Exception:  # noqa: BLE001
                 log.exception("closing the dataset on shutdown failed")
         self._rec = None
+        return stopped
 
     def _record_next(self, cmd: Command) -> Result:
         rec = self._rec

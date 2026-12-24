@@ -53,7 +53,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - A second camera that stops is reopened by itself, like the first one; before, it came back only after disconnecting the arms. While a recording is open it waits for your **Reopen**.
-- A second camera that hangs no longer holds up Disconnect.
+- The emergency stop and Stop work while the agent closes: the arm goes to its rest pose then, but the panel was already cut off. The arm is now also held before a recording is closed, instead of after it.
+- A camera that hangs no longer holds up Disconnect.
+- An emergency stop that the agent made by itself, because its control loop was held up, says so.
+- The new panel shows the agent's warnings, such as a warm motor or a dataset with problems, on every page, and says when a stop saved the episode you were deciding about.
 - The emergency stop works with any number of panel tabs open. With the camera shown in six tabs of one browser, the browser held the request back. Tabs in the background now let go of the camera, and at most four tabs of a browser show it.
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 - A trained model that was deleted from the Hub is no longer checked again and again.
