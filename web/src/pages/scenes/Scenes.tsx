@@ -1,12 +1,15 @@
 import { ArrowRight, Boxes, Copy, PencilRuler, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../../api/http";
 import { go } from "../../routes";
-import { command } from "../../state/arm";
+import { chooseScene } from "../../state/arm";
 import { usePanel, useStatus } from "../../state/panel";
 import { loadDatasets, useRecording } from "../../state/recording";
 import { checkScene, copyScene, hasDraft, loadScenes, problemText, sceneTitle, trashScene, useSceneList, useScenes, type SceneRow } from "../../state/scenes";
+import { ScenePicture } from "../../stage/ScenePicture";
 import { text } from "../../text/en";
 import { Button, Dialog, EmptyState, StatusDot } from "../../ui";
+import type { SceneFile } from "./catalog";
 import css from "./Scenes.module.css";
 import { useNoChoice, useNoControl } from "./why";
 
@@ -27,6 +30,11 @@ function Trash({ row, used, onClose }: { row: SceneRow; used: boolean; onClose: 
   );
 }
 
+async function drawing(name: string) {
+  const [{ arranged }, { scene }] = await Promise.all([import("./describe"), api<{ scene: SceneFile }>(`/api/scenes/${encodeURIComponent(name)}`)]);
+  return arranged(scene);
+}
+
 function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
   const { name, builtin, problem, check } = row;
   const card = useRef<HTMLElement>(null);
@@ -39,13 +47,14 @@ function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
   const noChoice = useNoChoice();
   const title = problem ? name : sceneTitle(name);
   useEffect(() => { if (asked) { card.current?.focus(); card.current?.scrollIntoView?.({ block: "nearest" }); } }, [asked]);
-  const choose = async () => { if (used || await command("sim_scene", { scene: name })) go("operate"); };
+  const choose = async () => { if (used || await chooseScene(name)) go("operate"); };
   const facts = [builtin ? words.builtin : row.modified !== null && words.changed(new Date(row.modified * 1000)), words.datasets(count)].filter(Boolean).join(" · ");
   const state = checking === name ? <StatusDot tone="off" label={words.checking} /> : !check ? <StatusDot tone="off" label={words.unchecked} />
     : check.ok ? <StatusDot tone={check.problems.length ? "warn" : "ok"} label={words.passes} /> : <StatusDot tone="stop" label={words.fails} />;
   const why = used ? undefined : noChoice ?? undefined;
   return (
     <article ref={card} tabIndex={-1} aria-label={title} className={css.card}>
+      {!problem && <ScenePicture version={`${name}.${row.revision}`} load={() => drawing(name)} />}
       <header className={css.head}><h2>{title}</h2>{!builtin && hasDraft(name) && <span className={css.draft}>{words.draft}</span>}{used && <span className={css.used}>{words.used}</span>}</header>
       {problem ? <p className={css.problem}>{words.broken(problem)}</p> : <p className={css.task}>{row.task}</p>}
       <p className={css.facts}>{facts}</p>

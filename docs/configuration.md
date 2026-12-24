@@ -112,7 +112,9 @@ cameras:
 The Scenes page of the new panel makes a scene in three steps, lists the scenes, copies them and moves them to the trash
 (`scenes/.trash`). **Edit** opens a scene in the
 editor: things are dragged on the table in steps of 5 mm, or their place is typed in centimetres; what is
-not saved stays in the browser. The grey arc is about as far as the arm reaches. **Check** tries a scene in a simulation of its own: is there room for everything, does
+not saved stays in the browser. The grey arc is about as far as the arm reaches.
+**Use** and **Try it** also work while the simulated arm is connected: it lets go, gets the scene and connects
+again. **Check** tries a scene in a simulation of its own: is there room for everything, does
 it stay in place, does the arm reach it, can the gripper lift it, does it fit in the container. Record has
 a scene checked that nobody has checked yet, and does not start in one that fails. The simulated motors are
 stronger than the real ones: a check does not say whether the real arm can lift that weight.

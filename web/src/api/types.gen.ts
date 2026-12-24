@@ -157,7 +157,8 @@ export interface StatusSnapshot {
   };
 }
 /**
- * The way from the real arm to the simulated one or back (``POST /api/target``).
+ * The way from the real arm to the simulated one or back, or to another simulated scene
+ * (``POST /api/target``).
  *
  * How it ended is kept until the next command.
  */
@@ -166,6 +167,7 @@ export interface SwitchStatus {
   to: "sim" | "real";
   step: "stopping" | "parking" | "releasing" | "starting" | "connecting" | "done" | "failed";
   message: string | null;
+  scene: string | null;
 }
 export interface HealthSampleStatus {
   age_ms: number | null;

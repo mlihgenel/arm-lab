@@ -9,7 +9,7 @@ import { Arm, creased, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
 import { LEVELS, Quality, type Graphics } from "./quality";
 import type { Scene3d } from "../../state/scene3d";
-import { Table } from "./table";
+import { Table, type Places } from "./table";
 import { framing } from "./view";
 
 const FRAME_MS = 1000 / 30 - 3; // at most 30 pictures a second; screens are not exactly on time
@@ -17,6 +17,7 @@ const FRAME_MS = 1000 / 30 - 3; // at most 30 pictures a second; screens are not
 const VIEWS = { home: [0.57, 0.34, 0.7], front: [1, 0.12, 0.02], side: [0.02, 0.12, 1], behind: [-0.72, 0.6, 0.3], top: [-0.001, 1.1, 0] } as const;
 export type ViewName = keyof typeof VIEWS;
 const TARGET = new Vector3(0.12, 0.15, 0);
+const PICTURE = { width: 720, height: 360, from: [0.93, 0.64, 0.32], at: [0.25, 0.02, 0] } as const; // of a scene, on its card
 const TURN_RAD = 0.12;
 const FAR_M = 0.4; // the view slides at most this far from the arm
 const THIN_RAD = 0.6; // from straight above
@@ -128,6 +129,31 @@ export class StageRenderer {
   }
   /** Seen from above the arm hides the table: in the editor one looks through it then. */
   private uncover() { this.look.thin(this.editing !== null && this.controls.getPolarAngle() < THIN_RAD); }
+  /** A still picture of a scene, without the arm. Null while the view is shown: there is one canvas. */
+  async picture(drawn: Scene3d, places: Places): Promise<string | null> {
+    const table = new Table(drawn);
+    await table.whole();
+    try {
+      if (this.host) return null;
+      table.setLook(this.theme);
+      table.move(places);
+      const others = [this.follower.root, this.leader.root, ...(this.table ? [this.table.root] : [])].filter(({ visible }) => visible);
+      for (const other of others) other.visible = false;
+      this.world.add(table.root);
+      this.look.setTable(true);
+      const camera = new PerspectiveCamera(30, PICTURE.width / PICTURE.height, 0.01, 20);
+      camera.position.fromArray(PICTURE.from);
+      camera.lookAt(...PICTURE.at);
+      this.gl.setPixelRatio(1);
+      this.gl.setSize(PICTURE.width, PICTURE.height, false);
+      this.gl.render(this.scene, camera);
+      const url = this.gl.domElement.toDataURL("image/jpeg", 0.88); // at once: the canvas forgets it
+      for (const other of others) other.visible = true;
+      this.look.setTable(this.table !== null);
+      this.applyQuality();
+      return url;
+    } finally { table.dispose(); }
+  }
   showDraft(draft: Draft3d) {
     if (!this.editing) return;
     if (this.table) this.table.update(draft.drawn); else this.setTable(draft.drawn);

@@ -10,18 +10,28 @@ const STOPPABLE: readonly State[] = ["TELEOP", "PARKING", "POLICY", "REPLAY", "R
 export const stoppable = (state: State) => STOPPABLE.includes(state);
 /** The agent goes from the real arm to the simulated one, or back. */
 export const switching = (status: PanelStatus) => Boolean(status.switch && !["done", "failed"].includes(status.switch.step));
+/** Doing nothing that a switch of the arm or of its scene would spoil. */
+export const switchable = (state: string) => ["DISCONNECTED", "IDLE", "TELEOP", "ERROR"].includes(state);
 export const connected = (state: State | "") => !["", "DISCONNECTED", "CONNECTING", "ERROR"].includes(state);
 
 interface Known { link: "connecting" | "open" | "lost"; status: PanelStatus | null }
 
-/** Why the agent would refuse this command now, in words for the person. Null: it may be sent. */
-export function refusal(command: CommandType, { link, status }: Known): string | null {
+/** Why this tab may not tell the agent anything now. */
+function closed({ link, status }: Known): string | null {
   const why = text.why;
   if (link !== "open" || !status) return why.link;
   if (status.mode === "setup") return why.setup;
   if (status.worker_stale) return why.stale;
   if (status.transitioning || switching(status)) return why.wait;
-  if (!status.operator) return why.control;
+  return status.operator ? null : why.control;
+}
+
+/** Why the agent would refuse this command now, in words for the person. Null: it may be sent. */
+export function refusal(command: CommandType, known: Known): string | null {
+  const why = text.why;
+  const { status } = known;
+  const shut = closed(known);
+  if (shut || !status) return shut;
   if ((allowed[status.state] as string[]).includes(command)) return null;
   return (status.state === "DISCONNECTED" || !allowed.DISCONNECTED.includes(command) ? why.states[status.state] : null)
     ?? why.disconnect;
@@ -35,6 +45,21 @@ export async function command(type: CommandType, args: Record<string, unknown> =
     return false;
   }
   dismissCommand(type);
+  return true;
+}
+
+/** Why the simulated arm does not get another scene now. */
+export const sceneRefusal = (known: Known) =>
+  closed(known) ?? (switchable(known.status!.state) ? null : text.why.states[known.status!.state] ?? text.why.disconnect);
+/** The simulated arm gets this scene. If it is connected the agent lets it go, changes the scene and
+ *  connects it again; the status says how far it is. True when the agent does it. */
+export async function chooseScene(scene: string): Promise<boolean> {
+  if (usePanel.getState().status?.state === "DISCONNECTED") return command("sim_scene", { scene });
+  try { await api("/api/target", { method: "POST", body: { to: "sim", leave: null, scene }, timeout: 15_000 }); } catch (error) {
+    notify({ text: (error as Error).message, source: "target" });
+    return false;
+  }
+  dismiss(({ source }) => source === "target");
   return true;
 }
 

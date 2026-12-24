@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/http";
-import { command, switching, useRefusal } from "../state/arm";
+import { command, switchable, switching, useRefusal } from "../state/arm";
 import { useConfig } from "../state/config";
 import { dismiss, notify, useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
@@ -38,8 +38,6 @@ export function Disconnect() {
     {asking && <AskDisconnect onClose={() => ask(false)} />}
   </>;
 }
-
-const switchable = (state: string) => ["DISCONNECTED", "IDLE", "TELEOP", "ERROR"].includes(state);
 
 /** How the real arm lets go before the simulated one takes over. */
 function AskSwitch({ onGo, onClose }: { onGo: (leave: "rest" | "release") => void; onClose: () => void }) {

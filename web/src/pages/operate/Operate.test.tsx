@@ -201,15 +201,24 @@ test.each(["ERROR", "ESTOP"] as const)("nothing claims to be ready in %s", async
   expect(screen.queryByText("Everything is ready")).toBeNull();
 });
 
-test("simulation: scene only while disconnected, reset and gripper while connected", async () => {
+test("simulation: reset and gripper while connected, and a scene that is only chosen while disconnected", async () => {
   await show({ sim: true, sim_scene: "cube", sim_gripper_turn: 0 });
-  expect((screen.getByRole("radio", { name: "Pencil" }) as HTMLButtonElement).disabled).toBe(true);
   await userEvent.click(screen.getByRole("button", { name: "Reset scene" }));
   await userEvent.click(screen.getByRole("button", { name: "Turn gripper 90°" }));
   expect(commands()).toEqual([{ type: "sim_reset", args: {} }, { type: "sim_gripper", args: { turn: 270 } }]);
   become({ sim: true, sim_scene: "cube", state: "DISCONNECTED" });
   await userEvent.click(screen.getByRole("radio", { name: "Pencil" }));
   expect(commands().at(-1)).toEqual({ type: "sim_scene", args: { scene: "pencil" } });
+});
+test.each(["IDLE", "TELEOP", "ERROR"] as const)("simulation: in %s another scene is one press", async (state) => {
+  await show({ sim: true, sim_scene: "cube", state });
+  await userEvent.click(screen.getByRole("radio", { name: "Pencil" }));
+  expect(commands()).toEqual([]);
+  expect(sent.at(-1)).toEqual({ path: "/api/target", body: { to: "sim", leave: null, scene: "pencil" } });
+});
+test.each(["CONNECTING", "PARKING", "ESTOP"] as const)("simulation: in %s the scene stays", async (state) => {
+  await show({ sim: true, sim_scene: "cube", state });
+  expect((screen.getByRole("radio", { name: "Pencil" }) as HTMLButtonElement).disabled).toBe(true);
 });
 const own = (name: string, title: string, more = {}) => ({ name, title, task: `Do ${title}`, builtin: false, revision: "r", problem: null, ...more });
 const known = [{ ...own("cube", "Cube in the bin"), builtin: true }, { ...own("pencil", "Pencil in the holder"), builtin: true }];
@@ -223,7 +232,6 @@ test("simulation: a scene of the user is chosen from a list", async () => {
   expect(commands()).toEqual([{ type: "sim_scene", args: { scene: "desk" } }]);
   become({ sim: true, sim_scene: "desk" });
   expect(list.value).toBe("desk");
-  expect(list.disabled).toBe(true);
 });
 test("simulation: a file that was put there meanwhile is in the list after disconnecting", async () => {
   scenes = known;

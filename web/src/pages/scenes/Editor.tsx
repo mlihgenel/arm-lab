@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { go } from "../../routes";
 import { StageLayout } from "../../shell/StageLayout";
 import { SceneView, types } from "../../stage/SceneView";
-import { command } from "../../state/arm";
+import { chooseScene } from "../../state/arm";
 import { checkScene, useSceneList, type Report } from "../../state/scenes";
 import { text } from "../../text/en";
 import { Button, Dialog, EmptyState, Panel, StatusDot } from "../../ui";
@@ -82,7 +82,7 @@ function Actions({ scene, check }: { scene: SceneFile; check: () => void }) {
   const noChoice = useNoChoice();
   const missing = unfinished(scene);
   const wrong = noControl ?? (missing === "title" ? words.noTitle : missing ? words.noTask : undefined);
-  const attempt = async () => { if (await edits.save() && await command("sim_scene", { scene: name })) go("operate"); };
+  const attempt = async () => { if (await edits.save() && await chooseScene(name)) go("operate"); };
   const cannot = wrong ?? noChoice ?? undefined;
   return <>
     <div className={css.state}><StatusDot tone={dirty ? "warn" : "ok"} label={dirty ? words.unsaved : words.saved} />{cannot && <span>{cannot}</span>}</div>

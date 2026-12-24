@@ -1,4 +1,4 @@
-import { Object3D, Vector3, type Camera, type Scene, type WebGLRenderer } from "three";
+import { Object3D, Texture, TextureLoader, Vector3, type Camera, type Scene, type WebGLRenderer } from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { RobotDescription } from "../../api/types.gen";
 import type { ArmModel } from "./arm";
@@ -129,6 +129,58 @@ test("moving something keeps everything that looks the same", () => {
   expect(scene.getObjectByName("item-a")!.position.x).toBe(0.2);
   expect(scene.getObjectByName("item-b")).toBeUndefined();
   expect(scene.getObjectByName("table")).toBe(table);
+});
+
+test("a picture is made without the arm, and leaves the view as it was", async () => {
+  const seen: { arm: boolean; ids: string[] }[] = [];
+  const parts = renderer as unknown as { follower: { root: Object3D }; table: unknown; gl: { render: (scene: Scene) => void }; look: { plane: Object3D } };
+  canvas.toDataURL = () => "data:image/jpeg;base64,AA";
+  expect(await renderer.picture(draft.drawn, draft.places)).toBeNull(); // the canvas is in use
+  renderer.edit(null);
+  const live = { ...draft.drawn, scene: "live" };
+  renderer.setTable(live);
+  renderer.detach(canvas.parentElement!);
+  const table = parts.table;
+  parts.gl.render = (drawn) => {
+    const ids: string[] = [];
+    drawn.traverseVisible((node) => { if (node.name) ids.push(node.name); });
+    seen.push({ arm: parts.follower.root.visible, ids });
+  };
+  expect(await renderer.picture(draft.drawn, draft.places)).toBe("data:image/jpeg;base64,AA");
+  expect(seen).toEqual([{ arm: false, ids: ["table", "item-a", "item-b"] }]); // once each: not the table of the view
+  expect(parts.follower.root.visible).toBe(true);
+  expect(parts.table).toBe(table);
+  expect((table as { root: Object3D }).root.visible && (table as { root: Object3D }).root.parent !== null).toBe(true);
+  renderer.setTable(null);
+  await renderer.picture(draft.drawn, draft.places);
+  expect(seen[1]).toEqual(seen[0]); // nothing of the first one is left
+  expect(parts.look.plane.position.y).toBe(0); // the floor of the real arm again
+});
+
+test("a picture waits for the surface of its table, also when that never comes", async () => {
+  let arrived = () => {};
+  let failed = () => {};
+  vi.spyOn(TextureLoader.prototype, "load").mockImplementation((_url, done, _progress, fail) => {
+    arrived = () => done?.(new Texture<HTMLImageElement>());
+    failed = () => fail?.(new Error("gone"));
+    return new Texture<HTMLImageElement>();
+  });
+  canvas.toDataURL = () => "data:image/jpeg;base64,AA";
+  renderer.edit(null);
+  renderer.detach(canvas.parentElement!);
+  const table = draft.drawn.statics[0]!;
+  const oak = { ...draft.drawn, statics: [{ ...table, geoms: [{ ...top, surface: "oak" }] }] };
+  for (const end of [() => arrived(), () => failed()]) {
+    let made: string | null = null;
+    const asked = renderer.picture(oak, draft.places).then((url) => { made = url; });
+    await Promise.resolve();
+    await new Promise((done) => setTimeout(done));
+    expect(made).toBeNull();
+    end();
+    await asked;
+    expect(made).not.toBeNull();
+  }
+  vi.restoreAllMocks();
 });
 
 test("from above one looks through the arm, but only in the editor", () => {

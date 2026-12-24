@@ -274,7 +274,8 @@ class HealthSampleStatus(BaseModel):
 
 
 class SwitchStatus(BaseModel):
-    """The way from the real arm to the simulated one or back (``POST /api/target``).
+    """The way from the real arm to the simulated one or back, or to another simulated scene
+    (``POST /api/target``).
 
     How it ended is kept until the next command.
     """
@@ -283,6 +284,7 @@ class SwitchStatus(BaseModel):
     to: Literal["sim", "real"]
     step: Literal["stopping", "parking", "releasing", "starting", "connecting", "done", "failed"]
     message: str | None = None  # why it failed
+    scene: str | None = None  # the arm stays the simulated one and gets this scene
 
 
 class StatusSnapshot(BaseModel):

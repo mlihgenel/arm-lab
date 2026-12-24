@@ -72,7 +72,7 @@ export const text = {
     label: "Arm", sim: "Simulation", real: "Real arm", ask: "Switch to simulation?", teleop: "Teleop stops first.",
     rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and switch” it drops where it is: hold it first.",
     parkFirst: "Move to rest and switch", now: "Let go and switch", toSim: "Switching to simulation", toReal: "Switching to the real arm",
-    startingReal: "Getting the real arm ready…",
+    startingReal: "Getting the real arm ready…", toScene: "Changing the scene", startingScene: "Setting the table…",
     steps: {
       stopping: "Stopping teleop…", parking: "Moving to the rest pose…", releasing: "Letting go…",
       starting: "Starting the simulation…", connecting: "Connecting…",
@@ -233,7 +233,7 @@ export const text = {
   sim: {
     title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", turn: "Turn gripper 90°",
     note: "Reset puts the objects in a new place. Turn the gripper until it points like your leader.",
-    sceneNote: "Disconnect to change the scene.",
+    sceneNote: "With another scene the simulated arm connects again.",
     broken: (name: string, why: string) => `The file of "${name}" cannot be used. ${why}`,
   },
   editor: {

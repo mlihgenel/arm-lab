@@ -1,5 +1,5 @@
-import { command, useRefusal } from "../../state/arm";
-import { useStatus } from "../../state/panel";
+import { chooseScene, command, sceneRefusal, useRefusal } from "../../state/arm";
+import { usePanel, useStatus } from "../../state/panel";
 import { sceneTitle, useScenes } from "../../state/scenes";
 import { text } from "../../text/en";
 import { Button, Field, Panel, Segmented } from "../../ui";
@@ -11,12 +11,12 @@ const options = (labels: Record<string, string>) => Object.entries(labels).map((
 export function SceneControls() {
   const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
   const turn = useStatus((status) => status.sim_gripper_turn, null) ?? 0;
-  const noScene = useRefusal("sim_scene");
+  const noScene = usePanel(sceneRefusal);
   const noReset = useRefusal("sim_reset");
   const noTurn = useRefusal("sim_gripper");
   const rows = useScenes();
   const listed = rows.some(({ name }) => name === scene) ? rows : [...rows, { name: scene, problem: null }];
-  const choose = (next: string) => { if (next !== scene) void command("sim_scene", { scene: next }); };
+  const choose = (next: string) => { if (next !== scene) void chooseScene(next); };
   return (
     <Panel title={words.title} tone="glass" collapsible>
       {!(scene in words.scenes) || rows.some(({ builtin }) => !builtin) ? <>
@@ -32,7 +32,7 @@ export function SceneControls() {
         <Button size="s" tucked why={noReset ?? undefined} onClick={() => void command("sim_reset")}>{words.reset}</Button>
         <Button size="s" tucked why={noTurn ?? undefined} onClick={() => void command("sim_gripper", { turn: (turn + 270) % 360 })}>{words.turn}</Button>
       </div>
-      <p className={css.note}>{noScene === text.why.states.DISCONNECTED ? "" : noReset ? words.sceneNote : words.note}</p>
+      <p className={css.note}>{noReset ? "" : `${words.note} ${words.sceneNote}`}</p>
     </Panel>
   );
 }

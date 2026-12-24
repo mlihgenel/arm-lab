@@ -421,3 +421,39 @@ def test_a_scene_folder_can_be_read_only_missing_or_a_file(tmp_path, monkeypatch
     (tmp_path / "none").mkdir()
     shutil.copy(FILES / "tidy-desk.yaml", tmp_path / "none" / "scenes")
     assert [row.name for row in SceneStore().list()] == ["cube", "pencil"]
+
+
+def test_a_connected_simulation_gets_the_saved_version_of_a_scene(store, tmp_path):
+    """What the editor does with Try it: the same scene again, and then another one."""
+    pytest.importorskip("mujoco")
+    from armlab.agent.runtime import AgentRuntime
+    from armlab.config import SafetyConfig
+    from armlab.hw.mock import MockArm
+    from armlab.worker import Worker
+    from tests.test_sim_views import _sim_device
+
+    device = _sim_device()
+    arm, _ = _sim_arm_with_cameras()
+    leader = MockArm("leader", device.teleop)
+    path = tmp_path / "bench-sim.json"
+    worker = Worker(device, SafetyConfig(), arm, leader, arm.camera[1], sim_settings_path=path)
+    runtime = AgentRuntime(worker)
+    worker.start()
+    runtime.start()
+
+    def change(scene, objects):
+        runtime.switch_target("sim", None, scene)
+        _wait_until(lambda: runtime.snapshot().switch.step in ("done", "failed"), 60)
+        assert runtime.snapshot().switch.step == "done", runtime.snapshot().switch.message
+        _wait_until(lambda: set(arm.live_pose()["objects"]) == objects, 10)
+
+    try:
+        change("desk", _items(DESK))
+        before = arm.scene_revision
+        saved = store.save("desk", CROWD, before)
+        change("desk", _items(CROWD))
+        assert arm.scene_revision == saved != before
+        change("cube", {"cube"})
+        assert runtime.snapshot().state is State.IDLE
+    finally:
+        runtime.shutdown()

@@ -1,5 +1,6 @@
 import { usePrefs } from "../state/prefs";
 import { loadRobot } from "../state/robot";
+import { useDrawnTheme } from "./drawnTheme";
 import type { StageRenderer } from "./three/renderer";
 
 let made: Promise<StageRenderer | null> | null = null;
@@ -8,7 +9,9 @@ function followTheme(renderer: StageRenderer) {
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const apply = () => {
     const chosen = document.documentElement.dataset.theme;
-    renderer.setLook((chosen ? chosen === "dark" : dark.matches) ? "dark" : "light");
+    const theme = (chosen ? chosen === "dark" : dark.matches) ? "dark" : "light";
+    renderer.setLook(theme);
+    useDrawnTheme.setState({ theme });
   };
   new MutationObserver(apply).observe(document.documentElement, { attributeFilter: ["data-theme"] });
   dark.addEventListener("change", apply);

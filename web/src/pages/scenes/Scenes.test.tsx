@@ -85,10 +85,25 @@ test("a refused choice stays on this page", async () => {
   expect(location.hash).toBe("#/scenes");
 });
 
-test("while the arm is connected the scene cannot be changed, and the reason is there", async () => {
+test("a connected arm gets the scene without being disconnected by hand", async () => {
   await show({ state: "IDLE" });
+  await userEvent.click(button("Tidy desk", "Use"));
+  expect(posted.at(-1)).toEqual({ path: "/api/target", body: { to: "sim", leave: null, scene: "desk" } });
+  await waitFor(() => expect(location.hash).toBe("#/operate"));
+});
+
+test("a connected arm that does not get the scene keeps the person here, with the reason", async () => {
+  replies["/api/target"] = () => json({ ok: false, code: "scene", error: "This scene cannot be used." }, 409);
+  await show({ state: "TELEOP" });
+  await userEvent.click(button("Tidy desk", "Use"));
+  expect(await screen.findByText("This scene cannot be used.")).toBeTruthy();
+  expect(location.hash).toBe("#/scenes");
+});
+
+test.each(["RECORDING", "POLICY", "REPLAY", "ESTOP"] as const)("in %s the scene cannot be changed, and the reason is there", async (state) => {
+  await show({ state });
   expect(button("Tidy desk", "Use").disabled).toBe(true);
-  expect(card("Tidy desk").getByText("Disconnect to change the scene.")).toBeTruthy();
+  expect(card("Tidy desk").getByText(text.why.states[state]!)).toBeTruthy();
 });
 
 test("a check says what is wrong with which object", async () => {
@@ -241,7 +256,6 @@ test("Record waits for a check that runs already, then has its own scene checked
 test("without the agent the reason is the connection, not the arm", async () => {
   await show({ state: "IDLE" });
   await act(async () => usePanel.setState({ link: "lost" }));
-  expect(screen.queryByText(/Disconnect to change the scene/)).toBeNull();
   expect(card("Tidy desk").getAllByText(text.why.link).length).toBe(4);
 });
 

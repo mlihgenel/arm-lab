@@ -92,6 +92,14 @@ test("while it switches the step is shown, Stop works and nothing else can start
   await userEvent.click(dock().getByRole("button", { name: "Stop" }));
   expect(sent).toEqual([["/api/stop", null]]);
 });
+test("while the scene changes the dock does not speak of another arm", async () => {
+  const change = (step: string) => ({ sim: true, state: "DISCONNECTED", switch: { id: "abc", to: "sim", step, message: null, scene: "pencil" } }) as Over;
+  await show(change("starting"));
+  expect(dock().getByText("Changing the scene")).toBeTruthy();
+  expect(dock().getByText("Setting the table…")).toBeTruthy();
+  await become(change("connecting"));
+  expect(dock().getByText("Connecting…")).toBeTruthy();
+});
 test("how a switch failed is shown, but not twice after an E-STOP", async () => {
   await show(switching("failed", "Stopped. The arm was not switched."));
   expect(screen.getByText("Stopped. The arm was not switched.")).toBeTruthy();

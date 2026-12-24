@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-SwitchCode = Literal["needs_choice", "needs_rest", "busy", "locked", "unavailable"]
+SwitchCode = Literal["needs_choice", "needs_rest", "busy", "locked", "scene", "unavailable"]
 
 
 class RuntimeConflict(RuntimeError):

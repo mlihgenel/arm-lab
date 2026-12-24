@@ -47,6 +47,7 @@ export class Table {
   private readonly surfaces: { id: string; material: MeshStandardMaterial; color: string }[] = [];
   private theme: Theme = "light";
   private gone = false;
+  private readonly coming: Promise<void>[] = []; // pictures of surfaces
   // The sides of the table are not shaded: a dark band there would run behind the panels.
   private readonly side = new MeshBasicMaterial({ color: LOOKS.light.bg });
   // The table is seen from one side: this shows how high the gripper is, and over what.
@@ -113,7 +114,10 @@ export class Table {
 
   /** The picture is as wide as a metre. It comes later: until then there is only the colour. */
   private cover(part: { material: MeshStandardMaterial; color: string }, name: string, [width, depth]: number[]) {
+    let arrived = () => {};
+    this.coming.push(new Promise((done) => { arrived = done; }));
     new TextureLoader().load(`/static/assets/table/${encodeURIComponent(name)}.png`, (texture: Texture) => {
+      arrived();
       if (this.gone || !this.surfaces.some((one) => one.material === part.material)) { texture.dispose(); return; }
       texture.wrapS = texture.wrapT = RepeatWrapping;
       texture.repeat.set(width!, depth!);
@@ -124,8 +128,10 @@ export class Table {
       part.color = "#ffffff"; // the picture has the colour
       this.setLook(this.theme);
       this.changed();
-    });
+    }, undefined, arrived); // without the picture the colour stays
   }
+  /** Nothing is missing any more. */
+  async whole() { await Promise.all(this.coming); }
 
   /** True when something moved. An object that is not told is not shown. */
   move(places: Places | undefined): boolean {

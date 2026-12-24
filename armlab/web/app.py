@@ -443,13 +443,17 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             body = None
         if (
             not isinstance(body, dict)
-            or body.keys() != {"to", "leave"}
+            or body.keys() - {"scene"} != {"to", "leave"}
+            or not isinstance(body.get("scene", ""), str)
             or body["to"] not in ("sim", "real")
             or body["leave"] not in ("rest", "release", None)
         ):
-            return _json({"ok": False, "error": "to: sim or real; leave: rest, release, null"}, 400)
+            error = "to: sim or real; leave: rest, release, null; scene: a name, or left out"
+            return _json({"ok": False, "error": error}, 400)
         try:
-            found = await run_in_threadpool(runtime.switch_target, body["to"], body["leave"])
+            found = await run_in_threadpool(
+                runtime.switch_target, body["to"], body["leave"], body.get("scene")
+            )
         except RuntimeConflict as exc:
             code = getattr(exc, "code", "unavailable")
             return _json({"ok": False, "error": str(exc), "code": code}, 409)

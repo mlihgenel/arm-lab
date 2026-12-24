@@ -258,10 +258,12 @@ class AgentRuntime:
         with self.operation(setup=True) as wizard:
             return getattr(wizard, method)(*args)
 
-    def switch_target(self, to: str, leave: str | None) -> str:
-        """Go to the simulated or the real arm: park, let go, change. Progress is in the status."""
-        self._require_managed()
-        return self._switch.start(to, leave)
+    def switch_target(self, to: str, leave: str | None, scene: str | None = None) -> str:
+        """Go to the simulated or the real arm: park, let go, change. With ``scene`` the simulated
+        arm gets another scene. Progress is in the status."""
+        if scene is None:
+            self._require_managed()
+        return self._switch.start(to, leave, scene)
 
     def submit(self, cmd: Command) -> Future:
         if (future := self._switch.admit(cmd)) is not None:
