@@ -13,9 +13,9 @@ function missing(status: PanelStatus, name: string): string {
   if (status.transitioning || ["DISCONNECTED", "CONNECTING"].includes(status.state)) return text.camera.connect;
   if (status.camera.preview === "off") return text.camera.off;
   if (!camera?.primary) return camera?.problem ?? "";
-  const table = status.sim && status.camera.preview_view === "table";
-  if (!table && (camera.problem || status.camera.problem)) return camera.problem || status.camera.problem || "";
-  return status.worker_stale || status.camera.preview_stale ? text.camera.waiting : "";
+  if (camera.problem || status.camera.problem) return camera.problem || status.camera.problem || "";
+  // In a simulation `preview_stale` can be about the table view of the current panel.
+  return status.worker_stale || (status.camera.preview_stale && !status.sim) ? text.camera.waiting : "";
 }
 
 function LivePicture({ name, large }: { name: string; large: boolean }) {

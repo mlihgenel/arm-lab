@@ -42,6 +42,7 @@ STATE_TIMEOUT_S = 1.0
 START_TIMEOUT_S = 10.0
 CLOSE_TIMEOUT_S = 2.0
 PING_INTERVAL_S = 0.05
+OVERVIEW_WATCHED_S = 1.0  # somebody looks at it when it was read this recently
 
 
 class SimLost(ConnectionError):
@@ -156,6 +157,8 @@ class SimArm:
         self._goal_rad: dict[str, float] = {j: 0.0 for j in JOINTS}
 
         self._last_qpos: dict[str, float] = {j: 0.0 for j in JOINTS}
+        self._objects: dict[str, list[float]] = {}  # name -> x y z and w x y z, with _last_qpos
+        self._overview_read_at = -math.inf
         self._last_state_at = 0.0
         self._frames: dict[str, tuple[np.ndarray, float, int]] = {}  # name -> (rgb, ts, stamp)
         self._frame_scenes: dict[str, int] = {}  # name -> cube resets when it was drawn
@@ -264,6 +267,7 @@ class SimArm:
             self._pending_ctrls.clear()
             self._goal_rad = {j: 0.0 for j in JOINTS}
             self._last_qpos = {j: 0.0 for j in JOINTS}
+            self._objects = {}
             self._last_state_at = 0.0
             self._frames.clear()
             self._frame_scenes.clear()
@@ -407,6 +411,22 @@ class SimArm:
             qpos = dict(self._last_qpos)
             limits = dict(self._limits_rad)
         return units.radians_to_positions(qpos, limits)
+
+    def live_pose(self) -> dict[str, dict[str, Any]] | None:
+        """The arm and the objects at one moment, for showing: a held object must not shake in the
+        gripper. Rounded, so that what lies still stays equal. None: not connected."""
+        with self._lock:
+            if not self._connected or self._lost is not None:
+                return None
+            qpos, limits, objects = self._last_qpos, self._limits_rad, self._objects
+        follower = units.radians_to_positions(qpos, limits)
+        return {
+            "follower": {joint: round(value, 2) for joint, value in follower.items()},
+            "objects": {
+                name: [*(round(v, 5) for v in place[:3]), *(round(v, 4) for v in place[3:])]
+                for name, place in objects.items()
+            },
+        }
 
     def write_goal(self, action: Positions) -> Positions:
         self._require_alive()
@@ -585,6 +605,8 @@ class SimArm:
 
     def _camera_frame(self, name: str) -> tuple[np.ndarray | None, float | None]:
         with self._lock:
+            if name == "overview":
+                self._overview_read_at = time.monotonic()
             entry = self._frames.get(name)
             if entry is None:
                 return None, None
@@ -654,6 +676,8 @@ class SimArm:
                         msg = {"type": protocol.MSG_GOAL, "seq": seq, "positions": pos}
                     else:
                         msg = {"type": protocol.MSG_PING}
+                    looked = time.monotonic() - self._overview_read_at < OVERVIEW_WATCHED_S
+                    msg["watched"] = looked  # drawn less often while nobody looks
                 protocol.send(stream, msg)
                 last_sent = time.monotonic()
         except OSError as exc:
@@ -665,20 +689,20 @@ class SimArm:
     def _read_loop(self) -> None:
         proc = self._proc
         assert proc is not None and proc.stdout is not None
-        stream = proc.stdout
-        try:
-            with stream:
+        # The process ends when its output closes, and the other thread sees that: the reason is
+        # told before.
+        with proc.stdout as stream:
+            try:
                 while True:
                     msg, data = protocol.receive(stream)
                     self._handle_message(msg, data)
-        except EOFError:
+            except EOFError:
+                reason = "sim process closed its output"
+            except Exception as exc:  # noqa: BLE001
+                reason = f"sim protocol error: {exc}"
             if self._log_thread is not None:
                 self._log_thread.join(timeout=0.2)
-            self._mark_lost("sim process closed its output")
-        except Exception as exc:  # noqa: BLE001
-            if self._log_thread is not None:
-                self._log_thread.join(timeout=0.2)
-            self._mark_lost(f"sim protocol error: {exc}")
+            self._mark_lost(reason)
 
     def _handle_message(self, msg: dict[str, Any], data: bytes) -> None:
         mtype = msg.get("type")
@@ -752,6 +776,17 @@ class SimArm:
         ):
             raise ValueError(f"invalid sim state clock: {clock_raw!r}")
 
+        objects_raw = msg.get("objects")
+        if objects_raw is None:  # an older process
+            objects_raw = {}
+        if type(objects_raw) is not dict or not all(
+            type(place) is list
+            and len(place) == 7
+            and all(type(v) in (int, float) and math.isfinite(v) for v in place)
+            for place in objects_raw.values()
+        ):
+            raise ValueError(f"invalid sim state objects: {objects_raw!r}")
+
         frames_meta = msg.get("frames") or {}
         if not isinstance(frames_meta, dict):
             raise ValueError("sim state frames must be a dict")
@@ -781,7 +816,7 @@ class SimArm:
             drawn[name] = int(meta.get("scene", 0))
 
         with self._cond:
-            self._last_qpos = qpos
+            self._last_qpos, self._objects = qpos, objects_raw
             if not self._has_state:
                 self._goal_rad = dict(qpos)
                 self._has_state = True

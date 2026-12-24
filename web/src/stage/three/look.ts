@@ -10,6 +10,7 @@ export const LOOKS = {
 };
 export type Theme = keyof typeof LOOKS;
 const GHOST = 0xff7a2f;
+const TABLE_FLOOR = -0.6;
 
 /** Soft light from all around, made of a few bright walls: no picture file is needed. */
 function studioLight(gl: WebGLRenderer, theme: Theme): Texture {
@@ -44,9 +45,11 @@ export class Look {
   private readonly sky = new HemisphereLight(0xffffff);
   private readonly sun = new DirectionalLight(0xfff4e6);
   private grid: GridHelper | null = null;
+  private readonly plane: Mesh;
+  private table = false;
 
   constructor(private readonly gl: WebGLRenderer, private readonly scene: Scene) {
-    const plane = new Mesh(new PlaneGeometry(12, 12), this.floor);
+    const plane = this.plane = new Mesh(new PlaneGeometry(12, 12), this.floor);
     plane.rotation.x = -Math.PI / 2;
     plane.receiveShadow = true;
     this.sun.position.set(-0.35, 1.15, 0.75);
@@ -77,7 +80,15 @@ export class Look {
     if (this.grid) { scene.remove(this.grid); this.grid.dispose(); }
     this.grid = new GridHelper(1.2, 24, look.grid, look.grid);
     this.grid.position.y = 0.0008;
+    this.grid.visible = !this.table;
     scene.add(this.grid);
+  }
+
+  /** With a table the floor is below it, and the grid would only be in the way. */
+  setTable(there: boolean) {
+    this.table = there;
+    this.plane.position.y = there ? TABLE_FLOOR : 0;
+    if (this.grid) this.grid.visible = !there;
   }
 
   shadows(size: number) {

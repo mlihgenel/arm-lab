@@ -31,3 +31,14 @@ test("a chosen quality stays", () => {
   expect(quality.level).toBe("high");
   expect(new Quality("low").level).toBe("low");
 });
+
+test("values that come slowly say nothing about how fast it draws", () => {
+  const quality = new Quality("auto");
+  // The arm's values come 20 times a second: each picture is asked for 50 ms after the one before.
+  for (let now = 0; now < 20_000; now += 50) expect(quality.drawn(now, now - 4)).toBe(false);
+  expect(quality.level).toBe("high");
+  // The same values, but each picture takes 100 ms, so the next one is always waited for.
+  let changed = false;
+  for (let now = 20_000; now < 24_000; now += 100) changed = quality.drawn(now, now - 95) || changed;
+  expect(changed).toBe(true);
+});

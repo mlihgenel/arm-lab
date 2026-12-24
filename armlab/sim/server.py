@@ -31,6 +31,7 @@ SILENCE_TIMEOUT_S = 0.2
 MAX_CATCHUP_S = 0.05
 OVERVIEW_FPS = 30.0
 OVERVIEW_MIN_FPS = 10.0
+OVERVIEW_IDLE_FPS = 4.0  # nobody looks: only so often that the picture is not old
 OVERVIEW_MAX_AGE_S = 0.10
 SLOW_RENDER_S = 0.015
 
@@ -280,6 +281,7 @@ def run_server(
     # Command state shared with reader thread
     pending_goal: tuple[int, dict[str, float]] | None = None
     pending_ctrls: list[dict[str, Any]] = []
+    overview_watched = True  # a client that does not say it may be looking
     last_msg_at = time.monotonic()
 
     # Physics snapshot shared with renderer & sender
@@ -291,6 +293,12 @@ def run_server(
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
+    # Bodies that move freely, and where qpos has their position and turn (w, x, y, z).
+    free_bodies = {
+        model.body(int(model.jnt_bodyid[j])).name: int(model.jnt_qposadr[j])
+        for j in range(model.njnt)
+        if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE
+    }
     clock = (float(data.time), time.perf_counter())  # simulated time and the wall time it is for
     latest_frames: dict[
         str, tuple[np.ndarray, float, int, int]
@@ -299,7 +307,7 @@ def run_server(
     rec_names = [t[0] for t in render_targets if t[5]]
 
     def reader_loop() -> None:
-        nonlocal pending_goal, last_msg_at
+        nonlocal pending_goal, last_msg_at, overview_watched
         try:
             while not stopped.is_set():
                 msg, _ = protocol.receive(inp)
@@ -307,6 +315,7 @@ def run_server(
                 mtype = msg.get("type")
                 with cmd_lock:
                     last_msg_at = now
+                    overview_watched = bool(msg.get("watched", True))
                     if mtype == protocol.MSG_CLOSE:
                         stopped.set()
                         return
@@ -380,6 +389,8 @@ def run_server(
                 last_rendered[name] = rendered_at
                 with state_lock:
                     latest_frames[name] = (rgb, copied_at, stamps[name], drawn_resets)
+                if not is_rec and not overview_watched:
+                    fps = OVERVIEW_IDLE_FPS
                 next_due[name] = schedule_next_due(
                     next_due[name], copied_at, rendered_at, fps, is_rec
                 )
@@ -422,6 +433,9 @@ def run_server(
                 scene_now = {"seed": cube_seed, "resets": cube_resets, "seq": cube_seq}
                 scene_now["success"] = success
                 clock_now = list(clock)
+                objects_now = {
+                    name: full_qpos[at : at + 7].tolist() for name, at in free_bodies.items()
+                }
                 frames_meta: dict[str, dict[str, Any]] = {}
                 arrays: list[np.ndarray] = []
                 for name, (rgb, copied_at, stamp, resets) in list(latest_frames.items()):
@@ -444,6 +458,7 @@ def run_server(
                         "qpos": qpos_now,
                         "scene": scene_now,
                         "clock": clock_now,
+                        "objects": objects_now,
                         "frames": frames_meta,
                     },
                     *arrays,

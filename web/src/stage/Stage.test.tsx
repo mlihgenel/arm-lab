@@ -1,22 +1,25 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { live } from "../api/live";
 import { usePanel } from "../state/panel";
 import { setPrefs } from "../state/prefs";
-import { ack, front, resetPanel, screenWidth, status } from "../test/panel";
+import { forgetScenes } from "../state/scene3d";
+import { ack, front, json, resetPanel, screenWidth, status } from "../test/panel";
 import { StageLayout } from "../shell/StageLayout";
 import { loadRenderer } from "./loadRenderer";
 import { CameraStrip } from "./CameraStrip";
 import { Stage } from "./Stage";
 
 vi.mock("./loadRenderer", () => ({ loadRenderer: vi.fn() }));
-const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), showLeader: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn() };
+const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn() };
 const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true, preview_fps: null } };
 let watch: ReturnType<typeof vi.spyOn>;
 let shown: Set<string>;
 
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
+  forgetScenes();
   localStorage.clear();
   setPrefs({ views: {} });
   screenWidth(1366);
@@ -34,13 +37,61 @@ const page = (name: "operate" | "record" = "operate") =>
 const open = async (name?: "operate" | "record") => { const made = render(page(name)); await act(async () => {}); return made; };
 const main = () => screen.getByRole("region", { name: "Main view" });
 
-test("the real arm starts with the 3D view, a simulation with the camera", async () => {
-  const { unmount } = await open();
-  expect(main().dataset.view).toBe("3d");
-  unmount();
-  resetPanel({ sim: true, cameras: front });
+const described = { scene: "cube", statics: [], bodies: [] };
+const scenes = (answer: () => Response = () => json(described)) => {
+  const fetch = vi.fn<(path: string) => Promise<Response>>(async () => answer());
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+};
+test.each([
+  ["operate", false, "3d"], ["operate", true, "3d"],
+  ["record", false, "cam:front"], ["record", true, "3d"], // the simulated table is drawn in 3D
+] as const)("%s, simulation %s: starts with %s", async (name, sim, view) => {
+  scenes();
+  resetPanel({ sim, sim_scene: sim ? "cube" : null, cameras: front });
+  await open(name);
+  expect(main().dataset.view).toBe(view);
+});
+
+test("the 3D view shows the table of the simulated scene, and none around the real arm", async () => {
+  const fetch = scenes();
+  resetPanel({ sim: true, sim_scene: "cube", sim_gripper_turn: 90, cameras: front });
   await open();
-  expect(main().dataset.view).toBe("cam:front");
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/scene3d/cube"]);
+  expect(renderer.setTable).toHaveBeenLastCalledWith(described);
+  expect(renderer.turnGripper).toHaveBeenLastCalledWith(90);
+  await act(async () => usePanel.setState({ status: status({ cameras: front }) }));
+  expect(renderer.setTable).toHaveBeenLastCalledWith(null);
+  expect(renderer.turnGripper).toHaveBeenLastCalledWith(0);
+});
+
+test("two views of the same scene ask for it once", async () => {
+  const fetch = scenes();
+  resetPanel({ sim: true, sim_scene: "cube", cameras: front });
+  render(<>{page()}{page()}</>);
+  await act(async () => {});
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("without the description the arm is shown alone, and it is asked for again", async () => {
+  vi.useFakeTimers();
+  const fetch = scenes(() => new Response("", { status: 500 }));
+  resetPanel({ sim: true, sim_scene: "pencil", cameras: front });
+  render(page());
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(renderer.setTable).toHaveBeenLastCalledWith(null);
+  fetch.mockImplementation(async () => json({ ...described, scene: "pencil" }));
+  await act(() => vi.advanceTimersByTimeAsync(3100));
+  expect(renderer.setTable).toHaveBeenLastCalledWith({ ...described, scene: "pencil" });
+});
+
+test("a simulated camera shows its recorded picture, whatever the current panel looks at", async () => {
+  scenes();
+  const camera = { preview: "normal", preview_view: "table", preview_stale: true, problem: null } as const;
+  resetPanel({ sim: true, sim_scene: "cube", cameras: { front: { ...front.front, preview_fps: 14.6 } }, camera });
+  await open();
+  expect([...shown]).toEqual(["front"]);
+  expect(screen.getByText("15 fps")).toBeTruthy();
 });
 
 test("clicking a tile swaps it with the main view, and the choice is kept", async () => {
@@ -131,4 +182,18 @@ test("without WebGL the main camera is shown", async () => {
   await open();
   expect(main().dataset.view).toBe("cam:front");
   expect(screen.getByText("The 3D view is not available in this browser.")).toBeTruthy();
+});
+
+test("how to turn the 3D view is told until somebody turns it", async () => {
+  const first = await open();
+  const told = () => screen.queryByText(/^Drag to turn/);
+  expect(told()).toBeInTheDocument();
+  const canvas = within(main()).getByRole("img", { name: /^3D view of the arm/ });
+  fireEvent.pointerMove(canvas, { buttons: 0 });
+  expect(told()).toBeInTheDocument();
+  fireEvent.pointerMove(canvas, { buttons: 1 });
+  expect(told()).toBeNull();
+  first.unmount();
+  await open();
+  expect(told()).toBeNull();
 });

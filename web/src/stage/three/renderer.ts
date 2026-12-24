@@ -7,14 +7,19 @@ import { NOTHING_COVERED, type SafeArea } from "../../shell/safeArea";
 import { Arm, creased, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
 import { LEVELS, Quality, type Graphics } from "./quality";
+import type { Scene3d } from "../../state/scene3d";
+import { Table } from "./table";
 import { framing } from "./view";
 
 const FRAME_MS = 1000 / 30 - 3; // at most 30 pictures a second; screens are not exactly on time
 // Camera positions around the point looked at; the arm reaches about 0.4 m up and forward.
-const VIEWS = { home: [0.62, 0.42, 0.68], front: [1, 0.12, 0.02], side: [0.02, 0.12, 1], top: [0.001, 1.1, 0.001] } as const;
+const VIEWS = { home: [0.57, 0.34, 0.7], front: [1, 0.12, 0.02], side: [0.02, 0.12, 1], behind: [-0.72, 0.6, 0.3], top: [-0.001, 1.1, 0] } as const;
 export type ViewName = keyof typeof VIEWS;
-const TARGET = new Vector3(0.12, 0.13, 0);
+const TARGET = new Vector3(0.12, 0.15, 0);
 const TURN_RAD = 0.12;
+const FAR_M = 0.4; // the view slides at most this far from the arm
+const SLIDE = 0.05; // of the distance, for one key press
+const SLIDES: Record<string, [right: number, up: number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 const KEYS: Record<string, [turn: number, tilt: number, zoom: number]> = {
   ArrowLeft: [-TURN_RAD, 0, 1], ArrowRight: [TURN_RAD, 0, 1], ArrowUp: [0, -TURN_RAD, 1], ArrowDown: [0, TURN_RAD, 1],
   "+": [0, 0, 0.88], "=": [0, 0, 0.88], "-": [0, 0, 1.14],
@@ -37,8 +42,12 @@ export class StageRenderer {
   private theme: Theme = "light";
   private planned = 0;
   private last = 0;
-  private leaderShown = false;
+  private asked = 0; // when the picture that comes next was asked for
+  private live = false;
+  private objects: Joints["objects"]; // where they were last told to be: only changes are told
   private leaderKnown = false;
+  private table: Table | null = null;
+  private readonly world = new Group();
 
   constructor(private readonly gl: WebGLRenderer, private readonly robot: RobotDescription, model: ArmModel, parts: Object3D, graphics: Graphics) {
     gl.shadowMap.enabled = true;
@@ -49,14 +58,14 @@ export class StageRenderer {
     this.leader = new Arm(model, parts.clone(true), { print: ghost, motor: ghost }, false);
     this.follower = new Arm(model, parts, { print, motor }, true);
     this.leader.root.visible = false;
-    const world = new Group();
+    const { world } = this;
     world.rotation.x = -Math.PI / 2; // the URDF is Z-up
     world.add(this.follower.root, this.leader.root);
     this.scene.add(world);
     this.controls = new OrbitControls(this.camera, gl.domElement);
-    Object.assign(this.controls, { enableDamping: false, enablePan: false, minDistance: 0.25, maxDistance: 2, maxPolarAngle: Math.PI / 2 - 0.02 });
-    this.controls.target.copy(TARGET);
-    this.controls.addEventListener("change", () => this.draw());
+    Object.assign(this.controls, { enableDamping: false, maxTargetRadius: FAR_M, cursorStyle: "grab", minDistance: 0.25, maxDistance: 2, maxPolarAngle: Math.PI / 2 - 0.02 });
+    this.controls.cursor.copy(TARGET); // what maxTargetRadius is measured from
+    this.controls.addEventListener("change", () => { this.stayAbove(); this.draw(); });
     this.quality = new Quality(graphics);
     this.applyQuality();
     this.setView("home");
@@ -78,18 +87,45 @@ export class StageRenderer {
     this.gl.domElement.remove();
   }
 
-  setJoints({ follower, leader }: Joints) {
+  setJoints({ follower, leader, objects }: Joints) {
     const moved = this.follower.pose(this.robot.joints, follower);
     const target = this.leader.pose(this.robot.joints, leader);
     this.leaderKnown = Object.keys(leader).length > 0;
-    if (this.placeLeader() || moved || (target && this.leaderShown)) this.draw();
+    this.objects = objects;
+    const carried = this.placeObjects(moved);
+    if (this.placeLeader() || moved || carried || (target && this.live)) this.draw();
   }
-  showLeader(shown: boolean) {
-    this.leaderShown = shown;
-    if (this.placeLeader()) this.draw();
+  /** True when an object moved. `reached`: the gripper is somewhere else, and so is its mark. */
+  private placeObjects(reached: boolean): boolean {
+    if (!this.table) return false;
+    const objects = this.live ? this.objects : undefined;
+    const carried = this.table.move(objects);
+    if (carried || reached) this.table.mark(objects ? this.follower.tip(this.robot.joints) : null);
+    return carried;
+  }
+
+  /** The simulated table around the arm; null for a real one. */
+  setTable(scene: Scene3d | null) {
+    if (this.table?.scene === scene || (!this.table && !scene)) return;
+    this.table?.dispose();
+    this.table = scene && new Table(scene);
+    if (this.table) { this.table.setLook(this.theme); this.world.add(this.table.root); }
+    this.look.setTable(scene !== null);
+    this.placeObjects(true);
+    this.draw();
+  }
+  turnGripper(degrees: number) {
+    const turned = this.follower.turnGripper(this.robot.joints, degrees);
+    if (this.leader.turnGripper(this.robot.joints, degrees) || turned) this.draw();
+  }
+  /** Without a connection nobody knows where the leader and the objects are: they are not shown. */
+  setLive(live: boolean) {
+    this.live = live;
+    const carried = this.placeObjects(true);
+    if (this.placeLeader() || carried) this.draw();
   }
   private placeLeader() {
-    const visible = this.leaderShown && this.leaderKnown;
+    const visible = this.live && this.leaderKnown;
     if (this.leader.root.visible === visible) return false;
     this.leader.root.visible = visible;
     return true;
@@ -97,23 +133,45 @@ export class StageRenderer {
 
   setSafeArea(covered: SafeArea) { this.covered = covered; this.frameArm(); }
   setView(view: ViewName) {
+    this.controls.target.copy(TARGET);
     this.camera.position.fromArray(VIEWS[view]).add(TARGET);
     this.controls.update();
     this.draw();
   }
-  setLook(theme: Theme) { this.theme = theme; this.look.set(theme); this.draw(); }
+  setLook(theme: Theme) { this.theme = theme; this.look.set(theme); this.table?.setLook(theme); this.draw(); }
   setGraphics(graphics: Graphics) { this.quality = new Quality(graphics); this.applyQuality(); }
 
-  /** Arrow keys and +/−. True when the key was one of them. */
-  key(name: string): boolean {
+  /** The point looked at does not go below the table, so the camera does not either. */
+  private stayAbove() {
+    const { target } = this.controls;
+    if (target.y >= 0) return;
+    this.camera.position.y -= target.y;
+    target.y = 0;
+  }
+
+  /** Arrow keys turn, with Shift they slide; +/− zoom. True when the key was one of them. */
+  key(name: string, shift = false): boolean {
+    const { target } = this.controls;
+    const slide = shift && SLIDES[name];
+    if (slide) {
+      const far = this.camera.position.distanceTo(target) * SLIDE;
+      const by = new Vector3(slide[0] * far, slide[1] * far, 0).applyQuaternion(this.camera.quaternion);
+      const before = target.clone();
+      target.add(by).sub(TARGET).clampLength(0, FAR_M).add(TARGET);
+      this.camera.position.add(target.clone().sub(before));
+      this.controls.update();
+      this.stayAbove();
+      this.draw();
+      return true;
+    }
     const step = KEYS[name];
     if (!step) return false;
-    const around = new Spherical().setFromVector3(this.camera.position.clone().sub(TARGET));
+    const around = new Spherical().setFromVector3(this.camera.position.clone().sub(target));
     around.theta += step[0];
     around.phi = Math.min(this.controls.maxPolarAngle, around.phi + step[1]);
     around.radius *= step[2];
     around.makeSafe();
-    this.camera.position.setFromSpherical(around).add(TARGET);
+    this.camera.position.setFromSpherical(around).add(target);
     this.controls.update(); // keeps the distance in its limits
     this.draw();
     return true;
@@ -145,15 +203,17 @@ export class StageRenderer {
   }
 
   private draw() {
-    if (this.host && !this.planned) this.planned = requestAnimationFrame(this.frame);
+    if (!this.host || this.planned) return;
+    this.asked = performance.now();
+    this.planned = requestAnimationFrame(this.frame);
   }
   private readonly frame = (now: number) => {
     this.planned = 0;
     if (!this.host) return;
-    if (now - this.last < FRAME_MS) { this.draw(); return; }
+    if (now - this.last < FRAME_MS) { this.planned = requestAnimationFrame(this.frame); return; }
     this.last = now;
     this.gl.render(this.scene, this.camera);
-    if (this.quality.drawn(now)) this.applyQuality();
+    if (this.quality.drawn(now, this.asked)) this.applyQuality();
   };
 }
 

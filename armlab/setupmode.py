@@ -263,6 +263,9 @@ class SetupWorker:
     def preview_active(self) -> bool:
         return False
 
+    def live_pose(self) -> None:
+        return None
+
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         return lambda: None
 

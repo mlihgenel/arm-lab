@@ -20,5 +20,5 @@
 .doing strong { font-size: 14px; }
 .doing span { color: var(--muted); }
 .stop { margin-left: auto; }
-.stop:enabled { background: var(--stop); border-color: var(--stop); color: var(--on-stop); }
+.stop:enabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .doing a { color: var(--ink); font-size: 13px; font-weight: 600; }

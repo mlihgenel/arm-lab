@@ -2,6 +2,7 @@ import { Grid2x2, Maximize } from "lucide-react";
 import { useEffect } from "react";
 import type { Page } from "../routes";
 import { useSafeArea } from "../shell/safeArea";
+import { setPrefs, usePrefs } from "../state/prefs";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import { Arm3d } from "./Arm3d";
@@ -13,7 +14,7 @@ import { useRendererState } from "./useRenderer";
 import { cameraOf, useStageView, type ViewId } from "./useStageView";
 import { ViewLabel, viewName } from "./ViewLabel";
 
-const ANGLES: ViewName[] = ["home", "front", "side", "top"];
+const ANGLES: ViewName[] = ["home", "front", "side", "behind", "top"];
 
 export function View({ view, large }: { view: ViewId; large: boolean }) {
   const camera = cameraOf(view);
@@ -25,6 +26,8 @@ export function Stage({ page }: { page: Page }) {
   const { views, main, grid, show, setGrid } = useStageView(page);
   const area = useSafeArea();
   const drawn = useRendererState() === "ready";
+  const turned = usePrefs((prefs) => prefs.turned);
+  const learn = () => { if (!turned) setPrefs({ turned: true }); };
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
@@ -43,7 +46,8 @@ export function Stage({ page }: { page: Page }) {
             {views.map((view) => <section key={view} aria-label={viewName(view)} className={css.cell}>
               <View view={view} large={false} /><ViewLabel view={view} /></section>)}
           </div>
-        : <section aria-label={text.views.main} data-view={main} className={css.main}>
+        : <section aria-label={text.views.main} data-view={main} className={css.main}
+            onPointerMove={main === "3d" ? (event) => { if (event.buttons) learn(); } : undefined}>
             {main === "3d" ? <View view={main} large /> : <div className={css.clear} style={{ right: area.right }}><View view={main} large /></div>}
           </section>}
       <div className={css.tools} style={{ top: area.top + 16, left: free.left }}>
@@ -52,6 +56,7 @@ export function Stage({ page }: { page: Page }) {
           {ANGLES.map((name) => <button key={name} type="button"
             onClick={() => void loadRenderer().then((renderer) => renderer?.setView(name))}>{text.views.angles[name]}</button>)}
         </div>)}
+        {!grid && main === "3d" && drawn && !turned && <p className={css.hint}>{matchMedia("(pointer: coarse)").matches ? text.views.hintTouch : text.views.hint}</p>}
       </div>
     </div>
   );

@@ -1,0 +1,70 @@
+"""What the panel draws of a simulated scene (``armlab.sim.scene3d``)."""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from armlab.sim import scene
+from armlab.sim.scene3d import describe
+from armlab.web.app import create_app
+from armlab.web.sessions import PanelSessions
+from tests.test_panel_sessions import ORIGIN, issue, tab
+from tests.test_web_app import FakeWorker
+
+
+@pytest.mark.parametrize("name", scene.SCENES)
+def test_a_scene_is_described_without_mujoco(name):
+    told = describe(name)
+    assert told["scene"] == name
+    assert [part["id"] for part in told["statics"]] == ["table", scene.objects(name)[1]]
+    assert [body["id"] for body in told["bodies"]] == [scene.objects(name)[0]]
+    table = told["statics"][0]["geoms"][0]
+    assert table["size"] == [0.9, 0.9, 0.04]
+    assert len(told["statics"][1]["geoms"]) == 5  # a floor and four walls
+    json.dumps(told, allow_nan=False)
+
+
+def test_the_cube_and_its_bin_have_their_real_sizes_and_colours():
+    told = describe("cube")
+    (cube,) = told["bodies"][0]["geoms"]
+    assert cube["shape"] == "box" and cube["size"] == pytest.approx([0.03] * 3)
+    assert cube["color"] == "#e64033"
+    assert told["statics"][1]["pos"] == [0.18, 0.17, 0.0]
+
+
+def test_what_only_the_physics_needs_is_left_out():
+    (pencil,) = describe("pencil")["bodies"][0]["geoms"]  # not the capsule around it
+    assert pencil["shape"] == "mesh"
+    assert len(pencil["vertices"]) % 3 == 0 and max(pencil["faces"]) < len(pencil["vertices"]) / 3
+
+
+@pytest.mark.parametrize("name", scene.SCENES)
+def test_the_description_matches_the_simulated_model(name):
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(0, scene=name))
+    told = describe(name)
+    for part in [*told["statics"], *told["bodies"]]:
+        body = 0 if part["id"] == "table" else model.body(part["id"]).id
+        if body and part in told["statics"]:
+            assert model.body_pos[body] == pytest.approx(part["pos"])
+        drawn = [
+            g
+            for g in range(model.ngeom)
+            if model.geom_bodyid[g] == body and model.geom_group[g] != 3
+        ]
+        assert len(drawn) == len(part["geoms"])
+        for g, geom in zip(drawn, part["geoms"], strict=True):
+            if geom["shape"] == "box":
+                assert model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX
+                assert 2 * model.geom_size[g] == pytest.approx(geom["size"])
+                assert model.geom_pos[g] == pytest.approx(geom["pos"])
+
+
+def test_the_panel_asks_for_a_scene_by_name():
+    sessions = PanelSessions()
+    with TestClient(create_app(FakeWorker(), sessions=sessions), base_url=ORIGIN) as client:
+        credentials = tab(client, issue(client, sessions))
+        assert client.get("/api/scene3d/cube", headers=credentials).json() == describe("cube")
+        missing = client.get("/api/scene3d/nothing", headers=credentials)
+        assert missing.status_code == 404 and "nothing" in missing.json()["error"]

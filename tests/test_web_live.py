@@ -29,6 +29,7 @@ class CameraWorker(FakeWorker):
         super().__init__()
         self.seq = 0
         self.primary_shows = True
+        self.pose = None
         self.extra: dict[str, list] = {"wrist": []}
         self.asked: list[tuple[str, int, int]] = []
         self.joints = {"follower": {"shoulder_pan": 1.5}, "leader": {"shoulder_pan": 2.0}}
@@ -49,8 +50,12 @@ class CameraWorker(FakeWorker):
 
     def take_picture(self):
         self.seq += 1
-        for listener in [*self.preview_listeners, *self.extra["wrist"]]:
+        extra = [listener for listeners in self.extra.values() for listener in listeners]
+        for listener in [*self.preview_listeners, *extra]:
             listener()
+
+    def live_pose(self):
+        return self.pose
 
     def snapshot(self):
         return StatusSnapshot(
@@ -151,6 +156,22 @@ def test_joints_arrive_when_they_are_asked_for(panel):
     assert kind == live.JOINTS and rest == b""
     assert header["follower"] == worker.joints["follower"]
     assert header["leader"] == worker.joints["leader"]
+
+
+def test_a_simulated_arm_comes_with_the_objects_on_its_table(panel):
+    client, worker, sessions = panel
+    objects = {"cube": [0.2, 0.0, 0.015, 1.0, 0.0, 0.0, 0.0]}
+    worker.pose = {"follower": {"shoulder_pan": 9.0}, "objects": objects}
+    with live_for(client, tab(client, issue(client, sessions))) as socket:
+        socket.send_text('{"joints": 30}')
+        _, header, _ = unpack(socket.receive_bytes())
+        assert header["follower"] == {"shoulder_pan": 9.0}  # not the older one of the status
+        assert header["leader"] == worker.joints["leader"]
+        assert header["objects"] == objects
+        moved = {"cube": [0.3, 0.0, 0.015, 1.0, 0.0, 0.0, 0.0]}
+        worker.pose = {"follower": {"shoulder_pan": 9.0}, "objects": moved}
+        _, header, _ = unpack(socket.receive_bytes())
+        assert header["objects"] == moved
 
 
 def test_nothing_is_encoded_without_a_wish(panel):
@@ -291,6 +312,32 @@ def test_a_new_worker_takes_over():
         await asyncio.wait_for(serving, 2)
 
     asyncio.run(asyncio.wait_for(scene(), 10))
+
+
+def test_a_simulated_camera_shows_what_is_recorded_whatever_the_table_view_shows():
+    class SimRuntime(AgentRuntime):
+        def snapshot(self):
+            return super().snapshot().model_copy(update={"sim": True})
+
+    worker = CameraWorker()
+    worker.extra["front"] = []
+
+    async def scene():
+        socket = SlowSocket(FRONT)
+        socket.deliver.set()
+        serving = asyncio.create_task(live.serve_live(socket, SimRuntime(worker)))
+        while not worker.extra["front"]:
+            await asyncio.sleep(0.005)
+        assert not worker.preview_listeners
+        worker.take_picture()
+        while not socket.got:
+            await asyncio.sleep(0.005)
+        socket.gone.set()
+        await asyncio.wait_for(serving, 2)
+        return unpack(socket.got[0])
+
+    _, header, picture = asyncio.run(asyncio.wait_for(scene(), 10))
+    assert header["camera"] == "front" and picture == b"front 1"
 
 
 def test_the_stream_ends_with_the_session(panel):

@@ -128,8 +128,9 @@ async def serve_live(
             now = time.monotonic()
             wakes = [now + (POLL_S if want.cameras or want.joints else IDLE_POLL_S)]
             snap = runtime.snapshot() if want.cameras or want.joints else None
+            # A simulated camera sends what is recorded; the primary preview may show the table.
             wished = {
-                (name, there.primary): want.cameras[name]
+                (name, there.primary and not snap.sim): want.cameras[name]
                 for name, there in (snap.cameras.items() if snap else ())
                 if name in want.cameras
             }
@@ -157,14 +158,19 @@ async def serve_live(
             if want.joints and snap is not None:
                 if now >= joints_due:
                     joints_due = now + 1 / want.joints
-                    if snap.joints and snap.joints != joints_sent:
-                        joints_sent = snap.joints
+                    owner = runtime.extra_preview_owner()
+                    pose = None if owner is None else owner.live_pose()
+                    joints = {**snap.joints, **(pose or {})}
+                    if joints and joints != joints_sent:
+                        joints_sent = joints
                         header = {
                             "seq": snap.seq,
                             "t": snap.t,
-                            "follower": snap.joints.get("follower", {}),
-                            "leader": snap.joints.get("leader", {}),
+                            "follower": joints.get("follower", {}),
+                            "leader": joints.get("leader", {}),
                         }
+                        if pose is not None:
+                            header["objects"] = pose["objects"]
                         await ws.send_bytes(frame(JOINTS, header))
                 wakes.append(joints_due)
             with contextlib.suppress(asyncio.TimeoutError):

@@ -8,7 +8,7 @@ interface Joint {
   axis?: [number, number, number]; lower?: number; upper?: number;
 }
 export interface ArmModel { model: string; root: string; joints: Joint[] }
-interface Turning { group: Object3D; axis: Vector3; limits: { lower: number; upper: number }; angle: number }
+interface Turning { group: Object3D; axis: Vector3; limits: { lower: number; upper: number }; angle: number; extra: number }
 
 const MOVED_RAD = 0.001; // less than this is not worth a new picture
 const CREASE_COS = Math.cos((32 * Math.PI) / 180);
@@ -51,8 +51,9 @@ export function creased(source: BufferGeometry): BufferGeometry {
 export class Arm {
   readonly root: Object3D;
   private readonly turning = new Map<string, Turning>();
+  private readonly links = new Map<string, Object3D>();
 
-  constructor(model: ArmModel, parts: Object3D, materials: { print: Material; motor: Material }, solid: boolean) {
+  constructor(private readonly model: ArmModel, parts: Object3D, materials: { print: Material; motor: Material }, solid: boolean) {
     const links = new Map(parts.children.map((node) => [node.name, node as Object3D]));
     this.root = links.get(model.root) ?? new Group();
     const placed = new Map([[model.root, this.root]]);
@@ -71,10 +72,11 @@ export class Arm {
       if (joint.type !== "fixed") {
         this.turning.set(joint.name, {
           group: child, axis: new Vector3().fromArray(joint.axis!).normalize(),
-          limits: { lower: joint.lower!, upper: joint.upper! }, angle: 0,
+          limits: { lower: joint.lower!, upper: joint.upper! }, angle: 0, extra: 0,
         });
       }
     }
+    this.links = placed;
     this.root.traverse((node) => {
       if (!(node instanceof Mesh)) return;
       const motor = node.name.startsWith("motor") || node.parent?.name.startsWith("motor");
@@ -91,9 +93,36 @@ export class Arm {
       const angle = part ? toRadians(unit, values[name], part.limits) : null;
       if (!part || angle === null || Math.abs(angle - part.angle) < MOVED_RAD) continue;
       part.angle = angle;
-      part.group.quaternion.setFromAxisAngle(part.axis, angle);
+      part.group.quaternion.setFromAxisAngle(part.axis, angle + part.extra);
       moved = true;
     }
     return moved;
+  }
+
+  /** The link that carries the gripper's moving part. */
+  private hand(joints: RobotJoint[]) {
+    const name = joints.find(({ group }) => group === "gripper")?.name;
+    return this.model.joints.find((joint) => joint.name === name)?.parent;
+  }
+
+  /** The simulated gripper can sit turned on its wrist; the joint values do not say so. True when
+   * that changed. */
+  turnGripper(joints: RobotJoint[], degrees: number): boolean {
+    const hand = this.hand(joints);
+    const part = this.turning.get(this.model.joints.find(({ child }) => child === hand)?.name ?? "");
+    const extra = (degrees * Math.PI) / 180;
+    if (!part || part.extra === extra) return false;
+    part.extra = extra;
+    part.group.quaternion.setFromAxisAngle(part.axis, part.angle + extra);
+    return true;
+  }
+
+  /** Where the gripper grasps, in the frame of the arm. */
+  tip(joints: RobotJoint[]): Vector3 | null {
+    const hand = this.hand(joints);
+    const frame = this.links.get(this.model.joints.find(({ type, parent }) => type === "fixed" && parent === hand)?.child ?? "");
+    if (!frame) return null;
+    this.root.updateWorldMatrix(true, true);
+    return this.root.parent!.worldToLocal(frame.getWorldPosition(new Vector3()));
   }
 }

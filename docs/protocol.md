@@ -113,6 +113,7 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
+| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the new panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
@@ -304,7 +305,8 @@ a frame from this camera now" (newest capture under 200 ms old); the record butt
 and the agent's refusal all follow it. `problem` means silent for seconds. A silent second camera is
   named in the warning and reopened by the agent, but during a recording only by `camera_reconnect`; no
   episode is recorded until it delivers frames again. `preview_fps` is the rate of its live pictures on
-  `/ws/live`; null while nobody looks, and for the primary camera (that is `camera.fps`).
+  `/ws/live`; null while nobody looks, and for the primary camera of a real arm (that is
+  `camera.fps`).
 - `mock` is true for the demo device, which has no hardware.
 - `stops` counts how often Stop or E-STOP was pressed, by any client. A client that sends the next
   step by itself passes the number it knows as `stops` to `policy_home` and `policy_start`: after
@@ -482,7 +484,12 @@ The agent answers with binary messages:
 
 - Kind 1: header `{camera, seq, age_ms}`, payload the JPEG.
 - Kind 2: header `{seq, t, follower, leader}` with the joint values, no payload. Sent only when they
-  changed.
+  changed. With a simulated arm it also has `objects`: for each body of the scene that can move
+  `[x, y, z, qw, qx, qy, qz]`, in metres from the base of the arm with z up, at the same moment as
+  `follower`.
+
+The cameras of a simulated arm always show here what is recorded, also while `camera.preview_view`
+is `table`.
 
 There is no queue. A slow client gets the newest picture and misses the ones in between.
 

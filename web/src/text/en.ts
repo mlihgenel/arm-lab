@@ -58,13 +58,13 @@ export const text = {
   stage: { hide: "Hide panel", show: "Show panel", cameras: "Cameras", dock: "Controls", side: "Details" },
   views: {
     main: "Main view", arm: "3D view", large: (name: string) => `Show ${name} large`, grid: "Grid", one: "One view",
-    angles: { home: "Home", front: "Front", side: "Side", top: "Top" }, angle: "View of the arm",
+    angles: { home: "Home", front: "Front", side: "Side", behind: "Behind", top: "Top" }, angle: "View of the arm",
     no3d: "The 3D view is not available in this browser.", loading: "Loading the 3D view…",
-    keys: "3D view of the arm. Arrow keys turn it, plus and minus zoom.",
+    keys: "3D view of the arm. Arrow keys turn it, Shift and an arrow slide it, plus and minus zoom.",
+    hint: "Drag to turn · Shift-drag to slide · Scroll to zoom", hintTouch: "Drag to turn · Two fingers to slide and zoom",
   },
   camera: {
     connect: "Connect the arm to see this camera.", off: "The live view is off.", waiting: "Waiting for a picture…",
-    table: "Table view, not recorded",
     fps: (fps: number) => `${Math.round(fps)} fps`, recording: "REC", reopen: "Reopen", reopenNamed: (name: string) => `Reopen ${name}`,
     picture: "Live view", rate: "Pictures per second", off0: "Off", width: "Width in pixels", snapshot: "Open one picture",
   },
@@ -233,8 +233,7 @@ export const text = {
   sim: {
     title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", turn: "Turn gripper 90°",
     note: "Reset puts the objects in a new place. Turn the gripper until it points like your leader.",
-    sceneNote: "Disconnect to change the scene.", view: "Camera shows", table: "Table", recorded: "Recorded",
-    angle: "Seen from", angles: { behind: "Behind", side: "Side", top: "Top" },
+    sceneNote: "Disconnect to change the scene.",
   },
   replay: {
     title: (name: string, episode: number) => `Replay ${name}, episode ${episode}`, close: "Close replay",

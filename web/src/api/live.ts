@@ -1,7 +1,8 @@
 import { tabToken } from "./http";
 import type { CameraWant, LiveWant } from "./types.gen";
 
-export interface Joints { follower: Record<string, number>; leader: Record<string, number> }
+/** `objects`: only of a simulated arm, what can move on its table. */
+export interface Joints { follower: Record<string, number>; leader: Record<string, number>; objects?: Record<string, number[]> }
 export interface Picture { jpeg: Blob; at: number }
 
 const JPEG = 1;

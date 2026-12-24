@@ -19,8 +19,8 @@ export function useStageView(page: Page) {
   const key = `${page}.${sim ? "sim" : "real"}`;
   const saved = usePrefs((prefs) => prefs.views[key]);
 
-  // The 3D view does not know the objects of the simulated table yet: there the camera is needed.
-  const first = (page === "operate" && !sim ? "3d" : views[1]) ?? "3d";
+  // Around a real arm the 3D view knows no objects: to record or run, the camera is needed.
+  const first = (page === "operate" || sim ? "3d" : views[1]) ?? "3d";
   const chosen = views.find((view) => view === saved?.main) ?? first;
   const main = chosen === "3d" && no3d ? views[1] ?? "3d" : chosen;
   const keep = (change: { main?: ViewId; grid?: boolean }) =>

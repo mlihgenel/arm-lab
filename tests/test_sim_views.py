@@ -91,6 +91,38 @@ def test_worker_preview_angle_and_sim_default_640px(tmp_path: Path):
         w_mock.shutdown()
 
 
+def test_the_recorded_camera_of_a_simulation_has_pictures_of_its_own(tmp_path: Path):
+    """The table view of one panel does not decide what another panel's camera shows."""
+    import sys
+    import time
+
+    device = _sim_device()
+    follower = SimArm(
+        device.robot,
+        command=[sys.executable, "-m", "tests.fake_sim", "--camera", "front:640x480"],
+        cameras=device.cameras,
+    )
+    leader = MockArm("leader", device.teleop)
+    worker = Worker(device, SafetyConfig(), follower, leader, follower.camera[1])
+    worker.start()
+    try:
+        assert isinstance(worker.submit(Command(type=CommandType.CONNECT)).result(5), Ack)
+        assert worker.snapshot().camera.preview_view == "table"
+        leave = worker.extra_preview_subscribe("front", width=320, fps=15, callback=lambda: None)
+        deadline = time.monotonic() + 3.0
+        while worker.extra_preview_latest("front") is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        latest = worker.extra_preview_latest("front")
+        assert latest is not None and latest[1].startswith(b"\xff\xd8")
+        assert worker.live_pose() is not None
+        while not worker.snapshot().cameras["front"].preview_fps:
+            assert time.monotonic() < deadline, "its rate is not told"
+            time.sleep(0.01)
+        leave()
+    finally:
+        worker.shutdown()
+
+
 def test_panel_angle_buttons_when_sim_and_table_view():
     html = panel_page.html()
     cam = html[html.index('class="panel camera"') :]

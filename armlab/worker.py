@@ -621,6 +621,12 @@ class Worker:
         viewer needs. It stays through a reconnect; without the arm there are no pictures."""
         return self._extra_previews.subscribe(camera, width=width, fps=fps, callback=callback)
 
+    def live_pose(self) -> dict[str, dict] | None:
+        """The simulated arm and the objects around it, newer than the status; None for a real one.
+        Any thread."""
+        read = getattr(self.follower, "live_pose", None)
+        return None if read is None else read()
+
     def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
         """Times and JPEGs of the take that waits in "review"; None if ``token`` is not of its
         visit to that phase. Any thread."""
@@ -1420,9 +1426,11 @@ class Worker:
             names = ", ".join(repr(k) for k in failed)
             self._warning = f"Could not open camera {names}: {'; '.join(failed.values())}"
         # Also those that did not open: their pictures come when they do.
-        self._extra_previews.attach(
-            {key: self.follower.extra_camera(key) for key in self._extra_camera_keys()}
-        )
+        shown = {key: self.follower.extra_camera(key) for key in self._extra_camera_keys()}
+        if self.device.is_sim and self.camera is not None:
+            # Its own pictures too: the primary preview may show the table instead.
+            shown[next(iter(self.device.cameras))] = self.camera
+        self._extra_previews.attach(shown)
 
     def _camera_is_leaked(self) -> bool:
         """A reconnect or close outlived its join timeout and may still be inside the camera:
@@ -3452,7 +3460,11 @@ class Worker:
                 age_ms=None if age is None else round(age * 1000, 1),
                 problem="no frames" if age is None or age > CAMERA_SILENT_S else None,
                 ready=age is not None and age <= OBS_MAX_FRAME_AGE_MS / 1000,
-                preview_fps=None if key == primary else self._extra_previews.fps(key),
+                preview_fps=(
+                    None
+                    if key == primary and not self.device.is_sim
+                    else self._extra_previews.fps(key)
+                ),
             )
         return out
 

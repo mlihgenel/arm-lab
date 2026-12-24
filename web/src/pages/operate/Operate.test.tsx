@@ -206,11 +206,10 @@ test("simulation: scene only while disconnected, reset and gripper while connect
   await userEvent.click(screen.getByRole("radio", { name: "Pencil" }));
   expect(commands().at(-1)).toEqual({ type: "sim_scene", args: { scene: "pencil" } });
 });
-test("simulation: the live view shows the table or what is recorded", async () => {
+test("simulation: this panel does not change what the current panel's live view shows", async () => {
   await show({ sim: true, camera: { preview: "normal", preview_view: "table", preview_angle: "behind", problem: null } });
-  await userEvent.click(screen.getByRole("radio", { name: "Side" }));
-  await userEvent.click(screen.getByRole("radio", { name: "Recorded" }));
-  expect(commands()).toEqual([{ type: "preview_set", args: { angle: "side" } }, { type: "preview_set", args: { view: "recorded" } }]);
+  expect(screen.queryByRole("radio", { name: "Recorded" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Side" })).toBeNull();
 });
 
 const loaded = { id: "r1", dataset: "pencil", dataset_id: "p", episode: 3, seconds: 9, source: "real", scene: "pencil", at_start: false, notes: ["no_objects"], ended: null, message: null } as const;

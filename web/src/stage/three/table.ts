@@ -1,0 +1,117 @@
+import {
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RingGeometry,
+  CylinderGeometry, type Object3D, type Vector3,
+} from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import type { Geom, Scene3d } from "../../state/scene3d";
+import { creased } from "./arm";
+import { LOOKS, type Theme } from "./look";
+
+/** Where each object is, by name: x y z in metres and the turn as w x y z. */
+export type Places = Record<string, number[]>;
+
+const DARK_TABLE = new Color(0.25, 0.262, 0.29); // what the dark look leaves of its colour
+const ROUNDING = 0.07; // of the shortest side
+const MARK = 0xff7a2f;
+const MARK_LIFT = 0.0015;
+
+function geometry(geom: Geom, loose: boolean): BufferGeometry {
+  if (geom.shape === "box") {
+    const { size } = geom;
+    return loose ? new RoundedBoxGeometry(...size, 3, Math.min(...size) * ROUNDING) : new BoxGeometry(...size);
+  }
+  const made = new BufferGeometry();
+  made.setAttribute("position", new BufferAttribute(new Float32Array(geom.vertices), 3));
+  made.setIndex(geom.faces);
+  return creased(made);
+}
+const place = (node: Object3D, [x, y, z]: number[], [w, i, j, k]: number[]) => {
+  node.position.set(x!, y!, z!);
+  node.quaternion.set(i!, j!, k!, w!);
+};
+
+/** The simulated table and what is on it, in the frame of the arm. */
+export class Table {
+  readonly root = new Group();
+  private readonly bodies = new Map<string, Group>();
+  private readonly last = new Map<string, string>();
+  private readonly surfaces: { material: MeshStandardMaterial; color: string }[] = [];
+  // The sides of the table are not shaded: a dark band there would run behind the panels.
+  private readonly side = new MeshBasicMaterial({ color: LOOKS.light.bg });
+  // The table is seen from one side: this shows how high the gripper is, and over what.
+  private readonly ring = new Mesh(new RingGeometry(0.013, 0.016, 40), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.75, side: DoubleSide, depthWrite: false }));
+  private readonly drop = new Mesh(new CylinderGeometry(0.0006, 0.0006, 1, 6), new MeshBasicMaterial({ color: MARK, transparent: true, opacity: 0.45, depthWrite: false }));
+
+  constructor(readonly scene: Scene3d) {
+    for (const { id, pos, quat, geoms } of scene.statics) place(this.add(id, geoms, false), pos, quat);
+    for (const { id, geoms } of scene.bodies) {
+      const body = this.add(id, geoms, true);
+      body.visible = false; // until its place is known
+      this.bodies.set(id, body);
+    }
+    this.drop.rotation.x = Math.PI / 2;
+    this.ring.visible = this.drop.visible = false;
+    this.root.add(this.ring, this.drop);
+  }
+
+  private add(id: string, geoms: Geom[], loose: boolean): Group {
+    const group = new Group();
+    group.name = id;
+    for (const geom of geoms) {
+      const material = new MeshStandardMaterial({ color: geom.color, roughness: id === "table" ? 0.85 : 0.55 });
+      const surface = id === "table";
+      if (surface) this.surfaces.push({ material, color: geom.color });
+      const { side } = this;
+      const mesh = new Mesh(geometry(geom, loose), surface ? [side, side, side, side, material, side] : material); // top: +z
+      mesh.castShadow = !surface;
+      mesh.receiveShadow = true;
+      place(mesh, geom.pos, geom.quat);
+      group.add(mesh);
+    }
+    this.root.add(group);
+    return group;
+  }
+
+  /** True when something moved. An object that is not told is not shown. */
+  move(places: Places | undefined): boolean {
+    let moved = false;
+    for (const [id, body] of this.bodies) {
+      const told = places?.[id];
+      const key = told?.join() ?? "";
+      if (key === (this.last.get(id) ?? "")) continue;
+      this.last.set(id, key);
+      body.visible = told !== undefined;
+      if (told) place(body, told.slice(0, 3), told.slice(3));
+      moved = true;
+    }
+    return moved;
+  }
+
+  /** Marks the point of the table below the tip of the gripper; null: no mark. */
+  mark(tip: Vector3 | null) {
+    const height = tip ? tip.z - MARK_LIFT : 0;
+    this.ring.visible = tip !== null;
+    this.drop.visible = height > 0.004;
+    if (!tip) return;
+    this.ring.position.set(tip.x, tip.y, MARK_LIFT);
+    this.drop.position.set(tip.x, tip.y, MARK_LIFT + height / 2);
+    this.drop.scale.y = Math.max(height, 0.001);
+  }
+
+  setLook(theme: Theme) {
+    this.side.color.setHex(LOOKS[theme].bg);
+    for (const { material, color } of this.surfaces) {
+      material.color = new Color(color);
+      if (theme === "dark") material.color.convertLinearToSRGB().multiply(DARK_TABLE).convertSRGBToLinear();
+    }
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      node.geometry.dispose();
+      for (const material of [node.material].flat()) material.dispose();
+    });
+  }
+}

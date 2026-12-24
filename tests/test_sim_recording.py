@@ -554,10 +554,14 @@ def test_the_recorded_camera_is_drawn_twice_as_often_and_the_table_still_moves()
     assert camera.cfg.fps == 30
     try:
         arm.connect()
+        while arm.overview.latest_timestamp() is None:
+            time.sleep(0.01)
+        arm.overview.read_latest(1000)
         time.sleep(0.5)
         seen = {name: arm._frames[name][2] for name in ("front", "overview")}
         began, oldest = time.perf_counter(), 0.0
         while (took := time.perf_counter() - began) < 2.0:
+            arm.overview.read_latest(1000)  # somebody looks at it
             oldest = max(oldest, time.perf_counter() - arm.overview.latest_timestamp())
             time.sleep(0.005)
         rate = {name: (arm._frames[name][2] - n) / took for name, n in seen.items()}

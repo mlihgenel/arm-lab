@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import os
@@ -516,3 +517,80 @@ def test_default_timeout_tolerates_half_second_pause_and_drops_after_one_second(
             arm_silent.read_positions()
     finally:
         arm_silent.disconnect(torque_off=True)
+
+
+# ------------------------------------------------------------------ for the panel's 3D view
+
+
+def test_the_arm_and_the_objects_are_told_for_one_moment():
+    place = '{"cube": [0.2, 0.01, 0.0155, 1.0, 0.0, 0.0, 0.0]}'
+    arm = SimArm(_arm_cfg(), command=[*_fake_cmd(init_pan=0.5), "--objects", place])
+    assert arm.live_pose() is None
+    arm.connect()
+    try:
+        told = arm.live_pose()
+        assert told is not None
+        assert told["follower"]["shoulder_pan"] == pytest.approx(math.degrees(0.5), abs=0.01)
+        assert told["objects"] == {"cube": [0.2, 0.01, 0.0155, 1.0, 0.0, 0.0, 0.0]}
+    finally:
+        arm.disconnect(torque_off=True)
+    assert arm.live_pose() is None
+
+
+def test_a_process_that_does_not_tell_the_objects_works_as_before():
+    arm = SimArm(_arm_cfg(), command=_fake_cmd())
+    arm.connect()
+    try:
+        told = arm.live_pose()
+        assert told is not None and told["objects"] == {}
+    finally:
+        arm.disconnect(torque_off=True)
+
+
+@pytest.mark.parametrize(
+    "bad", ["[1]", "[]", "false", '{"cube": [1, 2]}', '{"cube": [0, 0, 0, 1, 0, 0, NaN]}']
+)
+def test_a_broken_place_is_a_lost_simulation(bad):
+    arm = SimArm(_arm_cfg(), command=[*_fake_cmd(), "--objects", bad], start_timeout_s=2.0)
+    with pytest.raises(SimLost, match="objects"):
+        arm.connect()
+
+
+def test_a_broken_message_is_the_reason_that_is_told_not_the_pipe_it_closes():
+    arm = SimArm(_arm_cfg(), command=[*_fake_cmd(), "--objects", "[1]"], ping_interval_s=0.001)
+
+    class SlowLog:  # the reason waits for the last lines of the process
+        def __init__(self, thread):
+            self.thread = thread
+
+        def join(self, timeout=None):
+            time.sleep(0.15)
+            self.thread.join(timeout)
+
+    told = arm._read_loop
+
+    def read_loop():
+        arm._log_thread = SlowLog(arm._log_thread)
+        told()
+
+    arm._read_loop = read_loop
+    with pytest.raises(SimLost, match="objects"):
+        arm.connect()
+
+
+def test_the_process_is_told_whether_somebody_looks_at_the_overview(tmp_path):
+    said = tmp_path / "watched"
+    arm = SimArm(_arm_cfg(), command=[*_fake_cmd(), "--watched-file", str(said)])
+    arm.connect()
+    try:
+        _wait_until(lambda: said.exists() and said.read_text() == "False")
+
+        def looked() -> bool:
+            with contextlib.suppress(TimeoutError):
+                arm.overview.read_latest(500)
+            return said.read_text() == "True"
+
+        _wait_until(looked)
+        _wait_until(lambda: said.read_text() == "False", timeout=3.0)
+    finally:
+        arm.disconnect(torque_off=True)

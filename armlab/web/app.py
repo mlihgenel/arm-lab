@@ -57,6 +57,8 @@ from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
 from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
+from armlab.sim.scene import SCENES
+from armlab.sim.scene3d import describe
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
 from armlab.web import live, page
@@ -216,6 +218,8 @@ class WorkerLike(Protocol):
     def extra_preview_subscribe(
         self, camera: str, *, width: int, fps: int, callback: Callable[[], None]
     ) -> Callable[[], None]: ...
+
+    def live_pose(self) -> dict[str, dict] | None: ...  # of a simulated arm and its objects
 
 
 # ---------------------------------------------------------------- request origin
@@ -1553,6 +1557,12 @@ def create_app(
     async def robot() -> JSONResponse:
         described = {**dataclasses.asdict(SO101), "can": sorted(SO101.can)}
         return _json(RobotDescription.model_validate(described))
+
+    @app.get("/api/scene3d/{name}")
+    async def scene3d(name: str) -> JSONResponse:
+        if name not in SCENES:
+            return _json({"ok": False, "error": f"There is no scene {name!r}."}, 404)
+        return _json(await run_in_threadpool(describe, name))
 
     @app.get("/api/health")
     async def health() -> JSONResponse:

@@ -28,6 +28,9 @@ class FakeWorker:
         self.jpeg: bytes | None = b"\xff\xd8fake-jpeg\xff\xd9"
         self.camera_error: Exception | None = None
 
+    def live_pose(self):
+        return None
+
     def _answer(self, method: str, cmd_id: str, name: str) -> concurrent.futures.Future:
         self.calls.append((method, cmd_id))
         fut: concurrent.futures.Future = concurrent.futures.Future()
