@@ -61,7 +61,7 @@ from armlab.sim import scenefile
 from armlab.sim.scene import SCENES
 from armlab.sim.scene3d import describe
 from armlab.sim.scenefile import SceneError
-from armlab.sim.scenestore import SceneNotFound, SceneStore
+from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
 from armlab.web import live, page
@@ -1297,6 +1297,124 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         return await answer(lambda: shown(evaluation.close(round_id)))
 
 
+def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
+    """The simulated scenes: files of the user beside the built-in ones. They need no arm."""
+
+    @app.get("/api/scene3d/{name}")
+    async def scene3d(name: str) -> JSONResponse:
+        def drawn() -> dict[str, Any]:
+            if name in SCENES:
+                return describe(name)
+            # What the simulation has, although the file may have been changed since. In setup
+            # mode there is none.
+            setup = runtime.mode_info()["setup"]
+            with contextlib.nullcontext() if setup else runtime.operation() as worker:
+                arm = getattr(worker, "follower", None)
+                used = getattr(arm, "scene_file", None) if worker is not None else None
+                running = used if getattr(arm, "scene_name", None) == name else None
+            return describe(name, running or SceneStore().get(name))
+
+        try:
+            return _json(await run_in_threadpool(drawn))
+        except SceneNotFound as exc:
+            return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneError as exc:
+            return _json({"ok": False, "error": str(exc)}, 422)
+
+    @app.get("/api/scenes")
+    async def scenes() -> JSONResponse:
+        rows = await run_in_threadpool(lambda: SceneStore().list())
+        return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
+
+    scene_check = app.state.scene_check = SceneCheck()
+
+    @app.post("/api/scenes/check")
+    async def check_scene(request: Request) -> JSONResponse:
+        """A scene that need not be saved yet."""
+
+        def check(body: Any) -> dict[str, Any]:
+            if not isinstance(body, dict) or body.keys() != {"scene"}:
+                raise ValueError("body must be {scene}")
+            scene = scenefile.validate(body["scene"])
+            report = scene_check.run({"scene": scenefile.content(scene)})
+            try:
+                SceneStore().keep_check(scenefile.revision(scene), report)
+            except OSError as exc:
+                log.warning("the check of a scene could not be kept: %s", exc)
+            return report
+
+        try:
+            report = await run_in_threadpool(check, _parse_json(await request.body()))
+            return _json({"ok": True, "report": report})
+        except ValueError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        except Refused as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        except ImportError:
+            return _json({"ok": False, "error": "Checking a scene needs MuJoCo."}, 503)
+
+    @app.get("/api/scenes/{name}")
+    async def scene(name: str) -> JSONResponse:
+        def read() -> dict[str, Any]:
+            found = SceneStore().get(name)
+            return {
+                "name": name,
+                "builtin": name in SCENES,
+                "scene": scenefile.content(found),
+                "revision": scenefile.revision(found),
+            }
+
+        return await answer(read, unreadable=422)
+
+    @app.post("/api/scenes/{name}/save")
+    async def save_scene(name: str, request: Request) -> JSONResponse:
+        raw = await request.body()
+
+        def save() -> dict[str, Any]:
+            body = _parse_json(raw)
+            if not isinstance(body, dict) or body.keys() != {"scene", "expected"}:
+                raise ValueError("body must be {scene, expected}")
+            expected = body["expected"]
+            if not isinstance(expected, str | None):
+                raise ValueError("expected must be a revision or null")
+            revision = SceneStore().save(name, scenefile.validate(body["scene"]), expected)
+            return {"ok": True, "revision": revision}
+
+        return await answer(save)
+
+    @app.post("/api/scenes/{name}/copy")
+    async def copy_scene(name: str) -> JSONResponse:
+        def copy() -> dict[str, Any]:
+            store = SceneStore()
+            new = store.free_name(f"{name[:35]}-copy")
+            return {"ok": True, "name": new, "revision": store.copy(name, new)}
+
+        return await answer(copy, unreadable=422)
+
+    @app.post("/api/scenes/{name}/trash")
+    async def trash_scene(name: str) -> JSONResponse:
+        def trash() -> dict[str, Any]:
+            SceneStore().trash(name)
+            return {"ok": True}
+
+        return await answer(trash)
+
+    async def answer(work: Callable[[], dict[str, Any]], unreadable: int = 400) -> JSONResponse:
+        try:
+            return _json(await run_in_threadpool(work))
+        except SceneNotFound as exc:
+            return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneConflict as exc:
+            return _json({"ok": False, "code": "changed", "error": f"{exc}."}, 409)
+        except SceneError as exc:
+            return _json({"ok": False, "error": str(exc)}, unreadable)
+        except ValueError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        except OSError as exc:
+            why = exc.strerror or str(exc)
+            return _json({"ok": False, "error": f"The scene folder cannot be used: {why}."}, 500)
+
+
 def _add_replay_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     """Hand a recorded episode to the worker. Reading it is slow and stays off its thread; only
     ``replay_home`` and ``replay_start`` move the arm."""
@@ -1563,52 +1681,7 @@ def create_app(
         described = {**dataclasses.asdict(SO101), "can": sorted(SO101.can)}
         return _json(RobotDescription.model_validate(described))
 
-    @app.get("/api/scene3d/{name}")
-    async def scene3d(name: str) -> JSONResponse:
-        def drawn() -> dict[str, Any]:
-            if name in SCENES:
-                return describe(name)
-            # What the simulation has, although the file may have been changed since. In setup
-            # mode there is none.
-            setup = runtime.mode_info()["setup"]
-            with contextlib.nullcontext() if setup else runtime.operation() as worker:
-                arm = getattr(worker, "follower", None)
-                used = getattr(arm, "scene_file", None) if worker is not None else None
-                running = used if getattr(arm, "scene_name", None) == name else None
-            return describe(name, running or SceneStore().get(name))
-
-        try:
-            return _json(await run_in_threadpool(drawn))
-        except SceneNotFound as exc:
-            return _json({"ok": False, "error": str(exc)}, 404)
-        except SceneError as exc:
-            return _json({"ok": False, "error": str(exc)}, 422)
-
-    @app.get("/api/scenes")
-    async def scenes() -> JSONResponse:
-        rows = await run_in_threadpool(lambda: SceneStore().list())
-        return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
-
-    scene_check = app.state.scene_check = SceneCheck()
-
-    @app.post("/api/scenes/check")
-    async def check_scene(request: Request) -> JSONResponse:
-        """A scene that need not be saved yet."""
-
-        def check(body: Any) -> dict[str, Any]:
-            if not isinstance(body, dict) or body.keys() != {"scene"}:
-                raise ValueError("body must be {scene}")
-            return scene_check.run({"scene": scenefile.content(scenefile.validate(body["scene"]))})
-
-        try:
-            report = await run_in_threadpool(check, _parse_json(await request.body()))
-            return _json({"ok": True, "report": report})
-        except ValueError as exc:
-            return _json({"ok": False, "error": str(exc)}, 400)
-        except Refused as exc:
-            return _json({"ok": False, "error": str(exc)}, 409)
-        except ImportError:
-            return _json({"ok": False, "error": "Checking a scene needs MuJoCo."}, 503)
+    _add_scene_routes(app, runtime)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:

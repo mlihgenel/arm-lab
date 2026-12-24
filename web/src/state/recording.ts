@@ -16,7 +16,7 @@ export interface RecordForm {
 }
 export interface Dataset {
   name: string; dataset_id: string; root_kind?: string; recording_status?: string; source?: string; task?: string | null;
-  episodes?: number | null; linked?: boolean; imported?: unknown; merged?: unknown;
+  episodes?: number | null; sim_scene?: string | null; linked?: boolean; imported?: unknown; merged?: unknown;
 }
 
 const KEY = "armlab.recordForm"; // the panel at / keeps the same form there

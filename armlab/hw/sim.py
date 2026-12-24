@@ -248,6 +248,16 @@ class SimArm:
         return None if file is None else scenefile.revision(file)
 
     @property
+    def scene_check_failed(self) -> str | None:
+        """Why the task of the user's scene cannot be done, if a check of this version said so."""
+        revision = self.scene_revision
+        kept = None if revision is None else SceneStore().kept_check(revision)
+        if kept is None or kept["ok"]:
+            return None
+        why = next((p.get("message") for p in kept["problems"] if p.get("blocking")), None)
+        return f"This scene does not pass its check. {why or ''}".rstrip()
+
+    @property
     def scene_objects(self) -> tuple[str, str]:
         """What is picked up and what it is put in, as messages call them."""
         file = self.scene_file

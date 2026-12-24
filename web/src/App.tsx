@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { NotYet } from "./pages/NotYet";
 import { Settings } from "./pages/Settings";
+import { Scenes } from "./pages/scenes/Scenes";
 import { StagePage } from "./pages/StagePage";
 import { parseRoute, STAGE_PAGES, useRoute } from "./routes";
 import { Banners } from "./shell/Banners";
@@ -20,7 +21,7 @@ import css from "./App.module.css";
 const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/dev/Gallery")) : null;
 
 export function App() {
-  const { page, moved } = useRoute();
+  const { page, parts, moved } = useRoute();
   const access = usePanel((panel) => panel.access);
   const floats = useWidth(900) && STAGE_PAGES.includes(page);
   useSpaceIsEstop();
@@ -49,7 +50,7 @@ export function App() {
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : <NotYet page={page} />}
+          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : page === "scenes" ? <Scenes open={parts[0]} /> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

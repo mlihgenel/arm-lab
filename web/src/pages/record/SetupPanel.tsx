@@ -6,7 +6,8 @@ import { useConfig, type Config } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { addTo, appendable, diskNeed, formProblems, LIMITS, loadDatasets, setForm, startNew, TASK_LENGTH, useForm, useRecording } from "../../state/recording";
 import { useRobot } from "../../state/robot";
-import { useScenes } from "../../state/scenes";
+import { go } from "../../routes";
+import { useCheckedScene, useSceneFailure, useScenes } from "../../state/scenes";
 import { setSound, useSound } from "../../state/sounds";
 import { text } from "../../text/en";
 import { Button, CheckList, Field, NumberField, Panel, Segmented, type CheckItem } from "../../ui";
@@ -27,13 +28,18 @@ function diskCheck(status: PanelStatus, config: Config | null, seconds: number |
     ? [{ key: "disk", ok: false, label: words.disk, hint: words.diskShort(free, need) }] : [];
 }
 
+const sceneCheck = (failure: ReturnType<typeof useSceneFailure>): CheckItem[] => (failure
+  ? [{ key: "scene", ok: false, label: text.scenes.gate, hint: failure.why, fix: { label: text.scenes.gateOpen, run: () => go(`scenes/${failure.name}`) } }] : []);
+
 function Checks() {
   const status = usePanel((panel) => panel.status);
   const config = useConfig();
   const robot = useRobot();
   const seconds = useForm((form) => form.episode_s);
+  const failure = useSceneFailure();
+  useCheckedScene();
   if (!status) return null;
-  const wrong = [...withReopen(readiness(status, config, robot), status), ...diskCheck(status, config, seconds)].filter(({ ok }) => !ok);
+  const wrong = [...withReopen(readiness(status, config, robot), status), ...diskCheck(status, config, seconds), ...sceneCheck(failure)].filter(({ ok }) => !ok);
   if (wrong.length) return <CheckList items={wrong} />;
   return connected(status.state) && status.state !== "ESTOP" ? <CheckList items={[{ key: "all", ok: true, label: text.operate.allReady }]} /> : null;
 }

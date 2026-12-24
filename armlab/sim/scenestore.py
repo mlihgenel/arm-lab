@@ -1,18 +1,21 @@
 """The user's scenes: ``<data>/scenes/<name>.yaml``, beside the built-in ones.
 
 A scene is never overwritten unseen: who saves says which version was edited. Nothing is deleted:
-``trash`` moves the file to ``scenes/.trash``.
+``trash`` moves the file to ``scenes/.trash``. What the last check of a version said is kept in
+``scenes/.checks``.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from armlab import oscompat, paths
 from armlab.jobs import _file_lock
@@ -20,7 +23,8 @@ from armlab.sim import scene as built_in
 from armlab.sim import scenefile
 from armlab.sim.scenefile import SceneError, SceneFile
 
-TRASH = ".trash"
+TRASH, CHECKS = ".trash", ".checks"
+CHECK_VERSION = 1  # another number when ``scenecheck`` judges differently: old answers end
 
 
 class SceneNotFound(LookupError):
@@ -40,6 +44,8 @@ class SceneRow:
     task: str = ""
     revision: str | None = None  # None: the file cannot be used
     problem: str | None = None
+    modified: float | None = None  # seconds since 1970; None: built in
+    check: dict[str, Any] | None = None  # ``ok`` and ``problems``; None: not checked
 
 
 def _hex(rgba: tuple[float, ...]) -> str:
@@ -144,7 +150,7 @@ class SceneStore:
             if path.name.startswith("."):
                 continue
             try:
-                rows.append(self._row(path.stem, read_scene(path)))
+                rows.append(self._own_row(path))
             except SceneNotFound:  # moved away since the folder was read
                 continue
             except SceneError as exc:
@@ -181,6 +187,37 @@ class SceneStore:
             oscompat.atomic_write_text(path, text)
         return saved
 
+    def free_name(self, wanted: str) -> str:
+        """``wanted``, or the first of ``wanted-2``, ``wanted-3``... that no file has."""
+        name, number = wanted[:40].rstrip("-"), 1
+        while name in built_in.SCENES or _there(self._path(name)):
+            number += 1
+            end = f"-{number}"
+            name = wanted[: 40 - len(end)].rstrip("-") + end
+        return name
+
+    def keep_check(self, revision: str, report: dict[str, Any]) -> None:
+        kept = {"version": CHECK_VERSION, "ok": report["ok"], "problems": report["problems"]}
+        path = self._check_path(revision)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        oscompat.atomic_write_text(path, json.dumps(kept))
+
+    def kept_check(self, revision: str) -> dict[str, Any] | None:
+        """What the check said about this version of a scene; None: it was not checked."""
+        try:
+            kept = json.loads(self._check_path(revision).read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return None
+        if not isinstance(kept, dict) or kept.get("version") != CHECK_VERSION:
+            return None
+        ok, problems = kept.get("ok"), kept.get("problems")
+        if not isinstance(ok, bool) or not isinstance(problems, list):
+            return None
+        return {"ok": ok, "problems": [p for p in problems if isinstance(p, dict)]}
+
+    def _check_path(self, revision: str) -> Path:
+        return self.folder / CHECKS / f"{revision}.json"
+
     def copy(self, name: str, new: str) -> str:
         scene = self.get(name)
         look = "studio" if scene.look == "classic" else scene.look
@@ -206,6 +243,15 @@ class SceneStore:
         if not builtin:
             scenefile.check_name(name)  # a file that a person put there
         return SceneRow(name, builtin, scene.title, scene.task.text, scenefile.revision(scene))
+
+    def _own_row(self, path: Path) -> SceneRow:
+        row = self._row(path.stem, read_scene(path))
+        assert row.revision is not None
+        try:
+            modified = path.stat().st_mtime
+        except OSError:  # moved away since it was read
+            raise SceneNotFound(path.stem) from None
+        return replace(row, modified=modified, check=self.kept_check(row.revision))
 
     def _path(self, name: str) -> Path:
         return self.folder / f"{scenefile.check_name(name)}.yaml"

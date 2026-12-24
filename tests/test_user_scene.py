@@ -258,6 +258,24 @@ def test_the_dataset_keeps_the_scene_file(store, make_rig):  # noqa: F811
     assert rig.worker.datasets()[0]["sim_scene"] == "desk"
 
 
+def test_a_scene_that_fails_its_check_is_not_recorded(store, make_rig):  # noqa: F811
+    rig = make_rig(connect=False)
+    rig.cmd(C.SIM_SCENE, scene="desk")
+    rig.cmd(C.CONNECT)
+    revision = rig.snap().sim_scene_revision
+    warning = {"code": "speed", "object": None, "message": "Too slow.", "blocking": False}
+    far = {"code": "reach", "object": "block", "message": "Too far.", "blocking": True}
+    store.keep_check(revision, {"ok": False, "problems": [warning, far]})
+    refused = rig.start(episodes=1)
+    assert refused.message == "This scene does not pass its check. Too far."
+    assert rig.snap().state is State.IDLE and not rig.worker.datasets()
+    # Another version in the file does not matter: this one is simulated.
+    store.keep_check(store.save("desk", OTHER, revision), {"ok": True, "problems": []})
+    assert "does not pass" in rig.start(episodes=1).message
+    store.keep_check(revision, {"ok": True, "problems": [warning]})
+    _record_one(rig)
+
+
 def test_a_built_in_scene_needs_no_file(make_rig):  # noqa: F811
     rig = make_rig()
     _record_one(rig)

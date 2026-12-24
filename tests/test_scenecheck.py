@@ -386,13 +386,14 @@ def test_a_new_check_cancels_the_old(monkeypatch):
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from armlab.web.app import create_app
     from tests.test_panel_sessions import ORIGIN
     from tests.test_web_app import FakeWorker
 
+    monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path))  # the answer is kept there
     with TestClient(create_app(FakeWorker(), sessions=None), base_url=ORIGIN) as client:
         yield client
 
@@ -400,13 +401,13 @@ def client():
 def test_the_panel_can_ask_for_a_check(client, monkeypatch):
     from armlab.web import scenechecks
 
-    asked = []
+    asked, told = [], {"ok": True, "problems": []}
     monkeypatch.setattr(
-        scenechecks.SceneCheck, "run", lambda self, params: asked.append(params) or {"ok": True}
+        scenechecks.SceneCheck, "run", lambda self, params: asked.append(params) or told
     )
     content = scenefile.content(SCENES["tidy-desk"])
     reply = client.post("/api/scenes/check", json={"scene": content})
-    assert reply.status_code == 200 and reply.json()["report"] == {"ok": True}
+    assert reply.status_code == 200 and reply.json()["report"] == told
     assert asked == [{"scene": content}]
     content["objects"][0]["shape"] = "car"
     wrong = client.post("/api/scenes/check", json={"scene": content})

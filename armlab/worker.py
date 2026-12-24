@@ -2647,6 +2647,8 @@ class Worker:
             return self._err(cmd, ErrorCode.RANGE, full)
         if not clean["append"] and self._recording_path(clean).exists():
             return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
+        if failed := getattr(self.follower, "scene_check_failed", None):
+            return self._err(cmd, ErrorCode.RANGE, failed)
         return None
 
     def _recording_path(self, clean: dict) -> Path:
