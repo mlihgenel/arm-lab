@@ -125,3 +125,36 @@ test("the new scenes are the ones that the agent has checked", () => {
   if (process.env.UPDATE_FIXTURES) writeFileSync(file, `${JSON.stringify(made)}\n`);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(made);
 });
+
+test("nothing starts farther than the agent allows or off the table, whatever is typed or pulled", () => {
+  const values = [-1.2, -0.95, 0, 0.15, 0.9, 1.05, 1.2];
+  const sides = [0, 0.01, 0.5, 0.9, 1.8, 2];
+  for (const table of [0.3, 0.9, 1.75, 2]) {
+    const scene = draft.withTable(desk(), { size: [table, table] });
+    const made = [
+      ...sides.flatMap((side) => [draft.areaSize(scene, "block", side, side), draft.areaSize(scene, "mug", side, 0)]),
+      ...values.flatMap((at) => [draft.typed(scene, "block", at, at), draft.place(scene, "block", at, at), draft.typed(scene, "tray", at, at),
+        draft.stretch(scene, "block", [1, 1], at, at), draft.stretch(draft.typed(scene, "block", at, at), "block", [-1, -1], at, at),
+        draft.withArea(draft.typed(draft.withArea(scene, "block", false), "block", at, at), "block", true),
+        draft.stretch(draft.typed(draft.areaSize(scene, "block", 0, 0), "block", at, at), "block", [Math.sign(at) || 1, Math.sign(at) || 1], at, at)]),
+    ];
+    for (const { objects, containers } of made) {
+      const spots = [...objects.flatMap(({ start }) => [[start.x].flat(), [start.y].flat()]), ...containers.flatMap(({ at }) => at.map((one) => [one]))];
+      spots.forEach((ends, n) => {
+        const middle = n % 2 ? 0 : 0.15;
+        for (const end of ends) {
+          expect(Math.abs(end)).toBeLessThanOrEqual(1);
+          expect(Math.abs(end - middle)).toBeLessThanOrEqual(table / 2);
+        }
+        expect(ends.at(-1)!).toBeGreaterThanOrEqual(ends[0]!);
+      });
+    }
+  }
+});
+
+test("an area that is wider than the table fills it", () => {
+  const { x } = block(draft.areaSize(draft.withTable(desk(), { size: [2, 2] }), "block", 2, 0.1)).start;
+  const [low, high] = x as [number, number];
+  expect(low).toBeLessThan(-0.8);
+  expect(high).toBeGreaterThan(0.95);
+});

@@ -200,6 +200,32 @@ test("Try it does not run an older version when saving is refused", async () => 
   await waitFor(() => expect(location.hash).toBe("#/scenes/edit/other"));
 });
 
+test("Try it stays when something was changed while it saved", async () => {
+  await show();
+  let answer: (reply: Response) => void = () => {};
+  replies["/api/scenes/desk/save"] = () => new Promise((done) => { answer = done; });
+  await act(async () => edits.change((now) => ({ ...now, title: "Other" })));
+  await userEvent.click(button("Try it"));
+  await act(async () => edits.change((now) => ({ ...now, title: "Newest" })));
+  await act(async () => answer(json({ ok: true, revision: "r2" })));
+  expect(posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save"]); // an older version is not run
+  expect(location.hash).toBe("#/scenes/edit/desk");
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+});
+
+test("two quick presses save one copy", async () => {
+  await show();
+  replies["/api/scenes/desk/save"] = () => json({ ok: false, code: "changed", error: "changed" }, 409);
+  await act(async () => edits.change((now) => ({ ...now, title: "Other" })));
+  await userEvent.click(button("Save"));
+  const dialog = within(await screen.findByRole("dialog"));
+  const copy = dialog.getByRole("button", { name: "Save mine as a copy" });
+  fireEvent.click(copy);
+  fireEvent.click(copy);
+  await waitFor(() => expect(location.hash).toBe("#/scenes/edit/other"));
+  expect(posted.filter(({ path }) => path !== "/api/scenes/desk/save").map(({ path }) => path)).toEqual(["/api/scenes/other/save"]);
+});
+
 test("a scene without a title is neither saved nor checked, and says why", async () => {
   await show();
   await userEvent.clear(details().getByLabelText("Title"));

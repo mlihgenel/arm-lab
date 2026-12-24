@@ -3,6 +3,7 @@ import { ARM, CONTAINERS, FARTHEST, isContainer, MOST_PARTS, NEAREST, OBJECTS, T
 // Changes of a scene that is not saved yet. Each gives a new scene and leaves the old one as it is.
 
 const STEP = 0.005;
+const FARTHEST_START = 1; // metres from the arm, along x and y: `Position` in armlab/sim/scenefile.py
 const LEAST_AREA = 0.01;
 const NEW_AREA = 0.05;
 const APART = 0.03; // room for the gripper around something new
@@ -37,16 +38,29 @@ function covers(part: ThingPart | ContainerPart): [number, number] {
   return [(c * length + s * width) / 2, (s * length + c * width) / 2];
 }
 
+/** From where to where something may start that covers `reach` on each side: on the table, and no
+ *  farther than the agent allows. Something too big for the table stays in its middle. */
+function room(scene: SceneFile, axis: 0 | 1, reach: number): [number, number] {
+  const middle = TABLE.middle[axis]!;
+  const free = Math.max(0, scene.table.size[axis] / 2 - reach);
+  const [from, to] = [Math.max(middle - free, -FARTHEST_START), Math.min(middle + free, FARTHEST_START)];
+  return [Math.ceil(from * 1e4 - 1e-6) / 1e4, Math.floor(to * 1e4 + 1e-6) / 1e4];
+}
 /** The nearest place in steps of 5 mm that keeps `reach` around it on the table. */
 function onTable(scene: SceneFile, axis: 0 | 1, value: number, reach: number): number {
-  const middle = TABLE.middle[axis]!;
-  const free = scene.table.size[axis] / 2 - reach;
-  if (free <= 0) return middle;
-  const low = Math.ceil((Math.max(middle - free, -1) - 1e-9) / STEP) * STEP;
-  const high = Math.floor((Math.min(middle + free, 1) + 1e-9) / STEP) * STEP;
-  return tidy(Math.min(Math.max(snap(value), low), high));
+  const [from, to] = room(scene, axis, reach);
+  const low = Math.ceil((from - 1e-9) / STEP) * STEP;
+  const high = Math.floor((to + 1e-9) / STEP) * STEP;
+  return low > high ? tidy((from + to) / 2) : tidy(Math.min(Math.max(snap(value), low), high));
 }
-const spread = (at: number, span: Span): Span => (typeof span === "number" ? at : [tidy(at - half(span)), tidy(at + half(span))]);
+/** The same for a span around `at`. One that is wider than the room fills it. */
+function onTableSpan(scene: SceneFile, axis: 0 | 1, at: number, reach: number, span: Span): Span {
+  if (typeof span === "number") return onTable(scene, axis, at, reach);
+  return spread(onTable(scene, axis, at, reach + half(span)), span, room(scene, axis, reach));
+}
+/** `limits`: never beyond them, not even by rounding. */
+const spread = (at: number, span: Span, [from, to] = [-Infinity, Infinity]): Span =>
+  (typeof span === "number" ? at : [Math.max(tidy(at - half(span)), from), Math.min(tidy(at + half(span)), to)]);
 
 /** Put the middle of a part there: on the table, in steps of 5 mm. */
 export function place(scene: SceneFile, id: string, x: number, y: number): SceneFile {
@@ -54,7 +68,7 @@ export function place(scene: SceneFile, id: string, x: number, y: number): Scene
     const [wide, deep] = covers(part);
     const { start } = part;
     return { ...part, start: {
-      ...start, x: spread(onTable(scene, 0, x, wide + half(start.x)), start.x), y: spread(onTable(scene, 1, y, deep + half(start.y)), start.y),
+      ...start, x: onTableSpan(scene, 0, x, wide, start.x), y: onTableSpan(scene, 1, y, deep, start.y),
     } };
   }, (part) => {
     const [wide, deep] = covers(part);
@@ -77,10 +91,11 @@ export function stretch(scene: SceneFile, id: string, corner: [number, number], 
     const end = onTable(scene, axis, to, reach);
     return corner[axis]! > 0 ? [low, Math.max(end, tidy(low + LEAST_AREA))] : [Math.min(end, tidy(high - LEAST_AREA)), high];
   };
-  return edit(scene, id, (part) => {
+  const next = edit(scene, id, (part) => {
     const [wide, deep] = covers(part);
     return { ...part, start: { ...part.start, x: pull(0, part.start.x, x, wide), y: pull(1, part.start.y, y, deep) } };
   }, (part) => part);
+  return settled(next, id);
 }
 
 export function withArea(scene: SceneFile, id: string, area: boolean): SceneFile {
@@ -104,7 +119,10 @@ function kept(scene: SceneFile, id: string, at: [number, number]): SceneFile {
   const part = find(scene, id)!;
   const reach = covers(part);
   const area = "inner" in part ? [0, 0] : [half(part.start.x), half(part.start.y)];
-  const inside = at.every((value, axis) => Math.abs(value - TABLE.middle[axis]!) <= scene.table.size[axis]! / 2 - reach[axis]! - area[axis]! + 1e-9);
+  const inside = at.every((value, axis) => {
+    const [from, to] = room(scene, axis as 0 | 1, reach[axis]!);
+    return value - area[axis]! >= from - 1e-9 && value + area[axis]! <= to + 1e-9;
+  });
   return inside ? scene : place(scene, id, ...at);
 }
 

@@ -140,6 +140,17 @@ test("a change by another tab is not overwritten", async () => {
   expect(now().scene!.title).toBe("Theirs");
 });
 
+test("a copy is saved once, and one that is refused can be tried again", async () => {
+  await open();
+  const [first, second] = [edits.saveCopy(), edits.saveCopy()];
+  expect(await second).toBeNull();
+  expect(await first).toBe("tidy-desk");
+  expect(sent).toHaveLength(1);
+  vi.stubGlobal("fetch", vi.fn(async () => json({ ok: false, error: "The disk is full." }, 500)));
+  expect(await edits.saveCopy()).toBeNull();
+  expect(now().saving).toBe(false);
+});
+
 test("a draft of an older version says so before it is saved", async () => {
   await open();
   edits.change((scene) => place(scene, "mug", 0.25, 0.1));

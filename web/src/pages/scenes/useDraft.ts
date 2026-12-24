@@ -80,7 +80,7 @@ export const edits = {
   },
   discard() { const { stored, conflict } = get(); if (stored && !conflict) show(stored, { past: [], future: [], tag: "", restored: false }); },
 
-  /** True when the agent has it. Never over a version that this page has not seen. */
+  /** True when the agent has what is on the screen. Never over a version that this page has not seen. */
   async save(): Promise<boolean> {
     const { name, scene, revision, saving, dirty } = get();
     if (!scene || saving) return false;
@@ -90,7 +90,7 @@ export const edits = {
       const saved = await store(name, scene, revision);
       void loadScenes();
       if (get().name === name) show(get().scene!, { stored: scene, revision: saved.revision, restored: false, conflict: false });
-      return true;
+      return get().name === name && !get().dirty; // something may have changed meanwhile
     } catch (error) {
       if (error instanceof ApiError && error.code === "changed") set({ conflict: true });
       else notify({ text: (error as Error).message, source: "scenes" });
@@ -99,9 +99,11 @@ export const edits = {
   },
   /** Under a name of its own; the name, or null. */
   async saveCopy(): Promise<string | null> {
-    const { scene, name } = get();
-    if (!scene) return null;
+    const { scene, name, saving } = get();
+    if (!scene || saving) return null;
+    set({ saving: true });
     const made = await createScene(scene);
+    if (get().name === name) set({ saving: false });
     if (made) forgetDraft(name);
     return made;
   },

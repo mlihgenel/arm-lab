@@ -133,11 +133,11 @@ export class StageRenderer {
   async picture(drawn: Scene3d, places: Places): Promise<string | null> {
     const table = new Table(drawn);
     await table.whole();
+    if (this.host) { table.dispose(); return null; }
+    const others = [this.follower.root, this.leader.root, ...(this.table ? [this.table.root] : [])].filter(({ visible }) => visible);
     try {
-      if (this.host) return null;
       table.setLook(this.theme);
       table.move(places);
-      const others = [this.follower.root, this.leader.root, ...(this.table ? [this.table.root] : [])].filter(({ visible }) => visible);
       for (const other of others) other.visible = false;
       this.world.add(table.root);
       this.look.setTable(true);
@@ -147,12 +147,13 @@ export class StageRenderer {
       this.gl.setPixelRatio(1);
       this.gl.setSize(PICTURE.width, PICTURE.height, false);
       this.gl.render(this.scene, camera);
-      const url = this.gl.domElement.toDataURL("image/jpeg", 0.88); // at once: the canvas forgets it
+      return this.gl.domElement.toDataURL("image/jpeg", 0.88); // at once: the canvas forgets it
+    } finally {
+      table.dispose();
       for (const other of others) other.visible = true;
       this.look.setTable(this.table !== null);
       this.applyQuality();
-      return url;
-    } finally { table.dispose(); }
+    }
   }
   showDraft(draft: Draft3d) {
     if (!this.editing) return;

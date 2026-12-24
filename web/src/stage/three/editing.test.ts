@@ -183,6 +183,18 @@ test("a picture waits for the surface of its table, also when that never comes",
   vi.restoreAllMocks();
 });
 
+test("a picture that fails does not leave the view without its arm", async () => {
+  const parts = renderer as unknown as { follower: { root: Object3D }; gl: { render: () => void }; look: { plane: Object3D } };
+  renderer.edit(null);
+  renderer.detach(canvas.parentElement!);
+  const { render } = parts.gl;
+  parts.gl.render = () => { throw new Error("lost"); };
+  await expect(renderer.picture(draft.drawn, draft.places)).rejects.toThrow("lost");
+  parts.gl.render = render;
+  expect(parts.follower.root.visible).toBe(true);
+  expect(parts.look.plane.position.y).toBe(0);
+});
+
 test("from above one looks through the arm, but only in the editor", () => {
   const print = () => (renderer as unknown as { look: { print: { opacity: number } } }).look.print.opacity;
   expect(print()).toBe(1);

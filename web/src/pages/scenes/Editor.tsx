@@ -64,12 +64,13 @@ function useKeys() {
 function Conflict() {
   const [later, setLater] = useState(false);
   const noControl = useNoControl();
+  const { saving } = useDraft();
   if (later) return <Panel title={words.conflict} tone="glass"><Button size="s" onClick={() => setLater(false)}>{words.keep}…</Button></Panel>;
   const copy = async () => { const name = await edits.saveCopy(); if (name) go(`scenes/edit/${name}`); };
   return (
     <Dialog title={words.conflict} onClose={() => setLater(true)} actions={<>
-      <Button onClick={() => void edits.takeStored()}>{words.take}</Button>
-      <Button variant="primary" tucked why={noControl ?? undefined} onClick={() => void copy()}>{words.keep}</Button></>}>
+      <Button disabled={saving} onClick={() => void edits.takeStored()}>{words.take}</Button>
+      <Button variant="primary" tucked why={noControl ?? undefined} busy={saving} onClick={() => void copy()}>{words.keep}</Button></>}>
       <p>{words.conflictText}</p>
     </Dialog>
   );
