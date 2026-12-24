@@ -280,21 +280,24 @@ export class StageRenderer {
     this.render(); // setSize empties the canvas: never show that
   }
   private render() {
-    const { gl, films, leader, table, host } = this;
-    if (films.size) {
-      const ghost = leader.root.visible;
-      leader.root.visible = false;
-      if (table) table.marks.visible = false;
-      try { shoot(gl, this.scene, films, this.ratio); } finally {
-        leader.root.visible = ghost;
-        if (table) table.marks.visible = true;
-      }
-    }
-    if (host) {
+    const { gl, films, host } = this;
+    try {
+      if (films.size) this.shootFilms();
+      if (!host) return;
       if (films.size) gl.setViewport(0, 0, host.clientWidth, host.clientHeight);
       gl.render(this.scene, this.camera);
+    } finally { gl.shadowMap.autoUpdate = true; }
+  }
+  /** Without what only helps the person. */
+  private shootFilms() {
+    const { leader, table } = this;
+    const ghost = leader.root.visible;
+    leader.root.visible = false;
+    if (table) table.marks.visible = false;
+    try { shoot(this.gl, this.scene, this.films, this.ratio); } finally {
+      leader.root.visible = ghost;
+      if (table) table.marks.visible = true;
     }
-    gl.shadowMap.autoUpdate = true;
   }
   private frameArm() {
     if (!this.host) return;

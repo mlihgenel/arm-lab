@@ -196,3 +196,12 @@ test("a picture of a scene does not disturb the cameras that are shown", async (
   renderer.film(box(400, 300), above, [640, 480]);
   expect(await renderer.picture(cube, {})).toBeNull();
 });
+
+test("a picture that fails leaves the shadows, the leader and the marks as they were", () => {
+  const { renderer, fake, box } = filming();
+  const canvas = box(400, 300);
+  canvas.getContext = () => { throw new Error("lost"); };
+  renderer.setLive(true);
+  expect(() => renderer.film(canvas, above, [640, 480])).toThrow("lost");
+  expect(fake.shadowMap.autoUpdate).toBe(true);
+});

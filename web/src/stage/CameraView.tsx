@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { live } from "../api/live";
 import type { PanelStatus } from "../api/types.gen";
 import { usePanel, useStatus } from "../state/panel";
@@ -62,7 +62,12 @@ function DrawnPicture({ name, seen, size }: { name: string; seen: SceneCamera; s
   const renderer = useLiveRenderer();
   const [width, height] = size;
   useEffect(() => renderer?.film(canvas.current!, seen, [width, height]), [renderer, seen, width, height]);
-  return <canvas ref={canvas} role="img" aria-label={text.ui.pictureOf(name)} className={css.picture} />;
+  // The status can still come while the joint values do not: then this would be a picture of before.
+  const moving = useSyncExternalStore(live.onMoving, live.isMoving);
+  return <>
+    <canvas ref={canvas} role="img" aria-label={text.ui.pictureOf(name)} className={css.picture} hidden={!moving} />
+    {!moving && <p className={css.empty}>{text.camera.waiting}</p>}
+  </>;
 }
 
 export function CameraView({ name, large }: { name: string; large: boolean }) {

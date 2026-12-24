@@ -560,6 +560,19 @@ def test_one_scene_that_was_drawn_differently_warns(tmp_path):
     assert "look" not in codes(compare(b, make(tmp_path, "d", seed=300, side=b_side())).warnings)
 
 
+def test_another_title_or_task_text_is_still_the_same_scene(tmp_path):
+    a = in_look("studio", "oak", scene_id="old")
+    b = in_look("studio", "oak", scene_id="new")
+    task = {"put": "block", "into": "tray"}
+    a["sim"]["file"] |= {"title": "Desk", "task": {"text": "Put it in", **task}}
+    b["sim"]["file"] |= {"title": "My desk", "task": {"text": "Tidy up", **task}}
+    paths = make(tmp_path, "a", side=a), make(tmp_path, "b", seed=100, side=b)
+    assert "look" in codes(compare(*paths).warnings)
+    b["sim"]["file"]["task"]["put"] = "mug"  # another scene
+    paths = make(tmp_path, "c", side=a), make(tmp_path, "d", seed=100, side=b)
+    assert "look" not in codes(compare(*paths).warnings)
+
+
 def b_side():
     return in_look("studio", "oak", scene_id="new")
 

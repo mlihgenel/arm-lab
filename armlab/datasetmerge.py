@@ -235,7 +235,10 @@ def _versions(side: dict[str, Any]) -> dict[str, set[str]]:
         sim = part.get("sim") if isinstance(part, dict) else None
         if isinstance(sim, dict) and isinstance(sim.get("file"), dict):
             if isinstance(known := sim.get("scene_id"), str) and known:
-                found.setdefault(json.dumps(sim["file"], sort_keys=True), set()).add(known)
+                file = {key: value for key, value in sim["file"].items() if key != "title"}
+                if isinstance(task := file.get("task"), dict):  # its text says nothing of the look
+                    file["task"] = {key: value for key, value in task.items() if key != "text"}
+                found.setdefault(json.dumps(file, sort_keys=True), set()).add(known)
     return found
 
 

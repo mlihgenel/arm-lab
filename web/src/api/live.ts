@@ -31,6 +31,8 @@ export class LiveChannel {
   private readonly listeners = new Set<(joints: Joints) => void>();
   private readonly pictures = new Map<string, Picture>();
   private lastJoints: Joints | null = null;
+  private moving = false;
+  private readonly waiting = new Set<() => void>();
   private socket: WebSocket | null = null;
   private asked = "";
   private planned = false;
@@ -53,6 +55,18 @@ export class LiveChannel {
     this.plan();
     if (this.lastJoints) tell(this.lastJoints);
     return () => { this.listeners.delete(tell); this.plan(); };
+  }
+
+  /** Whether the joint values are those of now: some came over the connection that is open. */
+  readonly isMoving = () => this.moving;
+  readonly onMoving = (changed: () => void) => {
+    this.waiting.add(changed);
+    return () => { this.waiting.delete(changed); };
+  };
+  private setMoving(moving: boolean) {
+    if (this.moving === moving) return;
+    this.moving = moving;
+    for (const changed of this.waiting) changed();
   }
 
   private want(): LiveWant {
@@ -78,6 +92,7 @@ export class LiveChannel {
       this.timer = undefined;
       const last = this.socket;
       this.socket = null;
+      this.setMoving(false);
       last?.close();
       return;
     }
@@ -102,6 +117,7 @@ export class LiveChannel {
     mine.onclose = () => {
       if (this.socket !== mine) return;
       this.socket = null;
+      this.setMoving(false);
       this.timer = setTimeout(() => { this.timer = undefined; this.apply(); },
         RECONNECT_S[Math.min(this.retry++, RECONNECT_S.length - 1)]! * 1000);
     };
@@ -114,6 +130,7 @@ export class LiveChannel {
     if (message.kind === JOINTS) {
       this.lastJoints = message.header as unknown as Joints;
       for (const tell of this.listeners) tell(this.lastJoints);
+      this.setMoving(true);
     } else if (message.kind === JPEG) {
       const camera = String(message.header.camera);
       const picture = { jpeg: new Blob([message.payload], { type: "image/jpeg" }), at: performance.now() };

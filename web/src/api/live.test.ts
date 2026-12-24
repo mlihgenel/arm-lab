@@ -129,3 +129,30 @@ test("a hidden tab asks for nothing", async () => {
   await settle();
   expect(socket.want.joints).toBe(30);
 });
+
+test("it is known whether the joint values are those of now", async () => {
+  const changed = vi.fn();
+  const off = live.onMoving(changed);
+  live.joints(() => {});
+  await settle();
+  Socket.all[0]!.open();
+  expect(live.isMoving()).toBe(false); // open, but nothing came yet
+  Socket.all[0]!.onmessage!(message(2, { follower: { gripper: 1 }, leader: {} }));
+  Socket.all[0]!.onmessage!(message(2, { follower: { gripper: 2 }, leader: {} }));
+  expect(live.isMoving()).toBe(true);
+  expect(changed).toHaveBeenCalledTimes(1);
+  Socket.all[0]!.close();
+  expect(live.isMoving()).toBe(false);
+  expect(changed).toHaveBeenCalledTimes(2);
+  off();
+});
+
+test("the values are those of nobody after the last one stopped watching", async () => {
+  const off = live.joints(() => {});
+  await settle();
+  Socket.all[0]!.open();
+  Socket.all[0]!.onmessage!(message(2, { follower: {}, leader: {} }));
+  off();
+  await settle();
+  expect(live.isMoving()).toBe(false);
+});

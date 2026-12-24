@@ -165,6 +165,23 @@ test("a simulated camera is drawn like the 3D view, and its recorded picture can
   expect([...shown]).toEqual(["wrist"]);
 });
 
+test("a simulated camera is not shown with values from before", async () => {
+  renderer.film.mockReset().mockReturnValue(() => {});
+  let moving = false;
+  let tell = () => {};
+  vi.spyOn(live, "isMoving").mockImplementation(() => moving);
+  vi.spyOn(live, "onMoving").mockImplementation((changed) => { tell = changed; return () => {}; });
+  simulated();
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "Show front large" }));
+  expect(within(main()).getByText("Waiting for a picture…")).toBeTruthy();
+  expect(within(main()).queryByRole("img")).toBeNull();
+  moving = true;
+  act(() => tell());
+  expect(within(main()).queryByText("Waiting for a picture…")).toBeNull();
+  expect(within(main()).getByRole("img")).toBeTruthy();
+});
+
 test("a simulated camera that stopped says so instead of being drawn", async () => {
   renderer.film.mockReset().mockReturnValue(() => {});
   simulated();
