@@ -5,7 +5,7 @@ import { emptyPanel, usePanel } from "../state/panel";
 export function status(over: { [K in keyof PanelStatus]?: Partial<PanelStatus[K]> } = {}): PanelStatus {
   return {
     type: "status", v: 1, state: "IDLE", mode: "run", sim: false, sim_scene: null, sim_gripper_turn: null,
-    transitioning: false, generation: 1, worker_stale: false, operator: true, control_free: false, hz: 60,
+    transitioning: false, generation: 1, worker_stale: false, stops: 0, mock: false, operator: true, control_free: false, hz: 60,
     failure_hint: null, message: null, temp_c: {}, voltage_v: {}, ports: {}, calibration: {}, cameras: {}, job: {},
     camera: { preview: "normal", preview_view: "recorded", preview_stale: false, fps: 30, problem: null },
     rest: { available: true, valid: true, positions: {} }, replay: { id: null }, ...over,

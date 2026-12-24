@@ -208,6 +208,9 @@ class ModelStatus(BaseModel):
     attempt: str | None = None  # the last run that moved the arm: its result can be noted
     attempt_end: Literal["time", "stop", "estop", "problem"] | None = None
     attempt_s: float | None = None
+    # `trial` of its `policy_start`: the id of an evaluation round and the number of the try
+    attempt_trial: str | None = None
+    attempt_seed: int | None = None  # where the simulated objects were
 
 
 class ReplayStatus(BaseModel):
@@ -290,10 +293,18 @@ class StatusSnapshot(BaseModel):
     state: State = State.DISCONNECTED
     mode: Literal["setup", "run"] = "run"
     sim: bool = False
+    mock: bool = False  # the demo device: no hardware
+    # How often Stop or E-STOP was pressed, by anyone. A panel that sends the next step by itself
+    # passes the number it knows to `policy_home` and `policy_start`: another one refuses them.
+    stops: int = 0
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
     sim_scene: str | None = None  # "cube" or "pencil"; None with a real arm
     # Whether the simulated object is in its place now; None with a real arm or when not known
     sim_success: bool | None = None
+    sim_scene_id: str | None = None  # changes with everything that is in the scene
+    # Seed of the last `sim_reset` while the arm has not moved since; None until the objects are
+    # in their place and every camera picture shows it
+    sim_seed: int | None = None
     transitioning: bool = False
     switch: SwitchStatus | None = None
     generation: int = 0

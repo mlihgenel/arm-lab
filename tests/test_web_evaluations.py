@@ -1,0 +1,165 @@
+"""The /api/evaluations routes with a real worker on the mock arm."""
+
+from __future__ import annotations
+
+import pytest
+
+from armlab import evaluation, policymodels
+from armlab.protocol import CommandType, State
+from tests.test_web_models import DEMO, RUN, lab, trained  # noqa: F401 (a fixture)
+
+C = CommandType
+
+
+@pytest.fixture
+def world(lab):  # noqa: F811
+    rig, client = lab.rig, lab.client
+    rig.cmd(C.CONNECT)
+    assert client.post(f"/api/models/{DEMO}/load").status_code == 200
+    assert rig.wait_for(lambda s: s.policy.state == "ready", timeout=10)
+    return lab
+
+
+def body(**changes):
+    values = {
+        "title": "First",
+        "models": [DEMO],
+        "places": [1, 2],
+        "seconds": 5,
+        "look_every_s": 2.8,
+        "blind": False,
+    }
+    return {**values, **changes}
+
+
+def make(lab, **changes):  # noqa: F811
+    answer = lab.client.post("/api/evaluations", json=body(**changes))
+    assert answer.status_code == 201, answer.text
+    return answer.json()["round"]
+
+
+def run_one(lab, trial):  # noqa: F811
+    """One real run on the mock arm, ended by Stop."""
+    rig = lab.rig
+    rig.cmd(C.POLICY_HOME, model=DEMO)
+    assert rig.wait_for(lambda s: s.state is State.IDLE and s.policy.at_start, timeout=8)
+    rig.cmd(C.POLICY_START, model=DEMO, seconds=5, look_every_s=2.8, trial=trial)
+    assert rig.wait_for(lambda s: s.job.phase == "running")
+    rig.worker.request_stop("s").result(timeout=1)
+    assert rig.wait_for(lambda s: s.policy.attempt is not None)
+    return rig.worker.snapshot().policy.attempt
+
+
+def note(lab, round_, n, attempt, worked, **more):  # noqa: F811
+    values = {"n": n, "attempt": attempt, "worked": worked, **more}
+    return lab.client.post(f"/api/evaluations/{round_['id']}/try", json=values)
+
+
+def test_a_round_is_made_listed_and_read(lab):  # noqa: F811
+    made = make(lab)
+    assert made["target"] == "mock" and made["scene"] is None
+    assert made["names"] == {DEMO: "Practice model"} and len(made["plan"]) == 2
+    listed = lab.client.get("/api/evaluations").json()
+    (row,) = listed["rounds"]
+    assert (row["id"], row["title"], row["done"], row["total"]) == (made["id"], "First", 0, 2)
+    assert listed["broken"] == []
+    found = lab.client.get(f"/api/evaluations/{made['id']}").json()
+    assert found["round"] == made and found["report"]["left"] == 2
+
+
+def test_the_steps_name_a_trained_model(lab, monkeypatch):  # noqa: F811
+    trained(monkeypatch)
+    made = make(lab, models=[DEMO, RUN])
+    assert made["names"][RUN] == "pencil · 20000 steps"
+
+
+@pytest.mark.parametrize(
+    "wrong, code",
+    [
+        ({"models": ["ffffffffffff"]}, 404),
+        ({"models": []}, 400),
+        ({"places": [1, 1]}, 400),
+        ({"seconds": "long"}, 400),
+        ({"target": "real"}, 400),  # the agent knows which arm it has
+        ({"extra": 1}, 400),
+    ],
+)
+def test_a_wrong_round_is_refused(lab, wrong, code):  # noqa: F811
+    answer = lab.client.post("/api/evaluations", json=body(**wrong))
+    assert answer.status_code == code and answer.json()["error"]
+    assert "\n" not in answer.json()["error"] and "pydantic" not in answer.json()["error"]
+    assert lab.client.get("/api/evaluations").json()["rounds"] == []
+
+
+def test_what_is_no_round_is_refused(lab):  # noqa: F811
+    for wrong in ("[]", "{", "7"):
+        assert lab.client.post("/api/evaluations", content=wrong).status_code == 400
+    for path in ("0" * 12, "nothing"):
+        assert lab.client.get(f"/api/evaluations/{path}").status_code == 404
+        assert lab.client.post(f"/api/evaluations/{path}/close").status_code == 404
+
+
+def test_a_run_is_noted_in_the_round_and_for_the_model(world):
+    round_ = make(world)
+    attempt = run_one(world, f"{round_['id']}/0")
+    answer = note(world, round_, 0, attempt, False, why="grip", note="slipped")
+    assert answer.status_code == 200, answer.text
+    (row,) = answer.json()["round"]["tries"]
+    assert (row["end"], row["why"], row["note"], row["auto"]) == ("stop", "grip", "slipped", False)
+    assert row["seconds"] is not None and answer.json()["report"]["models"][0]["total"] == 1
+    (kept,) = policymodels.tries(DEMO)
+    assert (kept["worked"], kept["target"]) == (False, "mock")
+    # corrected after the model was let go: the agent no longer knows that run, the round does
+    world.client.post("/api/models/unload")
+    answer = note(world, round_, 0, attempt, True)
+    (again,) = answer.json()["round"]["tries"]
+    assert again["worked"] is True and again["seconds"] == row["seconds"] and again["why"] is None
+    assert [t["worked"] for t in policymodels.tries(DEMO)] == [True]
+    assert note(world, round_, 0, attempt, None).status_code == 200
+    assert policymodels.tries(DEMO) == []
+
+
+def test_only_the_run_of_that_try_can_be_noted(world):
+    round_ = make(world)
+    attempt = run_one(world, None)  # a free try, not one of the round
+    assert note(world, round_, 0, attempt, True).status_code == 409
+    attempt = run_one(world, f"{round_['id']}/1")
+    assert note(world, round_, 0, attempt, True).status_code == 409
+    assert note(world, round_, 1, "0" * 12, True).status_code == 409
+    assert evaluation.read(round_["id"]).tries == [] and policymodels.tries(DEMO) == []
+
+
+def test_a_round_of_another_arm_takes_no_result(world, monkeypatch):
+    round_ = make(world)
+    attempt = run_one(world, f"{round_['id']}/0")
+    kept = evaluation.read(round_["id"]).model_copy(update={"target": "real"})
+    evaluation._write(kept)
+    answer = note(world, round_, 0, attempt, True)
+    assert answer.status_code == 409 and "arm" in answer.json()["error"]
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"worked": 1}, {"why": "ghosts"}, {"n": "0"}, {"n": True}, {"n": 5}, {"auto": True}, {"x": 1}],
+)
+def test_a_wrong_result_is_refused(world, wrong):
+    round_ = make(world)
+    attempt = run_one(world, f"{round_['id']}/0")
+    values = {"n": 0, "attempt": attempt, "worked": False, **wrong}
+    answer = world.client.post(f"/api/evaluations/{round_['id']}/try", json=values)
+    assert answer.status_code in (400, 409), answer.text
+    assert evaluation.read(round_["id"]).tries == []
+
+
+def test_a_round_is_ended_early(lab):  # noqa: F811
+    round_ = make(lab)
+    answer = lab.client.post(f"/api/evaluations/{round_['id']}/close")
+    assert answer.status_code == 200 and answer.json()["round"]["closed_at"]
+    assert lab.client.get("/api/evaluations").json()["rounds"][0]["closed_at"]
+
+
+def test_a_free_try_keeps_which_arm_it_was(world):
+    attempt = run_one(world, None)
+    answer = world.client.post(f"/api/models/{DEMO}/try", json={"attempt": attempt, "worked": True})
+    assert answer.status_code == 200
+    assert [t["target"] for t in policymodels.tries(DEMO)] == ["mock"]

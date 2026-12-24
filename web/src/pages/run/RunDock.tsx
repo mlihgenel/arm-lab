@@ -1,27 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { command } from "../../state/arm";
 import { modelRequest, nextStep, policyOf, useChosen, useModels, useReadModels, type StepKey } from "../../state/models";
 import { usePanel } from "../../state/panel";
+import { useRoundId } from "../../state/rounds";
 import { text } from "../../text/en";
-import { Button, Dialog } from "../../ui";
+import { Button } from "../../ui";
 import { MainButton, useSettled } from "../operate/Dock";
 import css from "../operate/Operate.module.css";
+import { RoundDock } from "./RoundDock";
+import { Safe } from "./Safe";
 
 const words = text.run;
 const MOVES: readonly StepKey[] = ["home", "start"];
 
-/** Asked before the model moves the arm for the first time. It goes when that step is over. */
-function Safe({ over, onYes, onClose }: { over: boolean; onYes: () => void; onClose: () => void }) {
-  useEffect(() => { if (over) onClose(); }, [over, onClose]);
-  return (
-    <Dialog title={words.safeTitle} onClose={onClose} actions={<>
-      <Button onClick={onClose}>{text.record.ask.cancel}</Button>
-      <Button variant="primary" onClick={onYes}>{words.safeYes}</Button></>}>{words.safe}</Dialog>
-  );
-}
-
 /** One button is always the next step: download, load, connect, go to the start, start. */
 export function RunDock() {
+  return useRoundId() === null ? <FreeDock /> : <RoundDock />;
+}
+
+function FreeDock() {
   const panel = usePanel();
   const models = useModels();
   const { id, row } = useChosen();
@@ -48,7 +45,8 @@ export function RunDock() {
   const still = policy?.state === "ready" && !["running", "thinking", "moving"].includes(step.key);
   const attempt = still ? policy.attempt : null;
   const ended = still ? policy.message || (attempt && policy.attempt_end ? words.ended[policy.attempt_end]!(Math.round(policy.attempt_s ?? 0)) : "") : "";
-  const ask = Boolean(attempt && row && status?.operator && !row.tries.some((one) => one.id === attempt));
+  const round = still ? policy.attempt_trial?.split("/")[0] : null; // the last run was a try of a round: it is answered there
+  const ask = Boolean(attempt && !round && row && status?.operator && !row.tries.some((one) => one.id === attempt));
   async function note(worked: boolean) {
     setNoting(true);
     await modelRequest(`${encodeURIComponent(id!)}/try`, { attempt, worked });
@@ -59,6 +57,7 @@ export function RunDock() {
       <strong>{ask ? words.ask : text.operate.states[status?.state ?? "CONNECTING"]}</strong>
       {ended && <span>{ended}</span>}
       {step.why ? <span>{step.why}</span> : !ended && words.notes[step.key] && <span>{words.notes[step.key]}</span>}
+      {round && <a href={`#/run/round/${round}`}>{text.round.back}</a>}
     </div>
     {ask && <>
       <Button size="l" busy={noting} onClick={() => void note(true)}>{words.worked}</Button>

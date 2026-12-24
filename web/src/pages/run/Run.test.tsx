@@ -30,6 +30,7 @@ beforeEach(() => {
     if (path === "/api/config") return json({ generation: 1, mode: "run", cameras: {}, loop: { record_hz: 30 } });
     if (path === "/api/datasets") return json({ datasets: [] });
     if (path === "/api/models") return json({ ok: true, models });
+    if (path === "/api/evaluations") return json({ rounds: [], broken: [] });
     if (path === "/api/stop") { sent.push("STOP"); return ack("stop"); }
     if (path.startsWith("/api/models/")) {
       const what = path.slice("/api/models/".length);
@@ -113,12 +114,26 @@ test("Stop is there while the model runs, with the time", async () => {
 test("after a run it asks whether it worked, and keeps the answer once", async () => {
   await show({ policy: ended });
   expect(dock().getByText("The time was up after 25 s. The arm holds its position.")).toBeTruthy();
-  models = [{ ...a, tries: [{ id: "t1", worked: true }] }];
+  models = [{ ...a, tries: [{ id: "t1", worked: true, target: "real" }] }];
   await userEvent.click(button("It worked"));
   expect(sent).toEqual(["aaa/try"]);
   expect(args).toEqual([{ attempt: "t1", worked: true }]);
   await waitFor(() => expect(dock().queryByRole("button", { name: "It worked" })).toBeNull());
-  expect(screen.getByText("1 of 1 worked")).toBeTruthy();
+  expect(screen.getByText("Real arm: 1 of 1 worked")).toBeTruthy();
+});
+test("tries of the real and the simulated arm are counted apart", async () => {
+  const tries = (target: string, ...worked: boolean[]) => worked.map((one, i) => ({ id: `${target}${i}`, worked: one, target }));
+  models = [{ ...a, tries: [...tries("sim", true, true), ...tries("real", false, true, false), ...tries("unknown", true)] }];
+  await show();
+  expect(screen.getByText("Real arm: 1 of 3 worked")).toBeTruthy();
+  expect(screen.getByText("Simulation: 2 of 2 worked")).toBeTruthy();
+  expect(screen.getByText("Arm not noted: 1 of 1 worked")).toBeTruthy();
+});
+test("a long list of models can be searched", async () => {
+  models = Array.from({ length: 9 }, (_, i) => ({ ...a, id: `m${i}`, dataset: i === 4 ? "cube" : `pencil${i}` }));
+  await show();
+  await userEvent.type(screen.getByLabelText("Find a model"), "CUB");
+  expect(within(screen.getByLabelText("Model")).getAllByRole("option").map((one) => (one as HTMLOptionElement).value)).toEqual(["m0", "m4"]); // the chosen one stays
 });
 test("the next try never starts by itself", async () => {
   await show({ policy: ended });

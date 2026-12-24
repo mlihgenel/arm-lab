@@ -101,9 +101,13 @@ export interface StatusSnapshot {
     | "ESTOP";
   mode: "setup" | "run";
   sim: boolean;
+  mock: boolean;
+  stops: number;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   sim_success: boolean | null;
+  sim_scene_id: string | null;
+  sim_seed: number | null;
   transitioning: boolean;
   switch: SwitchStatus | null;
   generation: number;
@@ -260,6 +264,8 @@ export interface ModelStatus {
   attempt: string | null;
   attempt_end: ("time" | "stop" | "estop" | "problem") | null;
   attempt_s: number | null;
+  attempt_trial: string | null;
+  attempt_seed: number | null;
 }
 /**
  * The recorded episode that can be played on the simulated arm.
@@ -334,9 +340,13 @@ export interface PanelStatus {
     | "ESTOP";
   mode: "setup" | "run";
   sim: boolean;
+  mock: boolean;
+  stops: number;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   sim_success: boolean | null;
+  sim_scene_id: string | null;
+  sim_seed: number | null;
   transitioning: boolean;
   switch: SwitchStatus | null;
   generation: number;

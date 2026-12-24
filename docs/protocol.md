@@ -89,13 +89,18 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/training/{id}/metrics` | The loss history kept on this computer: `{points, spacing, first, steps, bad}`, at most 500 points `{step, time, loss, l1, lr}` `spacing` steps apart, and one more between two of them where a loss was not a number; a `loss` that was not a number is null, and `bad` counts them all. No Hugging Face request |
 | GET | `/api/training/{id}/log?tail=200` | The end of a training's output |
 | POST | `/api/training/{id}/cancel` | Stop a training |
-| GET | `/api/models` | `{models}`: the finished models that this arm may run, each with `id` (of its training), `dataset`, `steps`, `finished_at`, `downloaded`, `problem` (why this device cannot run it), `calibration_known` (false: the recordings do not say which calibration the arm had, so it cannot be compared), `job` (its newest download: `id`, `state`, `progress`, `message`) and `tries` (`id`, `worked`, `seconds`, `end`, `at`) |
+| GET | `/api/models` | `{models}`: the finished models that this arm may run, each with `id` (of its training), `dataset`, `steps`, `finished_at`, `downloaded`, `problem` (why this device cannot run it), `calibration_known` (false: the recordings do not say which calibration the arm had, so it cannot be compared), `job` (its newest download: `id`, `state`, `progress`, `message`) and `tries` (`id`, `worked`, `seconds`, `end`, `at`, `target`: `real`, `sim`, `mock`, or `unknown` for a result from before this was kept) |
 | POST | `/api/models/{id}/download` | Queue the download of a model and of its recordings' joint values, 202 `{job}` |
 | POST | `/api/models/{id}/load` | Start the process of a downloaded model; `policy` in the status says when it is ready. Moves nothing. Refused with 409 while a recording or a model runs |
 | POST | `/api/models/unload` | End the process of the loaded model |
 | POST | `/api/replay/load` | `{dataset, dataset_id, episode}` (counted from 0): read an episode for `replay_home` and `replay_start`; `replay` in the status shows it. Moves nothing. 400 when it cannot be played, 409 when not now or, with `code: "unsupported"`, not on this device |
 | POST | `/api/replay/unload` | Let go of the loaded episode |
 | POST | `/api/models/{id}/try` | `{attempt, worked}`: note the result of the last run (`policy.attempt`) |
+| GET | `/api/evaluations` | `{rounds, broken}`: the evaluation rounds, newest first (`id`, `title`, `target`, `created_at`, `closed_at`, number of `models`, `done` and `total` tries), and the names of the files that cannot be read |
+| POST | `/api/evaluations` | `{title, models, places, seconds, look_every_s, blind}`: make a round of tries, 201 `{round, report}`. One to four models; every model gets every place (1 to 100 numbers) once, in a mixed order that is fixed now. The agent adds `target`, and in the simulation (which must be connected) the `scene` and a `seed` for every place. `blind` mixes the order of `models` too |
+| GET | `/api/evaluations/{id}` | `{round, report}`: the whole round with its `plan` and `tries`; per model the results with a 95% Wilson range, the median time and the reasons; for two models the places where they differ and the exact McNemar `p`; `few`: a model has fewer than 20 tries |
+| POST | `/api/evaluations/{id}/try` | `{n, attempt, worked, why?, note?, auto?}`: the result of the run that was started with `trial` `<id>/<n>`. `worked: null`: it does not count and the try comes again. The same `attempt` again corrects its result; another run cannot replace it. `why`: `reach`, `grip`, `drop`, `miss`, `help` or `other`. Refused with 409 for a run of another try, arm or scene. Also counts for the model |
+| POST | `/api/evaluations/{id}/close` | End the round early. Its results stay |
 | POST | `/api/shutdown` | Shut the agent down cleanly (close the dataset, park); used by `armlab stop`. The agent answers until the arm is released, so `/api/estop` and `stop` end the park; other commands are refused. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
 | GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off, or when four are open in this browser: the other connections stay free for requests such as E-STOP) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
@@ -158,7 +163,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
 | `sim_scene` | `scene`: `cube` or `pencil` | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
-| `sim_reset` | — | put the simulated cube at rest in a new random place, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
+| `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
@@ -169,8 +174,8 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `record_start` with `"review": true` | (with the other `record_start` arguments; default `false`) | an episode that ends by time or with `record_next` waits in the phase `review` before it is saved: `record_next` keeps it, `record_rerecord` discards it. The arm goes on following. The take waits in memory (or in unfinished video files), so a power cut loses it; a stop, an E-STOP, a fault, a closed tab and the end of the agent save it |
 | `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode, or the take that waits in `review` |
 | `record_stop` | `{"expected_phase_token"?, "keep"?}` | close the session, saving an episode that has enough frames, or the take that waits in `review`. `"keep": false` discards it |
-| `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
-| `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
+| `policy_home` | `{"model": id, "stops"?}` | move slowly to the pose the recordings of the loaded model began in |
+| `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10, "stops"?}`, for a try of an evaluation round also `"trial": "<round id>/<n>"` and, in the simulation, `"seed"` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
 | `replay_home` | `{"replay": id}` | move slowly to the first pose of the loaded episode. Simulated and mock arm only, a real arm answers `unsupported` |
 | `replay_start` | `{"replay": id}` | play the loaded episode: its recorded goals, at its own speed, no joint faster than `policy_max_speed`. `busy` unless `replay.at_start`. The simulated cube is first put where it was. `stop`, `estop` and the end of the episode all hold the arm in place with torque on. Simulated and mock arm only, a real arm answers `unsupported` |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded", "angle"?: "behind"\|"side"\|"top"}` | any subset; applied while running, recording is not affected; `view` and `angle` are simulation only |
@@ -278,7 +283,9 @@ A command that the current state does not list is refused with `busy` (`camera_r
   (`none`, `loading`, `ready` or `failed`), `device`, `answer_ms`, `at_start` and `start_problem`
   (`calibration`, `camera` or `not_at_start`: why `policy_start` would be refused now). After a run
   `attempt` is its id, `attempt_s` its length and `attempt_end` how it ended: `time`, `stop`, `estop`
-  or `problem`, with the reason in `message`. The arm is held at once when the model's process fails
+  or `problem`, with the reason in `message`. `attempt_trial` is the `trial` it was started with, and
+  `attempt_seed` tells where the simulated objects were: another seed than the one asked for when
+  the arm was in the way. The arm is held at once when the model's process fails
   or the operator tab goes away. When only new plans or fresh camera frames are missing, the plan at
   hand is played to its end and the arm is held half a second later.
 - `replay` describes the recorded episode that is loaded: `id` (the commands name it), `dataset`,
@@ -298,11 +305,18 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   named in the warning and reopened by the agent, but during a recording only by `camera_reconnect`; no
   episode is recorded until it delivers frames again. `preview_fps` is the rate of its live pictures on
   `/ws/live`; null while nobody looks, and for the primary camera (that is `camera.fps`).
+- `mock` is true for the demo device, which has no hardware.
+- `stops` counts how often Stop or E-STOP was pressed, by any client. A client that sends the next
+  step by itself passes the number it knows as `stops` to `policy_home` and `policy_start`: after
+  another stop they answer `busy`, so nobody's stop is followed by a move that was on its way.
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
 - `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
   `sim_success` says whether its object is in its place now, also outside a recording; null with a
   real arm or when it is not known.
+- `sim_scene_id` changes with everything that is in the simulated scene; null while disconnected and
+  with a real arm. `sim_seed` is the `seed` of the last `sim_reset`, once the objects are in their
+  place and every camera picture shows it; null again as soon as the arm starts to move.
 - `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
   `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
   selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.

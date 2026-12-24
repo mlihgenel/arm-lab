@@ -33,6 +33,8 @@ GRACE_S = 0.5  # how long the last goal is held for a plan that is late
 FIRST_PLAN_S = 3.0
 STUCK_S = 10.0  # a model that has not answered for this long will not
 CLOSE_S = 2.0
+POLICY_SECONDS = (1.0, 300.0)  # how long one run of a model may take
+POLICY_LOOK_S = (0.3, 10.0)  # how often it may look at the camera again
 
 
 @dataclass(frozen=True)
@@ -295,8 +297,12 @@ class PolicyRun:
         max_speed: float,
         position: Positions,
         now: float,
+        trial: str | None = None,
+        scene_seed: int | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
+        self.trial = trial  # for which try of an evaluation round
+        self.scene_seed = scene_seed  # where the simulated objects were
         self.model = model
         self.seconds, self.look_every_s, self.max_speed = seconds, look_every_s, max_speed
         self.began: float | None = None  # when the first plan came

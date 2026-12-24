@@ -31,10 +31,10 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from armlab import hfjobs, hub, hublogin, policymodels, targets, training, trainruns
+from armlab import evaluation, hfjobs, hub, hublogin, policymodels, targets, training, trainruns
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
-from armlab.config import SafetyConfig
+from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
 from armlab.jobs import busy_dataset, mask, mask_job
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
@@ -981,6 +981,19 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
         return await answer(request, "start")
 
 
+def _trained_models() -> dict[str, dict]:
+    """The finished trainings whose model was seen whole on Hugging Face, newest first."""
+    return {
+        run["id"]: run
+        for run in training.RunStore().list()
+        if run["output_state"] == "verified" and run["output_revision"]
+    }
+
+
+def _arm_kind(device: DeviceConfig) -> str:
+    return "sim" if device.is_sim else "mock" if device.is_mock else "real"
+
+
 def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     """Trained models that this arm can run. Only the control thread moves the arm: these routes
     fetch a model, hand its process to the worker, and note how a try went."""
@@ -1000,14 +1013,6 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
             return reply(409, error=str(exc))
 
-    def trained() -> dict[str, dict]:
-        """The finished trainings whose model was seen whole on Hugging Face, newest first."""
-        return {
-            run["id"]: run
-            for run in training.RunStore().list()
-            if run["output_state"] == "verified" and run["output_revision"]
-        }
-
     def here(run: dict) -> dict | None:
         found = policymodels.read(run["id"])
         return found if found and found["revision"] == run["output_revision"] else None
@@ -1024,7 +1029,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         with runtime.operation() as worker:
             device = worker.device
         rows, pulled = [], downloads()
-        for run_id, run in trained().items():
+        for run_id, run in _trained_models().items():
             found, job = here(run), pulled.get(run_id)
             problems = policymodels.device_problems(found, device) if found else []
             rows.append(
@@ -1061,7 +1066,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         return {"models": rows}
 
     def download(run_id: str) -> dict:
-        run = trained()[run_id]
+        run = _trained_models()[run_id]
         last = downloads().get(run_id)
         if last and last["state"] in ("queued", "running"):
             raise Refused("This model is being downloaded already.")
@@ -1081,7 +1086,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
             if run_id == policymodels.PRACTICE and policymodels.has_practice(worker.device):
                 model = policymodels.practice(runtime.faults)
             else:
-                run = trained()[run_id]
+                run = _trained_models()[run_id]
                 found = here(run)
                 if found is None:
                     raise Refused("Download this model first.")
@@ -1106,11 +1111,11 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         if not isinstance(body["attempt"], str) or not isinstance(body["worked"], bool):
             raise ValueError("body must be {attempt, worked}")
         with runtime.operation() as worker:
-            policy = worker.snapshot().policy
+            policy, target = worker.snapshot().policy, _arm_kind(worker.device)
         if policy.model != run_id or policy.attempt != body["attempt"]:
             raise Refused("Only the last run can be noted.")
         end = policy.attempt_end
-        policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end)
+        policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end, target)
         return {}
 
     @app.get("/api/models")
@@ -1133,6 +1138,154 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
     async def note_try(run_id: str, request: Request) -> JSONResponse:
         raw = await request.body()
         return await answer(lambda: note(run_id, _parse_json(raw)))
+
+
+def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
+    """Rounds of tries. The browser starts each run with the same commands as a free try; these
+    routes keep the plan and the results, and check that a result belongs to the try it is for."""
+
+    def reply(status: int, **body) -> JSONResponse:
+        if "error" in body:
+            body["error"] = mask_job(body["error"], {}, jobs.store.folder)
+        return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
+
+    async def answer(call: Callable[[], dict], status: int = 200) -> JSONResponse:
+        try:
+            return reply(status, **await run_in_threadpool(call))
+        except KeyError as exc:
+            missing = "model" if str(exc.args[0]).startswith("model ") else "round"
+            return reply(404, error=f"There is no such {missing}.")
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            where = ".".join(str(part) for part in first["loc"])
+            why = first["msg"].removeprefix("Value error, ")
+            return reply(400, error=f"{where}: {why}" if where else why)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
+            return reply(409, error=str(exc))
+
+    def shown(round_: evaluation.Round) -> dict:
+        return {"round": round_.model_dump(mode="json"), "report": evaluation.report(round_)}
+
+    def fields(body: Any, allowed: set[str]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise ValueError("the body must be an object")
+        if extra := sorted(body.keys() - allowed):
+            raise ValueError(f"unknown field: {extra[0]}")
+        return body
+
+    def scene_of(worker) -> dict[str, Any] | None:
+        if not worker.device.is_sim:
+            return None
+        snap = worker.snapshot()
+        if snap.sim_scene_id is None:
+            return None
+        return {
+            "name": snap.sim_scene,
+            "scene_id": snap.sim_scene_id,
+            "gripper_turn": snap.sim_gripper_turn,
+        }
+
+    def listed() -> dict:
+        rounds, broken = evaluation.rounds()
+        return {
+            "rounds": [
+                {
+                    **r.model_dump(
+                        mode="json", include={"id", "title", "target", "created_at", "closed_at"}
+                    ),
+                    "models": len(r.models),
+                    "done": len(evaluation.counted(r)),
+                    "total": len(r.plan),
+                }
+                for r in rounds
+            ],
+            "broken": broken,
+        }
+
+    def create(body: Any) -> dict:
+        wanted = {"title", "models", "places", "seconds", "look_every_s", "blind"}
+        values = fields(body, wanted)
+        with runtime.operation() as worker:
+            device, scene = worker.device, scene_of(worker)
+        if device.is_sim and scene is None:
+            raise Refused("Connect the simulated arm first: a round belongs to its scene.")
+        known, names = _trained_models(), {}
+        models = values.get("models")
+        for model in models if isinstance(models, list) else []:
+            if not isinstance(model, str):
+                raise ValueError("models must be ids")
+            if model == policymodels.PRACTICE and policymodels.has_practice(device):
+                names[model] = "Practice model"
+            elif model in known:
+                run = known[model]
+                names[model] = f"{run['dataset']} · {run['spec']['steps']} steps"
+            else:
+                raise KeyError(f"model {model}")
+        spec = evaluation.RoundSpec(**values, target=_arm_kind(device), scene=scene, names=names)
+        return shown(evaluation.create(spec))
+
+    def note(round_id: str, body: Any) -> dict:
+        values = dict(fields(body, {"n", "attempt", "worked", "why", "note", "auto"}))
+        round_, n = evaluation.read(round_id), values.pop("n", None)
+        if type(n) is not int or not 0 <= n < len(round_.plan):
+            raise ValueError("The round has no such try.")
+        for name, fits in (("worked", (bool, type(None))), ("auto", (bool,))):
+            if not isinstance(values.get(name, False), fits):
+                raise ValueError(f"{name} must be true or false")
+        if values.get("auto") and round_.target != "sim":
+            raise ValueError("Only the simulation can say whether a try worked.")
+        attempt, model = values.get("attempt"), round_.plan[n].model
+        before = next((t for t in round_.tries if t.attempt == attempt), None)
+        if before is not None:  # a correction: the agent may have forgotten that run
+            measured = before.model_dump(include={"seconds", "end", "seed"})
+        else:
+            with runtime.operation() as worker:
+                policy = worker.snapshot().policy
+                target, scene = _arm_kind(worker.device), scene_of(worker)
+            if attempt is None or policy.attempt != attempt or policy.model != model:
+                raise Refused("Only the last run can be noted.")
+            if policy.attempt_trial != f"{round_id}/{n}":
+                raise Refused("That run was not made for this try of the round.")
+            if target != round_.target:
+                raise Refused("The round was made for another arm.")
+            wanted = round_.scene and round_.scene.model_dump()
+            if values.get("worked") is not None and scene != wanted:
+                raise Refused("The scene is not the one of the round, so the try cannot count.")
+            measured = {
+                "seconds": policy.attempt_s,
+                "end": policy.attempt_end,
+                "seed": policy.attempt_seed,
+            }
+        result = evaluation.TryResult(**values, **measured)
+        round_ = evaluation.note(round_id, n, result)
+        policymodels.note(
+            model, result.attempt, result.worked, result.seconds, result.end, round_.target
+        )
+        return shown(round_)
+
+    @app.get("/api/evaluations")
+    async def list_evaluations() -> JSONResponse:
+        return await answer(listed)
+
+    @app.post("/api/evaluations")
+    async def create_evaluation(request: Request) -> JSONResponse:
+        raw = await request.body()
+        return await answer(lambda: create(_parse_json(raw)), 201)
+
+    @app.get("/api/evaluations/{round_id}")
+    async def read_evaluation(round_id: str) -> JSONResponse:
+        return await answer(lambda: shown(evaluation.read(round_id)))
+
+    @app.post("/api/evaluations/{round_id}/try")
+    async def note_evaluation(round_id: str, request: Request) -> JSONResponse:
+        raw = await request.body()
+        return await answer(lambda: note(round_id, _parse_json(raw)))
+
+    @app.post("/api/evaluations/{round_id}/close")
+    async def close_evaluation(round_id: str) -> JSONResponse:
+        return await answer(lambda: shown(evaluation.close(round_id)))
 
 
 def _add_replay_routes(app: FastAPI, runtime: AgentRuntime) -> None:
@@ -1678,6 +1831,7 @@ def create_app(
         _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
         _add_model_routes(app, runtime, jobs)
+        _add_evaluation_routes(app, runtime, jobs)
     _add_replay_routes(app, runtime)
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)

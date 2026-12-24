@@ -3,6 +3,7 @@ import type { CommandType, PanelStatus } from "../../api/types.gen";
 import { command, refusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
 import { usePanel, useStatus } from "../../state/panel";
+import { endRunAll, useRounds } from "../../state/rounds";
 import { text } from "../../text/en";
 import { Button } from "../../ui";
 import css from "./Operate.module.css";
@@ -90,10 +91,11 @@ export function Dock({ page }: { page: Page }) {
   const settled = useSettled(useStatus((status) => `${state} ${status.job.phase} ${status.replay.id} ${status.replay.at_start}`, ""));
   const discards = useStatus((status) => status.job.phase === "recording", false);
   const changing = useStatus(switching, false);
+  const runAll = useRounds((rounds) => rounds.runAll); // also between two tries, when nothing moves
   const moving = state === "REPLAY" || state === "PARKING";
   const recording = ["RECORDING", "RESETTING", "SAVING", "TELEOP", "POLICY"].includes(state);
   return <>
     {changing ? <Switching /> : page === "run" ? <RunDock /> : page === "record" && !(replay && moving) ? <RecordDock settled={settled} /> : replay && !recording ? <ReplayDock settled={settled} /> : <Actions settled={settled} />}
-    <Button size="l" className={css.stop} disabled={!stoppable(state) && !changing} onClick={() => void stop()}>{discards ? text.stop.discard : text.stop.label}</Button>
+    <Button size="l" className={css.stop} disabled={!stoppable(state) && !changing && !runAll} onClick={() => { endRunAll(); void stop(); }}>{discards ? text.stop.discard : text.stop.label}</Button>
   </>;
 }

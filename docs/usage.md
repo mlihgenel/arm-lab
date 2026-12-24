@@ -602,6 +602,30 @@ that moved. Try the first runs with an empty table, a short time and a hand near
 
 Only ACT models can run. On the mock device a practice model turns the base from side to side.
 
+#### Compare models with an evaluation round
+
+One good try says little about a model. On the **Run** page of the new panel (`/next`), **New round**
+gives one to four models the same number of tries and keeps every result:
+
+1. Choose the models, how many tries each one gets and how long a try lasts. With a real arm, mark
+   that many places on the table and number them. **Hide which model is which** shows only "Model 1"
+   and "Model 2" until the round is over, so that hopes do not decide what counts as a success.
+2. For each try the panel says where the object goes. Put it there, press **Go to start** and
+   **Start**, then **It worked** or **It did not** with the reason. On the real arm nothing moves
+   without your press. A try that was spoiled can be marked **This try does not count** and comes
+   again; so does a try whose model stopped because of a problem.
+3. In the simulation the object is put in its place for you, the same places for every model.
+   **Run all** does the remaining tries one after the other while the page is open, and the
+   simulation says whether the object is where it belongs. **Stop**, an E-STOP, a lost connection or
+   a problem ends it.
+
+A round can be left and continued later; click a finished try to correct it. The report shows the
+success rate of each model with the range the true rate is likely in, and for two models at how many
+places one did better and whether that can be chance. With fewer than 20 tries for each model it is
+only a hint. **Export CSV** and **Export JSON** save the round; the original is a file in
+`evaluations` in the state folder. A simulated round belongs to its scene: after a change of the
+scene or of the gripper's turn it cannot go on until that is changed back.
+
 ### Replay an episode in simulation
 
 On a dataset's page, choose an episode under **Replay** and select **Replay in simulation**. This

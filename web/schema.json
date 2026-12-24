@@ -1000,6 +1000,28 @@
             }
           ],
           "default": null
+        },
+        "attempt_trial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attempt_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "type": "object",
@@ -1014,7 +1036,9 @@
         "start_problem",
         "attempt",
         "attempt_end",
-        "attempt_s"
+        "attempt_s",
+        "attempt_trial",
+        "attempt_seed"
       ]
     },
     "PanelStatus": {
@@ -1052,6 +1076,14 @@
           "default": false,
           "type": "boolean"
         },
+        "mock": {
+          "default": false,
+          "type": "boolean"
+        },
+        "stops": {
+          "default": 0,
+          "type": "integer"
+        },
         "sim_gripper_turn": {
           "anyOf": [
             {
@@ -1078,6 +1110,28 @@
           "anyOf": [
             {
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
             },
             {
               "type": "null"
@@ -1273,9 +1327,13 @@
         "state",
         "mode",
         "sim",
+        "mock",
+        "stops",
         "sim_gripper_turn",
         "sim_scene",
         "sim_success",
+        "sim_scene_id",
+        "sim_seed",
         "transitioning",
         "switch",
         "generation",
@@ -1638,6 +1696,14 @@
           "default": false,
           "type": "boolean"
         },
+        "mock": {
+          "default": false,
+          "type": "boolean"
+        },
+        "stops": {
+          "default": 0,
+          "type": "integer"
+        },
         "sim_gripper_turn": {
           "anyOf": [
             {
@@ -1664,6 +1730,28 @@
           "anyOf": [
             {
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
             },
             {
               "type": "null"
@@ -1851,9 +1939,13 @@
         "state",
         "mode",
         "sim",
+        "mock",
+        "stops",
         "sim_gripper_turn",
         "sim_scene",
         "sim_success",
+        "sim_scene_id",
+        "sim_seed",
         "transitioning",
         "switch",
         "generation",

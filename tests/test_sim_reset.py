@@ -8,18 +8,26 @@ import sys
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
+from armlab import training
+from armlab.agent.runtime import AgentRuntime
 from armlab.config import SafetyConfig
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE, MockArm
 from armlab.hw.sim import SimArm, SimLost
+from armlab.jobs import Store
+from armlab.jobs.manager import JobManager
+from armlab.policy import RunnableModel
 from armlab.protocol import Ack, Command, CommandType, ErrorCode, State
 from armlab.sim import scene, units
+from armlab.web import app as webapp
 from armlab.worker import Worker
 from tests.test_sim_server import _sim_arm_with_cameras, _wait_until
 from tests.test_sim_views import _mock_device, _sim_device
 from tests.test_web_look import page
 from tests.test_web_static import _run_panel_script
+from tests.test_worker_policy import ScriptedModel
 
 LAST_SEED = 2**31 - 1
 # The open gripper just above the table, where cubes are placed.
@@ -72,6 +80,69 @@ def test_reset_only_when_connected_and_not_stopped(sim_worker):
     assert _send(sim_worker, CommandType.SIM_RESET).code is ErrorCode.BUSY
     time.sleep(0.1)
     assert sim_worker.follower.scene_resets == 1
+
+
+def test_a_given_seed_is_used(sim_worker):
+    assert isinstance(_send(sim_worker, CommandType.CONNECT), Ack)
+    assert sim_worker.snapshot().sim_seed is None, "nobody asked for a place yet"
+    assert isinstance(_send(sim_worker, CommandType.SIM_RESET, seed=41), Ack)
+    _wait_until(lambda: sim_worker.snapshot().sim_seed == 41)
+    assert sim_worker.follower.scene_seed == 41 and sim_worker.follower.scene_ready
+
+
+def test_the_place_is_no_longer_known_once_the_arm_moved(sim_worker):
+    assert isinstance(_send(sim_worker, CommandType.CONNECT), Ack)
+    assert isinstance(_send(sim_worker, CommandType.SIM_RESET, seed=41), Ack)
+    _wait_until(lambda: sim_worker.snapshot().sim_seed == 41)
+    assert isinstance(_send(sim_worker, CommandType.TELEOP_START), Ack)
+    _wait_until(lambda: sim_worker.snapshot().state is State.TELEOP)
+    sim_worker.request_stop("s").result(5)
+    _wait_until(lambda: sim_worker.snapshot().state is State.IDLE)
+    assert sim_worker.snapshot().sim_seed is None, "the arm may have pushed the cube away"
+
+
+def test_a_model_starts_only_when_the_cube_is_in_its_place(sim_worker):
+    model = RunnableModel(
+        id="0" * 12, name="m", fps=30.0, start=dict(REST_POSE), calibration=None,
+        client=ScriptedModel(),
+    )  # fmt: skip
+    sim_worker.set_clients(1)
+    assert isinstance(_send(sim_worker, CommandType.CONNECT), Ack)
+    sim_worker.set_model(model)
+    _wait_until(lambda: sim_worker.snapshot().policy.model == model.id)
+    assert isinstance(_send(sim_worker, CommandType.POLICY_HOME, model=model.id), Ack)
+    _wait_until(lambda: sim_worker.snapshot().policy.at_start, timeout=8.0)
+    _wait_until(lambda: sim_worker.snapshot().state is State.IDLE, timeout=8.0)
+    args = dict(model=model.id, seconds=1, look_every_s=1, trial="0123456789ab/3", seed=41)
+    assert _send(sim_worker, CommandType.POLICY_START, **args).code is ErrorCode.BUSY
+    assert isinstance(_send(sim_worker, CommandType.SIM_RESET, seed=41), Ack)
+    _wait_until(lambda: sim_worker.snapshot().sim_seed == 41)
+    for wrong in (40, "41"):
+        refused = _send(sim_worker, CommandType.POLICY_START, **{**args, "seed": wrong})
+        assert refused.code is ErrorCode.BUSY
+    assert isinstance(_send(sim_worker, CommandType.POLICY_START, **args), Ack)
+    _wait_until(lambda: sim_worker.snapshot().policy.attempt is not None, timeout=8.0)
+    policy = sim_worker.snapshot().policy
+    assert (policy.attempt_seed, policy.attempt_trial) == (41, "0123456789ab/3")
+    assert sim_worker.snapshot().sim_seed is None
+
+
+@pytest.mark.parametrize("wrong", [-1, LAST_SEED + 1, "7", 1.5, True, None])
+def test_a_bad_seed_is_refused(sim_worker, wrong):
+    assert isinstance(_send(sim_worker, CommandType.CONNECT), Ack)
+    assert _send(sim_worker, CommandType.SIM_RESET, seed=wrong).code is ErrorCode.RANGE
+    time.sleep(0.05)
+    assert sim_worker.follower.scene_resets == 0
+    assert sim_worker.snapshot().state is State.IDLE
+
+
+def test_the_status_names_the_scene_while_it_runs(sim_worker):
+    assert sim_worker.snapshot().sim_scene_id is None
+    assert isinstance(_send(sim_worker, CommandType.CONNECT), Ack)
+    scene_id = sim_worker.follower.scene_info()["scene_id"]
+    _wait_until(lambda: sim_worker.snapshot().sim_scene_id == scene_id)
+    assert isinstance(_send(sim_worker, CommandType.DISCONNECT), Ack)
+    assert sim_worker.snapshot().sim_scene_id is None
 
 
 def test_teleop_goes_on_after_a_reset(sim_worker):
@@ -382,3 +453,50 @@ def test_the_button_is_only_on_the_simulation_page_and_sends_the_command():
   assert.equal(usable("IDLE", false), false, "a viewer");
 """
     )
+
+
+# --- a round of tries in the simulation ----------------------------------------------------------
+
+
+def test_a_simulated_round_keeps_its_scene_and_takes_results_only_from_it(
+    sim_worker, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path / "data"))
+    model = "0123456789ab"
+    run = {"dataset": "cube", "spec": {"steps": 5}, "id": model, "output_state": "verified"}
+    run["output_revision"] = "a" * 40
+    monkeypatch.setattr(training.RunStore, "list", lambda self: [run])
+    runtime = AgentRuntime(sim_worker, safety=SafetyConfig())
+    runtime.jobs = jobs = JobManager(Store(tmp_path / "jobs"))
+    app = webapp.create_app(runtime, sessions=None, jobs=jobs)
+    wanted = {"title": "t", "models": [model], "places": [1, 2], "seconds": 1, "look_every_s": 1}
+    with TestClient(app, base_url="http://localhost") as client:
+        refused = client.post("/api/evaluations", json=wanted)
+        assert refused.status_code == 409 and "Connect" in refused.json()["error"]
+        assert isinstance(_send(sim_worker, CommandType.CONNECT), Ack)
+        made = client.post("/api/evaluations", json=wanted).json()["round"]
+        info = sim_worker.follower.scene_info()
+        assert made["target"] == "sim" and made["scene"] == {
+            "name": info["scene"],
+            "scene_id": info["scene_id"],
+            "gripper_turn": 0,
+        }
+        assert all(type(item["seed"]) is int for item in made["plan"])
+
+        def play(n, turn=0):
+            snap = sim_worker.snapshot().model_copy(deep=True)
+            snap.policy.model, snap.policy.attempt = model, f"{n:012x}"
+            snap.policy.attempt_trial, snap.policy.attempt_end = f"{made['id']}/{n}", "time"
+            snap.policy.attempt_seed = made["plan"][n]["seed"]
+            snap.sim_gripper_turn = turn
+            monkeypatch.setattr(sim_worker, "snapshot", lambda: snap)
+            body = {"n": n, "attempt": f"{n:012x}", "worked": True, "auto": True}
+            return client.post(f"/api/evaluations/{made['id']}/try", json=body)
+
+        answer = play(0)
+        assert answer.status_code == 200, answer.text
+        (row,) = answer.json()["round"]["tries"]
+        assert row["auto"] and row["seed"] == made["plan"][0]["seed"]
+        refused = play(1, turn=90)
+        assert refused.status_code == 409 and "scene" in refused.json()["error"]

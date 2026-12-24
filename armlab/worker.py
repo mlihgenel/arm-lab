@@ -38,7 +38,7 @@ from armlab.hw.base import (
     Positions,
 )
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
-from armlab.policy import PolicyRun, RunnableModel
+from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS, PolicyRun, RunnableModel
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
 from armlab.previewhub import PreviewHub
 from armlab.protocol import (
@@ -83,7 +83,7 @@ from armlab.recording import (
 from armlab.replay import Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.sim import settings as sim_settings
-from armlab.sim.scene import GRIPPER_TURNS, SCENES, objects
+from armlab.sim.scene import GRIPPER_TURNS, MAX_SEED, SCENES, objects
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
@@ -187,13 +187,12 @@ MOTION_COMMANDS = frozenset(
         CommandType.DISCONNECT,  # with park=true it is a move
     }
 )
-POLICY_SECONDS = (1.0, 300.0)  # how long one run of a model may take
-POLICY_LOOK_S = (0.3, 10.0)  # how often it may look at the camera again
 # "The arm is where the recordings began": degrees, and 0..100 for the gripper.
 AT_START = {"gripper": 10.0}
 AT_START_DEG = 5.0
 NEAR_START = 20.0  # how far off a finished move to an episode's start may end
 STUCK = "The arm could not reach the start: something is in its way. Move it with teleop first."
+TRIAL = re.compile(r"[0-9a-f]{12}/[0-9]{1,4}")  # a try of an evaluation round
 START_PROBLEMS = {
     "calibration": "the follower was calibrated again after the model's data was recorded",
     "camera": "a camera sends no fresh pictures",
@@ -407,7 +406,9 @@ class Worker:
         self._model: RunnableModel | None = None  # set by other threads, see set_model
         self._policy: PolicyRun | None = None
         self._policy_note: str | None = None  # why the last run ended early
-        self._attempt: tuple[str, str, float] | None = None  # id, how it ended, seconds
+        self._attempt: dict[str, Any] | None = None  # the last run, as ModelStatus names it
+        self._stops = 0  # how often Stop or E-STOP was pressed, by anyone
+        self._scene_asked: int | None = None  # the seed of the last reset, until the arm moves
         self._episode: Recorded | None = None  # set by other threads, see load_replay
         self._replay: ReplayRun | None = None
         self._replay_end: tuple[str, str | None] | None = None  # how the last one ended, why
@@ -838,6 +839,7 @@ class Worker:
         """Handle waiting stop / estop requests; True if there were any."""
         with self._lock:
             pending, self._fast = self._fast, []
+        self._stops += len(pending)
         # estop first, then stop. Publish the safety state before its acknowledgement.
         replies = []
         for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] == "stop"):
@@ -1184,6 +1186,7 @@ class Worker:
             self._close_replay(dst)
         if dst != State.IDLE:
             self._replay_homing = self._replay_homed = None
+            self._scene_asked = None  # from now on the arm may push the objects away
         if dst not in MOTION_STATES:
             self._move = None
             self._phase = None
@@ -2137,6 +2140,8 @@ class Worker:
             return self._err(cmd, ErrorCode.BUSY, "no model is loaded")
         if cmd.args.get("model") != model.id:
             return self._err(cmd, ErrorCode.RANGE, "another model is loaded")
+        if cmd.args.get("stops", self._stops) != self._stops:
+            return self._err(cmd, ErrorCode.BUSY, "stopped before this command came")
         status = model.client.status(time.perf_counter())
         if status.state != "ready":
             return self._err(
@@ -2165,8 +2170,13 @@ class Worker:
             if not low <= value <= high:  # NaN too
                 return self._err(cmd, ErrorCode.RANGE, f"{name} must be {low:g} to {high:g}")
             values.append(float(value))
+        trial, seed = cmd.args.get("trial"), cmd.args.get("seed")
+        if trial is not None and not (isinstance(trial, str) and TRIAL.fullmatch(trial)):
+            return self._err(cmd, ErrorCode.RANGE, "trial must be the id of a round and a number")
         if self._clients == 0:
             return self._err(cmd, ErrorCode.BUSY, "no panel is open to stop the arm")
+        if seed is not None and (type(seed) is not int or seed != self._placed_seed()):
+            return self._err(cmd, ErrorCode.BUSY, "the objects are not in their place yet")
         self.follower.torque(True)
         self._torque = True
         position = self.follower.read_positions()
@@ -2180,6 +2190,8 @@ class Worker:
             max_speed=self.safety.policy_max_speed,
             position=position,
             now=time.perf_counter(),
+            trial=trial,
+            scene_seed=getattr(self.follower, "scene_seed", None),
         )
         with self._lock:
             if self._model is not model:  # replaced this very moment
@@ -2222,7 +2234,13 @@ class Worker:
         seconds = round(run.elapsed(time.perf_counter()), 1)
         self._policy_note = run.problem
         if run.began is not None:
-            self._attempt = (run.id, how, seconds)
+            self._attempt = {
+                "attempt": run.id,
+                "attempt_end": how,
+                "attempt_s": seconds,
+                "attempt_trial": run.trial,
+                "attempt_seed": run.scene_seed,
+            }
         log.info("model run %s ended after %.1f s: %s %s", run.id, seconds, how, run.problem or "")
 
     def _model_status(self, now: float) -> ModelStatus:
@@ -2231,7 +2249,6 @@ class Worker:
             status = model.client.status(now)
         if model is None or status is None or status.state == "closed":
             return ModelStatus()
-        attempt, how, seconds = self._attempt or (None, None, None)
         connected = self._hw_connected and self._state is State.IDLE
         return ModelStatus(
             model=model.id,
@@ -2242,9 +2259,7 @@ class Worker:
             answer_ms=status.answer_ms,
             at_start=self._hw_connected and self._at_start(model),
             start_problem=self._start_problem(model) if connected else None,
-            attempt=attempt,
-            attempt_end=how,
-            attempt_s=seconds,
+            **(self._attempt or {}),
         )
 
     # ------------------------------------------------------------------ a recorded episode
@@ -2471,11 +2486,30 @@ class Worker:
             return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated scene can be reset.")
         if self._state == State.RESETTING and self._phase != "ready":
             return self._err(cmd, ErrorCode.BUSY, "only between episodes")
-        self._reset_scene()
+        if "seed" in cmd.args:
+            seed = cmd.args["seed"]
+            if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+                return self._err(cmd, ErrorCode.RANGE, f"seed must be from 0 to {MAX_SEED}")
+            self._reset_scene(seed)
+        else:
+            self._reset_scene()
         return self._ack(cmd)
 
-    def _reset_scene(self) -> None:
-        log.info("simulated scene reset (seed %d)", self.follower.reset_scene())
+    def _scene_id(self) -> str | None:
+        if not self._hw_connected or not hasattr(self.follower, "scene_info"):
+            return None
+        return self.follower.scene_info()["scene_id"]
+
+    def _placed_seed(self) -> int | None:
+        """The seed that was asked for, once the objects are there and every picture shows it."""
+        if self._scene_asked is None or not self.follower.scene_ready:
+            return None
+        return self._scene_asked
+
+    def _reset_scene(self, seed: int | None = None) -> None:
+        asked = self.follower.reset_scene() if seed is None else self.follower.reset_scene(seed)
+        self._scene_asked = asked if self._state is State.IDLE else None
+        log.info("simulated scene reset (seed %d)", asked)
         if self._rec is not None:
             self._rec.scene_new = True
 
@@ -3569,9 +3603,13 @@ class Worker:
             seq=self._seq,
             state=self._state,
             sim=self.device.is_sim,
+            mock=self.device.is_mock,
+            stops=self._stops,
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             sim_scene=getattr(self.follower, "scene_name", None),
             sim_success=getattr(self.follower, "scene_success", None),
+            sim_scene_id=self._scene_id(),
+            sim_seed=self._placed_seed(),
             hz=self._hz(),
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,

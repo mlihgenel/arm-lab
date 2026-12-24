@@ -12,7 +12,7 @@ export interface Model {
   id: string; dataset: string | null; steps: number | null; finished_at: string | null;
   downloaded: boolean; problem: string | null; calibration_known: boolean;
   job: { id: string; state: string; progress: number | null; message: string } | null;
-  tries: { id: string; worked: boolean }[];
+  tries: { id: string; worked: boolean; target?: string }[];
 }
 export const SECONDS = [1, 300] as const;
 export const LOOKS = ["2.8", "1.5", "0.8"] as const; // seconds between two looks at the camera
@@ -40,6 +40,9 @@ export async function loadModels() {
     if (mine === newest) useModels.setState(({ reads }) => ({ rows: models, failed: false, reads: reads + 1 }));
   } catch { if (mine === newest) useModels.setState(({ reads }) => ({ failed: true, reads: reads + 1 })); }
 }
+export const modelName = ({ dataset, steps, finished_at }: Model) => (dataset === null ? text.run.practice : text.run.model(dataset, steps ?? 0, finished_at));
+/** Parts of a name in any order, small or capital letters. */
+export const matches = (model: Model, wanted: string) => wanted.toLowerCase().split(/\s+/).every((part) => modelName(model).toLowerCase().includes(part));
 export const downloading = ({ job }: Model) => ["queued", "running"].includes(job?.state ?? "");
 
 /** Reads the models while the page is open, again and again while one is being downloaded. */
@@ -61,7 +64,7 @@ export function useChosen(): { id: string | null; row: Model | null } {
   const rows = useModels((models) => models.rows);
   const pick = useModels((models) => models.pick);
   const held = useStatus((status) => status.policy?.model ?? null, null);
-  const id = (page === "run" ? parts[0] : null) ?? pick ?? held ?? rows?.[0]?.id ?? null;
+  const id = (page === "run" && parts[0] !== "round" ? parts[0] : null) ?? pick ?? held ?? rows?.[0]?.id ?? null;
   return { id, row: rows?.find((row) => row.id === id) ?? null };
 }
 

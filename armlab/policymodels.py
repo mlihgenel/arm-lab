@@ -239,23 +239,36 @@ def _tries(run_id: str) -> list[dict[str, Any]]:
 
 
 def tries(run_id: str) -> list[dict[str, Any]]:
-    """The noted results, oldest first."""
+    """The noted results, oldest first. ``target`` is "real", "sim" or "mock"; it was not kept at
+    first, so an old result has "unknown"."""
     try:
-        return _tries(run_id)
+        return [{"target": "unknown", **t} for t in _tries(run_id)]
     except (OSError, ValueError):
         log.warning("the tries of model %s cannot be read", run_id)
         return []
 
 
-def note(run_id: str, attempt: str, worked: bool, seconds: float | None, end: str | None) -> None:
-    """Keep the result of one run; a second answer for the same run replaces the first."""
+def note(
+    run_id: str,
+    attempt: str,
+    worked: bool | None,
+    seconds: float | None,
+    end: str | None,
+    target: str,
+) -> None:
+    """Keep the result of one run; a second answer for the same run replaces the first. None: the
+    run does not count, so an earlier answer goes."""
     path = tries_file(run_id)
     with _tries_lock:
         try:
             known = _tries(run_id)
         except (OSError, ValueError):
             raise ValueError(f"The earlier results cannot be read: {path}") from None
-        row = {"id": attempt, "worked": worked, "seconds": seconds, "end": end, "at": now()}
-        rows = [t for t in known if t.get("id") != attempt] + [row]
+        rows = [t for t in known if t.get("id") != attempt]
+        if worked is not None:
+            row = {"id": attempt, "worked": worked, "seconds": seconds, "end": end, "at": now()}
+            rows.append({**row, "target": target})
+        elif len(rows) == len(known):
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         oscompat.atomic_write_text(path, json.dumps(rows, indent=2))

@@ -1,0 +1,29 @@
+.form { display: flex; flex-direction: column; gap: 16px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.legend { padding: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
+.models { display: flex; flex-direction: column; gap: 8px; max-height: 200px; margin-top: 8px; overflow: auto; }
+.reasons { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.link { color: var(--ink); font-size: 13px; font-weight: 600; }
+
+.squares { display: flex; flex-wrap: wrap; gap: 4px; max-height: 180px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.squares button { box-sizing: border-box; min-width: 28px; height: 28px; padding: 0 4px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); font: 500 12px/1 var(--mono); }
+.squares button:enabled { cursor: pointer; }
+.squares [data-state="worked"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.squares [data-state="failed"] { border: 2px solid var(--warn); color: var(--warn); text-decoration: line-through; }
+.squares [data-state="now"] { border: 2px solid var(--accent); color: var(--ink); }
+
+.report { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 18px; }
+.report h3, .report p { margin: 0; overflow-wrap: anywhere; }
+.report h3 { font-size: 13px; }
+.report section { display: flex; flex-direction: column; gap: 4px; }
+.quiet { color: var(--muted); }
+.hint { font-weight: 600; }
+.range { position: relative; height: 6px; margin: 4px 0; border-radius: 3px; background: var(--line); }
+.range span { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--muted); }
+.range i { position: absolute; top: -3px; bottom: -3px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--ink); }
+
+.rounds { display: flex; flex-direction: column; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.rounds a { display: flex; flex-direction: column; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--ink); font-size: 13px; line-height: 18px; text-decoration: none; overflow-wrap: anywhere; }
+.rounds a:hover { border-color: var(--ink); }
+.rounds span { color: var(--muted); }
