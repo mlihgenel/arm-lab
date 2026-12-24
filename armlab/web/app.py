@@ -1565,8 +1565,10 @@ def create_app(
         def drawn() -> dict[str, Any]:
             if name in SCENES:
                 return describe(name)
-            with runtime.operation() as worker:
-                # What the simulation has, although the file may have been changed since.
+            # What the simulation has, although the file may have been changed since. In setup
+            # mode there is none.
+            setup = runtime.mode_info()["setup"]
+            with contextlib.nullcontext() if setup else runtime.operation() as worker:
                 arm = getattr(worker, "follower", None)
                 used = getattr(arm, "scene_file", None) if worker is not None else None
                 running = used if getattr(arm, "scene_name", None) == name else None

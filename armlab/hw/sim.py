@@ -50,6 +50,10 @@ class SimLost(ConnectionError):
     """The simulation subprocess died, timed out, or sent an invalid message."""
 
 
+class SceneUnusable(SimLost):
+    """The chosen scene is gone or its file is broken: no simulation was started."""
+
+
 class SimCamera:
     """One camera stream coming from the simulation subprocess."""
 
@@ -298,8 +302,8 @@ class SimArm:
             try:
                 self.scene_file = store.get(self.scene_name)
             except (LookupError, ValueError) as exc:
-                why = f'the scene "{self.scene_name}" cannot be used ({exc}); choose another one'
-                raise SimLost(why) from exc
+                why = f'The scene "{self.scene_name}" cannot be used. {exc} Choose another scene.'
+                raise SceneUnusable(why) from exc
             file, revision = store.file(self.scene_name), scenefile.revision(self.scene_file)
             user_scene = ["--scene-file", str(file), "--scene-revision", revision]
 

@@ -219,3 +219,19 @@ def test_scenes_are_read_without_mujoco():
         "assert 'cv2' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).parents[1])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a permission there")
+def test_a_link_that_a_person_made_is_read_and_what_it_points_to_is_never_written(store, tmp_path):
+    outside = tmp_path / "mine.yaml"
+    outside.write_bytes(EXAMPLE.read_bytes())
+    store.folder.mkdir()
+    (store.folder / "desk.yaml").symlink_to(outside)
+    (store.folder / "gone.yaml").symlink_to(tmp_path / "nothing.yaml")
+    assert store.get("desk") == DESK
+    with pytest.raises(scenefile.SceneError, match="not a file"):
+        store.get("gone")
+    store.save("desk", titled("Other"), scenefile.revision(DESK))
+    assert store.get("desk").title == "Other"
+    store.trash("desk")
+    assert outside.read_bytes() == EXAMPLE.read_bytes()

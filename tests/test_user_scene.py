@@ -180,6 +180,38 @@ def test_the_cube_is_used_if_neither_the_new_nor_the_old_scene_can_be(store, tmp
 
 
 @pytest.mark.parametrize("how", ["trash", "broken"])
+def test_a_scene_that_is_gone_when_connecting_can_be_replaced_at_once(store, tmp_path, how):
+    worker = _sim_worker(tmp_path / "bench-sim.json")
+    worker.start()
+    try:
+        assert isinstance(_cmd(worker, C.SIM_SCENE, scene="desk"), Ack)
+        if how == "trash":
+            store.trash("desk")
+        else:
+            (store.folder / "desk.yaml").write_text("title: [")
+        _cmd(worker, C.CONNECT)
+        _wait_until(lambda: "desk" in (worker.snapshot().message or ""))
+        assert worker.snapshot().state is State.DISCONNECTED
+        assert "simulation stopped" not in worker.snapshot().message
+        assert isinstance(_cmd(worker, C.SIM_SCENE, scene="cube"), Ack)
+        _wait_until(lambda: not worker.snapshot().message)
+    finally:
+        worker.shutdown()
+
+
+def test_choosing_a_scene_keeps_a_warning_about_something_else(store, tmp_path):
+    worker = _sim_worker(tmp_path / "bench-sim.json")
+    worker._warning = "Could not close dataset"
+    worker.start()
+    try:
+        assert isinstance(_cmd(worker, C.SIM_SCENE, scene="desk"), Ack)
+        _wait_until(lambda: worker.snapshot().sim_scene == "desk")
+        assert worker.snapshot().message == "Could not close dataset"
+    finally:
+        worker.shutdown()
+
+
+@pytest.mark.parametrize("how", ["trash", "broken"])
 def test_a_deleted_scene_falls_back_and_says_so(store, tmp_path, how):
     path = tmp_path / "bench-sim.json"
     settings.save(path, scene="desk")
@@ -286,6 +318,21 @@ def test_the_panel_gets_the_list_and_the_drawing(client, store):
     assert client.get("/api/scene3d/kitchen").status_code == 404
     broken = client.get("/api/scene3d/broken")
     assert broken.status_code == 422 and "line" in broken.json()["error"]
+
+
+def test_scenes_are_drawn_in_setup_too(store):
+    from armlab.agent.runtime import AgentRuntime
+    from armlab.setupmode import Wizard
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+    from tests.test_panel_sessions import ORIGIN, issue, tab
+
+    sessions = PanelSessions()
+    app = create_app(AgentRuntime(wizard=Wizard(mock=True)), sessions=sessions)
+    with TestClient(app, base_url=ORIGIN) as client:
+        client.headers.update(tab(client, issue(client, sessions)))
+        assert client.get("/api/scene3d/desk").json() == describe("desk", DESK)
+        assert client.get("/api/scene3d/kitchen").status_code == 404
 
 
 def test_the_list_needs_a_session(client):

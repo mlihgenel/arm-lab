@@ -334,6 +334,7 @@ class Worker:
         self._hold_failed = False  # the last hold did not reach the arm
         self._opening: str | None = None  # dataset a record_start is opening right now
         self._warning: str | None = None
+        self._scene_warning: str | None = None  # the last one about a scene that cannot be used
         # about a recording, kept until the next episode: health checks rebuild the warnings
         self._record_note: str | None = None
         self._joints: dict[str, dict[str, float]] = {}
@@ -1268,7 +1269,10 @@ class Worker:
         except Exception as exc:  # noqa: BLE001
             # e.g. the leader is unplugged while the follower still holds from an earlier fault
             self._cleanup_hw(keep_follower_torque=True)
-            if self.device.is_sim and (arm is self.follower or self.device.teleop.type == "mock"):
+            if self._scene_unusable(exc):  # nothing was started: another one can be chosen now
+                self._warning = self._scene_warning = str(exc)
+                self._set_state(State.DISCONNECTED)
+            elif self.device.is_sim and (arm is self.follower or self.device.teleop.type == "mock"):
                 self._to_error(FailureHint.SIM_LOST, self._simulation_stopped(exc))
             else:
                 self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
@@ -1879,6 +1883,13 @@ class Worker:
             f"Details: {exc}"
         )
 
+    def _scene_unusable(self, exc: Exception) -> bool:
+        if not self.device.is_sim:
+            return False
+        from armlab.hw.sim import SceneUnusable
+
+        return isinstance(exc, SceneUnusable)
+
     def _simulation_link_lost(self, exc: Exception) -> bool:
         if not self.device.is_sim or not _is_comm_error(exc):
             return False
@@ -2488,7 +2499,8 @@ class Worker:
         if failed := self._save_sim(cmd, scene=name):
             self._use_saved_scene(before)
             return failed
-        self._warning = None  # of a scene that could not be used
+        if self._warning == self._scene_warning:
+            self._warning = None
         log.info("simulated scene: %s", name)
         return self._ack(cmd)
 
@@ -2499,7 +2511,8 @@ class Worker:
         except ValueError as exc:
             log.warning("simulated scene %s not used: %s", name, exc)
             self.follower.set_scene(DEFAULT_SCENE)
-            self._warning = f'The scene "{name}" cannot be used, so the cube is on the table. {exc}'
+            why = f'The scene "{name}" cannot be used, so the cube is on the table. {exc}'
+            self._warning = self._scene_warning = why
 
     def _sim_reset(self, cmd: Command) -> Result:
         """Put the simulated cube in a new place; the arm and what it is doing stay."""

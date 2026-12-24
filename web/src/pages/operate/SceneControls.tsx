@@ -19,7 +19,7 @@ export function SceneControls() {
   const choose = (next: string) => { if (next !== scene) void command("sim_scene", { scene: next }); };
   return (
     <Panel title={words.title} tone="glass" collapsible>
-      {rows.some(({ builtin }) => !builtin) ? <>
+      {!(scene in words.scenes) || rows.some(({ builtin }) => !builtin) ? <>
         <Field label={words.scene}>
           <select value={scene} disabled={Boolean(noScene)} title={noScene ?? undefined} onChange={({ target }) => choose(target.value)}>
             {listed.map(({ name, problem }) => <option key={name} value={name} disabled={Boolean(problem)}>{sceneTitle(name, rows)}</option>)}

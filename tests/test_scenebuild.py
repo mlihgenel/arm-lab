@@ -118,6 +118,19 @@ def test_a_table_without_room_does_not_stop_the_simulation_for_long():
         full.begin(table.model, table.data, table.probe, 1)
 
 
+def test_the_simulation_starts_with_the_next_seed_that_has_room(monkeypatch):
+    table = Table(SCENES["tidy-desk"])
+    real = scenebuild.places
+
+    def tight(file, seed):
+        if seed == 7:
+            raise scenebuild.NoPlace("no room")
+        return real(file, seed)
+
+    monkeypatch.setattr(scenebuild, "places", tight)
+    assert table.setup.begin(table.model, table.data, table.probe, 7) == 8
+
+
 def test_nothing_starts_beside_the_table():
     def away(data):
         data["objects"][1]["start"] = {"x": 0.2, "y": -0.6, "turn": 0}

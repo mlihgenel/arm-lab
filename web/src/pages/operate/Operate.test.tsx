@@ -238,6 +238,11 @@ test("simulation: a chosen scene that is not in the list any more is still named
   await show({ sim: true, sim_scene: "gone", state: "DISCONNECTED" });
   expect((screen.getByRole("combobox", { name: "Scene" }) as HTMLSelectElement).value).toBe("gone");
 });
+test("simulation: the last scene of the user is still named after its file is gone", async () => {
+  scenes = known;
+  await show({ sim: true, sim_scene: "desk" });
+  expect((screen.getByRole("combobox", { name: "Scene" }) as HTMLSelectElement).value).toBe("desk");
+});
 test("simulation: this panel does not change what the current panel's live view shows", async () => {
   await show({ sim: true, camera: { preview: "normal", preview_view: "table", preview_angle: "behind", problem: null } });
   expect(screen.queryByRole("radio", { name: "Recorded" })).toBeNull();

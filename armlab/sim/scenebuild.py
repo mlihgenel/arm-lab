@@ -351,10 +351,10 @@ class UserTable:
         return InContainer(model, self.file)
 
     def begin(self, model: Any, data: Any, probe: Any, seed: int) -> int:
+        if (used := self.reset(model, data, probe, seed)) is not None:
+            return used
         places(self.file, seed)  # NoPlace says which object has no room
-        if (used := self.reset(model, data, probe, seed)) is None:
-            raise NoPlace("the arm is in the way of the objects")
-        return used
+        raise NoPlace("the arm is in the way of the objects")
 
     def reset(self, model: Any, data: Any, probe: Any, seed: int) -> int | None:
         import mujoco
