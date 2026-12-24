@@ -211,6 +211,11 @@ class WorkerLike(Protocol):
 
     def preview_active(self) -> bool: ...  # camera connected and preview mode != off
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]: ...
+    def extra_preview_latest(self, camera: str) -> tuple[int, bytes] | None: ...
+
+    def extra_preview_subscribe(
+        self, camera: str, *, width: int, fps: int, callback: Callable[[], None]
+    ) -> Callable[[], None]: ...
 
 
 # ---------------------------------------------------------------- request origin

@@ -40,6 +40,7 @@ from armlab.hw.base import (
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
 from armlab.policy import PolicyRun, RunnableModel
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
+from armlab.previewhub import PreviewHub
 from armlab.protocol import (
     Ack,
     CalibrationStatus,
@@ -351,6 +352,7 @@ class Worker:
         self._comm_errors: deque[float] = deque(maxlen=COMM_CONFIRM_N)
         pv_width = max(pv.width, 640) if device.is_sim else pv.width
         self._preview_enc = PreviewEncoder(width=pv_width, quality=pv.quality, fps=pv.fps)
+        self._extra_previews = PreviewHub(width=pv_width, quality=pv.quality, fps=pv.fps)
         self._clients = 0
         self._metrics: dict[str, float | None] = {}
         self._tick_stamps: deque[float] = deque(maxlen=120)
@@ -434,6 +436,7 @@ class Worker:
         if model is not None:
             model.client.close()
         preview_stopped = self._preview_enc.stop()
+        preview_stopped = self._extra_previews.stop() and preview_stopped
         return (
             preview_stopped
             and (self._thread is None or not self._thread.is_alive())
@@ -599,6 +602,17 @@ class Worker:
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Run ``callback`` after every new preview JPEG (preview thread); returns unsubscribe."""
         return self._preview_enc.subscribe(callback)
+
+    def extra_preview_latest(self, camera: str) -> tuple[int, bytes] | None:
+        """``preview_latest`` for a camera other than the primary one."""
+        return self._extra_previews.latest(camera)
+
+    def extra_preview_subscribe(
+        self, camera: str, *, width: int, fps: int, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        """``preview_subscribe`` for a camera other than the primary one, in the size and rate the
+        viewer needs. It stays through a reconnect; without the arm there are no pictures."""
+        return self._extra_previews.subscribe(camera, width=width, fps=fps, callback=callback)
 
     def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
         """Times and JPEGs of the take that waits in "review"; None if ``token`` is not of its
@@ -1385,6 +1399,10 @@ class Worker:
         if failed:
             names = ", ".join(repr(k) for k in failed)
             self._warning = f"Could not open camera {names}: {'; '.join(failed.values())}"
+        # Also those that did not open: their pictures come when they do.
+        self._extra_previews.attach(
+            {key: self.follower.extra_camera(key) for key in self._extra_camera_keys()}
+        )
 
     def _camera_is_leaked(self) -> bool:
         """A reconnect thread outlived its join timeout and may still be inside the camera:
@@ -1423,6 +1441,7 @@ class Worker:
                 log.warning("disconnect failed: %s", exc)
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)  # stop peeking before the camera goes away
+        self._extra_previews.attach({})
         if not self._extras.close(EXTRA_CLOSE_TIMEOUT_S):
             self._release_failed = True
         if self.camera is not None and not self._camera_is_leaked():
@@ -2353,6 +2372,9 @@ class Worker:
         if width is not None and width not in widths:
             return self._err(cmd, ErrorCode.RANGE, f"width must be one of {widths}")
         self._preview_enc.configure(fps=fps, width=width)
+        self._extra_previews.configure(
+            fps=self._preview_enc.normal_fps, width=self._preview_enc.width
+        )
         if view != self._preview_view:
             self._preview_view = view
             self._preview_enc.attach(self._selected_preview_camera())
@@ -2426,6 +2448,7 @@ class Worker:
         if self._state in REC_STATES and mode != "off":
             mode = self.device.preview.during_recording
         self._preview_enc.set_mode(mode)  # type: ignore[arg-type]
+        self._extra_previews.set_mode(mode)  # type: ignore[arg-type]
         self._effective_preview = mode
 
     def _recording_unavailable(self) -> str | None:
@@ -3326,6 +3349,7 @@ class Worker:
                 age_ms=None if age is None else round(age * 1000, 1),
                 problem="no frames" if age is None or age > CAMERA_SILENT_S else None,
                 ready=age is not None and age <= OBS_MAX_FRAME_AGE_MS / 1000,
+                preview_fps=None if key == primary else self._extra_previews.fps(key),
             )
         return out
 

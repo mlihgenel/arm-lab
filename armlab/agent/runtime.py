@@ -435,6 +435,13 @@ class AgentRuntime:
                 return None
             return self._worker
 
+    def extra_preview_owner(self) -> WorkerLike | None:
+        """For the other cameras: they have pictures also while the primary one has none."""
+        with self._lock:
+            if self._transitioning or self._blocked or self._wizard is not None:
+                return None
+            return self._worker
+
     def is_preview_owner(self, worker: WorkerLike) -> bool:
         with self._lock:
             return not self._transitioning and not self._blocked and worker is self._worker

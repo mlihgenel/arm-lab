@@ -21,7 +21,7 @@ from collections.abc import Callable
 from fastapi import WebSocket, WebSocketDisconnect
 
 from armlab.agent.runtime import AgentRuntime
-from armlab.protocol import LiveWant
+from armlab.protocol import CameraWant, LiveWant
 
 VERSION = 1
 JPEG = 1
@@ -48,27 +48,47 @@ def parse_want(text: str) -> LiveWant:
 
 
 class _Camera:
-    """The subscription to the primary camera's preview, and what was sent of it."""
+    """The subscription to one camera's live pictures, and what was sent of it."""
 
-    def __init__(self, wake: Callable[[], None]) -> None:
+    def __init__(self, name: str, primary: bool, wake: Callable[[], None]) -> None:
+        self.name = name
+        self.primary = primary
         self._wake = wake
         self._owner = None
+        self._wish: CameraWant | None = None
         self._unsubscribe: Callable[[], None] | None = None
         self.sent_seq = -1
         self.due = 0.0
 
-    def follow(self, owner) -> None:
+    def follow(self, owner, wish: CameraWant | None) -> None:
         """Subscribe to ``owner`` instead of the one before; None: to nobody."""
-        if owner is self._owner:
+        # The primary camera has one size for everybody (`preview_set`): a wish changes only the
+        # rate at which this socket sends.
+        if owner is self._owner and (self.primary or wish == self._wish):
             return
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-        self._owner = owner
-        self._unsubscribe = None if owner is None else owner.preview_subscribe(self._wake)
-        self.sent_seq = -1  # another worker counts from the start
+        leave = self._unsubscribe
+        if owner is None or wish is None:
+            self._unsubscribe = None
+        elif self.primary:
+            self._unsubscribe = owner.preview_subscribe(self._wake)
+        else:
+            self._unsubscribe = owner.extra_preview_subscribe(
+                self.name, width=wish.width, fps=wish.fps, callback=self._wake
+            )
+        if leave is not None:
+            leave()
+        if owner is not self._owner:
+            self.sent_seq = -1  # another worker counts from the start
+        self._owner, self._wish = owner, wish
 
     def newest(self) -> tuple[int, bytes] | None:
-        latest = None if self._owner is None else self._owner.preview_latest()
+        if self._owner is None:
+            return None
+        latest = (
+            self._owner.preview_latest()
+            if self.primary
+            else self._owner.extra_preview_latest(self.name)
+        )
         return None if latest is None or latest[0] == self.sent_seq else latest
 
 
@@ -99,7 +119,7 @@ async def serve_live(
         finally:
             wake.set()
 
-    camera = _Camera(wake_soon)
+    cameras: dict[tuple[str, bool], _Camera] = {}
     joints_due = 0.0
     joints_sent = None
     reading = asyncio.create_task(reader())
@@ -108,24 +128,32 @@ async def serve_live(
             now = time.monotonic()
             wakes = [now + (POLL_S if want.cameras or want.joints else IDLE_POLL_S)]
             snap = runtime.snapshot() if want.cameras or want.joints else None
-            primary = (
-                next((n for n, c in snap.cameras.items() if c.primary), None) if snap else None
-            )
-            wish = want.cameras.get(primary) if primary is not None else None
-            camera.follow(runtime.preview_owner() if wish is not None else None)
-            if wish is not None and (latest := camera.newest()) is not None:
-                if now >= camera.due - EARLY_S:
-                    camera.sent_seq, jpeg = latest
-                    camera.due = max(camera.due + 1 / wish.fps, now)
-                    assert snap is not None
-                    header = {
-                        "camera": primary,
-                        "seq": camera.sent_seq,
-                        "age_ms": snap.camera.preview_age_ms,
-                    }
-                    await ws.send_bytes(frame(JPEG, header, jpeg))
-                else:
+            wished = {
+                (name, there.primary): want.cameras[name]
+                for name, there in (snap.cameras.items() if snap else ())
+                if name in want.cameras
+            }
+            for key in cameras.keys() - wished.keys():
+                cameras.pop(key).follow(None, None)
+            for key, wish in wished.items():
+                name, primary = key
+                if key not in cameras:
+                    cameras[key] = _Camera(name, primary, wake_soon)
+                camera = cameras[key]
+                camera.follow(
+                    runtime.preview_owner() if primary else runtime.extra_preview_owner(), wish
+                )
+                if (latest := camera.newest()) is None:
+                    continue
+                if now < camera.due - EARLY_S:
                     wakes.append(camera.due)
+                    continue
+                camera.sent_seq, jpeg = latest
+                camera.due = max(camera.due + 1 / wish.fps, now)
+                assert snap is not None
+                age = snap.camera.preview_age_ms if primary else snap.cameras[name].age_ms
+                header = {"camera": name, "seq": camera.sent_seq, "age_ms": age}
+                await ws.send_bytes(frame(JPEG, header, jpeg))
             if want.joints and snap is not None:
                 if now >= joints_due:
                     joints_due = now + 1 / want.joints
@@ -145,7 +173,8 @@ async def serve_live(
     except (WebSocketDisconnect, RuntimeError, OSError):
         pass  # the browser went away while a message was on its way
     finally:
-        camera.follow(None)
+        for camera in cameras.values():
+            camera.follow(None, None)
         reading.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await reading

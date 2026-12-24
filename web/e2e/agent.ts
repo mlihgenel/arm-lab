@@ -1,6 +1,6 @@
 // An agent of its own for a test: mock device, temporary folders, a free port.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,10 +24,22 @@ export class Agent {
     ...process.env, ARMLAB_CONFIG_DIR: join(this.home, "config"),
     ARMLAB_DATA_DIR: join(this.home, "data"), ARMLAB_STATE_DIR: join(this.home, "state"),
   };
-  constructor(readonly port: number, private readonly args: string[] = []) {}
+  /** What the agent said; a failed test keeps it. */
+  readonly log = join(this.home, "agent.log");
+  constructor(readonly port: number, private readonly args: string[] = [], cameras: string[] = []) {
+    if (!cameras.length) return;
+    // The mock device with more cameras.
+    const mock = readFileSync(join(import.meta.dirname, "../../armlab/devices/mock.yaml"), "utf8");
+    const front = /^ {2}front:\n((?: {4}.*\n)+)/m.exec(mock)!;
+    mkdirSync(join(this.home, "config/devices"), { recursive: true });
+    writeFileSync(join(this.home, "config/devices/mock.yaml"),
+      mock.replace(front[0], front[0] + cameras.map((name) => `  ${name}:\n${front[1]!.replace("mock://front", `mock://${name}`)}`).join("")));
+  }
 
   async start() {
-    this.process = spawn(bin, ["serve", "--device", "mock", "--no-open", "--port", `${this.port}`, ...this.args], { env: this.env, stdio: "ignore" });
+    const log = openSync(this.log, "a");
+    this.process = spawn(bin, ["serve", "--device", "mock", "--no-open", "--port", `${this.port}`, ...this.args], { env: this.env, stdio: ["ignore", log, log] });
+    closeSync(log);
     for (let i = 0; i < 400; i++) {
       try { if ((await fetch(`http://127.0.0.1:${this.port}/api/health`)).ok) return; } catch { /* not yet */ }
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -50,14 +62,18 @@ export class Agent {
   clean() { rmSync(this.home, { recursive: true, force: true }); }
 }
 
-/** `fault`: what the mock device does wrong (test.use). */
-export const test = base.extend<{ agent: Agent; fault: string }>({
+/** `fault`: what the mock device does wrong. `cameras`: the ones after front (test.use). */
+export const test = base.extend<{ agent: Agent; fault: string; cameras: string[] }>({
+  cameras: [[], { option: true }],
   fault: ["", { option: true }],
-  agent: async ({ fault }, provide) => {
-    const agent = new Agent(await freePort(), fault ? ["--mock-fault", fault] : []);
+  agent: async ({ fault, cameras }, provide, info) => {
+    const agent = new Agent(await freePort(), fault ? ["--mock-fault", fault] : [], cameras);
     await agent.start();
     await provide(agent);
     await agent.kill();
+    if (info.status !== info.expectedStatus && existsSync(agent.log)) {
+      writeFileSync(info.outputPath("agent.log"), readFileSync(agent.log));
+    }
     agent.clean();
   },
 });

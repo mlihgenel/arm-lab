@@ -64,7 +64,7 @@ export const text = {
   },
   camera: {
     connect: "Connect the arm to see this camera.", off: "The live view is off.", waiting: "Waiting for a picture…",
-    later: "No live view of this camera yet. Recordings include it.", table: "Table view, not recorded",
+    table: "Table view, not recorded",
     fps: (fps: number) => `${Math.round(fps)} fps`, recording: "REC", reopen: "Reopen", reopenNamed: (name: string) => `Reopen ${name}`,
     picture: "Live view", rate: "Pictures per second", off0: "Off", width: "Width in pixels", snapshot: "Open one picture",
   },

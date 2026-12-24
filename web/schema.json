@@ -244,6 +244,17 @@
         "ready": {
           "default": false,
           "type": "boolean"
+        },
+        "preview_fps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "type": "object",
@@ -251,7 +262,8 @@
         "primary",
         "age_ms",
         "problem",
-        "ready"
+        "ready",
+        "preview_fps"
       ]
     },
     "CameraStatus": {

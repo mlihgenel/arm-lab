@@ -564,6 +564,10 @@ class SimArm:
     def close_extra_camera(self, key: str) -> None:
         self.extra_cameras[key].disconnect()
 
+    def extra_camera(self, key: str) -> SimCamera:
+        """The pictures of a camera other than the primary one."""
+        return self.extra_cameras[key]
+
     def camera_ages(self) -> dict[str, float | None]:
         if self.camera is None:
             return {}

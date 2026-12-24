@@ -12,7 +12,7 @@ from armlab.extracameras import ExtraCameras
 from armlab.hw.mock import MockCamera
 from armlab.protocol import Ack, ErrorCode, ErrorMsg, State
 from armlab.protocol import CommandType as C
-from tests.test_recording import FAST, Factory, Rig, start, wait_phase
+from tests.test_recording import FAST, Factory, Rig, fake_disk, start, wait_phase
 
 
 @pytest.fixture
@@ -24,8 +24,9 @@ def quick(monkeypatch):
 
 
 @pytest.fixture
-def cams(quick, tmp_path):
+def cams(quick, tmp_path, monkeypatch):
     """A connected rig with the cameras front (primary), wrist and side."""
+    fake_disk(monkeypatch, 50)  # not the free space of this computer
     sizes = dict.fromkeys(("front", "wrist", "side"), (480, 640))
     rig = Rig(safety=FAST, dataset_factory=Factory(cameras=sizes), write_root=tmp_path / "datasets")
     rig.follower.camera = ("front", rig.camera)
@@ -299,3 +300,64 @@ def test_a_camera_that_is_still_being_closed_says_so_and_opens_right_after(caplo
     extras.reopen(["wrist"], 2.0)  # by itself, without the usual wait
     ended(extras)
     assert arm.calls == ["close", "open"]
+
+
+# ---------------------------------------------------------------- live pictures
+
+
+def watch(rig, name="wrist"):
+    seen = []
+    off = rig.worker.extra_preview_subscribe(
+        name, width=320, fps=30, callback=lambda: seen.append(rig.worker.extra_preview_latest(name))
+    )
+    return seen, off
+
+
+def test_an_extra_camera_has_live_pictures(cams):
+    pytest.importorskip("cv2")
+    rig, _, _ = cams
+    seen, off = watch(rig)
+    assert rig.wait_for(lambda s: (s.cameras["wrist"].preview_fps or 0) > 5)
+    assert seen[-1][1].startswith(b"\xff\xd8")
+    assert rig.worker.snapshot().cameras["side"].preview_fps is None  # nobody looks at it
+    rig.cmd(C.PREVIEW_SET, mode="off")
+    assert rig.worker.extra_preview_latest("wrist") is None
+    rig.cmd(C.PREVIEW_SET, mode="normal")
+    count = len(seen)
+    rig.cmd(C.DISCONNECT)
+    assert rig.worker.extra_preview_latest("wrist") is None
+    rig.cmd(C.CONNECT)
+    end = time.monotonic() + 3
+    while len(seen) <= count + 3 and time.monotonic() < end:
+        time.sleep(0.02)
+    assert len(seen) > count + 3  # the viewer that stayed sees it again
+    off()
+
+
+def test_an_extra_camera_is_seen_while_the_primary_one_is_gone(cams):
+    pytest.importorskip("cv2")
+    rig, _, _ = cams
+    held = threading.Event()
+    count_opens(rig.camera, lambda: held.wait(5))
+    try:
+        rig.cmd(C.CAMERA_RECONNECT)
+        assert rig.wait_for(lambda s: s.camera.problem is not None)
+        seen, off = watch(rig)
+        assert rig.wait_for(lambda s: (s.cameras["wrist"].preview_fps or 0) > 5)
+        off()
+    finally:
+        held.set()
+
+
+def test_pictures_come_back_with_the_camera(cams):
+    pytest.importorskip("cv2")
+    rig, wrist, _ = cams
+    seen, off = watch(rig)
+    count_opens(wrist, lambda: setattr(wrist, "faults", frozenset()))
+    unplug(wrist)
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready is False)
+    count = len(seen)
+    assert rig.wait_for(lambda s: s.cameras["wrist"].ready, timeout=4)
+    time.sleep(0.3)
+    assert len(seen) > count
+    off()

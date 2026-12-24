@@ -319,6 +319,10 @@ class LeRobotArm:
                 raise
         self._unreleased_cameras.pop(key, None)
 
+    def extra_camera(self, key: str) -> LeRobotCamera:
+        """The pictures of a camera other than the primary one."""
+        return LeRobotCamera(self, key)
+
     def camera_ages(self) -> dict[str, float | None]:
         """Seconds since each configured camera's newest capture (None: no frame or not open).
 

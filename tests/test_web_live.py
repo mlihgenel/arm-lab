@@ -28,17 +28,28 @@ class CameraWorker(FakeWorker):
     def __init__(self) -> None:
         super().__init__()
         self.seq = 0
+        self.primary_shows = True
+        self.extra: dict[str, list] = {"wrist": []}
+        self.asked: list[tuple[str, int, int]] = []
         self.joints = {"follower": {"shoulder_pan": 1.5}, "leader": {"shoulder_pan": 2.0}}
 
     def preview_active(self):
-        return True
+        return self.primary_shows
+
+    def extra_preview_subscribe(self, camera, *, width, fps, callback):
+        self.asked.append((camera, width, fps))
+        self.extra[camera].append(callback)
+        return lambda: self.extra[camera].remove(callback)
+
+    def extra_preview_latest(self, camera):
+        return (self.seq, f"{camera} {self.seq}".encode()) if self.seq else None
 
     def preview_latest(self):
         return (self.seq, f"jpeg {self.seq}".encode()) if self.seq else None
 
     def take_picture(self):
         self.seq += 1
-        for listener in list(self.preview_listeners):
+        for listener in [*self.preview_listeners, *self.extra["wrist"]]:
             listener()
 
     def snapshot(self):
@@ -249,6 +260,8 @@ def test_a_new_worker_takes_over():
         def preview_owner(self):
             return self.worker
 
+        extra_preview_owner = preview_owner
+
         def snapshot(self):
             return (self.worker or CameraWorker()).snapshot()
 
@@ -257,22 +270,22 @@ def test_a_new_worker_takes_over():
     assert old is not None
 
     async def scene():
-        socket = SlowSocket(FRONT)
+        socket = SlowSocket(json.dumps({"cameras": BOTH}))
         socket.deliver.set()
         serving = asyncio.create_task(live.serve_live(socket, runtime))
-        while not old.preview_listeners:
+        while not (old.preview_listeners and old.extra["wrist"]):
             await asyncio.sleep(0.005)
         old.take_picture()
-        while not socket.got:
+        while len(socket.got) < 2:
             await asyncio.sleep(0.005)
         runtime.worker = None  # between the two there is none
-        while old.preview_listeners:
+        while old.preview_listeners or old.extra["wrist"]:
             await asyncio.sleep(0.005)
         runtime.worker = new
-        while not new.preview_listeners:
+        while not (new.preview_listeners and new.extra["wrist"]):
             await asyncio.sleep(0.005)
         new.take_picture()  # its counter starts again at 1
-        while len(socket.got) < 2:
+        while len(socket.got) < 4:
             await asyncio.sleep(0.005)
         socket.gone.set()
         await asyncio.wait_for(serving, 2)
@@ -315,3 +328,37 @@ def test_pictures_are_not_sent_faster_than_wished():
     finally:
         stop.set()
         thread.join()
+
+
+BOTH = {"front": {"width": 640, "fps": 30}, "wrist": {"width": 320, "fps": 15}}
+
+
+def test_every_camera_that_is_asked_for_sends_its_own_pictures(panel):
+    client, worker, sessions = panel
+    with live_for(client, tab(client, issue(client, sessions))) as socket:
+        socket.send_text(json.dumps({"cameras": {**BOTH, "unknown": BOTH["wrist"]}}))
+        wait_for(lambda: worker.preview_listeners and worker.extra["wrist"])
+        worker.take_picture()
+        got = {}
+        for _ in range(2):
+            _, header, picture = unpack(socket.receive_bytes())
+            got[header["camera"]] = picture
+        assert got == {"front": b"jpeg 1", "wrist": b"wrist 1"}
+        assert worker.asked == [("wrist", 320, 15)]
+        # another size asks again, and a camera nobody wants is left
+        socket.send_text(json.dumps({"cameras": {"wrist": {"width": 960, "fps": 30}}}))
+        wait_for(lambda: worker.asked[-1] == ("wrist", 960, 30))
+        wait_for(lambda: not worker.preview_listeners and len(worker.extra["wrist"]) == 1)
+        socket.send_text("{}")
+        wait_for(lambda: not worker.extra["wrist"])
+
+
+def test_a_lost_primary_camera_does_not_stop_the_other_pictures(panel):
+    client, worker, sessions = panel
+    worker.primary_shows = False
+    with live_for(client, tab(client, issue(client, sessions))) as socket:
+        socket.send_text(json.dumps({"cameras": BOTH}))
+        wait_for(lambda: worker.extra["wrist"])
+        worker.take_picture()
+        assert unpack(socket.receive_bytes())[1]["camera"] == "wrist"
+    wait_for(lambda: not worker.extra["wrist"])

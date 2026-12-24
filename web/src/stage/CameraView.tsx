@@ -10,9 +10,9 @@ const SIZES = { tile: { width: 320, fps: 15 }, large: { width: 960, fps: 30 } };
 /** Why this camera shows no picture now; "" when one should come. */
 function missing(status: PanelStatus, name: string): string {
   const camera = status.cameras[name];
-  if (!camera?.primary) return camera?.problem || text.camera.later;
   if (status.transitioning || ["DISCONNECTED", "CONNECTING"].includes(status.state)) return text.camera.connect;
   if (status.camera.preview === "off") return text.camera.off;
+  if (!camera?.primary) return camera?.problem ?? "";
   const table = status.sim && status.camera.preview_view === "table";
   if (!table && (camera.problem || status.camera.problem)) return camera.problem || status.camera.problem || "";
   return status.worker_stale || status.camera.preview_stale ? text.camera.waiting : "";

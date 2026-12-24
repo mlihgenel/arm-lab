@@ -12,7 +12,7 @@ import { Stage } from "./Stage";
 
 vi.mock("./loadRenderer", () => ({ loadRenderer: vi.fn() }));
 const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), showLeader: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn() };
-const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true } };
+const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true, preview_fps: null } };
 let watch: ReturnType<typeof vi.spyOn>;
 let shown: Set<string>;
 
@@ -67,12 +67,11 @@ test("keys choose the view, but not while typing", async () => {
   expect(main().dataset.view).toBe("3d");
 });
 
-test("only cameras with a live view are asked for", async () => {
+test("the cameras on the page are asked for, in the size they need, and only while connected", async () => {
   await open();
-  expect([...shown]).toEqual(["front"]);
-  expect(screen.getByText(/No live view of this camera yet/)).toBeTruthy();
+  expect([...shown].sort()).toEqual(["front", "wrist"]);
   expect(watch.mock.calls[0]![1]).toMatchObject({ width: 320 });
-  act(() => usePanel.setState({ status: status({ state: "DISCONNECTED", cameras: front }) }));
+  act(() => usePanel.setState({ status: status({ state: "DISCONNECTED", cameras: { ...front, ...wrist } }) }));
   expect([...shown]).toEqual([]);
 });
 
@@ -106,6 +105,17 @@ test("a silent second camera offers Reopen, and only that one", async () => {
   expect(screen.queryByRole("button", { name: "Reopen front" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Reopen wrist" }));
   expect(fetch).toHaveBeenCalledWith("/api/cmd", expect.objectContaining({ body: expect.stringContaining("camera_reconnect") }));
+});
+
+test("a second camera shows its live pictures, their rate and why there are none", async () => {
+  const wrist = { ...front.front, primary: false, preview_fps: 14.6 };
+  resetPanel({ cameras: { front: front.front, wrist } });
+  const asked = vi.spyOn(live, "camera").mockReturnValue(() => {});
+  await open();
+  expect(asked.mock.calls.map(([name]) => name).sort()).toEqual(["front", "wrist"]);
+  expect(screen.getByText("15 fps")).toBeTruthy();
+  resetPanel({ cameras: { front: front.front, wrist }, camera: { preview: "off" } });
+  expect(await screen.findAllByText("The live view is off.")).toHaveLength(2);
 });
 
 test("odd camera names work", async () => {

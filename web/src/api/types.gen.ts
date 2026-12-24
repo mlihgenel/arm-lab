@@ -299,6 +299,7 @@ export interface CameraKeyStatus {
   age_ms: number | null;
   problem: string | null;
   ready: boolean;
+  preview_fps: number | null;
 }
 /**
  * CPU load of the device running the agent (armlab/sysload.py).

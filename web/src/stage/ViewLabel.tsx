@@ -14,7 +14,8 @@ export function ViewLabel({ view }: { view: ViewId }) {
     const camera = status.cameras[name];
     if (!camera) return "";
     if (camera.primary && status.sim && status.camera.preview_view === "table") return text.camera.table;
-    return camera.primary && !camera.problem && status.camera.fps !== null && status.camera.fps !== undefined ? text.camera.fps(status.camera.fps) : "";
+    const fps = camera.primary ? status.camera.fps : camera.preview_fps;
+    return !camera.problem && typeof fps === "number" ? text.camera.fps(fps) : "";
   }, "");
   const recording = useStatus((status) => name in status.cameras && status.job.phase === "recording", false);
   const silent = useStatus((status) => Boolean(cameraProblem(status, name)), false);

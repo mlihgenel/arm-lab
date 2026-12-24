@@ -506,3 +506,13 @@ def test_saving_second_profile_preserves_configured_default(runtime):
     runtime.save(SAVE)
     assert runtime.entry.name == "bench"
     assert paths.resolve_device(None).name == "first"
+
+
+def test_setup_has_no_live_pictures(runtime):
+    """Its worker has no cameras: a panel that still watches one must not reach it."""
+    runtime.save(SAVE)
+    assert runtime.extra_preview_owner() is runtime._worker
+    runtime.begin_setup()
+    assert runtime.extra_preview_owner() is None and runtime.preview_owner() is None
+    runtime.cancel_setup()
+    assert runtime.extra_preview_owner() is runtime._worker

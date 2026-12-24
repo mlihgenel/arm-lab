@@ -296,7 +296,8 @@ A command that the current state does not list is refused with `busy` (`camera_r
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
 and the agent's refusal all follow it. `problem` means silent for seconds. A silent second camera is
   named in the warning and reopened by the agent, but during a recording only by `camera_reconnect`; no
-  episode is recorded until it delivers frames again.
+  episode is recorded until it delivers frames again. `preview_fps` is the rate of its live pictures on
+  `/ws/live`; null while nobody looks, and for the primary camera (that is `camera.fps`).
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
 - `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
@@ -452,8 +453,9 @@ before, and `{}` ends everything:
 ```
 
 `width` is 160 to 1280, `fps` 1 to 30, `joints` 0 to 30 messages per second. A message that is not
-valid closes the socket (1008). For now only the primary camera is sent, in the width set with
-`preview_set`; other names are ignored. Nothing is encoded for a camera nobody asked for.
+valid closes the socket (1008). The primary camera is sent in the
+width set with `preview_set`, the others in the width asked for, up to that one; a name that is not
+configured is ignored. Nothing is encoded for a camera nobody asked for.
 
 The agent answers with binary messages:
 

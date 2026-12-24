@@ -60,7 +60,15 @@ class PreviewEncoder:
     limited to ``LOW_FPS``, or ``fps`` if that is lower.
     """
 
-    def __init__(self, *, width: int = 320, quality: int = 70, fps: float = 30.0) -> None:
+    def __init__(
+        self,
+        *,
+        width: int = 320,
+        quality: int = 70,
+        fps: float = 30.0,
+        name: str = "armlab-preview",
+    ) -> None:
+        self._name = name
         self.width = width
         self.quality = quality
         self.normal_fps = fps
@@ -86,7 +94,7 @@ class PreviewEncoder:
 
     def start(self) -> None:
         if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name="armlab-preview", daemon=True)
+            self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
             self._thread.start()
 
     def stop(self) -> bool:

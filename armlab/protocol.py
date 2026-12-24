@@ -250,6 +250,8 @@ class CameraKeyStatus(BaseModel):
     age_ms: float | None = None  # age of its newest capture; None: no frame yet or not open
     problem: str | None = None  # silent for seconds: the camera needs attention
     ready: bool = False  # newest capture is fresh enough for a recording observation (200 ms)
+    # Live pictures per second; None: nobody looks (the primary one: ``StatusSnapshot.camera.fps``)
+    preview_fps: float | None = None
 
 
 class HostStatus(BaseModel):
