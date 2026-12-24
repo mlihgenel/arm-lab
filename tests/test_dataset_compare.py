@@ -554,7 +554,14 @@ def test_a_merged_dataset_has_the_looks_of_its_parts(tmp_path):
     assert "dusk light on felt and studio light on oak (a), studio light on oak (b)" in said
 
 
-@pytest.mark.parametrize("sim", [None, 3, [], {"file": 3}, {"file": {"look": ["x"], "table": 4}}])
+@pytest.mark.parametrize(
+    "sim",
+    [
+        *(None, 3, [], {"file": 3}, {"file": {"look": ["x"], "table": 4}}, {"scene_id": ""}),
+        {"file": {"look": "", "table": {"material": "oak"}}},
+        {"file": {"look": "dusk", "table": {"material": ""}}},
+    ],
+)
 def test_a_damaged_scene_record_has_no_look(tmp_path, sim):
     a = make(tmp_path, "a", side={"source": "sim", "sim": sim})
     b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak"))

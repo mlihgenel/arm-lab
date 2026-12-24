@@ -210,11 +210,11 @@ def _look(sim: Any) -> str | None:
     if not isinstance(sim, dict):
         return None
     if "file" not in sim:
-        return "built-in" if isinstance(sim.get("scene_id"), str) else None
+        return "built-in" if sim.get("scene_id") and isinstance(sim["scene_id"], str) else None
     file = sim["file"] if isinstance(sim["file"], dict) else {}
     table = file.get("table") if isinstance(file.get("table"), dict) else {}
     look, material = file.get("look"), table.get("material")
-    known = isinstance(look, str) and isinstance(material, str)
+    known = all(isinstance(word, str) and word for word in (look, material))
     return f"{look} light on {material}" if known else None
 
 
