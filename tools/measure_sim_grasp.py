@@ -20,6 +20,8 @@ from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
 from armlab.sim import expert, scene, units
 
+HOLD_S = 2.0  # how long the target must stay in the gripper after it was lifted
+
 
 def measure(
     scene_name: str,
@@ -36,7 +38,6 @@ def measure(
     home = np.array([rest_rad[j] for j in JOINTS], dtype=np.float64)
     home[5] = expert.OPEN_RAD
 
-    act = np.array([model.actuator(j).id for j in JOINTS])
     qa = np.array([model.joint(j).qposadr[0] for j in JOINTS])
 
     target_name = "cube" if scene_name == "cube" else "pencil"
@@ -57,7 +58,6 @@ def measure(
         x, y, yaw = scene.sample_pose(used_seed, scene=scene_name)
         mujoco.mj_resetData(model, data)
         data.qpos[qa] = home
-        data.ctrl[act] = home
         data.qpos[fa : fa + 7] = [
             x,
             y,
@@ -68,6 +68,7 @@ def measure(
             math.sin(yaw / 2.0),
         ]
         data.qvel[fv : fv + 6] = 0.0
+        scene.hold(model, data)
         mujoco.mj_forward(model, data)
         mujoco.mj_step(model, data, nstep=60)
 
@@ -101,7 +102,19 @@ def measure(
         in_bin.reset()
         drop_ok = False
 
+        def note(rec: list[np.ndarray] = lift_rec) -> None:
+            R = data.xmat[gripper_id].reshape(3, 3)
+            rel = R.T @ (data.xpos[target_id] - data.xpos[gripper_id])
+            axis_g = R.T @ data.xmat[target_id].reshape(3, 3)[:, 0]
+            rec.append(np.r_[data.xpos[target_id], rel, axis_g])
+
+        held = False
         while (target := ep.step()) is not None:
+            if ep.phase == "carry" and not held:
+                held = True  # lifted: the arm stays there for a while before it goes on
+                for _ in range(int(HOLD_S * expert.CONTROL_HZ)):
+                    mujoco.mj_step(model, data, nstep=tick_steps)
+                    note()
             if ep.phase == "lift" and not imaged and img_dir is not None and idx == 0:
                 imaged = True
                 from PIL import Image
@@ -115,10 +128,7 @@ def measure(
                 data.ctrl[model.actuator(j).id] = rad
             mujoco.mj_step(model, data, nstep=tick_steps)
             if ep.phase == "lift":
-                R = data.xmat[gripper_id].reshape(3, 3)
-                rel = R.T @ (data.xpos[target_id] - data.xpos[gripper_id])
-                axis_g = R.T @ data.xmat[target_id].reshape(3, 3)[:, 0]
-                lift_rec.append(np.r_[data.xpos[target_id], rel, axis_g])
+                note()
             if in_bin.update(data):
                 drop_ok = True
 

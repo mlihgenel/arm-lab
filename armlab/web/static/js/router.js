@@ -105,7 +105,7 @@ const routerMixin = {
       const where = this.deviceName() ? ` \u00b7 ${this.deviceName()}${this.machineName() ? ` @ ${this.machineName()}` : ""}` : "";
       return `${recording ? "\u25cf REC \u00b7 " : ""}${T.pages[this.page] || T.pages.control}${where} \u00b7 ${T.title}`;
     },
-    // Opening the panel while a recording session or a model runs goes to it.
+    // Opening the panel while a recording session, a model or a replay runs goes to it.
     followRecording(state) {
       if (this.routed) return;
       this.routed = true;
@@ -113,23 +113,32 @@ const routerMixin = {
         if (this.page !== "record") location.hash = "#/record";
       } else if (state === "POLICY") {
         if (this.page !== "run") location.hash = "#/run";
+      } else if (state === "REPLAY") {
+        if (!this.driving()) location.hash = this.drivingHash();
       } else if (this.page === "control" && this.isSimMode()) {
         location.hash = "#/simulation";
       }
     },
     // The tab of a dataset is not in the address: every dataset opens with its overview.
     routeDataset(item, here) {
-      if (item === "add") {
+      if (item === "add" || item === "merge") {
         this.selected = null;
         this.datasetBack = null;
         this.datasetTab = "overview";
         this.upload = null;
         this.dropDatasetDrafts();
         if (here) globalThis.scrollTo?.(0, 0);
-        this.enterDatasetAdd();
+        if (item === "merge") {
+          this.leaveDatasetAdd();
+          this.enterDatasetMerge();
+        } else {
+          this.leaveDatasetMerge();
+          this.enterDatasetAdd();
+        }
         return;
       }
       this.leaveDatasetAdd();
+      this.leaveDatasetMerge();
       const open = this.selected?.startsWith("id:") ? this.selected.slice(3) : null;
       this.datasetBack = here && !item ? open || this.datasetBack : null;
       this.selected = item;

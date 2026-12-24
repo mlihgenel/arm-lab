@@ -34,6 +34,8 @@ An agent in the other mode must be stopped before opening the requested mode. Re
 running simulation retains that mode. Hardware setup and device settings changes
 are unavailable in simulation. `armlab doctor --sim` checks the simulation profile.
 The `--sim` flag is for local agents.
+The simulated arm follows its goals about 0.1 s late, as a real SO-101 does; Stop and the emergency
+stop are not late.
 If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
 the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
 calibration; the choice is kept, and joint values do not change.
@@ -106,7 +108,7 @@ tabs. Bookmark a tab directly, for example `#/diagnostics/cameras`.
 
 - **REC**: while a recording session runs, the episode and phase; click it to go to Record.
 - **State lamp**: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`,
-  `SAVING`, `REPLAY`, `PARKING`, `ERROR`, `ESTOP`.
+  `SAVING`, `REPLAY`, `PARKING`, `POLICY`, `ERROR`, `ESTOP`.
 - **Hz**: the real rate of the control loop.
 - **Torque**: whether the follower's motors hold position.
 - **Connection**: whether the browser still receives status from the agent. If it drops, the
@@ -306,6 +308,59 @@ episodes, but cannot continue recording into it. A verified Hub copy is ready fo
 if its features are compatible. For a folder or a repository with extra dataset files,
 upload your copy first. Share it only with permission. Imported datasets keep the known
 license. An unknown license is omitted unless you specify `armlab send ... --license`.
+
+### Compare datasets
+
+LeRobot trains on one dataset at a time, so recordings that should be trained together have to be
+merged first. This command says whether they can be, and lists every reason why not:
+
+```bash
+armlab dataset compare <name> <name>          # two or more, by name or path
+armlab dataset compare <name> <name> --json
+```
+
+It only reads: nothing is converted, merged or stored. The frame rate, robot type, format version,
+joints (names, order, type), cameras (name, size, video or images) and all other features must be
+equal. So must the videos' codec, pixel format and frame rate; only the encoder's settings, such as
+quality and preset, may differ. Every dataset must be complete and pass its check, datasets of a real
+arm must have the same follower calibration, and no episode may be in two of them.
+
+Warnings do not prevent merging: one dataset with at least five times the episodes of another,
+different task texts, motion or timing problems, repeated episodes, an unknown calibration, and
+different sources, or a source that only some of them record. A dataset that does not say whether it
+was recorded on a real or a simulated arm is shown as `not recorded`.
+
+The exit code is 0 when they can be merged, 1 when they cannot, and 2 when they could not be
+compared, for example when one is missing, unreadable or being recorded.
+
+### Merge datasets
+
+```bash
+armlab dataset merge <name> <name> --output <new name> --dry-run   # only show what would be made
+armlab dataset merge <name> <name> --output <new name>
+```
+
+This makes a new dataset in the writable folder. It starts only when `compare` finds no reason
+against it; the originals are read, never changed, and compared with their earlier state at the end.
+Merging needs LeRobot 0.7: on a computer with LeRobot 0.4, copy the datasets to the one you train
+from. A merged dataset cannot be continued: record a new one and merge that.
+
+arm-lab's record of the new dataset (`meta/armlab.json`) names the originals and, for every episode,
+which original and which source (real, simulated or mock) it is from. This stays right when episodes
+are deleted, and goes along when the dataset is uploaded or copied, without the originals' names.
+
+Real and simulated datasets can be merged. The summary then counts frames, because training picks
+frames: "15 real + 60 simulated episodes, 80% of the frames are simulated." A model of such a dataset
+starts where the real episodes began and is checked against the real arm's calibration, so that
+calibration must be known. If only some of the datasets say where they were recorded, say it for the
+others with `--source <name>=real` (or `sim`, `mock`); it is never guessed.
+
+In the panel, choose **Merge datasets** on the Datasets page and select two or more datasets. The
+panel says whether they fit together and why not, and asks where a dataset was recorded when that is
+not written down. Name the new dataset and press **Merge**: the work continues in Activity, where it
+can be cancelled. Nothing is checked or merged while a recording is open or a model drives the arm. A
+merged dataset with real and simulated episodes has the label **Sim + real**; its page names the
+datasets it was made of and counts the episodes of each source.
 
 ### Check a dataset revision
 
@@ -511,6 +566,25 @@ again: with 2.8 seconds it follows nearly all of each plan. Shorter times react 
 that moved. Try the first runs with an empty table, a short time and a hand near the power plug.
 
 Only ACT models can run. On the mock device a practice model turns the base from side to side.
+
+### Replay an episode in simulation
+
+On a dataset's page, choose an episode under **Replay** and select **Replay in simulation**. This
+works only while the simulated arm is on; the real arm is never moved by a replay. The Simulation
+page then shows the episode, with **Stop** beside the next step:
+
+1. **Go to start**: the arm moves slowly to the first pose of the episode.
+2. **Start replay**: the arm gets the recorded goals again, at the speed they were recorded with, and
+   holds its position at the end. **Go to start** plays it once more.
+
+In an episode that was recorded in simulation the cube is put back where it was. The page says so
+when something is different: another version of the scene, a gripper that is turned differently, or
+a cube that could not be put in its place. An episode of the real arm moves only the arm: its
+objects are not in the simulation.
+
+**Stop**, the emergency stop and the joint limits work as everywhere, and no joint is faster than
+`policy_max_speed` in [safety.yaml](configuration.md). The arm also stops when the tab that has
+control is closed or loses its connection.
 
 ### Copy to another computer over SSH
 

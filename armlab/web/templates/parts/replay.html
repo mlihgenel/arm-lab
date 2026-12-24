@@ -1,0 +1,16 @@
+      <!-- A recorded episode that is ready to play. Stop is the one above. -->
+      <div class="replay" x-show="status.replay?.id">
+        <div class="replay-head"><h3 x-text="replayTitle()"></h3>
+          <button type="button" class="btn small quiet" @click="postReplay('unload')" :disabled="!operator || replayBusy || status.state === 'REPLAY'"
+            x-text="T.replay.close"></button></div>
+        <button type="button" class="btn primary" @click="replayNext($event)" :disabled="!replayStep().enabled"
+          aria-describedby="replay-why" x-text="replayStep().label"></button>
+        <p class="why" id="replay-why" role="status" x-show="replayStep().why || T.replay.stepNotes[replayStep().key]"
+          x-text="replayStep().why || T.replay.stepNotes[replayStep().key]"></p>
+        <div class="run-time" x-show="replayTime()">
+          <div class="progress big" aria-hidden="true"><span :style="`width:${100 * (replayTime()?.share || 0)}%`"></span></div>
+          <p class="mono" x-text="replayTime()?.text"></p>
+        </div>
+        <p role="status" x-show="replayEnded()" x-text="replayEnded()"></p>
+        <template x-for="note in replayNotes()" :key="note"><p class="late" x-text="note"></p></template>
+      </div>

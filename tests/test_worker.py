@@ -226,10 +226,13 @@ def test_motion_command_rejected_while_disconnected(rig):
     assert rig.state == State.DISCONNECTED
 
 
-def test_replay_is_reserved(rig):
+def test_replay_needs_a_loaded_episode(rig):
     rig.cmd(C.CONNECT)
-    res = rig.cmd(C.REPLAY_START)
-    assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+    for command in (C.REPLAY_HOME, C.REPLAY_START):
+        res = rig.cmd(command)
+        assert isinstance(res, ErrorMsg) and res.code == ErrorCode.BUSY
+        assert "no episode is loaded" in res.message
+    assert rig.state == State.IDLE
 
 
 def test_preview_mode_validation(rig):

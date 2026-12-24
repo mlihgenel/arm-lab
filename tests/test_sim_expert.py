@@ -98,7 +98,7 @@ def test_full_episode_puts_target_in_container(scene_name: str):
     act = {j: int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, j)) for j in JOINTS}
     for j, rad in units.positions_to_radians(REST_POSE, limits).items():
         data.qpos[qadr[j]] = rad
-        data.ctrl[act[j]] = rad
+    scene.hold(model, data)
     mujoco.mj_forward(model, data)
 
     ep, reason = expert.plan_episode(model, data, scene=scene_name)

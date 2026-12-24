@@ -37,6 +37,10 @@ CUBE_START_Z = CUBE_HALF + 0.0005
 MAX_SEED = 2**31 - 1
 MAX_RESET_ATTEMPTS = 50
 
+# How late a goal reaches the motors, so that the arm follows as late as a real SO-101 does
+# (measured with tools/measure_sim_response.py). A hold is not late: see ``hold``.
+GOAL_DELAY_S = 0.085
+
 # Open-top bin
 BIN_POS = (0.18, 0.17, 0.0)
 BIN_INNER = (0.10, 0.10)
@@ -320,6 +324,34 @@ def _yaw_quat(yaw: float) -> tuple[float, float, float, float]:
     return math.cos(yaw / 2.0), 0.0, 0.0, math.sin(yaw / 2.0)
 
 
+def delay_goals(root: ET.Element, delay_s: float) -> None:
+    """Let every motor of the MJCF ``root`` get its ``ctrl`` ``delay_s`` late."""
+    option = root.find("option")
+    step = float(option.get("timestep", "0.002")) if option is not None else 0.002
+    for motor in root.iterfind("actuator/position"):
+        if delay_s > 0:
+            motor.set("delay", f"{delay_s:g}")
+            motor.set("nsample", str(math.ceil(delay_s / step - 1e-9) + 1))
+
+
+def hold(model: Any, data: Any) -> None:
+    """Aim every motor at where its joint is now, at once: goals on their way are dropped.
+
+    Also needed after ``data`` was made or reset and the arm was put in its pose: MuJoCo fills the
+    goals on their way with zeros.
+    """
+    import mujoco
+    import numpy as np
+
+    for joint in JOINTS:
+        motor, goal = model.actuator(joint).id, float(data.joint(joint).qpos[0])
+        data.ctrl[motor] = goal
+        count = int(model.actuator_history[motor][0])
+        if count:
+            times = data.time - model.opt.timestep * np.arange(count, 0, -1.0)
+            mujoco.mj_initCtrlHistory(model, data, motor, times, np.full(count, goal))
+
+
 def reset_object(
     model: Any, data: Any, probe: Any, seed: int, *, scene: str = DEFAULT_SCENE
 ) -> int | None:
@@ -535,6 +567,8 @@ def build_scene_xml(
             "meshdir",
             meshdir if meshdir is not None else str((model_xml_path.parent / "assets").resolve()),
         )
+
+    delay_goals(root, GOAL_DELAY_S)
 
     asset = root.find("asset")
     if asset is None:

@@ -59,6 +59,8 @@ States: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`
 | IDLE | `rest_go` / `park` | PARKING → IDLE / DISCONNECTED | needs a saved rest pose |
 | IDLE | `policy_home` | PARKING → IDLE | to the start pose of the loaded model |
 | IDLE | `policy_start` | POLICY → IDLE | ends after its time, with `stop`, or when the model, the camera or the operator is gone |
+| IDLE | `replay_home` | PARKING → IDLE | to the first pose of the loaded episode; simulated and mock arm only |
+| IDLE | `replay_start` | REPLAY → IDLE | ends after the last frame, with `stop`, or when the operator is gone |
 | IDLE | `disconnect {park}` | PARKING → DISCONNECTED, or DISCONNECTED | park only from IDLE |
 | TELEOP | `stop` | IDLE | hold position, torque on |
 | RECORDING | episode end / `record_next` | SAVING or RESETTING | |
@@ -77,7 +79,11 @@ each tick → `ack`/`error` returns through a future (2 s timeout). `stop` and `
 request-to-hold latency is logged as `estop_latency_ms`.
 
 While an episode is encoded (`SAVING`) a background thread writes it and the follower keeps
-following the leader. `REPLAY` and `replay_start` are reserved: replay is not implemented.
+following the leader.
+
+A replay (`armlab/replay.py`) reads the whole episode on the web side, with the dataset held like for
+a delete. The control loop only gets the array in memory, so a dataset that is deleted afterwards
+does not disturb it.
 
 ## Status
 
@@ -100,7 +106,7 @@ The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts a
 | IDLE | unchanged |
 | TELEOP | continues (a person is at the leader arm) |
 | RECORDING / RESETTING | the episode being recorded is discarded, the dataset is finalised |
-| POLICY | the arm is held at once, without the grace period of a recording |
+| POLICY, REPLAY | the arm is held at once, without the grace period of a recording |
 | SAVING | finishes |
 
 ## Safety

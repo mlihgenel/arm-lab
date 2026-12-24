@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Drive a simulated SO-101 follower with your leader arm on the new Simulation page (or with `armlab start --sim`), with the optional `arm-lab[sim]` packages. A table with a cube and a bin is shown from behind, from the side or from above, and **Reset scene** puts the cube in a new place without disconnecting.
 - Record in simulation from the Record page: the cube gets a new place before every episode, the dataset has the structure of a real SO-101's and is marked **Sim**, and simulated and real episodes are never mixed in one dataset. The page shows whether the cube is in the bin, and **Keep only successful episodes** leaves out the episodes that end without it.
+- Replay a recorded episode on the simulated arm from the dataset's page: the arm gets the recorded goals again, with the cube where it was in a simulated episode. The real arm is never moved by a replay.
 - Find issues by tab in Diagnostics and run installation checks under Computer.
 - Edit preview, recording rate, dataset folders, trash and the per-training spending limit in Settings (with automatic backups and confirmation for raising the limit or emptying the trash); view SSH targets and safety thresholds read-only.
 - Preview and import LeRobot v3.0 datasets from a folder or Hugging Face in the panel or with `armlab dataset import`.
@@ -19,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A training that might outlast the Hugging Face login is refused before it costs anything.
 - View local upload status in Datasets and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
+- See whether datasets can be merged, and every reason why not, with `armlab dataset compare`. It changes nothing.
+- Merge datasets into a new one on the Datasets page or with `armlab dataset merge`: the panel shows whether they fit together before it starts. The originals stay as they are, every episode keeps where it came from, and a model trained on real and simulated episodes starts where the real arm did.
 - Record the exact Hub data commit and check the uploaded files at that revision.
 - See and copy an upload's data commit in Datasets and Activity.
 - Verify SSH copies by content and flag same-size changes in transfer previews.
@@ -31,6 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The simulated arm follows its goals as late as a real SO-101 (about 0.1 s). This makes it a new version of the scene: recordings made in the earlier one cannot be continued.
 - The panel takes control by itself when it opens and no other tab has it. **Take control** is only needed when another tab had it.
 - Start recording while teleop runs: the arm holds still while the dataset opens, then follows the leader again. When **Start recording** is closed, the reason is written under it.
 - The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.

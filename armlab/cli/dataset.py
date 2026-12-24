@@ -1,9 +1,11 @@
-"""``armlab dataset``: list, check, repair, delete and restore recorded datasets."""
+"""``armlab dataset``: list, check, compare, repair, delete and restore recorded datasets."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from armlab.jobs import DatasetBusy, lock_dataset
@@ -24,6 +26,25 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     s = sub.add_parser("validate", help="check that a dataset is complete and consistent")
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--device", default=None, help="device name or YAML path")
+    s = sub.add_parser("compare", help="say whether datasets can be merged, and why not")
+    s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
+    s.add_argument("others", nargs="+", metavar="dataset", help="one or more to compare it with")
+    s.add_argument("--device", default=None, help="device name or YAML path")
+    s.add_argument("--json", action="store_true", help="print machine-readable output")
+    s = sub.add_parser("merge", help="make one new dataset of several; they stay as they are")
+    s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
+    s.add_argument("others", nargs="+", metavar="dataset", help="one or more to merge it with")
+    s.add_argument("--output", required=True, metavar="NAME", help="name of the new dataset")
+    s.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        metavar="NAME=SOURCE",
+        help="where a dataset that does not say so was recorded: real, sim or mock",
+    )
+    s.add_argument("--dry-run", action="store_true", help="only show what would be made")
+    s.add_argument("--device", default=None, help="device name or YAML path")
+    s.add_argument("--json", action="store_true", help="print machine-readable output")
     s = sub.add_parser("repair", help="make a dataset loadable after a crash or power cut")
     s.add_argument("dataset", help="dataset name (in the device's dataset folder) or path")
     s.add_argument("--dry-run", action="store_true", help="only report what would change")
@@ -89,9 +110,9 @@ def _unfinished(path: Path) -> bool:
     return read_sidecar(path).get("recording_status") not in ("complete", "repaired")
 
 
-def _recording_path(args: argparse.Namespace) -> Path | None:
-    """The dataset a running agent is recording right now, if any. AgentSilent if the agent
-    runs but does not answer, so that "no answer" is never taken for "not recording"."""
+def _agent_status(args: argparse.Namespace) -> dict:
+    """What a running agent is doing, empty without one. AgentSilent if the agent runs but does
+    not answer, so that "no answer" is never taken for "not recording"."""
     from armlab import paths
     from armlab.cli import daemon
 
@@ -103,12 +124,19 @@ def _recording_path(args: argparse.Namespace) -> Path | None:
             # A device file that cannot be read says nothing about whether the agent that is
             # running records this dataset.
             raise AgentSilent from None
-        return None
+        return {}
     snap = daemon.status_json(int(info["port"]) if info else cfg.server.port, timeout=1.0)
     if snap is None and info:
         raise AgentSilent
-    name = ((snap or {}).get("job") or {}).get("dataset")
-    return (Path(cfg.datasets.write_root).expanduser() / name).resolve() if name else None
+    return snap or {}
+
+
+def _recording_path(args: argparse.Namespace) -> Path | None:
+    """The dataset a running agent is recording right now, if any. AgentSilent as above."""
+    name = (_agent_status(args).get("job") or {}).get("dataset")
+    if not name:
+        return None
+    return (Path(_device(args.device).datasets.write_root).expanduser() / name).resolve()
 
 
 def _same_path(a: Path | None, b: Path) -> bool:
@@ -200,6 +228,185 @@ def _validate(args: argparse.Namespace) -> int:
     for warning in report.warnings:
         print(f"  Warning: {warning}")
     return 0 if report.ok else 1
+
+
+@contextmanager
+def _lock_all(paths: list[Path], new: Path | None = None) -> Iterator[None]:
+    """Hold every dataset, in an order that does not depend on the command line, and the name of a
+    ``new`` one. The lock goes by folder name, so two folders with one name share it."""
+    from armlab.jobs import same_name
+    from armlab.recording import dataset_id
+
+    ordered = {same_name(p.resolve().name): p for p in sorted(paths, key=dataset_id)}
+    if new is not None:
+        ordered.setdefault(same_name(new.name), new)
+    with ExitStack() as held:
+        for path in ordered.values():
+            held.enter_context(lock_dataset(path))
+        yield
+
+
+def _compare(args: argparse.Namespace) -> int:
+    import json
+
+    from armlab import datasetmerge
+
+    names = [args.dataset, *args.others]
+    each = [argparse.Namespace(**{**vars(args), "dataset": name}) for name in names]
+    paths = [_closed_dataset(one) for one in each]  # all of them, to name every missing one
+    if None in paths:
+        return 2
+    try:
+        with _lock_all(paths):
+            if any(_recording_in_lock(args, path) for path in paths):
+                return 2
+            result = datasetmerge.compare(paths)
+    except (DatasetBusy, datasetmerge.CompareError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ImportError as exc:
+        print(f"error: comparing needs LeRobot's packages ({exc})", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result.to_dict()))
+    else:
+        _print_comparison(result)
+    return 0 if result.ok else 1
+
+
+def _print_comparison(result) -> None:
+    def text(value) -> str:
+        return "?" if value is None else str(value)
+
+    rows = result.datasets
+    name, episodes, frames = (
+        max(len(text(getattr(d, key))) for d in rows) for key in ("name", "episodes", "frames")
+    )
+    for d in rows:
+        cameras = ", ".join(f"{camera} {size}" for camera, size in d.cameras.items())
+        print(
+            f"{d.name:<{name}}  {text(d.episodes):>{episodes}} episodes  "
+            f"{text(d.frames):>{frames}} frames  {text(d.fps)} fps  "
+            f"{cameras or 'no camera'}  {d.source or 'not recorded'}"
+        )
+    print()
+    if result.ok:
+        print(f"These datasets can be merged: {result.episodes} episodes, {result.frames} frames.")
+    else:
+        print("These datasets cannot be merged:")
+    for blocker in result.blockers:
+        print(f"  {blocker['message']}")
+    for warning in result.warnings:
+        print(f"  Warning: {warning['message']}")
+
+
+def _given_sources(args: argparse.Namespace, names: list[str]) -> list[str | None]:
+    """``--source NAME=SOURCE`` for each dataset of the command line."""
+    from armlab.transfer_files import SOURCES
+
+    given: list[str | None] = [None] * len(names)
+    for text in args.source:
+        name, _, source = text.rpartition("=")
+        found = [i for i, n in enumerate(names) if name and name in (n, Path(n).name)]
+        if source not in SOURCES or len(found) != 1:
+            raise ValueError(
+                f"--source {text}: write NAME=real, NAME=sim or NAME=mock, with one of the datasets"
+            )
+        given[found[0]] = source
+    return given
+
+
+def _arm_busy(args: argparse.Namespace) -> str | None:
+    """Merging takes disk and processor time that a recording or a model needs."""
+    status = _agent_status(args)
+    if (status.get("job") or {}).get("dataset"):
+        return "finish the recording first"
+    return "stop the running model first" if status.get("state") == "POLICY" else None
+
+
+def _merge(args: argparse.Namespace) -> int:
+    import json
+
+    from armlab import dataset_import
+    from armlab.cli.send import QuietCopy
+    from armlab.jobs import merge_datasets
+
+    class Progress(QuietCopy):
+        def progress(self, fraction: float | None, phase: str) -> None:
+            if not args.json:
+                super().progress(fraction, phase)
+
+    names = [args.dataset, *args.others]
+    root = Path(_device(args.device).datasets.write_root).expanduser().resolve()
+    target, created = root / args.output, None
+    try:
+        given = _given_sources(args, names)
+        dataset_import.check_target(root, args.output)
+        if busy := _arm_busy(args):
+            raise ValueError(busy)
+        each = [argparse.Namespace(**{**vars(args), "dataset": name}) for name in names]
+        paths = [_closed_dataset(one) for one in each]
+        if None in paths:
+            return 2
+        paths = [path.resolve() for path in paths]
+        with _lock_all(paths, target):
+            if busy := _arm_busy(args):  # a recording that was just being opened
+                raise ValueError(busy)
+            plan = merge_datasets.plan(paths, root, args.output, given)
+            if not args.json:
+                _print_plan(plan, args.dry_run)
+            if plan.ok and not args.dry_run:
+                params = {
+                    "paths": [str(path) for path in paths],
+                    "write_root": str(root),
+                    "name": args.output,
+                    "given": given,
+                }
+                try:
+                    merge_datasets.run(params, Progress())
+                    created = str(target)
+                except Exception as exc:  # noqa: BLE001 - LeRobot raises many types
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+    except AgentSilent:
+        print("error: the agent is not responding", file=sys.stderr)
+        return 2
+    except (DatasetBusy, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ImportError as exc:
+        print(f"error: merging needs LeRobot's packages ({exc})", file=sys.stderr)
+        return 2
+    if args.json:
+        result = {
+            "ok": plan.ok,
+            "comparison": plan.comparison.to_dict(),
+            "problems": plan.problems,
+            "source": plan.source,
+            "by_source": {s or "not_recorded": n for s, n in plan.by_source.items()},
+            "bytes": plan.bytes,
+            "target": str(target),
+            "created": created,
+        }
+        print(json.dumps(result))
+    elif created:
+        print(f"Created {created}")
+    return 0 if plan.ok else 1
+
+
+def _print_plan(plan, dry_run: bool) -> None:
+    _print_comparison(plan.comparison)
+    if plan.problems:
+        print("\nThey are not merged:")
+    for problem in plan.problems:
+        print(f"  {problem['message']}")
+        if problem["code"] == "source_needed":
+            print("  For example: " + " ".join(f"--source {d}=real" for d in problem["datasets"]))
+    if plan.ok:
+        if summary := plan.summary():
+            print(f"\n{summary}")
+        verb = "Would create" if dry_run else "Creating"
+        print(f"{verb} {plan.target} ({plan.bytes / 1e6:.0f} MB).")
 
 
 def _repair(args: argparse.Namespace) -> int:
@@ -378,6 +585,8 @@ def run(args: argparse.Namespace) -> int:
         "list": _list,
         "revision": _revision,
         "validate": _validate,
+        "compare": _compare,
+        "merge": _merge,
         "repair": _repair,
         "delete": _delete,
         "restore": _restore,

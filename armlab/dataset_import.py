@@ -13,7 +13,7 @@ from typing import Literal
 
 from armlab import datasets_tools, recording, training
 from armlab.jobs import import_stage, now
-from armlab.transfer_files import METADATA, PAYLOAD, SIDECARS
+from armlab.transfer_files import METADATA, PAYLOAD, SIDECARS, merged_record
 
 CHANGED = "The folder changed while it was copied."
 TAKEN = "A dataset with this name already exists."
@@ -244,6 +244,8 @@ def _validate(stage, plan, params):
     at = now()
     kept = ("task", "source", "sim", "created_at", "calibration", "versions")
     side = {k: old[k] for k in kept if k in old}
+    if recording.dataset_source(old) is None:
+        side.pop("source", None)  # written by who knows what
     side.setdefault("created_at", at)
     side.setdefault("task", next(iter(plan["tasks"]), ""))
     side.update(
@@ -251,6 +253,7 @@ def _validate(stage, plan, params):
         recording_status="complete",
         imported=dict(source="hub" if plan["revision"] else "folder", at=at),
     )
+    side.update(merged_record(old))
     if plan["revision"]:
         side["imported"].update(
             repo_id=params["repo_id"], revision=plan["revision"], license=plan["license"]

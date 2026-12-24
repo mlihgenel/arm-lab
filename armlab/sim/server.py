@@ -264,7 +264,7 @@ def run_server(
     rest_rad = units.positions_to_radians(REST_POSE, limits)
     for j, rad in rest_rad.items():
         data.qpos[qpos_idx[j]] = rad
-        data.ctrl[act_idx[j]] = rad
+    scene.hold(model, data)
     mujoco.mj_forward(model, data)
 
     render_ready = threading.Event()
@@ -506,22 +506,19 @@ def run_server(
 
             if silence > SILENCE_TIMEOUT_S:
                 if not silenced:
-                    for j in JOINTS:
-                        data.ctrl[act_idx[j]] = data.qpos[qpos_idx[j]]
+                    scene.hold(model, data)
                     silenced = True
             else:
                 silenced = False
                 for c in ctrls:
                     seq = int(c.get("seq", 0))
                     if c["type"] == protocol.MSG_HOLD:
-                        for j in JOINTS:
-                            data.ctrl[act_idx[j]] = data.qpos[qpos_idx[j]]
+                        scene.hold(model, data)
                         applied_seq = max(applied_seq, seq)
                     elif c["type"] == protocol.MSG_TORQUE:
                         on = bool(c.get("on", True))
                         if on and not torque_on:
-                            for j in JOINTS:
-                                data.ctrl[act_idx[j]] = data.qpos[qpos_idx[j]]
+                            scene.hold(model, data)
                             model.actuator_gainprm[:, 0] = orig_gain
                             model.actuator_biasprm[:, 1:3] = orig_bias
                         elif not on and torque_on:

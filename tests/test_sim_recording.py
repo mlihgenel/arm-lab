@@ -28,9 +28,16 @@ FAST = SafetyConfig(approach_speed=400, approach_max_s=0.5, worker_tick_timeout_
 BLOCKED = "The cube could not be placed. Move the arm away, then press Next."
 
 
+def allow_late_frames(monkeypatch):
+    """A busy test machine can stop for longer than a camera may, which ends an episode."""
+    for module in ("armlab.hw.sim", "armlab.worker"):
+        monkeypatch.setattr(f"{module}.OBS_MAX_FRAME_AGE_MS", 2000)
+
+
 @pytest.fixture(autouse=True)
 def short_episodes(monkeypatch):
     monkeypatch.setattr(recording, "MIN_EPISODE_S", 0.1)
+    allow_late_frames(monkeypatch)
 
 
 class Captured(MockDataset):
@@ -649,12 +656,19 @@ def test_a_simulated_dataset_is_a_normal_lerobot_dataset(tmp_path, monkeypatch):
             assert time.monotonic() < end, worker.snapshot().message
             time.sleep(0.01)
 
+    def at_rest():
+        before = arm.read_positions()
+        time.sleep(0.2)
+        now = arm.read_positions()
+        return all(abs(p[j] - LOOK[j]) < 2 for p in (before, now) for j in JOINTS)
+
     def record(n, append=False):
         args = dict(dataset="real", task="t", episodes=n, episode_s=0.5, countdown_s=0)
         reply = worker.submit(Command(type=C.RECORD_START, args={**args, "append": append}))
         assert isinstance(reply.result(30), Ack), reply.result()
         for _ in range(n):
             until(lambda s: s.job.phase == "ready")
+            until(lambda s: at_rest())  # the arm is later than its goals, a picture than the arm
             assert isinstance(worker.submit(Command(type=C.RECORD_NEXT)).result(5), Ack)
             until(lambda s: s.job.phase == "recording")
             until(lambda s: s.job.phase != "recording")

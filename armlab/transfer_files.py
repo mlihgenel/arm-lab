@@ -28,6 +28,8 @@ PAYLOAD = re.compile(
     r"|videos/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/chunk-[0-9]+"
     r"|chunk-[0-9]+/[A-Za-z0-9_][A-Za-z0-9_.-]*)/(?:file|episode)-[0-9]+\.mp4"
 )
+SOURCES = ("real", "sim", "mock")  # which arm an episode was recorded with
+MIXED = "mixed"  # a merged dataset of several sources: every episode has its own
 SAFE_REMOTE_NAME = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 
 
@@ -110,7 +112,46 @@ def sidecar_payload(raw: dict) -> bytes:
         "recording_status",
     )
     payload = {key: raw[key] for key in fields if key in raw}
+    payload.update(merged_record(raw))
     return json.dumps(payload).encode("utf-8")
+
+
+def merged_record(raw: dict) -> dict:
+    """What anybody who receives a merged dataset must know: that it is one, and which arm every
+    episode is from. No names, folders or uploads of the originals. ``raw`` may come from anywhere:
+    only values of the expected kind are kept. Empty for a dataset that was not merged."""
+    if "merged" not in raw:
+        return {}
+
+    def items(value) -> list[dict]:
+        return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+    def count(value) -> bool:
+        return type(value) is int and value >= 0
+
+    def digest(value) -> bool:
+        return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+    def source(value, *more) -> dict:
+        known = isinstance(value, str) and value in (*SOURCES, *more)
+        return {"source": value} if known else {}
+
+    merged = raw["merged"] if isinstance(raw["merged"], dict) else {}
+    origins = [
+        {"digest": s["digest"], "episodes": s["episodes"], **source(s.get("source"), MIXED)}
+        for s in items(merged.get("sources"))
+        if digest(s.get("digest")) and count(s.get("episodes"))
+    ]
+    rows = []
+    for row in items(raw.get("episodes")):
+        if not count(row.get("index")):
+            continue
+        kept = {"index": row["index"], **source(row.get("source"))}
+        first = row.get("from")
+        if isinstance(first, dict) and digest(first.get("digest")) and count(first.get("episode")):
+            kept["from"] = {"digest": first["digest"], "episode": first["episode"]}
+        rows.append(kept)
+    return {**source(raw.get("source"), MIXED), "merged": {"sources": origins}, "episodes": rows}
 
 
 def dataset_files(path: Path) -> dict[str, int]:

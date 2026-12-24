@@ -34,7 +34,7 @@ from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import SafetyConfig
 from armlab.dataset_revision import commit_id
-from armlab.jobs import mask, mask_job
+from armlab.jobs import busy_dataset, mask, mask_job
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import (
     SCHEMA_VERSION,
@@ -51,10 +51,12 @@ from armlab.protocol import (
     StatusSnapshot,
 )
 from armlab.recording import DatasetConflict
+from armlab.replay import ReplayUnsupported
 from armlab.setupmode import Wizard, WizardError
 from armlab.targets import load_targets, targets_file
 from armlab.web import page
 from armlab.web.doctor import DoctorCache
+from armlab.web.mergecheck import MergeCheck
 from armlab.web.sessions import (
     BROWSER_HEADER,
     PANEL_HEADER,
@@ -297,6 +299,8 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
+        if (merge_check := getattr(app.state, "merge_check", None)) is not None:
+            merge_check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()
@@ -635,6 +639,10 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
             params = record.get("params")
             dataset_id = params.get("dataset_id") if isinstance(params, dict) else None
             row["dataset_id"] = dataset_id if isinstance(dataset_id, str) else None
+            # what a merge is made of, by name
+            names = params.get("names") if isinstance(params, dict) else None
+            names = names if isinstance(names, list) else []
+            row["sources"] = [name for name in names if isinstance(name, str)] or None
             visible.append(row)
         return reply(200, jobs=visible)
 
@@ -708,6 +716,31 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
         except (Refused, DatasetConflict, RuntimeConflict) as exc:
             return reply(409, error=str(exc))
         return reply(202, id=record["id"])
+
+    merge_check = app.state.merge_check = MergeCheck()
+
+    @app.post("/api/datasets/merge/check")
+    async def check_merge(request: Request) -> JSONResponse:
+        def check(body: dict) -> dict:
+            jobs.ensure_ready()
+            with runtime.operation() as worker:
+                params = worker.job_params("merge_check", None, body)
+            for name in params["names"]:
+                if busy_dataset(Path(name).name, jobs.store):
+                    raise Refused(f"another job or command is working on {name!r}")
+            return merge_check.run(params)
+
+        try:
+            body = _parse_json(await request.body())
+            if not isinstance(body, dict):
+                raise ValueError("body must be {datasets}")
+            return reply(200, plan=await run_in_threadpool(check, body))
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (Refused, DatasetConflict, RuntimeConflict) as exc:
+            return reply(409, error=str(exc))
+        except ImportError as exc:
+            return reply(503, error=f"merging needs LeRobot's packages ({exc})")
 
     @app.get("/api/jobs/{job_id}/log")
     async def job_log(job_id: str, tail: int = 200) -> JSONResponse:
@@ -1022,6 +1055,50 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
     async def note_try(run_id: str, request: Request) -> JSONResponse:
         raw = await request.body()
         return await answer(lambda: note(run_id, _parse_json(raw)))
+
+
+def _add_replay_routes(app: FastAPI, runtime: AgentRuntime) -> None:
+    """Hand a recorded episode to the worker. Reading it is slow and stays off its thread; only
+    ``replay_home`` and ``replay_start`` move the arm."""
+
+    def reply(status: int, **body) -> JSONResponse:
+        return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
+
+    async def answer(call: Callable[[WorkerLike], None]) -> JSONResponse:
+        def run() -> None:
+            with runtime.operation() as worker:
+                call(worker)
+
+        try:
+            await run_in_threadpool(run)
+        except ReplayUnsupported as exc:
+            return reply(409, error=str(exc), code=ErrorCode.UNSUPPORTED.value)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (RuntimeError, OSError) as exc:
+            return reply(409, error=str(exc))
+        return reply(200)
+
+    @app.post("/api/replay/load")
+    async def load_replay(request: Request) -> JSONResponse:
+        try:
+            body = _parse_json(await request.body())
+        except ValueError:
+            return reply(400, error="body is not valid JSON")
+        if (
+            not isinstance(body, dict)
+            or body.keys() != {"dataset", "dataset_id", "episode"}
+            or not isinstance(body["dataset"], str)
+            or not isinstance(body["dataset_id"], str)
+        ):
+            return reply(400, error="body must be {dataset, dataset_id, episode}")
+        return await answer(
+            lambda worker: worker.load_replay(body["dataset"], body["dataset_id"], body["episode"])
+        )
+
+    @app.post("/api/replay/unload")
+    async def unload_replay() -> JSONResponse:
+        return await answer(lambda worker: worker.unload_replay())
 
 
 def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
@@ -1504,6 +1581,7 @@ def create_app(
         _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
         _add_model_routes(app, runtime, jobs)
+    _add_replay_routes(app, runtime)
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)
 

@@ -233,8 +233,9 @@ from the agent’s computer, including the port it actually uses. The panel cach
 30 seconds and masks local paths and credentials. Use the terminal command for exact local paths.
 
 `armlab dataset` and `armlab send` return 0 for success, 1 when `validate` or `repair` found a
-problem or a question was answered no, and 2 for a refused request such as a dataset that a job or
-another command is working on. Other commands have their own codes (for example 130 after Ctrl-C).
+problem, `compare` found datasets that cannot be merged or a question was answered no, and 2 for a
+refused request such as a dataset that a job or another command is working on. Other commands have
+their own codes (for example 130 after Ctrl-C).
 
 ## Uninstall
 

@@ -22,6 +22,8 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.RECORD_START,
             C.POLICY_HOME,
             C.POLICY_START,
+            C.REPLAY_HOME,
+            C.REPLAY_START,
             C.PREVIEW_SET,
             C.SIM_GRIPPER,
             C.SIM_RESET,

@@ -10,7 +10,7 @@ import pytest
 from armlab.hw.mock import REST_POSE
 from armlab.sim import protocol, scene, server, units
 
-CUBE_SCENE_ID = "e3bca1403edcb479"
+CUBE_SCENE_ID = "c2e48b494c6ae0b7"
 
 
 def test_cube_scene_id_unchanged():
@@ -68,8 +68,7 @@ def test_pencil_loads_rest_pose_and_stays_still_for_2s():
         jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
         qadr = model.jnt_qposadr[jid]
         data.qpos[qadr] = rad
-        aid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
-        data.ctrl[aid] = rad
+    scene.hold(model, data)
 
     mujoco.mj_forward(model, data)
     for i in range(data.ncon):
@@ -101,10 +100,6 @@ class _PencilBench:
             )
             for j in units.DEFAULT_LIMITS_RAD
         }
-        self.aadr = {
-            j: int(self.mj.mj_name2id(self.model, self.mj.mjtObj.mjOBJ_ACTUATOR, j))
-            for j in units.DEFAULT_LIMITS_RAD
-        }
         self.padr = int(self.model.joint(scene.PENCIL_JOINT).qposadr[0])
         self.pvel = int(self.model.joint(scene.PENCIL_JOINT).dofadr[0])
         self.watch = scene.InBin(self.model, scene="pencil")
@@ -113,7 +108,7 @@ class _PencilBench:
     def set_arm(self, pose: dict[str, float]) -> None:
         for j, rad in units.positions_to_radians(pose, self.limits).items():
             self.data.qpos[self.qadr[j]] = rad
-            self.data.ctrl[self.aadr[j]] = rad
+        scene.hold(self.model, self.data)
 
     def put_pencil(self, x: float, y: float, z: float, yaw: float = 0.0) -> None:
         self.data.qpos[self.padr : self.padr + 7] = [
