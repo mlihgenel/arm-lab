@@ -152,6 +152,20 @@ def test_a_blind_round_tells_nothing_by_the_tries_of_its_models_until_it_ends(wo
     assert tries() == [True]
 
 
+def test_a_blind_try_noted_while_the_models_are_listed_stays_secret(world, monkeypatch):
+    round_ = make(world, blind=True)
+    attempt = run_one(world, f"{round_['id']}/0")
+    read = policymodels.tries
+
+    def noted_meanwhile(run_id):
+        assert note(world, round_, 0, attempt, True).status_code == 200
+        return read(run_id)
+
+    monkeypatch.setattr(policymodels, "tries", noted_meanwhile)
+    (row,) = [m for m in world.client.get("/api/models").json()["models"] if m["id"] == DEMO]
+    assert row["tries"] == []
+
+
 def test_only_the_run_of_that_try_can_be_noted(world):
     round_ = make(world)
     attempt = run_one(world, None)  # a free try, not one of the round
