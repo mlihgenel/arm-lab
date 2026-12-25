@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { resetConfig } from "../../state/config";
 import { resetModels } from "../../state/models";
 import { usePanel } from "../../state/panel";
-import { resetRecording, type Dataset } from "../../state/recording";
+import { resetRecording, useForm, type Dataset } from "../../state/recording";
 import { resetTraining, type Run } from "../../state/training";
 import { front, json, resetPanel, robot, status } from "../../test/panel";
 import { run } from "../../test/training";
@@ -12,7 +12,7 @@ import { Home } from "./Home";
 
 let datasets: Dataset[], runs: Run[], tries: { id: string; worked: boolean; target: string }[];
 let broken: string[], posts: string[];
-const pencil: Dataset = { name: "pencil", dataset_id: "d1", root_kind: "write", recording_status: "complete", source: "real", episodes: 12, created_at: "2026-12-20T10:00:00", hub_revision: "abc" };
+const pencil: Dataset = { name: "pencil", dataset_id: "d1", root_kind: "write", recording_status: "complete", source: "real", episodes: 12, created_at: "2026-12-20T10:00:00", hub_revision: "a".repeat(40) };
 beforeEach(() => {
   localStorage.clear(); location.hash = "#/home";
   resetPanel({ cameras: front as never }); resetTraining(); resetModels(); resetRecording(); resetConfig();
@@ -34,6 +34,8 @@ test("one next step, which only leads to its page", async () => {
   const link = within(await next()).getByRole("link", { name: "Choose the training" });
   expect(link.getAttribute("href")).toBe("#/training/new/dataset/d1");
   expect(within(await next()).getByRole("heading", { name: 'Train a model on "pencil"' })).toBeTruthy();
+  await userEvent.click(within(await next()).getByRole("link", { name: "Record more instead" }));
+  expect(useForm.getState()).toMatchObject({ append: true, dataset: "pencil", dataset_id: "d1" });
   expect(posts).toEqual([]); // nothing was started, and Hugging Face was not searched
 });
 test("nothing is suggested before the lists are here", async () => {
@@ -127,7 +129,48 @@ test("Home that was chosen stays, also when a recording runs or starts", async (
   render(<Home />);
   await next();
   act(() => usePanel.setState({ status: status({ state: "RECORDING" as never, job: { dataset: "pencil" } as never }) }));
-  expect(location.hash).toBe("");
+  expect(location.hash).toBe("#/home"); // the address is kept, so that Back leads here and not to the work
+});
+test("a control worker that does not answer: no page is opened, and nothing is called fine", async () => {
+  location.hash = "";
+  resetPanel({ cameras: front as never, state: "RECORDING" as never, job: { dataset: "pencil" } as never, worker_stale: true });
+  render(<Home />);
+  expect(await screen.findByRole("heading", { name: "The control worker does not answer" })).toBeTruthy();
+  expect(location.hash).toBe("#/home");
+  expect(screen.queryByText("Everything that was checked is fine")).toBeNull();
+  expect(screen.queryByText(/: Recording/)).toBeNull();
+});
+test("what was read on an earlier page suggests nothing until it is read again", async () => {
+  const { unmount } = render(<Home />);
+  await screen.findByRole("link", { name: "Choose the training" });
+  unmount();
+  let answer!: (response: Response) => void;
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn((path: string, options?: RequestInit) => (path === "/api/datasets" ? new Promise((resolve) => { answer = resolve; }) : before(path, options))));
+  render(<Home />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(within(await next()).queryByRole("link")).toBeNull();
+  expect(screen.getByText("12 episodes in 1 dataset")).toBeTruthy(); // the last known numbers stay
+  await act(async () => { answer(json({ datasets: [] })); });
+  expect(await screen.findByRole("heading", { name: "Move the arm" })).toBeTruthy();
+});
+test("the lists are read again now and then, and when the arm or its folder changed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<Home />);
+    await screen.findByText("12 episodes in 1 dataset");
+    datasets = [{ ...pencil, episodes: 13 }];
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(await screen.findByText("13 episodes in 1 dataset")).toBeTruthy();
+    datasets = [];
+    await act(async () => usePanel.setState({ status: status({ cameras: front as never, generation: 2 }) }));
+    expect(await screen.findByRole("heading", { name: "Move the arm" })).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});
+test("a dataset that is only linked from another folder is not counted twice", async () => {
+  datasets = [pencil, { ...pencil, dataset_id: "d9", root_kind: "read", linked: true }];
+  render(<Home />);
+  expect(await screen.findByText("12 episodes in 1 dataset")).toBeTruthy();
 });
 test("without the agent nothing old is suggested", async () => {
   render(<Home />);

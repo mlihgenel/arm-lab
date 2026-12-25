@@ -66,6 +66,19 @@ export interface Dataset {
   calibration_ok?: boolean | null;
 }
 
+const GOAL_KEY = "armlab.recordGoal";
+/** What the last recording set out to do: a dataset with this many episodes. */
+export interface Goal { dataset: string; episodes: number }
+function loadGoal(): Goal | null {
+  try {
+    const { dataset, episodes } = JSON.parse(localStorage.getItem(GOAL_KEY) ?? "{}") ?? {};
+    return typeof dataset === "string" && Number.isInteger(episodes) ? { dataset, episodes } : null;
+  } catch { return null; }
+}
+function setGoal(goal: Goal) {
+  useRecording.setState({ goal });
+  try { localStorage.setItem(GOAL_KEY, JSON.stringify(goal)); } catch { /* unavailable */ }
+}
 const KEY = "armlab.recordForm"; // the panel at / keeps the same form there
 export const LIMITS = { episodes: [1, 500], episode_s: [1, 600], countdown_s: [0, 10] } as const;
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -95,12 +108,13 @@ interface Recording {
   datasetsLoaded: boolean;
   datasetsError: boolean;
   datasetsAt: string;
+  goal: Goal | null;
   refused: string; // why the agent did not start; gone when the form changes
   takes: Record<number, Take>; // episodes of the running recording, as far as this tab saw them
   result: { name: string; checked?: boolean } | null; // the recording that just ended; `checked`: the list was read since
 }
-const nothing: Recording = { datasets: [], datasetsLoaded: false, datasetsError: false, datasetsAt: "", refused: "", takes: {}, result: null };
-export const useRecording = create<Recording>(() => nothing);
+const nothing: Recording = { datasets: [], datasetsLoaded: false, datasetsError: false, datasetsAt: "", goal: null, refused: "", takes: {}, result: null };
+export const useRecording = create<Recording>(() => ({ ...nothing, goal: loadGoal() }));
 let datasetsAsk = 0;
 let datasetsPending: Promise<boolean> | null = null;
 
@@ -113,7 +127,7 @@ export function resetRecording() {
   datasetsAsk++;
   datasetsPending = null;
   useForm.setState(load(), true);
-  useRecording.setState(nothing, true);
+  useRecording.setState({ ...nothing, goal: loadGoal() }, true);
 }
 
 /** Whether the list could be read. Without it the agent still checks the name when recording starts. */
@@ -142,8 +156,9 @@ export async function loadDatasets(): Promise<boolean> {
 
 const own = (row: Dataset) => row.root_kind === "write" && !row.linked && !row.name.includes("/");
 /** Datasets that can take episodes of the arm in use. The agent checks cameras and calibration. */
-export const appendable = (rows: Dataset[], sim: boolean) => rows.filter((row) => own(row) && !row.imported && !row.merged
-  && ["complete", "repaired"].includes(row.recording_status ?? "") && row.source !== "mixed" && (row.source === "sim") === sim);
+export const appendable = (rows: Dataset[], { sim, mock }: Pick<PanelStatus, "sim" | "mock">) => rows.filter((row) => own(row) && !row.imported && !row.merged
+  && ["complete", "repaired"].includes(row.recording_status ?? "") && row.source !== "mixed"
+  && (row.source === "sim") === sim && (sim || (row.source === "mock") === mock));
 
 export type FormProblem = "name" | "taken" | "missing" | "task" | "number";
 export function formProblems(form: RecordForm, rows: Dataset[]): Partial<Record<"dataset" | "task" | "numbers", FormProblem>> {
@@ -176,11 +191,13 @@ export function diskNeed(config: Config | null, seconds: number | null): number 
 
 export async function startRecording(sim: boolean) {
   const { dataset, task, episodes, episode_s, countdown_s, append, dataset_id, only_successes, review } = useForm.getState();
+  const there = append ? useRecording.getState().datasets.find((row) => row.dataset_id === dataset_id)?.episodes ?? 0 : 0;
   useRecording.setState({ refused: "", result: null });
   try {
     await send("record_start", { dataset, task: task.trim(), episodes, episode_s, countdown_s, append, review,
       ...(append ? { dataset_id } : {}), ...(sim ? { only_successes } : {}) });
     dismissCommand("record_start");
+    setGoal({ dataset, episodes: there + (episodes ?? 0) });
     useForm.setState({ append: false, dataset_id: undefined });
   } catch (error) { useRecording.setState({ refused: (error as Error).message }); }
 }

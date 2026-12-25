@@ -126,4 +126,9 @@ test("a page that only shows the list looks for no trainings of other computers,
   await loadTraining(false);
   expect(calls("/api/training/refresh")).toBe(1);
   expect(get().loaded).toBe(true);
+  const bodies = () => vi.mocked(fetch).mock.calls.filter(([path]) => path === "/api/training/refresh").map(([, init]) => JSON.parse(init!.body as string));
+  answers["/api/training"] = () => json({ runs: [run()], look: true, unknown: 0 });
+  await loadTraining(false);
+  await loadTraining();
+  expect(bodies()).toEqual([{ look: false }, { look: false }, { look: true }]);
 });

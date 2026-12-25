@@ -1610,10 +1610,22 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
         return await answer(start, 202)
 
     @app.post("/api/training/refresh")
-    async def refresh_trainings() -> JSONResponse:
+    async def refresh_trainings(request: Request) -> JSONResponse:
+        raw = await request.body()
+        try:
+            body = _parse_json(raw) if raw else {}
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or body.keys() - {"look"}:
+            return reply(400, error="invalid request")
+        others = body.get("look", True)
+        if not isinstance(others, bool):
+            return reply(400, error="invalid request")
+
         def refresh() -> dict:
             until = time.monotonic() + TRAINING_REFRESH_S
-            if look["at"] is None or time.monotonic() - look["at"] > TRAINING_LOOK_S:
+            due = look["at"] is None or time.monotonic() - look["at"] > TRAINING_LOOK_S
+            if others and due:
                 look["at"] = time.monotonic()
                 try:
                     look["unknown"] = trainruns.discover()

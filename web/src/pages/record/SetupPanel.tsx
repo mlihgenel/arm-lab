@@ -49,13 +49,14 @@ export function SetupPanel() {
   const datasets = useRecording((recording) => recording.datasets);
   const refused = useRecording((recording) => recording.refused);
   const sim = useStatus((status) => status.sim, false);
+  const mock = useStatus((status) => status.mock, false);
   const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
   const scenes = useScenes();
   const free = useStatus((status) => status.host?.disk_free_gb ?? null, null);
   const link = usePanel((panel) => panel.link);
   useEffect(() => { if (link === "open") void loadDatasets(); }, [link]);
   const problems = formProblems(form, datasets);
-  const rows = appendable(datasets, sim);
+  const rows = appendable(datasets, { sim, mock });
   const same = rows.find(({ name }) => name === form.dataset);
   const suggested = sim ? words.sceneTask[scene] ?? scenes.find(({ name }) => name === scene)?.task : undefined;
   const minutes = form.episodes !== null && form.episode_s !== null ? (form.episodes * form.episode_s) / 60 : null;

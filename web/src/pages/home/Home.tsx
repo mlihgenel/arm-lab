@@ -1,13 +1,14 @@
 import { ArrowRight } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { connected } from "../../state/arm";
 import { useConfig } from "../../state/config";
 import { datasetNeedsAttention, formatDay } from "../../state/datasetRules";
 import { loadModels, useModels, useReadModels } from "../../state/models";
-import { usePanel } from "../../state/panel";
-import { loadDatasets, useForm, useRecording, type Dataset } from "../../state/recording";
+import { usePanel, useStatus } from "../../state/panel";
+import { every } from "../../state/every";
+import { addTo, loadDatasets, setForm, useRecording, type Dataset } from "../../state/recording";
 import { useRobot } from "../../state/robot";
-import { running, suggest } from "../../state/suggest";
+import { running, suggest, type Suggestion } from "../../state/suggest";
 import { isActive, loadTraining, useTraining, useWatchTraining, type Run } from "../../state/training";
 import { isModel, progressOf } from "../../state/trainingRules";
 import { text } from "../../text/en";
@@ -18,37 +19,52 @@ import css from "./Home.module.css";
 const words = text.home;
 const RECENT = 3;
 
-/** A panel that is opened while the arm does something shows that. Home that was chosen stays. */
+/** A panel that is opened while the arm does something shows that. Home that was chosen stays, and
+ *  so does the one that Back leads to: the address without a page is given one here. */
 function useOpenOnWork() {
-  const status = usePanel((panel) => panel.status);
+  const status = usePanel((panel) => (panel.link === "open" ? panel.status : null));
   const looked = useRef(false);
   useEffect(() => {
     if (!status || looked.current) return;
     looked.current = true;
-    const work = status.mode === "run" && !location.hash ? running(status) : null;
-    if (!work) return;
-    history.replaceState(null, "", work.href);
+    if (location.hash) return;
+    const work = status.mode === "run" && !status.worker_stale ? running(status) : null;
+    history.replaceState(null, "", work?.href ?? "#/home");
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, [status]);
 }
 
-/** The lists; null: could not be read. `ready`: each one was read, or could not be. */
+const AGAIN_MS = 30_000;
+const again = () => Promise.all([loadDatasets(), loadModels()]);
+/** The lists; null: could not be read. `ready`: each one was read, or could not be. `fresh`: since
+ *  this page was opened, and for the arm and the folder in use; older ones suggest nothing. */
 function useLists() {
   const link = usePanel((panel) => panel.link);
+  const generation = useStatus((status) => status.generation, null);
   const sets = useRecording(), models = useModels(), training = useTraining();
-  useEffect(() => { if (link === "open") void loadDatasets(); }, [link]);
+  const now = `${link} ${generation}`;
+  const [first] = useState({ models: models.reads, training: training.reads });
+  const [readFor, setReadFor] = useState("");
+  useEffect(() => {
+    if (link !== "open") return;
+    let here = true;
+    void loadDatasets().then(() => { if (here) setReadFor(now); });
+    const stop = every(AGAIN_MS, again);
+    return () => { here = false; stop(); };
+  }, [link, now]);
   useReadModels();
   useWatchTraining(false);
   return {
     datasets: sets.datasetsError ? null : sets.datasets, models: models.failed ? null : models.rows, runs: training.failed ? null : training.runs,
     ready: (sets.datasetsLoaded || sets.datasetsError) && (models.rows !== null || models.failed) && training.reads > 0,
+    fresh: readFor === now && models.reads > first.models && training.reads > first.training,
   };
 }
 
 const Again = ({ load }: { load: () => unknown }) => <span className={css.again}>{words.unknown} <Button size="s" onClick={() => void load()}>{words.tryAgain}</Button></span>;
 
 function Way({ datasets, models, runs }: Pick<ReturnType<typeof useLists>, "datasets" | "models" | "runs">) {
-  const kept = datasets?.filter((row) => row.source !== "mock" && row.episodes) ?? [];
+  const kept = datasets?.filter((row) => row.source !== "mock" && !row.linked && row.episodes) ?? [];
   const tries = models?.flatMap((model) => (model.dataset === null ? [] : model.tries)) ?? [];
   const arms = (["real", "sim"] as const).map((arm) => ({ arm, of: tries.filter((one) => one.target === arm) })).filter(({ of }) => of.length);
   const steps: { key: keyof typeof words.steps; href: string; load: () => unknown; body: ReactNode }[] = [
@@ -81,19 +97,26 @@ function trainingRow(run: Run) {
     {how.bar ? <div className={css.bar}><Progress value={how.value} label={how.text} /></div> : <StatusDot tone={how.tone} label={label} />}</li>;
 }
 
+/** Record opens with the dataset chosen: the person still starts it there. */
+function prepare({ prepare: form }: Suggestion, href: string) {
+  if (!form || href !== "#/record") return;
+  addTo(form.row);
+  if (form.episodes) setForm({ episodes: form.episodes });
+}
+
 export function Home() {
   useOpenOnWork();
   const { link, status } = usePanel();
   const config = useConfig(), robot = useRobot();
-  const form = useForm();
-  const { ready, ...lists } = useLists();
+  const goal = useRecording((recording) => recording.goal);
+  const { ready, fresh, ...lists } = useLists();
   const there = link === "open" && status ? status : null;
-  const items = there && there.mode === "run" ? withReopen(readiness(there, config, robot), there) : [];
+  const items = there && there.mode === "run" && !there.worker_stale ? withReopen(readiness(there, config, robot), there) : [];
   const wrong = items.filter(({ ok }) => !ok);
   const problem = wrong.find(({ key }) => key !== "rest") ?? null; // without a rest pose everything else still works
-  const found = there && suggest({ status: there, problem, form, ...lists });
+  const found = there && suggest({ status: there, problem, goal, ...lists });
   // Only these rules look at the lists; the others are true at once.
-  const shown = found && (ready || ["setup", "recording", "model", "replay", "teleop", "stopped", "fix"].includes(found.key)) ? found : null;
+  const shown = found && ((ready && fresh) || ["setup", "stale", "recording", "model", "replay", "teleop", "stopped", "fix"].includes(found.key)) ? found : null;
   const newest = lists.datasets && [...lists.datasets].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return (
     <div className={css.page}>
@@ -103,12 +126,12 @@ export function Home() {
           <h2>{shown.title}</h2>
           <p>{shown.text}</p>
           <div className={css.actions}>
-            <a className={css.go} href={shown.href}>{shown.go}<ArrowRight size={18} strokeWidth={1.8} aria-hidden /></a>
-            {shown.also && <a href={shown.also.href}>{shown.also.label}</a>}
+            <a className={css.go} href={shown.href} onClick={() => prepare(shown, shown.href)}>{shown.go}<ArrowRight size={18} strokeWidth={1.8} aria-hidden /></a>
+            {shown.also && <a href={shown.also.href} onClick={() => prepare(shown, shown.also!.href)}>{shown.also.label}</a>}
           </div></> : <p role="status">{there ? words.looking : words.waiting}</p>}
       </section>
       <div className={css.cards}>
-        {there && there.mode === "run" && (
+        {there && there.mode === "run" && !there.worker_stale && (
           <Panel title={words.now}>
             <StatusDot tone={there.state === "ESTOP" || there.state === "ERROR" ? "stop" : connected(there.state) ? "ok" : "off"}
               label={`${there.sim ? words.sim : there.mock ? words.mock : words.real}: ${text.states[there.state] ?? there.state}`} />

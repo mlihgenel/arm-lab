@@ -50,7 +50,8 @@ export function useReadModels() {
   const link = usePanel((panel) => panel.link);
   const rows = useModels((models) => models.rows);
   const reads = useModels((models) => models.reads);
-  useEffect(() => { if (link === "open") void loadModels(); }, [link]);
+  const generation = useStatus((status) => status.generation, null); // other arms, or simulated ones: other models fit
+  useEffect(() => { if (link === "open") void loadModels(); }, [link, generation]);
   useEffect(() => {
     if (link !== "open" || !rows?.some(downloading)) return;
     const timer = setTimeout(() => void loadModels(), POLL_MS);

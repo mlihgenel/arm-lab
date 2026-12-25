@@ -23,7 +23,7 @@ test("opens, connects and stops", async ({ page, agent }) => {
   page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(agent.link());
-  await expect(page).toHaveURL(/\/next$/); // the ticket does not stay in the address
+  await expect(page).toHaveURL(/\/next#\/home$/); // the ticket does not stay in the address
   await expect(page.getByText("You have control")).toBeVisible();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
 

@@ -236,6 +236,19 @@ def test_trainings_of_other_computers_are_looked_for_now_and_then(client, monkey
     assert answer.status_code == 200 and answer.json()["unknown"] == 2  # as last known
 
 
+def test_a_page_that_only_follows_its_trainings_looks_for_no_others(client, monkeypatch):
+    monkeypatch.setattr(
+        webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: [dict(RUN)])
+    )
+    monkeypatch.setattr(trainruns, "discover", raises(AssertionError("looked")))
+    monkeypatch.setattr(trainruns, "refresh", lambda i: dict(RUN, step=1000))
+    answer = client.post("/api/training/refresh", json={"look": False})
+    assert answer.status_code == 200 and answer.json()["runs"][0]["step"] == 1000
+    assert answer.json()["look"] is True  # still to be done, by a page that needs it
+    for bad in ({"look": "no"}, {"more": 1}, []):
+        assert client.post("/api/training/refresh", json=bad).status_code == 400
+
+
 def test_one_broken_run_does_not_hide_the_others(client, monkeypatch):
     runs = [dict(RUN), dict(RUN, id="e" * 12)]
     monkeypatch.setattr(webapp.training, "RunStore", lambda: SimpleNamespace(list=lambda: runs))

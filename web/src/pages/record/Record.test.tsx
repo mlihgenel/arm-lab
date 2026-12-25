@@ -5,7 +5,7 @@ import { App } from "../../App";
 import { live } from "../../api/live";
 import { resetConfig } from "../../state/config";
 import { usePanel } from "../../state/panel";
-import { resetRecording, setForm, useForm } from "../../state/recording";
+import { addTo, resetRecording, setForm, startRecording, useForm, useRecording } from "../../state/recording";
 import { ack, front, json, resetPanel, robot, screenWidth, status } from "../../test/panel";
 
 vi.mock("../../stage/loadRenderer", () => ({ loadRenderer: async () => null }));
@@ -55,6 +55,22 @@ const button = (name: string | RegExp) => dock().getByRole("button", { name }) a
 const type = async (label: string, value: string) => { const box = screen.getByLabelText(label); await userEvent.clear(box); if (value) await userEvent.type(box, value); };
 const settle = () => act(() => new Promise((done) => setTimeout(done, 850)));
 
+test("what a recording set out to do is kept, so that Home can offer the rest", async () => {
+  await show();
+  await type("Name", "my-set"); await type("Task", "Put it down"); await type("Episodes", "12");
+  await userEvent.click(button("Start recording"));
+  expect(useRecording.getState().goal).toEqual({ dataset: "my-set", episodes: 12 });
+  resetRecording(); // the panel is opened again
+  expect(useRecording.getState().goal).toEqual({ dataset: "my-set", episodes: 12 });
+  refuse.record_start = "no";
+  addTo(old); setForm({ episodes: 5 });
+  await startRecording(false);
+  expect(useRecording.getState().goal?.dataset).toBe("my-set"); // refused: nothing was set out
+  refuse = {};
+  useRecording.setState({ datasets: [old] });
+  await startRecording(false);
+  expect(useRecording.getState().goal).toEqual({ dataset: "old-set", episodes: 12 }); // the 7 that were there, and 5 more
+});
 test("a new dataset is recorded with what the form says, and the form is remembered", async () => {
   await show();
   await type("Name", "my-set");

@@ -62,7 +62,7 @@ export async function loadTraining(look = true): Promise<void> {
     const known = await api<Listed>(URL, { timeout: READ_MS });
     take(known);
     if (mine === newest && usePanel.getState().status?.operator && ((look && known.look) || known.runs.some(({ open }) => open))) {
-      take(await api<Listed>(`${URL}/refresh`, { method: "POST", body: {}, timeout: HUB_MS }));
+      take(await api<Listed>(`${URL}/refresh`, { method: "POST", body: { look }, timeout: HUB_MS }));
     }
     if (mine === newest) set({ loaded: get().loaded || look || !known.look, failed: false, reads: get().reads + 1 });
   } catch { if (mine === newest) set({ failed: true, reads: get().reads + 1 }); }

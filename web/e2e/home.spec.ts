@@ -37,3 +37,15 @@ test("a second tab that opens while the arm follows the leader shows Operate", a
   await other.goto(agent.link());
   await expect(other).toHaveURL(/#\/operate$/);
 });
+
+test("Back to the Home that was seen first leads to Home, also when the arm works by then", async ({ page, agent }) => {
+  await page.goto(agent.link());
+  await expect(page).toHaveURL(/#\/home$/);
+  await page.getByRole("link", { name: "Operate", exact: true }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "Start teleop" }).click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true }).first()).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "The arm follows the leader" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/home$/);
+});

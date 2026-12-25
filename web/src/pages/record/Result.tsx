@@ -11,9 +11,10 @@ export function Result() {
   const result = useRecording((recording) => recording.result);
   const datasets = useRecording((recording) => recording.datasets);
   const sim = useStatus((status) => status.sim, false);
+  const mock = useStatus((status) => status.mock, false);
   if (!result) return null;
   const row = datasets.find(({ name, root_kind }) => name === result.name && root_kind === "write");
-  const more = appendable(datasets, sim).find(({ name }) => name === result.name);
+  const more = appendable(datasets, { sim, mock }).find(({ name }) => name === result.name);
   return (
     <section aria-label={words.recorded} className={css.result}>
       <h2>{words.recorded}</h2>
