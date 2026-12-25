@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { resetDatasetsState } from "../../state/datasets";
 import { resetJobs } from "../../state/jobs";
-import { resetRecording } from "../../state/recording";
+import { resetRecording, useRecording, type Dataset } from "../../state/recording";
 import { json, resetPanel } from "../../test/panel";
 import { mockBaseApi, renderDatasets } from "./fixtures";
 
@@ -167,23 +167,28 @@ describe("Datasets list and merge", () => {
       await vi.waitFor(() => expect(datasetCalls).toBeGreaterThan(initialDatasets));
       const afterJobSummary = summaryCalls;
 
-      // After 60 seconds with tab visible, summary refreshes again even when pending === 0.
+      // Later both are read again, so the totals and the table never disagree.
+      const afterJobDatasets = datasetCalls;
       await vi.advanceTimersByTimeAsync(60_500);
       await vi.waitFor(() => expect(summaryCalls).toBeGreaterThan(afterJobSummary));
+      expect(datasetCalls).toBeGreaterThan(afterJobDatasets);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  test("removing a selected dataset closes an open merge confirmation dialog", async () => {
+  test.each([
+    ["is removed", (rows: Dataset[]) => rows.filter((d) => d.dataset_id !== "id-cube")],
+    ["loses episodes", (rows: Dataset[]) => rows.map((d) => (d.dataset_id === "id-cube" ? { ...d, episodes: 1 } : d))],
+  ])("an open merge confirmation closes for good when a selected dataset %s", async (_what, change) => {
     resetPanel({ operator: true });
+    let episodes = 110;
     mockBaseApi((url) => (
       url === "/api/datasets/merge/check"
         ? json({
           ok: true,
           plan: {
-            ok: true, episodes: 110, frames: 31000, bytes: 15000,
-            by_source: { real: 30, sim: 80 }, summary: "73% simulated",
+            ok: true, episodes, frames: 31000, bytes: 15000, by_source: { real: 30, sim: 80 }, summary: "73% simulated",
             blockers: [], problems: [], warnings: [], ask: [],
           },
         })
@@ -192,17 +197,33 @@ describe("Datasets list and merge", () => {
 
     renderDatasets();
     await screen.findByLabelText("Select pencil to merge");
-    fireEvent.click(screen.getByLabelText("Select pencil to merge"));
-    fireEvent.click(screen.getByLabelText("Select pencil-sim to merge"));
-    fireEvent.click(screen.getByLabelText("Select cube-hd to merge"));
+    for (const name of ["pencil", "pencil-sim", "cube-hd"]) fireEvent.click(screen.getByLabelText(`Select ${name} to merge`));
     await screen.findByText(/Yes\. 110 episodes/);
-
     fireEvent.click(screen.getByRole("button", { name: "Merge…" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
 
-    const { useRecording } = await import("../../state/recording");
-    useRecording.setState((s) => ({ datasets: s.datasets.filter((d) => d.dataset_id !== "id-cube") }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    episodes = 91;
+    act(() => useRecording.setState((s) => ({ datasets: change(s.datasets) })));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await screen.findByText(/Yes\. 91 episodes/);
     expect(screen.queryByText(/Yes\. 110 episodes/)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("jobs that ended before the page was opened do not load the list again", async () => {
+    resetPanel({ operator: true });
+    let lists = 0;
+    let asked = 0;
+    mockBaseApi((url) => {
+      if (url === "/api/datasets") lists++;
+      if (url !== "/api/jobs") return null;
+      asked++;
+      return json({ ok: true, jobs: [{ id: "old", kind: "hub_push", dataset: "pencil", state: "done", progress: 1, phase: null, message: null }] });
+    });
+    renderDatasets();
+    await screen.findByLabelText("Select pencil to merge");
+    await waitFor(() => expect(asked).toBe(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(lists).toBe(1);
   });
 });

@@ -84,11 +84,12 @@ export type ImportSourceRequest =
 
 interface JobsState {
   jobs: JobRow[];
+  jobsLoaded: boolean;
   jobsError: boolean;
   targets: Target[];
 }
 
-const empty: JobsState = { jobs: [], jobsError: false, targets: [] };
+const empty: JobsState = { jobs: [], jobsLoaded: false, jobsError: false, targets: [] };
 export const useJobs = create<JobsState>(() => empty);
 
 let jobsAsk = 0;
@@ -106,7 +107,7 @@ export async function loadJobs(): Promise<JobRow[]> {
     const data = await api<{ jobs?: JobRow[] }>("/api/jobs", { timeout: 10_000 });
     if (mine !== jobsAsk) return useJobs.getState().jobs;
     const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-    useJobs.setState({ jobs, jobsError: false });
+    useJobs.setState({ jobs, jobsLoaded: true, jobsError: false });
     return jobs;
   } catch {
     if (mine === jobsAsk) useJobs.setState({ jobsError: true });

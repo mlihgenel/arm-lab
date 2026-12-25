@@ -64,6 +64,7 @@ export default function Datasets({ open, remove }: Props) {
   const mergeJobId = useDatasets((d) => d.mergeJobId);
   const mergeJobName = useDatasets((d) => d.mergeJobName);
   const jobs = useJobs((j) => j.jobs);
+  const jobsLoaded = useJobs((j) => j.jobsLoaded);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
@@ -85,7 +86,9 @@ export default function Datasets({ open, remove }: Props) {
     if (link !== "open") return;
     const wait = pendingSizes > 0 ? SUMMARY_PENDING_MS : SUMMARY_REFRESH_MS;
     const timer = setInterval(() => {
-      if (!document.hidden) void loadSummary();
+      if (document.hidden) return;
+      // Sizes are only in the summary. Later the table is read with it, so both show the same datasets.
+      void (pendingSizes > 0 ? loadSummary() : refreshDatasetsAndSummary());
     }, wait);
     return () => clearInterval(timer);
   }, [link, pendingSizes]);
@@ -104,6 +107,7 @@ export default function Datasets({ open, remove }: Props) {
 
   useEffect(() => {
     const finished = jobs.filter((j) => !(JOB_ACTIVE as readonly string[]).includes(j.state));
+    if (!jobsLoaded) return;
     if (seenFinishedRef.current === null) {
       seenFinishedRef.current = new Set(finished.map((j) => j.id));
     } else {
@@ -125,7 +129,7 @@ export default function Datasets({ open, remove }: Props) {
     } else if (!(JOB_ACTIVE as readonly string[]).includes(trackedMergeJob.state)) {
       clearTrackedMergeJob();
     }
-  }, [jobs, mergeJobId, mergeJobName, trackedMergeJob, words.merge]);
+  }, [jobs, jobsLoaded, mergeJobId, mergeJobName, trackedMergeJob, words.merge]);
 
   const counts = useMemo<Record<FilterKey, number>>(() => {
     let hub = 0;

@@ -42,7 +42,7 @@ export function MergeDock({ datasets, primary = true }: Props) {
     mergeChecking,
     mergeError,
   } = useDatasets();
-  const [confirmFor, setConfirmFor] = useState<string | null>(null);
+  const [confirmFor, setConfirmFor] = useState<MergePlan | null>(null); // a newer answer needs a new yes
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -52,7 +52,6 @@ export function MergeDock({ datasets, primary = true }: Props) {
   const chosenRows = selectedIds
     .map((id) => datasets.find((d) => d.dataset_id === id))
     .filter((d): d is Dataset => Boolean(d));
-  const selectionKey = selectedIds.join(",");
   const planMatches =
     Boolean(mergePlan)
     && mergePlanIds.length === selectedIds.length
@@ -84,7 +83,7 @@ export function MergeDock({ datasets, primary = true }: Props) {
         ? words.nameTaken
         : "";
   const confirmWhy = mergeWhy || nameError || (!trimmed ? words.needName : "");
-  const confirmOpen = confirmFor === selectionKey && Boolean(activePlan);
+  const confirmOpen = activePlan !== null && confirmFor === activePlan;
 
   async function submit() {
     if (confirmWhy || submitting) return;
@@ -136,7 +135,7 @@ export function MergeDock({ datasets, primary = true }: Props) {
             tucked={Boolean(mergeWhy)}
             onClick={() => {
               setSubmitError("");
-              setConfirmFor(selectionKey);
+              setConfirmFor(activePlan);
             }}
           >
             {words.mergeButton}
@@ -187,7 +186,7 @@ export function MergeDock({ datasets, primary = true }: Props) {
         </ul>
       )}
 
-      {confirmOpen && activePlan && (
+      {confirmOpen && (
         <Dialog
           title={words.dialogTitle}
           onClose={() => setConfirmFor(null)}

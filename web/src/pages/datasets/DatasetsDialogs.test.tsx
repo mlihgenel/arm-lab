@@ -351,4 +351,18 @@ describe("Datasets detail, dialogs and safety", () => {
     useJobs.setState({ targets: [{ name: "backup", ssh: "m@backup" }] });
     await waitFor(() => expect(within(dialog).queryByText("ssh:orin")).toBeNull());
   });
+
+  test("with many episodes the number to play can be cleared and typed again", async () => {
+    resetPanel({ operator: true });
+    mockBaseApi((url) => (url === "/api/datasets" ? json({ datasets: [{ ...sampleDatasets[0], episodes: 600 }] }) : null));
+    renderDatasets("id-pencil");
+    const number = await screen.findByRole("spinbutton", { name: "Episode" });
+    fireEvent.change(number, { target: { value: "" } });
+    expect(number).toHaveValue(null);
+    fireEvent.change(number, { target: { value: "42" } });
+    expect(number).toHaveValue(42);
+    fireEvent.change(number, { target: { value: "9000" } });
+    fireEvent.blur(number);
+    expect(number).toHaveValue(600);
+  });
 });

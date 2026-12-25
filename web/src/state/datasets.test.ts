@@ -223,4 +223,29 @@ describe("datasets state", () => {
     await expect(startMerge("combined")).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(callsBefore);
   });
+
+  test("a selected dataset that lost episodes is checked again, and news about the Hub changes nothing", async () => {
+    resetPanel({ operator: true });
+    const [a, b] = [row({ dataset_id: "d1", name: "a", episodes: 10 }), row({ dataset_id: "d2", name: "b", episodes: 20 })];
+    useRecording.setState({ datasets: [a, b] });
+    let episodes = 30;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({
+      ok: true,
+      plan: { ok: true, episodes, frames: 900, bytes: 3000, by_source: { real: episodes }, summary: "", blockers: [], problems: [], warnings: [], ask: [] },
+    }));
+    toggleMergeSelection("d1");
+    toggleMergeSelection("d2");
+    await vi.waitFor(() => expect(useDatasets.getState().mergePlan?.episodes).toBe(30));
+
+    const calls = fetchMock.mock.calls.length;
+    useRecording.setState({ datasets: [{ ...a, hub_state: { state: "same", checked_at: "" } as never }, { ...b }] });
+    expect(useDatasets.getState().mergePlan?.episodes).toBe(30);
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+
+    episodes = 28;
+    useRecording.setState({ datasets: [{ ...a, episodes: 8 }, b] });
+    expect(useDatasets.getState().mergePlan).toBeNull();
+    expect(useDatasets.getState().selectedIds).toEqual(["d1", "d2"]);
+    await vi.waitFor(() => expect(useDatasets.getState().mergePlan?.episodes).toBe(28));
+  });
 });

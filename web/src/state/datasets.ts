@@ -134,24 +134,8 @@ export async function deleteDataset(row: Dataset): Promise<void> {
     method: "POST",
     timeout: 15_000,
   });
-  const state = useDatasets.getState();
-  if (state.selectedIds.includes(row.dataset_id)) {
-    const kept = state.selectedIds.filter((id) => id !== row.dataset_id);
-    const nextSources: Record<string, "real" | "sim"> = {};
-    for (const id of kept) {
-      if (state.mergeSources[id]) nextSources[id] = state.mergeSources[id];
-    }
-    mergeAsk++;
-    useDatasets.setState({
-      selectedIds: kept,
-      mergeSources: nextSources,
-      mergeAsked: [],
-      mergePlan: null,
-      mergePlanIds: [],
-      mergeChecking: false,
-      mergeError: "",
-    });
-  }
+  const { selectedIds } = useDatasets.getState();
+  if (selectedIds.includes(row.dataset_id)) keepSelected(selectedIds.filter((id) => id !== row.dataset_id));
   await refreshDatasetsAndSummary();
 }
 
@@ -175,70 +159,53 @@ function mergePayload(ids: string[], sources: Record<string, "real" | "sim">) {
     }));
 }
 
-export function syncMergeSelection(datasets: Dataset[]) {
-  const { selectedIds, mergeSources } = useDatasets.getState();
-  if (!selectedIds.length) return;
-  const usable = new Set(datasets.filter((d) => !blockedWhy(d)).map((d) => d.dataset_id));
-  const kept = selectedIds.filter((id) => usable.has(id));
-  if (kept.length === selectedIds.length) return;
-  const nextSources: Record<string, "real" | "sim"> = {};
-  for (const id of kept) {
-    if (mergeSources[id]) nextSources[id] = mergeSources[id];
-  }
+/** What a merge check was about is gone: its answer and its questions go too. */
+function keepSelected(ids: string[]) {
   mergeAsk++;
-  useDatasets.setState({
-    selectedIds: kept,
-    mergeSources: nextSources,
+  useDatasets.setState(({ mergeSources }) => ({
+    selectedIds: ids,
+    mergeSources: Object.fromEntries(Object.entries(mergeSources).filter(([id]) => ids.includes(id))),
     mergeAsked: [],
     mergePlan: null,
     mergePlanIds: [],
     mergeChecking: false,
     mergeError: "",
-  });
+  }));
 }
 
-useRecording.subscribe((state, prev) => {
-  if (state.datasets !== prev.datasets) syncMergeSelection(state.datasets);
+function checkIfAsked() {
+  if (useDatasets.getState().selectedIds.length >= 2 && usePanel.getState().status?.operator) void checkMergeNow();
+}
+
+const contents = (row?: Dataset) => row && JSON.stringify([row.episodes, row.frames, row.fps, row.cameras, row.source, row.recording_status]);
+
+useRecording.subscribe(({ datasets }, { datasets: before }) => {
+  const { selectedIds } = useDatasets.getState();
+  if (datasets === before || !selectedIds.length) return;
+  const find = (rows: Dataset[], id: string) => rows.find((row) => row.dataset_id === id);
+  const kept = selectedIds.filter((id) => {
+    const row = find(datasets, id);
+    return row && !blockedWhy(row);
+  });
+  if (kept.length === selectedIds.length && kept.every((id) => contents(find(datasets, id)) === contents(find(before, id)))) return;
+  keepSelected(kept);
+  checkIfAsked();
 });
 
 export function clearMergeSelection() {
-  mergeAsk++;
-  useDatasets.setState({
-    selectedIds: [],
-    mergeSources: {},
-    mergeAsked: [],
-    mergePlan: null,
-    mergePlanIds: [],
-    mergeChecking: false,
-    mergeError: "",
-  });
+  keepSelected([]);
 }
 
 export function toggleMergeSelection(id: string) {
   const row = useRecording.getState().datasets.find((d) => d.dataset_id === id);
   if (!row) return;
-  const { selectedIds, mergeSources } = useDatasets.getState();
+  const { selectedIds } = useDatasets.getState();
   const nextIds = selectedIds.includes(id)
     ? selectedIds.filter((other) => other !== id)
     : blockedWhy(row) ? selectedIds : [...selectedIds, id];
   if (nextIds.length === selectedIds.length) return;
-  const nextSources: Record<string, "real" | "sim"> = {};
-  for (const kept of nextIds) {
-    if (mergeSources[kept]) nextSources[kept] = mergeSources[kept];
-  }
-  mergeAsk++;
-  useDatasets.setState({
-    selectedIds: nextIds,
-    mergeSources: nextSources,
-    mergeAsked: [],
-    mergePlan: null,
-    mergePlanIds: [],
-    mergeChecking: false,
-    mergeError: "",
-  });
-  if (nextIds.length >= 2 && usePanel.getState().status?.operator) {
-    void checkMergeNow();
-  }
+  keepSelected(nextIds);
+  checkIfAsked();
 }
 
 export function setMergeSource(id: string, source: "real" | "sim") {
@@ -250,9 +217,7 @@ export function setMergeSource(id: string, source: "real" | "sim") {
     mergeChecking: false,
     mergeError: "",
   }));
-  if (useDatasets.getState().selectedIds.length >= 2 && usePanel.getState().status?.operator) {
-    void checkMergeNow();
-  }
+  checkIfAsked();
 }
 
 export async function checkMergeNow(): Promise<void> {

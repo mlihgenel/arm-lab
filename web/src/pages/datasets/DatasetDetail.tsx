@@ -13,7 +13,6 @@ import {
   formatDate,
   formatDuration,
   loadReplay,
-  MAX_EPISODE_BOXES,
   removeWhy,
   replayWhy,
   rowSource,
@@ -25,6 +24,7 @@ import { text } from "../../text/en";
 import { Button, Dialog, StatusDot } from "../../ui";
 import css from "./DatasetDetail.module.css";
 import { DeleteEpisodes } from "./DeleteEpisodes";
+import { EpisodePick } from "./EpisodePick";
 import { FirstEpisode } from "./FirstEpisode";
 import { SendDataset } from "./SendDataset";
 
@@ -275,32 +275,14 @@ export function DatasetDetail({ row, remove, onDeleted }: Props) {
         <h3>{words.replayTitle}</h3>
         <div className={css.replayRow}>
           <label htmlFor="replay-ep-select">{text.datasets.replay.episode}</label>
-          {episodesCount > MAX_EPISODE_BOXES ? (
-            <input
-              id="replay-ep-select"
-              type="number"
-              min={1}
-              max={episodesCount}
-              className={css.select}
-              value={Math.min(replayEpisode, Math.max(1, episodesCount))}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                if (Number.isSafeInteger(next) && next >= 1) setReplayEpisode(Math.min(episodesCount, next));
-              }}
-            />
-          ) : (
-            <select
-              id="replay-ep-select"
-              className={css.select}
-              value={Math.min(replayEpisode, Math.max(1, episodesCount))}
-              disabled={episodesCount === 0}
-              onChange={(e) => setReplayEpisode(Number(e.target.value))}
-            >
-              {Array.from({ length: episodesCount }, (_, idx) => (
-                <option key={idx + 1} value={idx + 1}>{idx + 1}</option>
-              ))}
-            </select>
-          )}
+          <EpisodePick
+            key={row.dataset_id}
+            id="replay-ep-select"
+            className={css.select}
+            total={episodesCount}
+            value={replayEpisode}
+            onPick={setReplayEpisode}
+          />
           <Button
             size="s"
             icon={Play}
