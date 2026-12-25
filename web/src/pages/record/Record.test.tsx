@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import dockCss from "../operate/Operate.module.css";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
@@ -134,6 +135,12 @@ test("dock: not connected offers Connect", async () => {
   await show({ state: "DISCONNECTED" });
   await userEvent.click(button("Connect"));
   expect(sent[0]!.type).toBe("connect");
+});
+test("Stop is outlined only beside a main button that can be pressed", async () => {
+  await show({ state: "TELEOP", job: { phase: "follow" } });
+  expect(button("Start recording").classList).not.toContain(dockCss.main); // no task yet
+  await type("Task", "x");
+  expect(button("Start recording").classList).toContain(dockCss.main);
 });
 test("dock: teleop goes on into the recording", async () => {
   setForm({ task: "x" });

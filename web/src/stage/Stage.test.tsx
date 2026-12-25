@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { live } from "../api/live";
+import { resetConfig, useConfig } from "../state/config";
 import { usePanel } from "../state/panel";
 import { setPrefs } from "../state/prefs";
 import { forgetScenes } from "../state/scene3d";
@@ -19,7 +20,7 @@ let shown: Set<string>;
 
 afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
-  forgetScenes();
+  forgetScenes(); resetConfig();
   localStorage.clear();
   setPrefs({ views: {}, recorded: false });
   screenWidth(1366);
@@ -163,6 +164,16 @@ test("a simulated camera is drawn like the 3D view, and its recorded picture can
   expect([...shown].sort()).toEqual(["front", "wrist"]);
   await userEvent.click(screen.getByRole("button", { name: "Show sharp picture" }));
   expect([...shown]).toEqual(["wrist"]);
+});
+
+test("a simulated camera is drawn also where the agent can make no picture", async () => {
+  renderer.film.mockReset().mockReturnValue(() => {});
+  simulated();
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => json(path === "/api/config" ? { preview_unavailable: "Pictures need OpenCV." } : { ...described, cameras: { "sim://scene": eye } })));
+  const Config = () => { useConfig(); return null; };
+  render(<><Config />{page()}</>);
+  await waitFor(() => expect(renderer.film).toHaveBeenCalled());
+  expect(screen.getAllByText("Pictures need OpenCV.")).toHaveLength(1); // the one of an unknown place
 });
 
 test("a simulated camera is not shown with values from before", async () => {

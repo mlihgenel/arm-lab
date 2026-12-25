@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { resetDatasetsState, startMerge, useDatasets } from "../../state/datasets";
+import { resetDatasetsState, setListOpen, startMerge, useDatasets } from "../../state/datasets";
 import { tellsItself, watchFinishedJobs } from "../../state/jobNews";
 import { loadJobs, resetJobs, useJobs } from "../../state/jobs";
 import { usePanel } from "../../state/panel";
@@ -307,6 +307,19 @@ describe("Datasets list and merge", () => {
     await loadJobs();
     off();
     expect(usePanel.getState().notices.map(({ source }) => source)).toEqual(["job m4"]);
+  });
+
+  test("a merge that began just as the list was closed is told as a message", async () => {
+    const off = watchFinishedJobs();
+    setListOpen(true);
+    useDatasets.setState({ mergeJobId: "m5" });
+    tellsItself.set("m5", "done"); // as the start of a merge does, before the page is drawn again
+    setListOpen(false);
+    const job = { id: "m5", kind: "merge_datasets", dataset: "pencil", state: "running" };
+    act(() => useJobs.setState({ jobs: [job as never], jobsLoaded: true }));
+    act(() => useJobs.setState({ jobs: [{ ...job, state: "done" } as never] }));
+    off();
+    expect(usePanel.getState().notices.map(({ source }) => source)).toEqual(["job m5"]);
   });
 
   test("jobs that ended before the page was opened do not load the list again", async () => {
