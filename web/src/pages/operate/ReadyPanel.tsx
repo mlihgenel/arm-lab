@@ -3,6 +3,7 @@ import { command, connected, refusal } from "../../state/arm";
 import { useConfig, type Config } from "../../state/config";
 import { cameraProblem, usePanel, useStatus } from "../../state/panel";
 import { useRobot } from "../../state/robot";
+import { go } from "../../routes";
 import { text } from "../../text/en";
 import { CheckList, Panel, type CheckItem } from "../../ui";
 import css from "./Operate.module.css";
@@ -19,6 +20,8 @@ export function readiness(status: PanelStatus, config: Config | null, robot: Rob
     for (const [arm, there] of Object.entries(status.ports)) {
       items.push({ key: `port.${arm}`, ok: there, label: checks.usb(arm), hint: checks.cable(arm) });
     }
+    const bare = status.sim ? [] : config?.uncalibrated ?? [];
+    if (bare.length) items.push({ key: "uncalibrated", ok: false, label: checks.calibration, hint: checks.uncalibrated(bare), fix: { label: checks.calibrate, run: () => go(`setup/${bare[0]}`) } });
   }
   const calibration = Object.entries(status.calibration);
   const wrong = calibration.find(([, { match }]) => match === false)?.[0];

@@ -79,7 +79,7 @@ export const text = {
     why: "The panel draws this picture as sharp as the 3D view. Datasets and models get the one of the simulation.",
   },
   target: {
-    label: "Arm", sim: "Simulation", real: "Real arm", ask: "Switch to simulation?", teleop: "Teleop stops first.",
+    label: "Arm", sim: "Simulation", real: "Real arm", noArms: "Your arms are not set up", noArmsText: "The setup finds their USB ports and cameras, and calibrates them. You can leave it at any time.", setUp: "Set up your arms", ask: "Switch to simulation?", teleop: "Teleop stops first.",
     rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and switch” it drops where it is: hold it first.",
     parkFirst: "Move to rest and switch", now: "Let go and switch", toSim: "Switching to simulation", toReal: "Switching to the real arm",
     startingReal: "Getting the real arm ready…", toScene: "Changing the scene", startingScene: "Setting the table…",
@@ -115,6 +115,7 @@ export const text = {
     checks: {
       connected: "Arms connected", calibration: "Calibration", camera: (name: string) => `Camera ${name}`, rest: "Rest pose saved",
       cable: (arm: string) => `The ${arm}'s USB cable is not plugged in.`, usb: (arm: string) => `USB of the ${arm}`,
+      uncalibrated: (arms: string[]) => (arms.length > 1 ? "The arms are not calibrated yet." : `The ${arms[0]} is not calibrated yet.`), calibrate: "Calibrate",
       calibrationBad: (arm: string) => `The calibration of the ${arm} does not match its motors.`,
       noPicture: "No picture. Check its cable.", temperature: "Temperature", hot: (joint: string, value: number) => `${joint} is hot: ${Math.round(value)} °C.`,
       voltage: (arm: string) => `Supply of the ${arm}`, low: (arm: string, value: number) => `The ${arm}'s supply is low: ${value.toFixed(1)} V.`,
@@ -315,6 +316,7 @@ export const text = {
     range: (min: number, max: number) => `Enter a number from ${min} to ${max}.`,
   },
   why: {
+    calibrate: (arm: string) => `Calibrate the ${arm} first.`,
     link: "Waiting for the connection to the agent.",
     setup: "Setup is running.",
     stale: "The control worker does not answer. Restart the agent.",

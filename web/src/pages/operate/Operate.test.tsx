@@ -343,3 +343,19 @@ test("the page opens while the settings are still those of the setup, which name
   await show({ state: "DISCONNECTED", sim: true });
   expect(dock().getByRole("button", { name: "Connect" })).toBeTruthy();
 });
+test("an arm without calibration cannot be connected, and the way to calibrate it is there", async () => {
+  config = { ...config, uncalibrated: ["leader"] };
+  await show({ state: "DISCONNECTED" });
+  become({ state: "DISCONNECTED" });
+  expect(button("Connect").disabled).toBe(true);
+  expect(dock().getByText("Calibrate the leader first.")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Calibrate" }));
+  expect(location.hash).toBe("#/setup/leader");
+  expect(commands()).toEqual([]);
+});
+test("the simulated arm needs no calibration", async () => {
+  config = { ...config, uncalibrated: ["leader"] };
+  await show({ state: "DISCONNECTED", sim: true });
+  become({ state: "DISCONNECTED", sim: true });
+  expect(button("Connect").disabled).toBe(false);
+});

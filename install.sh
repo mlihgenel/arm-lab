@@ -206,7 +206,11 @@ finish() {
         ;;
     esac
   fi
-  if [ "$SIM" = 1 ]; then say "  armlab open --demo"; else say "  armlab open"; fi
+  say "  armlab open"
+  if [ "$HERE" = no ]; then
+    say ""
+    say "It works in every folder. No environment has to be activated."
+  fi
 }
 
 uninstall() {

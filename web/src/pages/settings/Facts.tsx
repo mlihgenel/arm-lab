@@ -1,4 +1,7 @@
 import { text } from "../../text/en";
+import { useConfig } from "../../state/config";
+import { useStatus } from "../../state/panel";
+import { ROLES } from "../../state/setupRules";
 import { ChangeDevice } from "../../shell/ChangeDevice";
 import { Panel } from "../../ui";
 import type { Limits } from "../../state/settings";
@@ -17,11 +20,15 @@ export function Computers({ data: { targets } }: Part) {
   );
 }
 export function Device({ data: { device } }: Part) {
+  const config = useConfig(), sim = useStatus((status) => status.sim, false);
+  const arms = { follower: config?.robot, leader: config?.teleop };
+  const where = ROLES.map((role): [string, string] => [words.arms[role], `${arms[role]?.port ?? words.unknown} · ${config?.uncalibrated?.includes(role) ? words.notCalibrated : arms[role]?.id ?? words.unknown}`]);
   return (
     <Panel title={words.sections.device}>
+      {config?.needs_setup ? <><p>{words.noArms}</p><p><a href="#/setup">{words.setUp}</a></p></> : <>
+        {!sim && <Rows rows={where} />}
+        <p className={css.links}>{ROLES.map((role) => <a key={role} href={`#/setup/${role}`}>{words.calibrate(role)}</a>)}<a href="#/setup">{words.change}</a></p></>}
       <Rows rows={[[words.deviceFile, device.path ?? words.unknown], [words.controlRate, `${device.teleop_hz} Hz`]]} />
-      <p><a href="#/setup">{words.setup}</a></p>
-      <p className={css.hint}>{words.setupHint}</p>
       <ChangeDevice />
     </Panel>
   );

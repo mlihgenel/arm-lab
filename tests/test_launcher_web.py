@@ -434,13 +434,16 @@ def test_the_list_is_not_shown_while_the_panel_opens_by_itself():
   const opened = new Promise((resolve) => { finish = resolve; });
   answer = (path) => (path === "/api/open" ? { ok: false, body: { error: "port in use" } } : null);
   const fetched = context.fetch;
-  context.fetch = async (path, options) => { if (path === "/api/open") await opened; return fetched(path, options); };
+  context.fetch = async (path, options) => {
+    if (path === "/api/open") await opened;
+    return fetched(path, options);
+  };
   await start();
   assert.equal(byId("lists").hidden, true);
   assert.equal(byId("title").textContent, "Opening arm-lab");
   finish();
   await tick();
-  assert.equal(byId("lists").hidden, false);     // it did not open: now there is something to choose
+  assert.equal(byId("lists").hidden, false);     // it did not open: now a person chooses
   assert.equal(byId("title").textContent, "Choose a device");
   assert.equal(byId("notice").textContent, "port in use");
   assert.equal(buttons()[0].textContent, "Try again");

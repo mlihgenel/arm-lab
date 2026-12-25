@@ -17,6 +17,7 @@ import { useWatchJobs } from "./state/jobs";
 import { useWatchModel } from "./state/models";
 import { usePanel, useStatus } from "./state/panel";
 import { recordingNow, useWatchRecording } from "./state/recording";
+import { ROLES } from "./state/setupRules";
 import { useLeaveSetup } from "./state/setupSession";
 import { RecordingSounds } from "./state/sounds";
 import { text } from "./text/en";
@@ -76,7 +77,7 @@ export function App() {
           <TopBar page={page} floating={over} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : <Suspense><Diagnostics open={parts[0]} /></Suspense>}
+          {page === "setup" ? <Suspense><Setup only={asked === "setup" ? ROLES.find((role) => role === parts[0]) : undefined} /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : <Suspense><Diagnostics open={parts[0]} /></Suspense>}
         </main>
       </div>
     </DialogSafety>

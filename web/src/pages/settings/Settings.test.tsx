@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
+import { resetConfig } from "../../state/config";
 import { resetHub } from "../../state/hub";
 import { usePanel } from "../../state/panel";
 import { usePrefs } from "../../state/prefs";
@@ -11,10 +12,11 @@ import { settings } from "../../test/settings";
 import { Settings } from "./Settings";
 
 let data: SettingsData, posts: { path: string; body: Record<string, unknown> }[], reads: number, folders: string[], gone: string;
+let config: object;
 let login: Record<string, unknown>, account: Record<string, unknown>;
 beforeEach(() => {
   localStorage.clear();
-  resetPanel(); resetSettings(); resetHub(); resetRecording();
+  resetPanel(); resetConfig(); config = {}; resetSettings(); resetHub(); resetRecording();
   data = settings(); posts = []; reads = 0; folders = []; gone = "";
   account = { state: "signed_in", user: "alice", orgs: ["lab"], token_source: "saved", computer: "orin", checked_at: null, reason: null };
   login = { state: "idle", user_code: null, url: null, expires_in: null, user: null, error: null, sign_in_problem: null, sign_out_problem: null };
@@ -26,6 +28,7 @@ beforeEach(() => {
       return json({ path: body.path ?? "/data", parent: "/", shortcuts: [], folders: [{ name: "new", path: "/data/new", dataset: false }], truncated: false });
     }
     if (options?.method === "POST") { posts.push({ path, body }); return json({ applied: "live", deleted: 1, name: "cup" }); }
+    if (path === "/api/config") return json({ mode: "run", generation: 1, ...config });
     if (path === "/api/settings") { reads++; return json(data); }
     if (path === "/api/datasets") return json({ datasets: [{ name: "a", dataset_id: "1", root_kind: "write" }, { name: "b", dataset_id: "2", root_kind: "write" }, { name: "c", dataset_id: "3", root_kind: "read" }] });
     return json(path.startsWith("/api/hub/login") ? login : account);
@@ -232,4 +235,19 @@ test("neither the trash nor the limit is changed from what could not be read aga
   rerender(<Settings open="training" />);
   act(() => setLimit("5"));
   expect(save().disabled).toBe(true);
+});
+test("the arms: where each one is, and one of them can be calibrated alone", async () => {
+  config = { robot: { id: "f7", port: "/dev/f" }, teleop: { id: "l7", port: "/dev/l" }, uncalibrated: ["leader"] };
+  render(<Settings open="device" />);
+  expect(await screen.findByText("/dev/f · f7")).toBeTruthy();
+  expect(screen.getByText("/dev/l · Not calibrated yet")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Calibrate the follower" }).getAttribute("href")).toBe("#/setup/follower");
+  expect(screen.getByRole("link", { name: "Calibrate the leader" }).getAttribute("href")).toBe("#/setup/leader");
+  expect(screen.getByRole("link", { name: "Change ports or cameras" }).getAttribute("href")).toBe("#/setup");
+});
+test("the arms: none set up yet", async () => {
+  config = { needs_setup: true };
+  render(<Settings open="device" />);
+  expect((await screen.findByRole("link", { name: "Set up your arms" })).getAttribute("href")).toBe("#/setup");
+  expect(screen.queryByRole("link", { name: "Calibrate the follower" })).toBeNull();
 });

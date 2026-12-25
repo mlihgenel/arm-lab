@@ -12,12 +12,12 @@ import { run } from "../../test/training";
 import { Home } from "./Home";
 
 let datasets: Dataset[], runs: Run[], tries: { id: string; worked: boolean; target: string }[];
-let broken: string[], posts: string[];
+let broken: string[], posts: string[], config: object;
 const pencil: Dataset = { name: "pencil", dataset_id: "d1", root_kind: "write", recording_status: "complete", source: "real", episodes: 12, created_at: "2026-12-20T10:00:00", hub_revision: "a".repeat(40) };
 beforeEach(() => {
   localStorage.clear(); location.hash = "#/home";
   resetPanel({ cameras: front as never }); resetTraining(); resetModels(); resetRecording(); resetConfig();
-  datasets = [pencil]; runs = []; tries = []; broken = []; posts = [];
+  datasets = [pencil]; runs = []; tries = []; broken = []; posts = []; config = {};
   vi.stubGlobal("fetch", vi.fn(async (path: string, options?: RequestInit) => {
     if (options?.method === "POST") posts.push(path);
     if (broken.includes(path)) return json({ error: "disk" }, 500);
@@ -25,7 +25,7 @@ beforeEach(() => {
     if (path.startsWith("/api/training")) return json({ runs, look: true, unknown: 0 });
     if (path === "/api/models") return json({ models: runs.filter((one) => one.output_state === "verified").map((one) => ({ id: one.id, dataset: one.dataset, steps: 1000, finished_at: null, downloaded: true, problem: null, calibration_known: true, job: null, tries })) });
     if (path === "/api/robot") return json(robot);
-    return json({ mode: "run", generation: 1 });
+    return json({ mode: "run", generation: 1, ...config });
   }));
 });
 const next = () => screen.findByRole("region", { name: "Next step" });
@@ -197,4 +197,20 @@ test("without the agent nothing old is suggested", async () => {
   act(() => usePanel.setState({ link: "lost" as never }));
   expect(screen.getByText("Waiting for the agent.")).toBeTruthy();
   expect(within(await next()).queryByRole("link")).toBeNull();
+});
+test("a new computer starts on the simulated arm, and the setup is a choice", async () => {
+  config = { needs_setup: true }; datasets = [];
+  resetPanel({ sim: true, state: "DISCONNECTED" });
+  render(<Home />);
+  expect(await screen.findByRole("heading", { name: "Move the simulated arm" })).toBeTruthy();
+  expect(within(await next()).getByRole("link", { name: "Set up your arms" }).getAttribute("href")).toBe("#/setup");
+  const now = within(screen.getByRole("heading", { name: "The arm now" }).closest("section")!);
+  expect(now.getByText(/Your arms are not set up/)).toBeTruthy();
+});
+test("an arm without calibration is the next step, also when the lists are not here yet", async () => {
+  config = { uncalibrated: ["leader"] }; broken = ["/api/datasets", "/api/training", "/api/models"];
+  resetPanel({ state: "DISCONNECTED" });
+  render(<Home />);
+  expect((await screen.findByRole("link", { name: "Calibrate" })).getAttribute("href")).toBe("#/setup/leader");
+  expect(within(await next()).getByRole("heading", { name: "Calibrate the leader" })).toBeTruthy();
 });

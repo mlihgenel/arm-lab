@@ -84,7 +84,7 @@ export class Agent {
 }
 
 /** `fault`: what the mock device does wrong. `cameras`: the ones after front. `fresh`:
- * no device yet, so the agent begins with setup, with made-up arms and cameras (test.use). */
+ * no device yet: the agent runs its simulated arm, and a setup finds made-up arms (test.use). */
 export const test = base.extend<{ agent: Agent; fault: string; cameras: string[]; fresh: boolean }>({
   fresh: [false, { option: true }],
   cameras: [[], { option: true }],

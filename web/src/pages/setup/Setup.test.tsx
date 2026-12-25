@@ -46,7 +46,7 @@ test("a setup that began from the device list leads back to it; one that can be 
   sessionStorage.setItem("armlab.launcher-port", "8790");
   await open();
   expect(screen.getByRole("link", { name: "Change device" })).toHaveAttribute("href", "http://127.0.0.1:8790/");
-  act(() => setSetup({ rerun: true }));
+  act(() => setSetup({ leavable: true }));
   expect(screen.queryByRole("link", { name: "Change device" })).toBeNull();
 });
 test("a tab without control, and a lost link, can look but not press", async () => {
@@ -152,7 +152,32 @@ test("setup that was started from a device can be left, after a question", async
   await press("Leave setup");
   expect(agent.posts).toEqual([{ path: "/api/setup/cancel", body: undefined }]);
 });
-test("a first setup has nothing to go back to", async () => {
+test("a first setup can be left as well: the simulated arm is there", async () => {
+  agent.answer["/api/config"] = { mode: "setup", generation: 1, setup_cancel: true, setup_profile: null };
+  bothArms(); await open();
+  expect(screen.queryByText("armlab open --local sim")).toBeNull();
+  await press("Leave without saving");
+  expect(screen.getByText(/You can set up your arms at any time/)).toBeTruthy();
+  await press("Leave setup");
+  expect(agent.posts).toEqual([{ path: "/api/setup/cancel", body: undefined }]);
+});
+test("an arm can be calibrated later", async () => {
+  bothArms(); await open();
+  await press("3. Calibration");
+  await press("Calibrate later");
+  expect(screen.getByRole("heading", { name: "Save the device" })).toBeTruthy();
+  expect(screen.getByText("Calibrate the follower before the first Connect.")).toBeTruthy();
+});
+test("one arm that was calibrated is saved with one press", async () => {
+  agent.answer["/api/config"] = { mode: "setup", generation: 1, setup_cancel: true, setup_profile: profile };
+  bothArms(); render(<Setup only="leader" />);
+  expect(await screen.findByRole("heading", { name: "Calibrate the leader" })).toBeTruthy();
+  act(() => useCalibration.setState({ status: { role: "leader", state: "saved", message: "", homed: true, full_turn: [], joints: {}, result: { id: "l7", path: "/calib/l7.json", backup: "" } } }));
+  agent.posts = [];
+  await press("Finish");
+  await waitFor(() => expect(agent.posts.find(({ path }) => path === "/api/setup/save")?.body).toMatchObject({ name: "lab", update: true }));
+});
+test("a setup that this tab cannot leave has nothing to go back to", async () => {
   await open();
   expect(screen.queryByRole("button", { name: "Leave without saving" })).toBeNull();
 });
@@ -192,8 +217,8 @@ test("a limp arm is shown at once, also when the ports take long to read", async
 test("setup is begun again only when nothing is in the way, and the one reason is told", async () => {
   render(<Setup />);
   const cases: [object, string][] = [
-    [{ operator: false }, "Take control to run setup again."], [{ transitioning: true }, "Changing agent mode…"], [{ sim: true }, "Setup is for the real arms. Switch to the real arm first."],
-    [{ state: "IDLE" }, "Disconnect the arms before running setup again."], [{ state: "DISCONNECTED", job: { dataset: "cup" } }, "Finish the recording before running setup again."],
+    [{ operator: false }, "Take control to set up the arms."], [{ transitioning: true }, "Changing agent mode…"], [{ sim: true }, "Setup is for the real arms. Switch to the real arm first."],
+    [{ state: "IDLE" }, "Disconnect the arms before the setup."], [{ state: "DISCONNECTED", job: { dataset: "cup" } }, "Finish the recording before the setup."],
   ];
   for (const [over, why] of cases) {
     say({ mode: "run", state: "DISCONNECTED", ...over });
@@ -208,4 +233,31 @@ test("setup is begun again only when nothing is in the way, and the one reason i
   vi.mocked(fetch).mockImplementation(async () => json({ ok: true, mode: "setup" }));
   await press("Run setup again");
   expect(screen.queryByText("Finish queued or running jobs before running setup.")).toBeNull();
+});
+test("the first setup says what is needed, and lets the simulated arm go before it begins", async () => {
+  agent.answer["/api/cmd"] = { type: "ack", v: 1, id: "1", cmd: "disconnect", t: 0 };
+  agent.answer["/api/config"] = { mode: "run", generation: 1, needs_setup: true };
+  render(<Setup />);
+  say({ mode: "run", state: "IDLE", sim: true });
+  expect(await screen.findByRole("heading", { name: "Set up your arms" })).toBeTruthy();
+  expect(screen.getByText("Both arms on USB")).toBeTruthy();
+  await press("Start setup");
+  await waitFor(() => expect(agent.posts).toEqual([{ path: "/api/cmd", body: expect.objectContaining({ type: "disconnect", args: { park: false } }) }]));
+  say({ mode: "run", state: "DISCONNECTED", sim: true });
+  await waitFor(() => expect(agent.posts.at(-1)?.path).toBe("/api/setup/begin"));
+});
+test("the first setup waits while the simulated arm works", async () => {
+  agent.answer["/api/config"] = { mode: "run", generation: 1, needs_setup: true };
+  render(<Setup />);
+  say({ mode: "run", state: "TELEOP", sim: true });
+  expect(await screen.findByText("Stop what the simulated arm does first.")).toBeTruthy();
+  expect(button("Start setup").disabled).toBe(true);
+});
+test("one arm: the page says which one, and begins by a press", async () => {
+  render(<Setup only="follower" />);
+  say({ mode: "run", state: "DISCONNECTED" });
+  expect(screen.getByRole("heading", { name: "Calibrate the follower" })).toBeTruthy();
+  expect(agent.posts).toEqual([]);
+  await press("Begin");
+  expect(agent.posts).toEqual([{ path: "/api/setup/begin", body: undefined }]);
 });

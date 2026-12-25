@@ -142,10 +142,10 @@ export function Home() {
   const there = link === "open" && status ? status : null;
   const items = there && there.mode === "run" && !there.worker_stale ? withReopen(readiness(there, config, robot), there) : [];
   const wrong = items.filter(({ ok }) => !ok);
-  const problem = wrong.find(({ key }) => key !== "rest") ?? null; // without a rest pose everything else still works
-  const found = there && suggest({ status: there, problem, goal, ...lists });
+  const problem = wrong.find(({ key }) => key !== "rest" && key !== "uncalibrated") ?? null; // the first hinders nothing, the other has a step of its own
+  const found = there && suggest({ status: there, problem, goal, ...lists, needsSetup: config?.needs_setup === true, uncalibrated: config?.uncalibrated ?? [] });
   // Only these rules look at the lists; the others are true at once.
-  const shown = found && ((ready && fresh) || ["setup", "stale", "recording", "model", "replay", "teleop", "stopped", "fix"].includes(found.key)) ? found : null;
+  const shown = found && ((ready && fresh) || ["setup", "stale", "recording", "model", "replay", "teleop", "stopped", "fix", "calibrate", "connect"].includes(found.key)) ? found : null;
   const newest = lists.datasets && [...lists.datasets].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return (
     <div className={css.page}>
@@ -165,6 +165,7 @@ export function Home() {
           <Panel title={words.now}>
             <StatusDot tone={there.state === "ESTOP" || there.state === "ERROR" ? "stop" : connected(there.state) ? "ok" : "off"}
               label={`${there.sim ? words.sim : there.mock ? words.mock : words.real}: ${text.states[there.state] ?? there.state}`} />
+            {config?.needs_setup && <p>{words.noArms} <a href="#/setup">{words.setUp}</a></p>}
             {wrong.length > 0 && <CheckList items={wrong} />}
             {!connected(there.state) ? <p className={css.hint}>{words.notConnected}</p> : !wrong.length && items.length > 0 && <CheckList items={[{ key: "all", ok: true, label: words.good }]} />}
             {typeof there.host?.disk_free_gb === "number" && <p className={css.hint}>{words.disk(there.host.disk_free_gb)}</p>}

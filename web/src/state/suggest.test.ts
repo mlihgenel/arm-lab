@@ -13,7 +13,7 @@ const model = (over: Partial<Model> = {}): Model => ({
   id: "r1", dataset: "pencil", steps: 1000, finished_at: "2026-12-21T10:00:00", downloaded: true, problem: null, calibration_known: true, job: null, tries: [], ...over,
 });
 const done = run({ state: "done", output_state: "verified", open: false });
-const lab = (over: Partial<Lab> = {}): Lab => ({ status: status(), problem: null, datasets: [data()], models: [], runs: [done], goal: null, ...over });
+const lab = (over: Partial<Lab> = {}): Lab => ({ status: status(), problem: null, datasets: [data()], models: [], runs: [done], goal: null, needsSetup: false, uncalibrated: [], ...over });
 const next = (over: Partial<Lab> = {}) => suggest(lab(over));
 
 test("no arms set up yet: set them up", () => {
@@ -91,3 +91,23 @@ test("the newest finished model that was never tried is tried", () => {
   expect(next({ models: [model({ problem: "another arm" })] }).key).toBe("operate");
 });
 test("otherwise: Operate", () => expect(next()).toMatchObject({ key: "operate", href: "#/operate" }));
+test("without arms the simulated one comes first, and the setup stands beside it", () => {
+  const setup = { label: "Set up your arms", href: "#/setup" }, sim = status({ sim: true, state: "DISCONNECTED" });
+  expect(next({ status: sim, needsSetup: true, datasets: [] })).toMatchObject({ key: "first", href: "#/operate", also: setup });
+  expect(next({ status: sim, needsSetup: true })).toMatchObject({ key: "operate", also: setup });
+  expect(next({ status: sim, datasets: [] }).also).toBeUndefined();
+});
+test("an arm without calibration is calibrated before it is connected", () => {
+  const off = status({ state: "DISCONNECTED" });
+  expect(next({ status: off, uncalibrated: ["leader"] })).toMatchObject({ key: "calibrate", title: "Calibrate the leader", href: "#/setup/leader" });
+  expect(next({ status: off, uncalibrated: ["follower", "leader"] })).toMatchObject({ title: "Calibrate your arms", href: "#/setup/follower" });
+  expect(next({ status: off, uncalibrated: ["leader"], problem: { label: "USB of the leader" } }).key).toBe("fix");
+  expect(next({ status: status({ sim: true, state: "DISCONNECTED" }), uncalibrated: ["leader"] }).key).not.toBe("calibrate");
+});
+test("arms that were just set up are connected next, by a person", () => {
+  const never = { available: false, valid: false, positions: {} };
+  expect(next({ status: status({ state: "DISCONNECTED", rest: never }) })).toMatchObject({ key: "connect", title: "Connect your arms", href: "#/operate" });
+  expect(next({ status: status({ state: "DISCONNECTED" }) }).key).toBe("operate"); // it was in use before
+  expect(next({ status: status({ state: "DISCONNECTED", rest: never, sim: true }) }).key).toBe("operate");
+  expect(next({ status: status({ state: "DISCONNECTED", rest: never, mock: true }) }).key).toBe("operate");
+});

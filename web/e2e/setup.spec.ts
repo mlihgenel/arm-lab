@@ -15,6 +15,12 @@ async function fits(page: Page, where: string) {
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), { message: `${where} at ${width}` }).toBeLessThanOrEqual(0);
   }
 }
+async function begin(page: Page) {
+  await page.getByRole("region", { name: "Next step" }).getByRole("link", { name: "Set up your arms" }).click();
+  await expect(page.getByText("Both arms on USB")).toBeVisible();
+  await page.getByRole("button", { name: "Start setup" }).click();
+  await expect(page.getByRole("heading", { name: "Which USB port is each arm on?" })).toBeVisible({ timeout: 20_000 });
+}
 async function findPorts(page: Page) {
   for (const name of ["Follower", "Leader"]) {
     await arm(page, name).getByRole("button", { name: "Find this arm" }).click();
@@ -34,9 +40,11 @@ async function toRange(page: Page, role: string) {
 test("a new computer: ports, cameras, calibration and the first connection", async ({ page, agent }) => {
   test.setTimeout(120_000);
   const problems = watch(page);
-  await page.goto(`${agent.link()}&launcher=8790`);
-  await expect(page.getByRole("link", { name: "Change device" })).toHaveAttribute("href", "http://127.0.0.1:8790/");
-  await expect(page.getByRole("heading", { name: "Which USB port is each arm on?" })).toBeVisible();
+  await page.goto(agent.link());
+  await expect(page).toHaveURL(/#\/home$/); // the setup is a choice
+  await expect(page.getByText(/Your arms are not set up/)).toBeVisible();
+  await fits(page, "home");
+  await begin(page);
   await fits(page, "ports");
   await findPorts(page);
   await page.getByRole("button", { name: "Next" }).click();
@@ -63,7 +71,8 @@ test("a new computer: ports, cameras, calibration and the first connection", asy
   await fits(page, "save");
   await page.getByRole("button", { name: "Save device" }).click();
   await expect(page.getByText(/The device was saved/)).toBeVisible({ timeout: 30_000 });
-  await expect(page).toHaveURL(/#\/operate$/);
+  await expect(page).toHaveURL(/#\/home$/);
+  await page.getByRole("link", { name: "Operate", exact: true }).click();
   await page.getByRole("button", { name: "Connect", exact: true }).first().click(); // never by itself
   await expect(page.getByText("Connected", { exact: true }).first()).toBeVisible();
   expect(problems).toEqual([]);
@@ -72,6 +81,7 @@ test("a new computer: ports, cameras, calibration and the first connection", asy
 test("the emergency stop ends a calibration, and says that the arm is limp", async ({ page, agent }) => {
   const problems = watch(page);
   await page.goto(agent.link());
+  await begin(page);
   await findPorts(page);
   await page.getByRole("button", { name: "3. Calibration" }).click();
   await toRange(page, "follower");
@@ -82,5 +92,24 @@ test("the emergency stop ends a calibration, and says that the arm is limp", asy
   await expect(page.getByText("The arm is still limp. Put it down safely.")).toBeVisible();
   await page.getByRole("button", { name: "Choose a file" }).click();
   await expect(page.getByRole("button", { name: "1. Ports" })).toBeEnabled();
+  expect(problems).toEqual([]);
+});
+
+test("the simulated arm works without a setup, and is there again when the setup is left", async ({ page, agent }) => {
+  test.setTimeout(90_000);
+  const problems = watch(page);
+  await page.goto(agent.link());
+  await page.getByRole("link", { name: "Operate", exact: true }).click();
+  await page.getByRole("radio", { name: "Real arm" }).click();
+  await expect(page.getByRole("dialog").getByText("Your arms are not set up")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await begin(page); // lets the simulated arm go first
+  await page.getByRole("button", { name: "Leave without saving" }).click();
+  await page.getByRole("button", { name: "Leave setup" }).click();
+  await expect(page).toHaveURL(/#\/home$/, { timeout: 20_000 });
+  await expect(page.getByText(/Your arms are not set up/)).toBeVisible();
   expect(problems).toEqual([]);
 });

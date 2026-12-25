@@ -12,7 +12,7 @@ test("the panel opens on Home, with one next step that leads to its page", async
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   const stop = page.waitForRequest((request) => request.url().endsWith("/api/estop"));
-  await next.getByRole("link").focus();
+  await next.getByRole("link", { name: "Open Operate" }).focus();
   await page.keyboard.press("Space");
   await stop;
   await next.getByRole("link", { name: "Open Operate" }).click();

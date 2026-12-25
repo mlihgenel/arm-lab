@@ -6,6 +6,8 @@ export const homeText = {
   next: "Next step", looking: "Looking at what is here…", waiting: "Waiting for the agent.",
   suggest: {
     setup: { title: "Set up your arms", text: "Find the USB ports and cameras, and calibrate.", go: "Open setup" },
+    calibrate: { title: (role: string) => `Calibrate the ${role}`, both: "Calibrate your arms", text: "It is needed once, before the first Connect. You move the arm by hand.", go: "Calibrate" },
+    connect: { title: "Connect your arms", text: "They are set up. Put them where they can move freely, then press Connect on the next page.", go: "Open Operate" },
     recording: { title: "A recording is running", text: "It goes on while you look at other pages.", go: "Open Record" },
     model: { title: "A model drives the arm", text: "It stops when the time is up, or when you press Stop.", go: "Open Run" },
     replay: { title: "A replay is running", text: "The arm repeats a recorded episode.", go: "Open Operate" },
@@ -21,7 +23,7 @@ export const homeText = {
     try: { title: (name: string) => `Try the new model of "${name}"`, text: "It is finished, and no result is noted for it yet.", go: "Open Run" },
     operate: { title: "Operate the arm", text: "Drive it with the leader, or try something in the simulation.", go: "Open Operate" },
   },
-  now: "The arm now", real: "Real arm", sim: "Simulated arm", mock: "Demo arm", good: "Everything that was checked is fine",
+  now: "The arm now", real: "Real arm", sim: "Simulated arm", mock: "Demo arm", noArms: "Your arms are not set up.", setUp: "Set up your arms", good: "Everything that was checked is fine",
   notConnected: "Cameras, temperature and supply are checked when it is connected.", disk: (gb: number) => `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB free for recordings`,
   way: "How far you are", steps: { record: "Record", train: "Train", run: "Run" },
   recorded: (n: number, sets: number, mock: number) => `${episodes(n)} in ${sets} ${sets === 1 ? "dataset" : "datasets"}${mock ? ` · ${mock} mock ${mock === 1 ? "dataset" : "datasets"}` : ""}`,

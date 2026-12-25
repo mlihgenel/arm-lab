@@ -11,7 +11,7 @@ const words = text.setup;
 export interface Part { setup: SetupState; off: boolean }
 
 export function Ports({ setup, off }: Part) {
-  const { ports, rerun, portBusy } = setup;
+  const { ports, leavable, portBusy } = setup;
   return <>
     <header className={css.head}><h2>{words.portsTitle}</h2><p>{words.portsHelp}</p></header>
     <div className={css.arms}>{ROLES.map((role) => <Arm key={role} role={role} setup={setup} off={off} />)}</div>
@@ -20,8 +20,8 @@ export function Ports({ setup, off }: Part) {
       <div className={css.row}><Button size="s" icon={RefreshCw} onClick={() => void refreshPorts()}>{words.refresh}</Button>
         <Button size="s" disabled={off || portBusy} onClick={() => void resetPorts()}>{words.resetPorts}</Button></div>
     </Panel>
-    {!rerun && launcherUrl() && <ChangeDevice />}
-    {!rerun && <p className={css.hint}>{words.noArms} <code>{words.noArmsCommand}</code></p>}
+    {!leavable && launcherUrl() && <ChangeDevice />}
+    {!leavable && <p className={css.hint}>{words.noArms} <code>{words.noArmsCommand}</code></p>}
   </>;
 }
 

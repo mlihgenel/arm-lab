@@ -56,10 +56,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Record shows what is missing, where possible with the button that solves it, and says at the end how many episodes the dataset has.
 - Each step of the setup says what is missing, and an emergency stop is on every step.
 - Calibration compares both arms with their files by itself, shows the joint you are moving in orange, and will not finish before every joint has moved.
-- The device list marks the device used last, and starts with setup when there is no device yet. When a device cannot be opened, the list stays and offers to try again.
+- `armlab open` goes straight to Home. Without a device it starts on the simulated arm; the setup is a choice on Home, on Operate and in Settings, can be left at any time, and can leave the calibration for later.
+- Settings has a section **Arms**: it calibrates one arm alone, without going through ports and cameras again.
+- After the setup Home says what is next.
+- The device list marks the device used last. When a device cannot be opened, the list stays and offers to try again.
 
 ### Fixed
 
+- `armlab open` no longer uses an agent of another copy of arm-lab, which showed that copy's panel. It is replaced when no arm is connected; otherwise a message says what to do.
 - A second camera that stops is reopened by itself, like the first one; before, it came back only after disconnecting the arms. While a recording is open it waits for your **Reopen**.
 - The emergency stop and Stop work while the agent closes: the arm goes to its rest pose then, but the panel was already cut off. The arm is now also held before a recording is closed, instead of after it.
 - A camera that hangs no longer holds up Disconnect.

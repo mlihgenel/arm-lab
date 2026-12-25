@@ -10,6 +10,7 @@ import { isModel } from "./trainingRules";
 export interface Lab {
   status: PanelStatus; problem: { label: string; hint?: string } | null;
   datasets: Dataset[] | null; models: Model[] | null; runs: Run[] | null; goal: Goal | null;
+  needsSetup: boolean; uncalibrated: readonly string[];
 }
 export type SuggestionKey = keyof typeof text.home.suggest;
 /** It only opens a page: that page looks again before it does anything. */
@@ -32,7 +33,7 @@ export function running(status: PanelStatus): { key: "recording" | "model" | "re
 }
 
 /** The next step: the first rule that fits. */
-export function suggest({ status, problem, datasets, models, runs, goal }: Lab): Suggestion {
+export function suggest({ status, problem, datasets, models, runs, goal, needsSetup, uncalibrated }: Lab): Suggestion {
   if (status.mode === "setup") return { key: "setup", ...words.setup, href: "#/setup" };
   if (status.worker_stale) return { key: "stale", ...words.stale, href: at("operate") };
   const now = running(status);
@@ -40,9 +41,16 @@ export function suggest({ status, problem, datasets, models, runs, goal }: Lab):
   if (["ESTOP", "ERROR"].includes(status.state)) return { key: "stopped", ...words.stopped, href: at("operate") };
   if (problem) return { key: "fix", title: words.fix.title(problem.label), text: problem.hint || words.fix.text, go: words.fix.go, href: at("operate") };
 
+  const real = !status.sim && !status.mock;
+  const [bare, more] = status.sim ? [] : uncalibrated;
+  if (bare) return { key: "calibrate", title: more ? words.calibrate.both : words.calibrate.title(bare), text: words.calibrate.text, go: words.calibrate.go, href: at("setup", bare) };
+  // Without a saved rest pose these arms were hardly used before.
+  if (real && status.state === "DISCONNECTED" && !status.rest.available) return { key: "connect", ...words.connect, href: at("operate") };
+  const also = needsSetup ? { also: { label: words.setup.title, href: at("setup") } } : {};
+
   const cut = datasets?.find((row) => row.recording_status === "incomplete" && row.root_kind === "write" && !row.linked);
   if (cut) return { key: "repair", title: words.repair.title(cut.name), text: words.repair.text, go: words.repair.go, href: at("datasets", cut.dataset_id) };
-  if (datasets && !datasets.length) return { key: "first", title: status.sim ? words.first.simTitle : words.first.title, text: words.first.text, go: words.first.go, href: at("operate") };
+  if (datasets && !datasets.length) return { key: "first", title: status.sim ? words.first.simTitle : words.first.title, text: words.first.text, go: words.first.go, href: at("operate"), ...also };
 
   const open = appendable(datasets ?? [], status);
   const begun = open.find((row) => row.name === goal?.dataset), have = begun?.episodes ?? 0;
@@ -66,5 +74,5 @@ export function suggest({ status, problem, datasets, models, runs, goal }: Lab):
   }
   const model = models?.find((row) => row.dataset !== null);
   if (model && !model.problem && !model.tries.length) return { key: "try", title: words.try.title(model.dataset!), text: words.try.text, go: words.try.go, href: at("run", model.id) };
-  return { key: "operate", ...words.operate, href: at("operate") };
+  return { key: "operate", ...words.operate, href: at("operate"), ...also };
 }

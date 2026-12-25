@@ -230,9 +230,13 @@ pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git
 armlab open
 ```
 
-Your browser shows **Set up your arms**. Press **Start setup**, then go through Ports, Cameras,
-Calibration and Save. Then the panel is ready: open **Operate** and press **Connect** to power the arms.
-The next `armlab open` goes straight there.
+Your browser shows **Home**, with a simulated arm. Every page works with it, so nothing has to be set up
+before you look around.
+
+When you want to use your arms, choose **Set up your arms** on Home (also in **Settings → Arms**, and when
+you choose **Real arm** on Operate). Go through Ports, Cameras, Calibration and Save. You can leave at any
+time, and calibrate an arm later: it cannot be connected before that. Afterwards open **Operate** and press
+**Connect** to power the arms.
 [remote.md](remote.md) covers remote devices and changing the device.
 
 On a computer without a browser, `armlab setup` asks the same questions in the terminal.

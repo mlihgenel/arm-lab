@@ -140,7 +140,7 @@ const setupMixin = {
     // Each setup generation starts with a fresh wizard, prefilled by the selected profile.
     async enterSetup() {
       this.setupReturnHash = location.hash && location.hash !== "#/setup" ? location.hash : `#/${this.page}`;
-      this.setupWasRerun = Boolean(this.cfg.setup_cancel);
+      this.setupWasRerun = Boolean(this.cfg.setup_profile);
       this.setupOpening = false;
       this.setupBeginError = "";
       this.setupExit = "";
@@ -242,7 +242,7 @@ const setupMixin = {
       const same = s.devices.find((d) => d.same_arms);
       if (!s.updateName) s.updateName = (same || s.devices.find((d) => d.name === r.default) || s.devices[0] || {}).name || "";
       if (same && s.mode === "new" && !s.saved) s.mode = "update";
-      if (this.cfg?.setup_cancel) { s.mode = "update"; s.updateName = this.cfg.setup_profile.name; }
+      if (this.cfg?.setup_profile) { s.mode = "update"; s.updateName = this.cfg.setup_profile.name; }
     },
 
     setupApply(data) {

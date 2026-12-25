@@ -36,3 +36,4 @@
   .page { grid-template-columns: minmax(0, 1fr); padding: 0 12px 24px; }
   .nav { position: static; flex-direction: row; flex-wrap: wrap; }
 }
+.links { display: flex; flex-wrap: wrap; gap: 8px 20px; }

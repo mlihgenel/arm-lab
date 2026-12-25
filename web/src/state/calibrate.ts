@@ -2,7 +2,7 @@ import type { RobotJoint } from "../api/types.gen";
 import { create } from "zustand";
 import { api, ApiError } from "../api/http";
 import { usePanel } from "./panel";
-import { checkArm, loadFiles, setId, setSetup, setupLocked, useSetup } from "./setup";
+import { checkArm, goTo, loadFiles, save, setId, setSetup, setupLocked, useSetup } from "./setup";
 import { calLive, calMain, calView, movedMost, savedName, type Calibrating, type Calibration, type Role } from "./setupRules";
 
 // One arm calibrated by hand, with LeRobot's own steps: the agent does them, this follows.
@@ -94,6 +94,21 @@ export function openCalibration(role: Role) {
   if (useSetup.getState().limp) return;
   resetCalibration();
   set({ role, id: `${savedName(useSetup.getState()) || "so101"}_${role}` });
+}
+/** One arm of a device that is set up already: straight to its first step. A port that was not found
+ *  is looked for first, and a page that was loaded again stays where it was. */
+export async function calibrateOnly(role: Role) {
+  const { step, roles, generation } = useSetup.getState();
+  if (step !== "ports" || !roles[role]) return;
+  await goTo("calibration");
+  const now = useSetup.getState();
+  if (now.generation === generation && now.step === "calibration" && !get().role) openCalibration(role);
+}
+/** After it: the device keeps the new file. What is missing is said on the page that saves. */
+export async function saveCalibrated() {
+  await closeCalibration();
+  await goTo("save");
+  await save();
 }
 /** An arm that is limp without this page knowing: it was loaded again, or another tab began. */
 export async function adoptCalibration() {

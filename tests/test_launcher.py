@@ -115,7 +115,9 @@ def test_a_running_agent_for_another_device_is_refused_and_left_alone(cfg, monke
 def test_a_running_agent_for_the_same_device_is_reused(cfg, monkeypatch):
     opened = []
     monkeypatch.setattr(
-        daemon, "_read_pid", lambda: {"pid": 1, "port": 8123, "device_path": MOCK, "copy": daemon.this_copy()}
+        daemon,
+        "_read_pid",
+        lambda: {"pid": 1, "port": 8123, "device_path": MOCK, "copy": daemon.this_copy()},
     )
     monkeypatch.setattr(daemon, "start", lambda a: pytest.fail("a second agent was started"))
     monkeypatch.setattr(panel, "run", lambda a: opened.append(a.port) or 0)

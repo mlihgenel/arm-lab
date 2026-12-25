@@ -3,6 +3,7 @@ import allowed from "../api/allowed.gen.json";
 import { api } from "../api/http";
 import type { CommandType, PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
+import { uncalibratedNow } from "./config";
 import { recordEvent } from "./events";
 import { dismiss, notify, usePanel } from "./panel";
 
@@ -33,6 +34,8 @@ export function refusal(command: CommandType, known: Known): string | null {
   const { status } = known;
   const shut = closed(known);
   if (shut || !status) return shut;
+  const bare = command === "connect" && !status.sim ? uncalibratedNow()[0] : undefined;
+  if (bare) return why.calibrate(bare);
   if ((allowed[status.state] as string[]).includes(command)) return null;
   return (status.state === "DISCONNECTED" || !allowed.DISCONNECTED.includes(command) ? why.states[status.state] : null)
     ?? why.disconnect;

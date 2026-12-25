@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/http";
 import { command, switchable, switching, useRefusal } from "../state/arm";
+import { go as goTo } from "../routes";
 import { useConfig } from "../state/config";
 import { dismiss, notify, useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
@@ -67,9 +68,10 @@ export function TargetSwitch() {
   const [busy, setBusy] = useState(false);
   const [asking, ask] = useState(false);
   const close = useCallback(() => ask(false), []);
-  if (!config?.sim_switch_available) return null;
-  const why = busy || changing ? text.why.wait : config.sim_switch ? config.sim_switch : !operator ? text.why.control
-    : switchable(state) ? undefined : text.why.states[state];
+  const bare = config?.needs_setup === true; // only the simulated arm is there
+  if (!config?.sim_switch_available && !bare) return null;
+  const why = busy || changing ? text.why.wait : !bare && config?.sim_switch ? config.sim_switch : !operator ? text.why.control
+    : bare || switchable(state) ? undefined : text.why.states[state];
   async function go(to: "sim" | "real", leave: "rest" | "release" | null) {
     ask(false);
     setBusy(true);
@@ -80,12 +82,15 @@ export function TargetSwitch() {
     setBusy(false);
   }
   function choose(to: "sim" | "real") {
-    if ((to === "sim") === sim) return;
+    if ((to === "sim") === (sim || bare)) return;
+    if (bare) return ask(true);
     if (to === "sim" && state !== "DISCONNECTED") ask(true); else void go(to, null);
   }
   return <>
-    <Segmented label={text.target.label} value={sim ? "sim" : "real"} disabled={Boolean(why)} title={why} onChange={choose}
+    <Segmented label={text.target.label} value={sim || bare ? "sim" : "real"} disabled={Boolean(why)} title={why} onChange={choose}
       options={[{ value: "sim", label: text.target.sim }, { value: "real", label: text.target.real }]} />
-    {asking && <AskSwitch onClose={close} onGo={(leave) => void go("sim", leave)} />}
+    {asking && bare && <Dialog title={text.target.noArms} onClose={close} actions={<><Button onClick={close}>{words.cancel}</Button>
+      <Button variant="primary" onClick={() => { close(); goTo("setup"); }}>{text.target.setUp}</Button></>}>{text.target.noArmsText}</Dialog>}
+    {asking && !bare && <AskSwitch onClose={close} onGo={(leave) => void go("sim", leave)} />}
   </>;
 }

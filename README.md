@@ -57,8 +57,10 @@ The first time it downloads about 400 MB on a Mac, 900 MB on Linux, and 3.3 GB o
 long that takes depends on your internet. **You already have LeRobot 0.7?** Activate its environment first. The
 script then offers to use it, and adds only what is missing.
 
-**With arms**, press **Start setup** in the list that opens. The panel finds the ports and cameras and
-calibrates both arms. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the
+The panel opens on a simulated arm, so you can look around at once.
+
+**With arms**, choose **Set up your arms** on the first page when you want to. The panel finds the ports and
+cameras and calibrates both arms, now or later. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the
 arm where it is. `armlab doctor` checks the installation and says how to fix what it finds.
 
 **Without arms**, this smaller installation (no LeRobot) is enough to look around with a simulated arm
@@ -66,7 +68,7 @@ arm where it is. `armlab doctor` checks the installation and says how to fix wha
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh -s -- --sim
-armlab open --demo
+armlab open
 ```
 
 - **To update**, run the same line again. **To remove** arm-lab, end it with `| sh -s -- --uninstall`; your

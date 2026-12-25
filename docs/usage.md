@@ -42,9 +42,10 @@ The menu chooses the page; the bar at the top, with the emergency stop, is on ev
 | Diagnostics | What is wrong and where to go on, measurements, installation checks, calibration and the log |
 | Settings | See [Settings](#settings) |
 
-A computer without a device opens **Set up a device** by itself: it finds the USB port of each arm,
-the cameras and the calibration, and saves the device. Later choose **Settings → Device → Run setup
-again** with the arms disconnected. While an arm is being calibrated it is limp: hold it. No arm moves
+A computer without a device starts on the simulated arm. **Set up your arms**, on Home and in
+**Settings → Arms**, finds the USB port of each arm, the cameras and the calibration, and saves the
+device. Later the same section calibrates one arm alone, or changes the ports and cameras, with the arms
+disconnected. While an arm is being calibrated it is limp: hold it. No arm moves
 by itself.
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
@@ -118,7 +119,7 @@ Each section is saved by itself, and says before you save whether the arm must b
 | Accounts | The Hugging Face login of the agent's computer |
 | Training | The most that one training may cost |
 | Computers | The SSH computers of `targets.yaml` (read-only) |
-| Device | The device file, **Run setup again** and **Change device** |
+| Arms | The port and calibration of each arm, **Calibrate**, **Change ports or cameras** and **Change device** |
 | Safety | The thresholds of `safety.yaml` (read-only) |
 
 ### Diagnostics

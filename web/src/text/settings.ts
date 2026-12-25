@@ -1,6 +1,6 @@
 const sets = (n: number) => `${n} ${n === 1 ? "dataset" : "datasets"}`;
 export const settingsText = {
-  sections: { general: "General", storage: "Storage", recording: "Recording", picture: "Picture", accounts: "Accounts", training: "Training", computers: "Computers", device: "Device", safety: "Safety" },
+  sections: { general: "General", storage: "Storage", recording: "Recording", picture: "Picture", accounts: "Accounts", training: "Training", computers: "Computers", device: "Arms", safety: "Safety" },
   nav: "Sections of the settings", unsaved: "not saved",
   graphics: "3D graphics", graphicsLevels: { auto: "Automatic", high: "High", low: "Low" }, appearance: "Appearance", theme: "Theme", themes: { auto: "System", light: "Light", dark: "Dark" },
   sounds: "Sounds while recording", soundsOn: "On", soundsOff: "Off", start: "The panel opens on", starts: { home: "Home", operate: "Operate" },
@@ -36,7 +36,8 @@ export const settingsText = {
   limit: "Most that one training may cost", limitHint: "Every training still shows its cost and asks before it starts.", limitBad: "Enter an amount from 0.01 to 1000.",
   raiseTitle: "Raise the limit?", raiseText: (from: string, to: string) => `One training may then cost up to $${to} instead of $${from}.`, raise: (to: string) => `Raise to $${to}`,
   targets: "SSH computers", targetsHint: "Datasets can be sent to these. To add or change one, edit targets.yaml on the computer of the arm.", noTargets: "None yet.",
-  deviceName: "Device", deviceFile: "Device file", controlRate: "Control rate", setup: "Run setup again", setupHint: "Ports, cameras and calibration.",
+  deviceName: "Device", deviceFile: "Device file", controlRate: "Control rate", change: "Change ports or cameras", noArms: "No arms are set up on this computer yet. The simulated arm works without them.", setUp: "Set up your arms",
+  arms: { follower: "Follower", leader: "Leader" }, notCalibrated: "Not calibrated yet", calibrate: (role: string) => `Calibrate the ${role}`,
   safetyHint: "To change these, edit safety.yaml on the computer of the arm.", estop: "Emergency stop", estops: { hold: "The arm holds its place", torque_off: "The motors let go, and the arm drops" } as Record<string, string>,
   temperature: "Servo temperature", follower: "Follower voltage", leader: "Leader voltage", limits: (warn: unknown, stop: unknown, unit: string) => `warns at ${warn} ${unit}, stops at ${stop} ${unit}`, unknown: "Not set",
 };

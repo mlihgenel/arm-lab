@@ -23,7 +23,7 @@ export interface Check { files: CalibFile[]; matches: string[] }
 export interface Files { dir: string; extra: string[]; follower: string[]; leader: string[]; follower_in_use?: string[]; leader_in_use?: string[] }
 export interface Device { name: string; valid: boolean; same_arms: boolean; ids?: string[]; cameras?: string[] }
 export interface SetupState extends Ports {
-  generation: number | null; step: Step; rerun: boolean; exit: "" | "save" | "cancel"; error: string; limp: boolean; finding: boolean; findDone: boolean; findErrors: string[];
+  generation: number | null; step: Step; rerun: boolean; leavable: boolean; exit: "" | "save" | "cancel"; error: string; limp: boolean; finding: boolean; findDone: boolean; findErrors: string[];
   portError: PerArm<string>; portBusy: boolean; cameras: Camera[]; known: string[]; most: number; cameraHint: string;
   files: Files; ids: PerArm<string>; checks: PerArm<Check | null>; checking: PerArm<boolean>; checkError: PerArm<string>; writing: PerArm<boolean>; folderError: string;
   span: { joint: string; narrower: Role; message: string }[];
@@ -96,11 +96,12 @@ export function nextWhy(state: SetupState): string {
   if (odd) return words.badMode(odd.name);
   return refusedCamera(state) ? words.cameraRefused : busy(state) ? words.stillBusy : "";
 }
-/** Why setup cannot be begun again now; "" when it can. */
-export function beginWhy(open: boolean, status: PanelStatus | null): string {
+/** Why setup cannot begin now; "" when it can. `first`: a simulated arm runs, and is let go for it. */
+export function beginWhy(open: boolean, status: PanelStatus | null, first = false): string {
   if (!open || !status || status.worker_stale) return words.needConnection;
   if (!status.operator) return words.needControl;
   if (status.transitioning) return words.waitTransition;
+  if (first) return ["DISCONNECTED", "IDLE", "ERROR"].includes(status.state) ? "" : words.stopFirst;
   if (status.sim) return words.simFirst;
   if (status.state !== "DISCONNECTED") return words.disconnectFirst;
   return status.job.dataset ? words.finishRecording : "";

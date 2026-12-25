@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { api } from "../api/http";
+import { command } from "./arm";
 import type { Config } from "./config";
+import { text } from "../text/en";
 import { usePanel } from "./panel";
 import {
   busy, camerasToSave, canPreview, nextWhy, ROLES, savedName, STEPS,
@@ -11,7 +13,7 @@ import {
 // an arm, and nothing takes control from another tab: without control only reading works.
 const perArm = <T>(value: T) => ({ follower: value, leader: value });
 const nothing: SetupState = {
-  generation: null, step: "ports", rerun: false, exit: "", limp: false, error: "", ports: [], roles: {}, pending: null, removed: {}, portError: perArm(""), portBusy: false,
+  generation: null, step: "ports", rerun: false, leavable: false, exit: "", limp: false, error: "", ports: [], roles: {}, pending: null, removed: {}, portError: perArm(""), portBusy: false,
   cameras: [], known: [], most: 6, cameraHint: "", finding: false, findDone: false, findErrors: [],
   files: { dir: "", extra: [], follower: [], leader: [] }, ids: perArm(""), checks: perArm<Check | null>(null), checking: perArm(false), checkError: perArm(""), writing: perArm(false), folderError: "", span: [],
   devices: [], mode: "new", name: "so101", updateName: "", folder: "", saving: false,
@@ -70,12 +72,12 @@ const blank = (index: number): Camera => ({
 });
 
 /** Another setup of the agent: starts from the device that is set up again, or from what this tab had. */
-export async function enterSetup({ generation, setup_cancel: rerun = false, setup_profile: device, setup_id }: Entered) {
+export async function enterSetup({ generation, setup_cancel: leavable = false, setup_profile: device, setup_id }: Entered) {
   resetSetup();
   setupId = setup_id ?? undefined; // generations count from the start again when the agent does
   const mine = session;
   setSetup({
-    rerun, ...(device && {
+    rerun: Boolean(device), leavable, ...(device && {
       mode: "update", updateName: device.name, name: device.name, ids: { follower: device.robot?.id ?? "", leader: device.teleop?.id ?? "" }, folder: device.calibration_dir ?? "",
       cameras: Object.entries(device.cameras ?? {}).map(([name, camera], index) => ({ ...blank(index), ...camera, fps: camera.fps ?? 30, path: String(camera.path ?? ""), name, auto: true })),
     }), ...kept(), generation,
@@ -256,10 +258,23 @@ export async function save(): Promise<boolean> {
   setSetup({ saving: false, ...(saved && { exit: "save" }) });
   return saved !== null;
 }
+const LET_GO_MS = 10_000;
+/** The simulated arm makes room. Answers whether it did. */
+async function letGo(): Promise<boolean> {
+  const gone = () => usePanel.getState().status?.state === "DISCONNECTED";
+  if (gone()) return true;
+  if (!await command("disconnect", { park: false })) return false;
+  return new Promise((resolve) => {
+    const end = () => { clearTimeout(timer); stop(); resolve(gone()); };
+    const timer = setTimeout(end, LET_GO_MS), stop = usePanel.subscribe(() => { if (gone()) end(); });
+    if (gone()) end();
+  });
+}
+export const beginFirstSetup = async (): Promise<string> => (await letGo() ? beginSetup() : text.setup.notLetGo);
 /** Asks the agent for setup; the page changes when its mode does. Answers why it was refused. */
 export const beginSetup = (): Promise<string> => api("/api/setup/begin", { method: "POST", timeout: 20_000 }).then(() => "", (error: Error) => error.message);
 export async function leaveSetup() {
-  if (setupLocked() || !get().rerun || busy(get())) return;
+  if (setupLocked() || !get().leavable || busy(get())) return;
   const mine = session;
   setSetup({ exit: "cancel", error: "" });
   await api("/api/setup/cancel", { method: "POST", timeout: 20_000 }).catch((error: Error) => { if (mine === session) setSetup({ exit: "", error: error.message }); });

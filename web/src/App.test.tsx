@@ -152,20 +152,28 @@ test("while the arms are set up, every address shows the setup, and Space still 
   await userEvent.keyboard(" ");
   expect(stops()).toBe(1);
 });
-test("after a save the arm is next; after leaving, the page from before", async () => {
+test("after a save Home says what is next; after leaving, the page from before", async () => {
   render(<App />);
   await open("#/datasets");
   await mode({ mode: "setup", generation: 2 });
-  act(() => setSetup({ exit: "cancel", rerun: true }));
+  act(() => setSetup({ exit: "cancel", rerun: true, leavable: true }));
   await mode({ generation: 3 });
   expect(location.hash).toBe("#/datasets");
   expect(screen.getByRole("navigation", { name: "Pages" })).toBeTruthy();
   await mode({ mode: "setup", generation: 4 });
   act(() => setSetup({ saving: true, rerun: true })); // the agent changed before its answer came
   await mode({ generation: 5 });
-  expect(location.hash).toBe("#/operate");
+  expect(location.hash).toBe("#/home");
   expect(screen.getByText(/The device was saved/)).toBeTruthy();
   expect(useSetup.getState()).toMatchObject({ generation: null, saving: false });
+});
+test("a setup that was opened from its own address leads to Home when it is left", async () => {
+  render(<App />);
+  await open("#/setup/leader");
+  await mode({ mode: "setup", generation: 2 });
+  act(() => setSetup({ exit: "cancel", leavable: true }));
+  await mode({ generation: 3 });
+  expect(location.hash).toBe("#/home");
 });
 test("the setup has an address of its own, but no place among the pages", async () => {
   render(<App />);

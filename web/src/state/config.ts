@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api } from "../api/http";
 import { usePanel, useStatus } from "./panel";
+import type { Role } from "./setupRules";
 
 interface Limits { warn: number; stop: number }
 /** The parts of `GET /api/config` that the panel uses. */
@@ -20,13 +21,17 @@ export interface Config {
   loop?: { record_hz: number; teleop_hz?: number };
   temperature_c?: Limits;
   voltage_v?: Record<string, Limits>;
-  setup_cancel?: boolean; // setup can be left again: a device is set up already
+  needs_setup?: boolean; // no arms are set up on this computer: a simulated one runs
+  uncalibrated?: Role[]; // arms without a calibration file: Connect would refuse them
+  setup_cancel?: boolean; // setup can be left again: something ran before it
   setup_id?: string | null; // another one for each setup, also after a restart
   setup_profile?: { name: string; robot?: { id: string | null }; teleop?: { id: string | null }; calibration_dir?: string | null; cameras?: Config["cameras"] } | null;
 }
 /** Its name and its computer: tells a demo here from a robot behind a tunnel. */
 export const deviceOf = (config: Config | null) => (config?.name ? [config.name, config.host].filter(Boolean).join(" @ ") : "");
 const useStore = create<{ config: Config | null }>(() => ({ config: null }));
+/** The arms of the device that cannot be connected yet. */
+export const uncalibratedNow = () => useStore.getState().config?.uncalibrated ?? [];
 export const resetConfig = () => useStore.setState({ config: null });
 
 /** What `useConfig` read last (the page always does): asks nothing itself. */

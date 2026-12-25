@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { json, resetPanel, robot } from "../test/panel";
 import { files, found, port, profile, setupAgent, type FakeSetup } from "../test/setupAgent";
+import { calibrateOnly, resetCalibration, useCalibration } from "./calibrate";
 import { usePanel } from "./panel";
 import { addCamera, addFolder, checkArm, enterSetup, findCameras, goTo, identify, leaveSetup, next, preview, removeCamera, resetPorts, resetSetup, save, setCamera, setSetup, useSetup, writeFile } from "./setup";
 import { armCard, cameraChip, mismatch, movedMost, nextNote, nextWhy, portCard, sizesDiffer, type Calibrating } from "./setupRules";
@@ -9,7 +10,7 @@ let agent: FakeSetup;
 const get = useSetup.getState;
 const said = (role: "follower" | "leader") => armCard(get(), role);
 beforeEach(async () => {
-  sessionStorage.clear(); resetPanel({ mode: "setup" }); resetSetup();
+  sessionStorage.clear(); resetPanel({ mode: "setup" }); resetSetup(); resetCalibration();
   agent = setupAgent();
   await enterSetup({ generation: 1, mode: "setup" });
 });
@@ -139,7 +140,7 @@ test("saving sends what was found once, and a refusal keeps everything", async (
 test("setting up a device again starts from what it has and can only update it", async () => {
   resetSetup();
   await enterSetup({ generation: 2, mode: "setup", setup_cancel: true, setup_profile: profile });
-  expect(get()).toMatchObject({ rerun: true, mode: "update", updateName: "lab", ids: { follower: "f7", leader: "l7" } });
+  expect(get()).toMatchObject({ rerun: true, leavable: true, mode: "update", updateName: "lab", ids: { follower: "f7", leader: "l7" } });
   expect(get().cameras.map(({ name, path }) => [name, path])).toEqual([["front", "/dev/video0"]]);
   bothArms(); await goTo("save"); await save();
   expect(agent.posts.at(-1)!.body).toMatchObject({ name: "lab", update: true, calibration_dir: "/data/calib" });
@@ -227,4 +228,24 @@ test("the joint in the hand is the one that moved most; noise is none", () => {
   expect(movedMost(at(0, 0), at(5, 3))).toBeNull();
   expect(movedMost(at(0, 0, "ready"), at(30, 90))).toBeNull();
   expect(robot.joints).toHaveLength(2);
+});
+test("a first setup can be left too, and makes a new device", async () => {
+  await enterSetup({ generation: 2, mode: "setup", setup_cancel: true, setup_profile: null });
+  expect(get()).toMatchObject({ rerun: false, leavable: true, mode: "new" });
+  await leaveSetup();
+  expect(agent.posts.at(-1)?.path).toBe("/api/setup/cancel");
+});
+test("only one arm is calibrated: its first step opens by itself, once its port is known", async () => {
+  agent.ports = { ...agent.ports, roles: { follower: port("f"), leader: port("l") } };
+  await enterSetup({ generation: 2, mode: "setup", setup_cancel: true, setup_profile: profile });
+  await calibrateOnly("leader");
+  expect(get().step).toBe("calibration");
+  expect(useCalibration.getState().role).toBe("leader");
+  expect(agent.posts.filter(({ path }) => path.includes("calibrate/"))).toEqual([]); // nothing goes limp by itself
+});
+test("only one arm is calibrated: a port that is not found is looked for first", async () => {
+  await enterSetup({ generation: 2, mode: "setup", setup_cancel: true, setup_profile: profile });
+  await calibrateOnly("leader");
+  expect(get().step).toBe("ports");
+  expect(useCalibration.getState().role).toBeNull();
 });

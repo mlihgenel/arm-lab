@@ -122,7 +122,7 @@ def test_sim_leaves_lerobot_out(computer):
     code, out, calls = computer.run("--sim")
     assert code == 0, out
     assert "arm-lab[sim]" in calls and "torch" not in calls.replace("--torch-backend\n", "")
-    assert "armlab open --demo" in out
+    assert "  armlab open\n" in out and "No environment has to be activated" in out
 
 
 def test_an_active_lerobot_is_not_touched_when_nobody_can_answer(computer):

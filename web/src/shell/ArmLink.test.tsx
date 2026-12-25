@@ -112,3 +112,12 @@ test("a refusal is shown", async () => {
   await userEvent.click(target("Simulation"));
   expect(await screen.findByText("Finish queued or running jobs before switching the arm.")).toBeTruthy();
 });
+test("without arms the real one leads to the setup", async () => {
+  vi.mocked(fetch).mockImplementation(async (path) => json(path === "/api/robot" ? robot : { generation: 1, mode: "run", sim_switch_available: false, needs_setup: true }));
+  await show({ sim: true, state: "DISCONNECTED" });
+  await userEvent.click(target("Real arm"));
+  expect(dialog().getByText(/not set up/)).toBeTruthy();
+  expect(sent).toEqual([]);
+  await userEvent.click(dialog().getByRole("button", { name: "Set up your arms" }));
+  expect(location.hash).toBe("#/setup");
+});
