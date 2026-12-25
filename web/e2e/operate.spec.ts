@@ -136,6 +136,7 @@ test("without a leader the simulated arm is moved with the sliders, and Stop hol
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.75, middle, { steps: 12 });
   await expect(dock.getByText("Moving where you put it…")).toBeVisible();
+  await expect(page.getByText("Moving", { exact: true })).toBeVisible(); // in the top bar: it is not parking
   const asked = Number(await pan.inputValue());
   expect(asked).toBeGreaterThan(20);
   await page.mouse.up();
