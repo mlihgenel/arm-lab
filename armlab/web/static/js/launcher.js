@@ -3,7 +3,7 @@
 // set with textContent.
 (() => {
   const PROOF = "armlab.launcher.proof";
-  const TIMEOUT_MS = 120000; // starting a remote agent over SSH can take a while
+  const TIMEOUT_MS = 300000; // longer than the slowest start: the launcher answers first and says why
   let tab = "";
   let busy = false;
   const $ = (id) => document.getElementById(id);
@@ -118,7 +118,7 @@
     failed = "";
     setBusy(true);
     render(list);
-    $("progress").textContent = `Opening ${choice.kind === "setup" ? "setup" : choice.label}.${choice.kind === "remote" ? " A remote device can take a minute." : ""}`;
+    $("progress").textContent = `Opening ${choice.kind === "setup" ? "setup" : choice.label}.${choice.kind === "remote" ? " A remote device can take a minute." : " The first time can take a minute."}`;
     try {
       const result = await call("/api/open", { id, auto });
       location.assign(result.url);

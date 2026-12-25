@@ -38,7 +38,7 @@ arm-lab is not on PyPI, so `pip install arm-lab` does not work: the commands nam
 git. Make an environment of its own first. Many systems refuse `pip install` outside of one.
 
 ```bash
-python3.12 -m venv arm-lab-env
+python3.12 -m venv arm-lab-env         # python3.13, 3.11 or 3.10 work too
 source arm-lab-env/bin/activate        # do this again in every new terminal
 pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 ```
@@ -59,7 +59,8 @@ That is enough for `armlab connect` and for the demo; its camera picture needs O
 `lerobot` bring.
 
 To update later, install arm-lab again by force, and then anything new that it needs. A plain
-`pip install --upgrade` can leave the old code in place. If an agent runs, finish with `armlab restart`.
+`pip install --upgrade` can leave the old code in place. In the second line, name the extras that you installed
+before: `[lerobot,sim]`, `[sim]` or none. If an agent runs, finish with `armlab restart`.
 
 ```bash
 pip install --force-reinstall --no-deps "arm-lab @ git+https://github.com/mlihgenel/arm-lab.git"
@@ -165,7 +166,7 @@ Windows 10 or 11, 64-bit. In PowerShell:
 
 ```powershell
 py -3.12 -m venv arm-lab-env
-arm-lab-env\Scripts\activate
+arm-lab-env\Scripts\activate       # refused? run first: Set-ExecutionPolicy -Scope Process RemoteSigned
 pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 armlab open
 armlab doctor
@@ -192,7 +193,7 @@ armlab doctor
 armlab open
 ```
 
-Your browser shows **Choose a device**. Press **Start setup**, then go through Ports, Cameras,
+Your browser shows **Set up your arms**. Press **Start setup**, then go through Ports, Cameras,
 Calibration and Save. Then the panel is ready: open **Operate** and press **Connect** to power the arms.
 The next `armlab open` goes straight there.
 [remote.md](remote.md) covers remote devices and changing the device.

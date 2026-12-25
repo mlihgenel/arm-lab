@@ -43,6 +43,7 @@ from armlab.web.sessions import PAIR_TTL_S, PANEL_PROTOCOL
 
 # Every ssh call here: a host key must already be known and unchanged.
 SSH_OPTIONS = ("-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes")
+CAPTURE_TIMEOUT_S = 30  # one short command over SSH
 REMOTE_START_TIMEOUT_S = START_TIMEOUT_S + 15  # the remote start gives up first and says why
 SETUP_WAIT_S = 60  # a cold `armlab setup --web` imports OpenCV and uvicorn on a small computer
 
@@ -191,7 +192,7 @@ def remote_spec(args: argparse.Namespace) -> RemoteSpec:
     return RemoteSpec(target, cfg["activate"], cfg["device"], port, args.local_port or port, setup)
 
 
-def _capture(spec: RemoteSpec, *words: str, web: bool = False, timeout: float = 30):
+def _capture(spec: RemoteSpec, *words: str, web: bool = False, timeout: float = CAPTURE_TIMEOUT_S):
     try:
         return subprocess.run(
             [
@@ -386,7 +387,7 @@ def _panel_link(
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CAPTURE_TIMEOUT_S,
         check=False,
     )
     url = result.stdout.strip()

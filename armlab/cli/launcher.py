@@ -458,6 +458,8 @@ def local_launch(
                     sim=sim,
                 )
             )
+            if code == 130:
+                raise LaunchError("Interrupted while starting the agent.", code)
             if code != 0:
                 raise LaunchError("The agent could not start. Check the agent console log.", code)
             # A direct `armlab start` does not use the launcher lock. Its own daemon lock can

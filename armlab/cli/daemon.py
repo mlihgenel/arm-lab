@@ -277,6 +277,20 @@ def _start(args: argparse.Namespace) -> int:
         "identity": oscompat.process_identity(proc.pid, AGENT_COMMAND),
     }
     oscompat.atomic_write_text(pid_file(), json.dumps(info))
+    try:
+        return _wait_for_agent(proc, port, sim, entry.name if entry else "setup", log)
+    except KeyboardInterrupt:
+        print(
+            "\nInterrupted. The agent may still be starting; `armlab stop` ends it.",
+            file=sys.stderr,
+        )
+        return 130
+
+
+def _wait_for_agent(
+    proc: subprocess.Popen, port: int, sim: bool, device_label: str, log: Path
+) -> int:
+    """Until the agent answers; the exit code of `armlab start`."""
     began = time.monotonic()
     noticed = False
     while time.monotonic() - began < START_TIMEOUT_S:
@@ -290,7 +304,6 @@ def _start(args: argparse.Namespace) -> int:
             if not matching_sim(snap, sim):
                 print(f"error: {sim_conflict(snap)}", file=sys.stderr)
                 return 1
-            device_label = entry.name if entry else "setup"
             print(
                 f"Agent running (pid {proc.pid}, device {device_label}, http://127.0.0.1:{port})."
             )

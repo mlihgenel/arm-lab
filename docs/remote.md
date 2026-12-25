@@ -14,9 +14,9 @@ armlab open --remote my-jetson
 armlab open --list [--json]   # only print the choices
 ```
 
-**The first time**, the browser shows **Choose a device**: this computer, a remote device or the
-demo. The panel then opens in the same tab. If this computer has no device yet, it opens with
-**Set up a device**: Ports, Cameras, Calibration, Save. After Save the same panel is ready. No arm moves and no motor is powered by this: press
+**The first time**, the browser shows a list: this computer (**Start setup**), a remote device or the
+demo. The panel then opens in the same tab. If this computer has no device yet, it opens with the
+setup: Ports, Cameras, Calibration, Save. After Save the same panel is ready. No arm moves and no motor is powered by this: press
 **Connect** when you are ready.
 
 **After that**, `armlab open` goes straight to the device you opened last. If that device is gone
