@@ -116,8 +116,8 @@ def test_a_control_timeout_says_what_happened(caplog):
             return real()
 
         rig.leader.read_positions = held_up
-        assert rig.wait_for(lambda s: s.state is State.ESTOP)
-        assert "held up for 0." in rig.worker.snapshot().message
+        # While the tick still hangs, the message can be that the worker does not respond.
+        assert rig.wait_for(lambda s: s.state is State.ESTOP and "held up for 0." in s.message)
         assert "no tick for" in caplog.text and "processor time" in caplog.text
         rig.cmd(C.ESTOP_RESET)
         assert rig.wait_for(lambda s: s.state is State.IDLE and not s.message)
