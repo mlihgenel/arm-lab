@@ -27,7 +27,11 @@ export interface Report {
   compare: { better: number[]; worse: number[]; same: number; other_place: number; p: number } | null;
   few: boolean; left: number;
 }
-export interface RoundRow { id: string; title: string; target: Target; created_at: string; closed_at: string | null; models: number; done: number; total: number }
+/** `results`: per model; null while a blind round goes on. */
+export interface RoundRow {
+  id: string; title: string; target: Target; created_at: string; closed_at: string | null; models: number; done: number; total: number;
+  results?: Record<string, { worked: number; total: number }> | null;
+}
 
 interface Rounds {
   rows: RoundRow[] | null; broken: string[]; failed: boolean;

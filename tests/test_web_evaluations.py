@@ -62,9 +62,29 @@ def test_a_round_is_made_listed_and_read(lab):  # noqa: F811
     listed = lab.client.get("/api/evaluations").json()
     (row,) = listed["rounds"]
     assert (row["id"], row["title"], row["done"], row["total"]) == (made["id"], "First", 0, 2)
+    assert row["results"] == {DEMO: {"worked": 0, "total": 0}}
     assert listed["broken"] == []
     found = lab.client.get(f"/api/evaluations/{made['id']}").json()
     assert found["round"] == made and found["report"]["left"] == 2
+
+
+def test_the_list_tells_how_each_model_did():
+    plan = [{"n": n, "model": "ab"[n % 2] * 12, "place": n // 2 + 1} for n in range(4)]
+    tries = [
+        {"n": n, "attempt": str(n) * 12, "worked": worked, "at": "2026-12-25T10:00:00"}
+        for n, worked in enumerate([True, False, None])
+    ]
+    spec = {
+        **{"id": "c" * 12, "title": "First", "target": "mock", "seconds": 5, "look_every_s": 1},
+        **{"created_at": "2026-12-25T10:00:00", "models": ["a" * 12, "b" * 12], "places": [1, 2]},
+        **{"names": {"a" * 12: "A", "b" * 12: "B"}, "plan": plan, "tries": tries},
+    }
+    counts = {"a" * 12: {"worked": 1, "total": 1}, "b" * 12: {"worked": 0, "total": 1}}
+    assert evaluation.results(evaluation.Round(**spec)) == counts
+    blind = evaluation.Round(**spec, blind=True)
+    assert evaluation.results(blind) is None  # it would tell which one is which
+    over = blind.model_copy(update={"closed_at": "2026-12-25T11:00:00"})
+    assert evaluation.results(over) == counts
 
 
 def test_the_steps_name_a_trained_model(lab, monkeypatch):  # noqa: F811

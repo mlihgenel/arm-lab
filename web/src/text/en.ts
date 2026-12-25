@@ -1,4 +1,5 @@
 import { datasetsText } from "./datasets";
+import { trainingText } from "./training";
 import { episodes } from "./episodes";
 
 // Every word of the panel. Components have no text of their own.
@@ -324,6 +325,7 @@ export const text = {
   },
   stop: { label: "Stop", discard: "Stop and discard", failed: "Stop was not confirmed. Use E-STOP." },
   datasets: datasetsText,
+  training: trainingText,
   errors: {
     net: "The agent did not answer.",
     unknown: "The result is not known. Look at the arm before you try again.",

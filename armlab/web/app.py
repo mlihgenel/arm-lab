@@ -1227,6 +1227,7 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
                     "models": len(r.models),
                     "done": len(evaluation.counted(r)),
                     "total": len(r.plan),
+                    "results": evaluation.results(r),
                 }
                 for r in rounds
             ],

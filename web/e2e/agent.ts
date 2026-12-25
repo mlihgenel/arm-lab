@@ -23,6 +23,7 @@ export class Agent {
   private readonly env = {
     ...process.env, ARMLAB_CONFIG_DIR: join(this.home, "config"),
     ARMLAB_DATA_DIR: join(this.home, "data"), ARMLAB_STATE_DIR: join(this.home, "state"),
+    HF_HOME: join(this.home, "hf"), HF_TOKEN: "", HUGGING_FACE_HUB_TOKEN: "", // never the login of this computer
   };
   /** What the agent said; a failed test keeps it. */
   readonly log = join(this.home, "agent.log");
@@ -67,6 +68,10 @@ export class Agent {
     try { execFileSync(python, ["-c", "import av, pyarrow, pytest"], run); } catch { return false; }
     execFileSync(python, ["-c", make, join(this.home, "data/datasets", name)], run);
     return true;
+  }
+  /** Three made-up trainings with numbers and tries (tests/training_fixture.py). */
+  trainings() {
+    execFileSync(join(dirname(bin), "python"), ["-m", "tests.training_fixture"], { cwd: join(import.meta.dirname, "../.."), env: this.env, stdio: "ignore" });
   }
   clean() { rmSync(this.home, { recursive: true, force: true }); }
 }

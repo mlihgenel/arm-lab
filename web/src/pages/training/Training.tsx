@@ -1,0 +1,59 @@
+import { ArrowLeft, Plus } from "lucide-react";
+import { useMemo } from "react";
+import { go } from "../../routes";
+import { loadTraining, useTraining, useWatchTraining } from "../../state/training";
+import { isModel } from "../../state/trainingRules";
+import { text } from "../../text/en";
+import { Button, EmptyState, Segmented } from "../../ui";
+import { Compare } from "./Compare";
+import { ModelDetail } from "./ModelDetail";
+import { NewTraining } from "./NewTraining";
+import { RunDetail } from "./RunDetail";
+import { ModelList, RunList } from "./RunList";
+import css from "./Training.module.css";
+
+const words = text.training;
+/** `#/training`, `…/run/<id>`, `…/models`, `…/model/<id>`, `…/compare/<id>,<id>` and `…/new/<kind>/<id>`. */
+export default function Training({ parts: [view = "", id, from] }: { parts: string[] }) {
+  useWatchTraining();
+  const { runs, loaded, failed, unknown } = useTraining();
+  const asked = useMemo(() => (id ?? "").split(",").filter(Boolean), [id]);
+  const fresh = <Button variant={view ? "default" : "primary"} icon={Plus} onClick={() => go("training/new")}>{words.new}</Button>;
+  const error = failed && (
+    <p className={css.error} role="status"><span>{words.error}{runs.length > 0 && ` ${words.oldList}`}</span><Button size="s" onClick={() => void loadTraining()}>{words.tryAgain}</Button></p>
+  );
+  if (view === "new" || view === "compare") {
+    return (
+      <div className={css.page}>
+        <div><Button size="s" variant="quiet" icon={ArrowLeft} onClick={() => go("training")}>{words.back}</Button></div>
+        {error}
+        {view === "new" ? <NewTraining kind={id} id={from} /> : !loaded && !failed && !runs.length ? <p className={css.hint} role="status">{words.loading}</p> : <Compare ids={asked} />}
+      </div>
+    );
+  }
+  const models = view === "models" || view === "model";
+  const one = runs.find((run) => run.id === id && (view !== "model" || isModel(run)));
+  return (
+    <div className={css.page}>
+      <div className={css.bar}>
+        <Segmented label={words.view} value={models ? "models" : "runs"} onChange={(next) => go(next === "models" ? "training/models" : "training")}
+          options={[{ value: "runs", label: words.views.runs }, { value: "models", label: words.views.models }]} />
+        {fresh}
+      </div>
+      {error}
+      {!runs.length && !failed && (loaded ? <EmptyState title={words.empty} text={words.emptyText} action={<Button onClick={() => go("training/new")}>{words.new}</Button>} /> : <p className={css.hint} role="status">{words.loading}</p>)}
+      {runs.length > 0 && (
+        <div className={css.grid}>
+          <div className={css.side}>
+            {models ? <ModelList runs={runs} open={id ?? null} /> : <RunList runs={runs} open={id ?? null} />}
+            <p className={css.hint}>{words.about}</p>
+            {unknown > 0 && <p className={css.hint}>{words.unread(unknown)}</p>}
+          </div>
+          {one ? view === "model" ? <ModelDetail key={one.id} run={one} /> : <RunDetail key={one.id} run={one} />
+            : <p className={css.empty}>{!id ? words.pick : loaded ? words.gone : words.loading}</p>}
+        </div>
+      )}
+      {!runs.length && loaded && id && <p className={css.hint}>{words.gone}</p>}
+    </div>
+  );
+}

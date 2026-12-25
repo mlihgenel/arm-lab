@@ -24,6 +24,8 @@
   --mat: #08090c;
   --on-mat: #c9ced6;
   --chart-accent: light-dark(#dd5a0c, #ff7a2f);
+  --chart-blue: light-dark(#257de0, #338ced);
+  --chart-green: light-dark(#00936f, #00a888);
 
   --shadow-near: light-dark(rgb(22 24 29 / 0.05), rgb(0 0 0 / 0.4));
   --shadow-far: light-dark(rgb(22 24 29 / 0.06), rgb(0 0 0 / 0.28));

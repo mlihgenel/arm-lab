@@ -236,6 +236,19 @@ def counted(round_: Round) -> dict[int, Try]:
     return {t.n: t for t in round_.tries if t.worked is not None}
 
 
+def results(round_: Round) -> dict[str, dict[str, int]] | None:
+    """How often each model worked; None while a blind round goes on: it would name them."""
+    if round_.blind and not round_.closed_at:
+        return None
+    known = counted(round_)
+    found = {model: {"worked": 0, "total": 0} for model in round_.models}
+    for item in round_.plan:
+        if item.n in known:
+            found[item.model]["total"] += 1
+            found[item.model]["worked"] += bool(known[item.n].worked)
+    return found
+
+
 def next_item(round_: Round) -> PlanItem | None:
     if round_.closed_at:
         return None

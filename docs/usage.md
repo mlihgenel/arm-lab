@@ -112,7 +112,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Simulation | Drive a simulated arm on a table with a cube and a bin, or a pencil and a holder: a large picture, camera angles, arm controls, joints |
 | Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
 | Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
-| Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
+| Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details. In the new panel two to four can be compared |
 | Run | A finished model drives the arm: download, load, go to the start, start; and how often it worked |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
 | Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
