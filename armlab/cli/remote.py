@@ -352,9 +352,10 @@ def check_probe(spec: RemoteSpec, probe: dict, *, expect_running: bool = False) 
 
 
 def remote_command(activate: str | None, *words: str) -> str:
-    """Shell command for ssh: optional environment activation, then armlab."""
+    """Shell command for ssh: optional environment activation, then armlab. Without one, also look
+    where install.sh puts it: ssh reads no profile for a command, so it may not be on the PATH."""
     cmd = shlex.join(["armlab", *words])
-    return f"{activate} && {cmd}" if activate else cmd
+    return f"{activate} && {cmd}" if activate else f'PATH="$PATH:$HOME/.local/bin" {cmd}'
 
 
 def _ssh(target: str, command: str) -> int:

@@ -3,7 +3,8 @@
 ## Requirements
 
 - Linux, macOS or Windows (64-bit). See [Notes per operating system](#notes-per-operating-system).
-- Python 3.10 or newer. Use 3.12 for a new install; see [Which Python?](#which-python) below.
+- Python 3.10 to 3.13, unless you use the [one command](#one-command), which brings it; see
+  [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
 - For real arms: LeRobot. The `lerobot` extra of arm-lab installs the right release for your Python.
@@ -13,9 +14,37 @@
 
 | You have | Go to |
 |---|---|
-| A laptop or desktop, and a new install | [New install](#new-install) |
-| An environment where LeRobot already works | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
+| A Mac or a Linux computer | [One command](#one-command) |
+| Windows | [Windows](#windows) |
+| An environment where LeRobot already works | [One command](#one-command), or [by hand](#into-an-existing-lerobot-environment) |
 | A Jetson or another edge device with its own PyTorch | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+
+## One command
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh
+```
+
+[install.sh](../install.sh) installs for your user alone, without `sudo`:
+
+1. It looks at the computer, the free space and whether arm-lab runs, and stops with the reason if something
+   does not fit. Nothing is downloaded before that.
+2. If an environment is active that has a LeRobot which arm-lab can use, it asks whether to use it. Then it adds
+   only what is missing and changes no version there. Otherwise it makes an environment of its own, and leaves
+   yours alone.
+3. It downloads [uv](https://docs.astral.sh/uv/) if you do not have it. uv brings Python 3.12, LeRobot, PyTorch and
+   the simulation. On Linux without an NVIDIA card it takes the PyTorch for the processor, which saves about 2.5 GB.
+4. It puts `armlab` into `~/.local/bin`, and that folder on your `PATH` if it is missing there.
+
+| Added to the end: `sh -s -- ...` | |
+|---|---|
+| `--sim` | without LeRobot and PyTorch: the demo, the simulated arm and `armlab connect` |
+| `--here` | into the active environment, without asking |
+| `--separate` | into an environment of its own, without asking |
+| `--uninstall` | remove arm-lab; settings, datasets and models stay |
+
+Run it again to update: disconnect the arm and run `armlab stop` first. To go from `--sim` to everything, run it
+without `--sim`. To read the script before it runs, download it, and start it with `sh install.sh`.
 
 ## Which Python?
 
@@ -32,7 +61,7 @@ If LeRobot is already installed, arm-lab uses that release when it is one of the
 (an existing 0.4 environment on Python 3.12 is fine). `armlab doctor` shows which line you have
 and what to change when the combination does not work.
 
-## New install
+## With pip
 
 arm-lab is not on PyPI, so `pip install arm-lab` does not work: the commands name this repository, and need
 git. Make an environment of its own first. Many systems refuse `pip install` outside of one.
@@ -165,11 +194,19 @@ while the arms and recording run on the CPU either way.
 Windows 10 or 11, 64-bit. In PowerShell:
 
 ```powershell
+winget install --id astral-sh.uv       # then open a new PowerShell
+uv tool install --python 3.12 "arm-lab[lerobot,sim] @ https://github.com/mlihgenel/arm-lab/archive/refs/heads/main.zip"
+uv tool update-shell                   # then open a new PowerShell
+armlab open
+```
+
+uv brings Python and an environment of its own. To update, run `armlab stop`, and then the second line with
+`--force --reinstall-package arm-lab --refresh-package arm-lab` after `install`. With pip instead:
+
+```powershell
 py -3.12 -m venv arm-lab-env
 arm-lab-env\Scripts\activate       # refused? run first: Set-ExecutionPolicy -Scope Process RemoteSigned
 pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
-armlab open
-armlab doctor
 ```
 
 - The arms appear as COM ports (`COM3`, `COM4`, ...). Windows normally installs a driver for the

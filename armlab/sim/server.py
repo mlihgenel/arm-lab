@@ -21,9 +21,9 @@ from typing import Any, BinaryIO
 
 import numpy as np
 
-from armlab.config import SIM_PACKAGE
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
+from armlab.installation import how_to_add
 from armlab.sim import protocol, scene, scenebuild, scenefile, units
 from armlab.sim.scenestore import read_scene
 
@@ -227,7 +227,7 @@ def run_server(
             out,
             {
                 "type": protocol.MSG_ERROR,
-                "message": f"Simulation needs MuJoCo: pip install {SIM_PACKAGE}",
+                "message": f"Simulation needs MuJoCo: {how_to_add('sim')}",
             },
         )
         return 1

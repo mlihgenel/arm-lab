@@ -36,41 +36,40 @@ There you can:
 
 The project is young (alpha): commands and files may still change between versions.
 
-## Try it without hardware
+## Install
 
-You need Python 3.10 to 3.13 (3.12 is best) and git.
+On macOS or Linux, paste this into a terminal:
 
 ```bash
-python3.12 -m venv arm-lab-env         # Windows: py -3.12 -m venv arm-lab-env
-source arm-lab-env/bin/activate        # Windows: arm-lab-env\Scripts\activate
-pip install "arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git"
-armlab open --demo
+curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh
 ```
 
-The panel opens in your browser with a made-up arm and camera. Open **Operate**, press **Connect**, then
-**Start teleop**. `armlab stop` ends it. The very first start can take half a minute.
-
-## Use it with real arms
-
-On the computer with the arms:
+Then open the panel. If the last lines ask for it, do this in a new terminal:
 
 ```bash
-python3.12 -m venv arm-lab-env         # Windows: py -3.12 -m venv arm-lab-env
-source arm-lab-env/bin/activate        # Windows: arm-lab-env\Scripts\activate
-pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 armlab open
 ```
 
-This also installs LeRobot and PyTorch, which are large. On Linux, your user must be allowed to use the
-serial ports first ([how](docs/install.md#linux)).
+You need nothing else first: the [script](install.sh) brings Python, LeRobot and versions that work together,
+in an environment of its own. It takes several minutes and needs about 4 GB of free space (12 GB on Linux with an
+NVIDIA card). It uses no `sudo` and leaves your other Python environments alone. If you are in an environment that already has a fitting LeRobot, it asks whether to use that one.
 
-In the list that opens, press **Start setup**. The panel finds the ports and cameras and calibrates both arms. Afterwards, open
-**Operate** and press **Connect**: the motors switch on and hold the arm where it is. `armlab doctor` checks
-the installation and says how to fix what it finds.
+**With arms**, press **Start setup** in the list that opens. The panel finds the ports and cameras and
+calibrates both arms. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the
+arm where it is. `armlab doctor` checks the installation and says how to fix what it finds.
 
-- **You already have a LeRobot environment, or a Jetson:** follow [docs/install.md](docs/install.md), so that
-  your PyTorch is not replaced.
-- **The arms are on another computer**, such as a Jetson or a Raspberry Pi: install arm-lab on both, then run
+**Without arms**, this smaller installation (no LeRobot) is enough to look around with a simulated arm:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh -s -- --sim
+armlab open --demo
+```
+
+- **To update**, run the same line again. **To remove** arm-lab, end it with `| sh -s -- --uninstall`; your
+  settings, datasets and models stay.
+- **Windows:** two commands, in [docs/install.md](docs/install.md#windows).
+- **Jetson, or you prefer pip:** follow [docs/install.md](docs/install.md).
+- **The arms are on another computer**, such as a Raspberry Pi: install arm-lab on both, then run
   `armlab connect HOST` on your laptop ([docs/remote.md](docs/remote.md)).
 
 ## The pages

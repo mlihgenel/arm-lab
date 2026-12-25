@@ -32,6 +32,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from armlab import installation
 from armlab.streaming_video import EpisodeVideoEncoder, StreamingEncodeError
 
 log = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ LINES = (
 )
 MAX_PYTHON = (3, 13)  # newest Python LeRobot runs on (see the module docstring)
 RECOMMENDED_PYTHON = "3.12"
-INSTALL_HINT = "pip install 'arm-lab[lerobot] @ git+https://github.com/mlihgenel/arm-lab.git'"
+INSTALL_HINT = installation.how_to_add("lerobot")
 
 
 def _release(version: str) -> tuple[int, int, int] | None:

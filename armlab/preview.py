@@ -26,6 +26,7 @@ from typing import Literal
 import numpy as np
 
 from armlab.hw.base import CameraBackend
+from armlab.installation import command
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +44,8 @@ def unavailable() -> str | None:
     """Why no camera picture can be shown on this computer; None when it can."""
     if importlib.util.find_spec("cv2") is not None:
         return None
-    return "Camera pictures need OpenCV on this computer: pip install opencv-python-headless"
+    how = command("pip install opencv-python-headless")
+    return f"Camera pictures need OpenCV on this computer: {how}"
 
 
 def encode_jpeg(frame_rgb: np.ndarray, *, width: int | None = None, quality: int = 70) -> bytes:

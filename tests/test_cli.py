@@ -183,7 +183,7 @@ def test_devices_lists_builtin_mock(cfg, capsys):
 
 def test_remote_command_quotes_and_activates():
     cmd = remote.remote_command(None, "start", "--device", "my arm")
-    assert cmd == "armlab start --device 'my arm'"
+    assert cmd.endswith(" armlab start --device 'my arm'")
     assert remote.remote_command("conda activate lerobot", "stop") == (
         "conda activate lerobot && armlab stop"
     )
@@ -532,7 +532,7 @@ def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_sta
     assert argv[:2] == ["ssh", "-tt"] and "-N" not in argv
     assert "127.0.0.1:8124:127.0.0.1:8123" in argv
     assert argv[-3:-1] == ["--", "jet"]
-    assert argv[-1] == "armlab setup --web --no-open --exit-when-closed --port 8123"
+    assert argv[-1].endswith(" armlab setup --web --no-open --exit-when-closed --port 8123")
 
 
 def test_connect_setup_refuses_while_an_agent_runs_there_before_opening_a_tunnel(
@@ -621,7 +621,8 @@ def test_connect_requests_pairing_for_forwarded_port(monkeypatch):
     monkeypatch.setattr(remote.subprocess, "run", fake_run)
     assert remote._panel_link("jet", None, 8123, 8124) == expected
     assert "StrictHostKeyChecking=yes" in calls[0]
-    assert calls[0][-3:] == ["--", "jet", "armlab panel --url --port 8123 --local-port 8124"]
+    assert calls[0][-3:-1] == ["--", "jet"]
+    assert calls[0][-1].endswith(" armlab panel --url --port 8123 --local-port 8124")
     reply.stdout = expected.replace(":8124", ":8123")
     assert remote._panel_link("jet", None, 8123, 8124) is None
 

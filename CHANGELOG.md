@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **One command installs everything** on macOS and Linux (`install.sh`): Python, LeRobot and versions that work together, in an environment of its own, without `sudo`. The same line updates arm-lab.
 - **A new panel.** It opens wherever the old one did (`armlab open`, `panel`, `connect`, `setup --web`). The old panel is still at `/old` in this version and will be removed in the next one; bookmarks of its pages open the matching new ones.
   - **Home** says what the next step is, beside a large 3D arm that you can turn and let wave, bow or dance while no arm is connected; only the drawing moves. **Operate** drives the real and the simulated arm in one place, with a large 3D view or camera, and changes between them in one step: the real arm goes to its rest pose and lets go first, and never connects by itself.
   - **Record** has a countdown and clock large enough to read from the arm, **Rehearse** to try the length of an episode without recording, and shows each episode before it is saved if you want.

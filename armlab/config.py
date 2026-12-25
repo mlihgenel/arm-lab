@@ -11,7 +11,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from armlab import paths
+from armlab import installation, paths
 
 log = logging.getLogger("armlab.config")
 
@@ -175,9 +175,7 @@ class DeviceConfig(_Strict):
 SIM_CAMERAS = ("sim://gripper", "sim://scene")
 
 
-# arm-lab is not on PyPI: a name alone would find nothing, or somebody else's package.
-SIM_PACKAGE = '"arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git"'
-SIM_INSTALL = f"Install simulation support with pip install {SIM_PACKAGE}."
+SIM_INSTALL = f"Install simulation support with {installation.how_to_add('sim')}"
 
 
 def sim_available() -> bool:

@@ -19,6 +19,7 @@ from pathlib import Path, PureWindowsPath
 
 from armlab import __version__, calibcheck, camerasetup, oscompat, paths, serialports
 from armlab.hw import lerobot_compat
+from armlab.installation import command
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗"}
@@ -218,7 +219,7 @@ def _hardware_checks(device) -> list[Check]:
                     OK if sdk else FAIL,
                     "Motor driver",
                     f"{line.motor_sdk_pip}: {'found' if sdk else 'missing'}",
-                    "" if sdk else "pip install 'lerobot[feetech]'",
+                    "" if sdk else command("pip install 'lerobot[feetech]'"),
                 )
             )
     if device.cameras:
@@ -228,7 +229,7 @@ def _hardware_checks(device) -> list[Check]:
                 OK if cv2 else FAIL,
                 "OpenCV",
                 "found" if cv2 else "missing",
-                "" if cv2 else "pip install opencv-python-headless",
+                "" if cv2 else command("pip install opencv-python-headless"),
             )
         )
 
