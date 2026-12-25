@@ -1,6 +1,7 @@
 import type { RobotJoint } from "../api/types.gen";
 import { create } from "zustand";
 import { api, ApiError } from "../api/http";
+import { usePanel } from "./panel";
 import { checkArm, loadFiles, setId, setSetup, setupLocked, useSetup } from "./setup";
 import { calLive, calMain, calView, movedMost, savedName, type Calibrating, type Calibration, type Role } from "./setupRules";
 
@@ -12,9 +13,18 @@ export const setCalibration = (change: Partial<Pick<Calibration, "held" | "id" |
 
 const LIVE_MS = 100, RECORDED_MS = 1000, RETRY_MS = 500;
 const HAND_MS = 700; // a joint that just stopped stays marked this long
-let session = 0, movedAt = 0, timer: ReturnType<typeof setTimeout> | undefined, pendingAttempt: string | null = null;
+let session = 0, ask = 0, movedAt = 0, timer: ReturnType<typeof setTimeout> | undefined, pendingAttempt: string | null = null;
 const newAttempt = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-export function resetCalibration() { session++; pendingAttempt = null; clearTimeout(timer); timer = undefined; set(nothing, true); }
+export function resetCalibration() { session++; ask++; pendingAttempt = null; clearTimeout(timer); timer = undefined; set(nothing, true); }
+
+useSetup.subscribe((now, before) => {
+  if ((now.saving && !before.saving) || (now.exit && now.exit !== before.exit)) ask++;
+});
+const setupEnding = () => {
+  const { saving, exit } = useSetup.getState();
+  return saving || exit !== "" || usePanel.getState().status?.mode !== "setup";
+};
+const canAdopt = () => !setupEnding() && usePanel.getState().link === "open" && !get().busy && !useSetup.getState().limp;
 
 function follow(ms: number) {
   clearTimeout(timer); // one question at a time: a slow answer never piles others up
@@ -35,11 +45,12 @@ async function show(status: Calibrating) {
   await checkArm(status.role); // the motors hold the new values now
 }
 async function refresh() {
-  const mine = session, attempt = pendingAttempt;
+  if (setupEnding()) return;
+  const mine = session, seq = ++ask, attempt = pendingAttempt;
   const path = attempt ? `/api/setup/calibrate/status?${new URLSearchParams({ attempt })}` : "/api/setup/calibrate/status";
   try {
     const status = await api<Calibrating>(path);
-    if (mine !== session || get().busy) return;
+    if (mine !== session || seq !== ask || get().busy || setupEnding()) return;
     if (calLive(status)) { pendingAttempt = null; await take(status); }
     else if (attempt) {
       if (status.attempt_done !== true) { follow(RETRY_MS); return; } // the start may still run on the agent
@@ -48,11 +59,12 @@ async function refresh() {
       else none();
     } else if (status.role === get().role) await show(status);
     else if (get().status || get().unsure) none(); // how another one ended: ours is over, or never began
-  } catch { if (mine === session && useSetup.getState().limp) follow(RETRY_MS); }
+  } catch { if (mine === session && seq === ask && useSetup.getState().limp && !setupEnding()) follow(RETRY_MS); }
 }
 async function call(step: "start" | "home" | "finish" | "save" | "cancel", body?: object) {
   if (get().busy || setupLocked()) return;
   const mine = session;
+  ask++; // invalidate any in-flight status GET before this POST
   let payload = body;
   set({ busy: true, error: "" });
   clearTimeout(timer);
@@ -84,10 +96,10 @@ export function openCalibration(role: Role) {
 }
 /** An arm that is limp without this page knowing: it was loaded again, or another tab began. */
 export async function adoptCalibration() {
-  const { limp, saving, exit } = useSetup.getState();
-  if (get().busy || limp || saving || exit) return; // it is followed already, or the setup is over
-  const mine = session, status = await api<Calibrating>("/api/setup/calibrate/status").catch(() => null);
-  if (mine === session && !get().busy && calLive(status)) await take(status!);
+  if (!canAdopt()) return; // it is followed already, or the setup is over
+  const mine = session, seq = ++ask;
+  const status = await api<Calibrating>("/api/setup/calibrate/status").catch(() => null);
+  if (mine === session && seq === ask && canAdopt() && calLive(status)) await take(status!);
 }
 /** An arm is limp, maybe not the one that this page had open: another tab can have begun. */
 async function take(status: Calibrating) {

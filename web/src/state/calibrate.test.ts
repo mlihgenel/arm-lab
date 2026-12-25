@@ -265,3 +265,74 @@ test("the pose shown is the one to copy, then the arm as it is", () => {
   expect(calPose(null, joints)).toEqual({ pan: 0, jaw: 50 });
   expect(calPose(session("recording", { joints: at([100, 0, 200], [30, 0, 40]) }) as never, joints)).toEqual({ pan: 10, jaw: 75 });
 });
+test("a stale adoption GET that finishes while saving or leaving does not switch steps", async () => {
+  setSetup({ step: "save" });
+  let give!: (answer: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { give = resolve; })));
+  const adopting = adoptCalibration();
+  setSetup({ saving: true });
+  give(json(session("ready", { role: "follower" })));
+  await adopting;
+  expect(useSetup.getState()).toMatchObject({ saving: true, limp: false, step: "save" });
+  expect(get().role).toBeNull();
+});
+test("a stale status GET that finishes after cancel does not reopen calibration", async () => {
+  openCalibration("leader"); setCalibration({ held: true });
+  answer("start", "recording"); await calibrateNext(joints);
+  let giveStale!: (answer: Response) => void;
+  const realFetch = vi.mocked(fetch);
+  let intercepted = false;
+  vi.stubGlobal("fetch", vi.fn((url: string, options?: RequestInit) => {
+    if (!intercepted && String(url).includes("/calibrate/status")) {
+      intercepted = true;
+      return new Promise<Response>((resolve) => { giveStale = resolve; });
+    }
+    return realFetch(url, options);
+  }));
+  await vi.advanceTimersByTimeAsync(110); // starts stale GET /calibrate/status
+  expect(intercepted).toBe(true);
+  answer("cancel", "cancelled", { homed: true });
+  await cancelCalibration();
+  expect(calView(get().status)).toBe("stopped");
+  expect(useSetup.getState().limp).toBe(false);
+  // Now the older GET from before cancel resolves with "recording".
+  giveStale(json(session("recording")));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calView(get().status)).toBe("stopped");
+  expect(useSetup.getState().limp).toBe(false);
+});
+test("a stale status GET that finishes after finish POST does not revert the step", async () => {
+  openCalibration("leader"); setCalibration({ held: true });
+  answer("start", "recording", { joints: at([300, -900, 900], [0, 0, 200]) });
+  await calibrateNext(joints);
+  let giveStale!: (answer: Response) => void;
+  const realFetch = vi.mocked(fetch);
+  let intercepted = false;
+  vi.stubGlobal("fetch", vi.fn((url: string, options?: RequestInit) => {
+    if (!intercepted && String(url).includes("/calibrate/status")) {
+      intercepted = true;
+      return new Promise<Response>((resolve) => { giveStale = resolve; });
+    }
+    return realFetch(url, options);
+  }));
+  await vi.advanceTimersByTimeAsync(110);
+  expect(intercepted).toBe(true);
+  answer("finish", "recorded");
+  await calibrateNext(joints);
+  expect(calView(get().status)).toBe("save");
+  giveStale(json(session("recording")));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calView(get().status)).toBe("save");
+});
+test("an older adoption GET does not override a newer one", async () => {
+  const pending: ((answer: Response) => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { pending.push(resolve); })));
+  const first = adoptCalibration();
+  const second = adoptCalibration();
+  pending[1]!(json({ ok: true, state: "idle" }));
+  await second;
+  pending[0]!(json(session("ready", { role: "follower" })));
+  await first;
+  expect(get().role).toBeNull();
+  expect(useSetup.getState().limp).toBe(false);
+});
