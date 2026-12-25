@@ -18,7 +18,7 @@ from contextlib import nullcontext, suppress
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import Field, ValidationError
 
@@ -491,7 +491,10 @@ def refresh(run_id: str, starting: bool = False) -> dict[str, Any]:
     return run
 
 
-def _own(run: dict[str, Any], points: list[trainmetrics.Point]) -> list[trainmetrics.Point]:
+_Row = TypeVar("_Row", trainmetrics.Point, trainmetrics.More)
+
+
+def _own(run: dict[str, Any], points: list[_Row]) -> list[_Row]:
     """Without points that this training cannot have printed, from a damaged file."""
     spec = run["spec"]
     first, last, every = spec["base_step"], spec["steps"], spec["log_freq"]
@@ -501,6 +504,13 @@ def _own(run: dict[str, Any], points: list[trainmetrics.Point]) -> list[trainmet
 def _history(run: dict[str, Any]) -> list[trainmetrics.Point]:
     try:
         return _own(run, trainmetrics.MetricsStore().load(run["id"]))
+    except OSError:
+        return []
+
+
+def _more_history(run: dict[str, Any]) -> list[trainmetrics.More]:
+    try:
+        return _own(run, trainmetrics.MetricsStore().load_more(run["id"]))
     except OSError:
         return []
 
@@ -531,6 +541,11 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             text, steps=spec["steps"], base_step=base, log_freq=spec["log_freq"]
         )
 
+    def extras(text: list[str]) -> list[trainmetrics.More]:
+        return trainmetrics.parse_more(
+            text, steps=spec["steps"], base_step=base, log_freq=spec["log_freq"]
+        )
+
     def hole() -> bool:
         after = [p for p in known if p["step"] > read_to]
         return bool(after) and trainmetrics.has_gap(
@@ -538,10 +553,12 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         )
 
     known = _history(run)
+    known_more = _more_history(run)
     read_to = run["read_to"] if known else base
     learned: dict[str, Any] = {}
     text = hfjobs.log_lines(run["job_id"], run["account"], LOG_LINES)
     known = trainmetrics.merge(known, losses(text))
+    known_more = trainmetrics.merge_more(known_more, extras(text))
     complete = saved = False
     if run["state"] in FINISHED or (hole() and _whole_log_due(run)):
         learned["whole_unix"] = time.time()
@@ -551,9 +568,13 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             complete = any(text) and set(text) <= set(whole)
             text = [*whole, *text]
             known = trainmetrics.merge(known, losses(whole))
+            known_more = trainmetrics.merge_more(known_more, extras(whole))
     with suppress(OSError):  # a full disk must not hide how a paid job is doing
         known = _own(run, trainmetrics.MetricsStore().add(run["id"], known))
         saved = True
+    if any(row[key] is not None for row in known_more for key in trainmetrics.MORE_KEYS):
+        with suppress(OSError):
+            trainmetrics.MetricsStore().add_more(run["id"], known_more)
     if saved and known and (complete or not hole()):
         read_to = known[-1]["step"]
     learned["read_to"] = read_to
@@ -594,14 +615,29 @@ def _close_history(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
 
 
 def metrics(run_id: str, limit: int = 500) -> dict[str, Any]:
-    """The losses of a run for a chart, ``spacing`` steps apart: at most ``limit``, and marks where
-    a loss between them was not a number. ``bad``: how many of all were not."""
+    """The losses and extra metrics of a run for a chart, ``spacing`` steps apart: at most
+    ``limit``, and marks where a loss between them was not a number. ``bad``: how many of all were
+    not. ``more`` aligns with ``points``; ``has`` lists the extra fields with at least one value.
+    """
     run = RunStore().get(run_id)
     spec, known = run["spec"], _history(run)
     points, every = trainmetrics.thin(known, limit)
     spacing, bad = every * spec["log_freq"], sum(p["loss"] is None for p in known)
     first, steps = spec["base_step"], spec["steps"]
-    return {"points": points, "spacing": spacing, "first": first, "steps": steps, "bad": bad}
+    by_step = {row["step"]: row for row in _more_history(run)}
+    more = [by_step[p["step"]] for p in points if p["step"] in by_step]
+    has = [key for key in trainmetrics.MORE_KEYS if any(row[key] is not None for row in more)]
+    if not has:
+        more = []
+    return {
+        "points": points,
+        "spacing": spacing,
+        "first": first,
+        "steps": steps,
+        "bad": bad,
+        "more": more,
+        "has": has,
+    }
 
 
 def _signed_in_as(account: str) -> bool:

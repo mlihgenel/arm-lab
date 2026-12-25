@@ -18,6 +18,14 @@ def test_training_model_response_names_its_wrapper():
     assert "model: {" in row
 
 
+def test_training_metrics_response_documents_more_and_has():
+    from armlab.trainmetrics import MORE_KEYS
+
+    row = next(line for line in DOC.splitlines() if "`/api/training/{id}/metrics`" in line)
+    for name in ("more", "has", *MORE_KEYS):
+        assert name in row, f"{name} missing from /api/training/{{id}}/metrics row"
+
+
 def mentioned(name: str) -> bool:
     """In backticks (also as ``group.name``) or as a key of the JSON example."""
     return re.search(rf'(`|"|\.){re.escape(name)}(`|")', DOC) is not None

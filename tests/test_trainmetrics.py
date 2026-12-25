@@ -4,6 +4,7 @@ import json
 import multiprocessing
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
@@ -239,3 +240,192 @@ def test_losses_printed_more_often_than_the_bar_is_drawn():
         assert tm.parse(alone, steps=100, base_step=50, log_freq=1) == []
     alone = [clock + text.format(52, 1)]
     assert tm.parse(alone, steps=100, base_step=50, log_freq=5) == []
+
+
+def more_row(step, **over):
+    base = tm.More(
+        step=step,
+        grad=10.0,
+        epoch=0.5,
+        rate=30.0,
+        data_s=0.01,
+        step_s=0.25,
+        mem_gb=2.1,
+    )
+    base.update(over)
+    return base
+
+
+def test_every_metric_of_071_is_read():
+    path = Path(__file__).parent / "fixtures" / "lerobot_071_log.txt"
+    with path.open(encoding="utf-8", newline="") as stream:
+        raw = stream.read()
+    points = tm.parse(raw.split("\n"), steps=300, log_freq=25)
+    more = tm.parse_more(raw.split("\n"), steps=300, log_freq=25)
+    assert [p["step"] for p in points] == list(range(25, 301, 25))
+    assert [m["step"] for m in more] == [p["step"] for p in points]
+    assert more[0] == {
+        "step": 25,
+        "grad": 174.317,
+        "epoch": 0.12,
+        "rate": 28.0,
+        "data_s": 0.042,
+        "step_s": 0.283,
+        "mem_gb": 2.15,
+    }
+    assert more[-1] == {
+        "step": 300,
+        "grad": 36.222,
+        "epoch": 1.50,
+        "rate": 33.0,
+        "data_s": 0.004,
+        "step_s": 0.245,
+        "mem_gb": 2.08,
+    }
+
+
+def test_a_missing_metric_is_none_not_zero():
+    row = (
+        line(24, 25, loss="1.25")
+        + " grdn:12.5 epch:0.10 data_s:0.000 step_s:0.250"  # no smp/s, no mem_gb
+    )
+    more = tm.parse_more([row], steps=300, log_freq=25)
+    assert more == [
+        {
+            "step": 25,
+            "grad": 12.5,
+            "epoch": 0.10,
+            "rate": None,
+            "data_s": 0.0,
+            "step_s": 0.25,
+            "mem_gb": None,
+        }
+    ]
+
+
+@pytest.mark.parametrize("bad_val", ["nan", "+inf", "-Inf", "1e999", "oops", "2.1e", ""])
+def test_a_damaged_number_drops_only_itself(bad_val):
+    row = (
+        line(24, 25, loss="1.25")
+        + f" grdn:42.5 epch:0.20 smp/s:31 data_s:0.004 step_s:0.245 mem_gb:{bad_val}"
+    )
+    more = tm.parse_more([row], steps=300, log_freq=25)
+    assert more == [
+        {
+            "step": 25,
+            "grad": 42.5,
+            "epoch": 0.20,
+            "rate": 31.0,
+            "data_s": 0.004,
+            "step_s": 0.245,
+            "mem_gb": None,
+        }
+    ]
+
+
+def test_the_loss_file_is_unchanged(tmp_path):
+    store = tm.MetricsStore(tmp_path)
+    store.add(RUN, [point(25)])
+    store.add_more(RUN, [more_row(25)])
+
+    loss_data = json.loads((tmp_path / f"{RUN}.json").read_text(encoding="utf-8"))
+    assert len(loss_data) == 1
+    assert set(loss_data[0].keys()) == {"step", "time", "loss", "l1", "lr"}
+    assert tm._valid(loss_data[0])
+
+    more_path = tmp_path / f"{RUN}.more.json"
+    assert more_path.exists()
+    assert store.load_more(RUN) == [more_row(25)]
+
+    # Damaged or hand-tampered .more.json never breaks the loss curve.
+    bad_nan = (
+        '[{"step": 25, "grad": NaN, "epoch": 0.1, "rate": 30, '
+        '"data_s": 0.01, "step_s": 0.2, "mem_gb": 2.0}]'
+    )
+    for broken in ("{", "{}", '[{"step": 25, "extra": 1}]', '[{"step": true}]', bad_nan):
+        more_path.write_text(broken, encoding="utf-8")
+        assert store.load_more(RUN) == []
+        assert store.load(RUN) == [point(25)]
+
+    # Invalid run_id is rejected on load_more / add_more.
+    with pytest.raises(KeyError):
+        store.load_more("../bad")
+    with pytest.raises(KeyError):
+        store.add_more("../bad", [])
+
+    # Missing .more.json (older version run) returns empty more without touching loss.
+    more_path.unlink()
+    assert store.load_more(RUN) == []
+    assert store.load(RUN) == [point(25)]
+
+
+def test_add_more_does_not_rewrite_unchanged_history(tmp_path, monkeypatch):
+    store = tm.MetricsStore(tmp_path)
+    store.add_more(RUN, [more_row(25)])
+    writes = 0
+    real = tm.oscompat.atomic_write_text
+
+    def counted(path, text):
+        nonlocal writes
+        writes += 1
+        return real(path, text)
+
+    monkeypatch.setattr(tm.oscompat, "atomic_write_text", counted)
+    store.add_more(RUN, [more_row(25)])
+    assert writes == 0
+    store.add_more(RUN, [more_row(50)])
+    assert writes == 1
+    with pytest.raises(ValueError):
+        tm.parse_more([], steps=300, log_freq=0)
+
+
+def test_a_resumed_run_counts_on():
+    lines = [
+        line(1, 100, 173) + " epch:0.50 grdn:50.0 smp/s:30 data_s:0.01 step_s:0.25 mem_gb:2.0",
+        line(21, 150, 173) + " epch:0.75 grdn:45.0 smp/s:31 data_s:0.01 step_s:0.24 mem_gb:2.1",
+        line(46, 175, 173) + " epch:0.88 grdn:40.0 smp/s:32 data_s:0.01 step_s:0.23 mem_gb:2.1",
+    ]
+    more = tm.parse_more(lines, steps=300, base_step=127, log_freq=25)
+    assert [(m["step"], m["epoch"], m["grad"]) for m in more] == [
+        (150, 0.75, 45.0),
+        (175, 0.88, 40.0),
+    ]
+
+
+def _add_more(folder, barrier, step):
+    barrier.wait(timeout=15)
+    tm.MetricsStore(folder).add_more(RUN, [more_row(step)])
+
+
+def test_two_processes_add_more_at_once(tmp_path):
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    writers = [ctx.Process(target=_add_more, args=(tmp_path, barrier, step)) for step in (2, 1)]
+    for writer in writers:
+        writer.start()
+    for writer in writers:
+        writer.join(timeout=20)
+        assert writer.exitcode == 0
+    assert tm.MetricsStore(tmp_path).load_more(RUN) == [more_row(1), more_row(2)]
+
+
+def test_parse_more_is_not_much_slower_than_parse_on_large_log():
+    total = 5000
+    lines = [
+        (
+            f"Training:  50%|#####     | {s}/{total} [00:10<00:10, 3.80step/s]"
+            f"INFO 2026-12-24 12:00:08 ot_train.py:887 step:{tm._label(s)} loss:1.25 "
+            f"grdn:25.0 epch:0.50 smp/s:31 data_s:0.004 step_s:0.245 mem_gb:2.08 lr:1e-5"
+        )
+        for s in range(1, total + 1)
+    ]
+    t0 = perf_counter()
+    pts = tm.parse(lines, steps=total, log_freq=1)
+    dt_parse = perf_counter() - t0
+
+    t1 = perf_counter()
+    more = tm.parse_more(lines, steps=total, log_freq=1)
+    dt_more = perf_counter() - t1
+
+    assert len(more) == len(pts) == total
+    assert dt_more < max(dt_parse * 3.0, 0.5)

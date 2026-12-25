@@ -302,11 +302,32 @@ def test_log_and_cancel(client, monkeypatch):
 
 
 def test_the_losses_for_a_chart(client, monkeypatch):
-    chart = {"points": [], "spacing": 50, "first": 0, "steps": 2000}
+    more = [
+        {
+            "step": 50,
+            "grad": 12.5,
+            "epoch": 0.1,
+            "rate": 30.0,
+            "data_s": 0.01,
+            "step_s": 0.25,
+            "mem_gb": None,
+        }
+    ]
+    chart = {
+        "points": [],
+        "spacing": 50,
+        "first": 0,
+        "steps": 2000,
+        "bad": 0,
+        "more": more,
+        "has": ["grad", "epoch", "rate", "data_s", "step_s"],
+    }
     monkeypatch.setattr(trainruns, "metrics", lambda i: {**chart, "id": i})
     answer = client.get(f"/api/training/{RUN['id']}/metrics")
     assert answer.status_code == 200 and answer.json()["spacing"] == 50
     assert answer.json()["id"] == RUN["id"]
+    assert answer.json()["more"] == more
+    assert answer.json()["has"] == ["grad", "epoch", "rate", "data_s", "step_s"]
     monkeypatch.setattr(trainruns, "metrics", raises(KeyError("x")))
     assert client.get("/api/training/x/metrics").status_code == 404
 

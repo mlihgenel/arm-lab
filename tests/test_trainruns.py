@@ -971,6 +971,57 @@ def test_the_points_of_a_chart(data, cloud):
         trainruns.metrics("0123456789ab")
 
 
+def test_metrics_returns_aligned_more_and_has_and_keeps_old_runs_working(data, cloud):
+    run = begin(data)
+    cloud.log = "\n".join(
+        printed(n) + f" grdn:{100.0 / n:.3f} epch:{n / 2000:.2f} smp/s:31 data_s:0.004 step_s:0.245"
+        for n in range(50, 1601, 50)
+    )
+    trainruns.refresh(run["id"])
+    chart = trainruns.metrics(run["id"], limit=10)
+    assert [m["step"] for m in chart["more"]] == [p["step"] for p in chart["points"]]
+    assert chart["has"] == ["grad", "epoch", "rate", "data_s", "step_s"]
+    assert "mem_gb" not in chart["has"]
+    assert all(m["mem_gb"] is None for m in chart["more"])
+
+    # Removing .more.json simulates a run saved by an older version: loss stays, more is empty.
+    more_file = trainmetrics.MetricsStore().folder / f"{run['id']}.more.json"
+    more_file.unlink()
+    old_chart = trainruns.metrics(run["id"], limit=10)
+    assert old_chart["points"] == chart["points"]
+    assert old_chart["more"] == []
+    assert old_chart["has"] == []
+
+    # Corrupt .more.json leaves loss curve intact.
+    more_file.write_text("{corrupt", encoding="utf-8")
+    damaged = trainruns.metrics(run["id"], limit=10)
+    assert damaged["points"] == chart["points"]
+    assert damaged["more"] == []
+    assert damaged["has"] == []
+
+
+def test_resumed_run_metrics_continue_from_base_step(data, cloud):
+    old = finished(data, cloud)
+    cloud.inspect = lambda: remote("running")
+    run = follow(None, old)
+    cloud.log = "\n".join(
+        (
+            f"Training:  10%|#         | {step - 2000}/2000 [00:10<01:30, 3.50step/s]"
+            f"INFO 2026-12-24 12:00:{i:02d} ot_train.py:887 step:{trainmetrics._label(step)} "
+            f"loss:1.200 lr:1.0e-05 l1_loss:0.35 grdn:{40 - i}.0 epch:{1.0 + i * 0.05:.2f} "
+            f"smp/s:31 data_s:0.004 step_s:0.245 mem_gb:2.10"
+        )
+        for i, step in enumerate((2050, 2100, 2150), start=1)
+    )
+    trainruns.refresh(run["id"])
+    chart = trainruns.metrics(run["id"])
+    assert chart["first"] == 2000 and chart["steps"] == 4000
+    assert [m["step"] for m in chart["more"]] == [2050, 2100, 2150]
+    assert [m["step"] for m in chart["more"]] == [p["step"] for p in chart["points"]]
+    assert [m["epoch"] for m in chart["more"]] == [1.05, 1.10, 1.15]
+    assert chart["has"] == list(trainmetrics.MORE_KEYS)
+
+
 OTHER = "0a1b2c3d4e5f"
 
 
