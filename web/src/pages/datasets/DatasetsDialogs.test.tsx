@@ -120,9 +120,9 @@ describe("Datasets detail, dialogs and safety", () => {
       if (url === "/api/replay/load") { replayLoaded++; return json({ ok: true }); }
       if (url === "/api/import/folders") {
         return json({
-          ok: true, path: "/home/u", parent: "/home",
-          shortcuts: [{ name: "Home", path: "/home/u" }],
-          folders: [{ name: "ext", path: "/home/u/ext", dataset: true }], truncated: false,
+          ok: true, path: "/data/u", parent: "/data",
+          shortcuts: [{ name: "Home", path: "/data/u" }],
+          folders: [{ name: "ext", path: "/data/u/ext", dataset: true }], truncated: false,
         });
       }
       if (url === "/api/import/preview") {

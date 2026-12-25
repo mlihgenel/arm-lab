@@ -48,7 +48,7 @@ describe("jobs state", () => {
 
   test("lists import folders, previews, starts and cancels jobs", async () => {
     vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(json({ ok: true, path: "/home/u", parent: "/home", shortcuts: [], folders: [{ name: "ds1", path: "/home/u/ds1", dataset: true }], truncated: false }))
+      .mockResolvedValueOnce(json({ ok: true, path: "/data/u", parent: "/data", shortcuts: [], folders: [{ name: "ds1", path: "/data/u/ds1", dataset: true }], truncated: false }))
       .mockResolvedValueOnce(json({ ok: true, plan: { name: "ds1", name_free: true, episodes: 5, frames: 150, fps: 30, bytes: 1000, files: 3, skipped: 0, cameras: [], tasks: [], warnings: [], training_problems: [], problems: [], free_bytes: 50000, approval: "imp-1" } }))
       .mockResolvedValueOnce(json({ ok: true, id: "imp-job" }, 202))
       .mockResolvedValueOnce(json({ ok: true, jobs: [{ id: "imp-job", kind: "import_folder", dataset: "ds1", state: "running" }] }))
@@ -57,9 +57,9 @@ describe("jobs state", () => {
 
     const listing = await listImportFolders();
     expect(listing.folders[0]?.dataset).toBe(true);
-    const plan = await previewImport({ source: "folder", path: "/home/u/ds1" });
+    const plan = await previewImport({ source: "folder", path: "/data/u/ds1" });
     expect(plan.approval).toBe("imp-1");
-    const jobId = await startImport({ source: "folder", path: "/home/u/ds1", name: "ds1", approval: "imp-1" });
+    const jobId = await startImport({ source: "folder", path: "/data/u/ds1", name: "ds1", approval: "imp-1" });
     expect(jobId).toBe("imp-job");
     await cancelJob("imp-job");
     expect(useJobs.getState().jobs[0]?.state).toBe("cancelled");
