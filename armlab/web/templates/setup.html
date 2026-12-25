@@ -184,7 +184,7 @@
                       <label><input type="radio" :name="'setup-id-' + role" :value="f.id" x-model="setup[role + 'Id']" @change="setupCheckSpan()">
                         <span><b x-text="f.id"></b><small :title="f.path" x-text="(f.match ? T.setup.fileMatches : (f.error || T.setup.fileDiffers(f.differs))) + (setupFileWhere(f) ? ' \u00b7 ' + setupFileWhere(f) : '')"></small></span></label>
                       <button class="btn small" x-show="!f.match && !f.error" :disabled="setup.writing[role] || setup.checking[role]"
-                        @click="setup.writeAsk = { role, id: f.id }" x-text="T.setup.writeToMotors"></button>
+                        @click="setup.writeAsk = { role, id: f.id, path: f.path }" x-text="T.setup.writeToMotors"></button>
                     </li>
                   </template>
                 </ul>
@@ -192,7 +192,7 @@
                   <p x-text="setup.writeAsk ? T.setup.writeAsk(setup.writeAsk.id, role) : ''"></p>
                   <div class="btnrow">
                     <button class="btn" @click="setup.writeAsk = null" x-text="T.setup.cancel"></button>
-                    <button class="btn primary" :disabled="setup.writing[role]" @click="setupWriteFile(role, setup.writeAsk.id)" x-text="T.setup.writeYes(role)"></button>
+                    <button class="btn primary" :disabled="setup.writing[role]" @click="setupWriteFile(setup.writeAsk)" x-text="T.setup.writeYes(role)"></button>
                   </div>
                 </div>
                 <div class="setup-fields"><label><span x-text="T.setup[role + 'Id']"></span>

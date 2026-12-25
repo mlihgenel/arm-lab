@@ -14,7 +14,7 @@ const NUMBER: Partial<Record<CalView, number>> = { prepare: 1, middle: 2, range:
 const NONE = {}; // nothing is commanded here: a person moves the arm
 
 export function CalibrateArm({ role, off }: { role: Role; off: boolean }) {
-  const { status, error, moving } = useCalibration(), view = calView(status), joints = useRobot()?.joints;
+  const { status, error, moving, unsure } = useCalibration(), view = calView(status), joints = useRobot()?.joints;
   const pose = useMemo(() => calPose(status, joints ?? []), [status, joints]);
   const names = useMemo(() => (joints ?? []).map(({ name }) => name), [joints]);
   const copy = !status?.homed;
@@ -27,6 +27,7 @@ export function CalibrateArm({ role, off }: { role: Role; off: boolean }) {
       </figure>
       <div className={css.task}>
         <Task view={view} role={role} off={off} status={status} joints={joints ?? []} />
+        {unsure && <p role="alert" className={css.note}>{words.calUnsureText}</p>}
         {error && <p role="alert" className={css.bad}>{error}</p>}
       </div>
     </div>

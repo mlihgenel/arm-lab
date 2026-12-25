@@ -19,6 +19,7 @@ export interface Config {
   temperature_c?: Limits;
   voltage_v?: Record<string, Limits>;
   setup_cancel?: boolean; // setup can be left again: a device is set up already
+  setup_id?: string | null; // another one for each setup, also after a restart
   setup_profile?: { name: string; robot?: { id: string | null }; teleop?: { id: string | null }; calibration_dir?: string | null; cameras?: Config["cameras"] } | null;
 }
 const useStore = create<{ config: Config | null }>(() => ({ config: null }));

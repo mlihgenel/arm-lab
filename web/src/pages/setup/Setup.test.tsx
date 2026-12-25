@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { resetCalibration } from "../../state/calibrate";
+import { openCalibration, resetCalibration, useCalibration } from "../../state/calibrate";
 import { resetConfig } from "../../state/config";
 import { usePanel } from "../../state/panel";
 import { resetSetup, setSetup, useSetup } from "../../state/setup";
@@ -42,6 +42,13 @@ test("who has no arm yet is told how to try the simulated one", async () => {
   await press(/USB ports on this computer/);
   expect(screen.getByText("armlab open --local sim")).toBeTruthy();
 });
+test("a setup that began from the device list leads back to it; one that can be cancelled does not", async () => {
+  sessionStorage.setItem("armlab.launcher-port", "8790");
+  await open();
+  expect(screen.getByRole("link", { name: "Change device" })).toHaveAttribute("href", "http://127.0.0.1:8790/");
+  act(() => setSetup({ rerun: true }));
+  expect(screen.queryByRole("link", { name: "Change device" })).toBeNull();
+});
 test("a tab without control, and a lost link, can look but not press", async () => {
   await open();
   say({ operator: false });
@@ -80,13 +87,14 @@ test("writing a calibration asks first, and says that the follower goes limp", a
   agent.posts = [];
   await userEvent.click(card("Follower").getByRole("button", { name: "Write “old” to the motors" }));
   const asked = within(screen.getByRole("dialog"));
+  expect(asked.getByText("/calib/old.json")).toBeTruthy(); // names are not unique
   expect(asked.getByText(/it goes limp while the values are written/)).toBeTruthy();
   expect(agent.posts).toEqual([]);
   await userEvent.click(asked.getByRole("button", { name: "Cancel" }));
   expect(agent.posts).toEqual([]);
   await userEvent.click(card("Follower").getByRole("button", { name: "Write “old” to the motors" }));
   await press("I am holding it, write");
-  expect(agent.posts[0]).toEqual({ path: "/api/setup/calibration/write", body: { role: "follower", id: "old" } });
+  expect(agent.posts[0]).toEqual({ path: "/api/setup/calibration/write", body: { role: "follower", id: "old", path: "/calib/old.json" } });
 });
 test("a file is chosen, and arms whose ranges do not fit are told", async () => {
   bothArms();
@@ -155,6 +163,32 @@ test("an arm still limp from before the page was loaded is taken up", async () =
   expect(screen.getByText("Step 3 of 4 · Range of motion")).toBeTruthy();
 });
 
+test("an arm that another tab makes limp later is shown in this one too", async () => {
+  bothArms(); await open();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  say({ operator: false });
+  agent.calibrating = { ok: true, role: "follower", state: "recording", message: "", homed: true, full_turn: [], joints: {}, result: null };
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(screen.getByRole("heading", { name: "Calibrate the follower" })).toBeTruthy();
+  expect(button("1. Ports").disabled).toBe(true);
+  vi.useRealTimers();
+});
+test("while it is not known whether the arm is limp, the page says to hold it", async () => {
+  bothArms(); await open();
+  await press("3. Calibration");
+  act(() => { openCalibration("follower"); useCalibration.setState({ unsure: true }); setSetup({ limp: true }); });
+  expect(screen.getByRole("alert")).toHaveTextContent("The arm may be limp: hold it");
+  expect(button("Cancel").disabled).toBe(false);
+  expect(button("1. Ports").disabled).toBe(true);
+});
+test("a limp arm is shown at once, also when the ports take long to read", async () => {
+  bothArms();
+  agent.calibrating = { ok: true, role: "leader", state: "ready", message: "", homed: false, full_turn: [], joints: {}, result: null };
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn((url: string, options?: RequestInit) => (url.endsWith("/setup/ports") ? new Promise(() => {}) : answered(url, options))));
+  render(<Setup />);
+  expect(await screen.findByRole("heading", { name: "Calibrate the leader" })).toBeTruthy();
+});
 test("setup is begun again only when nothing is in the way, and the one reason is told", async () => {
   render(<Setup />);
   const cases: [object, string][] = [

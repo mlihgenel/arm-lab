@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { openCalibration } from "../../state/calibrate";
 import { addFolder, checkArm, setId, writeFile } from "../../state/setup";
-import { armCard, fileSaid, ROLES, type Role, type SetupState } from "../../state/setupRules";
+import { armCard, fileSaid, ROLES, type CalibFile, type Role, type SetupState } from "../../state/setupRules";
 import { text } from "../../text/en";
 import { Button, Dialog, Field, Panel, StatusDot } from "../../ui";
 import type { Part } from "./Ports";
@@ -11,13 +11,13 @@ const words = text.setup;
 const reading = ({ checking, writing }: SetupState) => ROLES.some((role) => checking[role] || writing[role]);
 
 export function Calibration({ setup, off }: Part) {
-  const [asked, setAsked] = useState<{ role: Role; id: string } | null>(null);
+  const [asked, setAsked] = useState<{ role: Role; file: CalibFile } | null>(null);
   const [folder, setFolder] = useState("");
   const { files, folderError, span, roles } = setup, still = off || reading(setup);
   const add = async () => { if (await addFolder(folder.trim())) setFolder(""); };
   return <>
     <header className={css.head}><h2>{words.calibrationTitle}</h2><p>{words.calibrationHelp}</p></header>
-    <div className={css.arms}>{ROLES.map((role) => <Arm key={role} role={role} setup={setup} off={off} onWrite={(id) => setAsked({ role, id })} />)}</div>
+    <div className={css.arms}>{ROLES.map((role) => <Arm key={role} role={role} setup={setup} off={off} onWrite={(file) => setAsked({ role, file })} />)}</div>
     {span.map(({ joint, narrower, message }) => (
       <div key={joint} role="status" className={css.note}><p>{message}</p>
         {roles[narrower] && <Button size="s" disabled={still} onClick={() => openCalibration(narrower)}>{words.calibrateAgainRole(narrower)}</Button>}</div>))}
@@ -29,15 +29,16 @@ export function Calibration({ setup, off }: Part) {
       <Button size="s" className={css.start} disabled={off || !folder.trim()} onClick={() => void add()}>{words.extraAdd}</Button>
     </Panel>
     {asked && (
-      <Dialog title={words.writeTitle(asked.id)} onClose={() => setAsked(null)} actions={<><Button onClick={() => setAsked(null)}>{words.cancel}</Button>
-        <Button variant="primary" disabled={still || !roles[asked.role]} onClick={() => { void writeFile(asked.role, asked.id); setAsked(null); }}>{words.writeYes(asked.role)}</Button></>}>
-        <p>{words.writeAsk(asked.id, asked.role)}</p>
+      <Dialog title={words.writeTitle(asked.file.id)} onClose={() => setAsked(null)} actions={<><Button onClick={() => setAsked(null)}>{words.cancel}</Button>
+        <Button variant="primary" disabled={still || !roles[asked.role]} onClick={() => { void writeFile(asked.role, asked.file); setAsked(null); }}>{words.writeYes(asked.role)}</Button></>}>
+        <p className={css.path}>{asked.file.path}</p>
+        <p>{words.writeAsk(asked.file.id, asked.role)}</p>
       </Dialog>
     )}
   </>;
 }
 
-function Arm({ role, setup, off, onWrite }: Part & { role: Role; onWrite: (id: string) => void }) {
+function Arm({ role, setup, off, onWrite }: Part & { role: Role; onWrite: (file: CalibFile) => void }) {
   const card = armCard(setup, role), { files, ids, checks, checking, writing } = setup, check = checks[role], list = check?.files ?? [];
   const unread = off || !setup.roles[role] || checking[role] || writing[role], name = useId();
   const [open, setOpen] = useState<boolean | null>(null); // as the person left it; until then open when a file must be chosen
@@ -56,7 +57,7 @@ function Arm({ role, setup, off, onWrite }: Part & { role: Role; onWrite: (id: s
         <ul className={css.list}>{list.map((file) => (
           <li key={file.path}>
             <label title={file.path}><input type="radio" name={name} checked={ids[role].trim() === file.id} disabled={off} onChange={() => void setId(role, file.id)} /><span>{file.id}<small>{fileSaid(file)}</small></span></label>
-            {!file.match && !file.error && <Button size="s" disabled={unread} aria-label={words.writeNamed(file.id)} onClick={() => onWrite(file.id)}>{words.writeToMotors}</Button>}
+            {!file.match && !file.error && <Button size="s" disabled={unread} aria-label={words.writeNamed(file.id)} onClick={() => onWrite(file)}>{words.writeToMotors}</Button>}
           </li>))}</ul>
         <Field label={words[`${role}Id`]} hint={!check && files[role].length > 1 ? words.severalCalib(inUse) : undefined}>
           <input type="text" list={`${name}-files`} value={ids[role]} disabled={off} spellCheck={false} onChange={({ target }) => void setId(role, target.value)} /></Field>

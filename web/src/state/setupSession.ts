@@ -3,9 +3,11 @@ import { go } from "../routes";
 import { text } from "../text/en";
 import { adoptCalibration, resetCalibration } from "./calibrate";
 import { useConfig } from "./config";
-import { notify, useStatus } from "./panel";
+import { every } from "./every";
+import { notify, usePanel, useStatus } from "./panel";
 import { enterSetup, resetSetup, useSetup } from "./setup";
 
+const ADOPT_MS = 2000;
 /** Reads each setup of the agent once, also after the page was loaded again. */
 export function useReadSetup() {
   const config = useConfig();
@@ -13,8 +15,16 @@ export function useReadSetup() {
   useEffect(() => {
     if (config?.mode !== "setup" || config.generation !== generation || useSetup.getState().generation === generation) return;
     resetCalibration();
-    void enterSetup(config).then(adoptCalibration);
+    void enterSetup(config);
   }, [config, generation]);
+  // An arm that is limp is shown at once, whoever calibrates it, and also when it begins later.
+  const here = useSetup((setup) => setup.generation !== null);
+  const [open, operator] = [usePanel(({ link }) => link === "open"), useStatus((status) => status.operator, false)];
+  useEffect(() => {
+    if (!here || !open) return;
+    void adoptCalibration();
+    return every(ADOPT_MS, adoptCalibration);
+  }, [here, open, operator]);
 }
 /** When setup is over: on to the arm after a save; where the person was before otherwise. */
 export function useLeaveSetup() {

@@ -375,3 +375,14 @@ def test_span_warning_checked_only_when_both_ids_are_set_and_shown_in_page():
     )
     assert "setup.spanWarnings" in MODAL
     assert "setupCalOpen(w.narrower)" in MODAL
+
+
+def test_the_file_that_was_pressed_is_written_also_when_two_have_its_name():
+    run(
+        """
+    await view.setupWriteFile({ role: "follower", id: "same", path: "/b/same.json" });
+    assert.deepEqual(calls[0], ["POST", "/api/setup/calibration/write",
+      { role: "follower", id: "same", path: "/b/same.json" }]);
+    """
+    )
+    assert "writeAsk = { role, id: f.id, path: f.path }" in MODAL

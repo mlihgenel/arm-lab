@@ -135,11 +135,11 @@ export function calProgress(rows: ReturnType<typeof calRows>) {
   const [still, small] = [titles("still"), titles("small")];
   return { done: titles("ok").length, total: count.length, why: still.length ? words.calStill(still) : "", note: !still.length && small.length ? words.calSmall(small) : "" };
 }
-export interface Calibration { role: Role | null; status: Calibrating | null; busy: boolean; error: string; held: boolean; id: string; overwrite: boolean; moving: string | null }
+export interface Calibration { role: Role | null; status: Calibrating | null; busy: boolean; error: string; held: boolean; id: string; overwrite: boolean; moving: string | null; unsure: boolean }
 /** The one main button of the calibration, and why it is closed. */
-export function calMain({ role, status, held, id, overwrite }: Calibration, files: Files, joints: RobotJoint[]): { view: CalView; label: string; why: string; note: string } {
+export function calMain({ role, status, held, id, overwrite, unsure }: Calibration, files: Files, joints: RobotJoint[]): { view: CalView; label: string; why: string; note: string } {
   const view = calView(status), range = view === "range" && status ? calProgress(calRows(status, joints, null)) : null, name = id.trim();
-  const why = view === "prepare" && !held ? words.calHoldFirst : range ? range.why : view !== "save" ? "" : !name ? words.calNeedName : role && files[role].includes(name) && !overwrite ? words.calNameTaken : "";
+  const why = unsure ? words.calUnsure : view === "prepare" && !held ? words.calHoldFirst : range ? range.why : view !== "save" ? "" : !name ? words.calNeedName : role && files[role].includes(name) && !overwrite ? words.calNameTaken : "";
   return { view, label: words.calMain[view] ?? words.calAgain, why, note: range?.note ?? "" };
 }
 const LEAST_MOVE = 8; // motor steps between two answers that are more than noise

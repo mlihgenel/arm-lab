@@ -162,10 +162,18 @@ def _same(written: dict[str, dict[str, int]], read: dict[str, dict[str, int]]) -
 
 
 def write_to_motors(
-    bus: CalibBus, calibration: dict[str, dict[str, int]], role: str
+    bus: CalibBus,
+    calibration: dict[str, dict[str, int]],
+    role: str,
+    go_on: Callable[[], None] = lambda: None,
 ) -> dict[str, dict[str, int]]:
-    """Torque off, write a calibration, read it back. Raises if the motors do not hold it."""
+    """Torque off, write a calibration, read it back. Raises if the motors do not hold it.
+
+    ``go_on`` raises when somebody stopped it. A write that began is finished: motors with half of
+    a calibration would be worse."""
+    go_on()
     bus.prepare()  # writing calibration registers needs the torque off: the arm goes limp
+    go_on()
     bus.write(calibration)
     back = bus.read_back()
     if wrong := _same(calibration, back):

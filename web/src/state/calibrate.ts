@@ -5,7 +5,7 @@ import { checkArm, loadFiles, setId, setSetup, setupLocked, useSetup } from "./s
 import { calLive, calMain, calView, movedMost, savedName, type Calibrating, type Calibration, type Role } from "./setupRules";
 
 // One arm calibrated by hand, with LeRobot's own steps: the agent does them, this follows.
-const nothing: Calibration = { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false, moving: null };
+const nothing: Calibration = { role: null, status: null, busy: false, error: "", held: false, id: "", overwrite: false, moving: null, unsure: false };
 export const useCalibration = create<Calibration>(() => nothing);
 const get = useCalibration.getState, set = useCalibration.setState;
 export const setCalibration = (change: Partial<Pick<Calibration, "held" | "id" | "overwrite">>) => set(change);
@@ -19,11 +19,13 @@ function follow(ms: number) {
   clearTimeout(timer); // one question at a time: a slow answer never piles others up
   timer = setTimeout(() => void refresh(), ms);
 }
+/** The agent knows of no calibration: no arm is limp. */
+function none() { clearTimeout(timer); set({ status: null, moving: null, unsure: false }); setSetup({ limp: false }); }
 async function show(status: Calibrating) {
   const before = get(), now = performance.now(), hand = movedMost(before.status, status);
   if (hand) movedAt = now;
   const kept = status.state === "recording" && now - movedAt < HAND_MS ? before.moving : null;
-  set({ status, moving: hand ?? kept });
+  set({ status, moving: hand ?? kept, unsure: false });
   setSetup({ limp: calLive(status) });
   if (calLive(status)) follow(status.state === "recorded" ? RECORDED_MS : LIVE_MS); // an emergency stop ends it at any time
   else clearTimeout(timer);
@@ -35,9 +37,10 @@ async function refresh() {
   const mine = session;
   try {
     const status = await api<Calibrating>("/api/setup/calibrate/status");
-    if (mine !== session || get().busy || (status.role && status.role !== get().role)) return;
-    if (status.state !== "idle") await show(status);
-    else if (get().status) { set({ status: null, moving: null }); setSetup({ limp: false }); } // the agent knows of none any more
+    if (mine !== session || get().busy) return;
+    if (calLive(status)) await take(status);
+    else if (status.role === get().role) await show(status);
+    else if (get().status || get().unsure) none(); // how another one ended: ours is over, or never began
   } catch { if (mine === session && useSetup.getState().limp) follow(RETRY_MS); }
 }
 async function call(step: "start" | "home" | "finish" | "save" | "cancel", body?: object) {
@@ -45,6 +48,8 @@ async function call(step: "start" | "home" | "finish" | "save" | "cancel", body?
   const mine = session;
   set({ busy: true, error: "" });
   clearTimeout(timer);
+  // From here on the arm can be limp, whether an answer comes or not: until the agent says how it is.
+  if (step === "start") setSetup({ limp: true });
   try {
     const status = await api<Calibrating>(`/api/setup/calibrate/${step}`, { method: "POST", body, timeout: 60_000 });
     if (mine !== session) return;
@@ -52,7 +57,7 @@ async function call(step: "start" | "home" | "finish" | "save" | "cancel", body?
     await show(status);
   } catch (error) {
     if (mine !== session) return;
-    set({ busy: false, error: (error as Error).message });
+    set({ busy: false, error: (error as Error).message, unsure: get().status === null });
     await refresh();
   }
 }
@@ -62,13 +67,21 @@ export function openCalibration(role: Role) {
   resetCalibration();
   set({ role, id: `${savedName(useSetup.getState()) || "so101"}_${role}` });
 }
-/** A page that is loaded again finds the arm still limp: it goes on from there. */
+/** An arm that is limp without this page knowing: it was loaded again, or another tab began. */
 export async function adoptCalibration() {
+  const { limp, saving, exit } = useSetup.getState();
+  if (get().busy || limp || saving || exit) return; // it is followed already, or the setup is over
   const mine = session, status = await api<Calibrating>("/api/setup/calibrate/status").catch(() => null);
-  if (mine !== session || !calLive(status) || get().role) return;
-  openCalibration(status!.role);
+  if (mine === session && !get().busy && calLive(status)) await take(status!);
+}
+/** An arm is limp, maybe not the one that this page had open: another tab can have begun. */
+async function take(status: Calibrating) {
+  if (status.role !== get().role) {
+    resetCalibration(); setSetup({ limp: false });
+    openCalibration(status.role);
+  }
   setSetup({ step: "calibration" });
-  await show(status!);
+  await show(status);
 }
 /** The main button: what it does depends on how far the arm is. */
 export async function calibrateNext(joints: RobotJoint[]) {
@@ -84,12 +97,12 @@ export async function calibrateNext(joints: RobotJoint[]) {
   else openCalibration(role); // from the first step
 }
 export async function cancelCalibration() {
-  if (calLive(get().status)) await call("cancel");
+  if (useSetup.getState().limp) await call("cancel");
   if (!get().status?.homed) await closeCalibration(); // before the middle pose nothing changed in the motors
 }
 export async function closeCalibration() {
   const { role, status, busy } = get();
-  if (!role || busy || calLive(status)) return;
+  if (!role || busy || useSetup.getState().limp) return;
   const stopped = calView(status) === "stopped" && status!.homed;
   resetCalibration();
   if (stopped) await checkArm(role); // what the motors hold now

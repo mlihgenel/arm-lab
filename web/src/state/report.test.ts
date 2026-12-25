@@ -40,3 +40,15 @@ test("what helps and names nobody stays", () => {
   const useful = "03:04:05 E-STOP took 4 ms\nport /dev/ttyACM0 and /dev/video0\nhttp://127.0.0.1:8000/next answered\nserial port not found\nleft/right 3/4\n/api/config gave HTTP 500";
   expect(scrub(useful)).toBe(useful);
 });
+test("names with spaces, escaped quotes and short addresses are taken out too", () => {
+  const clean = scrub([`file "/Users/${WHO}/Cup Project/private_dataset" is gone`, 'file "/Volumes/Work Drive/private_dataset" is gone', "file 'D:\\Lab Data\\private_dataset'", "in /opt/customer/private_dataset",
+    "serial: ABCDEF", "at ::abcd:efef now", "at fe80::9 now", String.raw`token="se\"cret suffix" end`, String.raw`"password": "a\\\"b tail"`, "D:/Data/private_dataset", `C:/Users/${WHO}/private_dataset`].join("\n"));
+  for (const secret of ["Cup", "Project", "Work", "Drive", "Lab", "Data", "private_dataset", "customer", "ABCDEF", "abcd", "efef", "fe80", "cret", "suffix", "tail", "alice"]) expect(clean).not.toContain(secret);
+  expect(clean).toContain("is gone");
+  expect(clean).toContain(" end");
+  expect(clean).not.toContain("C:~");
+});
+test("versions, times and the system's own folders are no addresses and no names", () => {
+  const useful = "driver version 1.2.3.4\nfirmware v3.10.0.1\n03:04:05 done\nstd::abs failed\nlistening on ::1\n/opt/homebrew/bin/ffmpeg\n\"/usr/lib/a b\"\nit can't open 'cup' or 'pen'";
+  expect(scrub(useful)).toBe(useful);
+});

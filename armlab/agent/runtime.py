@@ -229,6 +229,7 @@ class AgentRuntime:
                 **self._mode_info_locked(),
                 "setup_cancel": self._wizard is not None and self._setup_profile is not None,
                 "setup_profile": self._setup_profile,
+                "setup_id": None if self._wizard is None else self._wizard.id,
                 "sim_switch_available": switch_available,
                 "sim_switch": switch_reason,
             }

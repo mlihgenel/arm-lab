@@ -632,11 +632,11 @@ const setupMixin = {
       calPose = { follower: Object.create(null), leader: Object.create(null), moving: "" };
     },
     // K3a: write a calibration file to the motors (the follower goes limp while torque is off).
-    async setupWriteFile(role, id) {
+    async setupWriteFile({ role, id, path }) {
       const s = this.setup;
       s.writing[role] = true;
       s.checkError[role] = "";
-      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id }, 60000);
+      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id, path }, 60000);
       s.writing[role] = false;
       s.writeAsk = null;
       if (!r.ok) { s.checkError[role] = r.error; return; }

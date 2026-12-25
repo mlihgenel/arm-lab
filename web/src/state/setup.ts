@@ -4,7 +4,7 @@ import type { Config } from "./config";
 import { usePanel } from "./panel";
 import {
   busy, camerasToSave, canPreview, nextWhy, ROLES, savedName, STEPS,
-  type Camera, type Check, type Device, type Files, type Ports, type Role, type SetupState, type Step,
+  type CalibFile, type Camera, type Check, type Device, type Files, type Ports, type Role, type SetupState, type Step,
 } from "./setupRules";
 
 // The setup of a device: what was found so far, and the requests that find it. Nothing here moves
@@ -19,9 +19,9 @@ const nothing: SetupState = {
 export const useSetup = create<SetupState>(() => nothing);
 const get = useSetup.getState;
 export const setSetup = (change: Partial<SetupState>) => useSetup.setState(change);
-export type Entered = Pick<Config, "generation" | "mode" | "setup_cancel" | "setup_profile">;
+export type Entered = Pick<Config, "generation" | "mode" | "setup_cancel" | "setup_profile" | "setup_id">;
 
-let session = 0, keys = 0;
+let session = 0, keys = 0, setupId: string | undefined;
 export function resetSetup() { session++; useSetup.setState(nothing, true); }
 
 /** Only the tab in control works on a running setup. */
@@ -54,14 +54,15 @@ const KEPT = "armlab.setup";
 useSetup.subscribe(({ generation, step, mode, name, updateName, ids, cameras }) => {
   if (generation === null) return;
   const drafts = cameras.map((camera) => ({ ...camera, image: "", busy: false }));
-  try { sessionStorage.setItem(KEPT, JSON.stringify({ generation, step, mode, name, updateName, ids, cameras: drafts })); } catch { /* it starts anew then */ }
+  try { sessionStorage.setItem(KEPT, JSON.stringify({ setupId, step, mode, name, updateName, ids, cameras: drafts })); } catch { /* it starts anew then */ }
 });
-function kept(generation: number): Partial<SetupState> {
+function kept(): Partial<SetupState> {
   try {
-    const found = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as SetupState | null;
-    if (found?.generation !== generation || !STEPS.includes(found.step) || !Array.isArray(found.cameras)) return {};
+    const found = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as (SetupState & { setupId?: string }) | null;
+    if (!found || !setupId || found.setupId !== setupId || !STEPS.includes(found.step) || !Array.isArray(found.cameras)) return {};
     keys = Math.max(keys, ...found.cameras.map(({ key }) => key));
-    return found;
+    const { step, mode, name, updateName, ids, cameras } = found;
+    return { step, mode, name, updateName, ids, cameras };
   } catch { return {}; }
 }
 const blank = (index: number): Camera => ({
@@ -69,14 +70,15 @@ const blank = (index: number): Camera => ({
 });
 
 /** Another setup of the agent: starts from the device that is set up again, or from what this tab had. */
-export async function enterSetup({ generation, setup_cancel: rerun = false, setup_profile: device }: Entered) {
+export async function enterSetup({ generation, setup_cancel: rerun = false, setup_profile: device, setup_id }: Entered) {
   resetSetup();
+  setupId = setup_id ?? undefined; // generations count from the start again when the agent does
   const mine = session;
   setSetup({
     rerun, ...(device && {
       mode: "update", updateName: device.name, name: device.name, ids: { follower: device.robot?.id ?? "", leader: device.teleop?.id ?? "" }, folder: device.calibration_dir ?? "",
       cameras: Object.entries(device.cameras ?? {}).map(([name, camera], index) => ({ ...blank(index), ...camera, fps: camera.fps ?? 30, path: String(camera.path ?? ""), name, auto: true })),
-    }), ...kept(generation), generation,
+    }), ...kept(), generation,
   });
   await Promise.all([refreshPorts(), loadCameras(), loadFiles()]);
   if (mine === session && (get().step === "calibration" || get().step === "save")) await arrive(get().step);
@@ -179,8 +181,8 @@ export async function setId(role: Role, id: string) { arm("ids", role, id); awai
 async function readArms() {
   const mine = session;
   for (const role of ROLES) {
-    const { roles, checks, checkError, checking, step } = get();
-    if (mine !== session || (step !== "calibration" && step !== "save")) return;
+    const { roles, checks, checkError, checking, step, limp } = get();
+    if (mine !== session || limp || (step !== "calibration" && step !== "save")) return;
     if (roles[role] && !checks[role] && !checkError[role] && !checking[role]) await checkArm(role);
   }
 }
@@ -198,12 +200,12 @@ export async function checkArm(role: Role) {
   if (check) await checkSpan();
 }
 /** The follower goes limp while values are written: the page asks first. */
-export async function writeFile(role: Role, id: string) {
+export async function writeFile(role: Role, { id, path }: Pick<CalibFile, "id" | "path">) {
   if (get().writing[role]) return;
   const mine = session;
   arm("writing", role, true);
   arm("checkError", role, "");
-  const written = await send<object>("calibration/write", { role, id }, 60_000, (why) => arm("checkError", role, why));
+  const written = await send<object>("calibration/write", { role, id, path }, 60_000, (why) => arm("checkError", role, why));
   if (mine !== session) return;
   arm("writing", role, false);
   if (written) await checkArm(role);
@@ -229,7 +231,9 @@ async function loadDevices() {
   if (!answer) return;
   const devices = answer.devices.filter(({ valid }) => valid), same = devices.find((device) => device.same_arms);
   setSetup({ devices });
-  if (get().updateName) return; // chosen before
+  const { rerun, updateName } = get();
+  if (rerun || devices.some(({ name }) => name === updateName)) return; // chosen before
+  if (updateName) setSetup({ mode: "new" }); // that one is gone
   const first = same ?? devices.find(({ name }) => name === answer.default) ?? devices[0];
   setSetup({ updateName: first?.name ?? "", ...(same && { mode: "update" }) });
 }

@@ -17,6 +17,7 @@ import concurrent.futures
 import json
 import logging
 import platform
+import secrets
 import subprocess
 import sys
 import threading
@@ -292,6 +293,7 @@ class Wizard:
         port_poll_s: float = PORT_POLL_S,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self.id = secrets.token_hex(8)  # generations count from 0 again after a restart
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
         self._camera_list = camera_list or cli_setup.cameras
@@ -313,6 +315,8 @@ class Wizard:
         self._session: calibsession.Session | None = None
         self._calibration_lock = threading.RLock()
         self._last_session: calibsession.Session | None = None  # how the last one ended
+        self._writing = threading.Lock()  # held while a file is written to the motors
+        self._stops: list[str] = []  # why, for each stop so far
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
         self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
         self._lock = threading.Lock()
@@ -885,20 +889,48 @@ class Wizard:
 
     def emergency(self, reason: str) -> None:
         """An emergency stop or a closed panel: end a running calibration (port closed, no file
-        changed). The follower's torque is already off while it calibrates."""
+        changed). The follower's torque is already off while it calibrates. Returns when nothing
+        touches an arm any more."""
+        self._stops.append(reason)
         with self._calibration_lock:
             if self._session is not None:
                 log.warning("calibration stopped: %s", reason)
                 self.calibrate_cancel(reason)
+        with self._writing:  # it ends at its next step
+            pass
 
-    def write_calibration_file(self, role: str, calib_id: str) -> dict[str, Any]:
+    def _file_to_write(self, role: str, calib_id: str, path: str | None) -> Path:
+        """The file at ``path``, one of the list; without it the only one of that name. Folders
+        can hold files of one name with other values: which one is meant is never guessed."""
+        known = [f.path for f in calibfiles.find(role, self._extra_dirs) if f.id == calib_id]
+        if path is not None:
+            known = [one for one in known if str(one) == path]
+        if not known:
+            raise WizardError(f"no calibration file called {calib_id!r}")
+        try:
+            differ = len({one.read_bytes() for one in known}) > 1
+        except OSError as exc:
+            raise WizardError(f"a file called {calib_id!r} cannot be read: {exc}") from exc
+        if differ:
+            raise WizardError(
+                f"more than one calibration file is called {calib_id!r}, with other values: "
+                "reload the page, read the arm and choose one"
+            )
+        return known[0]
+
+    def write_calibration_file(
+        self, role: str, calib_id: str, path: str | None = None
+    ) -> dict[str, Any]:
         """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
         The follower goes limp while its torque is off."""
+        stops = len(self._stops)
+
+        def go_on() -> None:
+            if len(self._stops) > stops:
+                raise WizardError(f"{self._stops[-1]}: {calib_id} was not written to the {role}")
+
         port = self._arm(role)
-        known = {f.id: f.path for f in calibfiles.find(role, self._extra_dirs)}
-        source = self._matched[role].get(calib_id) or known.get(calib_id)
-        if source is None:
-            raise WizardError(f"no calibration file called {calib_id!r}")
+        source = self._file_to_write(role, calib_id, path)
         try:
             data = json.loads(Path(source).read_text(encoding="utf-8"))
             calibcheck.load_file(Path(source))  # every joint has its fields
@@ -918,10 +950,13 @@ class Wizard:
         if not self._bus_lock.acquire(blocking=False):
             raise WizardError("an arm is in use already (a reading or a calibration)")
         bus = None
+        self._writing.acquire()
         try:
             bus = self._calib_bus(role, port.device, port.serial_number)
             bus.open()
-            calibsession.write_to_motors(bus, calibration, role)
+            calibsession.write_to_motors(bus, calibration, role, go_on)
+        except WizardError:
+            raise
         except calibsession.CalibrationError as exc:
             raise WizardError(str(exc)) from exc
         except Exception as exc:
@@ -934,6 +969,7 @@ class Wizard:
                 self._release_failed = True
                 raise WizardError(f"could not close the calibration bus: {exc}") from exc
             finally:
+                self._writing.release()
                 self._bus_lock.release()
         self._matched[role] = {calib_id: Path(source)}
         log.warning("%s: calibration %s written to the motors from %s", role, calib_id, source)

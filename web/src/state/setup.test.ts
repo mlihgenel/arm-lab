@@ -114,8 +114,8 @@ test("a tab without control reads no arm by itself", async () => {
 });
 test("a file is written to the motors, and what they hold then is read", async () => {
   bothArms();
-  await writeFile("leader", "old");
-  expect(agent.posts.map(({ path, body }) => [path.split("/").at(-1), body])).toEqual([["write", { role: "leader", id: "old" }], ["check", { role: "leader" }]]);
+  await writeFile("leader", files(["old", false])[0]!);
+  expect(agent.posts.map(({ path, body }) => [path.split("/").at(-1), body])).toEqual([["write", { role: "leader", id: "old", path: "/calib/old.json" }], ["check", { role: "leader" }]]);
 });
 test("the device that uses these arms is offered for an update", async () => {
   bothArms();
@@ -146,14 +146,24 @@ test("setting up a device again starts from what it has and can only update it",
 });
 test("a page that is loaded again comes back to the same step", async () => {
   bothArms(); agent.found = [found("front", 640)];
+  await enterSetup({ generation: 1, mode: "setup", setup_id: "a" });
   await findCameras(); await goTo("cameras"); setSetup({ name: "bench" });
   resetSetup();
-  await enterSetup({ generation: 1, mode: "setup" });
+  await enterSetup({ generation: 1, mode: "setup", setup_id: "a" });
   expect(get()).toMatchObject({ step: "cameras", name: "bench" });
   expect(get().cameras.map(({ name, image }) => [name, image])).toEqual([["front", ""]]); // the picture is not kept
   resetSetup();
-  await enterSetup({ generation: 5, mode: "setup" }); // another setup
+  await enterSetup({ generation: 1, mode: "setup", setup_id: "b" }); // the agent was started again, and counts from the start
   expect(get()).toMatchObject({ step: "ports", cameras: [] });
+});
+test("a device that is not in the list any more is not updated by a choice from before", async () => {
+  bothArms(); setSetup({ mode: "update", updateName: "gone" });
+  agent.answer["/api/setup/devices"] = { devices: [{ name: "lab", valid: true, same_arms: false }], default: null };
+  await goTo("save");
+  expect(get()).toMatchObject({ mode: "new", updateName: "lab" }); // to be chosen again
+  setSetup({ mode: "update" });
+  await goTo("save");
+  expect(get()).toMatchObject({ mode: "update", updateName: "lab" });
 });
 test("an answer for the setup before this one changes nothing", async () => {
   let give!: (answer: Response) => void;
@@ -168,7 +178,7 @@ test("a tab without control sends no change", async () => {
   bothArms(); addCamera(); setCamera(get().cameras[0]!.key, { path: "0" });
   agent.posts = [];
   usePanel.setState({ status: { ...usePanel.getState().status!, operator: false } });
-  await identify("follower", "start"); await resetPorts(); await findCameras(); await preview(get().cameras[0]!.key); await writeFile("follower", "old"); await addFolder("/x");
+  await identify("follower", "start"); await resetPorts(); await findCameras(); await preview(get().cameras[0]!.key); await writeFile("follower", files(["old", false])[0]!); await addFolder("/x");
   expect(agent.posts).toEqual([]);
   expect(get()).toMatchObject({ portBusy: false, finding: false, writing: { follower: false } });
   expect(get().cameras[0]!.busy).toBe(false);

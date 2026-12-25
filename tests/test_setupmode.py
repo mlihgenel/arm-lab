@@ -873,6 +873,106 @@ def test_writing_a_file_to_the_motors_then_reading_it_back_matches(wizard, bench
         wizard.write_calibration_file("leader", "nope")
 
 
+def two_files_of_one_name(bench, dirs, wizard):
+    """`same` in LeRobot's folder and in a folder that was added, with other values in each."""
+    from tests.test_calibcheck import write
+
+    find_both(wizard)
+    paths = {}
+    for folder, less in ((dirs / "calib", 50), (dirs / "extra", 70)):
+        values = {j: {**v, "range_max": v["range_max"] - less} for j, v in bench.MOTORS.items()}
+        write(folder, "follower", "same", values)
+    wizard.add_calibration_dir(str(dirs / "extra"))
+    for file in wizard.check_calibration("follower")["files"]:
+        less = 70 if str(dirs / "extra") in file["path"] else 50
+        paths[less] = file["path"]
+    return paths
+
+
+def test_of_two_files_with_one_name_the_one_that_was_pressed_is_written(
+    client, wizard, bench, dirs
+):
+    paths = two_files_of_one_name(bench, dirs, wizard)
+    for less, path in paths.items():
+        body = {"role": "follower", "id": "same", "path": path}
+        assert client.post("/api/setup/calibration/write", json=body).status_code == 200
+        held = bench.written["follower"]["shoulder_pan"]["range_max"]
+        assert held == bench.MOTORS["shoulder_pan"]["range_max"] - less
+
+
+def test_a_name_that_two_files_have_is_not_guessed(wizard, bench, dirs):
+    paths = two_files_of_one_name(bench, dirs, wizard)
+    with pytest.raises(WizardError, match="more than one"):
+        wizard.write_calibration_file("follower", "same")
+    with pytest.raises(WizardError, match="no calibration file"):  # only a file of the list
+        wizard.write_calibration_file("follower", "same", str(dirs / "elsewhere" / "same.json"))
+    with pytest.raises(WizardError, match="no calibration file"):
+        wizard.write_calibration_file("follower", "other", paths[50])
+    assert "follower" not in bench.written
+    # Two copies of the same values: it does not matter which one.
+    Path(paths[70]).write_text(Path(paths[50]).read_text("utf-8"), "utf-8")
+    assert wizard.write_calibration_file("follower", "same")["written"]
+
+
+@pytest.mark.parametrize("step", ["open", "prepare"])
+def test_an_emergency_stop_keeps_a_file_from_being_written(wizard, bench, dirs, monkeypatch, step):
+    """The stop is answered only when nothing touches the arm any more, and nothing is written."""
+    import threading
+
+    paths = two_files_of_one_name(bench, dirs, wizard)
+    reached, go_on, events = threading.Event(), threading.Event(), []
+    plain = bench.calib_bus
+
+    def watched(bus, name):
+        real = getattr(bus, name)
+
+        def call(*given):
+            events.append(name)
+            if name == step:
+                reached.set()
+                assert go_on.wait(5)
+            return real(*given)
+
+        setattr(bus, name, call)
+
+    def bus_of(*args):
+        bus = plain(*args)
+        for name in ("open", "prepare", "write", "close"):
+            watched(bus, name)
+        return bus
+
+    monkeypatch.setattr(wizard, "_calib_bus", bus_of)
+    said = []
+
+    def write():
+        try:
+            wizard.write_calibration_file("follower", "same", paths[50])
+        except WizardError as exc:
+            said.append(str(exc))
+
+    writing = threading.Thread(target=write)
+    writing.start()
+    assert reached.wait(5)
+    worker = SetupWorker(wizard)
+    stop = threading.Thread(target=lambda: events.append(worker.request_estop("e").result().type))
+    stop.start()
+    stop.join(0.2)
+    assert stop.is_alive()  # not answered while the arm is still being touched
+    go_on.set()
+    writing.join(5)
+    stop.join(5)
+    assert "write" not in events and "follower" not in bench.written
+    assert events[-2:] == ["close", "ack"]
+    assert ("prepare" in events) == (step == "prepare")
+    assert "Emergency stop" in said[0] and "not written" in said[0]
+    monkeypatch.setattr(wizard, "_calib_bus", plain)
+    assert wizard.write_calibration_file("follower", "same", paths[50])["written"]  # tried again
+
+
+def test_each_setup_has_an_id_of_its_own(bench):
+    assert bench.wizard().id != bench.wizard().id
+
+
 def test_after_a_calibration_reading_the_arm_matches_the_new_file(wizard, dirs):
     import time
 

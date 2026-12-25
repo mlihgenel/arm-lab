@@ -75,6 +75,8 @@ export const setupText = {
   writeAsk: (id: string, role: string) => `Write “${id}” to the ${role}'s motors? ${role === "follower" ? "Hold the arm: it goes limp while the values are written. " : ""}The values now in the motors are replaced, then read back and compared. The file does not change.`,
   writeYes: (role: string) => (role === "follower" ? "I am holding it, write" : "Write it"),
   cancel: "Cancel",
+  calUnsure: "Waiting for the agent: the arm may be limp.",
+  calUnsureText: "The answer of the agent was lost. The arm may be limp: hold it, or put it down safely. The page asks again by itself.",
   calTitle: (role: string) => `Calibrate the ${role}`,
   calIntro: "These are LeRobot's own calibration steps. Until the last one no file is changed, and Cancel or the emergency stop ends it.",
   calSteps: { prepare: "Prepare", middle: "Middle pose", range: "Range of motion", save: "Save", saved: "Saved", stopped: "Stopped" } as Record<string, string>,

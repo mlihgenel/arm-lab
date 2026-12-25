@@ -155,6 +155,7 @@ def test_same_socket_and_credentials_across_save_and_cancel(runtime, monkeypatch
             assert status["operator"]
             cfg = client.get("/api/config", headers=operator).json()
             assert cfg["setup_cancel"] and cfg["setup_profile"]["name"] == "bench"
+            assert cfg["setup_id"] == runtime._wizard.id
             assert client.get("/api/setup/ports", headers=operator).json()["roles"]["follower"]
             assert not old._thread.is_alive()
             assert not old.follower.connected and not old.camera.connected

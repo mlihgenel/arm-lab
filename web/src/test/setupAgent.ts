@@ -10,7 +10,8 @@ export const profile = { name: "lab", robot: { id: "f7" }, teleop: { id: "l7" },
 
 export function setupAgent() {
   const agent = {
-    posts: [] as { path: string; body: Record<string, unknown> | undefined }[], refuse: {} as Record<string, string>, answer: {} as Record<string, unknown>,
+    posts: [] as { path: string; body: Record<string, unknown> | undefined }[], refuse: {} as Record<string, string>, lost: [] as string[], // no answer comes from these
+    answer: {} as Record<string, unknown>,
     ports: { ports: [port("f"), port("l")], roles: {}, pending: null, removed: {} } as Ports, found: [] as object[],
     checks: { follower: files(["old", false]), leader: files(["old", false]) } as Record<Role, CalibFile[]>, calibrating: { ok: true, state: "idle" } as Record<string, unknown>,
   };
@@ -25,6 +26,7 @@ export function setupAgent() {
     const path = url.split("?")[0]!, body = options?.body ? JSON.parse(options.body as string) : undefined;
     if (options?.method === "POST") agent.posts.push({ path, body });
     if (path === "/api/robot") return json(robot);
+    if (agent.lost.includes(path)) throw new TypeError("Failed to fetch");
     if (agent.refuse[path]) return json({ ok: false, error: agent.refuse[path] }, 400);
     const known: Record<string, () => unknown> = {
       "/api/setup/ports": () => agent.ports, "/api/setup/ports/identify": () => identify(body), "/api/setup/ports/reset": () => (agent.ports = { ...agent.ports, roles: {}, pending: null, removed: {} }),

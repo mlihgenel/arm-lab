@@ -723,7 +723,10 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
         return await wizard_answer(
-            "write_calibration_file", str(body.get("role", "")), str(body.get("id", ""))
+            "write_calibration_file",
+            str(body.get("role", "")),
+            str(body.get("id", "")),
+            None if body.get("path") is None else str(body["path"]),
         )
 
     @app.post("/api/setup/save")

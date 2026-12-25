@@ -120,6 +120,92 @@ test("the calibration that runs already is taken up by a page that is loaded aga
   await adoptCalibration();
   expect(get().role).toBeNull(); // over: nothing to take up
 });
+const bothFound = () => { agent.ports = { ...agent.ports, roles: { follower: port("f"), leader: port("l") } }; };
+/** The page is loaded again on the calibration step, and learns of the limp arm before the rest is read. */
+const enterAgain = async () => {
+  resetSetup();
+  await enterSetup({ generation: 1, mode: "setup", setup_id: "a" });
+  setSetup({ step: "calibration" });
+  resetSetup(); resetCalibration();
+  agent.posts = [];
+  await Promise.all([enterSetup({ generation: 1, mode: "setup", setup_id: "a" }), adoptCalibration()]);
+};
+const START = "/api/setup/calibrate/start", STATUS = "/api/setup/calibrate/status", CANCEL = "/api/setup/calibrate/cancel";
+const lostStart = async () => {
+  openCalibration("leader"); setCalibration({ held: true });
+  agent.lost = [START, STATUS];
+  await calibrateNext(joints);
+};
+test("when the answer to the start is lost the arm may be limp: nothing is left until the agent says how it is", async () => {
+  await lostStart();
+  expect(get()).toMatchObject({ role: "leader", unsure: true, busy: false });
+  expect(main().why).toMatch(/may be limp/);
+  await closeCalibration(); await goTo("cameras");
+  expect(get().role).toBe("leader");
+  expect(useSetup.getState()).toMatchObject({ limp: true, step: "calibration" });
+  agent.lost = []; agent.calibrating = session("ready");
+  await vi.advanceTimersByTimeAsync(600);
+  expect(get().unsure).toBe(false);
+  expect(calView(get().status)).toBe("middle"); // it had begun
+});
+test("a start that never came to the agent is over when the agent says so", async () => {
+  await lostStart();
+  await vi.advanceTimersByTimeAsync(1200); // asked again, without an answer
+  expect(get().unsure).toBe(true);
+  agent.lost = []; agent.calibrating = { ok: true, state: "idle" };
+  await vi.advanceTimersByTimeAsync(600);
+  expect(get()).toMatchObject({ unsure: false, status: null });
+  expect(useSetup.getState().limp).toBe(false);
+  await closeCalibration();
+  expect(get().role).toBeNull();
+});
+test("Cancel works while it is not known whether the arm is limp", async () => {
+  await lostStart();
+  agent.lost = [STATUS]; agent.answer[CANCEL] = { ok: true, state: "idle" };
+  await cancelCalibration();
+  expect(agent.posts.at(-1)!.path).toBe(CANCEL);
+  expect(get().role).toBeNull();
+  expect(useSetup.getState().limp).toBe(false);
+});
+test("a cancel without an answer does not close the page over a limp arm", async () => {
+  await lostStart();
+  agent.lost = [STATUS, CANCEL];
+  await cancelCalibration();
+  expect(get()).toMatchObject({ role: "leader", unsure: true });
+});
+test("while the start is on its way the other steps are closed", async () => {
+  openCalibration("leader"); setCalibration({ held: true });
+  answer("start", "ready");
+  const going = calibrateNext(joints);
+  expect(useSetup.getState().limp).toBe(true);
+  await going;
+});
+test("an arm that is followed already is not asked about twice", async () => {
+  openCalibration("leader"); setCalibration({ held: true });
+  answer("start", "ready"); await calibrateNext(joints);
+  const before = asked();
+  await adoptCalibration();
+  expect(asked()).toBe(before);
+});
+test("nothing is asked while the setup is saved or left: the agent is about to change", async () => {
+  const before = asked();
+  for (const change of [{ saving: true }, { saving: false, exit: "save" as const }, { exit: "cancel" as const }]) { setSetup(change); await adoptCalibration(); }
+  expect(asked()).toBe(before);
+});
+test("a limp arm holds its port: neither arm is read by itself", async () => {
+  bothFound();
+  agent.calibrating = session("ready");
+  await adoptCalibration();
+  await enterAgain();
+  expect(agent.posts).toEqual([]);
+});
+test("another tab calibrates the other arm: this one shows that arm", async () => {
+  openCalibration("follower"); setCalibration({ held: true });
+  agent.calibrating = session("recording");
+  await adoptCalibration();
+  expect(get()).toMatchObject({ role: "leader", held: false });
+  expect(useSetup.getState().limp).toBe(true);
+});
 test("two presses are one", async () => {
   openCalibration("leader"); setCalibration({ held: true });
   answer("start", "ready");

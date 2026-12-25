@@ -4,7 +4,7 @@ import { calibrateNext, cancelCalibration, closeCalibration, useCalibration } fr
 import { usePanel, useStatus } from "../../state/panel";
 import { useRobot } from "../../state/robot";
 import { beginSetup, goTo, leaveSetup, next, setupLocked, useSetup } from "../../state/setup";
-import { beginWhy, busy, calLive, calMain, needsCalibration, nextNote, nextWhy, STEPS } from "../../state/setupRules";
+import { beginWhy, busy, calMain, needsCalibration, nextNote, nextWhy, STEPS } from "../../state/setupRules";
 import { useReadSetup } from "../../state/setupSession";
 import { text } from "../../text/en";
 import { Button, Dialog, Panel } from "../../ui";
@@ -86,10 +86,10 @@ function Foot({ off, onLeave }: { off: boolean; onLeave?: () => void }) {
 
 function CalibrationFoot({ off }: { off: boolean }) {
   const calibration = useCalibration(), files = useSetup(({ files: all }) => all), joints = useRobot()?.joints;
-  const { status, busy: working } = calibration, { view, label, why } = calMain(calibration, files, joints ?? []);
+  const { busy: working } = calibration, limp = useSetup((setup) => setup.limp), { view, label, why } = calMain(calibration, files, joints ?? []);
   return (
     <footer className={css.foot}>
-      {view !== "saved" && <Button disabled={working || (off && calLive(status))} onClick={() => void (calLive(status) ? cancelCalibration() : closeCalibration())}>{view === "stopped" ? words.calChooseFile : words.cancel}</Button>}
+      {view !== "saved" && <Button disabled={working || (off && limp)} onClick={() => void (limp ? cancelCalibration() : closeCalibration())}>{view === "stopped" ? words.calChooseFile : words.cancel}</Button>}
       <p id="setup-why" role="status">{why}</p>
       <Button variant="primary" size="l" busy={working} disabled={why !== "" || !joints || (off && view !== "saved")} aria-describedby="setup-why"
         onClick={({ detail }) => { if (detail < 2 && joints) void calibrateNext(joints); }}>{label}</Button>
