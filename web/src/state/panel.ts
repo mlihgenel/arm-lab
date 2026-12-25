@@ -91,12 +91,13 @@ export async function start() {
     if (parsePairing(location.hash) !== null && get().access !== "open") location.reload();
   });
   const ticket = parsePairing(location.hash);
-  rememberLauncher(location.hash);
+  const { hash } = location;
   if (ticket !== null) history.replaceState(null, "", location.pathname);
   try { await openSession(ticket); } catch (error) {
     set({ access: (error as ApiError).status === 0 ? "unreachable" : "refused" });
     return;
   }
+  rememberLauncher(hash); // only from a link that the agent accepted
   set({ access: "open" });
   // A reloaded page finds its own old connection still open for a moment; later is too late.
   setTimeout(() => set({ mayTakeControl: false }), 3000);

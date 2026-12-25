@@ -326,3 +326,14 @@ test("the end of the log stays in sight until somebody scrolls up", () => {
   rerender(<Log>three</Log>);
   expect(box.scrollTop).toBe(100);
 });
+
+test.each(["merge_datasets", "delete_episodes"])("a cancelled %s says that its unfinished copy stays", async (kind) => {
+  jobs = [job({ kind })];
+  await open("#/activity");
+  await userEvent.click(await screen.findByRole("button", { name: "Cancel job" }));
+  expect(within(screen.getByRole("dialog")).getByText(/hidden folder/)).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).queryByText(/removed/)).toBeNull();
+  jobs = [job({ kind, state: "cancelled" })];
+  await act(async () => { await loadJobs(); });
+  expect(await screen.findByText(/hidden folder/)).toBeTruthy();
+});

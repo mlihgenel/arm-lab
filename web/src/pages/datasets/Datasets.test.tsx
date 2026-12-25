@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { resetDatasetsState, useDatasets } from "../../state/datasets";
-import { tellsItself } from "../../state/jobNews";
-import { resetJobs } from "../../state/jobs";
+import { tellsItself, watchFinishedJobs } from "../../state/jobNews";
+import { loadJobs, resetJobs } from "../../state/jobs";
+import { usePanel } from "../../state/panel";
 import { resetRecording, useRecording, type Dataset } from "../../state/recording";
 import { json, resetPanel } from "../../test/panel";
 import { mockBaseApi, renderDatasets } from "./fixtures";
@@ -219,6 +220,25 @@ describe("Datasets list and merge", () => {
     expect(tellsItself.get("m1")).toBe("done");
     unmount();
     expect(tellsItself.has("m1")).toBe(false);
+  });
+
+  test("a merge whose end was told on another page is not told again, and does not move the page", async () => {
+    let state = "running";
+    mockBaseApi((url) => (url === "/api/jobs" ? json({ ok: true, jobs: [{ id: "m1", kind: "merge_datasets", dataset: "pencil", state, progress: null, phase: null, message: null }] }) : null));
+    const off = watchFinishedJobs();
+    useDatasets.setState({ mergeJobId: "m1", mergeJobName: "pencil" });
+    location.hash = "#/operate";
+    await loadJobs();
+    state = "done";
+    await loadJobs();
+    location.hash = "#/datasets";
+    renderDatasets();
+    await screen.findByLabelText("Select pencil to merge");
+    await waitFor(() => expect(useDatasets.getState().mergeJobId).toBeNull());
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    off();
+    expect(usePanel.getState().notices.map(({ text }) => text)).toEqual(["Merge datasets finished: pencil"]);
+    expect(location.hash).toBe("#/datasets");
   });
 
   test("jobs that ended before the page was opened do not load the list again", async () => {

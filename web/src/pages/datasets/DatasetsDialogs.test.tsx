@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { resetDatasetsState } from "../../state/datasets";
-import { tellsItself } from "../../state/jobNews";
-import { resetJobs } from "../../state/jobs";
+import { tellsItself, watchFinishedJobs } from "../../state/jobNews";
+import { loadJobs, resetJobs, useJobs } from "../../state/jobs";
+import { usePanel } from "../../state/panel";
 import { resetRecording } from "../../state/recording";
 import { ack, json, resetPanel } from "../../test/panel";
 import { DialogSafety } from "../../ui";
@@ -211,6 +212,35 @@ describe("Datasets detail, dialogs and safety", () => {
     fireEvent.click(within(addDialog).getByRole("button", { name: "Add dataset" }));
     await within(addDialog).findByText(/Copying dataset in the background/);
     expect(tellsItself.get("imp-1")).toBe("all"); // the dialog tells the end: no message besides
+  });
+
+  test("a copy that ends at once is told only by its own window", async () => {
+    resetPanel({ operator: true });
+    const plan = { name: "ext", name_free: true, episodes: 4, frames: 120, fps: 30, bytes: 1000, files: 2, cameras: [], tasks: ["Grab"], warnings: [], training_problems: [], problems: [], free_bytes: 5e9, approval: "a" };
+    let started = false;
+    mockBaseApi((url) => {
+      if (url === "/api/import/folders") return json({ ok: true, path: "/data", parent: "/", shortcuts: [], folders: [{ name: "ext", path: "/data/ext", dataset: true }], truncated: false });
+      if (url === "/api/import/preview") return json({ ok: true, plan });
+      if (url === "/api/import") { started = true; return json({ ok: true, id: "imp-1" }, 202); }
+      if (url === "/api/jobs") return json({ ok: true, jobs: started ? [{ id: "imp-1", kind: "import_folder", dataset: "ext", state: "done", progress: 1, phase: null, message: null }] : [] });
+      return null;
+    });
+    location.hash = "#/datasets";
+    await loadJobs();
+    const off = watchFinishedJobs();
+    await loadJobs();
+    // The list with the finished job comes before React has shown the next step.
+    renderDatasets();
+    fireEvent.click(await screen.findByRole("button", { name: "Add dataset" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: /ext/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check dataset" }));
+    await within(dialog).findByText("LeRobot v3 dataset");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add dataset" }));
+    await waitFor(() => expect(useJobs.getState().jobs.map(({ state }) => state)).toEqual(["done"]));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    off();
+    expect(usePanel.getState().notices.filter(({ source }) => source === "job imp-1")).toEqual([]);
   });
 
   test("viewer without operator control sees disabled write buttons with why", async () => {

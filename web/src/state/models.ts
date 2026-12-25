@@ -5,6 +5,7 @@ import type { PanelStatus } from "../api/types.gen";
 import { useRoute } from "../routes";
 import { text } from "../text/en";
 import { refusal } from "./arm";
+import { loadJobs } from "./jobs";
 import { dismiss, notify, usePanel, useStatus } from "./panel";
 
 /** A finished training whose model can drive the arm, or the practice model of the mock arm (no dataset). */
@@ -76,6 +77,7 @@ export async function modelRequest(path: string, body: object = {}): Promise<boo
     return false;
   }
   dismiss(({ source }) => source === "models");
+  if (path.endsWith("/download")) void loadJobs(); // it is a job: the menu counts it, and its end is told
   await loadModels();
   return true;
 }

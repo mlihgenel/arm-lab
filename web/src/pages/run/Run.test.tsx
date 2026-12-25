@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { live } from "../../api/live";
 import { resetConfig } from "../../state/config";
-import { resetModels } from "../../state/models";
+import { modelRequest, resetModels } from "../../state/models";
 import { usePanel } from "../../state/panel";
 import { ack, front, json, resetPanel, robot, screenWidth, status } from "../../test/panel";
 
@@ -230,4 +230,9 @@ test("Operate links to Run while a model drives the arm", async () => {
   location.hash = "#/operate";
   await show({ state: "POLICY", job: { phase: "running", elapsed_s: 1, duration_s: 25 }, policy: policy() });
   expect(dock().getByRole("link", { name: "Go to Run" }).getAttribute("href")).toBe("#/run");
+});
+
+test("a download that begins here is among the jobs at once", async () => {
+  await modelRequest("aaa/download");
+  expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain("/api/jobs");
 });

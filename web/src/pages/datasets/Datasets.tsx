@@ -11,7 +11,7 @@ import {
 } from "../../state/datasets";
 import { every } from "../../state/every";
 import { JOB_ACTIVE, loadJobs, loadTargets, useJobs } from "../../state/jobs";
-import { useTellsItself } from "../../state/jobNews";
+import { useTellsItself, wasTold } from "../../state/jobNews";
 import { notify, usePanel, useSession, useStatus } from "../../state/panel";
 import { loadDatasets, useRecording, type Dataset } from "../../state/recording";
 import { text } from "../../text/en";
@@ -115,9 +115,10 @@ export default function Datasets({ open, remove }: Props) {
     }
     if (!mergeJobId || !trackedMergeJob) return;
     if (trackedMergeJob.state === "done") {
-      const createdName = mergeJobName;
+      const createdName = mergeJobName, late = wasTold(mergeJobId);
       clearTrackedMergeJob();
       void refreshDatasetsAndSummary().then(() => {
+        if (late) return; // it ended while another page was open
         const created = useRecording.getState().datasets.find((d) => d.name === createdName && d.root_kind === "write");
         notify({ tone: "ok", text: words.merge.done(createdName), source: "merge" });
         if (created) go(`datasets/${encodeURIComponent(created.dataset_id)}`);

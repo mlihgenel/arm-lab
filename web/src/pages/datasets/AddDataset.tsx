@@ -14,7 +14,7 @@ import {
   type ImportPlan,
   type ImportSourceRequest,
 } from "../../state/jobs";
-import { useTellsItself } from "../../state/jobNews";
+import { tellsItself, useTellsItself } from "../../state/jobNews";
 import { useSession } from "../../state/panel";
 import type { Dataset } from "../../state/recording";
 import { text } from "../../text/en";
@@ -189,6 +189,7 @@ export function AddDataset({ datasets, onClose, onOpened }: Props) {
     try {
       const id = await startImport({ ...reviewed, name: trimmedName, approval: plan.approval });
       if (!mounted.current) return;
+      tellsItself.set(id, "all"); // before the first list with it can come
       setJobId(id);
       setJobName(trimmedName);
       refreshedFor.current = null;

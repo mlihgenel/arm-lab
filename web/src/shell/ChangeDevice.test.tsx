@@ -18,6 +18,8 @@ test("leads back to the device list, but not away from an arm that is connected"
   const become = (over: Parameters<typeof status>[0]) => act(() => usePanel.setState({ status: status(over) }));
   become({ state: "DISCONNECTED", transitioning: true });
   expect(link()).toBeNull();
+  become({ state: "DISCONNECTED", switch: { step: "connecting", to: "sim", message: null } as never });
+  expect(link()).toBeNull(); // between two arms: neither is connected for a moment
   become({ state: "DISCONNECTED" });
   expect(link()).toHaveAttribute("href", "http://127.0.0.1:8790/");
   become({ state: "DISCONNECTED", mode: "setup" });

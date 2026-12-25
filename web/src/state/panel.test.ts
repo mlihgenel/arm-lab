@@ -39,3 +39,24 @@ test("a press while the stop is on its way does not start a second one", async (
   await first;
   expect(usePanel.getState().estop).toBe("confirmed");
 });
+
+test("an accepted link brings where the device list is", async () => {
+  vi.stubGlobal("WebSocket", class { close() {} });
+  fetch.mockImplementation(async () => json({ tab: "t", proof: "p" }));
+  location.hash = "#pair=good&launcher=8791";
+  const { start } = await import("./panel");
+  await start();
+  expect(usePanel.getState().access).toBe("open");
+  expect(sessionStorage.getItem("armlab.launcher-port")).toBe("8791");
+  expect(location.hash).toBe("");
+});
+
+test("a link that is refused does not change where the device list is", async () => {
+  sessionStorage.setItem("armlab.launcher-port", "8790");
+  fetch.mockImplementation(async () => json({ error: "no" }, 401));
+  location.hash = "#pair=bad&launcher=12345";
+  const { start } = await import("./panel");
+  await start();
+  expect(usePanel.getState().access).toBe("refused");
+  expect(sessionStorage.getItem("armlab.launcher-port")).toBe("8790");
+});
