@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -519,6 +520,46 @@ def test_windows_only_a_missing_pid_is_proof_that_a_process_is_gone(monkeypatch,
     monkeypatch.setattr(ctypes, "get_last_error", lambda: error, raising=False)
     assert oscompat._process_record(1234) is expected
     assert oscompat.pid_alive(1234) is expected
+
+
+class _Ps:
+    """What `ps` says, one answer after the other; the last one stays."""
+
+    def __init__(self, *lines):
+        self.lines = list(lines)
+
+    def __call__(self, *args, **kwargs):
+        line = self.lines.pop(0) if len(self.lines) > 1 else self.lines[0]
+        return subprocess.CompletedProcess(args, 0, stdout=line + "\n", stderr="")
+
+
+_BORN = "Sat Dec 26 00:50:00 2026"
+_NO_COMMAND_YET = f"S    {_BORN} (python3.12)"  # macOS, for a moment after a program starts
+_RUNNER = f"S    {_BORN} python run_module.py armlab.jobs.runner"
+
+
+@pytest.mark.skipif(oscompat.WINDOWS, reason="no ps there")
+def test_a_program_whose_command_cannot_be_read_yet_is_not_taken_for_another(monkeypatch):
+    monkeypatch.setattr(oscompat.subprocess, "run", _Ps(_NO_COMMAND_YET))
+    assert oscompat.same_process(1234, "armlab.jobs.runner", _BORN) is None
+    monkeypatch.setattr(oscompat.subprocess, "run", _Ps(f"Z    {_BORN} (python3.12)"))
+    assert oscompat.same_process(1234, "armlab.jobs.runner", _BORN) is False  # it has ended
+    monkeypatch.setattr(oscompat.subprocess, "run", _Ps(f"S    {_BORN} vim (notes)"))
+    assert oscompat.same_process(1234, "armlab.jobs.runner", _BORN) is False  # another program
+
+
+@pytest.mark.skipif(oscompat.WINDOWS, reason="no ps there")
+def test_a_new_program_is_asked_again_until_its_command_can_be_read(monkeypatch):
+    monkeypatch.setattr(oscompat.subprocess, "run", _Ps(_NO_COMMAND_YET, _NO_COMMAND_YET, _RUNNER))
+    assert oscompat.process_identity(1234, "armlab.jobs.runner") == _BORN
+
+
+@pytest.mark.skipif(oscompat.WINDOWS, reason="no ps there")
+def test_a_command_that_stays_unreadable_does_not_hold_up_the_start(monkeypatch):
+    monkeypatch.setattr(oscompat.subprocess, "run", _Ps(_NO_COMMAND_YET))
+    began = time.monotonic()
+    assert oscompat.process_identity(1234, "armlab.jobs.runner") is None
+    assert time.monotonic() - began < 3
 
 
 def test_the_command_line_busy_check_also_counts_an_unreadable_runner_as_alive(

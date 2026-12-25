@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import ntpath
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -133,7 +134,10 @@ def _process_record(pid: int) -> tuple[str, str] | bool:
         return True
     if fields[0].startswith("Z"):
         return False
-    return (" ".join(fields[1:6]), fields[6].strip())
+    command = fields[6].strip()
+    if re.fullmatch(r"\([^()]*\)", command):
+        return True  # macOS has only the name of a program that starts just now, or ends
+    return (" ".join(fields[1:6]), command)
 
 
 def module_command(name: str) -> list[str]:
@@ -143,8 +147,13 @@ def module_command(name: str) -> list[str]:
 
 
 def process_identity(pid: int, command_fragment: str) -> str | None:
-    """Identify a live process. On POSIX also require the expected command and arguments."""
-    record = _process_record(pid)
+    """Identify a live process. On POSIX also require the expected command and arguments.
+
+    It is asked about programs that were started a moment ago: what cannot be read yet is
+    asked again, for up to a second."""
+    end = time.monotonic() + 1.0
+    while (record := _process_record(pid)) is True and time.monotonic() < end:
+        time.sleep(0.02)
     if isinstance(record, bool):
         return None
     identity, command = record
