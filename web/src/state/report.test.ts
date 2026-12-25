@@ -49,6 +49,37 @@ test("names with spaces, escaped quotes and short addresses are taken out too", 
   expect(clean).not.toContain("C:~");
 });
 test("versions, times and the system's own folders are no addresses and no names", () => {
-  const useful = "driver version 1.2.3.4\nfirmware v3.10.0.1\n03:04:05 done\nstd::abs failed\nlistening on ::1\n/opt/homebrew/bin/ffmpeg\n\"/usr/lib/a b\"\nit can't open 'cup' or 'pen'";
+  const useful = "versions 1.2.3.4\ndriver version 1.2.3.4\nfirmware v3.10.0.1\n03:04:05 done\nstd::abs failed\nlistening on ::1\n/opt/homebrew/bin/ffmpeg\n\"/usr/lib/a b\"\nit can't open 'cup' or 'pen'";
   expect(scrub(useful)).toBe(useful);
+});
+test("compound credential keys, multi-part cookies, UNC paths and opposite-quote paths are scrubbed", () => {
+  const creds = scrub("access_token=abc123&refresh_token=random-secret; api_key=abcXYZ; Cookie: session=first; csrftoken=second");
+  for (const leak of ["abc123", "random-secret", "abcXYZ", "session=first", "csrftoken", "second"]) {
+    expect(creds).not.toContain(leak);
+  }
+  expect(creds).toContain("access_token=…");
+  expect(creds).toContain("refresh_token=…");
+  expect(creds).toContain("api_key=…");
+  expect(creds).toContain("Cookie: …");
+
+  const paths = scrub('file "\\\\server\\share\\private_dataset"; file "/mnt/O\'Neil Project/private_dataset"; open \\\\nas\\lab\\secret_run');
+  for (const leak of ["server", "share", "private_dataset", "O'Neil", "Neil", "Project", "nas", "secret_run"]) {
+    expect(paths).not.toContain(leak);
+  }
+  expect(paths).toBe('file "…"; file "…"; open …');
+});
+test("scrub stays linear on long adversarial inputs", () => {
+  const start = performance.now();
+  const ugly = [
+    "a_".repeat(25_000),
+    "token_".repeat(8_000),
+    "\"\\\\a\\\\".repeat(5_000),
+    ":".repeat(30_000) + "a",
+    " ".repeat(30_000) + "versions 1.2.3.4",
+    "Cookie: " + "a=1; ".repeat(5_000),
+  ].join("\n");
+  const out = scrub(ugly);
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(out).toContain("versions 1.2.3.4");
+  expect(out).not.toContain("a=1;");
 });
