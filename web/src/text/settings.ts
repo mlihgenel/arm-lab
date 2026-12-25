@@ -36,7 +36,7 @@ export const settingsText = {
   limit: "Most that one training may cost", limitHint: "Every training still shows its cost and asks before it starts.", limitBad: "Enter an amount from 0.01 to 1000.",
   raiseTitle: "Raise the limit?", raiseText: (from: string, to: string) => `One training may then cost up to $${to} instead of $${from}.`, raise: (to: string) => `Raise to $${to}`,
   targets: "SSH computers", targetsHint: "Datasets can be sent to these. To add or change one, edit targets.yaml on the computer of the arm.", noTargets: "None yet.",
-  deviceName: "Device", deviceFile: "Device file", controlRate: "Control rate", setup: "Run setup again", setupHint: "Ports, cameras and calibration. Setup is still in the current panel.", otherDevice: "To use another device, run this on the computer of the arm:",
+  deviceName: "Device", deviceFile: "Device file", controlRate: "Control rate", setup: "Run setup again", setupHint: "Ports, cameras and calibration.",
   safetyHint: "To change these, edit safety.yaml on the computer of the arm.", estop: "Emergency stop", estops: { hold: "The arm holds its place", torque_off: "The motors let go, and the arm drops" } as Record<string, string>,
   temperature: "Servo temperature", follower: "Follower voltage", leader: "Leader voltage", limits: (warn: unknown, stop: unknown, unit: string) => `warns at ${warn} ${unit}, stops at ${stop} ${unit}`, unknown: "Not set",
 };

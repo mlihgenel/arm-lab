@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { estop as sendEstop } from "../api/commands";
 import { ApiError } from "../api/http";
-import { changeControl, openSession, parsePairing } from "../api/session";
+import { changeControl, openSession, parsePairing, rememberLauncher } from "../api/session";
 import { connectStatus } from "../api/status";
 import type { PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
@@ -91,6 +91,7 @@ export async function start() {
     if (parsePairing(location.hash) !== null && get().access !== "open") location.reload();
   });
   const ticket = parsePairing(location.hash);
+  rememberLauncher(location.hash);
   if (ticket !== null) history.replaceState(null, "", location.pathname);
   try { await openSession(ticket); } catch (error) {
     set({ access: (error as ApiError).status === 0 ? "unreachable" : "refused" });

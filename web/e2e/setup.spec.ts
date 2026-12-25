@@ -34,7 +34,8 @@ async function toRange(page: Page, role: string) {
 test("a new computer: ports, cameras, calibration and the first connection", async ({ page, agent }) => {
   test.setTimeout(120_000);
   const problems = watch(page);
-  await page.goto(agent.link());
+  await page.goto(`${agent.link()}&launcher=8790`);
+  await expect(page.getByRole("link", { name: "Change device" })).toHaveAttribute("href", "http://127.0.0.1:8790/");
   await expect(page.getByRole("heading", { name: "Which USB port is each arm on?" })).toBeVisible();
   await fits(page, "ports");
   await findPorts(page);

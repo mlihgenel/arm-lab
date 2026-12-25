@@ -1,4 +1,5 @@
 import { text } from "../../text/en";
+import { ChangeDevice } from "../../shell/ChangeDevice";
 import { Panel } from "../../ui";
 import type { Limits } from "../../state/settings";
 import type { Part } from "./DeviceSections";
@@ -21,7 +22,7 @@ export function Device({ data: { device } }: Part) {
       <Rows rows={[[words.deviceFile, device.path ?? words.unknown], [words.controlRate, `${device.teleop_hz} Hz`]]} />
       <p><a href="#/setup">{words.setup}</a></p>
       <p className={css.hint}>{words.setupHint}</p>
-      <p>{words.otherDevice}<br /><code className={css.path}>armlab open --choose</code></p>
+      <ChangeDevice />
     </Panel>
   );
 }

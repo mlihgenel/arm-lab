@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { json } from "../test/panel";
 import { ApiError, api } from "./http";
-import { openSession, parsePairing } from "./session";
+import { launcherUrl, openSession, parsePairing, rememberLauncher } from "./session";
 
 beforeEach(() => sessionStorage.clear());
 
@@ -9,6 +9,21 @@ test("the pairing ticket is read with or without a launcher port", () => {
   expect(parsePairing("#pair=abc")).toBe("abc");
   expect(parsePairing("#pair=abc&launcher=8100")).toBe("abc");
   expect(parsePairing("#/record")).toBeNull();
+});
+
+test("the device list of `armlab open` is remembered through a reload, and forgotten with a link that has none", () => {
+  rememberLauncher("#pair=abc&launcher=8790");
+  expect(launcherUrl()).toBe("http://127.0.0.1:8790/");
+  rememberLauncher("#/settings"); // a reload
+  expect(launcherUrl()).toBe("http://127.0.0.1:8790/");
+  rememberLauncher("#pair=def");
+  expect(launcherUrl()).toBeNull();
+});
+test("only a port number is taken from the link: the address is always this computer", () => {
+  for (const bad of ["evil.example", "0", "70000", "80@evil.example", "8790/x", "-1", ""]) {
+    rememberLauncher(`#pair=abc&launcher=${bad}`);
+    expect(launcherUrl(), bad).toBeNull();
+  }
 });
 
 test("requests after pairing carry the tab, and a reload proves the browser", async () => {

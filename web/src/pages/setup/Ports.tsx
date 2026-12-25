@@ -1,4 +1,6 @@
 import { RefreshCw } from "lucide-react";
+import { launcherUrl } from "../../api/session";
+import { ChangeDevice } from "../../shell/ChangeDevice";
 import { identify, refreshPorts, resetPorts } from "../../state/setup";
 import { portCard, portLabel, ROLES, type Role, type SetupState } from "../../state/setupRules";
 import { text } from "../../text/en";
@@ -18,6 +20,7 @@ export function Ports({ setup, off }: Part) {
       <div className={css.row}><Button size="s" icon={RefreshCw} onClick={() => void refreshPorts()}>{words.refresh}</Button>
         <Button size="s" disabled={off || portBusy} onClick={() => void resetPorts()}>{words.resetPorts}</Button></div>
     </Panel>
+    {!rerun && launcherUrl() && <ChangeDevice />}
     {!rerun && <p className={css.hint}>{words.noArms} <code>{words.noArmsCommand}</code></p>}
   </>;
 }

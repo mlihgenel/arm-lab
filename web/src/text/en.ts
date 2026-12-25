@@ -90,6 +90,10 @@ export const text = {
       starting: "Starting the simulation…", connecting: "Connecting…",
     } as Record<string, string>,
   },
+  changeDevice: {
+    go: "Change device", other: "To use another device, run this on the computer of the arm:",
+    disconnect: "Disconnect the arms before changing the device.", wait: "Wait until the arms are ready.",
+  },
   disconnect: {
     button: "Disconnect", title: "Disconnect the arm?",
     rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and disconnect” it drops where it is: hold it first.",
