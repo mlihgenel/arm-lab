@@ -6,6 +6,7 @@ import { resetConfig } from "./state/config";
 import { useJobs } from "./state/jobs";
 import { usePanel } from "./state/panel";
 import { setSetup, useSetup } from "./state/setup";
+import { setTheme } from "./state/theme";
 import { ack, json, resetPanel, robot, screenWidth, status } from "./test/panel";
 
 vi.mock("./stage/loadRenderer", () => ({ loadRenderer: async () => null }));
@@ -20,6 +21,16 @@ beforeEach(() => {
   fetch = vi.fn(async (path: string) => (path === "/api/estop" ? ack("estop") : json(path === "/api/robot" ? robot : { ok: true, runs: [], models: [], datasets: [], rounds: [], broken: [] })));
   vi.stubGlobal("fetch", fetch);
 });
+/** A system whose own look can change while the panel is open. */
+function darkSystem() {
+  let dark = true;
+  const tell = new Set<() => void>();
+  const widths = globalThis.matchMedia;
+  vi.stubGlobal("matchMedia", (query: string) => (query.includes("prefers-color-scheme") ? {
+    get matches() { return dark; }, addEventListener: (_: string, one: () => void) => tell.add(one), removeEventListener: (_: string, one: () => void) => tell.delete(one),
+  } : widths(query)));
+  return { system: (next: boolean) => { dark = next; tell.forEach((one) => one()); } };
+}
 async function open(hash: string) {
   await act(async () => { location.hash = hash; window.dispatchEvent(new HashChangeEvent("hashchange")); });
 }
@@ -56,10 +67,10 @@ test("Space types in a text field", async () => {
 });
 
 test("an open Dialog contains an emergency stop button, and Space calls estop once", async () => {
+  usePanel.setState({ status: status({ state: "IDLE" }) });
   render(<App />);
-  await userEvent.click(screen.getByRole("button", { name: "Current panel" }));
+  await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   const dialog = screen.getByRole("dialog");
-  expect(dialog.textContent).toContain("This reloads the page. A running model stops.");
   expect(within(dialog).getByRole("button", { name: "E-STOP" })).toBeTruthy();
   await userEvent.keyboard(" ");
   expect(stops()).toBe(1);
@@ -185,11 +196,32 @@ test("the title of the tab names the device, and shows a recording from another 
   expect(document.title).toBe("Datasets · bench @ orin · arm-lab");
 });
 
-test("before a page is left for the current panel, it does not promise that teleop stops", async () => {
+test("one button in the top bar changes between light and dark on every page", async () => {
+  localStorage.clear();
+  delete document.documentElement.dataset.theme; // as the system has it: light here
   render(<App />);
-  await userEvent.click(screen.getByRole("button", { name: "Current panel" }));
-  expect(screen.getByRole("dialog").textContent).toMatch(/teleop goes on/i);
-  expect(screen.getByRole("dialog").textContent).not.toMatch(/stops the arm/i);
+  for (const page of ["home", "operate", "settings"]) {
+    await open(`#/${page}`);
+    await userEvent.click(screen.getByRole("button", { name: "Dark theme" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("armlab.theme")).toBe("dark");
+    await userEvent.click(screen.getByRole("button", { name: "Light theme" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+  }
+  act(() => setTheme("auto"));
+});
+
+test("on a dark system the button offers the light theme, and follows the system", () => {
+  const { system } = darkSystem();
+  render(<App />);
+  expect(screen.getByRole("button", { name: "Light theme" })).toBeTruthy();
+  act(() => system(false));
+  expect(screen.getByRole("button", { name: "Dark theme" })).toBeTruthy();
+});
+
+test("nothing leads away to the old panel", () => {
+  render(<App />);
+  expect(screen.queryByRole("button", { name: /current panel/i })).toBeNull();
 });
 
 test("the page that is open is in sight in the menu", async () => {

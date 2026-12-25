@@ -62,10 +62,7 @@ export const text = {
     unreachableTitle: "The agent does not answer",
     unreachable: "Check that it is running, then reload this page.",
   },
-  current: {
-    open: "Current panel", ask: "Open the current panel?",
-    warning: "This reloads the page. A running model stops. Teleop goes on: press Stop first if nobody holds the leader arm.", go: "Open current panel", stay: "Stay here",
-  },
+  toDark: "Dark theme", toLight: "Light theme",
   stage: { hide: "Hide panel", show: "Show panel", cameras: "Cameras", dock: "Controls", side: "Details", aside: "Contents" },
   views: {
     main: "Main view", arm: "3D view", large: (name: string) => `Show ${name} large`, grid: "Grid", one: "One view",

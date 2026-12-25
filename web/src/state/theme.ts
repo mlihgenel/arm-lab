@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export type Theme = "auto" | "light" | "dark";
-const KEY = "armlab.theme"; // also read by public/theme.js and the current panel
+const KEY = "armlab.theme"; // also read by public/theme.js and the old panel
 const listeners = new Set<() => void>();
 
 const current = (): Theme => (document.documentElement.dataset.theme as Theme | undefined) ?? "auto";
@@ -15,3 +15,15 @@ export const useTheme = () => useSyncExternalStore((tell) => {
   listeners.add(tell);
   return () => listeners.delete(tell);
 }, current);
+
+const SYSTEM = "(prefers-color-scheme: dark)";
+/** Whether the panel is dark now, by its own choice or the system's. */
+export function useDark(): boolean {
+  const theme = useTheme();
+  const system = useSyncExternalStore((tell) => {
+    const media = matchMedia(SYSTEM);
+    media.addEventListener("change", tell);
+    return () => media.removeEventListener("change", tell);
+  }, () => matchMedia(SYSTEM).matches);
+  return theme === "auto" ? system : theme === "dark";
+}
