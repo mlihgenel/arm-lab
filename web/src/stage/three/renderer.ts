@@ -7,6 +7,7 @@ import { NOTHING_COVERED, type SafeArea } from "../../shell/safeArea";
 import { Editing, type Draft3d, type Hands } from "./editing";
 import { Arm, creased, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
+import { Player, type MotionName } from "./motions";
 import { LEVELS, Quality, type Graphics } from "./quality";
 import type { Scene3d, SceneCamera } from "../../state/scene3d";
 import { filmed, fit, shoot, type Film } from "./filming";
@@ -19,9 +20,9 @@ const VIEWS = { home: [0.57, 0.34, 0.7], front: [1, 0.12, 0.02], side: [0.02, 0.
 export type ViewName = keyof typeof VIEWS;
 const TARGET = new Vector3(0.12, 0.15, 0);
 const PICTURE = { width: 720, height: 360, from: [0.93, 0.64, 0.32], at: [0.25, 0.02, 0] } as const; // of a scene, on its card
-// Home: the arm large and from the side. Its pose while nobody knows the real one, in the order of the joints.
+// Home: the arm large and from the side.
 const FOV = 32;
-const WELCOME = { fov: 16.5, from: [0.8, 0.37, 0.95], at: [0.19, 0.137, 0], pose: [-20, -24, 22, 38, 0, 48] } as const;
+const WELCOME = { fov: 16.5, from: [0.8, 0.37, 0.95], at: [0.19, 0.137, 0] } as const;
 const TURN_RAD = 0.12;
 const FAR_M = 0.4; // the view slides at most this far from the arm
 const THIN_RAD = 0.6; // from straight above
@@ -56,6 +57,8 @@ export class StageRenderer {
   private leaderKnown = false;
   private known: Joints["follower"] = {};
   private chosen: { from: Vector3; at: Vector3 } | null = null; // the view to go back to after Home
+  private readonly player = new Player();
+  private free = false;
   private table: Table | null = null;
   private editing: Editing | null = null;
   private readonly world = new Group();
@@ -82,7 +85,7 @@ export class StageRenderer {
     this.quality = new Quality(graphics);
     this.applyQuality();
     this.setView("home");
-    gl.domElement.addEventListener("dblclick", () => this.setView("home"));
+    gl.domElement.addEventListener("dblclick", () => { if (this.chosen) this.viewHome(); else this.setView("home"); });
     gl.domElement.addEventListener("webglcontextrestored", () => this.setLook(this.theme));
   }
 
@@ -101,7 +104,7 @@ export class StageRenderer {
   }
 
   setJoints({ follower, leader, objects }: Joints) {
-    this.known = follower;
+    if (!Object.keys(this.known = follower).length) this.follower.straighten();
     const moved = this.poseFollower();
     const target = this.leader.pose(this.robot.joints, leader);
     this.leaderKnown = Object.keys(leader).length > 0;
@@ -109,29 +112,47 @@ export class StageRenderer {
     const carried = this.placeObjects(moved);
     if (this.placeLeader() || moved || carried || (target && this.live)) this.draw();
   }
-  /** On Home an arm that is not connected greets; everywhere else it is where it was last. */
+  /** On Home an arm that is known to be free of a connection plays; everywhere else it is where it was last. */
+  private get plays() { return this.chosen !== null && this.free && this.robot.joints.length === this.player.pose.length; }
   private poseFollower(): boolean {
     const { joints } = this.robot;
-    const greets = this.chosen !== null && !this.live && joints.length === WELCOME.pose.length;
-    return this.follower.pose(joints, greets ? Object.fromEntries(joints.map(({ name }, i) => [name, WELCOME.pose[i]!])) : this.known);
+    return this.follower.pose(joints, this.plays ? Object.fromEntries(joints.map(({ name }, i) => [name, this.player.pose[i]!])) : this.known);
   }
-  /** Home shows the arm larger, on a plain floor, and nobody turns it there. */
+  private viewHome() {
+    this.controls.target.set(...WELCOME.at);
+    this.camera.position.set(...WELCOME.from);
+    this.controls.update(); // draws
+  }
+  /** Home shows the arm larger, on a plain floor. It can be turned there; the wheel belongs to the page. */
   welcome(on: boolean) {
     if (on === (this.chosen !== null)) return;
-    const { camera, controls } = this;
-    const next = this.chosen ?? { from: new Vector3(...WELCOME.from), at: new Vector3(...WELCOME.at) };
+    const { camera, controls, chosen } = this;
     this.chosen = on ? { from: camera.position.clone(), at: controls.target.clone() } : null;
-    controls.enabled = !on;
-    controls.target.copy(next.at);
-    camera.position.copy(next.from);
+    controls.enableZoom = controls.enablePan = !on;
     camera.fov = on ? WELCOME.fov : FOV;
     camera.updateProjectionMatrix();
-    controls.update();
     this.look.setPlain(on);
-    if (!on) this.follower.straighten(); // what is not known does not keep the greeting
+    this.player.reset();
+    if (on) this.viewHome();
+    else {
+      controls.target.copy(chosen!.at);
+      camera.position.copy(chosen!.from);
+      controls.update();
+      this.follower.straighten(); // what is not known does not keep the greeting
+    }
     this.poseFollower();
     this.draw();
   }
+  /** `free`: no arm is connected, so the drawn one may move by itself. `idle`: it also does so unasked. */
+  setPlay(free: boolean, idle: boolean) {
+    if (free && !this.free) this.player.reset();
+    if (!free) this.follower.straighten(); // until the real pose is known
+    this.free = free;
+    this.player.idle = idle;
+    this.poseFollower();
+    this.draw();
+  }
+  play(name: MotionName) { this.player.play(name); this.draw(); }
   /** The joint that a person moves now is orange. */
   markJoint(name: string | null) { if (this.follower.mark(name, this.look.marked)) this.draw(); }
   /** True when an object moved. `reached`: the gripper is somewhere else, and so is its mark. */
@@ -219,9 +240,8 @@ export class StageRenderer {
   /** Without a connection nobody knows where the leader and the objects are: they are not shown. */
   setLive(live: boolean) {
     this.live = live;
-    const moved = this.poseFollower();
     const carried = this.placeObjects(true);
-    if (this.placeLeader() || carried || moved) this.draw();
+    if (this.placeLeader() || carried) this.draw();
   }
   private placeLeader() {
     const visible = this.live && this.leaderKnown;
@@ -352,8 +372,11 @@ export class StageRenderer {
     if (!this.host && !this.films.size) return;
     if (now - this.last < FRAME_MS) { this.planned = requestAnimationFrame(this.frame); return; }
     this.last = now;
+    const goesOn = this.plays && this.player.step(now);
+    if (this.plays) this.poseFollower();
     this.render();
     if (this.quality.drawn(now, this.asked)) this.applyQuality();
+    if (goesOn) this.draw();
   };
 }
 

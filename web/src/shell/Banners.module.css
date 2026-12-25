@@ -4,4 +4,4 @@
 .banners[data-floating] { position: absolute; top: 124px; left: 20px; width: min(640px, 100% - 368px); }
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: var(--radius-control); background: var(--raised); box-shadow: var(--shadow); font-weight: 500; }
 .stop { border-left-color: var(--stop); }
-@media (max-width: 899px) { .banners { position: static; } }
+@media (max-width: 899px), (max-height: 600px) { .banners:not([data-floating]) { position: relative; top: auto; } }

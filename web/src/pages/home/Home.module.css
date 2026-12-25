@@ -37,7 +37,7 @@
 /* No room beside the text: the arm stands between it and the cards. */
 @media (max-width: 899px) {
   .next { width: 100%; margin: 12px 0 0; }
-  .stage { position: relative; inset: auto; flex: none; height: min(56vw, 360px); margin: 0 -20px; }
+  .stage { position: relative; inset: auto; flex: none; height: calc(min(56vw, 360px) + 110px); margin: 0 -20px; }
 }
 @media (max-width: 600px) {
   .page { padding: 0 12px 24px; gap: 16px; }

@@ -1,6 +1,9 @@
 const episodes = (n: number) => `${n} ${n === 1 ? "episode" : "episodes"}`;
 export const homeText = {
-  arm: "The arm", next: "Next step", looking: "Looking at what is here…", waiting: "Waiting for the agent.",
+  arm: "The arm. Drag it or use the arrow keys to look at it from another side.",
+  moves: { title: "Let the drawn arm move", wave: "Wave", bow: "Bow", look: "Look around", pick: "Pick up", dance: "Dance", rest: "Stand still", sway: "Move slowly",
+    only: "Only the drawing moves.", now: "The arm as it stands now" },
+  next: "Next step", looking: "Looking at what is here…", waiting: "Waiting for the agent.",
   suggest: {
     setup: { title: "Set up your arms", text: "Find the USB ports and cameras, and calibrate.", go: "Open setup" },
     recording: { title: "A recording is running", text: "It goes on while you look at other pages.", go: "Open Record" },

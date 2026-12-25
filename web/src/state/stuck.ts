@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { live } from "../api/live";
-import { useStatus } from "./panel";
+import { usePanel } from "./panel";
 import { useRobot } from "./robot";
 
 const FAR = 20; // degrees
@@ -9,7 +9,7 @@ const AFTER_MS = 2000; // an arm that follows is there long before
 /** The simulated arm is caught on something: it stays far from where its leader is. The gripper does
  *  not count, for it stays open around what it holds. */
 export function useStuck(): boolean {
-  const follows = useStatus((status) => status.sim && status.state === "TELEOP" && status.job.phase === "follow", false);
+  const follows = usePanel(({ link, status }) => link === "open" && Boolean(status?.sim && status.state === "TELEOP" && status.job.phase === "follow"));
   const robot = useRobot();
   const [stuck, setStuck] = useState(false);
   useEffect(() => {

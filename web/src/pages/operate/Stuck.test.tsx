@@ -75,3 +75,21 @@ test("the simulation can be started over at any time", async () => {
   act(() => usePanel.setState({ status: status({ ...teleop, state: "RECORDING" }) }));
   expect(screen.getByRole("button", { name: "Put the arm back" }).getAttribute("aria-disabled") ?? String((screen.getByRole("button", { name: "Put the arm back" }) as HTMLButtonElement).disabled)).toBe("true");
 });
+
+test("a tab that only watches is told of a stuck arm, but cannot put it back", async () => {
+  await show({ ...teleop, operator: false });
+  tell(bend, 45, -100);
+  await wait(2500);
+  expect(stuck()).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Put the arm back" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("when the link is lost nobody knows whether the arm is stuck", async () => {
+  await show();
+  tell(bend, 45, -100);
+  await wait(500);
+  act(() => usePanel.setState({ link: "lost" }));
+  await wait(3000);
+  expect(stuck()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Put the arm back" })).toBeNull();
+});

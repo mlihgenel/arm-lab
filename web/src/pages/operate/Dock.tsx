@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
-import { chooseScene, command, refusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
+import { chooseScene, command, refusal, sceneRefusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
 import { useNoLeader } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
@@ -62,6 +62,7 @@ export function Actions({ settled }: { settled: boolean }) {
   const noRest = useRefusal("rest_go");
   const noLeader = useNoLeader();
   const stuck = useStuck();
+  const noScene = usePanel(sceneRefusal);
   const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
   const [saving, setSaving] = useState(false);
   const main: Action | null = state === "DISCONNECTED" ? { type: "connect", label: words.connect }
@@ -77,7 +78,7 @@ export function Actions({ settled }: { settled: boolean }) {
     {state === "IDLE" && !noRest && (rested
       ? <Button size="l" onClick={() => void command("rest_go")}>{words.rest}</Button>
       : <Button size="l" onClick={() => setSaving(true)}>{words.saveRest}</Button>)}
-    {stuck && <Button size="l" onClick={() => void chooseScene(scene)}>{text.sim.restart}</Button>}
+    {stuck && <Button size="l" why={noScene ?? undefined} tucked onClick={() => void chooseScene(scene)}>{text.sim.restart}</Button>}
     {main && <MainButton action={main} settled={settled} />}
     {saving && <SaveRest onClose={() => setSaving(false)} />}
   </>;

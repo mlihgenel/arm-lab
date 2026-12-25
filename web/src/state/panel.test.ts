@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { live } from "../api/live";
 import { ack, json, resetPanel, status } from "../test/panel";
 import { receive, usePanel } from "./panel";
 
@@ -59,4 +60,13 @@ test("a link that is refused does not change where the device list is", async ()
   await start();
   expect(usePanel.getState().access).toBe("refused");
   expect(sessionStorage.getItem("armlab.launcher-port")).toBe("8790");
+});
+
+test("the pose of one arm is not kept for the next, but a status of the same arm keeps it", () => {
+  const forget = vi.spyOn(live, "forget");
+  receive(status({ generation: 1, sim: true }));
+  receive(status({ generation: 1, sim: true, state: "DISCONNECTED" }));
+  expect(forget).not.toHaveBeenCalled();
+  receive(status({ generation: 2, sim: false }));
+  expect(forget).toHaveBeenCalledTimes(1);
 });

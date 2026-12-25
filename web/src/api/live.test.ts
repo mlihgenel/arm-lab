@@ -156,3 +156,15 @@ test("the values are those of nobody after the last one stopped watching", async
   await settle();
   expect(live.isMoving()).toBe(false);
 });
+
+test("where another arm was is forgotten, by who listens now and by who comes later", async () => {
+  const heard = vi.fn(), late = vi.fn();
+  live.joints(heard);
+  await settle();
+  Socket.all[0]!.open();
+  Socket.all[0]!.onmessage!(message(2, { seq: 1, t: 1, follower: { a: 1 }, leader: {} }));
+  live.forget();
+  expect(heard).toHaveBeenLastCalledWith({ follower: {}, leader: {} });
+  live.joints(late);
+  expect(late).not.toHaveBeenCalled();
+});

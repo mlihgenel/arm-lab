@@ -1,8 +1,8 @@
 import { create } from "zustand";
 
 const KEY = "armlab.panel";
-export interface Prefs { graphics: "auto" | "high" | "low"; views: Record<string, { main?: string; grid?: boolean }>; turned: boolean; recorded: boolean; start: "home" | "operate" }
-const defaults: Prefs = { graphics: "auto", views: {}, turned: false, recorded: false, start: "home" };
+export interface Prefs { graphics: "auto" | "high" | "low"; views: Record<string, { main?: string; grid?: boolean }>; turned: boolean; recorded: boolean; start: "home" | "operate"; sway: boolean | null }
+const defaults: Prefs = { graphics: "auto", views: {}, turned: false, recorded: false, start: "home", sway: null };
 
 function read(): Prefs {
   try {
@@ -13,6 +13,7 @@ function read(): Prefs {
       turned: saved.turned === true,
       recorded: saved.recorded === true,
       start: saved.start === "operate" ? "operate" : "home",
+      sway: typeof saved.sway === "boolean" ? saved.sway : null, // null: as the system and this computer can
     };
   } catch { return defaults; }
 }

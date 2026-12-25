@@ -23,6 +23,7 @@ import css from "./Home.module.css";
 const words = text.home;
 const RECENT = 3;
 const TOP_BAR_PX = 64;
+const PAGE_TOP_PX = 80; // where the page begins without warnings
 
 /** A panel that is opened while the arm does something shows that. Home that was chosen stays, and
  *  so does the one that Back leads to: the address without a page is given one here. */
@@ -111,13 +112,14 @@ function prepare({ prepare: form }: Suggestion, href: string) {
 
 type Box = RefObject<HTMLElement | null>;
 /** What the text and the cards leave free of the stage behind them: the arm stands there. */
-function useFree(stage: Box, next: Box, cards: Box) {
-  const wide = useWidth(900);
+function useFree(wide: boolean, stage: Box, next: Box, cards: Box) {
   const [area, setArea] = useState(NOTHING_COVERED);
   useLayoutEffect(() => {
     const [behind, left, below] = [stage.current!, next.current!, cards.current!];
     const measure = () => setArea((before) => {
-      const covered = wide ? safeArea(behind.getBoundingClientRect(), { top: TOP_BAR_PX, aside: left.getBoundingClientRect(), panel: null, bottom: [below.getBoundingClientRect()] }) : NOTHING_COVERED;
+      const room = behind.getBoundingClientRect();
+      const warnings = left.parentElement!.getBoundingClientRect().top - room.top - PAGE_TOP_PX; // they push the page down
+      const covered = wide ? safeArea(room, { top: TOP_BAR_PX + Math.max(0, warnings), aside: left.getBoundingClientRect(), panel: null, bottom: [below.getBoundingClientRect()] }) : NOTHING_COVERED;
       return JSON.stringify(covered) === JSON.stringify(before) ? before : covered;
     });
     measure();
@@ -131,7 +133,8 @@ function useFree(stage: Box, next: Box, cards: Box) {
 export function Home() {
   useOpenOnWork();
   const stage = useRef<HTMLDivElement>(null), next = useRef<HTMLElement>(null), cards = useRef<HTMLDivElement>(null);
-  const area = useFree(stage, next, cards);
+  const wide = useWidth(900);
+  const area = useFree(wide, stage, next, cards);
   const { link, status } = usePanel();
   const config = useConfig(), robot = useRobot();
   const goal = useRecording((recording) => recording.goal);
@@ -156,7 +159,7 @@ export function Home() {
             {shown.also && <a href={shown.also.href} onClick={() => prepare(shown, shown.also!.href)}>{shown.also.label}</a>}
           </div></> : <p role="status">{there ? words.looking : words.waiting}</p>}
       </section>
-      <div ref={stage} className={css.stage}><WelcomeArm covered={area} /></div>
+      <div ref={stage} className={css.stage}><WelcomeArm covered={area} beside={wide} /></div>
       <div ref={cards} className={css.cards}>
         {there && there.mode === "run" && !there.worker_stale && (
           <Panel title={words.now}>

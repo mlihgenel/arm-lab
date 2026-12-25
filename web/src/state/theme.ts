@@ -17,13 +17,15 @@ export const useTheme = () => useSyncExternalStore((tell) => {
 }, current);
 
 const SYSTEM = "(prefers-color-scheme: dark)";
+const systemIsDark = () => matchMedia(SYSTEM).matches;
+function followSystem(tell: () => void) {
+  const media = matchMedia(SYSTEM);
+  media.addEventListener("change", tell);
+  return () => media.removeEventListener("change", tell);
+}
 /** Whether the panel is dark now, by its own choice or the system's. */
 export function useDark(): boolean {
   const theme = useTheme();
-  const system = useSyncExternalStore((tell) => {
-    const media = matchMedia(SYSTEM);
-    media.addEventListener("change", tell);
-    return () => media.removeEventListener("change", tell);
-  }, () => matchMedia(SYSTEM).matches);
+  const system = useSyncExternalStore(followSystem, systemIsDark);
   return theme === "auto" ? system : theme === "dark";
 }

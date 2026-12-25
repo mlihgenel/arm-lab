@@ -57,6 +57,13 @@ export class LiveChannel {
     return () => { this.listeners.delete(tell); this.plan(); };
   }
 
+  /** The arm is another one now: where the last one was says nothing about it. */
+  forget() {
+    if (!this.lastJoints) return;
+    this.lastJoints = null;
+    for (const tell of this.listeners) tell({ follower: {}, leader: {} });
+  }
+
   /** Whether the joint values are those of now: some came over the connection that is open. */
   readonly isMoving = () => this.moving;
   readonly onMoving = (changed: () => void) => {

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { estop as sendEstop } from "../api/commands";
 import { ApiError } from "../api/http";
 import { changeControl, openSession, parsePairing, rememberLauncher } from "../api/session";
+import { live } from "../api/live";
 import { connectStatus } from "../api/status";
 import type { PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
@@ -80,6 +81,8 @@ export function cameraProblem(status: PanelStatus, name: string): string {
 export function receive(status: PanelStatus) {
   const ask = get().mayTakeControl && !status.operator && status.control_free && !status.worker_stale;
   if (ask || status.operator) set({ mayTakeControl: false });
+  const before = get().status;
+  if (before && before.generation !== status.generation) live.forget();
   set({ status, link: "open" });
   if (ask) void control("take", true);
 }

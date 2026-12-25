@@ -225,7 +225,8 @@ test("on Home the arm that is not connected greets, and elsewhere it does not", 
   const { renderer, degrees } = armed();
   expect(degrees()).toBe(0);
   renderer.welcome(true);
-  expect(degrees()).not.toBe(0);
+  renderer.setPlay(true, false);
+  expect(degrees()).toBe(-20);
   renderer.welcome(false);
   expect(degrees()).toBe(0);
 });
@@ -233,9 +234,12 @@ test("on Home the arm that is not connected greets, and elsewhere it does not", 
 test("on Home the connected arm stands as the real one does", () => {
   const { renderer, degrees, at } = armed();
   renderer.welcome(true);
+  renderer.setPlay(true, true);
+  renderer.play("wave");
   renderer.setJoints(at(33)); // before the panel knows that the arm is connected
   expect(degrees()).not.toBe(33);
-  renderer.setLive(true);
+  renderer.setPlay(false, true);
+  renderer.play("dance"); // a press that came too late
   expect(degrees()).toBe(33);
   renderer.setJoints(at(41));
   expect(degrees()).toBe(41);
@@ -255,4 +259,33 @@ test("Home has its own view: the one that a person chose is back after it", () =
   settle();
   near(look().from, chosen.from);
   near(look().to, chosen.to);
+});
+
+test("on Home the drawing goes on while the arm moves, and rests with it", () => {
+  const { renderer } = armed();
+  renderer.welcome(true);
+  const pictures = (ms: number) => { let count = 0; const before = drawn; for (let t = 0; t < ms; t += 40) { drawn = null; vi.advanceTimersByTime(40); if (drawn) count++; } drawn ??= before; return count; };
+  renderer.setPlay(true, true);
+  pictures(200);
+  expect(pictures(1000)).toBeGreaterThan(15);
+  renderer.setPlay(true, false);
+  pictures(200);
+  expect(pictures(1000)).toBe(0);
+  renderer.play("bow");
+  expect(pictures(1000)).toBeGreaterThan(15);
+  renderer.welcome(false); // on the other pages nothing plays
+  pictures(200);
+  expect(pictures(1000)).toBe(0);
+});
+
+test("an arm that nobody has read yet is drawn straight, not as it played or as another arm stood", () => {
+  const { renderer, degrees, at } = armed();
+  renderer.welcome(true);
+  renderer.setPlay(true, true);
+  expect(degrees()).not.toBe(0);
+  renderer.setPlay(false, true); // connected, and no values yet
+  expect(degrees()).toBe(0);
+  renderer.setJoints(at(41));
+  renderer.setJoints({ follower: {}, leader: {} });
+  expect(degrees()).toBe(0);
 });
