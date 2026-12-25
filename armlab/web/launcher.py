@@ -485,6 +485,8 @@ def serve(args: argparse.Namespace) -> int:
     server = _agent_server(
         uvicorn.Config(app, log_level="warning", access_log=False, timeout_graceful_shutdown=2),
         on_started,
+        release=lambda: None,  # the list holds no arm
+        stop=lambda: None,
     )
     app.state.request_exit = lambda: setattr(server, "should_exit", True)
     try:

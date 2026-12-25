@@ -480,3 +480,54 @@ def test_a_new_link_in_an_open_page_is_used():
   handlers.hashchange?.();
   assert.equal(location.reloads, 1);
 """)
+
+
+def test_the_device_list_really_starts_and_ctrl_c_ends_it(tmp_path):
+    """`armlab open` as a process: everything else here goes around the server it starts."""
+    import os
+    import queue
+    import signal
+    import subprocess
+    import sys
+    import threading
+    import urllib.request
+
+    env = dict(os.environ, PYTHONUNBUFFERED="1", HF_HOME=str(tmp_path / "hf"))
+    for name in ("CONFIG", "DATA", "STATE"):
+        env[f"ARMLAB_{name}_DIR"] = str(tmp_path / name.lower())
+    code = "import sys; from armlab.cli import main; sys.exit(main())"
+    flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+    process = subprocess.Popen(
+        [sys.executable, "-c", code, "open", "--web", "--no-browser"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        **flags,
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    seen = []
+    try:
+        while (line := lines.get(timeout=30)) is not None:
+            seen.append(line)
+            if "One-time link" in line:
+                break
+        assert line, "".join(seen)
+        link = line.split()[-1]
+        assert "/#pair=" in link
+        with urllib.request.urlopen(link.partition("#")[0], timeout=10) as page:
+            assert page.status == 200
+        if os.name != "nt":
+            process.send_signal(signal.SIGINT)
+            assert process.wait(10) == 0
+    finally:
+        process.kill()
+        process.wait(10)
