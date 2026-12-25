@@ -117,3 +117,13 @@ test("at most four trainings are picked", () => {
   togglePicked("b");
   expect(get().picked).toEqual(["a", "c", "d"]);
 });
+test("a page that only shows the list looks for no trainings of other computers, but follows the open ones", async () => {
+  answers["/api/training"] = () => json({ runs: [run({ open: false })], look: true, unknown: 0 });
+  await loadTraining(false);
+  expect(asked).toEqual(["/api/training"]);
+  expect(get()).toMatchObject({ loaded: false, failed: false, reads: 1 }); // a page that needs the whole list still waits for it
+  answers["/api/training"] = () => json({ runs: [run()], look: false, unknown: 0 });
+  await loadTraining(false);
+  expect(calls("/api/training/refresh")).toBe(1);
+  expect(get().loaded).toBe(true);
+});

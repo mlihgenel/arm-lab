@@ -1,0 +1,27 @@
+const episodes = (n: number) => `${n} ${n === 1 ? "episode" : "episodes"}`;
+export const homeText = {
+  next: "Next step", looking: "Looking at what is here…", waiting: "Waiting for the agent.",
+  suggest: {
+    setup: { title: "Set up your arms", text: "Find the USB ports and cameras, and calibrate. Setup is still in the current panel.", go: "Open setup" },
+    recording: { title: "A recording is running", text: "It goes on while you look at other pages.", go: "Open Record" },
+    model: { title: "A model drives the arm", text: "It stops when the time is up, or when you press Stop.", go: "Open Run" },
+    replay: { title: "A replay is running", text: "The arm repeats a recorded episode.", go: "Open Operate" },
+    teleop: { title: "The arm follows the leader", text: "Teleop is running.", go: "Open Operate" },
+    stopped: { title: "The arm is stopped", text: "Operate says why, and how to go on.", go: "Open Operate" },
+    fix: { title: (what: string) => `Look at this first: ${what}`, text: "Operate shows what is wrong.", go: "Open Operate" },
+    repair: { title: (name: string) => `Finish "${name}"`, text: "Its recording was cut off. Repair it to use its episodes.", go: "Open the dataset" },
+    first: { title: "Move the arm", simTitle: "Move the simulated arm", text: "Connect and drive it with the leader. Without arms, choose Simulation on the same page.", go: "Open Operate" },
+    more: { title: (n: number, name: string) => `Record ${n} more ${n === 1 ? "episode" : "episodes"} of "${name}"`, text: (have: number, want: number) => `It has ${have} of the ${want} on your recording form.`, go: "Open Record" },
+    train: { title: (name: string) => `Train a model on "${name}"`, text: (n: number) => `It has ${episodes(n)} and no model yet. Training is paid; the cost is shown before anything starts.`, go: "Choose the training", also: "Record more instead" },
+    upload: { title: (name: string) => `Upload "${name}" to train on it`, text: (n: number) => `It has ${episodes(n)} and no model yet. Training reads it from Hugging Face.`, go: "Open the dataset", also: "Record more instead" },
+    try: { title: (name: string) => `Try the new model of "${name}"`, text: "It is finished, and no result is noted for it yet.", go: "Open Run" },
+    operate: { title: "Operate the arm", text: "Drive it with the leader, or try something in the simulation.", go: "Open Operate" },
+  },
+  now: "The arm now", real: "Real arm", sim: "Simulated arm", mock: "Demo arm", good: "Everything that was checked is fine",
+  notConnected: "Cameras, temperature and supply are checked when it is connected.", disk: (gb: number) => `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB free for recordings`,
+  way: "How far you are", steps: { record: "Record", train: "Train", run: "Run" },
+  recorded: (n: number, sets: number) => `${episodes(n)} in ${sets} ${sets === 1 ? "dataset" : "datasets"}`,
+  trained: (n: number, going: number) => `${n} ${n === 1 ? "model" : "models"}${going ? `, ${going} in training` : ""}`,
+  worked: (n: number, of: number) => `${n} of ${of} tries worked`, untried: "No tries yet", unknown: "Could not be read", tryAgain: "Try again",
+  datasets: "Newest datasets", trainings: "Newest trainings", noDatasets: "Nothing recorded yet.", noTrainings: "Nothing trained yet.", attention: "Needs a look", episodes, all: "All",
+};

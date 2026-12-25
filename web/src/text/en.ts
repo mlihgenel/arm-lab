@@ -1,4 +1,5 @@
 import { datasetsText } from "./datasets";
+import { homeText } from "./home";
 import { trainingText } from "./training";
 import { episodes } from "./episodes";
 
@@ -325,6 +326,7 @@ export const text = {
   },
   stop: { label: "Stop", discard: "Stop and discard", failed: "Stop was not confirmed. Use E-STOP." },
   datasets: datasetsText,
+  home: homeText,
   training: trainingText,
   errors: {
     net: "The agent did not answer.",

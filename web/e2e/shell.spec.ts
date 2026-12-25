@@ -25,7 +25,7 @@ test("opens, connects and stops", async ({ page, agent }) => {
   await page.goto(agent.link());
   await expect(page).toHaveURL(/\/next$/); // the ticket does not stay in the address
   await expect(page.getByText("You have control")).toBeVisible();
-  await expect(page.getByText("Not connected")).toBeVisible();
+  await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "You have control" }).click();
   await page.getByRole("button", { name: "Release control" }).click();

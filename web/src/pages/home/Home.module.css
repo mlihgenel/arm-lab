@@ -1,0 +1,30 @@
+.page { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 0 20px 24px; }
+.page p { margin: 0; font-size: 14px; line-height: 20px; }
+.page a { color: var(--accent-text); font-size: 14px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.page a:hover { text-decoration: underline; }
+.page .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
+.next { display: flex; flex-direction: column; gap: 10px; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.next h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; line-height: 34px; overflow-wrap: anywhere; }
+.page .next p { max-width: 62ch; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 10px; }
+.page a.go { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 20px; border-radius: var(--radius-control); background: var(--accent); color: var(--on-accent); font-size: 15px; }
+.page a.go:hover { filter: brightness(1.05); text-decoration: none; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.way, .rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.way li, .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 40px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.way li:last-child, .rows li:last-child { border-bottom: 0; }
+.way li { display: grid; grid-template-columns: 56px minmax(0, 1fr); }
+.number { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; font-variant-numeric: tabular-nums; line-height: 20px; }
+.again { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.bar { flex: 1; min-width: 160px; }
+@media (max-width: 1300px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .page { padding: 0 12px 24px; }
+  .next { padding: 20px 16px; }
+  .next h2 { font-size: 22px; line-height: 28px; }
+}

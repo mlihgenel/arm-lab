@@ -14,7 +14,7 @@ beforeEach(() => {
   location.hash = "";
   screenWidth(1366);
   resetPanel();
-  fetch = vi.fn(async (path: string) => (path === "/api/estop" ? ack("estop") : json(path === "/api/robot" ? robot : { ok: true })));
+  fetch = vi.fn(async (path: string) => (path === "/api/estop" ? ack("estop") : json(path === "/api/robot" ? robot : { ok: true, runs: [], models: [], datasets: [], rounds: [], broken: [] })));
   vi.stubGlobal("fetch", fetch);
 });
 async function open(hash: string) {
@@ -93,7 +93,8 @@ test("a tab without control can take it when it is free", async () => {
 
 test("a latched emergency stop can be unlocked only by the tab in control", async () => {
   resetPanel({ state: "ESTOP", operator: false });
-  fetch.mockImplementation(async () => ack("estop_reset"));
+  const other = fetch.getMockImplementation() as (path: string) => Promise<Response>;
+  fetch.mockImplementation(async (path: string) => (path === "/api/cmd" ? ack("estop_reset") : other(path)));
   render(<App />);
   expect(screen.getByRole("button", { name: "Unlock" })).toHaveProperty("disabled", true);
   act(() => usePanel.setState({ status: status({ state: "ESTOP" }) }));

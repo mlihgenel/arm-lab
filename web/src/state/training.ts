@@ -53,25 +53,26 @@ const of = (id: string) => `${URL}/${encodeURIComponent(id)}`;
 
 let newest = 0;
 interface Listed { runs: Run[]; look: boolean; unknown: number }
-/** The list as it is known here, then what Hugging Face says of the open ones (only for the tab in control). */
-export async function loadTraining(): Promise<void> {
+/** The list as it is known here, then what Hugging Face says of the open ones (only for the tab in control).
+ *  `look`: also for trainings of other computers. */
+export async function loadTraining(look = true): Promise<void> {
   const mine = ++newest;
   const take = ({ runs, unknown }: Listed) => { if (mine === newest) set({ runs, unknown }); };
   try {
     const known = await api<Listed>(URL, { timeout: READ_MS });
     take(known);
-    if (mine === newest && usePanel.getState().status?.operator && (known.look || known.runs.some(({ open }) => open))) {
+    if (mine === newest && usePanel.getState().status?.operator && ((look && known.look) || known.runs.some(({ open }) => open))) {
       take(await api<Listed>(`${URL}/refresh`, { method: "POST", body: {}, timeout: HUB_MS }));
     }
-    if (mine === newest) set({ loaded: true, failed: false, reads: get().reads + 1 });
+    if (mine === newest) set({ loaded: get().loaded || look || !known.look, failed: false, reads: get().reads + 1 });
   } catch { if (mine === newest) set({ failed: true, reads: get().reads + 1 }); }
 }
 /** Reads the list while the page is open: often while a training runs, seldom after a failed check. */
-export function useWatchTraining() {
+export function useWatchTraining(look = true) {
   const { link, operator } = useSession();
   const often = useTraining(({ runs }) => runs.some(({ open }) => open) && !runs.some(({ open, check_error }) => open && check_error));
-  useEffect(() => { if (link === "open") void loadTraining(); }, [link, operator]);
-  useEffect(() => (link === "open" ? every(often ? ACTIVE_MS : QUIET_MS, loadTraining) : undefined), [link, often]);
+  useEffect(() => { if (link === "open") void loadTraining(look); }, [link, operator, look]);
+  useEffect(() => (link === "open" ? every(often ? ACTIVE_MS : QUIET_MS, () => loadTraining(look)) : undefined), [link, often, look]);
 }
 
 const newsOf = (run: Run | null | undefined) => (run && run.loss_step !== null ? [run.loss_step, run.read_to, run.history_open].join() : "");
