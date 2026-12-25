@@ -94,21 +94,19 @@ def status_json(port: int, timeout: float = 2.0) -> dict | None:
         return None
 
 
-def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry | None, int]:
+def this_copy() -> str:
+    """This arm-lab among others on the computer (a source checkout, an earlier version)."""
+    return f"{Path(__file__).resolve().parent.parent} {__version__}"
+
+
+def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry, int]:
     from armlab.config import load_device
 
     entry = paths.resolve_start_device(args.device)
-    port = args.port or (load_device(entry.path).server.port if entry else DEFAULT_PORT)
-    return entry, port
+    return entry, args.port or load_device(entry.path).server.port
 
 
-def requested_sim(entry: paths.DeviceEntry | None, sim: bool) -> bool:
-    if entry is None:
-        if sim:
-            raise ValueError(
-                "--sim requires a device profile; use --device sim or run armlab setup"
-            )
-        return False
+def requested_sim(entry: paths.DeviceEntry, sim: bool) -> bool:
     return config.selected_device(entry.path, sim=sim).is_sim
 
 
@@ -208,7 +206,7 @@ def _start(args: argparse.Namespace) -> int:
             return 1
         if sim:
             recorded = running.get("device_path")
-            if not recorded or entry is None or Path(recorded).resolve() != entry.path.resolve():
+            if not recorded or Path(recorded).resolve() != entry.path.resolve():
                 print("error: a different simulation profile is already running", file=sys.stderr)
                 return 1
             snap = status_json(int(running["port"]), timeout=1.0)
@@ -223,12 +221,14 @@ def _start(args: argparse.Namespace) -> int:
                 )
                 return 1
         print(f"Agent already running (pid {running['pid']}, port {running['port']}).")
+        if running.get("copy") != this_copy():
+            print("It belongs to another copy of arm-lab. To use this one, run armlab stop first.")
         return 0
     if sim and not config.sim_available():
         print(f"error: {config.SIM_INSTALL}", file=sys.stderr)
         return 2
     mock_setup = getattr(args, "mock_setup", False)
-    if mock_setup and entry is not None:
+    if mock_setup and not paths.needs_setup():
         print("error: --mock-setup requires an empty device configuration", file=sys.stderr)
         return 2
     existing = status_json(port, timeout=0.5)
@@ -245,8 +245,7 @@ def _start(args: argparse.Namespace) -> int:
         print(f"error: something else answers on port {port}; pass --port", file=sys.stderr)
         return 1
     cmd = [*oscompat.module_command("armlab.agent"), "--port", str(port)]
-    if entry is not None:
-        cmd += ["--device", str(entry.path)]
+    cmd += ["--device", str(entry.path)]
     if mock_setup:
         cmd += ["--mock-setup"]
     if sim:
@@ -268,9 +267,10 @@ def _start(args: argparse.Namespace) -> int:
     info = {
         "pid": proc.pid,
         "port": port,
-        "device": entry.name if entry else None,
-        "device_path": str(entry.path.resolve()) if entry else None,
-        "mode": "run" if entry else "setup",
+        "device": entry.name,
+        "device_path": str(entry.path.resolve()),
+        "copy": this_copy(),
+        "mode": "run",
         "sim": sim,
         "generation": 0,
         "stop_token": token,
@@ -278,7 +278,7 @@ def _start(args: argparse.Namespace) -> int:
     }
     oscompat.atomic_write_text(pid_file(), json.dumps(info))
     try:
-        return _wait_for_agent(proc, port, sim, entry.name if entry else "setup", log)
+        return _wait_for_agent(proc, port, sim, entry.name, log)
     except KeyboardInterrupt:
         print(
             "\nInterrupted. The agent may still be starting; `armlab stop` ends it.",

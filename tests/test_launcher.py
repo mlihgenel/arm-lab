@@ -42,6 +42,7 @@ def _fake_started_agent(monkeypatch, on_start=lambda args: None):
         on_start(args)
         entry, port = daemon._resolve(args)
         record = {"pid": 1, "port": port, "device": entry.name, "device_path": str(entry.path)}
+        record["copy"] = daemon.this_copy()
         return 0
 
     monkeypatch.setattr(daemon, "_read_pid", lambda: record)
@@ -114,7 +115,7 @@ def test_a_running_agent_for_another_device_is_refused_and_left_alone(cfg, monke
 def test_a_running_agent_for_the_same_device_is_reused(cfg, monkeypatch):
     opened = []
     monkeypatch.setattr(
-        daemon, "_read_pid", lambda: {"pid": 1, "port": 8123, "device": "mock", "device_path": MOCK}
+        daemon, "_read_pid", lambda: {"pid": 1, "port": 8123, "device_path": MOCK, "copy": daemon.this_copy()}
     )
     monkeypatch.setattr(daemon, "start", lambda a: pytest.fail("a second agent was started"))
     monkeypatch.setattr(panel, "run", lambda a: opened.append(a.port) or 0)
@@ -220,14 +221,14 @@ def test_remote_only_options_are_refused_for_local_choices(cfg, capsys):
     assert "--remote" in capsys.readouterr().err
 
 
-def test_a_computer_without_a_device_offers_setup(cfg, monkeypatch):
+def test_a_computer_without_a_device_offers_the_simulated_arm_and_setup(cfg, monkeypatch):
     items = launcher.choices(cfg / "none")
-    assert [c.kind for c in items][:1] == ["setup"]
+    assert [c.kind for c in items][:2] == ["local", "setup"]
     from armlab.cli import setup as setup_cmd
 
     ran = []
     monkeypatch.setattr(setup_cmd, "run", lambda a: ran.append(a) or 0)
-    assert launcher.run(args(), ask=lambda _q: "1") == 0 and ran
+    assert launcher.run(args(), ask=lambda _q: "2") == 0 and ran
 
 
 @pytest.mark.parametrize(
@@ -429,11 +430,15 @@ def test_last_choice_is_a_kind_and_a_name_checked_again(cfg):
         assert launcher.last_choice() is None, bad
 
 
-def test_a_first_setup_is_remembered_as_the_device_it_saved(cfg):
+@pytest.mark.parametrize("before", [("setup", "setup"), ("local", None)])
+def test_what_was_opened_before_the_arms_were_set_up_is_their_device_later(cfg, before):
+    """`setup`: remembered by an earlier version."""
     for old in paths.devices_dir().glob("*.yaml"):
         old.unlink()
-    launcher.remember("setup", "setup")
-    assert launcher.last_choice() is None  # not finished: ask again
+    practice = paths.practice_device().name
+    launcher.remember(before[0], before[1] or practice)
+    last = launcher.last_choice()
+    assert (last.kind, last.name) == ("local", practice)
     paths.devices_dir().mkdir(parents=True, exist_ok=True)
     mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
     (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
@@ -509,36 +514,142 @@ def test_only_an_idle_identified_agent_is_stopped_for_another_device(
     assert bool(stops) is stopped
 
 
-def test_setup_starts_the_agent_without_a_device_and_reuses_it(cfg, monkeypatch):
+@pytest.fixture
+def nothing_set_up(cfg):
     for old in paths.devices_dir().glob("*.yaml"):
         old.unlink()
-    running, started = None, []
+    return paths.practice_device()
 
-    def start(a):
-        nonlocal running
-        started.append((a.device, a.mock_setup))
-        running = {"pid": 1, "port": 8000, "device": None, "device_path": None, "mode": "setup"}
+
+class Recorded:
+    """The agent of this computer, as its record and its status describe it."""
+
+    def __init__(self, monkeypatch, record=None, state="DISCONNECTED"):
+        self.record, self.state = record, state
+        self.started, self.stopped = [], 0
+        monkeypatch.setattr(daemon, "_read_pid", lambda: self.record)
+        monkeypatch.setattr(daemon, "start", self.start)
+        monkeypatch.setattr(daemon, "stop", self.stop)
+        monkeypatch.setattr(daemon, "status_json", self.status)
+
+    def status(self, _port, timeout=1):
+        return {"state": self.state, "sim": self.record["sim"]}
+
+    def start(self, a):
+        self.started.append((a.device, a.sim, a.mock_setup))
+        self.record = {
+            "pid": 1, "port": 8000, "device_path": a.device, "sim": a.sim, "mode": "run",
+            "copy": daemon.this_copy(), "stop_token": "t",
+        }  # fmt: skip
         return 0
 
-    monkeypatch.setattr(daemon, "_read_pid", lambda: running)
-    monkeypatch.setattr(daemon, "start", start)
-    monkeypatch.setattr("armlab.oscompat.port_free", lambda port: True)
-    with pytest.raises(launcher.LaunchError), launcher.local_launch(None, None):
+    def stop(self, _args):
+        self.stopped += 1
+        self.record = None
+        return 0
+
+
+def test_without_a_device_the_simulated_arm_opens_and_is_used_again(nothing_set_up, monkeypatch):
+    agent = Recorded(monkeypatch)
+    for reused in (False, True):
+        with launcher.local_launch(None, None, mock_setup=True) as ready:
+            assert (ready.entry, ready.reused) == (nothing_set_up, reused)
+    sim = nothing_set_up.name == "sim"
+    assert agent.started == [(str(nothing_set_up.path), sim, True)]
+
+
+def test_a_first_setup_that_is_open_is_found_again(nothing_set_up, monkeypatch):
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(None, None):
+        agent.record["mode"] = "setup"
+    with launcher.local_launch(None, None) as ready:
+        assert ready.reused
+
+
+@pytest.mark.parametrize("copy", [None, "/elsewhere/armlab 0.1.0"], ids=["older", "another"])
+def test_an_agent_of_another_arm_lab_is_replaced_when_no_arm_is_connected(cfg, monkeypatch, copy):
+    """It would show the panel of that other one: a new start page, then the old panel."""
+    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(demo, None):
         pass
-    for _ in range(2):
-        with launcher.local_launch(None, None, setup=True, mock_setup=True) as ready:
-            assert ready.entry is None
-    assert started == [(None, True)]
+    agent.record["copy"] = copy
+    with launcher.local_launch(demo, None) as ready:
+        assert not ready.reused
+    assert agent.stopped == 1 and len(agent.started) == 2
 
 
-def test_an_agent_of_an_unknown_device_is_not_taken_for_setup(cfg, monkeypatch):
-    for old in paths.devices_dir().glob("*.yaml"):
-        old.unlink()
-    record = {"pid": 1, "port": 8000, "device": None, "device_path": None}  # no mode recorded
-    monkeypatch.setattr(daemon, "_read_pid", lambda: record)
-    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: {"state": "IDLE"})
+def test_an_agent_of_another_arm_lab_keeps_a_connected_arm(cfg, monkeypatch):
+    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
+    agent = Recorded(monkeypatch, state="IDLE")
+    with launcher.local_launch(demo, None):
+        pass
+    agent.record["copy"] = "/elsewhere/armlab 0.1.0"
     with (
-        pytest.raises(launcher.LaunchError, match="left alone|not changed"),
-        launcher.local_launch(None, None, setup=True),
+        pytest.raises(launcher.LaunchError, match="another copy of arm-lab.*[Dd]isconnect"),
+        launcher.local_launch(demo, None, switch=True),
     ):
         pass
+    assert agent.stopped == 0
+
+
+def test_an_agent_of_an_unknown_device_is_left_alone(nothing_set_up, monkeypatch):
+    record = {"pid": 1, "port": 8000, "device": None, "device_path": None, "sim": True}
+    agent = Recorded(monkeypatch, record, state="IDLE")
+    with (
+        pytest.raises(launcher.LaunchError, match="left alone|not changed"),
+        launcher.local_launch(None, None),
+    ):
+        pass
+    assert agent.stopped == 0
+
+
+def test_the_first_open_needs_no_choice(cfg, nothing_set_up, monkeypatch):
+    """Home comes at once. The list is for a computer where more than one device could be meant."""
+    first = launcher.first_choice()
+    assert (first.kind, first.name) == ("local", nothing_set_up.name)
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    assert launcher.first_choice().name == "bench"
+    (paths.devices_dir() / "other.yaml").write_text(mock, encoding="utf-8")
+    assert launcher.first_choice() is None
+    launcher.remember("local", "other")
+    assert launcher.first_choice().name == "other"
+
+
+def test_a_device_whose_simulation_is_on_is_opened_as_it_is(cfg, monkeypatch):
+    """The panel changes between the two; opening it again is no reason to refuse."""
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    file = paths.devices_dir() / "bench.yaml"
+    file.write_text(mock, encoding="utf-8")
+    agent = Recorded(monkeypatch, state="IDLE")
+    with launcher.local_launch(str(file), None):
+        agent.record["sim"] = True
+    with launcher.local_launch(str(file), None) as ready:
+        assert ready.reused
+    agent.record["sim"] = False  # asked for the simulation, while the real arm is on
+    with pytest.raises(launcher.LaunchError), launcher.local_launch(str(file), None, sim=True):
+        pass
+    assert agent.stopped == 0
+
+
+@pytest.mark.parametrize("state, replaced", [("DISCONNECTED", True), ("IDLE", False)])
+def test_the_simulated_arm_makes_room_for_arms_set_up_since(
+    nothing_set_up, monkeypatch, state, replaced
+):
+    """`armlab setup` in a terminal, while the panel was open on the simulated arm."""
+    agent = Recorded(monkeypatch, state=state)
+    with launcher.local_launch(None, None):
+        pass
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    if replaced:
+        with launcher.local_launch(None, None) as ready:
+            assert ready.entry.name == "bench" and not ready.reused
+    else:
+        with pytest.raises(launcher.LaunchError), launcher.local_launch(None, None):
+            pass
+    assert agent.stopped == replaced

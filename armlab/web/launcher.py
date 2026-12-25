@@ -62,8 +62,7 @@ def page_label(choice) -> str:
 
     if choice.kind == launcher.DEMO:
         return "Demo with mock arms"
-    name = choice.label.split(" · ", 1)[-1]
-    return "Set up a device" if choice.kind == launcher.SETUP else name
+    return choice.label.split(" · ", 1)[-1]
 
 
 @dataclass
@@ -111,6 +110,7 @@ class Controller:
                 "source": c.source,
             }
             for c in items
+            if c.kind != launcher.SETUP  # the panel sets up the arms
         ]
         current = self.current
         open_now = None
@@ -197,14 +197,10 @@ class Controller:
         from armlab.cli import launcher, panel
 
         if chosen.kind != launcher.REMOTE:
-            device = {
-                launcher.DEMO: str(paths.BUILTIN_DEVICES / "mock.yaml"),
-                launcher.SETUP: None,  # the agent itself starts in setup when there is no device
-            }.get(chosen.kind, chosen.detail)
+            demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
             with launcher.local_launch(
-                device,
+                demo if chosen.kind == launcher.DEMO else chosen.detail,
                 self._agent_port,
-                setup=chosen.kind == launcher.SETUP,
                 switch=switch,
                 mock_setup=self._mock_setup,
             ) as ready:
@@ -456,7 +452,7 @@ def serve(args: argparse.Namespace) -> int:
         print(f"error: port {args.web_port} is in use; pass another --web-port", file=sys.stderr)
         return 1
     port = sock.getsockname()[1]
-    last = None if args.web or args.choose else launcher.last_choice()
+    last = None if args.web or args.choose else launcher.first_choice()
     sessions = PanelSessions()
     controller = Controller(
         args.port,

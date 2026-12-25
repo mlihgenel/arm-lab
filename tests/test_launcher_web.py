@@ -83,7 +83,7 @@ def fake_local(monkeypatch):
     monkeypatch.setattr(web, "switches", switches, raising=False)
 
     @contextlib.contextmanager
-    def local_launch(device, port, *, setup, switch, mock_setup):
+    def local_launch(device, port, *, switch, mock_setup):
         started.append(device)
         switches.append(switch)
         yield launcher.LocalReady(object(), 8791, False)
@@ -180,7 +180,8 @@ def test_lists_the_terminal_choices_without_local_paths(cfg, monkeypatch, window
     client = paired(web.Controller())
     data = client.get("/api/choices").json()
     ids = [c["id"] for c in data["choices"]]
-    assert ids == [launcher_id(c) for c in launcher.choices()]
+    assert ids == [launcher_id(c) for c in launcher.choices() if c.kind != "setup"]
+    assert ids[0] == launcher_id(launcher.first_choice())  # arms are set up in the panel
     assert "remote:jetson" in ids and "demo:mock" in ids
     assert str(cfg) not in str(data)
     assert data["current"] is None
@@ -424,33 +425,27 @@ def test_launcher_error_keeps_the_list():
 """)
 
 
-def test_launcher_first_start_without_devices():
+def test_the_list_is_not_shown_while_the_panel_opens_by_itself():
+    """The first start takes a while: a list then looks like a question."""
     run_page("""
-  const setup = { ...choices[0], id: "setup:new", kind: "setup", label: "Set up a device" };
-  choices = [setup, ...choices];
-  let sent;
-  answer = (path, options) => {
-    if (path !== "/api/open") return null;
-    sent = JSON.parse(options.body);
-    return { ok: false, body: { error: "port in use" } };
-  };
-  await start();
-  assert.equal(byId("first").hidden, false);
-  assert.equal(byId("local-box").hidden, true);      // the big button says it already
-  assert.equal(byId("title").textContent, "Set up your arms");
-  byId("start-setup").on.click();
-  await tick();
-  assert.deepEqual(sent, { id: "setup:new", auto: false });
-  assert.equal(byId("notice").textContent, "port in use");
-  assert.equal(byId("start-setup").textContent, "Try again");
-  // With a device the page is a list, and setup is one row of it.
   choices = [local, ...choices];
-  byId("reload-btn").on.click();
+  auto = "local:so101";
+  let finish;
+  const opened = new Promise((resolve) => { finish = resolve; });
+  answer = (path) => (path === "/api/open" ? { ok: false, body: { error: "port in use" } } : null);
+  const fetched = context.fetch;
+  context.fetch = async (path, options) => { if (path === "/api/open") await opened; return fetched(path, options); };
+  await start();
+  assert.equal(byId("lists").hidden, true);
+  assert.equal(byId("title").textContent, "Opening arm-lab");
+  finish();
   await tick();
-  assert.equal(byId("first").hidden, true);
-  assert.equal(byId("local-box").hidden, false);
+  assert.equal(byId("lists").hidden, false);     // it did not open: now there is something to choose
   assert.equal(byId("title").textContent, "Choose a device");
-  assert.deepEqual(buttons().map((b) => b.textContent), ["Open", "Try again", "Open"]);
+  assert.equal(byId("notice").textContent, "port in use");
+  assert.equal(buttons()[0].textContent, "Try again");
+  buttons()[1].on.click();                       // chosen by hand: the list stays
+  assert.equal(byId("lists").hidden, false);
 """)
 
 

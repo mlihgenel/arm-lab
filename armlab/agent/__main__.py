@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from armlab import config, oscompat, paths
 from armlab.cli.daemon import STOP_TOKEN_ENV, check_scene, update_agent_record
-from armlab.config import DEFAULT_PORT, load_safety, port_number
+from armlab.config import load_safety, port_number
 
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
@@ -257,38 +257,32 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
     safety_path = args.safety or paths.user_safety_file()
     try:
-        if getattr(args, "sim", False) and entry is None:
-            raise ValueError(
-                "--sim requires a device profile; use --device sim or run armlab setup"
-            )
-        device = (
-            config.selected_device(entry.path, sim=getattr(args, "sim", False)) if entry else None
-        )
-        if device and device.is_sim and not config.sim_available():
+        device = config.selected_device(entry.path, sim=getattr(args, "sim", False))
+        if device.is_sim and not config.sim_available():
             raise ValueError(config.SIM_INSTALL)
         safety = load_safety(safety_path)
         if (scene := getattr(args, "scene", None)) is not None:
             from armlab.sim import settings as sim_settings
 
-            check_scene(scene, bool(device and device.is_sim))
+            check_scene(scene, device.is_sim)
             sim_settings.save(paths.sim_settings_file(entry), scene=scene)
     except (ValidationError, ValueError, OSError) as exc:  # YAML errors are ValueErrors
         p.error(f"cannot start: {exc}")  # a message, not a traceback
     log.info(
         "device file %s; safety %s; logs %s",
-        entry.path if entry else "first-time setup",
+        entry.path,
         safety_path or "built-in defaults",
         log_dir or "off",
     )
-    port = args.port or (device.server.port if device else DEFAULT_PORT)
-    host = device.server.host if device else "127.0.0.1"
+    port = args.port or device.server.port
+    host = device.server.host
     mock_setup = getattr(args, "mock_setup", False)
-    if mock_setup and device is not None:
+    if mock_setup and not paths.needs_setup():
         p.error("--mock-setup requires an empty device configuration")
 
     faults: frozenset[str] = frozenset()
     if args.mock_fault:
-        if not (mock_setup or (device and device.is_mock)):
+        if not (mock_setup or device.is_mock):
             p.error("--mock-fault only works with mock devices")
         from armlab.hw.mock import parse_faults
 
@@ -298,7 +292,6 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             p.error(str(exc))
 
     from armlab.agent.runtime import AgentRuntime
-    from armlab.setupmode import MockBench, Wizard
 
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
@@ -306,19 +299,14 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     def identity_changed(entry, mode, generation):
         update_agent_record(entry, mode, generation, port=port, token=stop_token, sim=runtime.sim)
 
-    if entry is not None:
-        runtime = AgentRuntime.running(
-            entry,
-            safety,
-            faults,
-            on_mode_change=identity_changed,
-            sim=bool(device and device.is_sim),
-        )
-    else:
-        wizard = MockBench().wizard(persist_mock=True) if mock_setup else Wizard()
-        runtime = AgentRuntime(
-            wizard=wizard, safety=safety, faults=faults, on_mode_change=identity_changed
-        )
+    runtime = AgentRuntime.running(
+        entry,
+        safety,
+        faults,
+        on_mode_change=identity_changed,
+        sim=device.is_sim,
+        mock_bench=mock_setup,
+    )
     return serve_runtime(
         runtime,
         host=host,

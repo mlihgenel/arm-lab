@@ -47,13 +47,13 @@
     for (const button of document.querySelectorAll("button")) button.disabled = on;
   }
 
-  const GROUPS = { local: "local", setup: "local", remote: "remote", demo: "demo" };
+  const GROUPS = { local: "local", remote: "remote", demo: "demo" };
   const ABOUT = {
-    setup: "Four steps: ports, cameras, calibration, save.",
     demo: "Simulated arms. Try every page without hardware.",
   };
   let list = { choices: [] }; // the last answer: an error never takes the list away
   let opening = "", failed = "";
+  let byItself = false; // nobody chose what is being opened
 
   function make(tag, className, text) {
     const e = document.createElement(tag);
@@ -77,7 +77,7 @@
     text.append(name);
     const about = ABOUT[choice.kind] || (choice.kind === "remote" ? [choice.detail, choice.source].filter(Boolean).join(" \u00b7 ") : "");
     if (about) text.append(make("small", "", about));
-    const button = make("button", "btn", word(choice.id, choice.kind === "setup" ? "Set up" : "Open"));
+    const button = make("button", "btn", word(choice.id, "Open"));
     button.type = "button";
     button.setAttribute("aria-label", `${button.textContent}: ${choice.label}`);
     button.dataset.id = choice.id;
@@ -93,13 +93,9 @@
     for (const name of ["local", "remote", "demo"]) {
       $(`${name}-list`).replaceChildren(...data.choices.filter((c) => (GROUPS[c.kind] || "local") === name).map((c) => row(c, current)));
     }
-    // Nothing set up yet: say what to do instead of showing a list with one row.
-    const setup = data.choices.find((c) => c.kind === "setup");
-    const first = Boolean(setup) && !data.choices.some((c) => c.kind === "local");
-    $("first").hidden = !first;
-    $("local-box").hidden = first;
-    $("title").textContent = first ? "Set up your arms" : "Choose a device";
-    if (first) $("start-setup").textContent = word(setup.id, "Start setup");
+    // What opens by itself is no question: the list comes when it could not be opened.
+    $("lists").hidden = byItself;
+    $("title").textContent = byItself ? "Opening arm-lab" : "Choose a device";
     $("remote-empty").hidden = data.choices.some((c) => c.kind === "remote");
     const tunnel = current && current.kind === "remote";
     $("current-box").hidden = !tunnel;
@@ -116,9 +112,10 @@
     notice("");
     opening = id;
     failed = "";
+    byItself = auto;
     setBusy(true);
     render(list);
-    $("progress").textContent = `Opening ${choice.kind === "setup" ? "setup" : choice.label}.${choice.kind === "remote" ? " A remote device can take a minute." : " The first time can take a minute."}`;
+    $("progress").textContent = `Opening ${choice.label}.${choice.kind === "remote" ? " A remote device can take a minute." : " The first time can take a minute."}`;
     try {
       const result = await call("/api/open", { id, auto });
       location.assign(result.url);
@@ -126,6 +123,7 @@
     } catch (e) {
       opening = "";
       failed = id;
+      byItself = false;
       notice(e.message);
       await refresh().catch(() => render(list));
     }
@@ -143,7 +141,6 @@
     } catch (e) { notice(e.message); } finally { setBusy(false); }
   }
 
-  $("start-setup").addEventListener("click", () => open(list.choices.find((c) => c.kind === "setup")?.id));
   $("reload-btn").addEventListener("click", () => refresh().catch((e) => notice(e.message)));
   $("close-btn").addEventListener("click", () => simple("/api/close"));
   $("exit-btn").addEventListener("click", () => simple("/api/exit", () => {
@@ -158,6 +155,7 @@
   addEventListener("pageshow", (event) => {
     if (!event.persisted) return;
     opening = "";
+    byItself = false;
     $("progress").textContent = "";
     setBusy(false);
     refresh().catch((e) => notice(e.message));

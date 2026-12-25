@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from armlab import config, paths, settings
+from armlab import calibfiles, config, paths, settings
 from armlab.agent.conflict import OperationRunning, RuntimeConflict
 from armlab.agent.switch import TargetSwitch
 from armlab.config import SIM_INSTALL, SafetyConfig, selected_device
@@ -85,7 +85,8 @@ class AgentRuntime:
         self._datasets_generation = 0
         self._device_revision = self._current_device_revision(entry)
         self._saved: tuple[dict, dict] | None = None
-        self._setup_profile: dict | None = None
+        self._setup_profile: dict | None = None  # of the device that is set up again
+        self._mock_bench = False  # a first setup finds made-up arms and cameras (tests)
         self._switch = TargetSwitch(self)
 
     def _import_root(self):
@@ -101,11 +102,13 @@ class AgentRuntime:
         *,
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
         sim: bool = False,
+        mock_bench: bool = False,
     ) -> AgentRuntime:
         sim = selected_device(entry.path, sim=sim).is_sim
         runtime = cls(
             entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change, sim=sim
         )
+        runtime._mock_bench = mock_bench
         runtime._worker = runtime._build_worker(entry)
         return runtime
 
@@ -221,13 +224,43 @@ class AgentRuntime:
         with self._lock:
             return self._sim_switch_info()
 
+    def _first_setup(self) -> bool:
+        """The arm that runs is a built-in one, and this computer has no other device."""
+        entry = self.entry
+        return (
+            entry is not None
+            and entry.path.parent.resolve() == paths.BUILTIN_DEVICES.resolve()
+            and paths.needs_setup()
+        )
+
+    @staticmethod
+    def _uncalibrated(entry: paths.DeviceEntry | None) -> list[str]:
+        """The arms whose calibration file is not there: Connect would refuse them. Whether a
+        file fits its arm is only known when the motors are read."""
+        try:
+            device = config.load_device(entry.path) if entry is not None else None
+        except (OSError, ValueError):
+            return []  # another message tells of a broken file
+        if device is None:
+            return []
+        root = Path(device.calibration_dir or calibfiles.lerobot_root()).expanduser()
+        return [
+            role
+            for role, arm in (("follower", device.robot), ("leader", device.teleop))
+            if arm.type not in ("mock", "sim")
+            and not calibfiles.current_path(root, role, arm.id).is_file()
+        ]
+
     def public_config(self) -> dict:
+        needs_setup, uncalibrated = self._first_setup(), self._uncalibrated(self.entry)
         with self._lock:
             switch_available, switch_reason = self._sim_switch_info()
             return {
                 **self._worker.public_config(),
                 **self._mode_info_locked(),
-                "setup_cancel": self._wizard is not None and self._setup_profile is not None,
+                "needs_setup": needs_setup,
+                "uncalibrated": uncalibrated,
+                "setup_cancel": self._wizard is not None and self.entry is not None,
                 "setup_profile": self._setup_profile,
                 "setup_id": None if self._wizard is None else self._wizard.id,
                 "sim_switch_available": switch_available,
@@ -509,7 +542,7 @@ class AgentRuntime:
                 raise OperationRunning("Another operation is still running. Wait a moment.")
             if setup:
                 if cancel:
-                    if self._setup_profile is None or self.entry is None:
+                    if self.entry is None:
                         raise RuntimeConflict("First-time setup cannot be cancelled.")
                     if self._saved is not None:
                         raise RuntimeConflict("The device was saved. Retry Save to finish setup.")
@@ -643,10 +676,18 @@ class AgentRuntime:
                     save_body = {**body, "update": True}
                 saved = wizard.save(save_body)
                 self._saved = (dict(body), saved)
+            old_sim, first = self.sim, self._setup_profile is None
             try:
                 entry = paths.resolve_device(saved["path"])
+                if first:  # the simulated arm made room for the real ones
+                    self.sim = selected_device(entry.path, sim=False).is_sim
                 self._start_run(entry)
             except Exception as exc:
+                if self.sim != old_sim:
+                    self.sim = old_sim
+                    if self._on_mode_change is not None:
+                        with contextlib.suppress(Exception):
+                            self._on_mode_change(self.entry, "setup", self.generation)
                 log.exception("could not activate the saved device")
                 raise WizardError(
                     f"Device saved, but could not start it: {exc}. Try Save again."
@@ -949,12 +990,13 @@ class AgentRuntime:
                 }
 
     def begin_setup(self) -> dict:
-        if self.sim:
+        first = self._first_setup()
+        if self.sim and not first:
             raise RuntimeConflict("Simulation cannot enter hardware setup.")
         self._require_managed()
         with self._transition(setup=False):
             entry = self.entry
-            if (
+            if not first and (
                 entry is None
                 or entry.builtin
                 or entry.path.parent.resolve() != paths.devices_dir().resolve()
@@ -982,11 +1024,14 @@ class AgentRuntime:
                 raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
             try:
                 device = old.device
-                wizard = MockBench().wizard(persist_mock=True) if device.is_mock else Wizard()
-                profile = old.public_config()
-                profile["calibration_dir"] = device.calibration_dir
-                profile["name"] = entry.name
-                wizard.prepare_update(device)
+                pretend = self._mock_bench if first else device.is_mock
+                wizard = MockBench().wizard(persist_mock=True) if pretend else Wizard()
+                profile = None
+                if not first:
+                    profile = old.public_config()
+                    profile["calibration_dir"] = device.calibration_dir
+                    profile["name"] = entry.name
+                    wizard.prepare_update(device)
             except Exception as exc:
                 try:
                     self._start_run(entry)

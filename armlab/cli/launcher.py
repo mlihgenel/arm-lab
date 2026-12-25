@@ -79,7 +79,11 @@ def choices(ssh_config: Path | None = None) -> list[Choice]:
         if entry.name == "mock" or (entry.builtin and entry.name == "sim"):
             continue
         out.append(Choice(LOCAL, entry.name, f"This Computer · {entry.name}", str(entry.path)))
-    if not out:
+    if (
+        not out
+    ):  # the panel offers the setup of the arms; a terminal without a browser needs its own
+        first = paths.practice_device()
+        out.append(Choice(LOCAL, first.name, "This Computer · simulated arm", str(first.path)))
         out.append(Choice(SETUP, "setup", "This Computer · set up a device", "runs `armlab setup`"))
     remotes = saved_remotes()
     for name, settings in remotes.items():
@@ -114,28 +118,38 @@ def remember(kind: str, name: str) -> None:
 
 
 def current_choice(kind: str, name: str, items: list[Choice] | None = None) -> Choice | None:
-    """The listed choice for ``kind`` and ``name``, or None if it is gone. A first setup that has
-    been saved since is the device it made."""
+    """The listed choice for ``kind`` and ``name``, or None if it is gone. What was open before the
+    first setup is the device that the setup made. (Earlier versions remembered ``setup``.)"""
     items = choices() if items is None else items
-    if kind == SETUP:
-        try:
-            entry = paths.resolve_start_device(None)
-        except (paths.DeviceNotFound, OSError, ValueError):
-            return None
-        if entry is not None and not entry.builtin:
-            kind, name = LOCAL, entry.name
+    if kind == SETUP or (kind == LOCAL and name in ("sim", "mock")):
+        first = default_choice(items)
+        kind, name = (first.kind, first.name) if first else (kind, name)
     return next((c for c in items if (c.kind, c.name) == (kind, name)), None)
 
 
+def default_choice(items: list[Choice] | None = None) -> Choice | None:
+    """The device of this computer that needs no choosing: the default one, the only one, or the
+    simulated arm where no arms are set up."""
+    try:
+        name = paths.resolve_start_device(None).name
+    except (paths.DeviceNotFound, OSError, ValueError):
+        return None
+    items = choices() if items is None else items
+    return next((c for c in items if (c.kind, c.name) == (LOCAL, name)), None)
+
+
+def first_choice() -> Choice | None:
+    """What `armlab open` opens by itself. None: a person has to choose."""
+    return last_choice() or default_choice()
+
+
 def last_choice() -> Choice | None:
-    """What was opened last, checked again against today's choices. Anything odd means none. An
-    unfinished first setup is asked about again instead of being opened by itself."""
+    """What was opened last, checked again against today's choices. Anything odd means none."""
     try:
         data = json.loads(_last_open_file().read_text(encoding="utf-8"))
-        chosen = current_choice(data["kind"], data["name"])
+        return current_choice(data["kind"], data["name"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return None if chosen is None or chosen.kind == SETUP else chosen
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -324,7 +338,7 @@ def _running_agent() -> dict | None:
 
 @dataclass(frozen=True)
 class LocalReady:
-    entry: paths.DeviceEntry | None  # None: the agent is in first-time setup
+    entry: paths.DeviceEntry
     port: int
     reused: bool
 
@@ -337,20 +351,22 @@ class OtherDevice(LaunchError):
         self.device = device
 
 
-def _runs(running: dict, entry: paths.DeviceEntry | None, sim: bool = False) -> bool:
-    """The recorded agent runs ``entry`` (None: it is in first-time setup, without a device)."""
+def _runs(running: dict, entry: paths.DeviceEntry, sim: bool = False) -> bool:
+    """The recorded agent runs ``entry``."""
     from armlab.cli import daemon
 
-    if not daemon.matching_sim(running, sim):
-        return False
-    recorded_path = running.get("device_path")
-    if entry is None:
-        return recorded_path is None and running.get("mode") == "setup"
-    return (
-        isinstance(recorded_path, str)
-        and bool(recorded_path)
-        and Path(recorded_path).resolve() == entry.path.resolve()
-    )
+    return daemon.matching_sim(running, sim) and _same_device(running, entry)
+
+
+def _same_device(running: dict, entry: paths.DeviceEntry) -> bool:
+    path = running.get("device_path")
+    return isinstance(path, str) and bool(path) and Path(path).resolve() == entry.path.resolve()
+
+
+def _built_in(running: dict) -> bool:
+    """A simulated or pretend arm: it makes room for a device of the person when it is let go."""
+    path = running.get("device_path")
+    return isinstance(path, str) and Path(path).parent.resolve() == paths.BUILTIN_DEVICES.resolve()
 
 
 def _stop_for_switch(running: dict) -> bool:
@@ -371,7 +387,7 @@ def _stop_for_switch(running: dict) -> bool:
     return daemon.stop(argparse.Namespace(timeout=daemon.STOP_TIMEOUT_S)) == 0
 
 
-def _check_device(running: dict, entry: paths.DeviceEntry | None, sim: bool = False) -> None:
+def _check_device(running: dict, entry: paths.DeviceEntry, sim: bool = False) -> None:
     from armlab.cli import daemon
 
     if not daemon.matching_sim(running, sim):
@@ -398,7 +414,7 @@ def _check_device(running: dict, entry: paths.DeviceEntry | None, sim: bool = Fa
         raise LaunchError(
             f"Cannot verify the running agent ({what}) or its recording state. It is left alone."
         )
-    wanted = repr(entry.name) if entry is not None else "the setup page"
+    wanted = repr(entry.name)
     raise OtherDevice(
         f"The agent that already runs here is not {wanted} ({what}). "
         "It is not changed from here: disconnect its arms in the panel, or stop it with "
@@ -412,35 +428,45 @@ def local_launch(
     device: str | None,
     port: int | None,
     *,
-    setup: bool = False,
     switch: bool = False,
     mock_setup: bool = False,
     sim: bool = False,
 ) -> Iterator[LocalReady]:
     """Hold the shared launch lock through identity validation and the caller's pairing step.
 
-    ``setup``: without any device, start the agent in first-time setup. ``switch``: the user chose
-    another device on the list, so an idle, disconnected agent may be stopped for it."""
+    ``switch``: the user chose another device on the list, so an idle, disconnected agent may be
+    stopped for it. ``mock_setup``: a first setup finds made-up arms."""
     from armlab import oscompat
     from armlab.cli import daemon
 
+    asked = sim  # the simulation, and no other mode
     with startup_lock():
         try:
             entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
             sim = daemon.requested_sim(entry, sim)
-            if entry is None and not setup:
-                raise paths.NoDeviceConfigured("No device profile configured. Run armlab setup.")
             running = _running_agent()
+            if running is not None and not asked and _same_device(running, entry):
+                sim = running.get("sim") is True  # the panel changes between the two
         except (paths.DeviceNotFound, ValueError) as exc:
             raise LaunchError(str(exc), 2) from exc
         if (
             running is not None
-            and switch
-            and daemon.matching_sim(running, sim)
-            and not _runs(running, entry, sim)
+            and (switch or _built_in(running))
+            and not _same_device(running, entry)
         ):
             if _stop_for_switch(running):
                 running = None
+        if (
+            running is not None
+            and _runs(running, entry, sim)
+            and running.get("copy") != daemon.this_copy()
+        ):  # its panel is that of the other one
+            if not _stop_for_switch(running):
+                raise LaunchError(
+                    "The agent that runs here belongs to another copy of arm-lab, and is in use. "
+                    "Disconnect its arms in its panel, then open again."
+                )
+            running = None
         reused = running is not None
         if running is None:
             if not oscompat.port_free(device_port):
@@ -451,10 +477,10 @@ def local_launch(
                 )
             code = daemon.start(
                 argparse.Namespace(
-                    device=str(entry.path) if entry is not None else None,
+                    device=str(entry.path),
                     port=port,
                     safety=None,
-                    mock_setup=mock_setup and entry is None,
+                    mock_setup=mock_setup and paths.needs_setup(),
                     sim=sim,
                 )
             )

@@ -27,21 +27,15 @@
     <p>SSH tunnel: <strong id="current-label"></strong></p>
     <button class="btn small" id="close-btn" type="button">Close connection</button>
   </section>
-  <section id="first" class="launcher-first" hidden>
-    <div class="launcher-arms" aria-hidden="true"><span class="arm-pic leader"></span><span class="arm-pic follower"></span></div>
-    <div>
-      <p><b>Four steps: ports, cameras, calibration, save.</b></p>
-      <ul class="launcher-needs"><li>Both arms on USB</li><li>Power on</li><li>A camera, if you want video</li></ul>
-      <button class="btn big primary" id="start-setup" type="button">Start setup</button>
-    </div>
-  </section>
-  <section id="local-box"><h2>This computer</h2>
+  <div id="lists" class="launcher-lists">
+  <section><h2>This computer</h2>
     <ul id="local-list" class="launcher-list"></ul></section>
   <section><h2>Remote device</h2>
     <ul id="remote-list" class="launcher-list"></ul>
     <p id="remote-empty" class="hint" hidden>Add a host to your SSH config or to remotes.yaml.</p></section>
   <section><h2>Without hardware</h2>
     <ul id="demo-list" class="launcher-list"></ul></section>
+  </div>
   <p class="launcher-foot"><button class="btn quiet small" id="reload-btn" type="button">Reload list</button>
     <button class="btn quiet small" id="exit-btn" type="button">Exit</button></p>
 </main>

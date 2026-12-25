@@ -152,14 +152,28 @@ def resolve_device(spec: str | Path | None) -> DeviceEntry:
     raise DeviceNotFound(_not_found("several devices and no default_device"))
 
 
-def resolve_start_device(spec: str | Path | None) -> DeviceEntry | None:
-    """Allow setup only when a valid, empty configuration has no default device."""
+def practice_device() -> DeviceEntry:
+    """The simulated arm, or without the simulator the pretend ones: what a computer without a
+    device shows, so that nobody has to set up arms before looking around."""
+    from armlab.config import sim_available
+
+    name = "sim" if sim_available() else "mock"
+    return DeviceEntry(name, BUILTIN_DEVICES / f"{name}.yaml", True)
+
+
+def needs_setup() -> bool:
+    """Whether this computer has no device file of its own yet."""
+    return all(entry.builtin for entry in list_devices())
+
+
+def resolve_start_device(spec: str | Path | None) -> DeviceEntry:
+    """The device to run. A valid, empty configuration gives :func:`practice_device`."""
     try:
         return resolve_device(spec)
     except NoDeviceConfigured:
         if spec is not None:
             raise
-        return None
+        return practice_device()
 
 
 def _not_found(why: str) -> str:
