@@ -1027,6 +1027,104 @@ def test_an_emergency_stop_keeps_a_file_from_being_written(wizard, bench, dirs, 
     assert wizard.write_calibration_file("follower", "same", paths[50])["written"]  # tried again
 
 
+def test_an_emergency_stop_before_bus_open_never_opens_the_bus(wizard, bench, dirs, monkeypatch):
+    """If E-STOP arrives while looking up the file, E-STOP acks at once and bus.open never runs."""
+    import threading
+
+    paths = two_files_of_one_name(bench, dirs, wizard)
+    reached, go_on, events = threading.Event(), threading.Event(), []
+    real_find = wizard._file_to_write
+    plain_bus = bench.calib_bus
+
+    def slow_find(*args):
+        found = real_find(*args)
+        reached.set()
+        assert go_on.wait(5)
+        return found
+
+    def spy_bus(*args):
+        bus = plain_bus(*args)
+        for name in ("open", "prepare", "write", "close"):
+            real = getattr(bus, name)
+
+            def call(*given, _real=real, _name=name):
+                events.append(_name)
+                return _real(*given)
+
+            setattr(bus, name, call)
+        return bus
+
+    monkeypatch.setattr(wizard, "_file_to_write", slow_find)
+    monkeypatch.setattr(wizard, "_calib_bus", spy_bus)
+    said = []
+
+    def write():
+        try:
+            wizard.write_calibration_file("follower", "same", paths[50])
+        except WizardError as exc:
+            said.append(str(exc))
+
+    writing = threading.Thread(target=write)
+    writing.start()
+    assert reached.wait(5)
+    worker = SetupWorker(wizard)
+    # E-STOP does not wait on disk lookup and returns immediately.
+    ack = worker.request_estop("e").result(timeout=1)
+    events.append(ack.type)
+    go_on.set()
+    writing.join(5)
+    assert events == ["ack"]
+    assert "follower" not in bench.written
+    assert said and "Emergency stop" in said[0] and "not written" in said[0]
+    monkeypatch.setattr(wizard, "_file_to_write", real_find)
+    monkeypatch.setattr(wizard, "_calib_bus", plain_bus)
+    assert wizard.write_calibration_file("follower", "same", paths[50])["written"]
+
+
+def test_an_emergency_stop_lets_a_started_motor_write_finish_before_ack(
+    wizard, bench, dirs, monkeypatch
+):
+    """Once bus.write begins, E-STOP waits for write + close so registers are not half-written."""
+    import threading
+
+    paths = two_files_of_one_name(bench, dirs, wizard)
+    reached, go_on, events = threading.Event(), threading.Event(), []
+    plain_bus = bench.calib_bus
+
+    def spy_bus(*args):
+        bus = plain_bus(*args)
+        for name in ("open", "prepare", "write", "close"):
+            real = getattr(bus, name)
+
+            def call(*given, _real=real, _name=name):
+                events.append(_name)
+                if _name == "write":
+                    reached.set()
+                    assert go_on.wait(5)
+                return _real(*given)
+
+            setattr(bus, name, call)
+        return bus
+
+    monkeypatch.setattr(wizard, "_calib_bus", spy_bus)
+    result = []
+    writing = threading.Thread(
+        target=lambda: result.append(wizard.write_calibration_file("follower", "same", paths[50]))
+    )
+    writing.start()
+    assert reached.wait(5)
+    worker = SetupWorker(wizard)
+    stop = threading.Thread(target=lambda: events.append(worker.request_estop("e").result().type))
+    stop.start()
+    stop.join(0.2)
+    assert stop.is_alive()
+    go_on.set()
+    writing.join(5)
+    stop.join(5)
+    assert events == ["open", "prepare", "write", "close", "ack"]
+    assert result and result[0]["written"] and "follower" in bench.written
+
+
 def test_each_setup_has_an_id_of_its_own(bench):
     assert bench.wizard().id != bench.wizard().id
 

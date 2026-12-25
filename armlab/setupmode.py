@@ -320,6 +320,7 @@ class Wizard:
         self._cancelled_attempts: dict[str, None] = {}
         self._done_attempts: dict[str, None] = {}
         self._writing = threading.Lock()  # held while a file is written to the motors
+        self._stop_lock = threading.Lock()
         self._stops: list[str] = []  # why, for each stop so far
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
         self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
@@ -951,12 +952,13 @@ class Wizard:
         """An emergency stop or a closed panel: end a running calibration (port closed, no file
         changed). The follower's torque is already off while it calibrates. Returns when nothing
         touches an arm any more."""
-        self._stops.append(reason)
+        with self._stop_lock:
+            self._stops.append(reason)
         with self._calibration_lock:
             if self._session is not None:
                 log.warning("calibration stopped: %s", reason)
                 self.calibrate_cancel(reason)
-        with self._writing:  # it ends at its next step
+        with self._writing:  # it ends at its next step; covers open through close
             pass
 
     def _file_to_write(self, role: str, calib_id: str, path: str | None) -> Path:
@@ -983,11 +985,15 @@ class Wizard:
     ) -> dict[str, Any]:
         """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
         The follower goes limp while its torque is off."""
-        stops = len(self._stops)
+        with self._stop_lock:
+            stops = len(self._stops)
 
         def go_on() -> None:
-            if len(self._stops) > stops:
-                raise WizardError(f"{self._stops[-1]}: {calib_id} was not written to the {role}")
+            with self._stop_lock:
+                if len(self._stops) > stops:
+                    raise WizardError(
+                        f"{self._stops[-1]}: {calib_id} was not written to the {role}"
+                    )
 
         port = self._arm(role)
         source = self._file_to_write(role, calib_id, path)
@@ -1003,6 +1009,7 @@ class Wizard:
             }
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise WizardError(f"{source} is not a calibration file: {exc}") from exc
+        go_on()
         if self._release_failed or (
             self._last_session is not None and not self._last_session.released()
         ):
@@ -1012,6 +1019,7 @@ class Wizard:
         bus = None
         self._writing.acquire()
         try:
+            go_on()
             bus = self._calib_bus(role, port.device, port.serial_number)
             bus.open()
             calibsession.write_to_motors(bus, calibration, role, go_on)
