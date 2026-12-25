@@ -193,3 +193,12 @@ test("a press goes with the phase that was on the screen, not with one that just
   });
   expect(sent).toEqual([{ type: "record_next", args: { expected_phase_token: "id:1:recording" } }]);
 });
+test("an episode can be ended once it is long enough to be kept, not before", async () => {
+  await show({ state: "RECORDING", job: job("recording", { frame: 29 }) } as Over);
+  await settle();
+  expect(button("End episode").disabled).toBe(true);
+  await act(async () => { fireEvent.keyDown(document.body, { key: "ArrowRight", code: "ArrowRight" }); });
+  expect(sent).toEqual([]);
+  await become({ state: "RECORDING", job: job("recording", { frame: 30 }) } as Over);
+  expect(button("End episode").disabled).toBe(false);
+});

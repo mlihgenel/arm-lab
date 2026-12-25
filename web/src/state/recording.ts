@@ -211,6 +211,7 @@ export const recordCommand = (type: Extract<CommandType, `record_${string}`>, to
   command(type, token ? { ...args, expected_phase_token: token } : args);
 export function mayGoOn({ job }: PanelStatus): boolean {
   if (job.stop_requested) return false;
+  if (job.phase === "recording" && (job.frame ?? 0) < (job.min_frames_to_save ?? 0)) return false; // too short to be kept
   return ["ready", "countdown", "recording", "review"].includes(job.phase ?? "") || (job.phase === "saving" && !job.next_queued);
 }
 
