@@ -161,9 +161,10 @@ async def serve_live(
                     owner = runtime.extra_preview_owner()
                     pose = None if owner is None else owner.live_pose()
                     joints = {**snap.joints, **(pose or {})}
-                    if joints and joints != joints_sent:
-                        joints_sent = joints
+                    if joints and (snap.generation, joints) != joints_sent:
+                        joints_sent = (snap.generation, joints)
                         header = {
+                            "generation": snap.generation,
                             "seq": snap.seq,
                             "t": snap.t,
                             "follower": joints.get("follower", {}),

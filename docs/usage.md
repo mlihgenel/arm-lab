@@ -83,9 +83,8 @@ The rest pose is saved per device. If the calibration changes afterwards, the po
 save it again.
 
 - **The picture.** Choose the 3D view or a camera as the large picture, or show all in a **Grid**. The
-  3D view shows the arm; with a real arm the leader is a see-through ghost, so a tracking difference
-  is visible at a glance. Drag to turn it, Shift-drag to slide, scroll to zoom, or choose **Front**,
-  **Side**, **Behind** or **Top**. It is drawn in your browser from joint values, so it costs the robot
+  3D view shows the arm; where the leader is stands in **Joints**. Drag to turn it, Shift-drag to
+  slide, scroll to zoom, or choose **Home**, **Front**, **Side**, **Behind** or **Top**. It is drawn in your browser from joint values, so it costs the robot
   computer little.
 - **Joints** lists the follower, the leader and the difference for each joint (degrees from the middle
   of the calibrated range, gripper 0 to 100). A mark shows the rest pose. Differences from 5 on are

@@ -132,7 +132,7 @@ export class StageRenderer {
     camera.fov = on ? WELCOME.fov : FOV;
     camera.updateProjectionMatrix();
     this.look.setPlain(on);
-    this.player.reset();
+    this.player.reset(); this.free = false; // until the page says so
     if (on) this.viewHome();
     else {
       controls.target.copy(chosen!.at);

@@ -29,6 +29,13 @@ test("Home takes the 3D view over, and gives it back when it is left", async () 
   expect(calls.slice(-2)).toEqual(["detach", "welcome false"]);
 });
 
+test("a 3D view that was away does not keep the pose of an arm that went meanwhile", async () => {
+  const setJoints = vi.spyOn(renderer, "setJoints" as never);
+  render(<WelcomeArm covered={covered} beside />);
+  await waitFor(() => expect(calls).toContain("attach"));
+  expect(setJoints).toHaveBeenCalledWith({ follower: {}, leader: {} });
+});
+
 test("without 3D a picture of the arm stands in the free place", async () => {
   made = null;
   render(<WelcomeArm covered={covered} beside />);

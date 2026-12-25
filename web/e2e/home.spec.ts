@@ -132,3 +132,15 @@ test("warnings above Home take their room from the arm: it stands between them a
   });
   await expect.poll(seen).toBe(true);
 });
+
+test("in a low window the buttons beside the arm stay clear of the top bar and the cards", async ({ page, agent }) => {
+  await page.setViewportSize({ width: 1000, height: 500 });
+  await page.goto(agent.link());
+  const box = async (what: Locator) => (await what.boundingBox())!;
+  await expect(page.getByRole("button", { name: "Wave", exact: true })).toBeVisible();
+  const free = async () => {
+    const [buttons, note, stop, cards] = [await box(page.getByRole("group", { name: "Let the drawn arm move" })), await box(page.getByText("Only the drawing moves.")), await box(page.getByRole("button", { name: "E-STOP" })), await box(page.locator("[class*=cards]"))];
+    return Math.min(buttons.y - stop.y - stop.height, cards.y - note.y - note.height);
+  };
+  await expect.poll(free).toBeGreaterThanOrEqual(8);
+});

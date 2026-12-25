@@ -82,7 +82,7 @@ export function receive(status: PanelStatus) {
   const ask = get().mayTakeControl && !status.operator && status.control_free && !status.worker_stale;
   if (ask || status.operator) set({ mayTakeControl: false });
   const before = get().status;
-  if (before && before.generation !== status.generation) live.forget();
+  if (before && before.generation !== status.generation) live.forget(before.generation);
   set({ status, link: "open" });
   if (ask) void control("take", true);
 }

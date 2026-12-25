@@ -68,5 +68,5 @@ test("the pose of one arm is not kept for the next, but a status of the same arm
   receive(status({ generation: 1, sim: true, state: "DISCONNECTED" }));
   expect(forget).not.toHaveBeenCalled();
   receive(status({ generation: 2, sim: false }));
-  expect(forget).toHaveBeenCalledTimes(1);
+  expect(forget.mock.calls).toEqual([[1]]);
 });

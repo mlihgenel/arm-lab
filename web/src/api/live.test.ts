@@ -159,12 +159,19 @@ test("the values are those of nobody after the last one stopped watching", async
 
 test("where another arm was is forgotten, by who listens now and by who comes later", async () => {
   const heard = vi.fn(), late = vi.fn();
+  const pose = (generation: number, a: number) => Socket.all[0]!.onmessage!(message(2, { generation, seq: 1, t: 1, follower: { a }, leader: {} }));
   live.joints(heard);
   await settle();
   Socket.all[0]!.open();
-  Socket.all[0]!.onmessage!(message(2, { seq: 1, t: 1, follower: { a: 1 }, leader: {} }));
-  live.forget();
+  pose(1, 41);
+  live.forget(1);
   expect(heard).toHaveBeenLastCalledWith({ follower: {}, leader: {} });
+  pose(1, 41); // was still on its way when the status told of the other arm
+  expect(heard).toHaveBeenCalledTimes(2);
   live.joints(late);
   expect(late).not.toHaveBeenCalled();
+  pose(2, 7);
+  expect(late).toHaveBeenLastCalledWith(expect.objectContaining({ follower: { a: 7 } }));
+  live.forget(1); // the pose of the new arm came before the status that tells of it
+  expect(late).toHaveBeenCalledTimes(1);
 });

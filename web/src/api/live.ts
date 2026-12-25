@@ -2,7 +2,7 @@ import { tabToken } from "./http";
 import type { CameraWant, LiveWant } from "./types.gen";
 
 /** `objects`: only of a simulated arm, what can move on its table. */
-export interface Joints { follower: Record<string, number>; leader: Record<string, number>; objects?: Record<string, number[]> }
+export interface Joints { generation?: number; follower: Record<string, number>; leader: Record<string, number>; objects?: Record<string, number[]> }
 export interface Picture { jpeg: Blob; at: number }
 
 const JPEG = 1;
@@ -31,6 +31,7 @@ export class LiveChannel {
   private readonly listeners = new Set<(joints: Joints) => void>();
   private readonly pictures = new Map<string, Picture>();
   private lastJoints: Joints | null = null;
+  private gone: number | null = null; // the generation of the arm before this one
   private moving = false;
   private readonly waiting = new Set<() => void>();
   private socket: WebSocket | null = null;
@@ -57,9 +58,11 @@ export class LiveChannel {
     return () => { this.listeners.delete(tell); this.plan(); };
   }
 
-  /** The arm is another one now: where the last one was says nothing about it. */
-  forget() {
-    if (!this.lastJoints) return;
+  /** The arm of this generation is gone: where it was says nothing about the next one. The status tells
+   * that over another connection, so its values may still come, and those of the next one be here. */
+  forget(generation: number) {
+    this.gone = generation;
+    if (this.lastJoints?.generation !== generation) return;
     this.lastJoints = null;
     for (const tell of this.listeners) tell({ follower: {}, leader: {} });
   }
@@ -135,7 +138,9 @@ export class LiveChannel {
     if (!message) return;
     this.retry = 0;
     if (message.kind === JOINTS) {
-      this.lastJoints = message.header as unknown as Joints;
+      const joints = message.header as unknown as Joints;
+      if (joints.generation === this.gone) return;
+      this.lastJoints = joints;
       for (const tell of this.listeners) tell(this.lastJoints);
       this.setMoving(true);
     } else if (message.kind === JPEG) {

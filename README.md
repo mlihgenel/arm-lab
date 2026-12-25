@@ -44,7 +44,7 @@ This starts a local mock agent and opens a paired browser tab where you can conn
 ## Highlights
 
 - **Single-flow browser setup (`armlab open`, `armlab setup --web`):** Identify USB serial ports by unplugging a cable, probe and preview cameras, and run interactive 3D calibration with live range tracking and motor write-back — switching seamlessly between setup and run mode in one process.
-- **60 Hz teleoperation & live 3D view:** Real-time follower control with a 3D SO-101 model (solid follower + translucent leader ghost), per-joint strips with rest-pose markers, smooth approach/park motions, and light and dark themes.
+- **60 Hz teleoperation & live 3D view:** Real-time follower control with a 3D SO-101 model and a table of where the follower and the leader are, joint by joint, with the difference marked, smooth approach/park motions, and light and dark themes.
 - **Simulation:** Drive a simulated SO-101 with your leader arm, build your own scenes, record there, replay episodes, or let `armlab sim generate` make them.
 - **Train and try models:** Train ACT on Hugging Face Jobs (paid, the highest cost is approved first), run the model on the arm, and compare models with evaluation rounds.
 - **Safety & security first:** Persistent `Space` emergency stop on every page and from every tab, single-operator control lock, one-time loopback pairing links (`armlab panel`), temperature/voltage/calibration guards, lost-link handling, and strict loopback-only binding.

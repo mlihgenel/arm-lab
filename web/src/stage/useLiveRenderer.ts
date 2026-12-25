@@ -19,7 +19,11 @@ export function useLiveRenderer(bare = false): StageRenderer | null {
     void loadRenderer().then((made) => { if (wanted) setRenderer(made); });
     return () => { wanted = false; };
   }, []);
-  useEffect(() => (renderer ? live.joints((joints) => renderer.setJoints({ ...joints, leader: {} })) : undefined), [renderer]);
+  useEffect(() => {
+    if (!renderer) return;
+    renderer.setJoints({ follower: {}, leader: {} }); // it was away, and the arm may be another one
+    return live.joints((joints) => renderer.setJoints({ ...joints, leader: {} }));
+  }, [renderer]);
   useEffect(() => { renderer?.setLive(isLive); }, [renderer, isLive]);
   useEffect(() => { renderer?.setTable(table); }, [renderer, table]);
   useEffect(() => { renderer?.turnGripper(turn); }, [renderer, turn]);

@@ -289,3 +289,13 @@ test("an arm that nobody has read yet is drawn straight, not as it played or as 
   renderer.setJoints({ follower: {}, leader: {} });
   expect(degrees()).toBe(0);
 });
+
+test("coming back to Home with a connected arm never shows the greeting, not even in the first picture", () => {
+  const { renderer, degrees, at } = armed();
+  renderer.welcome(true);
+  renderer.setPlay(true, true);
+  renderer.welcome(false);
+  renderer.setJoints(at(41));
+  renderer.welcome(true); // drawn at once, before the page says whether an arm is connected
+  expect(degrees()).toBe(41);
+});

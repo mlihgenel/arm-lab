@@ -523,8 +523,8 @@ The agent answers with binary messages:
 | 4… | the header as JSON, then the payload |
 
 - Kind 1: header `{camera, seq, age_ms}`, payload the JPEG.
-- Kind 2: header `{seq, t, follower, leader}` with the joint values, no payload. Sent only when they
-  changed. With a simulated arm it also has `objects`: for each body of the scene that can move
+- Kind 2: header `{generation, seq, t, follower, leader}` with the joint values, no payload. Sent only
+  when they changed. `generation` is that of the status: it says which arm the values belong to. With a simulated arm it also has `objects`: for each body of the scene that can move
   `[x, y, z, qw, qx, qy, qz]`, in metres from the base of the arm with z up, at the same moment as
   `follower`.
 

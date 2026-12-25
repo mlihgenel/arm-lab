@@ -6,7 +6,7 @@
 .page .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
 .stage { position: absolute; inset: 0; overflow: hidden; }
 .next, .cards { position: relative; z-index: 1; }
-.next { box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; width: min(476px, 100%); margin: auto 0; padding: 0 8px; }
+.next { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 14px; min-height: 264px; width: min(476px, 100%); margin: auto 0; padding: 0 8px; }
 .next h2 { margin: 0; font-size: 44px; font-weight: 600; letter-spacing: -0.035em; line-height: 48px; overflow-wrap: anywhere; text-wrap: balance; }
 .page .next p { font-size: 16px; line-height: 24px; }
 .page .next .hint { font-size: 14px; line-height: 20px; }
@@ -36,7 +36,7 @@
 }
 /* No room beside the text: the arm stands between it and the cards. */
 @media (max-width: 899px) {
-  .next { width: 100%; margin: 12px 0 0; }
+  .next { width: 100%; min-height: 0; margin: 12px 0 0; }
   .stage { position: relative; inset: auto; flex: none; height: calc(min(56vw, 360px) + 110px); margin: 0 -20px; }
 }
 @media (max-width: 600px) {

@@ -158,6 +158,40 @@ def test_joints_arrive_when_they_are_asked_for(panel):
     assert header["leader"] == worker.joints["leader"]
 
 
+def test_the_same_joints_of_another_arm_are_sent_again_with_its_generation():
+    class Runtime(CameraWorker):
+        generation = 1
+
+        def preview_owner(self):
+            return self
+
+        extra_preview_owner = preview_owner
+
+        def snapshot(self):
+            return super().snapshot().model_copy(update={"generation": self.generation})
+
+    runtime = Runtime()
+
+    async def scene():
+        socket = SlowSocket('{"joints": 30}')
+        socket.deliver.set()
+        serving = asyncio.create_task(live.serve_live(socket, runtime))
+        while not socket.got:
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.1)
+        assert len(socket.got) == 1  # nothing changed
+        runtime.generation = 2
+        while len(socket.got) < 2:
+            await asyncio.sleep(0.005)
+        socket.gone.set()
+        await asyncio.wait_for(serving, 2)
+        return [unpack(message)[1] for message in socket.got]
+
+    first, second = asyncio.run(asyncio.wait_for(scene(), 10))
+    assert (first["generation"], second["generation"]) == (1, 2)
+    assert first["follower"] == second["follower"] == runtime.joints["follower"]
+
+
 def test_a_simulated_arm_comes_with_the_objects_on_its_table(panel):
     client, worker, sessions = panel
     objects = {"cube": [0.2, 0.0, 0.015, 1.0, 0.0, 0.0, 0.0]}
