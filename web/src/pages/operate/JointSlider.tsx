@@ -6,6 +6,8 @@ import { grab, moveJoint, release, useByHand } from "../../state/byHand";
 import { usePanel } from "../../state/panel";
 import css from "./Operate.module.css";
 
+const MOVES = /^(Arrow|Page|Home$|End$)/;
+
 /** Moves one joint of the simulated arm. It stays where it was put; before that, and after a stop,
  *  it shows where the arm is. */
 export function JointSlider({ joint: { name, title, unit }, low, high }: { joint: RobotJoint; low: number; high: number }) {
@@ -21,13 +23,18 @@ export function JointSlider({ joint: { name, title, unit }, low, high }: { joint
   }, [name, unit]);
   useEffect(() => live.joints(({ follower }) => { arm.current = follower[name]; draw(); }), [name, draw]);
   useEffect(draw, [goal, draw]);
-  const finger = useRef(false); // still down after a second one took the focus, to press Stop
-  const end = () => { finger.current = false; release(); draw(); };
+  useEffect(() => () => release(name), [name]); // gone under the finger: nobody tells that it was lifted
+  const keys = useRef(new Set<string>());
+  const end = (by: string) => { release(name, by); draw(); };
+  // A finger stays on it when a second one takes the focus to press Stop; the keys do not.
+  const endKeys = () => { keys.current.forEach(end); keys.current.clear(); };
   return (
     <input ref={input} type="range" aria-label={title} className={css.slider} min={low} max={high} step="any" defaultValue={0}
       disabled={why !== null} title={why ?? undefined}
-      onPointerDown={() => { finger.current = true; grab(); }} onPointerUp={end} onPointerCancel={end} onBlur={() => { if (!finger.current) end(); }}
-      onKeyDown={({ repeat }) => { if (!repeat) grab(); }} onKeyUp={end}
+      onPointerDown={({ pointerId, isPrimary }) => grab(name, `p${pointerId}`, isPrimary)}
+      onPointerUp={({ pointerId }) => end(`p${pointerId}`)} onPointerCancel={({ pointerId }) => end(`p${pointerId}`)} onBlur={endKeys}
+      onKeyDown={({ code, repeat }) => { if (!repeat && MOVES.test(code)) { keys.current.add(code); grab(name, code); } }}
+      onKeyUp={({ code }) => { if (keys.current.delete(code)) end(code); }}
       onChange={({ target }) => moveJoint(name, Number(target.value))} />
   );
 }

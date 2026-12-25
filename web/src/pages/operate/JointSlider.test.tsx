@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { live, type Joints } from "../../api/live";
 import { resetByHand } from "../../state/byHand";
@@ -14,6 +14,8 @@ const sim = { sim: true, state: "IDLE", movable } as Parameters<typeof status>[0
 let listeners: Set<(joints: Joints) => void>, sent: string[], paths: string[];
 const tell = (follower: object) => act(() => listeners.forEach((each) => each({ follower, leader: {} } as unknown as Joints)));
 const slider = (name = "Shoulder pan") => screen.getByRole<HTMLInputElement>("slider", { name });
+/** The rows are there a moment before they listen: each row and its slider. */
+const shown = () => waitFor(() => expect(listeners.size).toBe(2 * screen.getAllByRole("slider").length));
 beforeEach(() => {
   listeners = new Set(); sent = []; paths = []; resetConfig(); resetByHand(); resetPanel(sim);
   vi.spyOn(live, "joints").mockImplementation((each) => { listeners.add(each); return () => { listeners.delete(each); }; });
@@ -28,7 +30,7 @@ beforeEach(() => {
 
 test("each joint of a simulated arm has a slider with the reach that the agent tells", async () => {
   render(<JointsPanel />);
-  await screen.findAllByRole("slider");
+  await shown();
   expect([slider().min, slider().max, slider("Gripper").min, slider("Gripper").max]).toEqual(["-90", "90", "0", "100"]);
   tell({ pan: 30.4, jaw: 55 });
   expect([slider().value, slider().getAttribute("aria-valuetext")]).toEqual(["30.4", "30°"]);
@@ -40,14 +42,14 @@ test("each joint of a simulated arm has a slider with the reach that the agent t
 });
 test("while the sliders move the arm it is not compared with a leader that it does not follow", async () => {
   render(<JointsPanel />);
-  await screen.findAllByRole("slider");
+  await shown();
   act(() => listeners.forEach((each) => each({ follower: { pan: 45, jaw: 5 }, leader: { pan: 0, jaw: 5 } } as unknown as Joints)));
   const cells = () => [...slider().parentElement!.querySelectorAll("[role=cell]")].map(({ textContent }) => textContent);
   expect(cells()).toEqual(["45.0", "–", "–"]);
 });
 test("a stop puts the slider back to where the arm is", async () => {
   render(<JointsPanel />);
-  await screen.findAllByRole("slider");
+  await shown();
   tell({ pan: 10, jaw: 50 });
   fireEvent.pointerDown(slider());
   fireEvent.change(slider(), { target: { value: "80" } });
@@ -59,7 +61,7 @@ test("a stop puts the slider back to where the arm is", async () => {
 });
 test("a second finger on Stop takes the focus, and the first one still moves nothing more", async () => {
   render(<JointsPanel />);
-  await screen.findAllByRole("slider");
+  await shown();
   tell({ pan: 10, jaw: 50 });
   fireEvent.pointerDown(slider());
   fireEvent.change(slider(), { target: { value: "80" } });
@@ -90,9 +92,49 @@ test("without control the sliders are closed", async () => {
 test("Space on a slider is the emergency stop", async () => {
   const Page = () => { useSpaceIsEstop(); return <JointsPanel />; };
   render(<Page />);
-  await screen.findAllByRole("slider");
+  await shown();
   fireEvent.keyDown(slider(), { code: "Space", key: " " });
   expect(paths).toContain("/api/estop");
+});
+test("other keys do not give a held arrow key back its move after a stop", async () => {
+  const Page = () => { useSpaceIsEstop(); return <JointsPanel />; };
+  render(<Page />);
+  await shown();
+  tell({ pan: 10, jaw: 50 });
+  fireEvent.keyDown(slider(), { code: "ArrowRight", key: "ArrowRight" });
+  fireEvent.change(slider(), { target: { value: "12" } });
+  act(() => receive(status({ ...sim, stops: 1 })));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+  for (const key of ["Shift", "Escape", " "]) {
+    const code = key === " " ? "Space" : key;
+    fireEvent.keyDown(slider(), { code, key }); fireEvent.keyUp(slider(), { code, key });
+  }
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); // the E-STOP was answered
+  fireEvent.keyDown(slider(), { code: "ArrowRight", key: "ArrowRight", repeat: true });
+  fireEvent.change(slider(), { target: { value: "14" } });
+  expect(sent).toEqual(['{"pan":12}']);
+  fireEvent.keyUp(slider(), { code: "ArrowRight", key: "ArrowRight" });
+  fireEvent.keyDown(slider(), { code: "ArrowRight", key: "ArrowRight" });
+  fireEvent.change(slider(), { target: { value: "11" } });
+  expect(sent).toEqual(['{"pan":12}', '{"pan":11}']);
+});
+test("two arrow keys at once leave nothing behind", async () => {
+  render(<JointsPanel />);
+  await shown();
+  const key = (what: "keyDown" | "keyUp", code: string) => fireEvent[what](slider(), { code, key: code });
+  key("keyDown", "ArrowRight"); key("keyDown", "ArrowLeft"); key("keyUp", "ArrowLeft"); key("keyUp", "ArrowRight");
+  act(() => receive(status({ ...sim, stops: 1 })));
+  fireEvent.change(slider(), { target: { value: "20" } }); // nothing holds it: this is a new wish
+  expect(sent).toEqual(['{"pan":20}']);
+});
+test("a slider that goes away while it is dragged leaves nothing behind", async () => {
+  render(<JointsPanel />);
+  await shown();
+  fireEvent.pointerDown(slider());
+  act(() => receive(status({ ...sim, state: "TELEOP" }))); // its pointer-up never comes
+  act(() => receive(status(sim)));
+  fireEvent.change(slider(), { target: { value: "20" } }); // a screen reader: no pointer, no key
+  expect(sent).toEqual(['{"pan":20}']);
 });
 test("someone without a leader arm is told how to move the simulated one", async () => {
   resetPanel({ ...sim, state: "DISCONNECTED", movable: {} });

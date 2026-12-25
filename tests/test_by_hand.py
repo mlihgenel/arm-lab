@@ -188,6 +188,19 @@ def test_what_the_gripper_holds_is_not_let_go_when_another_joint_moves(rig):
     assert rig.follower.goal["gripper"] == pytest.approx(10)
 
 
+def test_a_limp_arm_starts_from_where_it_is(rig):
+    """An old goal says nothing about an arm that fell. It is held before its motors switch on."""
+    rig.worker._torque = False
+    rig.follower._pos = {**rig.follower._positions(), "elbow_flex": 12.0}
+    rig.follower.read_positions = lambda: dict(rig.follower._pos)
+    rig.follower.goal["elbow_flex"] = 80.0
+    rig.follower._advance = lambda: None
+    rig.calls.clear()
+    assert isinstance(move(rig, gripper=50), Ack)
+    order = [name for _, name in rig.calls if name in ("hold", "torque")]
+    assert order == ["hold", "torque"] and rig.follower.goal["elbow_flex"] == 12.0
+
+
 def test_the_simulated_arm_starts_from_where_it_is_when_it_connects(sim):
     rig = sim("--init-pan", "0.5")
     pan = math.degrees(0.5)

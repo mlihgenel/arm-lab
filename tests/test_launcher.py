@@ -600,24 +600,25 @@ def test_an_agent_of_another_arm_lab_keeps_a_connected_arm(cfg, monkeypatch):
 def test_an_agent_in_setup_is_never_stopped_by_itself(nothing_set_up, monkeypatch, same):
     """An arm that is being calibrated is limp, and a person holds it. The state does not tell."""
     agent = Recorded(monkeypatch)
+    sim = nothing_set_up.name == "sim"
+    status = {"state": "DISCONNECTED", "mode": "setup"}
     monkeypatch.setattr(
-        daemon,
-        "status_json",
-        lambda _port, timeout=1: {
-            "state": "DISCONNECTED",
-            "sim": agent.record["sim"],
-            "mode": "setup",
-        },
+        daemon, "status_json", lambda _port, timeout=1: {**status, "sim": agent.record["sim"]}
     )
-    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
-    agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=True, mock_setup=False))
-    agent.record["copy"] = "/elsewhere/armlab 0.1.0" if same else daemon.this_copy()
-    with (
-        pytest.raises(launcher.LaunchError, match="setup" if same else "not changed|left alone|"),
-        launcher.local_launch(None if same else demo, None, switch=True),
-    ):
+    agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=sim, mock_setup=False))
+    if same:
+        agent.record["copy"] = "/elsewhere/armlab 0.1.0"
+    else:
+        paths.devices_dir().mkdir(parents=True, exist_ok=True)
+        mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+        (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    wanted = None if same else "bench"
+    with pytest.raises(launcher.LaunchError), launcher.local_launch(wanted, None, switch=True):
         pass
     assert agent.stopped == 0
+    status["mode"] = "run"  # the same agent when its setup is over
+    with launcher.local_launch(wanted, None, switch=True):
+        assert agent.stopped == 1
 
 
 def test_an_agent_that_changes_its_arm_is_never_stopped_by_itself(nothing_set_up, monkeypatch):

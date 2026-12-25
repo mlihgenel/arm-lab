@@ -13,25 +13,39 @@ const set = useByHand.setState;
 
 let waiting: Record<string, number> = {}; // not sent yet
 let sending = false, session = 0;
-let held = false, dropped = false; // a slider is under a finger, or a key is down; what it does counts no more
+const holds = new Map<string, Set<string>>(); // the fingers and keys on each slider
+const dropped = new Set<string>(); // sliders that were held at a stop: what they do counts again after a new press
 
 /** The arm can be moved this way now: it is a simulated one, and nothing else moves it. */
 export const movableNow = ({ state, job, movable }: PanelStatus) =>
   Object.keys(movable ?? {}).length > 0 && (state === "IDLE" || (state === "PARKING" && job.phase === "by_hand"));
 
-export function grab() { held = true; dropped = false; }
-export function release() { held = false; dropped = false; }
+/** `alone`: nothing else can be on this slider any more, whatever was heard of it. */
+export function grab(name: string, by: string, alone = false) {
+  if (alone) release(name);
+  holds.set(name, (holds.get(name) ?? new Set()).add(by));
+}
+/** Without `by`: whatever holds it. */
+export function release(name: string, by?: string) {
+  const left = holds.get(name);
+  if (by !== undefined && left) { left.delete(by); if (left.size) return; }
+  holds.delete(name);
+  dropped.delete(name);
+}
 /** Someone stopped the arm, or something else moves it. A drag that is still going on moves nothing more. */
 export function drop() {
   session++;
   waiting = {};
-  dropped = held;
+  for (const name of holds.keys()) dropped.add(name);
   if (Object.keys(useByHand.getState().goals).length) set({ goals: {} });
 }
-export function resetByHand() { drop(); release(); sending = false; }
+export function resetByHand() { drop(); holds.clear(); dropped.clear(); sending = false; }
+
+const open = ({ link, estop, status }: ReturnType<typeof usePanel.getState>) =>
+  link === "open" && estop !== "sending" && status !== null && status.operator && !status.worker_stale && movableNow(status);
 
 export function moveJoint(name: string, value: number) {
-  if (dropped) return;
+  if (dropped.has(name) || !open(usePanel.getState())) return;
   waiting[name] = value;
   set({ goals: { ...useByHand.getState().goals, [name]: value } });
   void next();
@@ -54,7 +68,5 @@ async function next() {
 
 usePanel.subscribe((now, before) => {
   if (now.status === before.status && now.link === before.link && now.estop === before.estop) return;
-  const { status } = now;
-  if (now.link !== "open" || now.estop === "sending" || !status || !status.operator || status.worker_stale || !movableNow(status)
-    || status.stops !== before.status?.stops || status.generation !== before.status.generation) drop();
+  if (!open(now) || now.status!.stops !== before.status?.stops || now.status!.generation !== before.status.generation) drop();
 });

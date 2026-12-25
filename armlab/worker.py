@@ -2354,10 +2354,10 @@ class Worker:
         if self._state == State.PARKING and move is not None and move.target is not None:
             move.target, move.t0 = {**move.target, **wanted}, now
             return self._ack(cmd)
-        self.follower.torque(True)
         if not self._torque:
             self.follower.hold()  # it was limp: an old goal says nothing about it
-            self._torque = True
+        self.follower.torque(True)
+        self._torque = True
         # From where it was sent, not from where it is: the gripper goes on holding what it holds.
         start = self.follower.goal_positions()
         self._set_state(State.PARKING)
