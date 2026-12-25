@@ -58,8 +58,13 @@ Without any extra (`pip install "arm-lab @ git+https://github.com/mlihgenel/arm-
 That is enough for `armlab connect` and for the demo; its camera picture needs OpenCV, which `sim` and
 `lerobot` bring.
 
-To update later, run the same `pip install` with `--upgrade --force-reinstall --no-deps`, then `armlab restart`
-if an agent runs.
+To update later, install arm-lab again by force, and then anything new that it needs. A plain
+`pip install --upgrade` can leave the old code in place. If an agent runs, finish with `armlab restart`.
+
+```bash
+pip install --force-reinstall --no-deps "arm-lab @ git+https://github.com/mlihgenel/arm-lab.git"
+pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
+```
 
 To work from a copy of the source instead:
 
