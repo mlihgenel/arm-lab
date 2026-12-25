@@ -28,7 +28,7 @@ export function Device({ data: { device } }: Part) {
       {config?.needs_setup ? <><p>{words.noArms}</p><p><a href="#/setup">{words.setUp}</a></p></> : <>
         {!sim && <Rows rows={where} />}
         <p className={css.links}>{ROLES.map((role) => <a key={role} href={`#/setup/${role}`}>{words.calibrate(role)}</a>)}<a href="#/setup">{words.change}</a></p></>}
-      <Rows rows={[[words.deviceFile, device.path ?? words.unknown], [words.controlRate, `${device.teleop_hz} Hz`]]} />
+      <Rows rows={[...(config?.needs_setup ? [] : [[words.deviceFile, device.path ?? words.unknown] as [string, string]]), [words.controlRate, `${device.teleop_hz} Hz`]]} />
       <ChangeDevice />
     </Panel>
   );

@@ -250,4 +250,5 @@ test("the arms: none set up yet", async () => {
   render(<Settings open="device" />);
   expect((await screen.findByRole("link", { name: "Set up your arms" })).getAttribute("href")).toBe("#/setup");
   expect(screen.queryByRole("link", { name: "Calibrate the follower" })).toBeNull();
+  expect(screen.queryByText("Device file")).toBeNull(); // it is a built-in one
 });
