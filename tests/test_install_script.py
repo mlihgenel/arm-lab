@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+# The one that `arm-lab` can use with the Python of these tests.
+FITS = "0.7.1" if sys.version_info >= (3, 12) else "0.4.4"
+
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="a shell script for macOS and Linux"
 )
@@ -156,14 +159,14 @@ def test_sim_leaves_lerobot_out(computer):
 
 
 def test_an_active_lerobot_is_not_touched_when_nobody_can_answer(computer):
-    computer.lerobot("0.7.1")
+    computer.lerobot(FITS)
     code, out, calls = computer.run()
     assert code == 0, out
     assert "uv tool install" in calls and "pip install" not in calls
 
 
 def test_here_keeps_every_version_of_the_active_environment(computer):
-    env = computer.lerobot("0.7.1")
+    env = computer.lerobot(FITS)
     kept = computer.tmp / "kept.txt"
     computer.program(
         "uv", computer.uv + f'\ncase "$*" in "pip install"*) cat "$6" > {kept} ;; esac'
@@ -172,7 +175,7 @@ def test_here_keeps_every_version_of_the_active_environment(computer):
     assert code == 0, out
     assert f"uv pip install --python {env}/bin/python --constraints" in calls
     assert "tool install" not in calls
-    assert "lerobot==0.7.1" in kept.read_text().splitlines()
+    assert f"lerobot=={FITS}" in kept.read_text().splitlines()
 
 
 @pytest.mark.parametrize("version", ["0.5.1", "0.4.3", "0.8.0"])
@@ -300,7 +303,7 @@ def test_here_takes_only_what_fits_beside_an_older_lerobot(computer):
 
 
 def test_here_says_why_when_nothing_fits(computer):
-    computer.lerobot("0.7.1")
+    computer.lerobot(FITS)
     computer.program(
         "uv", computer.uv + '\ncase "$*" in "pip install"*) echo "No solution"; exit 1 ;; esac'
     )
@@ -309,7 +312,7 @@ def test_here_says_why_when_nothing_fits(computer):
 
 
 def test_a_venv_without_lerobot_does_not_hide_the_conda_environment(computer):
-    env = computer.lerobot("0.7.1")
+    env = computer.lerobot(FITS)
     computer.env["CONDA_PREFIX"] = computer.env["VIRTUAL_ENV"]
     empty = computer.tmp / "empty"
     (empty / "bin").mkdir(parents=True)
@@ -321,7 +324,7 @@ def test_a_venv_without_lerobot_does_not_hide_the_conda_environment(computer):
 
 
 def test_uninstall_here_takes_it_out_of_the_active_environment(computer):
-    env = computer.lerobot("0.7.1")
+    env = computer.lerobot(FITS)
     code, out, calls = computer.run("--uninstall", "--here")
     assert code == 0, out
     assert f"uv pip uninstall --python {env}/bin/python arm-lab" in calls

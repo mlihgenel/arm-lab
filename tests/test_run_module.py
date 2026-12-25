@@ -66,7 +66,7 @@ def test_every_program_of_arm_lab_is_started_that_way():
             if isinstance(node, ast.List | ast.Tuple):
                 words = [e.value for e in node.elts if isinstance(e, ast.Constant)]
                 if "-m" in words and any(str(w).startswith("armlab") for w in words):
-                    direct.append(f"{path.relative_to(PACKAGE)}:{node.lineno}")
+                    direct.append(f"{path.relative_to(PACKAGE).as_posix()}:{node.lineno}")
     # A systemd unit starts in the home folder, and must survive an update of these files.
     assert [d for d in direct if not d.startswith("cli/service.py")] == []
 

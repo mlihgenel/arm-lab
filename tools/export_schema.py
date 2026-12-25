@@ -96,9 +96,20 @@ def shapes() -> dict[str, Any]:
     }
 
 
+def _rounded(node: Any) -> Any:
+    """The last digit of a sine depends on the computer."""
+    if isinstance(node, dict):
+        return {key: _rounded(value) for key, value in node.items()}
+    if isinstance(node, list | tuple):
+        return [_rounded(value) for value in node]
+    return round(node, 12) if isinstance(node, float) else node
+
+
 def examples() -> list[dict[str, Any]]:
     files = [scenefile.parse(p.read_text(encoding="utf-8")) for p in sorted(SCENES.glob("*.yaml"))]
-    return [{"scene": scenefile.content(f), "described": describe("draft", f)} for f in files]
+    return _rounded(
+        [{"scene": scenefile.content(f), "described": describe("draft", f)} for f in files]
+    )
 
 
 if __name__ == "__main__":

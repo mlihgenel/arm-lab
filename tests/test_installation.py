@@ -19,6 +19,7 @@ def test_the_environment_of_the_installer_has_no_pip(tmp_path, monkeypatch):
     """`pip` there is another program's, and would install into the wrong place."""
     (tmp_path / "uv-receipt.toml").touch()
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "linux")  # Windows gets another command, see below
     for extra in ("sim", "lerobot"):
         command = installation.how_to_add(extra)
         assert command == f"curl -LsSf {installation.SCRIPT_URL} | sh"
