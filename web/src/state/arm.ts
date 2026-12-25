@@ -3,6 +3,7 @@ import allowed from "../api/allowed.gen.json";
 import { api } from "../api/http";
 import type { CommandType, PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
+import { drop } from "./byHand";
 import { uncalibratedNow } from "./config";
 import { recordEvent } from "./events";
 import { dismiss, notify, usePanel } from "./panel";
@@ -72,6 +73,7 @@ export const dismissCommand = (type: CommandType) => dismiss(({ source }) => sou
 
 /** Stop what runs; the arm holds its position. Any tab may, also without control. */
 export async function stop() {
+  drop(); // what a slider still asks for
   try { await api("/api/stop", { method: "POST" }); } catch (error) {
     notify({ text: `${text.stop.failed} ${(error as Error).message}`, sticky: true, source: "stop" });
     return;

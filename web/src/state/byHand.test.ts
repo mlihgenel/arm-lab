@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ack, json, resetPanel, status } from "../test/panel";
+import { stop } from "./arm";
 import { drop, grab, moveJoint, release, resetByHand, useByHand } from "./byHand";
 import { receive, usePanel } from "./panel";
 
@@ -9,8 +10,8 @@ let answers: ((answer: Response) => void)[];
 beforeEach(() => {
   vi.useFakeTimers();
   sent = []; answers = []; resetPanel(sim); resetByHand();
-  vi.stubGlobal("fetch", vi.fn((_path: string, init: RequestInit) => {
-    sent.push(JSON.parse(String(init.body)).args);
+  vi.stubGlobal("fetch", vi.fn((path: string, init: RequestInit) => {
+    if (path === "/api/cmd") sent.push(JSON.parse(String(init.body)).args);
     return new Promise<Response>((resolve) => answers.push(resolve));
   }));
 });
@@ -65,6 +66,15 @@ test("a refusal is said once and ends the drag", async () => {
   expect(usePanel.getState().notices.map(({ source }) => source)).toEqual(["sim_joints"]);
   moveJoint("pan", 30);
   expect(sent).toHaveLength(1);
+});
+test("after Stop in this tab the refusal of what was on its way is no news", async () => {
+  grab(); moveJoint("pan", 10); moveJoint("pan", 20);
+  const stopped = stop();
+  expect(useByHand.getState().goals).toEqual({});
+  answers.pop()!(ack("stop")); await stopped;
+  await answer(json({ type: "error", code: "busy", message: "stopped before this command came" }, 409));
+  expect(usePanel.getState().notices).toEqual([]);
+  expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
 });
 test("an answer that comes after the drag was ended sends nothing", async () => {
   grab(); moveJoint("pan", 10); moveJoint("pan", 20); drop();
