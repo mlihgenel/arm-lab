@@ -28,6 +28,7 @@ const sampleSettings = (more = {}) => ({
     ...(more.device || {}),
   },
   storage: {
+    root: "/data/datasets",
     free_bytes: 200_000_000_000,
     trash: [
       { entry: "pick-20261222-120000", name: "pick", deleted_at: "2026-12-22T12:00:00",
@@ -224,11 +225,17 @@ def test_trash_sends_the_list_that_was_confirmed():
     ] } });
     await view.loadSettings();
     assert.equal(view.trashEmptyAsk, null);
-    // Open again and confirm: sends the exact entries that were shown.
+    // Open again and confirm: sends the exact entries that were shown, and their folder, also
+    // when another one with an entry of the same name came into use meanwhile.
     view.askEmptyTrash();
+    view.settingsData.storage.root = "/other";
     await view.confirmEmptyTrash();
     const call = sent.find(([u]) => u === "/api/trash/empty");
-    assert.deepEqual(JSON.parse(JSON.stringify(call[1])), { entries: ["new-20261222-130000"] });
+    assert.deepEqual(JSON.parse(JSON.stringify(call[1])), {
+      entries: ["new-20261222-130000"], root: "/data/datasets",
+    });
+    await view.restoreTrashEntry("new-20261222-130000");
+    assert.equal(sent.find(([u]) => u === "/api/trash/restore")[1].root, "/other"); // as shown now
     """
     )
 

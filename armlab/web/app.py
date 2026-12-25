@@ -495,13 +495,23 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
         return await answer(save, request)
 
+    def seen_root(worker, seen) -> Path:
+        """The folder in use, when it is the one whose trash was on the page: another folder can
+        hold an entry of the same name."""
+        root = Path(worker.device.datasets.write_root).expanduser()
+        if not isinstance(seen, str):
+            raise ValueError
+        if seen != str(root):
+            raise RuntimeConflict("The dataset folder changed. Look at its trash again.")
+        return root
+
     @app.post("/api/trash/restore")
     async def restore(request: Request):
         def move(body):
-            if body.keys() != {"entry"}:
+            if body.keys() != {"entry", "root"}:
                 raise ValueError
             with runtime.operation() as worker:
-                root = Path(worker.device.datasets.write_root).expanduser()
+                root = seen_root(worker, body["root"])
                 _, name, _ = settings.trash_entry(root, body["entry"])
                 if not runtime.jobs:
                     raise RuntimeConflict("Restore requires a managed agent.")
@@ -519,10 +529,10 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     async def empty(request: Request):
         def delete(body):
             entries = body.get("entries")
-            if body.keys() != {"entries"} or not isinstance(entries, list):
+            if body.keys() != {"entries", "root"} or not isinstance(entries, list):
                 raise ValueError
             with runtime.operation() as worker:
-                root = Path(worker.device.datasets.write_root).expanduser()
+                root = seen_root(worker, body["root"])
                 for entry in entries:
                     settings.trash_entry(root, entry)
                 return {"deleted": recording.empty_trash(root, list(dict.fromkeys(entries)))}

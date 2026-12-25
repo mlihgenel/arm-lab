@@ -1549,6 +1549,51 @@ def test_disk_probe_switches_to_new_folder_and_ignores_stale_reply(tmp_path, mon
         rig.close()
 
 
+def test_a_probe_of_a_folder_that_was_given_up_never_counts_for_another(tmp_path, monkeypatch):
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    entered, release = threading.Event(), threading.Event()
+
+    def fake_free(folder):
+        if Path(folder) == first:
+            entered.set()
+            release.wait(5)
+            return 100_000_000_000
+        return 1_000_000_000 if Path(folder) == second else 50_000_000_000
+
+    monkeypatch.setattr("armlab.worker.free_bytes", fake_free)
+    rig = Rig(write_root=tmp_path / "start")
+    try:
+        worker = rig.worker
+        publish = worker._publish
+
+        def fails(force=False):
+            publish(force=force)  # the probe of the new folder has begun
+            if force and Path(worker.device.datasets.write_root) == first:
+                raise RuntimeError("publish failed")
+
+        def to(folder):
+            datasets = rig.device.datasets.model_copy(update={"write_root": str(folder)})
+            return rig.device.model_copy(update={"datasets": datasets})
+
+        monkeypatch.setattr(worker, "_publish", fails)
+        with pytest.raises(RuntimeError, match="publish failed"):
+            worker.apply_settings(to(first))
+        assert entered.wait(2)
+        assert rig.wait_for(lambda s: s.host.disk_free_gb == 50.0, timeout=2.0)
+        worker.apply_settings(to(second))
+        assert rig.wait_for(lambda s: s.host.disk_free_gb == 1.0, timeout=2.0)
+        stuck = list(worker._disk_threads)
+        release.set()
+        for thread in stuck:
+            thread.join(2)
+        assert worker._disk_gb == 1.0
+    finally:
+        release.set()
+        rig.close()
+
+
 def test_disk_probe_bounds_stuck_threads(tmp_path, monkeypatch):
     from armlab.worker import DISK_MAX_THREADS
 

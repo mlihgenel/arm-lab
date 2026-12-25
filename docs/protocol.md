@@ -54,8 +54,8 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
 | POST | `/api/sim` | Operator only. Switch between real arm and simulation (`{sim: true\|false}` -> `{sim}`) while disconnected and idle; 400 on non-boolean, 409 when busy, in setup, missing MuJoCo, or on built-in `sim` |
 | POST | `/api/target` | Operator only. Go to the other arm in one request, also while connected: `{to: "sim"\|"real", leave: "rest"\|"release"\|null}` -> 202 `{switch}`. It stops teleop, moves the real arm to its rest pose (`rest`) or lets it go where it is (`release`), changes, and connects the simulated arm; the real arm is never connected. Progress, and why it ended, is `switch` in the status. A stop, an E-STOP or a closed tab gives it up. With `scene` (a name; `to` is `sim`) a simulated arm gets another scene, or the same one anew: teleop stops, the arm disconnects, changes the scene and connects again. 409 with `code`: `needs_choice` (connected, `leave` missing), `needs_rest`, `busy`, `locked`, `unavailable`, `scene` (there is no such scene, or its file is broken: the arm stays connected) |
-| POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
-| POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
+| POST | `/api/trash/restore` | Restore `{entry, root}` and return `{name}` |
+| POST | `/api/trash/empty` | Permanently delete only the supplied `{entries, root}` and return `{deleted}` |
 | GET | `/api/record/take?token=` | The preview pictures of the take that waits in `review`; `token` is its `job.phase_token`. `application/octet-stream`: `{"times": [s, ...]}` and then one JPEG per time, every part behind its length (4 bytes, big-endian). No pictures when the preview is off while recording. 409 when that take does not wait any more |
 | GET | `/api/status` | Current `StatusSnapshot` |
 | GET | `/api/benchmark/samples?after=0` | Read-only buffered control-loop tick samples after `after` (`{generation, next_seq, dropped, rss_current_mb, rss_peak_mb, samples}`); requires a paired viewer tab |
@@ -153,7 +153,10 @@ dotted keys. Each entry in `fields` gives `needs` (`"live"` or `"reconnect"`) an
 `locked` (the refusal reason or null). When the device file changed on disk outside
 arm-lab, `GET /api/settings` returns the disk values and revision with
 `changed_on_disk: true` and marks every field `needs: "reconnect"`; saving then follows
-the disconnected restart path so the full file is reloaded before live saves resume.
+the disconnected restart path so the full file is reloaded before live saves resume;
+empty `changes` do that alone. `storage` (`root`, `free_bytes`, `trash`, `dataset_count`)
+always tells of the folder in use. Restore and empty need that `root` back, and are refused
+with 409 when another folder is in use by then: it can hold entries of the same names.
 Only `preview.fps`, `preview.width`, `preview.quality`, `preview.during_recording`,
 `loop.record_hz`, `record.streaming_encode`, `datasets.write_root` and
 `datasets.read_roots` are editable. Choose existing folders

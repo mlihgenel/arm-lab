@@ -47,6 +47,11 @@ def revision(path: Path) -> str:
         return "missing"
 
 
+def text_revision(text: str) -> str:
+    """The revision of a file that ``atomic_write_text`` made of this text."""
+    return hashlib.sha256(text.replace("\n", os.linesep).encode("utf-8")).hexdigest()
+
+
 def check_revision(path: Path, expected: str):
     if not isinstance(expected, str) or not expected:
         raise ValueError("Missing revision.")
@@ -54,8 +59,10 @@ def check_revision(path: Path, expected: str):
         raise Conflict("The file changed. Reload settings.")
 
 
-def write_device(path, old, new, *, now=None, expected=None, before_write=None):
-    """Validate, back up and reload a device for setup or the settings page."""
+def write_device(path, old, new, *, now=None, expected=None, before_write=None, after_write=None):
+    """Validate, back up and reload a device for setup or the settings page.
+
+    ``after_write`` is given the text of the new file: the file itself may be edited by then."""
     changed = _changed_keys(old, new)
     if not changed:
         return None, []
@@ -83,9 +90,10 @@ def write_device(path, old, new, *, now=None, expected=None, before_write=None):
     )
     if expected is not None:
         header = f"# Updated by arm-lab settings. Previous version: {backup.name}.\n"
-    oscompat.atomic_write_text(
-        path, header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
-    )
+    text = header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
+    oscompat.atomic_write_text(path, text)
+    if after_write:
+        after_write(text)
     try:
         config.load_device(path)
     except Exception as exc:  # never leave a device that does not load
@@ -123,7 +131,7 @@ def _folder(value, roots, *, writable=False):
 
 
 def save_device(
-    path: Path, changes: dict[str, Any], revision: str, *, before_write=None
+    path: Path, changes: dict[str, Any], revision: str, *, before_write=None, after_write=None
 ) -> tuple[Path | None, list[str]]:
     if not isinstance(changes, dict) or changes.keys() - EDITABLE:
         raise ValueError("Unknown setting.")
@@ -173,7 +181,9 @@ def save_device(
             }
     updated = DeviceConfig.model_validate(new)
     changed = [key for key in sorted(EDITABLE) if _value(device, key) != _value(updated, key)]
-    backup, _ = write_device(path, old, new, expected=revision, before_write=before_write)
+    backup, _ = write_device(
+        path, old, new, expected=revision, before_write=before_write, after_write=after_write
+    )
     return backup, changed
 
 
@@ -262,11 +272,19 @@ def _trash(root):
     return rows
 
 
-def read(entry: paths.DeviceEntry, device: DeviceConfig, safety: SafetyConfig) -> dict:
+def read(
+    entry: paths.DeviceEntry,
+    device: DeviceConfig,
+    safety: SafetyConfig,
+    *,
+    running: DeviceConfig | None = None,
+) -> dict:
+    """``device``: the values to show. ``running``: the device in use, when the file differs from
+    it. Free space and trash are those of the folder in use, where restore and empty work."""
     from armlab import recording, targets
 
     reason = refusal(entry)
-    root = Path(device.datasets.write_root).expanduser()
+    root = Path((running or device).datasets.write_root).expanduser()
     try:
         destinations = [{"name": name, "ssh": t.ssh} for name, t in targets.load_targets().items()]
     except (ValueError, OSError):
@@ -286,7 +304,11 @@ def read(entry: paths.DeviceEntry, device: DeviceConfig, safety: SafetyConfig) -
             "teleop_hz": device.loop.teleop_hz,
             "vcodec": device.record.vcodec,
         },
-        "storage": {"free_bytes": recording.free_bytes(root), "trash": _trash(root)},
+        "storage": {
+            "root": str(root),
+            "free_bytes": recording.free_bytes(root),
+            "trash": _trash(root),
+        },
         "training": _training(),
         "targets": destinations,
         "safety": safety.model_dump(),

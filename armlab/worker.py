@@ -555,10 +555,6 @@ class Worker:
             self._extra_previews._width,
             self._extra_previews._quality,
         )
-        old_disk_state = (self._disk_at, self._disk_folder)
-        with self._lock:
-            old_disk_gen = self._disk_gen
-            old_disk_gb = self._disk_gb
 
         pv_updates = {
             key.split(".", 1)[1]: getattr(device.preview, key.split(".", 1)[1])
@@ -605,10 +601,11 @@ class Worker:
                 self._extra_previews.configure(fps=old_hub[0], width=old_hub[1], quality=old_hub[2])
             with contextlib.suppress(Exception):
                 self._apply_preview()
+            # A number that was given to a probe is never used again: its answer may still come.
             with self._lock:
-                self._disk_gen = old_disk_gen
-                self._disk_gb = old_disk_gb
-            self._disk_at, self._disk_folder = old_disk_state
+                self._disk_gen += 1
+                self._disk_gb = None
+            self._disk_at, self._disk_folder = -DISK_CHECK_S, None
             with contextlib.suppress(Exception):
                 self._publish(force=True)
             raise

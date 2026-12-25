@@ -308,8 +308,13 @@ def _expand(p: str | None) -> str | None:
 
 
 def load_device(path: str | Path) -> DeviceConfig:
+    return parse_device(Path(path).read_text(encoding="utf-8"), path)
+
+
+def parse_device(text: str, path: str | Path) -> DeviceConfig:
+    """The device of a file whose text is known already; ``path`` is only named in errors."""
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ValueError(f"{path} is not valid YAML: {exc}") from exc
     cfg = DeviceConfig.model_validate({} if data is None else data)

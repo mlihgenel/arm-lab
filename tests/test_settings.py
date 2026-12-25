@@ -177,19 +177,144 @@ def trash(agent, name):
     return recording.trash_dataset(root, name)
 
 
+def shown_root(client):
+    return client.get("/api/settings").json()["storage"]["root"]
+
+
+def empty(client, entries, root=None):
+    body = {"entries": entries, "root": root or shown_root(client)}
+    return client.post("/api/trash/empty", json=body)
+
+
+def restore(client, entry, root=None):
+    body = {"entry": entry, "root": root or shown_root(client)}
+    return client.post("/api/trash/restore", json=body)
+
+
+def same_entry_in(folder, entry):
+    twin = folder / entry.parent.name / entry.name
+    (twin / "meta").mkdir(parents=True)
+    (twin / "meta/info.json").write_bytes(b"{}")
+    return twin
+
+
+def test_a_yes_for_one_folder_never_deletes_in_another(agent, client, path, tmp_path, monkeypatch):
+    monkeypatch.setattr("armlab.dataset_import.allowed_roots", lambda device: [tmp_path.resolve()])
+    first = trash(agent, "lift")
+    seen = shown_root(client)
+    other = tmp_path / "other"
+    other.mkdir()
+    twin = same_entry_in(other, first)
+    agent.save_settings({"datasets.write_root": str(other)}, rev(path))
+    for answer in (empty(client, [first.name], seen), restore(client, first.name, seen)):
+        assert answer.status_code == 409 and "folder" in answer.json()["error"]
+    assert client.post("/api/trash/empty", json={"entries": [first.name]}).status_code == 400
+    assert client.post("/api/trash/restore", json={"entry": first.name}).status_code == 400
+    assert first.exists() and twin.exists()
+
+
+def test_a_file_edited_by_hand_shows_the_trash_of_the_folder_in_use(agent, client, path, tmp_path):
+    first = trash(agent, "lift")
+    other = tmp_path / "other"
+    other.mkdir()
+    twin = same_entry_in(other, first)
+    trash_only_there = same_entry_in(other, first.with_name("cup-20261224-101500"))
+    edit(path, "datasets", write_root=str(other))
+    shown = client.get("/api/settings").json()
+    assert shown["device"]["values"]["datasets.write_root"] == str(other)
+    assert [row["name"] for row in shown["storage"]["trash"]] == ["lift"]
+    assert empty(client, [first.name]).json()["deleted"] == 1
+    assert not first.exists() and twin.exists() and trash_only_there.exists()
+
+
+def edit(path, section, **values):
+    import yaml
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw[section] = {**raw.get(section, {}), **values}
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+
+def test_an_emergency_stop_never_waits_for_the_device_file(agent, monkeypatch):
+    """STOP and E-STOP take the lock of the runtime: no file is read while it is held."""
+    known = rev(agent.entry.path)
+    held = []
+
+    def watched(real):
+        def call(*args, **kwargs):
+            other = threading.Thread(target=lambda: agent.generation, daemon=True)
+            other.start()
+            other.join(0.5)
+            held.append(other.is_alive())
+            return real(*args, **kwargs)
+
+        return call
+
+    for name in ("revision", "refusal"):
+        monkeypatch.setattr(settings, name, watched(getattr(settings, name)))
+    assert agent.save_settings({"record.streaming_encode": True}, known)["applied"] == "restart"
+    agent.save_settings({"preview.fps": 15}, rev(agent.entry.path))
+    agent.read_settings()
+    assert len(held) > 4 and not any(held)
+
+
+def test_an_edit_during_a_save_is_seen_as_one(agent, client, path, monkeypatch):
+    apply = agent._worker.apply_settings
+
+    def then_edited(*args, **kwargs):
+        apply(*args, **kwargs)
+        edit(path, "preview", quality=67)
+
+    monkeypatch.setattr(agent._worker, "apply_settings", then_edited)
+    agent.save_settings({"preview.quality": 69}, rev(path))
+    shown = client.get("/api/settings").json()["device"]
+    assert agent._worker.device.preview.quality == 69
+    assert shown["changed_on_disk"] is True and shown["values"]["preview.quality"] == 67
+
+
+def test_a_failed_save_leaves_an_edit_made_meanwhile(agent, path, monkeypatch):
+    def edited_then_fails(*args, **kwargs):
+        edit(path, "preview", quality=67)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(agent._worker, "apply_settings", edited_then_fails)
+    with pytest.raises(RuntimeConflict, match="boom"):
+        agent.save_settings({"preview.quality": 69}, rev(path))
+    assert load_device(path).preview.quality == 67  # the edit, not the backup from before it
+    assert agent.read_settings()["device"]["changed_on_disk"] is True
+
+
+@pytest.mark.parametrize("changes", [{}, {"preview.quality": 68}])
+def test_a_file_edited_by_hand_can_be_taken_as_it_is(agent, path, changes):
+    edit(path, "preview", quality=68)
+    worker = agent._worker
+    saved = agent.save_settings(changes, rev(path))
+    assert saved["applied"] == "restart" and saved["changed"] == []
+    assert agent._worker is not worker and agent._worker.device.preview.quality == 68
+    assert agent.read_settings()["device"]["changed_on_disk"] is False
+
+
+def test_saving_what_is_in_use_restarts_nothing(agent, path):
+    worker = agent._worker
+    now = worker.device.record.streaming_encode
+    saved = agent.save_settings({"record.streaming_encode": now}, rev(path))
+    assert saved == {"backup": None, "changed": [], "applied": "live"}
+    assert agent._worker is worker
+
+
 def test_empty_deletes_only_what_was_confirmed(agent, client):
     first = trash(agent, "first")
     row = client.get("/api/settings").json()["storage"]["trash"][0]
     later = trash(agent, "later")
     assert row["bytes"] == 2 and row["name"] == "first"
-    assert client.post("/api/trash/empty", json={"entries": [row["entry"]]}).json()["deleted"] == 1
+    assert empty(client, [row["entry"]]).json()["deleted"] == 1
     assert later.exists() and not first.exists()
 
 
 def test_restore_does_not_overwrite(agent, client):
     entry = trash(agent, "first")
     (entry.parent.parent / "first").mkdir()
-    assert client.post("/api/trash/restore", json={"entry": entry.name}).status_code == 409
+    assert restore(client, entry.name).status_code == 409
     assert entry.exists()
 
 
@@ -242,12 +367,10 @@ def test_settings_require_operator(agent):
 def test_unsafe_trash_batch_is_rejected_before_deleting(agent, client, tmp_path):
     entry = trash(agent, "first")
     for bad in ["../outside", "a/../b", str(tmp_path), None]:
-        assert (
-            client.post("/api/trash/empty", json={"entries": [entry.name, bad]}).status_code == 400
-        )
+        assert empty(client, [entry.name, bad]).status_code == 400
         assert entry.exists()
-    assert client.post("/api/trash/restore", json={"entry": entry.name}).is_success
-    assert client.post("/api/trash/restore", json={"entry": entry.name}).status_code == 404
+    assert restore(client, entry.name).is_success
+    assert restore(client, entry.name).status_code == 404
 
 
 def test_link_in_trash_is_refused(agent, client, tmp_path):
@@ -257,10 +380,7 @@ def test_link_in_trash_is_refused(agent, client, tmp_path):
         link.symlink_to(tmp_path, target_is_directory=True)
     except OSError:
         pytest.skip("Links unavailable")
-    assert (
-        client.post("/api/trash/empty", json={"entries": [entry.name, link.name]}).status_code
-        == 400
-    )
+    assert empty(client, [entry.name, link.name]).status_code == 400
     assert entry.exists()
 
 
@@ -297,7 +417,7 @@ def test_linked_trash_root_is_rejected(agent, client, tmp_path):
         (root / ".trash").symlink_to(tmp_path, target_is_directory=True)
     except OSError:
         pytest.skip("Links unavailable")
-    assert client.post("/api/trash/empty", json={"entries": [entry.name]}).status_code == 400
+    assert empty(client, [entry.name]).status_code == 400
     assert entry.exists()
 
 
@@ -326,7 +446,7 @@ def test_training_limit_is_refused_while_connected(agent, client):
 def test_restore_respects_a_recording_on_case_insensitive_drives(agent, client, monkeypatch):
     entry = trash(agent, "first")
     monkeypatch.setattr(agent._worker, "recording_dataset", lambda: "FIRST")
-    assert client.post("/api/trash/restore", json={"entry": entry.name}).status_code == 409
+    assert restore(client, entry.name).status_code == 409
     assert entry.exists()
 
 
@@ -956,29 +1076,15 @@ def test_partial_encoder_failure_rolls_back_file_device_and_all_encoders(agent, 
     assert agent._worker._preview_enc.quality == before_quality
 
 
-def test_second_load_device_failure_restores_backup_and_surfaces_restore_error(
-    agent, path, monkeypatch
-):
-    import armlab.agent.runtime as runtime_mod
-
+def test_failed_apply_restores_backup_and_surfaces_restore_error(agent, path, monkeypatch):
     before_rev = rev(path)
     before_quality = agent._worker.device.preview.quality
-    real_load = runtime_mod.config.load_device
-    calls = 0
-
-    def fail_second_reload(p):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise OSError("second load failed")
-        return real_load(p)
-
-    monkeypatch.setattr(runtime_mod.config, "load_device", fail_second_reload)
-    with pytest.raises(RuntimeConflict, match="second load failed"):
-        agent.save_settings({"preview.quality": 69}, before_rev)
-    assert calls == 2
-
-    monkeypatch.setattr(runtime_mod.config, "load_device", real_load)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            agent._worker, "apply_settings", lambda *a, **k: (_ for _ in ()).throw(OSError("late"))
+        )
+        with pytest.raises(RuntimeConflict, match="late"):
+            agent.save_settings({"preview.quality": 69}, before_rev)
     assert rev(path) == before_rev
     assert load_device(path).preview.quality == before_quality
     assert agent._worker.device.preview.quality == before_quality

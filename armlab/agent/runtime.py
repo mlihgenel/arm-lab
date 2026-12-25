@@ -546,7 +546,7 @@ class AgentRuntime:
         if not isinstance(answer, Ack) or worker.snapshot().state is not State.ESTOP:
             raise RuntimeConflict("E-STOP could not be confirmed.")
 
-    def _publish_run(self, entry: paths.DeviceEntry, worker: Worker) -> None:
+    def _publish_run(self, entry: paths.DeviceEntry, worker: Worker, revision: str | None) -> None:
         inherent_sim = self._is_inherent_sim(entry)
         latched = False
         while True:
@@ -561,7 +561,7 @@ class AgentRuntime:
                     self._inherent_sim = inherent_sim
                     self._generation += 1
                     self._datasets_generation += 1
-                    self._device_revision = self._current_device_revision(entry)
+                    self._device_revision = revision
                     self._estop_pending = False
                     self._setup_profile = None
                     self._saved = None
@@ -581,6 +581,9 @@ class AgentRuntime:
         with self._lock:
             if self._closing:
                 raise RuntimeConflict("The agent is shutting down.")
+        # Read before the file is loaded: an edit in between is then seen as one, never missed. Not
+        # under the lock, which STOP and E-STOP take.
+        revision = self._current_device_revision(entry)
         worker = self._build_worker(entry)
         old_entry, old_mode, old_generation = self.entry, self.mode_info()["mode"], self.generation
         recorded = False
@@ -595,7 +598,7 @@ class AgentRuntime:
             if self._on_mode_change is not None:
                 self._on_mode_change(entry, "run", old_generation + 1)
                 recorded = True
-            self._publish_run(entry, worker)
+            self._publish_run(entry, worker, revision)
             self.jobs.resume()
         except Exception:
             # No subsequent setup operation may open hardware until this candidate is gone.
@@ -684,7 +687,9 @@ class AgentRuntime:
                         shown_device = config.load_device(entry.path)
                     except Exception:
                         shown_device = device
-            result = settings.read(entry, shown_device, self.safety or worker.safety)
+            result = settings.read(
+                entry, shown_device, self.safety or worker.safety, running=device
+            )
             if file_reason is None and shown_rev is not None:
                 result["device"]["revision"] = shown_rev
             result["device"]["changed_on_disk"] = changed_on_disk
@@ -771,6 +776,14 @@ class AgentRuntime:
                 ) from exc
             return {"sim": self.sim}
 
+    @staticmethod
+    def _still(path: Path, revision: str) -> bool:
+        """Whether the file is as it was written; one that cannot be read is put back too."""
+        try:
+            return settings.revision(path) == revision
+        except OSError:
+            return True
+
     def _save_live_settings(self, changes: dict, revision: str) -> dict:
         self._require_managed()
         root_keys = {"datasets.write_root", "datasets.read_roots"}
@@ -795,6 +808,12 @@ class AgentRuntime:
                     ):
                         raise settings.Conflict("The file changed. Reload settings.")
 
+                written = ""
+
+                def keep(text: str) -> None:
+                    nonlocal written
+                    written = text
+
                 paused_jobs = False
                 if changes_roots:
                     if not self.jobs.pause_if_idle():
@@ -804,16 +823,22 @@ class AgentRuntime:
                     paused_jobs = True
                 try:
                     backup, changed = settings.save_device(
-                        entry.path, changes, revision, before_write=check_matches_running
+                        entry.path,
+                        changes,
+                        revision,
+                        before_write=check_matches_running,
+                        after_write=keep,
                     )
                     if not changed:
                         check_matches_running()
                     if changed:
+                        # What was written, not the file: somebody may edit it at this moment.
+                        new_rev = settings.text_revision(written)
                         try:
-                            new_device = config.load_device(entry.path)
+                            new_device = config.parse_device(written, entry.path)
                             worker.apply_settings(new_device, keys=frozenset(changed))
                         except Exception as exc:
-                            if backup is not None:
+                            if backup is not None and self._still(entry.path, new_rev):
                                 try:
                                     settings.restore_backup(entry.path, backup)
                                 except Exception as restore_exc:
@@ -826,7 +851,6 @@ class AgentRuntime:
                                         f"{entry.path.name} and restart the agent."
                                     ) from exc
                             raise RuntimeConflict(str(exc)) from exc
-                        new_rev = settings.revision(entry.path)
                         with self._lock:
                             self._device_revision = new_rev
                             if set(changed) & root_keys:
@@ -840,18 +864,19 @@ class AgentRuntime:
                     "applied": "live",
                 }
 
+    def _edited(self, entry: paths.DeviceEntry | None) -> bool:
+        """Whether the device file differs from what is in use."""
+        with self._lock:
+            running = self._device_revision
+        if entry is None or running is None or settings.refusal(entry) is not None:
+            return False
+        return settings.revision(entry.path) != running
+
     def save_settings(self, changes: dict, revision: str) -> dict:
         with self._lock:
             entry = self.entry
-            running_rev = self._device_revision
-        disk_changed = (
-            entry is not None
-            and settings.refusal(entry) is None
-            and running_rev is not None
-            and settings.revision(entry.path) != running_rev
-        )
         if (
-            not disk_changed
+            not self._edited(entry)
             and isinstance(changes, dict)
             and changes
             and not (changes.keys() - settings.LIVE)
@@ -879,6 +904,8 @@ class AgentRuntime:
                     backup, changed = settings.save_device(
                         entry.path, changes, revision, before_write=stop
                     )
+                    if not changed and self._edited(entry):
+                        stop()  # nothing to write, but the file is not in use yet
                     if stopped:
                         self._start_run(entry)
                 except Exception as exc:
@@ -904,7 +931,7 @@ class AgentRuntime:
                 return {
                     "backup": backup.name if backup else None,
                     "changed": changed,
-                    "applied": "restart",
+                    "applied": "restart" if stopped else "live",
                 }
 
     def begin_setup(self) -> dict:

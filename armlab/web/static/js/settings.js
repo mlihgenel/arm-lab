@@ -76,6 +76,7 @@ const settingsMixin = {
     settingsAsk: 0,
     settingsLimitAsk: null, // {amount, current, revision}
     trashEmptyAsk: null, // [entry, ...] confirmed snapshot
+    trashEmptyRoot: "", // the folder they are in
     trashBusy: false,
     trashError: "",
 
@@ -322,7 +323,7 @@ const settingsMixin = {
         const r = await panelFetch("/api/trash/restore", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ entry }),
+          body: JSON.stringify({ entry, root: this.settingsData?.storage?.root }),
         });
         if (!r.ok) {
           this.trashError = await refusalReason(r);
@@ -347,9 +348,11 @@ const settingsMixin = {
       if (!entries.length) return;
       this.trashError = "";
       this.trashEmptyAsk = [...entries];
+      this.trashEmptyRoot = this.settingsData.storage.root;
     },
     async confirmEmptyTrash() {
       const entries = this.trashEmptyAsk;
+      const root = this.trashEmptyRoot;
       if (!this.operator || this.trashBusy || !entries?.length) return;
       this.trashEmptyAsk = null;
       this.trashBusy = true;
@@ -358,7 +361,7 @@ const settingsMixin = {
         const r = await panelFetch("/api/trash/empty", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ entries }),
+          body: JSON.stringify({ entries, root }),
         });
         if (!r.ok) {
           this.trashError = await refusalReason(r);
