@@ -32,4 +32,5 @@ def command(pip: str) -> str:
 
 
 def how_to_add(extra: str) -> str:
-    return command(f"pip install 'arm-lab[{extra}] @ {REPOSITORY}'")
+    # Double quotes: cmd.exe on Windows knows no others.
+    return command(f'pip install "arm-lab[{extra}] @ {REPOSITORY}"')

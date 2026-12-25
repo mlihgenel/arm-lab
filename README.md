@@ -50,9 +50,12 @@ Then open the panel. If the last lines ask for it, do this in a new terminal:
 armlab open
 ```
 
-You need nothing else first: the [script](install.sh) brings Python, LeRobot and versions that work together,
-in an environment of its own. It takes several minutes and needs about 4 GB of free space (12 GB on Linux with an
-NVIDIA card). It uses no `sudo` and leaves your other Python environments alone. If you are in an environment that already has a fitting LeRobot, it asks whether to use that one.
+You need nothing else first: the [script](install.sh) brings Python, LeRobot and versions that work together, in
+an environment of its own. It uses no `sudo` and leaves your other Python environments alone.
+
+The first time it downloads about 400 MB on a Mac, 900 MB on Linux, and 3.3 GB on Linux with an NVIDIA card; how
+long that takes depends on your internet. **You already have LeRobot 0.7?** Activate its environment first. The
+script then offers to use it, and adds only what is missing.
 
 **With arms**, press **Start setup** in the list that opens. The panel finds the ports and cameras and
 calibrates both arms. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the

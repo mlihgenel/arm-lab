@@ -11,7 +11,7 @@ from armlab.cli import remote
 def test_an_environment_with_pip_gets_the_pip_command(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
     assert installation.how_to_add("sim") == (
-        "pip install 'arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git'"
+        'pip install "arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git"'
     )
 
 

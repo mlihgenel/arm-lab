@@ -165,8 +165,11 @@ install_separate() {
   fi
   check_space "$need"
   get_uv
+  # Measured for Python 3.12 in December 2026.
+  size="400 MB"
+  if [ "$torch" = auto ]; then size="3.3 GB"; elif [ "$torch" = cpu ]; then size="900 MB"; fi
   if [ "$SIM" = 1 ]; then say "Installing arm-lab with the simulation. This can take a minute or two."
-  else say "Installing arm-lab with LeRobot and PyTorch. This can take several minutes."; fi
+  else say "Installing arm-lab with LeRobot and PyTorch: about $size to download the first time."; fi
   BIN="$("$UV" tool dir --bin)"
   PATH="$PATH:$BIN" "$UV" tool install --force --managed-python --python "$PYTHON" ${torch:+--torch-backend "$torch"} \
     --reinstall-package arm-lab --refresh-package arm-lab "arm-lab[$extras] @ $SOURCE" ||
