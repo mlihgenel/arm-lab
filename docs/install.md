@@ -35,6 +35,8 @@ curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh |
 3. It downloads [uv](https://docs.astral.sh/uv/) if you do not have it. uv brings Python 3.12, LeRobot, PyTorch and
    the simulation. On Linux without an NVIDIA card it takes the PyTorch for the processor, which saves about 2.5 GB.
 4. It puts `armlab` into `~/.local/bin`, and that folder on your `PATH` if it is missing there.
+5. It loads the libraries once. macOS checks each of them the first time, which takes a minute or two; without
+   this step you would wait for it when the panel opens.
 
 | Added to the end: `sh -s -- ...` | |
 |---|---|
