@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -25,6 +26,8 @@ from pathlib import Path
 from armlab import camerasetup, paths
 from armlab.cli.launch_common import LaunchError, recording_status, startup_lock
 from armlab.config import port_number
+
+BUSY_TIMEOUT_S = 30.0  # an agent that is alive and does not answer
 
 LOCAL, REMOTE, DEMO, SETUP = "local", "remote", "demo", "setup"
 Ask = Callable[[str], str]
@@ -369,14 +372,26 @@ def _built_in(running: dict) -> bool:
     return isinstance(path, str) and Path(path).parent.resolve() == paths.BUILTIN_DEVICES.resolve()
 
 
-def _stop_for_switch(running: dict) -> bool:
+def _answer(running: dict, until: float) -> dict | None:
+    """The status of the agent, asked at least once and at most ``until`` then. In its first minute
+    after an installation it can be silent for seconds: it loads its libraries."""
+    from armlab.cli import daemon
+
+    while True:
+        snap = daemon.status_json(int(running["port"]), timeout=1.0)
+        if snap is not None or time.monotonic() >= until or daemon._read_pid() is None:
+            return snap
+        time.sleep(0.3)
+
+
+def _stop_for_switch(running: dict, until: float) -> bool:
     """Stop the agent of another device for the user who chose a new one on the device list.
     Only an agent we can identify, with its arms disconnected and nothing open. False: leave it."""
     from armlab.cli import daemon
 
     if not running.get("verified", True) or not running.get("stop_token"):
         return False
-    snap = daemon.status_json(int(running["port"]), timeout=1.0) or {}
+    snap = _answer(running, until) or {}
     switch = (snap.get("switch") or {}).get("step", "done")
     if (
         snap.get("state") != "DISCONNECTED"
@@ -390,7 +405,7 @@ def _stop_for_switch(running: dict) -> bool:
     return daemon.stop(argparse.Namespace(timeout=daemon.STOP_TIMEOUT_S)) == 0
 
 
-def _check_device(running: dict, entry: paths.DeviceEntry, sim: bool = False) -> None:
+def _check_device(running: dict, entry: paths.DeviceEntry, sim: bool, until: float) -> None:
     from armlab.cli import daemon
 
     if not daemon.matching_sim(running, sim):
@@ -398,14 +413,14 @@ def _check_device(running: dict, entry: paths.DeviceEntry, sim: bool = False) ->
     if _runs(running, entry, sim):
         if running.get("verified", True):
             if sim or "sim" in running:
-                snap = daemon.status_json(int(running["port"]), timeout=1.0)
+                snap = _answer(running, until)
                 if snap is None or not daemon.matching_sim(snap, sim):
                     raise LaunchError("Cannot verify the running agent simulation mode.")
             return
         raise LaunchError(
             "The running agent's device identity could not be verified. It is left alone."
         )
-    snap = daemon.status_json(int(running["port"]), timeout=1.0)
+    snap = _answer(running, until)
     what = running.get("device_path") or running.get("device") or "unknown device"
     active = recording_status(snap)
     if active is True:
@@ -444,6 +459,7 @@ def local_launch(
 
     asked = sim  # the simulation, and no other mode
     with startup_lock():
+        until = time.monotonic() + BUSY_TIMEOUT_S  # once, for all that is asked below
         try:
             entry, device_port = daemon._resolve(argparse.Namespace(device=device, port=port))
             sim = daemon.requested_sim(entry, sim)
@@ -457,14 +473,14 @@ def local_launch(
             and (switch or _built_in(running))
             and not _same_device(running, entry)
         ):
-            if _stop_for_switch(running):
+            if _stop_for_switch(running, until):
                 running = None
         if (
             running is not None
             and _runs(running, entry, sim)
             and running.get("copy") != daemon.this_copy()
         ):  # its panel is that of the other one
-            if not _stop_for_switch(running):
+            if not _stop_for_switch(running, until):
                 raise LaunchError(
                     "The agent that runs here belongs to another copy of arm-lab, and is in use. "
                     "In its panel, disconnect the arms or leave the setup, then open again. "
@@ -502,7 +518,8 @@ def local_launch(
                 raise LaunchError(
                     "An agent answered, but its recorded device identity could not be verified."
                 )
-        _check_device(running, entry, sim)
+            until = time.monotonic() + BUSY_TIMEOUT_S
+        _check_device(running, entry, sim, until)
         yield LocalReady(entry, int(running["port"]), reused)
 
 

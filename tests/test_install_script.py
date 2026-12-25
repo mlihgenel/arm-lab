@@ -51,12 +51,16 @@ class Computer:
 case "$*" in
   "tool install --help") echo "--torch-backend"; exit ;;
   "tool dir --bin") echo {self.tools}; exit ;;
+  "tool dir") echo {tmp}/tools; exit ;;
 esac
 echo "uv $*" >> {self.calls}
 case "$*" in "tool install"*)
   printf '%s\\n' '{armlab}' > {self.tools}/armlab.does; ln -sf {stand_in} {self.tools}/armlab ;;
 esac"""
         self.program("uv", self.uv)
+        self.python = tmp / "tools" / "arm-lab" / "bin"
+        self.python.mkdir(parents=True)
+        self.program("python", f'echo "python $*" >> {self.calls}', self.python)
 
     def program(self, name: str, body: str, folder: Path | None = None) -> None:
         path = (folder or self.bin) / name
@@ -107,6 +111,32 @@ def test_one_line_installs_everything_into_an_environment_of_its_own(computer):
     assert "--managed-python --python 3.12" in calls
     assert "armlab 1.2.3" in out and "armlab open" in out
     assert "sudo" not in out
+
+
+@pytest.mark.parametrize("options", [(), ("--sim",)], ids=["lerobot", "sim"])
+def test_the_libraries_are_loaded_once_so_that_the_first_opening_is_quick(computer, options):
+    """macOS checks each new library when it is first loaded: a minute and a half in all."""
+    code, out, calls = computer.run(*options)
+    assert code == 0, out
+    warm = calls[calls.index("python -c") :]
+    assert calls.index("uv tool install") < calls.index("python -c")
+    assert "import armlab.agent, armlab.web.app, mujoco" in warm
+    assert ("preload_lerobot" in warm) is (not options)
+    assert out.index("first start") < out.index("arm-lab is installed")
+
+
+def test_what_the_installer_loads_exists():
+    """It ignores errors there, so a renamed function would only make the first start slow again."""
+    from armlab import recording
+
+    assert callable(recording.preload_lerobot)
+    assert "from armlab.recording import preload_lerobot; preload_lerobot()" in SCRIPT.read_text()
+
+
+def test_libraries_that_do_not_load_do_not_fail_the_installation(computer):
+    computer.program("python", "echo Traceback >&2; exit 1", computer.python)
+    code, out, _ = computer.run()
+    assert code == 0 and "arm-lab is installed" in out and "Traceback" not in out
 
 
 def test_linux_without_an_nvidia_card_does_not_download_for_one(computer):

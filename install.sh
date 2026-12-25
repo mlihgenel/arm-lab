@@ -176,6 +176,16 @@ install_separate() {
     stop "The installation did not finish. Run this again; what was downloaded is kept."
 }
 
+# macOS checks each new library when it is first loaded, for a minute and a half in all. Better now
+# than when the panel should open. Nothing is opened or changed by it, and arm-lab works without it.
+warm_up() {
+  load="import armlab.agent, armlab.web.app, mujoco"
+  [ "$SIM" = 1 ] || load="$load; from armlab.recording import preload_lerobot; preload_lerobot()"
+  if [ "$system" = Darwin ]; then say "Preparing the first start. This can take two minutes."
+  else say "Preparing the first start ..."; fi
+  "$("$UV" tool dir)/arm-lab/bin/python" -c "$load" >/dev/null 2>&1 || true
+}
+
 finish() {
   "$BIN/armlab" --version >/dev/null || stop "arm-lab was installed but does not start: $BIN/armlab"
   say ""
@@ -248,7 +258,7 @@ main() {
   if [ "$REMOVE" = 1 ]; then uninstall; return; fi
   check_computer
   choose_place
-  if [ "$HERE" = yes ]; then install_here; else install_separate; fi
+  if [ "$HERE" = yes ]; then install_here; else install_separate; warm_up; fi
   finish
 }
 

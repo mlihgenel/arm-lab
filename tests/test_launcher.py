@@ -501,6 +501,9 @@ def test_only_an_idle_identified_agent_is_stopped_for_another_device(
 
     monkeypatch.setattr(daemon, "_read_pid", lambda: running)
     monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: status)
+    now = [0.0]  # one that says nothing is waited for, but only once in all
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(launcher.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
     monkeypatch.setattr(daemon, "stop", stop)
     monkeypatch.setattr(daemon, "start", start)
     monkeypatch.setattr("armlab.oscompat.port_free", lambda port: True)
@@ -515,6 +518,7 @@ def test_only_an_idle_identified_agent_is_stopped_for_another_device(
         with pytest.raises(launcher.LaunchError), launcher.local_launch(demo, None, switch=True):
             pass
     assert bool(stops) is stopped
+    assert now[0] < 2 * (launcher.BUSY_TIMEOUT_S + 1)  # two openings
 
 
 @pytest.fixture
@@ -559,6 +563,42 @@ def test_without_a_device_the_simulated_arm_opens_and_is_used_again(nothing_set_
             assert (ready.entry, ready.reused) == (nothing_set_up, reused)
     sim = nothing_set_up.name == "sim"
     assert agent.started == [(str(nothing_set_up.path), sim, True)]
+
+
+@pytest.mark.parametrize("switch", [False, True], ids=["the same device", "another device"])
+def test_an_agent_too_busy_to_answer_at_once_is_waited_for(nothing_set_up, monkeypatch, switch):
+    """In the first minute after an installation the agent still loads its libraries."""
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(None, None):
+        pass
+    if switch:
+        paths.devices_dir().mkdir(parents=True, exist_ok=True)
+        mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+        (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    silent = [None, None]
+    monkeypatch.setattr(
+        daemon,
+        "status_json",
+        lambda port, timeout=1: silent.pop() if silent else agent.status(port),
+    )
+    monkeypatch.setattr(launcher.time, "sleep", lambda _s: None)
+    with launcher.local_launch("bench" if switch else None, None, switch=switch) as ready:
+        assert ready.reused is not switch
+    assert not silent and agent.stopped == int(switch)
+
+
+def test_an_agent_that_never_answers_is_left_alone_after_a_while(nothing_set_up, monkeypatch):
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(None, None):
+        pass
+    now = [0.0]
+    monkeypatch.setattr(daemon, "status_json", lambda _port, timeout=1: None)
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(launcher.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    with pytest.raises(launcher.LaunchError, match="Cannot verify"):
+        with launcher.local_launch(None, None):
+            pass
+    assert launcher.BUSY_TIMEOUT_S <= now[0] < launcher.BUSY_TIMEOUT_S + 2 and not agent.stopped
 
 
 def test_a_first_setup_that_is_open_is_found_again(nothing_set_up, monkeypatch):
@@ -627,9 +667,9 @@ def test_an_agent_that_changes_its_arm_is_never_stopped_by_itself(nothing_set_up
     agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=False, mock_setup=False))
     status = {"state": "DISCONNECTED", "sim": False, "switch": {"step": "starting"}}
     monkeypatch.setattr(daemon, "status_json", lambda _port, timeout=1: status)
-    assert launcher._stop_for_switch(agent.record) is False and agent.stopped == 0
+    assert launcher._stop_for_switch(agent.record, 0) is False and agent.stopped == 0
     status["switch"] = {"step": "done"}
-    assert launcher._stop_for_switch(agent.record) is True and agent.stopped == 1
+    assert launcher._stop_for_switch(agent.record, 0) is True and agent.stopped == 1
 
 
 def test_an_agent_of_an_unknown_device_is_left_alone(nothing_set_up, monkeypatch):
