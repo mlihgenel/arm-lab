@@ -25,6 +25,45 @@ def old_actions() -> set[str]:
 
 
 CLOSED = {"null", "false", "''", "true"}
+GENERIC_NEEDLES = {
+    "export",
+    "import",
+    "const",
+    "let",
+    "var",
+    "function",
+    "return",
+    "default",
+    "class",
+    "type",
+    "interface",
+    "onClick",
+    "onChange",
+    "onSubmit",
+    "onInput",
+    "onKeyDown",
+    "value",
+    "mode",
+    "state",
+    "props",
+    "data",
+    "list",
+    "listing",
+    "open",
+    "close",
+}
+
+
+def _has_real_match(source: str, words: str) -> bool:
+    """Match ``words`` on a non-import line without matching a prefix of another identifier."""
+    pattern = re.escape(words)
+    if words and (words[-1].isalnum() or words[-1] == "_"):
+        pattern += r"\b"
+    regex = re.compile(pattern)
+    return any(
+        not line.lstrip().startswith("import ") and regex.search(line)
+        for line in source.splitlines()
+    )
 
 
 def test_every_old_action_is_listed():
@@ -35,16 +74,19 @@ def test_every_old_action_is_listed():
 
 
 def test_each_place_in_the_new_panel_is_there():
-    """`where` is a file under web/src and words of it that do the same."""
+    """`where` is a file under web/src and specific words of it that do the same."""
     wrong = []
     for action, entry in PARITY.items():
         assert len(entry.keys() & {"where", "removed", "missing"}) == 1, action
         if "where" not in entry:
             continue
         file, words = entry["where"]
+        if words.strip() in GENERIC_NEEDLES or len(words.strip()) < 4:
+            wrong.append(f"{action}: {words!r} is too generic")
+            continue
         path = ROOT / "web/src" / file
-        if not path.is_file() or words not in path.read_text("utf-8"):
-            wrong.append(f"{action}: {file} has no {words!r}")
+        if not path.is_file() or not _has_real_match(path.read_text("utf-8"), words):
+            wrong.append(f"{action}: {file} has no real match for {words!r}")
     assert wrong == []
 
 
