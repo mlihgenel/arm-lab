@@ -79,7 +79,7 @@ test("who asked for less movement, or has a weak computer, gets none unasked", a
   expect(plays.every(([, idle]) => idle === false)).toBe(true);
 });
 
-test("a real arm is shown as it stands: nothing plays, and nothing offers to", async () => {
+test("a connected arm is shown as it stands: nothing plays, and nothing offers to", async () => {
   render(<WelcomeArm covered={covered} beside />);
   await screen.findByRole("button", { name: "Wave" });
   for (const state of ["CONNECTING", "IDLE", "ESTOP", "ERROR"]) {
@@ -87,23 +87,9 @@ test("a real arm is shown as it stands: nothing plays, and nothing offers to", a
     expect(plays.at(-1)![0], state).toBe(false);
     expect(screen.queryByRole("button", { name: "Wave" })).toBeNull();
     const known = !["CONNECTING", "ERROR"].includes(state); // else nothing tells where it is now
-    expect(Boolean(screen.queryByText("The arm as it stands now. The moves come back when you disconnect it.")), state).toBe(known);
+    expect(Boolean(screen.queryByText("The arm as it stands now")), state).toBe(known);
   }
   act(() => usePanel.setState({ link: "lost", status: status({ state: "DISCONNECTED" as never }) })); // nobody knows
   expect(plays.at(-1)![0]).toBe(false);
-  expect(screen.queryByText(/^The arm as it stands now/)).toBeNull();
-});
-test("a simulated arm that is connected takes nothing from Home: the drawing goes on, and says that it is one", async () => {
-  render(<WelcomeArm covered={covered} beside />);
-  await screen.findByRole("button", { name: "Wave" });
-  for (const state of ["CONNECTING", "IDLE", "TELEOP", "ESTOP", "ERROR", "DISCONNECTED"]) {
-    act(() => usePanel.setState({ status: status({ sim: true, state: state as never }) }));
-    expect(plays.at(-1), state).toEqual([true, true]);
-    expect(screen.getByRole("button", { name: "Wave" })).toBeTruthy();
-    expect(screen.getByText("Only the drawing moves.")).toBeTruthy();
-  }
-  act(() => usePanel.setState({ status: status({ state: "IDLE" as never }) })); // the real one took its place
-  expect(plays.at(-1)![0]).toBe(false);
-  act(() => usePanel.setState({ link: "lost", status: status({ sim: true, state: "IDLE" as never }) }));
-  expect(plays.at(-1)![0]).toBe(false);
+  expect(screen.queryByText("The arm as it stands now")).toBeNull();
 });

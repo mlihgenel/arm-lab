@@ -16,15 +16,14 @@ const words = text.home.moves;
 const MOVES: [MotionName, LucideIcon][] = [["wave", Hand], ["bow", PersonStanding], ["look", Eye], ["pick", Grab], ["dance", Music]];
 const BUTTONS_PX = { beside: 132, below: 108 }; // what the buttons take, at the right or under the arm
 
-/** The arm on Home: large, and in the pose of the real one while it is connected. Otherwise the drawing
- * moves a little, and shows what the buttons say: a simulated arm is seen on Operate, and nobody is
- * hurt by one that moves otherwise here. No button here reaches an arm. */
+/** The arm on Home: large, and in the pose of the real one while it is connected. Without a connection
+ * the drawing moves a little, and shows what the buttons say. No button here reaches an arm. */
 export function WelcomeArm({ covered, beside }: { covered: SafeArea; beside: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const renderer = useLiveRenderer(true);
   const state = useRendererState();
   // While the link is lost nobody knows what the arm does: the drawing does not play then.
-  const free = usePanel(({ link, status }) => link === "open" && status !== null && (status.sim || status.state === "DISCONNECTED"));
+  const free = usePanel(({ link, status }) => link === "open" && status?.state === "DISCONNECTED");
   const known = usePanel(({ link, status }) => link === "open" && status !== null && connected(status.state));
   const { sway, graphics } = usePrefs();
   const sways = sway ?? (graphics !== "low" && !matchMedia("(prefers-reduced-motion: reduce)").matches);

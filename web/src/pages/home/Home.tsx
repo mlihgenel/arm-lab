@@ -13,7 +13,6 @@ import { addTo, loadDatasets, setForm, useRecording, type Dataset } from "../../
 import { usePrefs } from "../../state/prefs";
 import { useRobot } from "../../state/robot";
 import { running, suggest, type Suggestion } from "../../state/suggest";
-import { stateName } from "../../state/stateName";
 import { isActive, loadTraining, useTraining, useWatchTraining, type Run } from "../../state/training";
 import { isModel, progressOf } from "../../state/trainingRules";
 import { text } from "../../text/en";
@@ -165,7 +164,7 @@ export function Home() {
         {there && there.mode === "run" && !there.worker_stale && (
           <Panel title={words.now}>
             <StatusDot tone={there.state === "ESTOP" || there.state === "ERROR" ? "stop" : connected(there.state) ? "ok" : "off"}
-              label={`${there.sim ? words.sim : there.mock ? words.mock : words.real}: ${stateName(there)}`} />
+              label={`${there.sim ? words.sim : there.mock ? words.mock : words.real}: ${text.states[there.state] ?? there.state}`} />
             {config?.needs_setup && <p>{words.noArms} <a href="#/setup">{words.setUp}</a></p>}
             {wrong.length > 0 && <CheckList items={wrong} />}
             {!connected(there.state) ? <p className={css.hint}>{words.notConnected}</p> : !wrong.length && items.length > 0 && <CheckList items={[{ key: "all", ok: true, label: words.good }]} />}

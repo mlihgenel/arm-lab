@@ -3,7 +3,6 @@ import { create } from "zustand";
 import { text } from "../text/en";
 import { sample } from "./measure";
 import { cameraProblem, usePanel } from "./panel";
-import { stateName } from "./stateName";
 
 export interface Event { id: number; at: Date; text: string; error: boolean; count: number }
 const KEPT = 200;
@@ -42,7 +41,7 @@ export const watchEvents = () => usePanel.subscribe((panel, before) => {
   const now = panel.status, then = before.status;
   if (!now || !then || now === then) return;
   if (now.worker_stale && !then.worker_stale) add(text.banner.stale, true);
-  if (now.state !== then.state) add(stateName(now), ["ERROR", "ESTOP"].includes(now.state));
+  if (now.state !== then.state) add(text.states[now.state] ?? now.state, ["ERROR", "ESTOP"].includes(now.state));
   const problems = Object.keys(now.cameras).map((name) => [name, cameraProblem(now, name), cameraProblem(then, name)] as const);
   for (const [name, problem, old] of problems) if (problem && problem !== old) add(text.diagnostics.camera(name, problem), true);
   const said = problems.some(([, problem]) => problem === now.message) ? null : now.message;

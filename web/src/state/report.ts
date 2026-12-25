@@ -3,7 +3,6 @@ import { text } from "../text/en";
 import type { Doctor } from "./doctor";
 import type { Event } from "./events";
 import type { Finding } from "./health";
-import { stateName } from "./stateName";
 
 const words = text.diagnostics;
 const SYSTEM = "(?:dev|usr|etc|proc|sys|bin|lib|api|static|next|ws|opt\\/(?:homebrew|ros|nvidia))\\b";
@@ -82,7 +81,7 @@ export function report({ status, found, doctor, events, names }: { status: Panel
     : [];
   const body = [
     ...(status ? [
-      ...part("State", [stateName(status), ...facts({ mode: status.mode, sim: status.sim, mock: status.mock, hz: status.hz, hint: status.failure_hint, message: status.message })]),
+      ...part("State", [text.states[status.state] ?? status.state, ...facts({ mode: status.mode, sim: status.sim, mock: status.mock, hz: status.hz, hint: status.failure_hint, message: status.message })]),
     ] : [words.report.noStatus, ""]),
     ...part("Findings", found.map(({ tone, text: said }) => `- [${tone}] ${said}`)),
     ...(status ? [

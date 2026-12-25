@@ -2,7 +2,6 @@ import { Moon, Sun } from "lucide-react";
 import { STAGE_PAGES, type Page } from "../routes";
 import { control, useSession, useStatus } from "../state/panel";
 import { recordingNow } from "../state/recording";
-import { stateName } from "../state/stateName";
 import { setTheme, useDark } from "../state/theme";
 import { text } from "../text/en";
 import { Button, Menu, StatusDot, type Tone } from "../ui";
@@ -16,9 +15,8 @@ const TONES: Record<string, Tone> = { DISCONNECTED: "off", CONNECTING: "warn", P
 function Connection() {
   const { link } = useSession();
   const state = useStatus((status) => status.state as string, "");
-  const name = useStatus(stateName, "");
   if (link !== "open") return <StatusDot tone={link === "lost" ? "stop" : "off"} label={text.link[link]} />;
-  return <StatusDot tone={TONES[state] ?? "ok"} label={name} />;
+  return <StatusDot tone={TONES[state] ?? "ok"} label={text.states[state] ?? state} />;
 }
 
 function Control() {

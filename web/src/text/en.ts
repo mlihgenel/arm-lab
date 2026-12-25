@@ -21,7 +21,7 @@ export const text = {
   states: {
     DISCONNECTED: "Not connected", CONNECTING: "Connecting", IDLE: "Connected", TELEOP: "Teleop",
     RECORDING: "Recording", RESETTING: "Between episodes", SAVING: "Saving", REPLAY: "Replay",
-    PARKING: "Parking", MOVING: "Moving", POLICY: "Model running", ERROR: "Error", ESTOP: "Emergency stop",
+    PARKING: "Parking", POLICY: "Model running", ERROR: "Error", ESTOP: "Emergency stop",
   } as Record<string, string>,
   estop: {
     label: "E-STOP", sending: "Sending…", confirmed: "Stopped",
