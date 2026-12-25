@@ -57,7 +57,8 @@ export function App() {
       history.replaceState(null, "", moved);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-    document.title = [recording && text.recordingTitle, text.pages[page], device, text.title].filter(Boolean).join(" · ");
+    const place = page === "home" ? [text.title, device] : [text.pages[page], device, text.title];
+    document.title = [recording && text.recordingTitle, ...place].filter(Boolean).join(" · ");
   }, [page, moved, recording, device]);
   useEffect(() => {
     const gone = (event: Event) => { event.preventDefault(); usePanel.setState({ updated: true }); };

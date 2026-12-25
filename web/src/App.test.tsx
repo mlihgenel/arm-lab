@@ -187,6 +187,7 @@ test("the title of the tab names the device, and shows a recording from another 
   fetch.mockImplementation(async (path: string) => json(path === "/api/robot" ? robot : path === "/api/config" ? { generation: 1, name: "bench", host: "orin" } : { ok: true, runs: [], models: [], datasets: [], rounds: [], broken: [] }));
   resetConfig();
   render(<App />);
+  await waitFor(() => expect(document.title).toBe("arm-lab · bench @ orin")); // Home is the panel itself
   await open("#/datasets");
   await waitFor(() => expect(document.title).toBe("Datasets · bench @ orin · arm-lab"));
   expect(within(screen.getByRole("navigation", { name: "Pages" })).getByText("bench").title).toBe("bench @ orin");

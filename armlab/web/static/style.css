@@ -1212,7 +1212,16 @@
 }
 
 /* armlab open: the device list, a dialog over an empty blurred panel */
+/* In the colours of the new panel (web/src/styles/tokens.css), which it opens. */
+.launcher {
+  --bg: light-dark(#dfe2e7, #0b0c0f); --surface: light-dark(#fcfcfd, #15171b); --raised: light-dark(#ffffff, #1d2127);
+  --raised-2: light-dark(#f1f3f5, #101318); --sunken: light-dark(#f1f3f5, #101318); --line: light-dark(#dde1e6, #2a2e36);
+  --line-2: light-dark(#7e8590, #6d7480); --ink: light-dark(#16181d, #eceef2); --ink-2: light-dark(#545b66, #a0a8b4); --ink-3: var(--ink-2);
+  --r: 12px;
+  background: var(--bg); color: var(--ink);
+}
 .launcher { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
+.launcher .btn { border-radius: 10px; }
 .launcher [hidden] { display: none !important; }
 .launcher-backdrop { position: fixed; inset: 0; display: grid; grid-template-columns: 184px 1fr; filter: blur(4px); opacity: .6; pointer-events: none; }
 .launcher-side { padding: 18px; display: grid; align-content: start; gap: 14px; background: var(--surface); border-right: var(--bw) solid var(--line); }
@@ -1246,7 +1255,14 @@
 .launcher-icon.setup { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E"); }
 .launcher-icon.remote { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01'/%3E%3C/svg%3E"); }
 .launcher-icon.demo { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l11 7-11 7z'/%3E%3C/svg%3E"); }
-.launcher-dialog .logo { font-family: var(--display); }
+.launcher-logo { display: block; height: 117px; }
+.launcher-logo .for-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .launcher-logo .for-light { display: none; }
+  :root:not([data-theme="light"]) .launcher-logo .for-dark { display: inline; }
+}
+:root[data-theme="dark"] .launcher-logo .for-light { display: none; }
+:root[data-theme="dark"] .launcher-logo .for-dark { display: inline; }
 .launcher-first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: var(--raised); border: var(--bw) solid var(--line); border-radius: var(--r); overflow: hidden; }
 .launcher-first > div:last-child { display: grid; gap: 12px; align-content: center; justify-items: start; padding: 16px; }
 .launcher-arms { display: flex; background: var(--sunken); }

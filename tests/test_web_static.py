@@ -237,6 +237,24 @@ def test_package_data_includes_subfolders():
     assert '"web/static/**/*"' in pyproject
 
 
+def test_every_page_has_the_icon_of_arm_lab_in_its_tab():
+    """The panel, the list of devices that `armlab open` shows first, and the old panel."""
+    pages = {
+        "panel": (STATIC.parents[2] / "web/index.html").read_text(encoding="utf-8"),
+        "devices": (STATIC / "launcher.html").read_text(encoding="utf-8"),
+        "old panel": panel_page.html(),
+    }
+    icons = ("favicon.svg", "favicon.png", "apple-touch-icon.png")
+    for page, html in pages.items():
+        for name in icons:
+            assert f'href="/static/assets/brand/{name}"' in html, page
+    svg = (STATIC / "assets/brand/favicon.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "<script" not in svg
+    for theme in ("light", "dark"):
+        assert f"/static/assets/brand/logo-{theme}.png" in pages["devices"]
+        assert (STATIC / f"assets/brand/logo-{theme}.png").read_bytes().startswith(b"\x89PNG")
+
+
 def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
     html = panel_page.html()
     css = (STATIC / "style.css").read_text(encoding="utf-8")
