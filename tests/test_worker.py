@@ -1382,3 +1382,158 @@ def test_apply_settings_updates_live_fields_and_refuses_estop(tmp_path):
             rig.worker.apply_settings(rig.device)
     finally:
         rig.close()
+
+
+def test_apply_settings_timeout_cancels_queued_request(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    rig = Rig()
+    try:
+        assert isinstance(rig.cmd(C.CONNECT), Ack)
+        real_handle = rig.worker._handle
+
+        def slow_handle(cmd):
+            if cmd.type is C.PREVIEW_SET:
+                entered.set()
+                release.wait(5)
+            return real_handle(cmd)
+
+        monkeypatch.setattr(rig.worker, "_handle", slow_handle)
+        blocker = rig.worker.submit(Command(type=C.PREVIEW_SET, args={"mode": "normal"}))
+        assert entered.wait(2)
+
+        old_fps = rig.worker.device.preview.fps
+        updated = rig.device.model_copy(
+            update={"preview": rig.device.preview.model_copy(update={"fps": 11.0})}
+        )
+        with pytest.raises(RuntimeError, match="[Tt]imed out"):
+            rig.worker.apply_settings(updated, timeout=0.05)
+
+        release.set()
+        assert isinstance(blocker.result(3), Ack)
+        # Send another command to ensure the queue has drained past the cancelled item.
+        assert isinstance(rig.cmd(C.PREVIEW_SET, mode="normal"), Ack)
+        assert rig.worker.device.preview.fps == old_fps
+    finally:
+        release.set()
+        rig.close()
+
+
+def test_apply_settings_timeout_returns_real_result_if_already_running(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    rig = Rig()
+    try:
+        assert isinstance(rig.cmd(C.CONNECT), Ack)
+        real_apply = rig.worker._apply_settings_now
+        fail_next = False
+
+        def slow_apply(device):
+            entered.set()
+            release.wait(5)
+            if fail_next:
+                raise RuntimeError("real apply failure")
+            return real_apply(device)
+
+        monkeypatch.setattr(rig.worker, "_apply_settings_now", slow_apply)
+        updated = rig.device.model_copy(
+            update={"preview": rig.device.preview.model_copy(update={"fps": 13.0})}
+        )
+
+        def unblock_after_timeout():
+            assert entered.wait(2)
+            time.sleep(0.12)
+            release.set()
+
+        t = threading.Thread(target=unblock_after_timeout, daemon=True)
+        t.start()
+        # Timeout expires while _apply_settings_now is already running -> real success returns.
+        rig.worker.apply_settings(updated, timeout=0.05)
+        t.join(2)
+        assert rig.worker.device.preview.fps == 13.0
+
+        # Same when the already-running call raises an error -> real error surfaces.
+        entered.clear()
+        release.clear()
+        fail_next = True
+        t2 = threading.Thread(target=unblock_after_timeout, daemon=True)
+        t2.start()
+        with pytest.raises(RuntimeError, match="real apply failure"):
+            rig.worker.apply_settings(updated, timeout=0.05)
+        t2.join(2)
+    finally:
+        release.set()
+        rig.close()
+
+
+def test_disk_probe_switches_to_new_folder_and_ignores_stale_reply(tmp_path, monkeypatch):
+    old_dir = tmp_path / "hung_nfs"
+    new_dir = tmp_path / "fast_local"
+    old_dir.mkdir()
+    new_dir.mkdir()
+    old_entered = threading.Event()
+    old_release = threading.Event()
+    old_done = threading.Event()
+
+    def fake_free(folder):
+        if Path(folder) == old_dir:
+            old_entered.set()
+            old_release.wait(5)
+            try:
+                return 10_000_000_000
+            finally:
+                old_done.set()
+        return 99_000_000_000
+
+    monkeypatch.setattr("armlab.worker.free_bytes", fake_free)
+    rig = Rig(write_root=old_dir)
+    try:
+        assert old_entered.wait(2)
+        updated = rig.device.model_copy(
+            update={"datasets": rig.device.datasets.model_copy(update={"write_root": str(new_dir)})}
+        )
+        rig.worker.apply_settings(updated)
+        assert rig.wait_for(lambda s: s.host.disk_free_gb == 99.0, timeout=2.0)
+
+        old_release.set()
+        assert old_done.wait(2)
+        for thread in list(rig.worker._disk_threads):
+            thread.join(2)
+        # Force a fresh snapshot publish so any overwritten _disk_gb is visible in snapshot().
+        rig.worker._publish(force=True)
+        assert rig.worker._disk_gb == 99.0
+        assert rig.worker.snapshot().host.disk_free_gb == 99.0
+    finally:
+        old_release.set()
+        rig.close()
+
+
+def test_disk_probe_bounds_stuck_threads(tmp_path, monkeypatch):
+    from armlab.worker import DISK_MAX_THREADS
+
+    release = threading.Event()
+    started = []
+
+    def stuck_free(folder):
+        started.append(Path(folder))
+        release.wait(5)
+        return 1_000_000_000
+
+    monkeypatch.setattr("armlab.worker.free_bytes", stuck_free)
+    first = tmp_path / "m0"
+    first.mkdir()
+    rig = Rig(write_root=first)
+    try:
+        for i in range(1, 10):
+            nxt = tmp_path / f"m{i}"
+            nxt.mkdir()
+            updated = rig.device.model_copy(
+                update={"datasets": rig.device.datasets.model_copy(update={"write_root": str(nxt)})}
+            )
+            rig.worker.apply_settings(updated)
+        time.sleep(0.05)
+        assert len(started) <= DISK_MAX_THREADS
+        assert rig.worker.snapshot().host.disk_free_gb is None
+    finally:
+        release.set()
+        rig.close()

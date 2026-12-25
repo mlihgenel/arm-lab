@@ -100,6 +100,7 @@ PORT_CHECK_S = 1.0  # how often the USB adapters' device paths are checked
 PORT_LIST_S = 3.0  # how often the OS port list is refreshed (Windows enumeration can be slow)
 PERCENTILES_EVERY_S = 1.0  # how often the tick p99 values are recomputed for the status
 DISK_CHECK_S = 5.0  # how often the free disk space is read for the status
+DISK_MAX_THREADS = 4  # cap stuck probes on dead network mounts
 TIMING_SLACK = 0.03  # share of frames an episode may miss before it is marked
 DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
 REALTIME_OK = 0.95  # simulated time per elapsed time below which an episode is marked
@@ -379,7 +380,9 @@ class Worker:
         self._late_ms = 0.0  # how much later than planned the current tick started
         self._disk_gb: float | None = None
         self._disk_at = -DISK_CHECK_S
-        self._disk_job: threading.Thread | None = None
+        self._disk_gen = 0
+        self._disk_folder: Path | None = None
+        self._disk_threads: list[threading.Thread] = []
         self._next_health = 0.0
         self._last_publish = 0.0
         self._last_tick = time.perf_counter()
@@ -495,7 +498,7 @@ class Worker:
             return "The control worker is unresponsive."
         return self._live_state_refusal()
 
-    def apply_settings(self, device: DeviceConfig) -> None:
+    def apply_settings(self, device: DeviceConfig, *, timeout: float = COMMAND_STALE_S) -> None:
         """Apply LIVE settings on the worker thread without disconnecting or restarting.
 
         Raises RuntimeError when a recording, model, replay, E-STOP or move is active.
@@ -515,7 +518,13 @@ class Worker:
         fut: Future[None] = Future()
         self._queue.put((_ApplySettings(device), fut))
         self._wake.set()
-        fut.result(timeout=COMMAND_STALE_S)
+        try:
+            fut.result(timeout=timeout)
+        except TimeoutError as exc:
+            if fut.cancel():
+                raise RuntimeError("Timed out waiting to apply settings.") from exc
+            # Already running on (or finished on) the control thread: return its real result.
+            fut.result()
 
     def _apply_settings_now(self, device: DeviceConfig) -> None:
         """Apply LIVE fields in memory on the control thread (zero disk I/O)."""
@@ -537,7 +546,11 @@ class Worker:
         self.device = updated
         self._apply_preview()
         if updated.datasets.write_root != old_root:
+            with self._lock:
+                self._disk_gen += 1
+                self._disk_gb = None
             self._disk_at = -DISK_CHECK_S
+            self._disk_folder = None
         self._publish(force=True)
 
     def submit(self, cmd: Command) -> Future[Result]:
@@ -3555,30 +3568,52 @@ class Worker:
             log.warning("checking the USB adapters failed: %s", exc)
         return dict(self._ports)
 
-    def _refresh_disk(self, folder: Path) -> None:  # runs on a helper thread: disks can stall
+    def _refresh_disk(self, folder: Path, gen: int) -> None:  # runs on a helper thread
         try:
             free = free_bytes(folder)
-            self._disk_gb = None if free is None else round(free / 1e9, 1)
+            gb = None if free is None else round(free / 1e9, 1)
         except Exception as exc:  # noqa: BLE001
             log.warning("checking free disk space failed: %s", exc)
+            return
+        with self._lock:
+            if gen == self._disk_gen:
+                self._disk_gb = gb
 
     def _host_status(self) -> HostStatus:
         agent, total, cores = self._cpu.read()
         now = time.perf_counter()
-        job = self._disk_job
-        if (job is None or not job.is_alive()) and now - self._disk_at >= DISK_CHECK_S:
+        folder = Path(self.device.datasets.write_root).expanduser()
+        self._disk_threads = [t for t in self._disk_threads if t.is_alive()]
+        folder_changed = folder != self._disk_folder
+        same_folder_busy = not folder_changed and any(
+            getattr(t, "_disk_folder", None) == folder for t in self._disk_threads
+        )
+        due = folder_changed or (not same_folder_busy and now - self._disk_at >= DISK_CHECK_S)
+        if due and len(self._disk_threads) < DISK_MAX_THREADS:
+            with self._lock:
+                if folder_changed:
+                    self._disk_gen += 1
+                    self._disk_gb = None
+                gen = self._disk_gen
             self._disk_at = now
-            folder = Path(self.device.datasets.write_root).expanduser()
-            self._disk_job = threading.Thread(
-                target=self._refresh_disk, args=(folder,), name="armlab-disk", daemon=True
+            self._disk_folder = folder
+            thread = threading.Thread(
+                target=self._refresh_disk,
+                args=(folder, gen),
+                name="armlab-disk",
+                daemon=True,
             )
-            self._disk_job.start()
+            thread._disk_folder = folder  # type: ignore[attr-defined]
+            self._disk_threads.append(thread)
+            thread.start()
+        with self._lock:
+            disk_gb = self._disk_gb
         return HostStatus(
             cpu_agent_pct=agent,
             cpu_total_pct=total,
             cpu_cores=cores,
             temp_c=self._host_temp.read(),
-            disk_free_gb=self._disk_gb,
+            disk_free_gb=disk_gb,
         )
 
     def _cameras_status(self) -> dict[str, CameraKeyStatus]:
