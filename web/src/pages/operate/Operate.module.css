@@ -1,9 +1,11 @@
 .joints { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.joint { display: grid; grid-template-columns: 1fr 52px 52px; align-items: baseline; gap: 2px 8px; line-height: 18px; }
+.joint { display: grid; grid-template-columns: 1fr 48px 48px 48px; align-items: baseline; gap: 2px 8px; line-height: 18px; }
 .jointHead { color: var(--muted); font-size: 12px; }
-.number, .asked { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.number, .asked, .apart { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
 .asked { color: var(--accent-text); }
-.jointHead .number, .jointHead .asked { font-family: var(--font); }
+.apart { color: var(--muted); }
+.apart[data-far] { color: var(--warn); font-weight: 600; }
+.jointHead .number, .jointHead .asked, .jointHead .apart { font-family: var(--font); }
 .track { position: relative; grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--line); }
 .fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--ink); }
 .tick { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--chart-accent); }

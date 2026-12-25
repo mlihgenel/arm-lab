@@ -369,3 +369,24 @@ test("a second camera without a picture stops the start too, by its name", async
   expect(button("Start recording")).toBeDisabled();
   expect(dock().getAllByText("No picture from wrist.").length).toBeGreaterThan(0);
 });
+
+test("the frames of the running episode are counted", async () => {
+  await show(recording);
+  expect(screen.getByText("90 frames")).toBeTruthy();
+  await become(ready);
+  expect(screen.queryByText("90 frames")).toBeNull(); // the last count is not one of this moment
+});
+test("the rest pose can be saved without leaving the page", async () => {
+  const rest = { available: true, valid: false, saved_at: null, positions: {} };
+  await show({ state: "IDLE", rest });
+  await userEvent.click(screen.getByRole("button", { name: "Save rest pose" }));
+  expect(sent).toEqual([]); // asks first
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save this pose" }));
+  expect(sent).toEqual([{ type: "rest_save", args: {} }]);
+  await become({ state: "IDLE", rest: { ...rest, valid: true } });
+  expect(screen.getByRole("button", { name: "Save rest pose" })).toBeTruthy(); // the pose can be changed
+  await become({ state: "IDLE", sim: true, rest });
+  expect(screen.queryByRole("button", { name: "Save rest pose" })).toBeNull();
+  await become({ state: "DISCONNECTED", rest });
+  expect(screen.queryByRole("button", { name: "Save rest pose" })).toBeNull();
+});

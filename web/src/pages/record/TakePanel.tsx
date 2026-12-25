@@ -49,6 +49,7 @@ export function TakePanel() {
     <Panel title={job.dataset!} tone="glass" actions={<SoundSwitch />}>
       <p className={css.task}>{job.task}</p>
       <EpisodeStrip total={job.episodes_total ?? 0} saved={job.episodes_saved ?? 0} now={job.episode ?? 0} takes={last ? { ...takes, [last.index]: last } : takes} />
+      {job.phase === "recording" && job.frame !== null && <p className={css.fact}>{words.frames(job.frame)}</p>}
       {job.phase === "recording" && job.cube_in_bin != null && <p role="status" className={css.fact}>{job.cube_in_bin ? words.success : words.noSuccess}</p>}
       {job.phase === "review" && job.take
         ? <><Review key={job.phase_token} token={job.phase_token ?? ""} number={(job.episode ?? 0) + 1} /><TakeFacts take={job.take} waits number={(job.episode ?? 0) + 1} /></>

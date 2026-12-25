@@ -2,6 +2,8 @@ import { Film, Grid2x2, Maximize } from "lucide-react";
 import { useEffect } from "react";
 import type { Page } from "../routes";
 import { useSafeArea } from "../shell/safeArea";
+import { useStatus } from "../state/panel";
+import { recordingNow } from "../state/recording";
 import { setPrefs, usePrefs } from "../state/prefs";
 import { text } from "../text/en";
 import { Button } from "../ui";
@@ -27,6 +29,7 @@ export function Stage({ page }: { page: Page }) {
   const recorded = usePrefs((prefs) => prefs.recorded);
   const both = useCanDraw(cameraOf(grid ? views[1] ?? "3d" : main) ?? "");
   const turned = usePrefs((prefs) => prefs.turned);
+  const timed = useStatus((status) => status.state === "POLICY" || recordingNow(status), false); // the clock has this place
   const learn = () => { if (!turned) setPrefs({ turned: true }); };
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
@@ -54,7 +57,7 @@ export function Stage({ page }: { page: Page }) {
         {views.length > 1 && <Button size="s" icon={grid ? Maximize : Grid2x2} onClick={() => setGrid(!grid)}>{grid ? text.views.one : text.views.grid}</Button>}
         {both && <Button size="s" icon={Film} title={text.camera.why} onClick={() => setPrefs({ recorded: !recorded })}>{recorded ? text.camera.sharp : text.camera.recorded}</Button>}
         {!grid && (main !== "3d" ? <ViewLabel view={main} /> : drawn && <Angles />)}
-        {!grid && main === "3d" && drawn && !turned && <p className={css.hint}>{matchMedia("(pointer: coarse)").matches ? text.views.hintTouch : text.views.hint}</p>}
+        {!grid && main === "3d" && drawn && !turned && !timed && <p className={css.hint}>{matchMedia("(pointer: coarse)").matches ? text.views.hintTouch : text.views.hint}</p>}
       </div>
     </div>
   );

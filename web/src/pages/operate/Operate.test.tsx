@@ -306,3 +306,15 @@ test("where no picture can be made at all, the reason stands in its place", asyn
   expect(screen.getAllByText("Camera pictures need OpenCV.").length).toBe(2);
   expect(watching).toBe(0);
 });
+
+test("whether the motors hold the arm is shown, also after an emergency stop", async () => {
+  const motors = () => screen.queryByText("Motors")?.parentElement?.textContent;
+  await show({ state: "IDLE", torque: true });
+  expect(motors()).toBe("MotorsOn");
+  become({ state: "ESTOP", torque: false });
+  expect(motors()).toBe("MotorsOff");
+  become({ state: "IDLE", torque: null });
+  expect(motors()).toBeUndefined();
+  become({ state: "DISCONNECTED", torque: true });
+  expect(motors()).toBeUndefined();
+});

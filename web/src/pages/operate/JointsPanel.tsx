@@ -10,6 +10,7 @@ import css from "./Operate.module.css";
 
 const words = text.operate;
 const RANGE: Record<RobotJoint["unit"], [number, number]> = { deg: [-180, 180], percent: [0, 100], m_s: [-1, 1], deg_s: [-180, 180] };
+const FAR = 5; // of an angle in degrees, or of the gripper in percent
 const share = (value: number, unit: RobotJoint["unit"]) => {
   const [low, high] = RANGE[unit];
   return Math.min(100, Math.max(0, (100 * (value - low)) / (high - low)));
@@ -21,7 +22,7 @@ function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
   const rest = useStatus((status) => (status.rest.valid ? status.rest.positions[name] : undefined), undefined);
   // Written past React: thirty times a second for each joint.
   useEffect(() => {
-    const [fill, tick, arm, leader] = ["fill", "tick", "arm", "leader"].map((part) => row.current!.querySelector<HTMLElement>(`[data-part=${part}]`)!);
+    const [fill, tick, arm, leader, apart] = ["fill", "tick", "arm", "leader", "apart"].map((part) => row.current!.querySelector<HTMLElement>(`[data-part=${part}]`)!);
     const zero = share(0, unit);
     const write = (now: number | undefined, wanted: number | undefined) => {
       const at = now === undefined ? zero : share(now, unit);
@@ -31,6 +32,9 @@ function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
       if (wanted !== undefined) tick!.style.left = `${share(wanted, unit)}%`;
       arm!.textContent = now?.toFixed(1) ?? words.none;
       leader!.textContent = wanted?.toFixed(1) ?? words.none;
+      const off = now === undefined || wanted === undefined ? undefined : Number((now - wanted).toFixed(1));
+      apart!.textContent = off === undefined ? words.none : `${off > 0 ? "+" : off < 0 ? "−" : ""}${Math.abs(off).toFixed(1)}`;
+      apart!.toggleAttribute("data-far", off !== undefined && Math.abs(off) >= FAR && (unit === "deg" || unit === "percent"));
     };
     write(undefined, undefined);
     return on ? live.joints(({ follower, leader: asked }) => write(follower[name], asked[name])) : undefined;
@@ -40,6 +44,7 @@ function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
       <span role="rowheader">{title}</span>
       <span role="cell" className={css.number} data-part="arm" />
       <span role="cell" className={css.asked} data-part="leader" />
+      <span role="cell" className={css.apart} data-part="apart" />
       <span role="cell" className={css.track}>
         <span className={css.fill} data-part="fill" />
         {rest !== undefined && <span className={css.restMark} title={words.rest0} style={{ left: `${share(rest, unit)}%` }} />}
@@ -57,6 +62,7 @@ export function JointsPanel() {
         <div role="row" className={`${css.joint} ${css.jointHead}`}>
           <span role="columnheader">{words.joint}</span><span role="columnheader" className={css.number}>{words.follower}</span>
           <span role="columnheader" className={css.asked}>{words.leader}</span>
+          <span role="columnheader" className={css.apart} title={words.apartHint}>{words.apart}</span>
         </div>
         {robot?.joints.map((joint) => <JointRow key={joint.name} joint={joint} />)}
       </div>

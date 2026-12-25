@@ -12,6 +12,7 @@ import { setSound, useSound } from "../../state/sounds";
 import { text } from "../../text/en";
 import { Button, CheckList, Field, NumberField, Panel, Segmented, type CheckItem } from "../../ui";
 import { readiness, withReopen } from "../operate/ReadyPanel";
+import { SaveRestButton } from "../operate/SaveRest";
 import css from "./Record.module.css";
 
 const words = text.record;
@@ -88,6 +89,7 @@ export function SetupPanel() {
         <span>{words.review.option}{form.review && <small>{words.review.optionHint}</small>}</span></label>
       {refused && <p role="alert" className={css.refused}>{refused}</p>}
       <Checks />
+      <SaveRestButton />
       <p className={css.fact}>{[minutes !== null && words.estimate(minutes), free !== null && words.free(free)].filter(Boolean).join(" · ")}</p>
     </Panel>
   );

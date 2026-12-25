@@ -113,8 +113,8 @@ export const text = {
     approach: "Moving to the leader's pose…", toStart: "Moving to the start pose…",
     saveTitle: "Save this pose as the rest pose?",
     saveText: "The arm goes to this pose before it lets go. Choose one in which it rests on its own.", saveYes: "Save this pose", cancel: "Cancel",
-    joints: "Joints", joint: "Joint", follower: "Arm", leader: "Leader", rest0: "Rest pose", none: "–",
-    ready: "Ready", allReady: "Everything is ready", facts: "Control rate", hz: (hz: number) => `${hz.toFixed(1)} Hz`,
+    joints: "Joints", joint: "Joint", follower: "Arm", leader: "Leader", rest0: "Rest pose", none: "–", apart: "Diff", apartHint: "How far the arm is from what is asked. Marked from 5 on.",
+    ready: "Ready", allReady: "Everything is ready", facts: "Control rate", motors: "Motors", motorsOn: "On", motorsOff: "Off", hz: (hz: number) => `${hz.toFixed(1)} Hz`,
     checks: {
       connected: "Arms connected", calibration: "Calibration", camera: (name: string) => `Camera ${name}`, rest: "Rest pose saved",
       cable: (arm: string) => `The ${arm}'s USB cable is not plugged in.`, usb: (arm: string) => `USB of the ${arm}`,
@@ -125,6 +125,7 @@ export const text = {
     },
   },
   record: {
+    frames: (count: number) => `${count} ${count === 1 ? "frame" : "frames"}`,
     setup: "New recording", where: "Dataset to record into", fresh: "New dataset", append: "Add to one", dataset: "Dataset", name: "Name", task: "Task",
     row: (name: string, episodes: number) => `${name} · ${episodes} ${episodes === 1 ? "episode" : "episodes"}`,
     taskHint: "What the arm does, in one sentence. A model reads it.", useTask: (task: string) => `Use “${task}”`,

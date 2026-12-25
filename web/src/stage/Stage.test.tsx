@@ -279,3 +279,14 @@ test("how to turn the 3D view is told until somebody turns it", async () => {
   await open();
   expect(told()).toBeNull();
 });
+
+test("the hint makes room for the running time", async () => {
+  setPrefs({ turned: false });
+  resetPanel({ state: "IDLE", cameras: front });
+  await open();
+  expect(await screen.findByText(/^Drag to turn/)).toBeTruthy();
+  await act(async () => usePanel.setState({ status: status({ state: "POLICY", cameras: front }) }));
+  expect(screen.queryByText(/^Drag to turn/)).toBeNull();
+  await act(async () => usePanel.setState({ status: status({ state: "IDLE", cameras: front }) }));
+  expect(screen.getByText(/^Drag to turn/)).toBeTruthy();
+});
