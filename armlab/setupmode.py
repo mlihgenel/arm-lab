@@ -1022,7 +1022,6 @@ class Wizard:
             raise
         except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise WizardError(f"{source} is not a calibration file: {exc}") from exc
-        go_on()
         if self._release_failed or (
             self._last_session is not None and not self._last_session.released()
         ):
