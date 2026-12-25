@@ -7,9 +7,10 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+import anyio
+import anyio.to_thread
 from fastapi import FastAPI, Query, Response
 from fastapi.responses import FileResponse, JSONResponse
-from starlette.concurrency import run_in_threadpool
 
 from armlab import episodes, paths
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
@@ -19,18 +20,22 @@ from armlab.recording import DatasetConflict
 
 log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "no-store"}
+READERS = 2  # at once, in threads of their own: the other routes keep theirs
 
 
 def add_routes(app: FastAPI, runtime: AgentRuntime) -> ClipMaker:
     """The caller closes the answer when the agent stops."""
-    clips = ClipMaker(paths.state_dir() / "clips")
+    clips = ClipMaker(paths.state_dir() / "clips", lambda: runtime.recording_dataset() is not None)
+    readers = anyio.CapacityLimiter(READERS)
 
     def json(content: dict, status: int = 200) -> Response:
         return JSONResponse(content, status_code=status, headers=_NO_STORE)
 
     async def answer(dataset_id: str, read: Callable[[Path], Response]) -> Response:
         try:
-            return await run_in_threadpool(lambda: read(runtime.dataset_path(dataset_id)))
+            return await anyio.to_thread.run_sync(
+                lambda: read(runtime.dataset_path(dataset_id)), limiter=readers
+            )
         except FileNotFoundError:
             return json({"error": "No such dataset. Reload the list."}, 404)
         except (DatasetConflict, RuntimeConflict) as exc:
@@ -61,11 +66,9 @@ def add_routes(app: FastAPI, runtime: AgentRuntime) -> ClipMaker:
     @app.get("/api/episodes/{index}/clip")
     async def clip(index: int, dataset_id: str, camera: str) -> Response:
         def read(root: Path) -> Response:
-            made = clips.get(
-                dataset_id,
-                episodes.video_segment(root, index, camera),
-                recording=lambda: runtime.recording_dataset() is not None,
-            )
+            made = clips.ask(dataset_id, episodes.video_segment(root, index, camera))
+            if made is None:
+                return json({"preparing": True}, 202)
             return FileResponse(made, media_type="video/mp4", headers=_NO_STORE)
 
         return await answer(dataset_id, read)

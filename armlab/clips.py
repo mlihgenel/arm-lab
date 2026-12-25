@@ -1,21 +1,24 @@
 """Cut one episode out of a shared video file into a small clip.
 
 The encoding runs in its own low-priority process: the agent's 60 Hz control loop shares
-neither the interpreter lock nor the scheduler priority with it. Only one runs at a time: the
-cameras of an episode take turns, and another episode stops them. A clip is written under a
-temporary name and renamed when it is complete, so a stopped encode is never served.
+neither the interpreter lock nor the scheduler priority with it. Only one runs at a time. Nobody
+waits for it inside a request: who wants a clip asks again until it is there, and a clip nobody
+asks for any more gives way to one that is wanted. A clip is written under a temporary name and
+renamed when it is complete, so a stopped encode is never served.
 """
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from armlab.episodes import EpisodeError, Segment
@@ -26,6 +29,11 @@ WIDTH = 640  # at most
 OPTIONS = {"crf": "23", "preset": "veryfast", "bf": "0", "g": "10"}
 MAX_CACHE_BYTES = 500 * 1024 * 1024
 ENCODE_TIMEOUT_S = 120.0
+FORGOTTEN_S = 5.0  # without a question: nobody wants the clip any more
+LOOK_S = 0.05  # how often a running encode is looked at
+TOLD_S = 60.0  # how long a failure waits for who asked
+
+log = logging.getLogger(__name__)
 
 
 def encode(segment: Segment, out: Path, widest: int = WIDTH) -> None:
@@ -61,33 +69,72 @@ def encode(segment: Segment, out: Path, widest: int = WIDTH) -> None:
         raise EpisodeError(f"The video has {count} frames instead of {segment.frames}.")
 
 
-class _Job:
-    def __init__(self, key: str, child: subprocess.Popen) -> None:
-        self.key = key
-        self.child = child
-        self.stopped = False  # by us: not a problem of the video
-        self.over = False
-        self.error: str | None = None
-
-    def stop(self) -> None:
-        self.stopped = True
-        self.child.kill()
-
-
-REPLACED = "Stopped: another episode was chosen."
 CLOSED = "The agent is closing."
+RECORDING = "New video is prepared after the recording is finished."
 UNREADABLE = "The video could not be read."
 
 
+@dataclass
+class _Want:
+    segment: Segment
+    asked: float  # when somebody asked last
+
+    def forgotten(self) -> bool:
+        return time.monotonic() - self.asked > FORGOTTEN_S
+
+
 class ClipMaker:
-    def __init__(self, cache: Path, max_bytes: int = MAX_CACHE_BYTES) -> None:
+    """``recording`` is asked before and during every encode: none runs beside a recording."""
+
+    def __init__(
+        self, cache: Path, recording: Callable[[], bool], max_bytes: int = MAX_CACHE_BYTES
+    ) -> None:
         self.cache = cache
         self.max_bytes = max_bytes
-        self.waiting = 0  # requests that wait for a running encode
-        self._turn = threading.Condition()
-        self._running: _Job | None = None
-        self._chosen: tuple[str, int] | None = None  # the dataset and episode wanted last
+        self._recording = recording
+        self._changed = threading.Condition()  # guards everything below
+        self._wants: dict[str, _Want] = {}  # by key
+        self._failed: dict[str, tuple[float, str]] = {}  # not yet told to who asked
+        self._child: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
         self._closed = False
+
+    def ask(self, dataset_id: str, segment: Segment) -> Path | None:
+        """The episode's clip, or None while it is being made: ask again. Never waits for an
+        encode. A failure is raised once; the next question tries again."""
+        key = self._key(dataset_id, segment)
+        out = self._out(key)
+        recording = self._recording()
+        with self._changed:
+            if self._closed:
+                raise EpisodeError(CLOSED)
+            if out.is_file():
+                with contextlib.suppress(OSError):
+                    os.utime(out)  # last used: the last to be pruned
+                return out
+            if (failure := self._failed.pop(key, None)) is not None:
+                raise EpisodeError(failure[1])
+            if recording:
+                raise EpisodeError(RECORDING)
+            if (want := self._wants.get(key)) is not None:
+                want.asked = time.monotonic()
+                return None
+            self._wants[key] = _Want(segment, time.monotonic())
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="clips", daemon=True)
+                self._thread.start()
+            self._changed.notify_all()
+            return None
+
+    def close(self) -> None:
+        with self._changed:
+            self._closed = True
+            if self._child is not None:
+                self._child.kill()
+            self._changed.notify_all()
+            thread = self._thread
+        if thread is not None:
+            thread.join(3)
 
     def _key(self, dataset_id: str, segment: Segment) -> str:
         try:
@@ -95,78 +142,88 @@ class ClipMaker:
         except OSError as exc:
             raise EpisodeError("The video file is missing.") from exc
         parts = (dataset_id, segment.file, stat.st_size, stat.st_mtime_ns, segment.start,
-                 segment.end, segment.frames, WIDTH)  # fmt: skip
+                 segment.end, segment.frames, segment.fps, WIDTH)  # fmt: skip
         return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()
+
+    def _out(self, key: str) -> Path:
+        return self.cache / f"{key}.mp4"
 
     def _command(self, segment: Segment, part: Path) -> list[str]:
         values = (segment.file, part, segment.start, segment.end, segment.frames, segment.fps)
         return [sys.executable, "-m", "armlab.clips", *map(str, values), str(WIDTH)]
 
-    def get(self, dataset_id: str, segment: Segment, *, recording: Callable[[], bool]) -> Path:
-        """The episode's clip, made now unless it is cached. Blocks: not for an event loop.
-        ``recording`` is asked just before an encode would start."""
-        key = self._key(dataset_id, segment)
-        out = self.cache / f"{key}.mp4"
-        if self._made(out):
-            return out
-        with self._turn:
-            self._choose((dataset_id, segment.episode))
-            job = self._my_turn(key, (dataset_id, segment.episode))
-            if job is not None:  # somebody else asked for the same clip
-                if job.error is not None:
-                    raise EpisodeError(job.error)
-                return out
-            if self._made(out):
-                return out
-            if recording():
-                raise EpisodeError("New video is prepared after the recording is finished.")
-            self.cache.mkdir(parents=True, exist_ok=True)
-            part = self.cache / f"{key}.{threading.get_ident()}.part"
-            job = self._running = _Job(key, self._start(segment, part))
-        try:
-            self._finish(job, part, out)
-        except BaseException as exc:
-            job.error = str(exc) if isinstance(exc, EpisodeError) else UNREADABLE
-            part.unlink(missing_ok=True)
-            raise
-        finally:
-            with self._turn:
-                self._running, job.over = None, True
-                self._turn.notify_all()
-        return out
+    def _run(self) -> None:
+        while (found := self._next()) is not None:
+            key, want = found
+            failure = None
+            try:
+                self._make(key, want)
+            except EpisodeError as exc:
+                failure = str(exc)
+            except Exception as exc:  # the thread serves every later clip too
+                log.warning("preparing a video failed: %s", exc)
+                failure = UNREADABLE
+            with self._changed:
+                self._wants.pop(key, None)
+                now = time.monotonic()
+                self._failed = {k: v for k, v in self._failed.items() if now - v[0] < TOLD_S}
+                if failure is not None:
+                    self._failed[key] = (now, failure)
 
-    def _made(self, out: Path) -> bool:
-        if not out.is_file():
-            return False
-        with contextlib.suppress(OSError):
-            os.utime(out)  # last used: the last to be pruned
-        return True
-
-    def _choose(self, episode: tuple[str, int]) -> None:
-        if self._closed:
-            raise EpisodeError(CLOSED)
-        if self._chosen != episode:
-            self._chosen = episode
-            if self._running is not None:
-                self._running.stop()
-            self._turn.notify_all()
-
-    def _my_turn(self, key: str, episode: tuple[str, int]) -> _Job | None:
-        """Wait until nothing runs. A job that made the same clip meanwhile is the answer."""
-        self.waiting += 1
-        try:
-            while (job := self._running) is not None:
-                while not job.over and self._chosen == episode and not self._closed:
-                    self._turn.wait()
-                if self._closed:
-                    raise EpisodeError(CLOSED)
-                if self._chosen != episode:
-                    raise EpisodeError(REPLACED)
-                if job.key == key and job.error != REPLACED:
-                    return job
+    def _next(self) -> tuple[str, _Want] | None:
+        """Wait for a clip that is wanted, the one asked for last. None when the agent closes."""
+        with self._changed:
+            while not self._closed:
+                self._wants = {k: want for k, want in self._wants.items() if not want.forgotten()}
+                if self._wants:
+                    return max(self._wants.items(), key=lambda item: item[1].asked)
+                self._changed.wait()
             return None
+
+    def _make(self, key: str, want: _Want) -> None:
+        """Returns without a clip when it was stopped: the next question asks for it anew."""
+        if self._recording():
+            return
+        self.cache.mkdir(parents=True, exist_ok=True)
+        part = self.cache / f"{key}.{os.getpid()}.part"
+        child = None
+        try:
+            with self._changed:
+                if self._closed:
+                    return
+                child = self._child = self._start(want.segment, part)
+            if not self._watch(child, key, want):
+                return
+            said = child.stdout.read()
+            if child.returncode != 0:
+                raise EpisodeError(said.strip() or UNREADABLE)
+            os.replace(part, self._out(key))
+            self._prune(keep=self._out(key))
         finally:
-            self.waiting -= 1
+            if child is not None:
+                child.kill()  # nothing to do when it has ended
+                child.wait()
+                child.stdout.close()
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
+            with self._changed:
+                self._child = None
+
+    def _watch(self, child: subprocess.Popen, key: str, want: _Want) -> bool:
+        """Whether the encode came to its end. False when it is no longer to run."""
+        until = time.monotonic() + ENCODE_TIMEOUT_S
+        while child.poll() is None:
+            if time.monotonic() > until:
+                raise EpisodeError("Preparing the video took too long.")
+            if self._recording():
+                return False
+            with self._changed:
+                others = [w for k, w in self._wants.items() if k != key and not w.forgotten()]
+                if self._closed or (others and want.forgotten()):
+                    return False
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(LOOK_S)
+        return not self._closed
 
     def _start(self, segment: Segment, part: Path) -> subprocess.Popen:
         return subprocess.Popen(
@@ -177,27 +234,6 @@ class ClipMaker:
             text=True,
             creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
         )
-
-    def _finish(self, job: _Job, part: Path, out: Path) -> None:
-        try:
-            said, _ = job.child.communicate(timeout=ENCODE_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            job.child.kill()
-            job.child.communicate()
-            raise EpisodeError("Preparing the video took too long.") from None
-        if job.stopped:
-            raise EpisodeError(CLOSED if self._closed else REPLACED)
-        if job.child.returncode != 0:
-            raise EpisodeError(said.strip() or UNREADABLE)
-        os.replace(part, out)
-        self._prune(keep=out)
-
-    def close(self) -> None:
-        with self._turn:
-            self._closed = True
-            if self._running is not None:
-                self._running.stop()
-            self._turn.notify_all()
 
     def _prune(self, keep: Path) -> None:
         clips, total = [], 0
@@ -223,7 +259,8 @@ def main(argv: list[str]) -> int:
     """``python -m armlab.clips SOURCE OUT START END FRAMES FPS WIDTH`` (child of ClipMaker)."""
     source, out, start, end, frames, fps, widest = argv
     if hasattr(os, "nice"):
-        os.nice(10)
+        with contextlib.suppress(OSError):  # not allowed everywhere: then without it
+            os.nice(10)
     try:
         segment = Segment(Path(source), float(start), float(end), int(frames), float(fps))
         encode(segment, Path(out), int(widest))

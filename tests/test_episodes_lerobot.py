@@ -47,7 +47,8 @@ def test_each_clip_holds_its_own_episode(tmp_path):
     assert episodes.episode_detail(root, 1)["action"][-1] == [1.0, 29.0]
     for episode, length in enumerate(LENGTHS):
         segment = episodes.video_segment(root, episode, "front")
-        clip = clips.ClipMaker(tmp_path / "cache").get("id", segment, recording=lambda: False)
+        clip = tmp_path / f"{episode}.mp4"
+        clips.encode(segment, clip)
         with av.open(str(clip)) as video:
             got = [float(np.mean(f.to_ndarray(format="rgb24"))) for f in video.decode(video=0)]
         assert len(got) == length

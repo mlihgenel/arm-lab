@@ -219,7 +219,7 @@ def test_a_path_that_would_fill_the_memory_is_refused(root):
 
 
 def test_reading_and_cutting_change_nothing_in_the_dataset(root, tmp_path):
-    from armlab.clips import ClipMaker
+    from armlab.clips import encode
 
     def content():
         return {
@@ -235,7 +235,79 @@ def test_reading_and_cutting_change_nothing_in_the_dataset(root, tmp_path):
     episodes.list_episodes(root)
     episodes.episode_detail(root, 1)
     episodes.episode_frames(root, 1)
-    ClipMaker(tmp_path / "cache").get(
-        "id", episodes.video_segment(root, 1, "front"), recording=lambda: False
-    )
+    encode(episodes.video_segment(root, 1, "front"), tmp_path / "clip.mp4")
     assert content() == before
+
+
+def test_a_table_that_lies_outside_the_dataset_is_refused(root, tmp_path):
+    table = root / "meta/episodes/chunk-000/file-000.parquet"
+    table.rename(tmp_path / "outside.parquet")
+    try:
+        table.symlink_to(tmp_path / "outside.parquet")
+    except OSError:
+        pytest.skip("this computer makes no links")
+    with pytest.raises(episodes.EpisodeError, match="cannot be used"):
+        episodes.list_episodes(root)
+
+
+def test_a_link_to_itself_is_a_missing_file(root):
+    video = root / "videos/observation.images.front/chunk-000/file-000.mp4"
+    video.unlink()
+    try:
+        video.symlink_to(video)
+    except OSError:
+        pytest.skip("this computer makes no links")
+    assert "missing_file" in episodes.list_episodes(root)["episodes"][0]["problems"]
+    with pytest.raises(episodes.EpisodeError):
+        episodes.video_segment(root, 0, "front")
+
+
+@pytest.mark.parametrize("fps", [1e-320, 0.5, 5000])
+def test_a_frame_rate_out_of_reason_is_refused(root, fps):
+    edit_info(root, fps=fps)
+    with pytest.raises(episodes.EpisodeError, match="info.json"):
+        episodes.list_episodes(root)
+
+
+@pytest.mark.parametrize("time", [float("nan"), float("inf"), None])
+@pytest.mark.parametrize("read", ["episode_frames", "episode_detail"])
+def test_a_frame_without_a_time_is_an_error_with_a_reason(root, read, time):
+    edit_table(
+        root / "data/chunk-000/file-000.parquet",
+        lambda row: row | {"timestamp": time} if row["timestamp"] == 0 else row,
+    )
+    with pytest.raises(episodes.EpisodeError, match="damaged"):
+        getattr(episodes, read)(root, 0)
+
+
+def test_frames_that_are_missing_are_not_passed_over(root):
+    """The charts and the video would show different moments."""
+    path = root / "data/chunk-000/file-000.parquet"
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    pq.write_table(pa.Table.from_pylist(pq.read_table(path).to_pylist()[1:]), path)
+    with pytest.raises(episodes.EpisodeError, match="19 frames instead of 20"):
+        episodes.episode_detail(root, 0)
+
+
+def test_an_episode_too_long_to_show_is_refused_before_it_is_read(root, monkeypatch):
+    monkeypatch.setattr(episodes, "MAX_FRAMES", 25)
+    assert episodes.episode_detail(root, 0)["length"] == 20
+    with pytest.raises(episodes.EpisodeError, match="too long"):
+        episodes.episode_detail(root, 1)
+
+
+def test_columns_that_are_not_needed_are_not_read(root, monkeypatch):
+    import pyarrow.parquet as pq
+
+    edit_table(
+        root / "meta/episodes/chunk-000/file-000.parquet",
+        lambda row: row | {"stats/x": [1.0], "blob": b"x" * 1000},
+    )
+    asked, real = [], pq.read_table
+    monkeypatch.setattr(
+        pq, "read_table", lambda *a, **k: (asked.extend(k["columns"]), real(*a, **k))[1]
+    )
+    assert episodes.list_episodes(root)["total"] == 3
+    assert "blob" not in asked and "stats/x" not in asked and "length" in asked

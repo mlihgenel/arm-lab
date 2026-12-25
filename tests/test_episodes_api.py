@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -53,7 +54,14 @@ def test_a_viewer_lists_opens_and_plays_an_episode(env):
     assert get(env, "/api/episodes").json()["total"] == 3
     assert get(env, "/api/episodes", offset=2).json()["episodes"][0]["index"] == 2
     assert get(env, "/api/episodes/1").json()["joints"]
-    clip = get(env, "/api/episodes/1/clip", camera="front")
+    first = get(env, "/api/episodes/1/clip", camera="front")
+    assert (first.status_code, first.json()) == (202, {"preparing": True})
+    clip = first
+    for _ in range(500):
+        clip = get(env, "/api/episodes/1/clip", camera="front")
+        if clip.status_code != 202:
+            break
+        time.sleep(0.02)
     assert clip.status_code == 200 and clip.headers["content-type"] == "video/mp4"
     assert clip.headers["cache-control"] == "no-store" and clip.content[4:8] == b"ftyp"
 
@@ -124,7 +132,8 @@ def test_the_agent_stops_a_running_encode_when_it_closes(tmp_path, monkeypatch):
     monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
     app = create_app(Datasets(tmp_path), sessions=PanelSessions())
     closed = []
-    monkeypatch.setattr(app.state.clips, "close", lambda: closed.append(True))
+    close = app.state.clips.close
+    monkeypatch.setattr(app.state.clips, "close", lambda: (closed.append(True), close()))
     with TestClient(app, base_url=ORIGIN):
         assert closed == []
     assert closed == [True]
