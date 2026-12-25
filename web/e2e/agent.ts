@@ -73,6 +73,13 @@ export class Agent {
   trainings() {
     execFileSync(join(dirname(bin), "python"), ["-m", "tests.training_fixture"], { cwd: join(import.meta.dirname, "../.."), env: this.env, stdio: "ignore" });
   }
+  /** Seed a finished job record and optional log file in the temporary agent state. */
+  job(record: Record<string, unknown>, log = "") {
+    const dir = join(this.home, "state/jobs");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${record.id}.json`), JSON.stringify(record));
+    if (log) writeFileSync(join(dir, `${record.id}.log`), log);
+  }
   clean() { rmSync(this.home, { recursive: true, force: true }); }
 }
 
