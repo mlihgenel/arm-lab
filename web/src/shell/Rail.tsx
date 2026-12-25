@@ -4,6 +4,7 @@ import { PAGES, type Page } from "../routes";
 import { deviceOf, useConfig } from "../state/config";
 import { activeJobCount, useJobs } from "../state/jobs";
 import { text } from "../text/en";
+import { Logo } from "./Logo";
 import css from "./Rail.module.css";
 
 const ICONS: Record<(typeof PAGES)[number], LucideIcon> = {
@@ -20,7 +21,7 @@ export function Rail({ page }: { page: Page }) {
   const activeJobs = useJobs((state) => activeJobCount(state.jobs));
   return (
     <nav aria-label={text.nav} className={css.rail}>
-      <span className={css.brand}>{text.title}{config?.name && <span title={device}>{config.name}</span>}</span>
+      <div className={css.brand}><Logo />{config?.name && <span className={css.device} title={device}>{config.name}</span>}</div>
       {PAGES.map((name) => {
         const Icon = ICONS[name];
         const count = name === "activity" ? activeJobs : 0;

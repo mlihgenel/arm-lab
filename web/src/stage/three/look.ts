@@ -48,6 +48,7 @@ export class Look {
   private grid: GridHelper | null = null;
   private readonly plane: Mesh;
   private table = false;
+  private plain = false;
 
   constructor(private readonly gl: WebGLRenderer, private readonly scene: Scene) {
     const plane = this.plane = new Mesh(new PlaneGeometry(12, 12), this.floor);
@@ -81,7 +82,7 @@ export class Look {
     if (this.grid) { scene.remove(this.grid); this.grid.dispose(); }
     this.grid = new GridHelper(1.2, 24, look.grid, look.grid);
     this.grid.position.y = 0.0008;
-    this.grid.visible = !this.table;
+    this.grid.visible = !this.table && !this.plain;
     scene.add(this.grid);
   }
 
@@ -95,8 +96,10 @@ export class Look {
   setTable(there: boolean) {
     this.table = there;
     this.plane.position.y = there ? TABLE_FLOOR : 0;
-    if (this.grid) this.grid.visible = !there;
+    if (this.grid) this.grid.visible = !there && !this.plain;
   }
+  /** Without the lines on the floor. */
+  setPlain(plain: boolean) { this.plain = plain; this.setTable(this.table); }
 
   shadows(size: number) {
     const { shadow } = this.sun;

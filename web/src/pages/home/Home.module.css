@@ -1,30 +1,48 @@
-.page { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 0 20px 24px; }
+/* The text and the cards lie on the stage with the arm, which fills the page behind the top bar. */
+.page { display: flex; flex-direction: column; gap: 24px; box-sizing: border-box; min-width: 0; min-height: calc(100vh - 80px); padding: 0 20px 20px; }
 .page p { margin: 0; font-size: 14px; line-height: 20px; }
 .page a { color: var(--accent-text); font-size: 14px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .page a:hover { text-decoration: underline; }
 .page .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
-.next { display: flex; flex-direction: column; gap: 10px; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
-.next h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; line-height: 34px; overflow-wrap: anywhere; }
-.page .next p { max-width: 62ch; }
+.stage { position: absolute; inset: 0; overflow: hidden; }
+.next, .cards { position: relative; z-index: 1; }
+.next { box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; width: min(476px, 100%); margin: auto 0; padding: 0 8px; }
+.next h2 { margin: 0; font-size: 44px; font-weight: 600; letter-spacing: -0.035em; line-height: 48px; overflow-wrap: anywhere; text-wrap: balance; }
+.page .next p { font-size: 16px; line-height: 24px; }
+.page .next .hint { font-size: 14px; line-height: 20px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 10px; }
 .page a.go { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 20px; border-radius: var(--radius-control); background: var(--accent); color: var(--on-accent); font-size: 15px; }
 .page a.go:hover { filter: brightness(1.05); text-decoration: none; }
-.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+/* One strip with a line between its parts. */
+.cards { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: 176px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow); }
+.cards:empty { visibility: hidden; }
+.cards > section { gap: 8px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.cards > section + section { border-left: 1px solid var(--line); }
+.page .way a, .page .rows a { color: var(--ink); }
 .way, .rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.way li, .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 40px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.way li, .rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 22px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .way li:last-child, .rows li:last-child { border-bottom: 0; }
+.cards li { font-size: 14px; line-height: 20px; }
 .way li { display: grid; grid-template-columns: 56px minmax(0, 1fr); }
-.number { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; font-variant-numeric: tabular-nums; line-height: 20px; }
+.number { display: flex; flex-wrap: wrap; justify-content: flex-end; color: var(--muted); text-align: right; gap: 2px 14px; font-size: 14px; font-variant-numeric: tabular-nums; line-height: 20px; }
 .again { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
 .bar { flex: 1; min-width: 160px; }
-@media (max-width: 1300px) {
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1199px) {
+  .next { width: min(416px, 100%); }
+  .next h2 { font-size: 34px; line-height: 38px; }
+  .cards { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cards > section:nth-child(odd) { border-left: 0; }
+  .cards > section:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
-@media (max-width: 760px) {
-  .cards { grid-template-columns: minmax(0, 1fr); }
+/* No room beside the text: the arm stands between it and the cards. */
+@media (max-width: 899px) {
+  .next { width: 100%; margin: 12px 0 0; }
+  .stage { position: relative; inset: auto; flex: none; height: min(56vw, 360px); margin: 0 -20px; }
 }
 @media (max-width: 600px) {
-  .page { padding: 0 12px 24px; }
-  .next { padding: 20px 16px; }
-  .next h2 { font-size: 22px; line-height: 28px; }
+  .page { padding: 0 12px 24px; gap: 16px; }
+  .next h2 { font-size: 28px; line-height: 32px; }
+  .stage { margin: 0 -12px; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .cards > section + section { border-top: 1px solid var(--line); border-left: 0; }
 }

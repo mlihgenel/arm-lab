@@ -1,6 +1,6 @@
 const episodes = (n: number) => `${n} ${n === 1 ? "episode" : "episodes"}`;
 export const homeText = {
-  next: "Next step", looking: "Looking at what is here…", waiting: "Waiting for the agent.",
+  arm: "The arm", next: "Next step", looking: "Looking at what is here…", waiting: "Waiting for the agent.",
   suggest: {
     setup: { title: "Set up your arms", text: "Find the USB ports and cameras, and calibrate.", go: "Open setup" },
     recording: { title: "A recording is running", text: "It goes on while you look at other pages.", go: "Open Record" },

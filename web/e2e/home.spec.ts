@@ -49,3 +49,29 @@ test("Back to the Home that was seen first leads to Home, also when the arm work
   await expect(page.getByRole("heading", { name: "The arm follows the leader" })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 });
+
+test("the arm on Home covers nothing, lets the page scroll, and leaves the view of Operate as it was", async ({ page, agent }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(agent.link());
+  await page.getByRole("link", { name: "Operate", exact: true }).click();
+  const canvas = page.locator("canvas").first();
+  await expect(canvas).toBeVisible();
+  await page.getByRole("button", { name: "Side", exact: true }).click();
+  await page.waitForTimeout(500);
+  const arm = () => page.screenshot({ clip: { x: 360, y: 220, width: 560, height: 340 } }); // no button is there
+  const before = await arm();
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page.getByRole("img", { name: "The arm" }).locator("canvas")).toBeVisible();
+  for (const [width, height] of [[1366, 768], [1000, 500], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole("link", { name: "Open Operate" }).click({ trial: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${width}`).toBeLessThanOrEqual(0);
+  }
+  await page.mouse.move(195, 480);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.getByRole("link", { name: "Open Operate" }).click();
+  await expect(canvas).toBeVisible();
+  await expect.poll(async () => (await arm()).equals(before)).toBe(true);
+});

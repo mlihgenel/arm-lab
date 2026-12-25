@@ -39,7 +39,9 @@ export function App() {
   const page = setup ? "setup" : asked;
   const access = usePanel((panel) => panel.access);
   const edited = page === "scenes" && parts[0] === "edit" ? parts[1] : undefined;
-  const floats = useWidth(900) && (STAGE_PAGES.includes(page) || edited !== undefined);
+  const wide = useWidth(900);
+  const floats = wide && (STAGE_PAGES.includes(page) || edited !== undefined);
+  const over = floats || (wide && page === "home"); // the bar lies on a stage
   const watched = page === "datasets" && parts[0] && parts[1] === "episodes" ? parts : undefined;
   const open = usePanel(({ link }) => link === "open");
   const device = deviceOf(useConfig());
@@ -71,7 +73,7 @@ export function App() {
       <div className={css.app}>
         {!setup && <Rail page={page} />}
         <main className={css.main}>
-          <TopBar page={page} floating={floats} />
+          <TopBar page={page} floating={over} />
           <RecordingSounds />
           <Banners floating={floats} />
           {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}

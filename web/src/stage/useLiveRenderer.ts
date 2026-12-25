@@ -7,11 +7,12 @@ import { loadRenderer } from "./loadRenderer";
 import type { StageRenderer } from "./three/renderer";
 
 /** The 3D view of the page, with the arm and the objects where they are now. Where the leader is stands
- * in the table of the joints: a second arm, drawn into the first, was hard to read. Null until it is there. */
-export function useLiveRenderer(): StageRenderer | null {
+ * in the table of the joints: a second arm, drawn into the first, was hard to read. `bare`: without the table of a scene. Null until it is there. */
+export function useLiveRenderer(bare = false): StageRenderer | null {
   const [renderer, setRenderer] = useState<StageRenderer | null>(null);
   const isLive = useStatus((status) => connected(status.state), false);
-  const table = useScene3d();
+  const scene = useScene3d();
+  const table = bare ? null : scene;
   const turn = useStatus((status) => (status.sim ? status.sim_gripper_turn : 0), 0) ?? 0;
   useEffect(() => {
     let wanted = true;

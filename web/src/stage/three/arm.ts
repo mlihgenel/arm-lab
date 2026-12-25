@@ -100,6 +100,14 @@ export class Arm {
     return moved;
   }
 
+  /** Every joint in its middle, as the model has it. */
+  straighten() {
+    for (const part of this.turning.values()) {
+      part.angle = 0;
+      part.group.quaternion.setFromAxisAngle(part.axis, part.extra);
+    }
+  }
+
   /** Colours what this joint turns, up to the next joint; null: nothing. True when that changed. */
   mark(joint: string | null, material: Material): boolean {
     if ((this.marked?.joint ?? null) === joint) return false;

@@ -19,6 +19,9 @@ const VIEWS = { home: [0.57, 0.34, 0.7], front: [1, 0.12, 0.02], side: [0.02, 0.
 export type ViewName = keyof typeof VIEWS;
 const TARGET = new Vector3(0.12, 0.15, 0);
 const PICTURE = { width: 720, height: 360, from: [0.93, 0.64, 0.32], at: [0.25, 0.02, 0] } as const; // of a scene, on its card
+// Home: the arm large and from the side. Its pose while nobody knows the real one, in the order of the joints.
+const FOV = 32;
+const WELCOME = { fov: 16.5, from: [0.8, 0.37, 0.95], at: [0.19, 0.137, 0], pose: [-20, -24, 22, 38, 0, 48] } as const;
 const TURN_RAD = 0.12;
 const FAR_M = 0.4; // the view slides at most this far from the arm
 const THIN_RAD = 0.6; // from straight above
@@ -34,7 +37,7 @@ const KEYS: Record<string, [turn: number, tilt: number, zoom: number]> = {
  * something changed. */
 export class StageRenderer {
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(32, 1, 0.01, 20);
+  private readonly camera = new PerspectiveCamera(FOV, 1, 0.01, 20);
   private readonly controls: OrbitControls;
   private readonly look: Look;
   private readonly follower: Arm;
@@ -51,6 +54,8 @@ export class StageRenderer {
   private live = false;
   private objects: Joints["objects"]; // where they were last told to be: only changes are told
   private leaderKnown = false;
+  private known: Joints["follower"] = {};
+  private chosen: { from: Vector3; at: Vector3 } | null = null; // the view to go back to after Home
   private table: Table | null = null;
   private editing: Editing | null = null;
   private readonly world = new Group();
@@ -96,12 +101,36 @@ export class StageRenderer {
   }
 
   setJoints({ follower, leader, objects }: Joints) {
-    const moved = this.follower.pose(this.robot.joints, follower);
+    this.known = follower;
+    const moved = this.poseFollower();
     const target = this.leader.pose(this.robot.joints, leader);
     this.leaderKnown = Object.keys(leader).length > 0;
     this.objects = objects;
     const carried = this.placeObjects(moved);
     if (this.placeLeader() || moved || carried || (target && this.live)) this.draw();
+  }
+  /** On Home an arm that is not connected greets; everywhere else it is where it was last. */
+  private poseFollower(): boolean {
+    const { joints } = this.robot;
+    const greets = this.chosen !== null && !this.live && joints.length === WELCOME.pose.length;
+    return this.follower.pose(joints, greets ? Object.fromEntries(joints.map(({ name }, i) => [name, WELCOME.pose[i]!])) : this.known);
+  }
+  /** Home shows the arm larger, on a plain floor, and nobody turns it there. */
+  welcome(on: boolean) {
+    if (on === (this.chosen !== null)) return;
+    const { camera, controls } = this;
+    const next = this.chosen ?? { from: new Vector3(...WELCOME.from), at: new Vector3(...WELCOME.at) };
+    this.chosen = on ? { from: camera.position.clone(), at: controls.target.clone() } : null;
+    controls.enabled = !on;
+    controls.target.copy(next.at);
+    camera.position.copy(next.from);
+    camera.fov = on ? WELCOME.fov : FOV;
+    camera.updateProjectionMatrix();
+    controls.update();
+    this.look.setPlain(on);
+    if (!on) this.follower.straighten(); // what is not known does not keep the greeting
+    this.poseFollower();
+    this.draw();
   }
   /** The joint that a person moves now is orange. */
   markJoint(name: string | null) { if (this.follower.mark(name, this.look.marked)) this.draw(); }
@@ -190,8 +219,9 @@ export class StageRenderer {
   /** Without a connection nobody knows where the leader and the objects are: they are not shown. */
   setLive(live: boolean) {
     this.live = live;
+    const moved = this.poseFollower();
     const carried = this.placeObjects(true);
-    if (this.placeLeader() || carried) this.draw();
+    if (this.placeLeader() || carried || moved) this.draw();
   }
   private placeLeader() {
     const visible = this.live && this.leaderKnown;

@@ -1,5 +1,8 @@
 import { ArrowRight } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { NOTHING_COVERED, safeArea } from "../../shell/safeArea";
+import { useWidth } from "../../shell/useWidth";
+import { WelcomeArm } from "../../stage/WelcomeArm";
 import { connected } from "../../state/arm";
 import { useConfig } from "../../state/config";
 import { datasetNeedsAttention, formatDay } from "../../state/datasetRules";
@@ -19,6 +22,7 @@ import css from "./Home.module.css";
 
 const words = text.home;
 const RECENT = 3;
+const TOP_BAR_PX = 64;
 
 /** A panel that is opened while the arm does something shows that. Home that was chosen stays, and
  *  so does the one that Back leads to: the address without a page is given one here. */
@@ -105,8 +109,29 @@ function prepare({ prepare: form }: Suggestion, href: string) {
   if (form.episodes) setForm({ episodes: form.episodes });
 }
 
+type Box = RefObject<HTMLElement | null>;
+/** What the text and the cards leave free of the stage behind them: the arm stands there. */
+function useFree(stage: Box, next: Box, cards: Box) {
+  const wide = useWidth(900);
+  const [area, setArea] = useState(NOTHING_COVERED);
+  useLayoutEffect(() => {
+    const [behind, left, below] = [stage.current!, next.current!, cards.current!];
+    const measure = () => setArea((before) => {
+      const covered = wide ? safeArea(behind.getBoundingClientRect(), { top: TOP_BAR_PX, aside: left.getBoundingClientRect(), panel: null, bottom: [below.getBoundingClientRect()] }) : NOTHING_COVERED;
+      return JSON.stringify(covered) === JSON.stringify(before) ? before : covered;
+    });
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const box of [behind, left, below]) observer.observe(box);
+    return () => observer.disconnect();
+  }, [wide, stage, next, cards]);
+  return area;
+}
+
 export function Home() {
   useOpenOnWork();
+  const stage = useRef<HTMLDivElement>(null), next = useRef<HTMLElement>(null), cards = useRef<HTMLDivElement>(null);
+  const area = useFree(stage, next, cards);
   const { link, status } = usePanel();
   const config = useConfig(), robot = useRobot();
   const goal = useRecording((recording) => recording.goal);
@@ -121,7 +146,7 @@ export function Home() {
   const newest = lists.datasets && [...lists.datasets].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return (
     <div className={css.page}>
-      <section className={css.next} aria-label={words.next}>
+      <section ref={next} className={css.next} aria-label={words.next}>
         <p className={css.hint}>{words.next}</p>
         {shown ? <>
           <h2>{shown.title}</h2>
@@ -131,7 +156,8 @@ export function Home() {
             {shown.also && <a href={shown.also.href} onClick={() => prepare(shown, shown.also!.href)}>{shown.also.label}</a>}
           </div></> : <p role="status">{there ? words.looking : words.waiting}</p>}
       </section>
-      <div className={css.cards}>
+      <div ref={stage} className={css.stage}><WelcomeArm covered={area} /></div>
+      <div ref={cards} className={css.cards}>
         {there && there.mode === "run" && !there.worker_stale && (
           <Panel title={words.now}>
             <StatusDot tone={there.state === "ESTOP" || there.state === "ERROR" ? "stop" : connected(there.state) ? "ok" : "off"}

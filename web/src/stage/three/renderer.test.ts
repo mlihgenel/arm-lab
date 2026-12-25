@@ -205,3 +205,54 @@ test("a picture that fails leaves the shadows, the leader and the marks as they 
   expect(() => renderer.film(canvas, above, [640, 480])).toThrow("lost");
   expect(fake.shadowMap.autoUpdate).toBe(true);
 });
+
+/** An arm of six joints in a row; the first one says where it stands. */
+function armed() {
+  const names = [1, 2, 3, 4, 5, 6].map((n) => `j${n}`);
+  const parts = new Object3D();
+  for (const name of ["base", ...names]) { const link = new Object3D(); link.name = name; parts.add(link); }
+  const joints = names.map((name, i) => ({ name, type: "revolute", parent: i ? names[i - 1]! : "base", child: name, xyz: [0, 0, 0], rpy: [0, 0, 0], axis: [0, 0, 1], lower: -2, upper: 2 }));
+  const renderer = new StageRenderer(gl(), { joints: names.map((name) => ({ name, unit: "deg", group: "arm" })) } as unknown as RobotDescription, { model: "", root: "base", joints } as ArmModel, parts, "high");
+  const host = document.createElement("div");
+  Object.defineProperties(host, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+  renderer.attach(host);
+  const degrees = () => { settle(); return Math.round((drawn!.getObjectByName("j1")!.rotation.z * 180) / Math.PI) || 0; }; // no -0
+  const at = (value: number) => ({ follower: Object.fromEntries(names.map((name) => [name, value])), leader: {}, objects: {} });
+  return { renderer, degrees, at };
+}
+
+test("on Home the arm that is not connected greets, and elsewhere it does not", () => {
+  const { renderer, degrees } = armed();
+  expect(degrees()).toBe(0);
+  renderer.welcome(true);
+  expect(degrees()).not.toBe(0);
+  renderer.welcome(false);
+  expect(degrees()).toBe(0);
+});
+
+test("on Home the connected arm stands as the real one does", () => {
+  const { renderer, degrees, at } = armed();
+  renderer.welcome(true);
+  renderer.setJoints(at(33)); // before the panel knows that the arm is connected
+  expect(degrees()).not.toBe(33);
+  renderer.setLive(true);
+  expect(degrees()).toBe(33);
+  renderer.setJoints(at(41));
+  expect(degrees()).toBe(41);
+  renderer.welcome(false);
+  expect(degrees()).toBe(41);
+});
+
+test("Home has its own view: the one that a person chose is back after it", () => {
+  const { renderer } = armed();
+  renderer.key("ArrowRight", true);
+  settle();
+  const chosen = look();
+  renderer.welcome(true);
+  settle();
+  expect(look().from.distanceTo(chosen.from)).toBeGreaterThan(0.05);
+  renderer.welcome(false);
+  settle();
+  near(look().from, chosen.from);
+  near(look().to, chosen.to);
+});
