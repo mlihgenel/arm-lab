@@ -195,7 +195,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
-| `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
+| `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors, then connect again: the follower lets go meanwhile, also with `"leader"` |
 | `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
 | `record_start` with `"only_successes": true` | (with the other `record_start` arguments; default `false`) | simulated arm only, others answer `unsupported`: an episode that ends (time, `record_next` or `record_stop`) while the cube is not in the bin is discarded and recorded again in a new place. One whose result is not known is kept |

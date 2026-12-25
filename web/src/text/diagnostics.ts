@@ -6,6 +6,7 @@ export const diagnosticsText = {
   camera: (name: string, problem: string) => `Camera ${name}: ${problem}`, waiting: (name: string) => `Camera ${name} is not ready.`,
   calibration: (arm: string) => `The calibration of the ${arm} does not match its motors.`,
   low: (arm: string, volts: number) => `The supply of the ${arm} is low: ${volts.toFixed(1)} V.`, hot: (joint: string, arm: string, value: number) => `${joint} of the ${arm} is too hot: ${Math.round(value)} °C.`,
+  late: (arm: string, seconds: number) => `The ${arm} sent no new readings for ${Math.round(seconds)} s.`, odd: (arm: string, joints: string) => `The ${arm} gave readings that cannot be right: ${joints}.`, unmeasured: "Not every arm has been measured yet.",
   doctor: (failed: number, warnings: number) => `Installation checks: ${[failed && `${failed} failed`, warnings && `${warnings} ${warnings === 1 ? "warning" : "warnings"}`].filter(Boolean).join(", ")}.`,
   show: "Show", operate: "Open Operate", none: "–", charts: (minutes: number) => `The charts show the last ${minutes === 1 ? "minute" : `${minutes} minutes`}.`, notNow: "These are the last readings, not new ones.",
   arms: { follower: "Follower", leader: "Leader" } as Record<string, string>,
@@ -16,7 +17,7 @@ export const diagnosticsText = {
   calib: {
     title: "Calibration", match: "Matches the motors", differs: "Does not match the motors", unknown: "Not compared yet", differences: "What differs", arm: "Arm", joint: "Joint", field: "Value", file: "In the file", motor: "In the motor",
     write: (arm: string) => `Write the file to ${arm}…`, one: (arm: string) => `the ${arm}`, both: "both arms", title2: "Write the calibration to the motors?", yes: "Write", cancel: "Cancel", done: "The calibration was written.",
-    ask: "The file replaces what the motors hold.", limp: "The motors of the follower let go while this is written: the arm drops. Hold it, or put it in its rest pose first.",
+    ask: "The file replaces what the motors hold.", limp: "The motors of the follower let go meanwhile, also when only the leader is written: the arm drops. Hold it, or put it in its rest pose first.",
   },
   cameras: { none: "This device has no camera.", ready: "Ready to record", notReady: "Not ready", age: "Age of the newest picture", source: "Source", size: "Size and rate", preview: "Live view", off: "Nobody watches", waits: "Longest wait for a picture", reused: "Pictures used twice in the recording", drops: "Times a camera stopped", facts: "Since the agent started or the last recording" },
   loop: { rate: "Control rate", target: (hz: number) => `${hz} Hz while the arm is driven`, tick: "Time of one step (99 of 100 are shorter)", jitter: "Unevenness of the steps", late: "Largest delay of a step", estop: "Last emergency stop took", odd: "Readings left out as impossible", jump: "Difference at the last connect", facts: "Details" },
@@ -27,5 +28,5 @@ export const diagnosticsText = {
   },
   link: { trip: "Way to the agent and back", clients: "Open panels", hint: "Over a tunnel or Wi-Fi the way is longer. The emergency stop takes the same way." },
   log: { hint: "What this tab saw since it was opened. The agent keeps its own log on its computer.", all: "All", errors: "Problems", which: "Shown", none: "Nothing happened yet.", noErrors: "No problems so far.", lost: "The connection to the agent was lost.", back: "The agent answers again.", times: (n: number) => `×${n}` },
-  report: { open: "Copy report", title: "Report for a helper", hint: "Your user name, home folder, tokens and e-mail addresses were taken out. Read it before you send it.", copy: "Copy", copied: "Copied", manual: "Select the text and copy it yourself: the browser does not allow it here.", close: "Close", noStatus: "No status from the agent." },
+  report: { open: "Copy report", title: "Report for a helper", hint: "What looks like a name, folder, address, serial number or token was taken out. Read it before you send it: something may be left.", copy: "Copy", copied: "Copied", manual: "Select the text and copy it yourself: the browser does not allow it here.", close: "Close", noStatus: "No status from the agent." },
 };

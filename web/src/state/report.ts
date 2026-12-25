@@ -5,15 +5,21 @@ import type { Event } from "./events";
 import type { Finding } from "./health";
 
 const words = text.diagnostics;
-const HOMES = /(?:\/Users\/|\/home\/|[A-Za-z]:\\+Users\\+)([^/\\\s"']+)/g;
+const HOMES = /(?:\/Users\/|\/home\/|[A-Za-z]:\\+Users\\+)([^/\\\s"']+)(?:[/\\][^\s"',;:]*)?/g;
 const SECRETS: [RegExp, string][] = [
+  [/\b(pair|token|key|secret|password|passwd|cookie|authorization)(["']?\s*[=:]\s*)(["'])(?:(?!\3).)*\3/gi, "$1$2…"],
   [/\bhf_[A-Za-z0-9]+/g, "hf_…"], [/\b(Bearer|Basic)\s+\S+/gi, "$1 …"], [/\b((?:pair|token|key|secret|password|passwd|cookie|authorization)["']?\s*[=:]\s*["']?)[^\s"'&,;]+/gi, "$1…"],
-  [/(\w:\/\/)[^\s/@]+@/g, "$1…@"], [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "…@…"], [/(usbmodem|usbserial-?|serial=)[\w.-]+/gi, "$1…"],
+  [/(\w:\/\/)[^\s/@]+@/g, "$1…@"], [/[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g, "…@…"],
+  [/(\/dev\/serial\/[\w-]+\/)[^\s"',;]+/g, "$1…"], // the name of the adapter holds its serial number
+  // Folders of the person; those of the system and of the agent's own addresses say nothing.
+  [/(?<![\w.~/:…])\/(?!(?:dev|usr|etc|proc|sys|opt|bin|lib|api|static|next|ws)\b)[^\s"',;:/]+(?:\/[^\s"',;:/]*)+/g, "/…"], [/\b[A-Za-z]:\\[^\s"',;]+/g, "…"],
+  [/\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)\d{1,3}(?:\.\d{1,3}){3}\b/g, "…"], [/(?<![\w:])(?:(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:)+(?::[0-9a-f]{1,4})+)(?![\w:])/gi, "…"],
+  [/\b(serial(?: number| no\.?)?|s\/n)(\s*[:=#]?\s*)(?=[\w-]*\d)[\w-]{4,}/gi, "$1$2…"], [/(usbmodem|usbserial-?|serial=)[\w.-]+/gi, "$1…"],
 ];
 /** Takes out what names a person or opens something. `names`: those of the computer and the account. */
 export function scrub(said: string, names: string[] = []): string {
   const people = [...said.matchAll(HOMES)].map(([, name]) => name!);
-  let clean = said.replace(HOMES, "~");
+  let clean = said.replace(HOMES, (found, name: string) => (/[/\\]./.test(found.slice(found.indexOf(name) + name.length)) ? "~/…" : "~"));
   for (const [secret, instead] of SECRETS) clean = clean.replace(secret, instead);
   for (const name of [...new Set([...names, ...people])].filter((one) => one.length > 1).sort((a, b) => b.length - a.length)) {
     const plain = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

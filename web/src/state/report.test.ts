@@ -12,7 +12,7 @@ test("the report has no home folder, user name or token", () => {
   for (const secret of ["/Users/", "/home/", "C:\\Users", "AbCdEf", "abc.def", "S3cr3t", "zzz999", "pw123", "bob@", "5AB0181234", "carol"]) expect(clean).not.toContain(secret);
   expect(clean).toContain("not malice"); // a word that only holds the name stays
   expect(clean.replace("malice", "")).not.toContain("alice");
-  expect(clean).toContain("~/data/cup failed");
+  expect(clean).toContain("~/… failed"); // also the names of the folders in it
 });
 test("a name with signs of its own, and none, do no harm", () => {
   expect(scrub("a (x) b", ["(x)", "", "a"])).toBe("a … b"); // one letter is no name
@@ -29,4 +29,13 @@ test("what a helper needs is in it", () => {
 });
 test("a report can be made without a connection", () => {
   expect(report({ status: null, found: [], doctor: null, events: [], names: [] })).toContain("No status");
+});
+test("addresses, folders, serial numbers and whole secrets are taken out of free text", () => {
+  const clean = scrub(["Connection to 192.168.42.77 failed", "at fe80::1c2:3dff:fe00:1 now", "dataset /mnt/private/work/cup is gone", "serial: SN123456", "serial number 5AB0-181", "camera C:\\Data\\Private\\capture",
+    "ssh user@orin", 'token="two words"', "secret: 'a b c' end", "path /home/alice/secret_set", "/dev/serial/by-id/usb-1a86_USB_5AB0181234-if00"].join("\n"));
+  for (const secret of ["192.168", "3dff", "/mnt", "private", "Private", "cup", "SN123456", "5AB0", "user@", "orin", "two", "words", "b c", "secret_set", "1a86"]) expect(clean).not.toContain(secret);
+});
+test("what helps and names nobody stays", () => {
+  const useful = "03:04:05 E-STOP took 4 ms\nport /dev/ttyACM0 and /dev/video0\nhttp://127.0.0.1:8000/next answered\nserial port not found\nleft/right 3/4\n/api/config gave HTTP 500";
+  expect(scrub(useful)).toBe(useful);
 });

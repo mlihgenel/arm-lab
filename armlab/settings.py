@@ -253,15 +253,16 @@ def trash_entry(root: Path, entry: str):
     return source, match[1], stamp.isoformat()
 
 
-def folder_token(root: Path) -> str:
+def folder_token(root: Path, trash: int | None = None) -> str:
     """Which folder this is, not only its path: a link can lead elsewhere later, and another disk
-    can be mounted in the same place. Opaque; "" for a folder that is not there."""
+    can be mounted in the same place. Opaque; "" for a folder that is not there.
+    ``trash``: the opened trash folder to look at, in place of the one at the path."""
     from armlab import recording
 
     try:
         parts = [root.stat()]
         with contextlib.suppress(FileNotFoundError):
-            parts.append((root / recording.TRASH_DIR).lstat())
+            parts.append((root / recording.TRASH_DIR).lstat() if trash is None else os.fstat(trash))
     except OSError:
         return ""
     known = [str(root), *(f"{one.st_dev}:{one.st_ino}" for one in parts)]

@@ -8,12 +8,12 @@ import css from "./Settings.module.css";
 
 const words = text.settings;
 export function TrainingLimit({ data, operator }: Part) {
-  const { limit, busy } = useSettings();
+  const { limit, busy, failed } = useSettings();
   const { max_job_usd: saved, revision, error } = data.training;
   const [asked, setAsked] = useState<{ to: string; revision: string | null } | null>(null);
   const shown = limit ?? saved ?? "", next = amount(shown);
   const changed = limit !== null && Number(limit) !== Number(saved);
-  const off = !operator || busy !== null || error !== null;
+  const off = !operator || failed || busy !== null || error !== null;
   return (
     <Panel title={words.sections.training}>
       <p className={css.hint}>{words.limitHint}</p>

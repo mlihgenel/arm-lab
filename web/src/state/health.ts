@@ -25,6 +25,7 @@ export function failureText({ failure_hint: hint, message, state, sim }: PanelSt
   return (hint && text.hints[hint]) || message || (state === "ESTOP" ? words.stopped : words.broken);
 }
 
+const LATE_MS = 10_000; // each arm is measured about once a second
 /** What is wrong, the worst first, each cause once; or one line that says how things are. */
 export function findings({ link, status, config, robot, doctor }: Known): Finding[] {
   const one = (key: string, text: string, more: Partial<Finding> = {}): Finding[] => [{ key, tone: "off", text, ...more }];
@@ -42,7 +43,12 @@ export function findings({ link, status, config, robot, doctor }: Known): Findin
     for (const [arm, { match }] of Object.entries(status.calibration)) {
       if (match === false && hint !== "calib_mismatch") list.push({ key: `calibration.${arm}`, tone: "stop", text: words.calibration(arm), tab: "arms" });
     }
-    const live = (arm: string) => status.health_samples?.[arm]?.live !== false;
+    const samples = status.health_samples ?? {}, live = (arm: string) => samples[arm]?.live !== false;
+    for (const [arm, { age_ms: age, suspect_joints: suspect }] of on ? Object.entries(samples).filter(([arm]) => live(arm)) : []) {
+      if (age != null && age > LATE_MS) list.push({ key: `late.${arm}`, tone: "warn", text: words.late(arm, age / 1000), tab: "arms" });
+      if (suspect.length) list.push({ key: `suspect.${arm}`, tone: "warn", text: words.odd(arm, suspect.map((joint) => titleOf(robot, joint)).join(", ")), tab: "arms" });
+    }
+    for (const name of on ? Object.keys(config?.cameras ?? {}) : []) if (!(name in status.cameras)) list.push({ key: `camera.${name}`, tone: "warn", text: words.waiting(name), tab: "cameras" });
     for (const [arm, volts] of Object.entries(status.voltage_v)) {
       const tone = live(arm) && hint !== "undervolt" && lowness(volts, config?.voltage_v?.[arm]);
       if (tone) list.push({ key: `volts.${arm}`, tone, text: words.low(arm, volts!), tab: "arms" });
@@ -56,5 +62,6 @@ export function findings({ link, status, config, robot, doctor }: Known): Findin
   if (list.length) return [...list.filter(({ tone }) => tone === "stop"), ...list.filter(({ tone }) => tone !== "stop")];
   if (!on) return one("connect", words.connect, { fix: "operate" });
   if (Object.values(status.health_samples ?? {}).some(({ live }) => live === false)) return one("old", words.old, { tab: "arms" });
+  if (config && ["follower", ...(config.teleop ? ["leader"] : [])].some((arm) => !status.health_samples?.[arm])) return one("unmeasured", words.unmeasured, { tab: "arms" });
   return config ? one("fine", words.fine, { tone: "ok" }) : one("unknown", words.unknown, { tab: "connection" });
 }

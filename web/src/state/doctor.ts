@@ -25,7 +25,10 @@ export async function loadDoctor(run = false) {
   } catch (error) {
     const missing = (error as ApiError).status === 404;
     if (device() === generation) set(missing ? { missing, report: null } : { error: text.diagnostics.checks.failed });
-  } finally { set({ busy: false }); }
+  } finally {
+    set({ busy: false });
+    if (device() !== generation && device() !== null) void loadDoctor(); // another device came meanwhile
+  }
 }
 /** The checks of this device; those of another one say nothing. */
 export const doctorOf = ({ report, generation }: State, now: number | null | undefined) => (generation === now ? report : null);

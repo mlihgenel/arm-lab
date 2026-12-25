@@ -15,7 +15,7 @@ const config = {
 };
 const good = {
   voltage_v: { follower: 12.1, leader: 5 }, temp_c: { follower: { pan: 31, jaw: 40 } }, cameras: front, ports: { follower: true },
-  health_samples: { follower: { age_ms: 1200, suspect_joints: [], live: true } }, calibration: { follower: { id: "f", match: true, sha256: "abc", diff: {} } },
+  health_samples: { follower: { age_ms: 1200, suspect_joints: [], live: true }, leader: { age_ms: 4000, suspect_joints: [], live: true } }, calibration: { follower: { id: "f", match: true, sha256: "abc", diff: {} } },
   host: { cpu_agent_pct: 22, cpu_total_pct: null, cpu_cores: 8, temp_c: null, disk_free_gb: 38 }, versions: { agent: "0.9", lerobot: null }, metrics: { estop_latency_ms: 4 }, clients: 1,
 };
 const wrong = { ...good, calibration: { follower: { id: "f", match: false, sha256: "abc", diff: { pan: { homing_offset: [10, 20] } } } } };
@@ -70,17 +70,24 @@ test("writing a calibration asks first, and says that the arm drops", async () =
   await userEvent.click(within(ask).getByRole("button", { name: "Write" }));
   expect(posts).toMatchObject([{ body: { type: "calib_write", args: { arm: "follower" } } }]);
 });
-test("a leader alone does not drop, and both arms are written together", async () => {
+test("the follower drops also when only the leader is written; both arms are written together", async () => {
   const bad = { id: "x", match: false, sha256: null, diff: {} };
   resetPanel({ ...good, calibration: { leader: bad } } as never);
   render(<Diagnostics />);
   await press("Write the file to the leader…");
-  expect(within(screen.getByRole("dialog")).queryByText(/the arm drops/)).toBeNull();
+  expect(within(screen.getByRole("dialog")).getByText(/also when only the leader is written/)).toBeTruthy();
   await press("Cancel");
   say({ ...good, calibration: { leader: bad, follower: bad } });
   await userEvent.click(await screen.findByRole("button", { name: "Write the file to both arms…" }));
   await press("Write");
   expect(posts).toMatchObject([{ body: { args: { arm: "both" } } }]);
+});
+test("a yes for one device is none for the next", async () => {
+  resetPanel(wrong as never);
+  render(<Diagnostics />);
+  await press("Write the file to the follower…");
+  say({ ...wrong, generation: 2 });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 test("the question goes away when the calibration is right again", async () => {
   resetPanel(wrong as never);

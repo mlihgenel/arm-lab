@@ -10,6 +10,7 @@ import base64
 import concurrent.futures
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -495,14 +496,17 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
         return await answer(save, request)
 
+    def same_trash(root: Path, seen: str, held: int | None = None) -> None:
+        if seen != settings.folder_token(root, held):
+            raise RuntimeConflict("The dataset folder changed. Look at its trash again.")
+
     def seen_root(worker, seen) -> Path:
         """The folder in use, when it is the one whose trash was on the page: another folder can
         hold an entry of the same name."""
         root = Path(worker.device.datasets.write_root).expanduser().resolve()
         if not isinstance(seen, str) or not seen:
             raise ValueError
-        if seen != settings.folder_token(root):
-            raise RuntimeConflict("The dataset folder changed. Look at its trash again.")
+        same_trash(root, seen)
         return root
 
     @app.post("/api/trash/restore")
@@ -535,7 +539,9 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
                 root = seen_root(worker, body["root"])
                 for entry in entries:
                     settings.trash_entry(root, entry)
-                return {"deleted": recording.empty_trash(root, list(dict.fromkeys(entries)))}
+                chosen = list(dict.fromkeys(entries))
+                check = functools.partial(same_trash, root, body["root"])
+                return {"deleted": recording.empty_trash(root, chosen, check)}
 
         return await answer(delete, request)
 

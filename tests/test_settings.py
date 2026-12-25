@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -243,6 +244,65 @@ def test_a_yes_does_not_follow_a_link_or_a_changed_disk(agent, client, path, tmp
     assert (root / ".trash" / entry).is_dir() and (first / ".trash" / entry).is_dir()
     assert empty(client, [entry]).json()["deleted"] == 1  # what is seen now
     assert (first / ".trash" / entry).is_dir()
+
+
+@pytest.mark.skipif(not recording.HELD_TRASH, reason="Only a check right before is possible here")
+@pytest.mark.parametrize("after", [1, 2])
+def test_a_folder_that_changes_place_during_the_deletion_loses_nothing(
+    agent, client, tmp_path, monkeypatch, after
+):
+    root, other, entry = tmp_path / "root", tmp_path / "other", "lift-20261225-120000"
+    for folder in (root, other):
+        same_entry_in(folder, Path(".trash") / entry)
+    agent._worker.device.datasets.write_root = str(root)
+    seen, real, calls = shown_root(client), settings.folder_token, []
+
+    def token(*args):
+        found = real(*args)
+        calls.append(found)
+        if len(calls) == after:
+            root.rename(tmp_path / "old")
+            other.rename(root)
+        return found
+
+    monkeypatch.setattr(settings, "folder_token", token)
+    answer = empty(client, [entry], seen)
+    assert len(calls) == 2
+    assert (root / ".trash" / entry / "meta/info.json").is_file()  # nobody said yes to this one
+    assert answer.status_code == (409 if after == 1 else 200)
+    assert (tmp_path / "old/.trash" / entry).exists() == (after == 1)
+
+
+@pytest.mark.skipif(not recording.HELD_TRASH, reason="Folders cannot be held here")
+def test_an_opened_trash_counts_and_not_the_one_at_the_path(tmp_path):
+    """The path may lead to the right one again after the wrong one was opened."""
+    root, other = tmp_path / "root", tmp_path / "other"
+    for folder in (root, other):
+        same_entry_in(folder, Path(".trash/lift-20261225-120000"))
+    seen = settings.folder_token(root)
+    for folder, same in ((root, True), (other, False)):
+        held = os.open(folder / ".trash", os.O_RDONLY)
+        try:
+            assert (settings.folder_token(root, held) == seen) == same
+        finally:
+            os.close(held)
+
+
+def test_without_held_folders_the_trash_is_checked_before_each_entry(tmp_path, monkeypatch):
+    monkeypatch.setattr(recording, "HELD_TRASH", False)
+    entries = ["a-20261225-120000", "b-20261225-120000"]
+    for entry in entries:
+        same_entry_in(tmp_path, Path(".trash") / entry)
+    checks = []
+
+    def check(held):
+        checks.append(held)
+        if len(checks) == 2:
+            raise RuntimeConflict("moved")
+
+    with pytest.raises(RuntimeConflict):
+        recording.empty_trash(tmp_path, entries, check)
+    assert checks == [None, None] and recording.trashed(tmp_path) == entries[1:]
 
 
 def test_an_edit_right_after_the_write_is_never_undone(path, monkeypatch):

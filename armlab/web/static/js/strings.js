@@ -724,7 +724,7 @@ const T = {
   motorValue: "motor",
   calibDiff: "File / motor differences",
   calibWrite: "Write the calibration file to the motors",
-  confirmCalibWrite: "The file will replace the motor calibration. Writing to the follower cuts torque, so the arm will go limp. Support the arm or move it to its rest position first. Continue?",
+  confirmCalibWrite: "The file will replace the motor calibration. The follower goes limp meanwhile, also when only the leader is written. Support the arm or move it to its rest position first. Continue?",
   yesWrite: "Yes, write",
   camera: "Camera",
   camNoFrame: "No camera image",

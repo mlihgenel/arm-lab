@@ -16,8 +16,10 @@ import math
 import os
 import re
 import shutil
+import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -385,6 +387,8 @@ def append_problem(
 # ---------------------------------------------------------------- trash
 
 TRASH_DIR = ".trash"  # inside the write root; hidden from the dataset list
+# Can a folder be kept open, and deleted from, wherever its path leads meanwhile?
+HELD_TRASH = sys.version_info >= (3, 11) and shutil.rmtree.avoids_symlink_attacks
 
 
 def _trash_folder(root: Path) -> Path:
@@ -430,16 +434,35 @@ def restore_dataset(write_root: str | Path, entry: str) -> Path:
     return root / name
 
 
-def empty_trash(write_root: str | Path, entries: list[str] | None = None) -> int:
+def empty_trash(
+    write_root: str | Path,
+    entries: list[str] | None = None,
+    check: Callable[[int | None], None] | None = None,
+) -> int:
     """Delete trashed datasets for good: ``entries`` (the list the user confirmed) or all.
 
-    Entries that arrived after the list was shown are kept. Returns how many were deleted."""
+    Entries that arrived after the list was shown are kept. Returns how many were deleted.
+    ``check`` raises when this is not the trash that was seen. It is given the opened folder that
+    is deleted from, so that nothing can take its place afterwards; without such folders (Windows)
+    it is asked before each entry."""
     root = Path(write_root).expanduser()
     present = trashed(root)
     chosen = present if entries is None else [e for e in entries if e in present]
     folder = _trash_folder(root)
-    for entry in chosen:
-        shutil.rmtree(folder / entry)
+    held = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW) if HELD_TRASH and chosen else None
+    try:
+        if check and held is not None:
+            check(held)
+        for entry in chosen:
+            if held is not None:
+                shutil.rmtree(entry, dir_fd=held)
+                continue
+            if check:
+                check(None)
+            shutil.rmtree(folder / entry)
+    finally:
+        if held is not None:
+            os.close(held)
     return len(chosen)
 
 

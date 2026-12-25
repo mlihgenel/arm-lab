@@ -55,3 +55,13 @@ test("installation checks that failed stay known, also without arms", () => {
   expect(found({ state: "DISCONNECTED" }, { doctor })).toMatchObject([{ key: "doctor", tone: "stop", tab: "computer" }]);
   expect(found({}, { doctor: { ...doctor, failed: 0 } })).toMatchObject([{ key: "doctor", tone: "warn" }]);
 });
+test("readings that are old, cannot be right, or never came are not called fine", () => {
+  const sample = (over: object) => ({ health_samples: { follower: { age_ms: 5, suspect_joints: [], live: true, ...over } } }) as never;
+  expect(found(sample({ age_ms: 60_000 }))).toMatchObject([{ key: "late.follower", tone: "warn", tab: "arms", text: "The follower sent no new readings for 60 s." }]);
+  expect(found(sample({ suspect_joints: ["pan"] }))).toMatchObject([{ key: "suspect.follower", tone: "warn", text: "The follower gave readings that cannot be right: Shoulder pan." }]);
+  expect(found({ health_samples: {} })).toMatchObject([{ key: "unmeasured", tone: "off", tab: "arms" }]);
+  expect(found({}, { config: { ...config, teleop: { id: "l", port: "x" } } })).toMatchObject([{ key: "unmeasured" }]); // the leader
+});
+test("a camera of the device that the agent says nothing about is a problem", () => {
+  expect(found({}, { config: { ...config, cameras: { front: { width: 1, height: 1 } } } })).toMatchObject([{ key: "camera.front", tone: "warn", tab: "cameras" }]);
+});

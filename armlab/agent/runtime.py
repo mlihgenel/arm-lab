@@ -781,11 +781,9 @@ class AgentRuntime:
 
     @staticmethod
     def _still(path: Path, revision: str) -> bool:
-        """Whether the file is as it was written, and so may be put back. One that is gone may."""
+        """Whether the file is as it was written, and so may be put back."""
         try:
             return settings.revision(path) == revision
-        except FileNotFoundError:
-            return True
         except OSError:
             return False
 

@@ -5,7 +5,7 @@ import { resetHub } from "../../state/hub";
 import { usePanel } from "../../state/panel";
 import { usePrefs } from "../../state/prefs";
 import { resetRecording } from "../../state/recording";
-import { change, loadSettings, resetSettings, useSettings, type SettingsData } from "../../state/settings";
+import { change, loadSettings, resetSettings, setLimit, useSettings, type SettingsData } from "../../state/settings";
 import { json, resetPanel, status } from "../../test/panel";
 import { settings } from "../../test/settings";
 import { Settings } from "./Settings";
@@ -222,4 +222,14 @@ test("without a connection the account cannot be changed, and with control again
   login = { ...login, user_code: "NEW-1", url: "https://huggingface.co/device" };
   act(() => usePanel.setState({ status: status({ operator: true }) }));
   expect(await screen.findByText("NEW-1")).toBeTruthy();
+});
+test("neither the trash nor the limit is changed from what could not be read again", async () => {
+  data = settings({ storage: { root: "r", free_bytes: 5e9, trash: [{ entry: "a-1", name: "a", deleted_at: "2026-01-01T00:00:00", bytes: 5 }] } });
+  const { rerender } = render(<Settings open="storage" />);
+  await screen.findByRole("button", { name: "Put back: a" });
+  act(() => useSettings.setState({ failed: true }));
+  for (const button of screen.getAllByRole("button", { name: /Put back: a|Delete all/ })) expect((button as HTMLButtonElement).disabled).toBe(true);
+  rerender(<Settings open="training" />);
+  act(() => setLimit("5"));
+  expect(save().disabled).toBe(true);
 });

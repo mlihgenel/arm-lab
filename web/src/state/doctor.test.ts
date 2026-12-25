@@ -35,5 +35,17 @@ test("an answer about the device before does not count for this one", async () =
   usePanel.setState({ status: status({ generation: 2 }) });
   give(json({ report: { ...checks, failed: 3 }, age_s: 0, retry_after_s: 30, error: null }));
   await old;
-  expect(useDoctor.getState()).toMatchObject({ report: null, busy: false });
+  expect(useDoctor.getState().report).toBeNull();
+});
+test("a device that came while the one before was checked is asked about too", async () => {
+  let give: (answer: Response) => void = () => {};
+  answer = () => (asked.length === 1 ? new Promise<Response>((resolve) => { give = resolve; }) : json({ report: { ...checks, warnings: 4 }, age_s: 1, retry_after_s: 0, error: null }));
+  const old = loadDoctor(true);
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  usePanel.setState({ status: status({ generation: 2 }) });
+  await loadDoctor(); // the page asks as it changes
+  give(json({ report: { ...checks, failed: 3 }, age_s: 0, retry_after_s: 30, error: null }));
+  await old;
+  await vi.waitFor(() => expect(useDoctor.getState().report).toMatchObject({ warnings: 4 }));
+  expect(asked).toEqual(["POST /api/doctor", "GET /api/doctor"]);
 });

@@ -10,9 +10,9 @@ import css from "./Settings.module.css";
 const words = text.settings;
 const size = (rows: TrashEntry[]) => formatBytes(rows.reduce((sum, { bytes }) => sum + bytes, 0));
 export function Trash({ data, operator }: { data: SettingsData; operator: boolean }) {
-  const busy = useSettings((settings) => settings.busy);
+  const { busy, failed } = useSettings();
   const [asked, setAsked] = useState<{ rows: TrashEntry[]; root: string } | null>(null); // exactly these, also when the trash changes meanwhile
-  const { trash, root } = data.storage, off = !operator || busy !== null;
+  const { trash, root } = data.storage, off = !operator || failed || busy !== null;
   return (
     <Panel title={words.trash} actions={trash.length > 0 && <Button size="s" icon={Trash2} disabled={off} onClick={() => setAsked({ rows: trash, root })}>{words.empty}</Button>}>
       <p className={css.hint}>{trash.length ? words.trashHint : words.trashEmpty}</p>
