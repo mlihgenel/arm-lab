@@ -1,6 +1,6 @@
 import type { RobotJoint } from "../api/types.gen";
 import { create } from "zustand";
-import { api } from "../api/http";
+import { api, ApiError } from "../api/http";
 import { checkArm, loadFiles, setId, setSetup, setupLocked, useSetup } from "./setup";
 import { calLive, calMain, calView, movedMost, savedName, type Calibrating, type Calibration, type Role } from "./setupRules";
 
@@ -12,8 +12,9 @@ export const setCalibration = (change: Partial<Pick<Calibration, "held" | "id" |
 
 const LIVE_MS = 100, RECORDED_MS = 1000, RETRY_MS = 500;
 const HAND_MS = 700; // a joint that just stopped stays marked this long
-let session = 0, movedAt = 0, timer: ReturnType<typeof setTimeout> | undefined;
-export function resetCalibration() { session++; clearTimeout(timer); timer = undefined; set(nothing, true); }
+let session = 0, movedAt = 0, timer: ReturnType<typeof setTimeout> | undefined, pendingAttempt: string | null = null;
+const newAttempt = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+export function resetCalibration() { session++; pendingAttempt = null; clearTimeout(timer); timer = undefined; set(nothing, true); }
 
 function follow(ms: number) {
   clearTimeout(timer); // one question at a time: a slow answer never piles others up
@@ -34,30 +35,44 @@ async function show(status: Calibrating) {
   await checkArm(status.role); // the motors hold the new values now
 }
 async function refresh() {
-  const mine = session;
+  const mine = session, attempt = pendingAttempt;
+  const path = attempt ? `/api/setup/calibrate/status?${new URLSearchParams({ attempt })}` : "/api/setup/calibrate/status";
   try {
-    const status = await api<Calibrating>("/api/setup/calibrate/status");
+    const status = await api<Calibrating>(path);
     if (mine !== session || get().busy) return;
-    if (calLive(status)) await take(status);
-    else if (status.role === get().role) await show(status);
+    if (calLive(status)) { pendingAttempt = null; await take(status); }
+    else if (attempt) {
+      if (status.attempt_done !== true) { follow(RETRY_MS); return; } // the start may still run on the agent
+      pendingAttempt = null;
+      if (status.role === get().role && status.attempt === attempt) await show(status);
+      else none();
+    } else if (status.role === get().role) await show(status);
     else if (get().status || get().unsure) none(); // how another one ended: ours is over, or never began
   } catch { if (mine === session && useSetup.getState().limp) follow(RETRY_MS); }
 }
 async function call(step: "start" | "home" | "finish" | "save" | "cancel", body?: object) {
   if (get().busy || setupLocked()) return;
   const mine = session;
+  let payload = body;
   set({ busy: true, error: "" });
   clearTimeout(timer);
   // From here on the arm can be limp, whether an answer comes or not: until the agent says how it is.
-  if (step === "start") setSetup({ limp: true });
+  if (step === "start") {
+    pendingAttempt = newAttempt();
+    payload = { ...body, attempt: pendingAttempt };
+    setSetup({ limp: true });
+  }
   try {
-    const status = await api<Calibrating>(`/api/setup/calibrate/${step}`, { method: "POST", body, timeout: 60_000 });
+    const status = await api<Calibrating>(`/api/setup/calibrate/${step}`, { method: "POST", body: payload, timeout: 60_000 });
     if (mine !== session) return;
+    if (step === "start" || (step === "cancel" && status.attempt_done !== false)) pendingAttempt = null;
     set({ busy: false });
     await show(status);
   } catch (error) {
     if (mine !== session) return;
-    set({ busy: false, error: (error as Error).message, unsure: get().status === null });
+    // An explicit 4xx refusal (other than timeout) means the agent received and rejected this start.
+    if (step === "start" && error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) pendingAttempt = null;
+    set({ busy: false, error: (error as Error).message, unsure: get().status === null || pendingAttempt !== null });
     await refresh();
   }
 }
@@ -97,7 +112,7 @@ export async function calibrateNext(joints: RobotJoint[]) {
   else openCalibration(role); // from the first step
 }
 export async function cancelCalibration() {
-  if (useSetup.getState().limp) await call("cancel");
+  if (useSetup.getState().limp) await call("cancel", pendingAttempt ? { attempt: pendingAttempt } : undefined);
   if (!get().status?.homed) await closeCalibration(); // before the middle pose nothing changed in the motors
 }
 export async function closeCalibration() {

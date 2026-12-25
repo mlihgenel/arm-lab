@@ -148,22 +148,42 @@ test("when the answer to the start is lost the arm may be limp: nothing is left 
   expect(get().unsure).toBe(false);
   expect(calView(get().status)).toBe("middle"); // it had begun
 });
-test("a start that never came to the agent is over when the agent says so", async () => {
+test("a plain idle status after a lost start keeps the arm locked until the attempt is confirmed over", async () => {
   await lostStart();
+  const attempt = agent.posts.at(-1)?.body?.attempt;
+  expect(typeof attempt).toBe("string");
   await vi.advanceTimersByTimeAsync(1200); // asked again, without an answer
   expect(get().unsure).toBe(true);
-  agent.lost = []; agent.calibrating = { ok: true, state: "idle" };
+  agent.lost = []; agent.calibrating = { ok: true, state: "idle", attempt_done: false };
+  await vi.advanceTimersByTimeAsync(600);
+  // A single idle answer does not prove the delayed start will not run next.
+  expect(get().unsure).toBe(true);
+  expect(useSetup.getState().limp).toBe(true);
+  await closeCalibration(); await goTo("cameras");
+  expect(get().role).toBe("leader");
+  expect(useSetup.getState().step).toBe("calibration");
+  // If the delayed start runs on the server later, polling catches it.
+  agent.calibrating = session("ready");
+  await vi.advanceTimersByTimeAsync(600);
+  expect(get().unsure).toBe(false);
+  expect(calView(get().status)).toBe("middle");
+  expect(useSetup.getState().limp).toBe(true);
+});
+test("a lost start unlocks only when the agent confirms that attempt is done", async () => {
+  await lostStart();
+  agent.lost = []; agent.calibrating = { ok: true, state: "idle", attempt_done: true };
   await vi.advanceTimersByTimeAsync(600);
   expect(get()).toMatchObject({ unsure: false, status: null });
   expect(useSetup.getState().limp).toBe(false);
   await closeCalibration();
   expect(get().role).toBeNull();
 });
-test("Cancel works while it is not known whether the arm is limp", async () => {
+test("Cancel works while it is not known whether the arm is limp, and invalidates that attempt", async () => {
   await lostStart();
-  agent.lost = [STATUS]; agent.answer[CANCEL] = { ok: true, state: "idle" };
+  const attempt = agent.posts.at(-1)?.body?.attempt;
+  agent.lost = [STATUS]; agent.answer[CANCEL] = { ok: true, state: "idle", attempt_done: true };
   await cancelCalibration();
-  expect(agent.posts.at(-1)!.path).toBe(CANCEL);
+  expect(agent.posts.at(-1)).toEqual({ path: CANCEL, body: { attempt } });
   expect(get().role).toBeNull();
   expect(useSetup.getState().limp).toBe(false);
 });

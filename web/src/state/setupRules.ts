@@ -115,6 +115,7 @@ export function nextNote(state: SetupState): string {
 export interface Calibrating {
   role: Role; state: "ready" | "recording" | "recorded" | "saved" | "cancelled" | "error" | "idle"; message: string; homed: boolean; full_turn: string[];
   joints: Record<string, { raw: number; deg: number; min?: number; max?: number; min_deg?: number; max_deg?: number }>; result: { id: string; path: string; backup: string } | null;
+  attempt?: string; attempt_done?: boolean;
 }
 export type CalView = "prepare" | "middle" | "range" | "save" | "saved" | "stopped";
 /** The arm is limp and its port is held. */

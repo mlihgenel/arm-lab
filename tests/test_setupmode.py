@@ -861,6 +861,64 @@ def test_calibrate_over_http(client, wizard):
     assert client.post("/api/setup/calibrate/start", json={"role": "arm"}).status_code == 400
 
 
+def test_a_cancelled_calibration_start_attempt_is_refused_if_it_arrives_late(
+    wizard, bench, dirs, monkeypatch
+):
+    from armlab.agent.runtime import AgentRuntime
+
+    find_both(wizard)
+    opened = []
+    plain = bench.calib_bus
+
+    def spy_bus(*args):
+        bus = plain(*args)
+        real_open = bus.open
+
+        def open_once():
+            opened.append(args[0])
+            return real_open()
+
+        bus.open = open_once
+        return bus
+
+    monkeypatch.setattr(wizard, "_calib_bus", spy_bus)
+    runtime = AgentRuntime(SetupWorker(wizard), wizard=wizard)
+    app = webapp.create_app(runtime, sessions=None)
+    with TestClient(app, base_url="http://localhost") as c:
+        # Before start or cancel arrives, the server cannot promise this attempt will never run.
+        before = c.get("/api/setup/calibrate/status", params={"attempt": "att-1"})
+        assert before.status_code == 200
+        assert before.json()["state"] == "idle"
+        assert before.json()["attempt_done"] is False
+
+        # Cancel arrives before the delayed start.
+        cancelled = c.post("/api/setup/calibrate/cancel", json={"attempt": "att-1"})
+        assert cancelled.status_code == 200
+        assert cancelled.json()["state"] == "idle"
+        assert cancelled.json()["attempt_done"] is True
+
+        # Status now confirms the attempt will never run.
+        after_cancel = c.get("/api/setup/calibrate/status", params={"attempt": "att-1"})
+        assert after_cancel.status_code == 200
+        assert after_cancel.json()["attempt_done"] is True
+
+        # Delayed start with the cancelled attempt id is refused without opening the bus.
+        late = c.post("/api/setup/calibrate/start", json={"role": "follower", "attempt": "att-1"})
+        assert late.status_code == 400
+        assert "cancelled" in late.json()["error"].lower()
+        assert opened == []
+        assert wizard._session is None
+
+        # A fresh attempt works, and an old panel without attempt still works too.
+        ok = c.post("/api/setup/calibrate/start", json={"role": "follower", "attempt": "att-2"})
+        assert ok.status_code == 200 and ok.json()["state"] == "ready"
+        assert opened == ["follower"]
+        assert c.post("/api/setup/calibrate/cancel").json()["state"] == "cancelled"
+        old_panel = c.post("/api/setup/calibrate/start", json={"role": "leader"})
+        assert old_panel.status_code == 200 and old_panel.json()["state"] == "ready"
+        assert c.post("/api/setup/calibrate/cancel").json()["state"] == "cancelled"
+
+
 def test_writing_a_file_to_the_motors_then_reading_it_back_matches(wizard, bench, dirs):
     from tests.test_calibcheck import write
 

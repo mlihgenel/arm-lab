@@ -313,8 +313,12 @@ class Wizard:
         self._bus_lock = threading.Lock()  # one serial port open at a time
         self._calib_bus = calib_bus or calibsession.LeRobotCalibBus
         self._session: calibsession.Session | None = None
+        self._session_attempt: str | None = None
         self._calibration_lock = threading.RLock()
         self._last_session: calibsession.Session | None = None  # how the last one ended
+        self._last_session_attempt: str | None = None
+        self._cancelled_attempts: dict[str, None] = {}
+        self._done_attempts: dict[str, None] = {}
         self._writing = threading.Lock()  # held while a file is written to the motors
         self._stops: list[str] = []  # why, for each stop so far
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
@@ -798,30 +802,55 @@ class Wizard:
             return "The calibration bus has not been released."
         return None
 
-    def calibrate_start(self, role: str) -> dict[str, Any]:
+    @staticmethod
+    def _norm_attempt(attempt: str | None) -> str | None:
+        return attempt.strip() if isinstance(attempt, str) and attempt.strip() else None
+
+    @staticmethod
+    def _record_attempt(store: dict[str, None], attempt: str) -> None:
+        store[attempt] = None
+        while len(store) > 256:
+            store.pop(next(iter(store)))
+
+    def calibrate_start(self, role: str, attempt: str | None = None) -> dict[str, Any]:
         """Open ``role``'s bus for a calibration: torque off (the follower goes limp)."""
+        key = self._norm_attempt(attempt)
         with self._calibration_lock:
-            port = self._arm(role)
-            if self._release_failed or (
-                self._last_session is not None and not self._last_session.released()
-            ):
-                raise WizardError("the previous calibration bus has not been released")
-            if not self._bus_lock.acquire(blocking=False):
-                raise WizardError("an arm is in use already (a reading or a calibration)")
+            if key is not None:
+                if key in self._cancelled_attempts:
+                    raise WizardError("this calibration start was cancelled")
+                if key in self._done_attempts or self._session_attempt == key:
+                    raise WizardError("this calibration start was already used")
             try:
-                session = calibsession.Session(
-                    role, self._calib_bus(role, port.device, port.serial_number)
-                )
+                port = self._arm(role)
+                if self._release_failed or (
+                    self._last_session is not None and not self._last_session.released()
+                ):
+                    raise WizardError("the previous calibration bus has not been released")
+                if not self._bus_lock.acquire(blocking=False):
+                    raise WizardError("an arm is in use already (a reading or a calibration)")
+                try:
+                    session = calibsession.Session(
+                        role, self._calib_bus(role, port.device, port.serial_number)
+                    )
+                except Exception:
+                    self._bus_lock.release()
+                    raise
+                self._session = session
+                self._session_attempt = key
+                try:
+                    session.start()
+                except calibsession.CalibrationError as exc:
+                    self._end_session()
+                    raise WizardError(str(exc)) from exc
             except Exception:
-                self._bus_lock.release()
+                if key is not None and self._session is None:
+                    self._record_attempt(self._done_attempts, key)
                 raise
-            self._session = session
-            try:
-                session.start()
-            except calibsession.CalibrationError as exc:
-                self._end_session()
-                raise WizardError(str(exc)) from exc
-            return session.status()
+            status = session.status()
+            if key is not None:
+                status = {**status, "attempt": key}
+            return status
 
     def _current(self) -> calibsession.Session:
         if self._session is None:
@@ -858,34 +887,65 @@ class Wizard:
             }
             return out
 
-    def calibrate_status(self) -> dict[str, Any]:
+    def calibrate_status(self, attempt: str | None = None) -> dict[str, Any]:
         """The running calibration, else how the last one ended (an emergency stop ends it from
         another request: the page must learn that it was cancelled, and why)."""
+        key = self._norm_attempt(attempt)
         with self._calibration_lock:
             session = self._session or self._last_session
             if session is None:
-                return {"state": "idle"}
-            status = session.status()
-            if session.state in ("error", "saved", "cancelled"):
-                self._end_session()
+                status: dict[str, Any] = {"state": "idle"}
+            else:
+                status = session.status()
+                owner = (
+                    self._session_attempt
+                    if self._session is not None
+                    else self._last_session_attempt
+                )
+                if owner is not None:
+                    status["attempt"] = owner
+                if session.state in ("error", "saved", "cancelled"):
+                    self._end_session()
+            if key is not None:
+                status["attempt_done"] = (
+                    key in self._cancelled_attempts or key in self._done_attempts
+                )
             return status
 
-    def calibrate_cancel(self, reason: str = "Cancelled") -> dict[str, Any]:
+    def calibrate_cancel(
+        self, reason: str = "Cancelled", attempt: str | None = None
+    ) -> dict[str, Any]:
+        key = self._norm_attempt(attempt)
         with self._calibration_lock:
+            if key is not None:
+                self._record_attempt(self._cancelled_attempts, key)
             session = self._session
             if session is None:
-                return {"state": "idle"}
+                return (
+                    {"state": "idle", "attempt_done": True}
+                    if key is not None
+                    else {"state": "idle"}
+                )
             session.cancel(reason)
             self._end_session()
-            return session.status()
+            status = session.status()
+            if self._last_session_attempt is not None:
+                status["attempt"] = self._last_session_attempt
+            if key is not None:
+                status["attempt_done"] = True
+            return status
 
     def _end_session(self) -> None:
         session, self._session = self._session, None
+        attempt, self._session_attempt = self._session_attempt, None
         if session is not None:
             session.close()
             if self._bus_lock.locked():
                 self._bus_lock.release()
             self._last_session = session
+            self._last_session_attempt = attempt
+            if attempt is not None:
+                self._record_attempt(self._done_attempts, attempt)
 
     def emergency(self, reason: str) -> None:
         """An emergency stop or a closed panel: end a running calibration (port closed, no file
