@@ -1,0 +1,8 @@
+# Everything that has a default is left out.
+version: 1
+title: Kalemi bardağa koy
+objects:
+  - {id: pencil, shape: pencil, start: {x: 0.2, y: -0.09}}
+containers:
+  - {id: cup, shape: cup, at: [0.3, 0.1]}
+task: {put: pencil, in: cup, text: Kalemi bardağa koy}

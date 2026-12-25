@@ -1,2 +1,6 @@
 # Shell scripts run under bash, also when checked out on Windows
 *.sh text eol=lf
+# The digest of the panel's source must not depend on the system it is checked out on
+web/** text=auto eol=lf
+# Made by `npm run build` in web/: never merged by hand, built again
+armlab/web/static/app/** -text -diff linguist-generated

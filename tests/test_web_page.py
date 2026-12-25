@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from armlab.sim import scenelook
 from armlab.web import page
 from armlab.web.app import create_app
 from tests.panel_page import html
@@ -97,9 +98,9 @@ def test_camera_and_3d_view_exist_once():
     assert text.count('id="view3d"') == 1
 
 
-def test_root_serves_the_composed_page_with_its_policy():
+def test_old_serves_the_composed_page_with_its_policy():
     with TestClient(create_app(FakeWorker(), sessions=None), base_url="http://127.0.0.1") as client:
-        answer = client.get("/")
+        answer = client.get("/old")
     assert answer.status_code == 200
     assert answer.headers["content-type"] == "text/html; charset=utf-8"
     assert "no-store" in answer.headers["cache-control"]
@@ -135,3 +136,8 @@ def test_wheel_contains_the_templates(tmp_path):
         for p in page.TEMPLATES.rglob("*.html")
     }
     assert parts and parts <= names
+    assert {f"armlab/web/static/assets/table/{n}.png" for n in scenelook.MATERIALS} <= names
+
+
+def test_the_sidebar_links_to_the_new_panel():
+    assert '<a class="navlink newpanel" href="/"' in html()

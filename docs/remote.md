@@ -6,7 +6,7 @@ your laptop. The agent runs on the device; your browser talks to it through an S
 ## Choose where to work: `armlab open`
 
 ```bash
-armlab open                   # the last device; the first time, a list to choose from
+armlab open                   # the last device; the first time, the simulated arm
 armlab open --choose          # always the list
 armlab open --demo            # the mock device, no hardware
 armlab open --local so101     # a device file on this computer
@@ -14,21 +14,19 @@ armlab open --remote my-jetson
 armlab open --list [--json]   # only print the choices
 ```
 
-**The first time**, the browser shows **Choose a device**: this computer, a remote device or the
-demo. The panel then opens in the same tab. If this computer has no device yet, the panel opens
-with the setup window in front of it: Ports, Cameras, Calibration, Save. After Save the window
-closes and the same panel is ready. No arm moves and no motor is powered by this: press
-**Connect** when you are ready.
+**The first time**, the panel opens on **Home** with a simulated arm. **Set up your arms** there finds the
+arms of this computer when you want to use them. For a remote device, run `armlab open --choose`. No arm
+moves and no motor is powered by this: press **Connect** when you are ready.
 
 **After that**, `armlab open` goes straight to the device you opened last. If that device is gone
 or cannot be opened, the list comes back with the reason.
 
-**Another device:** disconnect the arms, then **Settings → Device → Change device**, or run
+**Another device:** disconnect the arms, then **Settings → Arms → Change device**, or run
 `armlab open --choose`. Choosing another device on this computer stops the agent of the previous
 one, but only an agent that `armlab start` or `armlab open` started, with its arms disconnected and
 nothing being recorded. Anything else is left alone and the page says why.
 
-**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Device → Re-run setup**.
+**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Arms → Change ports or cameras**.
 Cancel goes back without changing the device file.
 
 Keep the terminal open: it holds the device list and the SSH tunnel. Ctrl-C closes both; agents
@@ -50,7 +48,8 @@ state folder.
 Without a desktop (an SSH session, no display) `armlab open` shows a menu in the terminal instead:
 Up/Down and Enter, or a numbered list where the terminal does not understand cursor keys.
 `--web` uses the page even there. `--demo`, `--local` and `--remote` open directly and never stop
-another agent. A busy port without an agent record starts nothing.
+the agent of another device you set up. An agent that an older or another copy of arm-lab started is
+replaced while no arm is connected: its panel would be the other one. A busy port without an agent record starts nothing.
 
 Two `open` or `connect` commands do not start at the same time: the second one says so and
 starts nothing. A second tunnel to the same remote agent, or on the same local port, is refused
@@ -68,7 +67,7 @@ A one-time pairing link grants access to the browser on the forwarded port.
 
 On the device, install arm-lab with LeRobot ([install.md](install.md); use the guarded
 installer on a Jetson). You can set up the arms from your laptop: the first
-`armlab connect` to a device without a device file opens the setup window in the panel, and the
+`armlab connect` to a device without a device file opens the setup in the panel, and the
 ports and cameras it finds are the ones on the device. In a terminal on the device, `armlab setup`
 does the same; `armlab doctor` checks the result.
 
@@ -84,7 +83,7 @@ Host my-jetson
 
 ## Connect from your laptop
 
-The laptop needs only `pip install arm-lab` (no LeRobot). It can run Linux, macOS or Windows
+The laptop does not need LeRobot: the small installation (`--sim`, [install.md](install.md#one-command)) is enough. It can run Linux, macOS or Windows
 (Windows 10 and 11 include the OpenSSH client). The device runs Linux or macOS: `armlab connect`
 starts the agent with POSIX shell commands, so it cannot start one on a Windows computer. With
 the arms plugged into a Windows computer, run `armlab serve` there instead.
@@ -179,9 +178,9 @@ parks the arm. Logs: `journalctl --user -u armlab`.
 
 - The agent loads LeRobot and PyTorch in the background when it starts, so it holds a few hundred
   MB even before you press Connect.
-- The preview is the main cost. Lower the rate (10 or 2 fps) or the width (320 px) in the camera's
-  **Preview** menu on a slow link or a busy CPU. Recording is not affected. The **Preview** menu
-  (and **Diagnostics → Computer**) shows the CPU load on the device.
+- The live pictures are the main cost. Lower the rate (10 or 2) or the width (320) under
+  **Live view** on Operate, on a slow link or a busy CPU. Recording is not affected.
+  **Diagnostics → Computer** shows the CPU load on the device.
 - Wi-Fi power saving can cause stutter in the preview and late status updates. On Linux you can
   turn it off for the interface (for example `sudo iw dev wlan0 set power_save off`). A wired link
   is better for recording sessions.

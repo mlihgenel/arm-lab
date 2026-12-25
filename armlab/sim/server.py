@@ -16,13 +16,16 @@ import signal
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, BinaryIO
 
 import numpy as np
 
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
-from armlab.sim import protocol, scene, units
+from armlab.installation import how_to_add
+from armlab.sim import protocol, scene, scenebuild, scenefile, units
+from armlab.sim.scenestore import read_scene
 
 log = logging.getLogger("armlab.sim.server")
 
@@ -31,10 +34,9 @@ SILENCE_TIMEOUT_S = 0.2
 MAX_CATCHUP_S = 0.05
 OVERVIEW_FPS = 30.0
 OVERVIEW_MIN_FPS = 10.0
+OVERVIEW_IDLE_FPS = 4.0  # nobody looks: only so often that the picture is not old
 OVERVIEW_MAX_AGE_S = 0.10
 SLOW_RENDER_S = 0.015
-
-_CAMERA_SOURCES = {"sim://gripper": "wrist_cam"}
 
 
 def draw_rate(camera_fps: float) -> float:
@@ -98,10 +100,9 @@ def parse_camera_specs(specs: list[str]) -> list[tuple[str, str, int, int, int]]
             raise ValueError(f"camera name {name!r} is reserved")
         if name in seen:
             raise ValueError(f"duplicate camera name {name!r}")
-        if source not in _CAMERA_SOURCES:
-            raise ValueError(
-                f"unknown sim camera source {source!r}; expected one of {sorted(_CAMERA_SOURCES)}"
-            )
+        if source not in scene.RECORDED_CAMERAS:
+            known = sorted(scene.RECORDED_CAMERAS)
+            raise ValueError(f"unknown sim camera source {source!r}; expected one of {known}")
         if "@" in dim_part:
             wh_s, fps_s = dim_part.split("@", 1)
             fps = max(1, int(fps_s))
@@ -190,6 +191,9 @@ def run_server(
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--scene", default=scene.DEFAULT_SCENE)
+    # A scene of the user, and which version of it the agent has read.
+    parser.add_argument("--scene-file", type=Path, default=None)
+    parser.add_argument("--scene-revision", default="")
     parser.add_argument("--camera", action="append", default=[])
     parser.add_argument(
         "--angle", default=scene.DEFAULT_OVERVIEW_ANGLE, choices=scene.OVERVIEW_ANGLES
@@ -205,9 +209,14 @@ def run_server(
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stderr)
 
     try:
-        scene_name = scene.validate_scene(args.scene)
+        user_scene = None
+        if args.scene_file is not None:
+            user_scene = read_scene(args.scene_file)
+            if scenefile.revision(user_scene) != args.scene_revision:
+                raise ValueError(f"the scene {args.scene!r} was changed just now; connect again")
+        table = scenebuild.setup(args.scene, user_scene)
         cameras = parse_camera_specs(args.camera)
-    except ValueError as exc:
+    except (ValueError, LookupError) as exc:
         protocol.send(out, {"type": protocol.MSG_ERROR, "message": str(exc)})
         return 1
 
@@ -218,7 +227,7 @@ def run_server(
             out,
             {
                 "type": protocol.MSG_ERROR,
-                "message": 'Simulation needs MuJoCo: pip install "arm-lab[sim]"',
+                "message": f"Simulation needs MuJoCo: {how_to_add('sim')}",
             },
         )
         return 1
@@ -227,7 +236,7 @@ def run_server(
         mujoco.set_mju_user_warning(lambda msg: log.warning("mujoco: %s", msg))
 
     render_targets: list[tuple[str, str, int, int, float, bool]] = [
-        (name, _CAMERA_SOURCES[src], w, h, draw_rate(fps), True) for name, src, w, h, fps in cameras
+        (name, table.cameras[src], w, h, draw_rate(fps), True) for name, src, w, h, fps in cameras
     ]
     render_targets.append(
         (scene.OVERVIEW_CAMERA, scene.OVERVIEW_CAMERA, 640, 480, OVERVIEW_FPS, False)
@@ -239,7 +248,7 @@ def run_server(
     log.info("sim server starting (seed=%d)", seed)
 
     try:
-        xml = scene.build_scene_xml(seed, scene=scene_name, offwidth=max_w, offheight=max_h)
+        xml = table.xml(seed, max_w, max_h)
         model = mujoco.MjModel.from_xml_string(xml)
         data = mujoco.MjData(model)
         limits = scene.joint_limits(model)
@@ -265,6 +274,12 @@ def run_server(
     for j, rad in rest_rad.items():
         data.qpos[qpos_idx[j]] = rad
     scene.hold(model, data)
+    reset_probe = mujoco.MjData(model)
+    try:
+        seed = table.begin(model, data, reset_probe, seed)
+    except scenebuild.NoPlace as exc:
+        protocol.send(out, {"type": protocol.MSG_ERROR, "message": f"the scene is full: {exc}"})
+        return 1
     mujoco.mj_forward(model, data)
 
     render_ready = threading.Event()
@@ -280,26 +295,33 @@ def run_server(
     # Command state shared with reader thread
     pending_goal: tuple[int, dict[str, float]] | None = None
     pending_ctrls: list[dict[str, Any]] = []
+    overview_watched = True  # a client that does not say it may be looking
     last_msg_at = time.monotonic()
 
     # Physics snapshot shared with renderer & sender
     applied_seq = 0
     cube_seed, cube_resets, cube_seq = seed, 0, 0  # seq: the command that put the target there
-    cube_in_bin = scene.InBin(model, scene=scene_name)
+    cube_in_bin = table.success(model)
     success = False
-    reset_probe = mujoco.MjData(model)
     active_angle = args.angle
     latest_qpos = {j: float(data.qpos[qpos_idx[j]]) for j in JOINTS}
     full_qpos = data.qpos.copy()
+    # Bodies that move freely, and where qpos has their position and turn (w, x, y, z).
+    free_bodies = {
+        model.body(int(model.jnt_bodyid[j])).name: int(model.jnt_qposadr[j])
+        for j in range(model.njnt)
+        if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE
+    }
     clock = (float(data.time), time.perf_counter())  # simulated time and the wall time it is for
     latest_frames: dict[
         str, tuple[np.ndarray, float, int, int]
     ] = {}  # name -> (rgb, copied_at, stamp, cube resets when drawn)
     sent_stamps: dict[str, int] = {}
-    rec_names = [t[0] for t in render_targets if t[5]]
+    on_gripper = scene.RECORDED_CAMERAS["sim://gripper"]
+    inset_name = next((t[0] for t in render_targets if t[5] and t[1] == on_gripper), None)
 
     def reader_loop() -> None:
-        nonlocal pending_goal, last_msg_at
+        nonlocal pending_goal, last_msg_at, overview_watched
         try:
             while not stopped.is_set():
                 msg, _ = protocol.receive(inp)
@@ -307,6 +329,7 @@ def run_server(
                 mtype = msg.get("type")
                 with cmd_lock:
                     last_msg_at = now
+                    overview_watched = bool(msg.get("watched", True))
                     if mtype == protocol.MSG_CLOSE:
                         stopped.set()
                         return
@@ -362,8 +385,8 @@ def run_server(
                     drawn_resets = cube_resets
                     angle_now = active_angle
                     rec_thumb_src = (
-                        latest_frames[rec_names[0]][0]
-                        if (not is_rec and rec_names and rec_names[0] in latest_frames)
+                        latest_frames[inset_name][0]
+                        if not is_rec and inset_name in latest_frames
                         else None
                     )
                     copied_at = time.perf_counter()
@@ -380,6 +403,8 @@ def run_server(
                 last_rendered[name] = rendered_at
                 with state_lock:
                     latest_frames[name] = (rgb, copied_at, stamps[name], drawn_resets)
+                if not is_rec and not overview_watched:
+                    fps = OVERVIEW_IDLE_FPS
                 next_due[name] = schedule_next_due(
                     next_due[name], copied_at, rendered_at, fps, is_rec
                 )
@@ -422,6 +447,9 @@ def run_server(
                 scene_now = {"seed": cube_seed, "resets": cube_resets, "seq": cube_seq}
                 scene_now["success"] = success
                 clock_now = list(clock)
+                objects_now = {
+                    name: full_qpos[at : at + 7].tolist() for name, at in free_bodies.items()
+                }
                 frames_meta: dict[str, dict[str, Any]] = {}
                 arrays: list[np.ndarray] = []
                 for name, (rgb, copied_at, stamp, resets) in list(latest_frames.items()):
@@ -444,6 +472,7 @@ def run_server(
                         "qpos": qpos_now,
                         "scene": scene_now,
                         "clock": clock_now,
+                        "objects": objects_now,
                         "frames": frames_meta,
                     },
                     *arrays,
@@ -465,7 +494,7 @@ def run_server(
         )
         return 1
 
-    scene_id = scene.compute_scene_id(scene=scene_name)
+    scene_id = table.scene_id()
     protocol.send(
         out,
         {
@@ -539,12 +568,7 @@ def run_server(
                     elif c["type"] == protocol.MSG_RESET:
                         wanted = c.get("seed")
                         if type(wanted) is int and 0 <= wanted <= scene.MAX_SEED:
-                            if scene_name == scene.DEFAULT_SCENE:
-                                used = scene.reset_cube(model, data, reset_probe, wanted)
-                            else:
-                                used = scene.reset_object(
-                                    model, data, reset_probe, wanted, scene=scene_name
-                                )
+                            used = table.reset(model, data, reset_probe, wanted)
                             if used is not None:
                                 cube_in_bin.reset()
                                 with state_lock:  # the count and the picture change together

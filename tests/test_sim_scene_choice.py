@@ -194,7 +194,7 @@ def test_start_does_not_ignore_the_scene_when_the_agent_runs(source, monkeypatch
     capsys.readouterr()
     assert main([*start, "pencil"]) == 1
     said = capsys.readouterr().err
-    assert "cube" in said and "Simulation page" in said
+    assert "cube" in said and "Operate page" in said
 
 
 def test_a_wrong_scene_does_not_stop_the_running_agent(source, monkeypatch):  # noqa: F811
@@ -221,7 +221,7 @@ def test_a_dataset_keeps_its_scene_and_another_one_does_not_continue_it(make_rig
     refused = rig.start(append=True)
     assert refused.code is ErrorCode.RANGE
     assert "in the pencil scene" in refused.message
-    assert "choose pencil on the Simulation page" in refused.message
+    assert "choose pencil on the Operate page" in refused.message
 
 
 @pytest.mark.parametrize(

@@ -56,8 +56,9 @@ class CommandType(str, Enum):
     POLICY_START = "policy_start"
     PREVIEW_SET = "preview_set"
     SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
-    SIM_SCENE = "sim_scene"  # {"scene": "cube"|"pencil"}: only the simulated arm, disconnected
+    SIM_SCENE = "sim_scene"  # {"scene": <name>}: only the simulated arm, disconnected
     SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
+    SIM_JOINTS = "sim_joints"  # {"joints": {name: value}}: only the simulated arm goes there
     CAMERA_RECONNECT = "camera_reconnect"
 
 
@@ -144,7 +145,7 @@ class EpisodeStats(BaseModel):
 
 class JobStatus(BaseModel):
     """Current job. ``phase``:
-    teleop: "approach" | "follow"; rest/park: "parking";
+    teleop: "approach" | "follow"; rest/park: "parking"; `sim_joints`: "by_hand" (PARKING);
     a trained model: "to_start" (PARKING, on the way to its start pose), then "thinking" (POLICY,
     waits for the first plan) and "running" (POLICY, ends by itself after ``duration_s``);
     recording (user-paced, no reset timer):
@@ -152,6 +153,8 @@ class JobStatus(BaseModel):
       "ready"      RESETTING  waits for the user (record_next) as long as needed, teleop runs
       "countdown"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded
       "recording"  RECORDING  frames are recorded; ends by itself after ``duration_s``
+      "review"     RESETTING  a finished take waits for a decision (``record_start`` with
+                              ``review``): record_next keeps it, record_rerecord discards it
       "saving"     SAVING     episode written in the background, follower keeps following
       "finalizing" SAVING     closing the dataset, then IDLE
 
@@ -176,6 +179,8 @@ class JobStatus(BaseModel):
     countdown_s: float | None = None
     stop_requested: bool | None = None
     last_episode: EpisodeStats | None = None  # the newest saved episode
+    take: EpisodeStats | None = None  # the finished take that waits in "review"
+    redone: int | None = None  # takes of this session that the person discarded
     cube_in_bin: bool | None = None  # now; None on a real arm or when it is not known
     failed_takes: int | None = None  # not kept by ``only_successes``; None without that option
 
@@ -204,6 +209,9 @@ class ModelStatus(BaseModel):
     attempt: str | None = None  # the last run that moved the arm: its result can be noted
     attempt_end: Literal["time", "stop", "estop", "problem"] | None = None
     attempt_s: float | None = None
+    # `trial` of its `policy_start`: the id of an evaluation round and the number of the try
+    attempt_trial: str | None = None
+    attempt_seed: int | None = None  # where the simulated objects were
 
 
 class ReplayStatus(BaseModel):
@@ -246,6 +254,12 @@ class CameraKeyStatus(BaseModel):
     age_ms: float | None = None  # age of its newest capture; None: no frame yet or not open
     problem: str | None = None  # silent for seconds: the camera needs attention
     ready: bool = False  # newest capture is fresh enough for a recording observation (200 ms)
+    # Live pictures per second; None: nobody looks (the primary one: ``StatusSnapshot.camera.fps``)
+    preview_fps: float | None = None
+    # Of a simulated camera: which one of the scene it is, as in `/api/scene3d`, and the width and
+    # height of its pictures. The panel can draw what it sees; what is recorded comes from here.
+    source: str | None = None
+    size: tuple[int, int] | None = None
 
 
 class HostStatus(BaseModel):
@@ -264,6 +278,20 @@ class HealthSampleStatus(BaseModel):
     live: bool = False
 
 
+class SwitchStatus(BaseModel):
+    """The way from the real arm to the simulated one or back, or to another simulated scene
+    (``POST /api/target``).
+
+    How it ended is kept until the next command.
+    """
+
+    id: str
+    to: Literal["sim", "real"]
+    step: Literal["stopping", "parking", "releasing", "starting", "connecting", "done", "failed"]
+    message: str | None = None  # why it failed
+    scene: str | None = None  # the arm stays the simulated one and gets this scene
+
+
 class StatusSnapshot(BaseModel):
     type: Literal["status"] = "status"
     v: int = SCHEMA_VERSION
@@ -272,9 +300,21 @@ class StatusSnapshot(BaseModel):
     state: State = State.DISCONNECTED
     mode: Literal["setup", "run"] = "run"
     sim: bool = False
+    mock: bool = False  # the demo device: no hardware
+    # How often Stop or E-STOP was pressed, by anyone. A panel that sends the next step by itself
+    # passes the number it knows to `policy_home` and `policy_start`: another one refuses them.
+    stops: int = 0
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
-    sim_scene: str | None = None  # "cube" or "pencil"; None with a real arm
+    sim_scene: str | None = None  # "cube", "pencil" or a scene of the user; None with a real arm
+    sim_scene_revision: str | None = None  # version of the user's scene that is used
+    # Whether the simulated object is in its place now; None with a real arm or when not known
+    sim_success: bool | None = None
+    sim_scene_id: str | None = None  # changes with everything that is in the scene
+    # Seed of the last `sim_reset` while the arm has not moved since; None until the objects are
+    # in their place and every camera picture shows it
+    sim_seed: int | None = None
     transitioning: bool = False
+    switch: SwitchStatus | None = None
     generation: int = 0
     hz: float | None = None
     worker_stale: bool = False
@@ -282,6 +322,8 @@ class StatusSnapshot(BaseModel):
     message: str | None = None
     # {"follower": {joint: value}, "leader": {joint: value}}
     joints: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # {joint: [lowest, highest]} that `sim_joints` can ask for; empty with a real arm
+    movable: dict[str, list[float]] = Field(default_factory=dict)
     # {"follower": {joint: degC}, "leader": {...}}
     temp_c: dict[str, dict[str, float]] = Field(default_factory=dict)
     # {"follower": volts, "leader": volts}
@@ -306,3 +348,39 @@ class StatusSnapshot(BaseModel):
     versions: dict[str, str | None] = Field(default_factory=dict)
     # Free-form measurements, e.g. {"estop_latency_ms": 3.2, "tick_p99_ms": 1.1}
     metrics: dict[str, float | None] = Field(default_factory=dict)
+
+
+class PanelStatus(StatusSnapshot):
+    """What `/ws` sends to a panel tab: the snapshot and who has control."""
+
+    operator: bool = False  # this tab has control
+    control_free: bool = False  # nobody has
+
+
+class CameraWant(BaseModel):
+    width: int = Field(ge=160, le=1280)
+    fps: int = Field(ge=1, le=30)
+
+
+class LiveWant(BaseModel):
+    """What a tab wants to see on `/ws/live`. Each message replaces the one before."""
+
+    cameras: dict[str, CameraWant] = Field(default_factory=dict)
+    joints: int = Field(default=0, ge=0, le=30)  # messages per second, 0: none
+
+
+class RobotJoint(BaseModel):
+    name: str
+    title: str
+    group: Literal["arm", "gripper", "base"]
+    unit: Literal["deg", "percent", "m_s", "deg_s"]
+
+
+class RobotDescription(BaseModel):
+    """`GET /api/robot` (armlab/robots.py)."""
+
+    kind: str
+    title: str
+    joints: list[RobotJoint]
+    model3d: str | None
+    can: list[str]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import sys
@@ -27,6 +28,7 @@ def _send_state(
     scene: dict[str, int],
     drawn: int = 0,
     clock: list[float] | None = None,
+    objects: Any = None,
 ) -> None:
     frames_meta: dict[str, dict[str, Any]] = {}
     arrays: list[np.ndarray] = []
@@ -45,6 +47,7 @@ def _send_state(
                 "frames": frames_meta,
                 "scene": scene,
                 "clock": clock,
+                "objects": objects,
             },
             *arrays,
         )
@@ -63,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--blocked-file", default="")  # no free place while this file exists
     # The cube is in the bin while this file exists; without the option nothing is said about it.
     parser.add_argument("--success-file", default="")
+    parser.add_argument("--objects", default="")  # JSON; "" for a process that does not tell
+    # Written there: whether the client says that somebody looks at the overview.
+    parser.add_argument("--watched-file", default="")
     parser.add_argument("--speed", type=float, default=1.0)  # of the physics clock
     args = parser.parse_args(argv)
 
@@ -156,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             while not stopped.is_set():
                 msg, _ = protocol.receive(inp)
+                if args.watched_file:
+                    with open(args.watched_file, "w", encoding="utf-8") as f:
+                        f.write(str(msg.get("watched")))
                 last_cmd_at = time.monotonic()
                 mtype = msg.get("type")
                 if mtype == "close":
@@ -295,7 +304,17 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             _send_state(
-                out, lock, seq_now, qpos_now, bad_cams, stamp, age_s, scene_now, drawn, clock
+                out,
+                lock,
+                seq_now,
+                qpos_now,
+                bad_cams,
+                stamp,
+                age_s,
+                scene_now,
+                drawn,
+                clock,
+                json.loads(args.objects) if args.objects else None,
             )
         except OSError:
             break

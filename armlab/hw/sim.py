@@ -14,7 +14,6 @@ import math
 import os
 import random
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
@@ -24,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from armlab import oscompat
 from armlab.config import ArmConfig, CameraConfig
 from armlab.hw import lerobot_compat
 from armlab.hw.base import (
@@ -34,7 +34,8 @@ from armlab.hw.base import (
     Health,
     Positions,
 )
-from armlab.sim import protocol, scene, units
+from armlab.sim import protocol, scene, scenefile, units
+from armlab.sim.scenestore import SceneNotFound, SceneStore
 
 log = logging.getLogger("armlab.sim")
 
@@ -42,10 +43,15 @@ STATE_TIMEOUT_S = 1.0
 START_TIMEOUT_S = 10.0
 CLOSE_TIMEOUT_S = 2.0
 PING_INTERVAL_S = 0.05
+OVERVIEW_WATCHED_S = 1.0  # somebody looks at it when it was read this recently
 
 
 class SimLost(ConnectionError):
     """The simulation subprocess died, timed out, or sent an invalid message."""
+
+
+class SceneUnusable(SimLost):
+    """The chosen scene is gone or its file is broken: no simulation was started."""
 
 
 class SimCamera:
@@ -111,7 +117,7 @@ class SimArm:
         if command is not None:
             self._command = list(command)
         else:
-            self._command = [sys.executable, "-m", "armlab.sim.server"]
+            self._command = [*oscompat.module_command("armlab.sim.server")]
             for cam_name, cam_cfg in self._camera_cfgs.items():
                 self._command += [
                     "--camera",
@@ -130,6 +136,9 @@ class SimArm:
         self._overview_angle = scene.DEFAULT_OVERVIEW_ANGLE
         self.gripper_turn = 0  # degrees, see scene.GRIPPER_TURNS
         self.scene_name = scene.DEFAULT_SCENE  # see scene.SCENES
+        # The user's scene as it was read when it was chosen or, later, when the arm connected:
+        # the file can change while the simulation runs. None for a built-in scene.
+        self.scene_file: scenefile.SceneFile | None = None
 
         self._connected = False
         self._ready = False
@@ -156,6 +165,8 @@ class SimArm:
         self._goal_rad: dict[str, float] = {j: 0.0 for j in JOINTS}
 
         self._last_qpos: dict[str, float] = {j: 0.0 for j in JOINTS}
+        self._objects: dict[str, list[float]] = {}  # name -> x y z and w x y z, with _last_qpos
+        self._overview_read_at = -math.inf
         self._last_state_at = 0.0
         self._frames: dict[str, tuple[np.ndarray, float, int]] = {}  # name -> (rgb, ts, stamp)
         self._frame_scenes: dict[str, int] = {}  # name -> cube resets when it was drawn
@@ -221,12 +232,36 @@ class SimArm:
     def scene_info(self) -> dict[str, Any]:
         """What a dataset must keep to say in which simulation it was recorded."""
         with self._lock:
-            return {
+            info = {
                 "scene": self.scene_name,
                 "scene_id": self._scene_id,
                 "mujoco": self._mujoco,
                 "gripper_turn": self.gripper_turn,
             }
+            if self.scene_file is not None:
+                info["file"] = scenefile.content(self.scene_file)
+            return info
+
+    @property
+    def scene_revision(self) -> str | None:
+        file = self.scene_file
+        return None if file is None else scenefile.revision(file)
+
+    @property
+    def scene_check_failed(self) -> str | None:
+        """Why the task of the user's scene cannot be done, if a check of this version said so."""
+        revision = self.scene_revision
+        kept = None if revision is None else SceneStore().kept_check(revision)
+        if kept is None or kept["ok"]:
+            return None
+        why = next((p.get("message") for p in kept["problems"] if p.get("blocking")), None)
+        return f"This scene does not pass its check. {why or ''}".rstrip()
+
+    @property
+    def scene_objects(self) -> tuple[str, str]:
+        """What is picked up and what it is put in, as messages call them."""
+        file = self.scene_file
+        return scene.objects(self.scene_name) if file is None else (file.task.put, file.task.into)
 
     @property
     def dev(self) -> SimRobot:
@@ -264,11 +299,23 @@ class SimArm:
             self._pending_ctrls.clear()
             self._goal_rad = {j: 0.0 for j in JOINTS}
             self._last_qpos = {j: 0.0 for j in JOINTS}
+            self._objects = {}
             self._last_state_at = 0.0
             self._frames.clear()
             self._frame_scenes.clear()
             self._last_observed_stamps.clear()
             self.dup_frames = 0
+
+        user_scene = []
+        if self.scene_file is not None:
+            store = SceneStore()
+            try:
+                self.scene_file = store.get(self.scene_name)
+            except (LookupError, ValueError) as exc:
+                why = f'The scene "{self.scene_name}" cannot be used. {exc} Choose another scene.'
+                raise SceneUnusable(why) from exc
+            file, revision = store.file(self.scene_name), scenefile.revision(self.scene_file)
+            user_scene = ["--scene-file", str(file), "--scene-revision", revision]
 
         root = str(Path(__file__).resolve().parents[2])
         py_path = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
@@ -280,6 +327,7 @@ class SimArm:
                 *("--angle", self._overview_angle),
                 *("--gripper-turn", str(self.gripper_turn)),
                 *("--scene", self.scene_name),
+                *user_scene,
             ]
         )
         try:
@@ -331,6 +379,7 @@ class SimArm:
 
         with self._lock:
             self._connected = True
+            self._goal_rad = dict(self._last_qpos)  # it holds the pose that it starts in
             self._last_state_at = time.perf_counter()
             if self._overview_angle != scene.DEFAULT_OVERVIEW_ANGLE:
                 self._enqueue_ctrl(protocol.MSG_ANGLE, {"angle": self._overview_angle})
@@ -343,7 +392,8 @@ class SimArm:
         self.overview.disconnect()
         if self.camera is not None:
             self.camera[1].disconnect()
-        self.disconnect_extra_cameras(self.camera[0] if self.camera else None)
+        for cam in self.extra_cameras.values():
+            cam.disconnect()
 
         with self._cond:
             self._closing = True
@@ -407,6 +457,22 @@ class SimArm:
             limits = dict(self._limits_rad)
         return units.radians_to_positions(qpos, limits)
 
+    def live_pose(self) -> dict[str, dict[str, Any]] | None:
+        """The arm and the objects at one moment, for showing: a held object must not shake in the
+        gripper. Rounded, so that what lies still stays equal. None: not connected."""
+        with self._lock:
+            if not self._connected or self._lost is not None:
+                return None
+            qpos, limits, objects = self._last_qpos, self._limits_rad, self._objects
+        follower = units.radians_to_positions(qpos, limits)
+        return {
+            "follower": {joint: round(value, 2) for joint, value in follower.items()},
+            "objects": {
+                name: [*(round(v, 5) for v in place[:3]), *(round(v, 4) for v in place[3:])]
+                for name, place in objects.items()
+            },
+        }
+
     def write_goal(self, action: Positions) -> Positions:
         self._require_alive()
         current = self.read_positions()
@@ -440,6 +506,12 @@ class SimArm:
             self._unacked.append((self._seq, time.perf_counter()))
             self._cond.notify_all()
         return sent
+
+    def goal_positions(self) -> Positions:
+        """Where the arm was sent last. It can be elsewhere: the gripper on what it holds."""
+        self._require_alive()
+        with self._lock:
+            return units.radians_to_positions(self._goal_rad, self._limits_rad)
 
     def _enqueue_ctrl(
         self, msg_type: str, extra: dict[str, Any] | None = None, *, replace: bool = True
@@ -495,12 +567,16 @@ class SimArm:
                 self._cond.notify_all()
 
     def set_scene(self, name: str) -> None:
-        """Choose what is on the table, for later connections."""
-        scene.validate_scene(name)
+        """Choose what is on the table, for later connections. ValueError: there is no such
+        scene, or its file cannot be used."""
+        try:
+            file = None if name in scene.SCENES else SceneStore().get(name)
+        except SceneNotFound as exc:
+            raise ValueError(str(exc)) from None
         with self._lock:
             if self._proc is not None:
                 raise RuntimeError("the scene cannot change while the sim arm is connected")
-            self.scene_name = name
+            self.scene_name, self.scene_file = name, file
 
     def reset_scene(self, seed: int | None = None) -> int:
         """Put the cube in the place of ``seed`` (random without one); the arm does not move.
@@ -557,14 +633,15 @@ class SimArm:
                 obs[key] = frame
         return obs
 
-    def connect_extra_cameras(self, primary: str | None) -> dict[str, str]:
-        for cam in self.extra_cameras.values():
-            cam.connect()
-        return {}
+    def open_extra_camera(self, key: str) -> None:
+        self.extra_cameras[key].connect()
 
-    def disconnect_extra_cameras(self, primary: str | None) -> None:
-        for cam in self.extra_cameras.values():
-            cam.disconnect()
+    def close_extra_camera(self, key: str) -> None:
+        self.extra_cameras[key].disconnect()
+
+    def extra_camera(self, key: str) -> SimCamera:
+        """The pictures of a camera other than the primary one."""
+        return self.extra_cameras[key]
 
     def camera_ages(self) -> dict[str, float | None]:
         if self.camera is None:
@@ -583,6 +660,8 @@ class SimArm:
 
     def _camera_frame(self, name: str) -> tuple[np.ndarray | None, float | None]:
         with self._lock:
+            if name == "overview":
+                self._overview_read_at = time.monotonic()
             entry = self._frames.get(name)
             if entry is None:
                 return None, None
@@ -652,6 +731,8 @@ class SimArm:
                         msg = {"type": protocol.MSG_GOAL, "seq": seq, "positions": pos}
                     else:
                         msg = {"type": protocol.MSG_PING}
+                    looked = time.monotonic() - self._overview_read_at < OVERVIEW_WATCHED_S
+                    msg["watched"] = looked  # drawn less often while nobody looks
                 protocol.send(stream, msg)
                 last_sent = time.monotonic()
         except OSError as exc:
@@ -663,20 +744,20 @@ class SimArm:
     def _read_loop(self) -> None:
         proc = self._proc
         assert proc is not None and proc.stdout is not None
-        stream = proc.stdout
-        try:
-            with stream:
+        # The process ends when its output closes, and the other thread sees that: the reason is
+        # told before.
+        with proc.stdout as stream:
+            try:
                 while True:
                     msg, data = protocol.receive(stream)
                     self._handle_message(msg, data)
-        except EOFError:
+            except EOFError:
+                reason = "sim process closed its output"
+            except Exception as exc:  # noqa: BLE001
+                reason = f"sim protocol error: {exc}"
             if self._log_thread is not None:
                 self._log_thread.join(timeout=0.2)
-            self._mark_lost("sim process closed its output")
-        except Exception as exc:  # noqa: BLE001
-            if self._log_thread is not None:
-                self._log_thread.join(timeout=0.2)
-            self._mark_lost(f"sim protocol error: {exc}")
+            self._mark_lost(reason)
 
     def _handle_message(self, msg: dict[str, Any], data: bytes) -> None:
         mtype = msg.get("type")
@@ -750,6 +831,17 @@ class SimArm:
         ):
             raise ValueError(f"invalid sim state clock: {clock_raw!r}")
 
+        objects_raw = msg.get("objects")
+        if objects_raw is None:  # an older process
+            objects_raw = {}
+        if type(objects_raw) is not dict or not all(
+            type(place) is list
+            and len(place) == 7
+            and all(type(v) in (int, float) and math.isfinite(v) for v in place)
+            for place in objects_raw.values()
+        ):
+            raise ValueError(f"invalid sim state objects: {objects_raw!r}")
+
         frames_meta = msg.get("frames") or {}
         if not isinstance(frames_meta, dict):
             raise ValueError("sim state frames must be a dict")
@@ -779,7 +871,7 @@ class SimArm:
             drawn[name] = int(meta.get("scene", 0))
 
         with self._cond:
-            self._last_qpos = qpos
+            self._last_qpos, self._objects = qpos, objects_raw
             if not self._has_state:
                 self._goal_rad = dict(qpos)
                 self._has_state = True

@@ -140,6 +140,55 @@ def test_a_run_follows_the_model_and_ends_in_place(rig):
     assert client.forgotten
 
 
+TRIAL = "0123456789ab/7"
+
+
+def test_a_run_says_for_which_try_of_a_round_it_was(rig):
+    load(rig)
+    go_to_start(rig)
+    assert isinstance(begin(rig, seconds=1, trial=TRIAL), Ack)
+    assert rig.wait_for(lambda s: s.policy.attempt is not None, timeout=4)
+    assert rig.worker.snapshot().policy.attempt_trial == TRIAL
+    go_to_start(rig)
+    assert isinstance(begin(rig, seconds=1), Ack)
+    assert rig.wait_for(lambda s: s.policy.attempt is not None, timeout=4)
+    assert rig.worker.snapshot().policy.attempt_trial is None
+
+
+@pytest.mark.parametrize(
+    "trial", ["", "abc", "0123456789ab/", "0123456789ab/12345", 7, TRIAL + " "]
+)
+def test_a_wrong_name_of_a_try_starts_nothing(rig, trial):
+    load(rig)
+    go_to_start(rig)
+    reply = begin(rig, trial=trial)
+    assert isinstance(reply, ErrorMsg) and reply.code is ErrorCode.RANGE
+    assert rig.state is State.IDLE
+
+
+def test_a_real_arm_cannot_be_started_with_the_place_of_a_simulated_object(rig):
+    load(rig)
+    go_to_start(rig)
+    reply = begin(rig, trial=TRIAL, seed=5)
+    assert isinstance(reply, ErrorMsg) and rig.state is State.IDLE
+
+
+def test_a_stop_from_anywhere_is_counted_and_holds_back_what_was_on_its_way(rig):
+    """Run all of one tab: a Stop of another tab must not be followed by its next command."""
+    load(rig)
+    seen = rig.worker.snapshot().stops
+    assert isinstance(rig.cmd(C.POLICY_HOME, model="0123456789ab", stops=seen), Ack)
+    rig.worker.request_stop("other tab").result(timeout=1)
+    assert rig.worker.snapshot().stops == seen + 1 and rig.state is State.IDLE
+    late = rig.cmd(C.POLICY_HOME, model="0123456789ab", stops=seen)
+    assert isinstance(late, ErrorMsg) and late.code is ErrorCode.BUSY and rig.state is State.IDLE
+    go_to_start(rig)
+    assert isinstance(begin(rig, stops=seen), ErrorMsg) and rig.state is State.IDLE
+    assert isinstance(begin(rig, stops=seen + 1), Ack)
+    rig.worker.request_estop("e").result(timeout=1)
+    assert rig.worker.snapshot().stops == seen + 2
+
+
 def test_the_model_looks_again_as_often_as_asked(rig):
     client = load(rig)
     go_to_start(rig)

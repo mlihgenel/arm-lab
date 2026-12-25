@@ -11,13 +11,14 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from armlab.config import ArmConfig, CameraConfig
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
 from armlab.hw.sim import SimArm, build_sim
-from armlab.sim import protocol, server, units
+from armlab.sim import protocol, scene, server, units
 
 
 def _wait_until(pred, timeout: float = 4.0, step: float = 0.02) -> None:
@@ -43,6 +44,67 @@ def test_parse_cameras_rejects_overview_and_unknown_sources():
         server.parse_camera_specs(["front:/dev/video0:640x480@30"])
 
 
+def test_two_cameras_send_the_wrist_and_the_whole_table():
+    mujoco = pytest.importorskip("mujoco")
+    cfg = ArmConfig(
+        type="sim", id="sim_follower", port="sim://follower", expected_voltage=(11.5, 13.5)
+    )
+    sizes = {"wrist": ("sim://gripper", 320, 240), "front": ("sim://scene", 640, 480)}
+    cams = {
+        name: CameraConfig(type="sim", path=path, width=w, height=h, fps=30)
+        for name, (path, w, h) in sizes.items()
+    }
+    arm, _ = build_sim(cfg, cams)
+    arm.connect()
+    try:
+        arm.open_extra_camera("front")
+        seen = arm.observe()
+        assert seen["wrist"].shape == (240, 320, 3) and seen["front"].shape == (480, 640, 3)
+        seed = arm.scene_seed
+        qpos = dict(arm._last_qpos)
+    finally:
+        arm.disconnect(torque_off=True)
+    # The recorded picture is the plain scene: no ring, no line and no inset of the table view.
+    model = mujoco.MjModel.from_xml_string(scene.build_scene_xml(seed, offwidth=640, offheight=480))
+    data = mujoco.MjData(model)
+    for joint, value in qpos.items():
+        data.joint(joint).qpos[0] = value
+    mujoco.mj_forward(model, data)
+    with mujoco.Renderer(model, height=480, width=640) as drawn:
+        drawn.update_scene(data, camera=scene.RECORDED_CAMERAS["sim://scene"])
+        same = drawn.render()
+    different = (np.abs(seen["front"].astype(int) - same.astype(int)).max(axis=2) > 12).mean()
+    assert different < 0.01
+
+
+def test_the_small_picture_in_the_table_view_is_that_of_the_wrist():
+    pytest.importorskip("mujoco")
+    cfg = ArmConfig(
+        type="sim", id="sim_follower", port="sim://follower", expected_voltage=(11.5, 13.5)
+    )
+    cams = {
+        name: CameraConfig(type="sim", path=path, width=640, height=480, fps=30)
+        for name, path in {"front": "sim://scene", "wrist": "sim://gripper"}.items()
+    }
+    arm, _ = build_sim(cfg, cams)
+    arm.connect()
+    try:
+        arm.open_extra_camera("wrist")
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None)
+        first = arm.overview.latest_timestamp()
+        _wait_until(lambda: arm.overview.latest_timestamp() > first)  # the first may have none
+        shown, seen = arm.overview.read_latest(2000)[0], arm.observe()
+    finally:
+        arm.disconnect(torque_off=True)
+    (width, height), edge = scene.INSET_SIZE, scene.INSET_MARGIN + scene.INSET_BORDER
+    left = 640 - scene.INSET_SPAN[0] + scene.INSET_BORDER
+    small = shown[edge : edge + height, left : left + width].astype(int)
+    ys = np.linspace(0, 479, height, dtype=int)
+    xs = np.linspace(0, 639, width, dtype=int)
+    away = {name: np.abs(small - seen[name][np.ix_(ys, xs)]).mean() for name in cams}
+    assert away["wrist"] < 3 < away["front"], away
+
+
 def test_missing_mujoco_sends_clear_error_message(monkeypatch):
     real_import = builtins.__import__
 
@@ -58,7 +120,7 @@ def test_missing_mujoco_sends_clear_error_message(monkeypatch):
     buf.seek(0)
     msg, _ = protocol.receive(buf)
     assert msg["type"] == "error"
-    assert 'Simulation needs MuJoCo: pip install "arm-lab[sim]"' in msg["message"]
+    assert 'Simulation needs MuJoCo: pip install "arm-lab[sim] @ git+https' in msg["message"]
 
 
 def test_pyproject_package_data_includes_sim_assets():
@@ -589,5 +651,45 @@ def test_mujoco_angle_switch_pip_depth_cue_and_reconnect_persistence():
         _wait_until(lambda: arm.overview.latest_timestamp() is not None, timeout=3.0)
         ov_reconn, _ = arm.overview.read_latest(500)
         assert np.mean(np.abs(ov_reconn.astype(float) - ov_top.astype(float))) < 5.0
+    finally:
+        arm.disconnect(torque_off=True)
+
+
+def test_the_place_of_the_cube_is_sent_and_moves_with_a_reset():
+    pytest.importorskip("mujoco")
+    arm, _ = _sim_arm_with_cameras()
+    arm.connect()
+    try:
+        arm.reset_scene(20)
+        _wait_until(lambda: arm.scene_ready and arm.scene_seed is not None)
+        x, y, yaw = scene.sample_pose(arm.scene_seed)
+        told = arm.live_pose()
+        assert told is not None
+        place = told["objects"]["cube"]
+        assert place[:2] == pytest.approx([x, y], abs=0.001)
+        assert abs(place[3]) == pytest.approx(abs(math.cos(yaw / 2)), abs=0.01)
+    finally:
+        arm.disconnect(torque_off=True)
+
+
+def test_the_overview_is_drawn_often_only_for_a_viewer():
+    pytest.importorskip("mujoco")
+    arm, _ = _sim_arm_with_cameras()
+    arm.connect()
+
+    def drawn(seconds: float, *, look: bool) -> int:
+        stamps, end = set(), time.monotonic() + seconds
+        while time.monotonic() < end:
+            if look:
+                arm.overview.read_latest(1000)
+            stamps.add(arm.overview.latest_timestamp())
+            time.sleep(0.005)
+        return len(stamps)
+
+    try:
+        _wait_until(lambda: arm.overview.latest_timestamp() is not None)
+        idle = drawn(1.5, look=False)
+        assert 3 <= idle <= 9  # still fresh enough to begin with
+        assert drawn(1.5, look=True) > 1.5 * idle
     finally:
         arm.disconnect(torque_off=True)

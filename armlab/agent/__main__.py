@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from armlab import config, oscompat, paths
 from armlab.cli.daemon import STOP_TOKEN_ENV, check_scene, update_agent_record
-from armlab.config import DEFAULT_PORT, load_safety, port_number
+from armlab.config import load_safety, port_number
 
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
@@ -149,7 +149,8 @@ def add_serve_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--scene",
         default=None,
-        help="what is on the simulated table: cube or pencil (with --sim; it is kept)",
+        help="what is on the simulated table: cube, pencil or one of your scenes "
+        "(with --sim; it is kept)",
     )
     p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
@@ -171,14 +172,19 @@ def _want_browser(choice: bool | None) -> bool:
     )
 
 
-def _agent_server(config, on_started):
+def _agent_server(config, on_started, release, stop):
     """uvicorn.Server that returns after a SIGTERM/SIGINT instead of dying.
 
     uvicorn (0.29+) catches the signal, shuts the server down, then raises the same signal again
     with the original handler. For SIGTERM that default action kills the process at once, so
     the ``finally`` below never parked the arm or released the torque: after `armlab stop`'s
     signal fallback, a systemd stop or a plain `kill`, the follower stayed locked in place.
+
+    ``release`` (park the arm, let go of the hardware) runs while the server still answers: the
+    arm moves, so the panel's E-STOP must reach it. A second Ctrl-C runs ``stop``: the arm is not
+    parked, a recording is still written. A third one leaves without waiting.
     """
+    import asyncio
     import contextlib
     import signal
     import threading
@@ -186,11 +192,34 @@ def _agent_server(config, on_started):
     import uvicorn
     from uvicorn.server import HANDLED_SIGNALS
 
+    log = logging.getLogger("armlab.agent")
+
     class AgentServer(uvicorn.Server):
         async def startup(self, sockets=None):
             await super().startup(sockets=sockets)
             if self.started:
                 on_started()
+
+        again = 0  # Ctrl-C after the end began, however it began
+
+        def handle_exit(self, sig, frame):
+            if self.should_exit and sig == signal.SIGINT:
+                self.again += 1
+                self.force_exit = self.again > 1
+            self.should_exit = True
+
+        async def shutdown(self, sockets=None):
+            work = threading.Thread(target=release, name="armlab-release", daemon=True)
+            work.start()
+            told = False
+            while work.is_alive() and not self.force_exit:
+                if self.again:
+                    if not told:
+                        log.warning("stopping the arm; Ctrl-C once more leaves without waiting")
+                        told = True
+                    stop()  # each time: the park may begin only after the first one
+                await asyncio.sleep(0.05)
+            await super().shutdown(sockets=sockets)
 
         @contextlib.contextmanager
         def capture_signals(self):
@@ -203,7 +232,7 @@ def _agent_server(config, on_started):
             finally:
                 for sig, handler in original.items():
                     signal.signal(sig, handler)
-            # deliberately no signal.raise_signal(): serve() goes on to park the arm
+            # deliberately no signal.raise_signal(): serve() goes on to clean up
 
     return AgentServer(config)
 
@@ -228,38 +257,32 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
     safety_path = args.safety or paths.user_safety_file()
     try:
-        if getattr(args, "sim", False) and entry is None:
-            raise ValueError(
-                "--sim requires a device profile; use --device sim or run armlab setup"
-            )
-        device = (
-            config.selected_device(entry.path, sim=getattr(args, "sim", False)) if entry else None
-        )
-        if device and device.is_sim and not config.sim_available():
+        device = config.selected_device(entry.path, sim=getattr(args, "sim", False))
+        if device.is_sim and not config.sim_available():
             raise ValueError(config.SIM_INSTALL)
         safety = load_safety(safety_path)
         if (scene := getattr(args, "scene", None)) is not None:
             from armlab.sim import settings as sim_settings
 
-            check_scene(scene, bool(device and device.is_sim))
+            check_scene(scene, device.is_sim)
             sim_settings.save(paths.sim_settings_file(entry), scene=scene)
     except (ValidationError, ValueError, OSError) as exc:  # YAML errors are ValueErrors
         p.error(f"cannot start: {exc}")  # a message, not a traceback
     log.info(
         "device file %s; safety %s; logs %s",
-        entry.path if entry else "first-time setup",
+        entry.path,
         safety_path or "built-in defaults",
         log_dir or "off",
     )
-    port = args.port or (device.server.port if device else DEFAULT_PORT)
-    host = device.server.host if device else "127.0.0.1"
+    port = args.port or device.server.port
+    host = device.server.host
     mock_setup = getattr(args, "mock_setup", False)
-    if mock_setup and device is not None:
+    if mock_setup and not paths.needs_setup():
         p.error("--mock-setup requires an empty device configuration")
 
     faults: frozenset[str] = frozenset()
     if args.mock_fault:
-        if not (mock_setup or (device and device.is_mock)):
+        if not (mock_setup or device.is_mock):
             p.error("--mock-fault only works with mock devices")
         from armlab.hw.mock import parse_faults
 
@@ -269,7 +292,6 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             p.error(str(exc))
 
     from armlab.agent.runtime import AgentRuntime
-    from armlab.setupmode import MockBench, Wizard
 
     # Set by `armlab start` for `armlab stop`; removed so child processes do not inherit it.
     stop_token = os.environ.pop(STOP_TOKEN_ENV, None)
@@ -277,19 +299,14 @@ def serve(p: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     def identity_changed(entry, mode, generation):
         update_agent_record(entry, mode, generation, port=port, token=stop_token, sim=runtime.sim)
 
-    if entry is not None:
-        runtime = AgentRuntime.running(
-            entry,
-            safety,
-            faults,
-            on_mode_change=identity_changed,
-            sim=bool(device and device.is_sim),
-        )
-    else:
-        wizard = MockBench().wizard(persist_mock=True) if mock_setup else Wizard()
-        runtime = AgentRuntime(
-            wizard=wizard, safety=safety, faults=faults, on_mode_change=identity_changed
-        )
+    runtime = AgentRuntime.running(
+        entry,
+        safety,
+        faults,
+        on_mode_change=identity_changed,
+        sim=device.is_sim,
+        mock_bench=mock_setup,
+    )
     return serve_runtime(
         runtime,
         host=host,
@@ -333,6 +350,16 @@ def serve_runtime(
     )
     credential = panel.key_file(port)
     key_written = False
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        released = True
+        runtime.shutdown()
+
+    def stop() -> None:
+        if runtime.mode_info()["mode"] == "run":  # setup moves nothing by itself
+            runtime.request_stop("exit")
 
     def on_started() -> None:
         nonlocal key_written
@@ -369,7 +396,7 @@ def serve_runtime(
         log.warning("OpenCV missing: camera preview will not work")
     oscompat.raise_open_file_limit()
     install_gc_monitor()
-    freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on the Orin
+    freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on a Jetson Orin
     # Windows: 1 ms timer resolution for the 60 Hz loop until the arm is parked (oscompat).
     with oscompat.high_res_timer():
         try:
@@ -396,8 +423,10 @@ def serve_runtime(
                     timeout_graceful_shutdown=2,
                 ),
                 on_started,
+                release,
+                stop,
             )
-            # Same path as SIGTERM/Ctrl-C: uvicorn stops, then the worker parks the arm below.
+            # Same path as SIGTERM/Ctrl-C: the worker parks the arm, then uvicorn stops.
             app.state.request_exit = lambda: setattr(server, "should_exit", True)
             if exit_on_stdin:
                 from armlab.setupserver import exit_when_closed
@@ -420,7 +449,8 @@ def serve_runtime(
                 except (OSError, ValueError):
                     log.warning("could not remove the local panel credential")
             sessions.clear()
-            runtime.shutdown()
+            if not released:  # the server never started
+                runtime.shutdown()
     return 0
 
 

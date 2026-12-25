@@ -180,6 +180,9 @@ class MockArm:
         self.goal.update(sent)
         return sent
 
+    def goal_positions(self) -> Positions:
+        return dict(self.goal)
+
     def read_health(self) -> Health:
         self._log("read_health")
         voltage = self.voltage_v
@@ -207,19 +210,19 @@ class MockArm:
                     raise CameraFrameError(f"camera {key!r}: {exc}", key) from exc
         return obs
 
-    def connect_extra_cameras(self, primary: str | None) -> dict[str, str]:
-        """Like the real arm: the cameras after the primary one are opened separately."""
-        failed: dict[str, str] = {}
-        for key, camera in self.extra_cameras.items():
-            if "open_fails" in camera.faults:
-                failed[key] = "mock camera cannot be opened"
-            else:
-                camera.connect()
-        return failed
+    def open_extra_camera(self, key: str) -> None:
+        """Like the real arm: the cameras after the primary one are opened one by one."""
+        camera = self.extra_cameras[key]
+        if "open_fails" in camera.faults:
+            raise ConnectionError("mock camera cannot be opened")
+        camera.connect()
 
-    def disconnect_extra_cameras(self, primary: str | None) -> None:
-        for camera in self.extra_cameras.values():
-            camera.disconnect()
+    def close_extra_camera(self, key: str) -> None:
+        self.extra_cameras[key].disconnect()
+
+    def extra_camera(self, key: str) -> MockCamera:
+        """The pictures of a camera other than the primary one."""
+        return self.extra_cameras[key]
 
     def camera_ages(self) -> dict[str, float | None]:
         """Seconds since each configured camera's newest capture (None: no frame)."""

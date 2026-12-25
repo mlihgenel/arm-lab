@@ -5,6 +5,10 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
+import signal
+import subprocess
+import sys
 
 import pytest
 
@@ -42,6 +46,7 @@ def _fake_started_agent(monkeypatch, on_start=lambda args: None):
         on_start(args)
         entry, port = daemon._resolve(args)
         record = {"pid": 1, "port": port, "device": entry.name, "device_path": str(entry.path)}
+        record["copy"] = daemon.this_copy()
         return 0
 
     monkeypatch.setattr(daemon, "_read_pid", lambda: record)
@@ -51,13 +56,13 @@ def _fake_started_agent(monkeypatch, on_start=lambda args: None):
 def test_ssh_aliases_read_text_only_and_skip_patterns_comments_and_negations(tmp_path):
     config = tmp_path / "ssh_config"
     config.write_text(
-        "Host orin jetson.lab\n  User x\nHost *\nHost -oProxyCommand=evil dev-?\n"
-        "  host Orin\nHost !bad ok_1\nHost lab # test rack\nHost=eq-host\n"
+        "Host jetson jetson.lab\n  User x\nHost *\nHost -oProxyCommand=evil dev-?\n"
+        "  host Jetson\nHost !bad ok_1\nHost lab # test rack\nHost=eq-host\n"
         'Host named !named\nHost \'quoted\' "also"\nMatch exec "touch /tmp/x"\n'
         "Include other_config\n"
     )
     assert launcher.ssh_aliases(config) == [
-        "orin", "jetson.lab", "Orin", "ok_1", "lab", "eq-host"
+        "jetson", "jetson.lab", "Jetson", "ok_1", "lab", "eq-host"
     ]  # fmt: skip
     assert launcher.ssh_aliases(tmp_path / "missing") == []
     assert not (tmp_path / "x").exists()
@@ -66,15 +71,15 @@ def test_ssh_aliases_read_text_only_and_skip_patterns_comments_and_negations(tmp
 def test_choices_show_devices_remotes_ssh_aliases_and_the_demo(cfg):
     (cfg / "config" / "devices").mkdir()
     (cfg / "config" / "devices" / "so101.yaml").write_text("name: so101\n")
-    (cfg / "config" / "remotes.yaml").write_text("orin:\n  ssh: me@orin.local\n")
+    (cfg / "config" / "remotes.yaml").write_text("jetson:\n  ssh: me@jetson.local\n")
     ssh = cfg / "ssh_config"
-    ssh.write_text("Host orin\nHost gpu-box\n")
+    ssh.write_text("Host jetson\nHost gpu-box\n")
     items = launcher.choices(ssh)
     got = [(c.kind, c.name, c.source) for c in items]
     assert ("local", "so101", "") in got
-    assert ("remote", "orin", "remotes.yaml") in got
+    assert ("remote", "jetson", "remotes.yaml") in got
     assert ("remote", "gpu-box", "ssh config") in got
-    assert got.count(("remote", "orin", "ssh config")) == 0  # a saved name hides its alias
+    assert got.count(("remote", "jetson", "ssh config")) == 0  # a saved name hides its alias
     assert got[-1] == ("demo", "mock", "")
     assert all(c.name != "mock" for c in items if c.kind == "local")
     # targets.yaml is where datasets go, not a device to open
@@ -114,7 +119,9 @@ def test_a_running_agent_for_another_device_is_refused_and_left_alone(cfg, monke
 def test_a_running_agent_for_the_same_device_is_reused(cfg, monkeypatch):
     opened = []
     monkeypatch.setattr(
-        daemon, "_read_pid", lambda: {"pid": 1, "port": 8123, "device": "mock", "device_path": MOCK}
+        daemon,
+        "_read_pid",
+        lambda: {"pid": 1, "port": 8123, "device_path": MOCK, "copy": daemon.this_copy()},
     )
     monkeypatch.setattr(daemon, "start", lambda a: pytest.fail("a second agent was started"))
     monkeypatch.setattr(panel, "run", lambda a: opened.append(a.port) or 0)
@@ -124,10 +131,10 @@ def test_a_running_agent_for_the_same_device_is_reused(cfg, monkeypatch):
 def test_remote_hands_over_to_connect_with_the_chosen_name(cfg, monkeypatch):
     seen = []
     monkeypatch.setattr(remote, "run", lambda a: seen.append(a) or 0)
-    assert launcher.run(args(remote="orin", port=8001, local_port=8002)) == 0
+    assert launcher.run(args(remote="jetson", port=8001, local_port=8002)) == 0
     a = seen[0]
     assert (a.host, a.port, a.local_port, a.no_start, a.stop_on_exit) == (
-        "orin", 8001, 8002, False, False
+        "jetson", 8001, 8002, False, False
     )  # fmt: skip
 
 
@@ -220,27 +227,27 @@ def test_remote_only_options_are_refused_for_local_choices(cfg, capsys):
     assert "--remote" in capsys.readouterr().err
 
 
-def test_a_computer_without_a_device_offers_setup(cfg, monkeypatch):
+def test_a_computer_without_a_device_offers_the_simulated_arm_and_setup(cfg, monkeypatch):
     items = launcher.choices(cfg / "none")
-    assert [c.kind for c in items][:1] == ["setup"]
+    assert [c.kind for c in items][:2] == ["local", "setup"]
     from armlab.cli import setup as setup_cmd
 
     ran = []
     monkeypatch.setattr(setup_cmd, "run", lambda a: ran.append(a) or 0)
-    assert launcher.run(args(), ask=lambda _q: "1") == 0 and ran
+    assert launcher.run(args(), ask=lambda _q: "2") == 0 and ran
 
 
 @pytest.mark.parametrize(
     "yaml_text",
     [
-        "orin:\n  ssh: [a, b]\n",
-        "orin:\n  device: [x]\n",
-        "orin:\n  port: nope\n",
-        "orin:\n  port: 70000\n",
-        "orin:\n  activate: [a]\n",
-        "orin: 5\n",
-        "orin:\n  ssh: -oProxyCommand=x\n",
-        "orin:\n  ssh: a b\n",
+        "jetson:\n  ssh: [a, b]\n",
+        "jetson:\n  device: [x]\n",
+        "jetson:\n  port: nope\n",
+        "jetson:\n  port: 70000\n",
+        "jetson:\n  activate: [a]\n",
+        "jetson: 5\n",
+        "jetson:\n  ssh: -oProxyCommand=x\n",
+        "jetson:\n  ssh: a b\n",
         "42: {ssh: a}\n'42': {ssh: b}\n",
     ],
 )
@@ -249,7 +256,7 @@ def test_bad_remote_profiles_are_errors_in_both_the_menu_and_connect(cfg, capsys
     assert launcher.run(args(list=True)) == 2
     assert "remotes.yaml" in capsys.readouterr().err
     connect = argparse.Namespace(
-        host="orin", remote_env=None, device=None, port=None, local_port=None,
+        host="jetson", remote_env=None, device=None, port=None, local_port=None,
         no_start=False, stop_on_exit=False, no_browser=True,
     )  # fmt: skip
     assert remote.run(connect) == 2
@@ -266,7 +273,7 @@ def test_a_numeric_profile_name_means_the_same_in_the_menu_and_in_connect(cfg):
 
 
 def test_connect_refuses_a_remote_agent_that_runs_another_device(cfg, monkeypatch, capsys):
-    (cfg / "config" / "remotes.yaml").write_text("orin:\n  device: so101\n")
+    (cfg / "config" / "remotes.yaml").write_text("jetson:\n  device: so101\n")
     calls = []
     monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(remote, "_port_free", lambda port: True)
@@ -283,7 +290,7 @@ def test_connect_refuses_a_remote_agent_that_runs_another_device(cfg, monkeypatc
     )
     monkeypatch.setattr(remote.subprocess, "Popen", lambda argv: pytest.fail("a tunnel was opened"))
     connect = argparse.Namespace(
-        host="orin", remote_env=None, device=None, port=None, local_port=None,
+        host="jetson", remote_env=None, device=None, port=None, local_port=None,
         no_start=False, stop_on_exit=False, no_browser=True,
     )  # fmt: skip
     assert remote.run(connect) == 1
@@ -429,11 +436,15 @@ def test_last_choice_is_a_kind_and_a_name_checked_again(cfg):
         assert launcher.last_choice() is None, bad
 
 
-def test_a_first_setup_is_remembered_as_the_device_it_saved(cfg):
+@pytest.mark.parametrize("before", [("setup", "setup"), ("local", None)])
+def test_what_was_opened_before_the_arms_were_set_up_is_their_device_later(cfg, before):
+    """`setup`: remembered by an earlier version."""
     for old in paths.devices_dir().glob("*.yaml"):
         old.unlink()
-    launcher.remember("setup", "setup")
-    assert launcher.last_choice() is None  # not finished: ask again
+    practice = paths.practice_device().name
+    launcher.remember(before[0], before[1] or practice)
+    last = launcher.last_choice()
+    assert (last.kind, last.name) == ("local", practice)
     paths.devices_dir().mkdir(parents=True, exist_ok=True)
     mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
     (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
@@ -493,6 +504,9 @@ def test_only_an_idle_identified_agent_is_stopped_for_another_device(
 
     monkeypatch.setattr(daemon, "_read_pid", lambda: running)
     monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: status)
+    now = [0.0]  # one that says nothing is waited for, but only once in all
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(launcher.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
     monkeypatch.setattr(daemon, "stop", stop)
     monkeypatch.setattr(daemon, "start", start)
     monkeypatch.setattr("armlab.oscompat.port_free", lambda port: True)
@@ -507,38 +521,257 @@ def test_only_an_idle_identified_agent_is_stopped_for_another_device(
         with pytest.raises(launcher.LaunchError), launcher.local_launch(demo, None, switch=True):
             pass
     assert bool(stops) is stopped
+    assert now[0] < 2 * (launcher.BUSY_TIMEOUT_S + 1)  # two openings
 
 
-def test_setup_starts_the_agent_without_a_device_and_reuses_it(cfg, monkeypatch):
+@pytest.fixture
+def nothing_set_up(cfg):
     for old in paths.devices_dir().glob("*.yaml"):
         old.unlink()
-    running, started = None, []
+    return paths.practice_device()
 
-    def start(a):
-        nonlocal running
-        started.append((a.device, a.mock_setup))
-        running = {"pid": 1, "port": 8000, "device": None, "device_path": None, "mode": "setup"}
+
+class Recorded:
+    """The agent of this computer, as its record and its status describe it."""
+
+    def __init__(self, monkeypatch, record=None, state="DISCONNECTED"):
+        self.record, self.state = record, state
+        self.started, self.stopped = [], 0
+        monkeypatch.setattr(daemon, "_read_pid", lambda: self.record)
+        monkeypatch.setattr(daemon, "start", self.start)
+        monkeypatch.setattr(daemon, "stop", self.stop)
+        monkeypatch.setattr(daemon, "status_json", self.status)
+
+    def status(self, _port, timeout=1):
+        return {"state": self.state, "sim": self.record["sim"]}
+
+    def start(self, a):
+        self.started.append((a.device, a.sim, a.mock_setup))
+        self.record = {
+            "pid": 1, "port": 8000, "device_path": a.device, "sim": a.sim, "mode": "run",
+            "copy": daemon.this_copy(), "stop_token": "t",
+        }  # fmt: skip
         return 0
 
-    monkeypatch.setattr(daemon, "_read_pid", lambda: running)
-    monkeypatch.setattr(daemon, "start", start)
-    monkeypatch.setattr("armlab.oscompat.port_free", lambda port: True)
-    with pytest.raises(launcher.LaunchError), launcher.local_launch(None, None):
+    def stop(self, _args):
+        self.stopped += 1
+        self.record = None
+        return 0
+
+
+def test_without_a_device_the_simulated_arm_opens_and_is_used_again(nothing_set_up, monkeypatch):
+    agent = Recorded(monkeypatch)
+    for reused in (False, True):
+        with launcher.local_launch(None, None, mock_setup=True) as ready:
+            assert (ready.entry, ready.reused) == (nothing_set_up, reused)
+    sim = nothing_set_up.name == "sim"
+    assert agent.started == [(str(nothing_set_up.path), sim, True)]
+
+
+@pytest.mark.parametrize("switch", [False, True], ids=["the same device", "another device"])
+def test_an_agent_too_busy_to_answer_at_once_is_waited_for(nothing_set_up, monkeypatch, switch):
+    """In the first minute after an installation the agent still loads its libraries."""
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(None, None):
         pass
-    for _ in range(2):
-        with launcher.local_launch(None, None, setup=True, mock_setup=True) as ready:
-            assert ready.entry is None
-    assert started == [(None, True)]
+    if switch:
+        paths.devices_dir().mkdir(parents=True, exist_ok=True)
+        mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+        (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    silent = [None, None]
+    monkeypatch.setattr(
+        daemon,
+        "status_json",
+        lambda port, timeout=1: silent.pop() if silent else agent.status(port),
+    )
+    monkeypatch.setattr(launcher.time, "sleep", lambda _s: None)
+    with launcher.local_launch("bench" if switch else None, None, switch=switch) as ready:
+        assert ready.reused is not switch
+    assert not silent and agent.stopped == int(switch)
 
 
-def test_an_agent_of_an_unknown_device_is_not_taken_for_setup(cfg, monkeypatch):
-    for old in paths.devices_dir().glob("*.yaml"):
-        old.unlink()
-    record = {"pid": 1, "port": 8000, "device": None, "device_path": None}  # no mode recorded
-    monkeypatch.setattr(daemon, "_read_pid", lambda: record)
-    monkeypatch.setattr(daemon, "status_json", lambda port, timeout=1: {"state": "IDLE"})
+def test_an_agent_that_never_answers_is_left_alone_after_a_while(nothing_set_up, monkeypatch):
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(None, None):
+        pass
+    now = [0.0]
+    monkeypatch.setattr(daemon, "status_json", lambda _port, timeout=1: None)
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(launcher.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    with pytest.raises(launcher.LaunchError, match="Cannot verify"):
+        with launcher.local_launch(None, None):
+            pass
+    assert launcher.BUSY_TIMEOUT_S <= now[0] < launcher.BUSY_TIMEOUT_S + 2 and not agent.stopped
+
+
+def test_a_first_setup_that_is_open_is_found_again(nothing_set_up, monkeypatch):
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(None, None):
+        agent.record["mode"] = "setup"
+    with launcher.local_launch(None, None) as ready:
+        assert ready.reused
+
+
+@pytest.mark.parametrize("copy", [None, "/elsewhere/armlab 0.1.0"], ids=["older", "another"])
+def test_an_agent_of_another_arm_lab_is_replaced_when_no_arm_is_connected(cfg, monkeypatch, copy):
+    """It would show the panel of that other one: a new start page, then the old panel."""
+    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
+    agent = Recorded(monkeypatch)
+    with launcher.local_launch(demo, None):
+        pass
+    agent.record["copy"] = copy
+    with launcher.local_launch(demo, None) as ready:
+        assert not ready.reused
+    assert agent.stopped == 1 and len(agent.started) == 2
+
+
+def test_an_agent_of_another_arm_lab_keeps_a_connected_arm(cfg, monkeypatch):
+    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
+    agent = Recorded(monkeypatch, state="IDLE")
+    with launcher.local_launch(demo, None):
+        pass
+    agent.record["copy"] = "/elsewhere/armlab 0.1.0"
     with (
-        pytest.raises(launcher.LaunchError, match="left alone|not changed"),
-        launcher.local_launch(None, None, setup=True),
+        pytest.raises(launcher.LaunchError, match="another copy of arm-lab.*[Dd]isconnect"),
+        launcher.local_launch(demo, None, switch=True),
     ):
         pass
+    assert agent.stopped == 0
+
+
+@pytest.mark.parametrize("same", [True, False], ids=["another copy", "another device"])
+def test_an_agent_in_setup_is_never_stopped_by_itself(nothing_set_up, monkeypatch, same):
+    """An arm that is being calibrated is limp, and a person holds it. The state does not tell."""
+    agent = Recorded(monkeypatch)
+    sim = nothing_set_up.name == "sim"
+    status = {"state": "DISCONNECTED", "mode": "setup"}
+    monkeypatch.setattr(
+        daemon, "status_json", lambda _port, timeout=1: {**status, "sim": agent.record["sim"]}
+    )
+    agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=sim, mock_setup=False))
+    if same:
+        agent.record["copy"] = "/elsewhere/armlab 0.1.0"
+    else:
+        paths.devices_dir().mkdir(parents=True, exist_ok=True)
+        mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+        (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    wanted = None if same else "bench"
+    with pytest.raises(launcher.LaunchError), launcher.local_launch(wanted, None, switch=True):
+        pass
+    assert agent.stopped == 0
+    status["mode"] = "run"  # the same agent when its setup is over
+    with launcher.local_launch(wanted, None, switch=True):
+        assert agent.stopped == 1
+
+
+def test_an_agent_that_changes_its_arm_is_never_stopped_by_itself(nothing_set_up, monkeypatch):
+    """On the way from the real arm to the simulated one it is disconnected for a moment."""
+    agent = Recorded(monkeypatch)
+    agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=False, mock_setup=False))
+    status = {"state": "DISCONNECTED", "sim": False, "switch": {"step": "starting"}}
+    monkeypatch.setattr(daemon, "status_json", lambda _port, timeout=1: status)
+    assert launcher._stop_for_switch(agent.record, 0) is False and agent.stopped == 0
+    status["switch"] = {"step": "done"}
+    assert launcher._stop_for_switch(agent.record, 0) is True and agent.stopped == 1
+
+
+def test_an_agent_of_an_unknown_device_is_left_alone(nothing_set_up, monkeypatch):
+    sim = nothing_set_up.name == "sim"  # the made-up arm where MuJoCo is not installed
+    record = {"pid": 1, "port": 8000, "device": None, "device_path": None, "sim": sim}
+    agent = Recorded(monkeypatch, record, state="IDLE")
+    with (
+        pytest.raises(launcher.LaunchError, match="left alone|not changed"),
+        launcher.local_launch(None, None),
+    ):
+        pass
+    assert agent.stopped == 0
+
+
+def test_the_first_open_needs_no_choice(cfg, nothing_set_up, monkeypatch):
+    """Home comes at once. The list is for a computer where more than one device could be meant."""
+    first = launcher.first_choice()
+    assert (first.kind, first.name) == ("local", nothing_set_up.name)
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    assert launcher.first_choice().name == "bench"
+    (paths.devices_dir() / "other.yaml").write_text(mock, encoding="utf-8")
+    assert launcher.first_choice() is None
+    launcher.remember("local", "other")
+    assert launcher.first_choice().name == "other"
+
+
+def test_a_device_whose_simulation_is_on_is_opened_as_it_is(cfg, monkeypatch):
+    """The panel changes between the two; opening it again is no reason to refuse."""
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    file = paths.devices_dir() / "bench.yaml"
+    file.write_text(mock, encoding="utf-8")
+    agent = Recorded(monkeypatch, state="IDLE")
+    with launcher.local_launch(str(file), None):
+        agent.record["sim"] = True
+    with launcher.local_launch(str(file), None) as ready:
+        assert ready.reused
+    agent.record["sim"] = False  # asked for the simulation, while the real arm is on
+    with pytest.raises(launcher.LaunchError), launcher.local_launch(str(file), None, sim=True):
+        pass
+    assert agent.stopped == 0
+
+
+@pytest.mark.parametrize("state, replaced", [("DISCONNECTED", True), ("IDLE", False)])
+def test_the_simulated_arm_makes_room_for_arms_set_up_since(
+    nothing_set_up, monkeypatch, state, replaced
+):
+    """`armlab setup` in a terminal, while the panel was open on the simulated arm."""
+    agent = Recorded(monkeypatch, state=state)
+    with launcher.local_launch(None, None):
+        pass
+    mock = (paths.BUILTIN_DEVICES / "mock.yaml").read_text(encoding="utf-8")
+    paths.devices_dir().mkdir(parents=True, exist_ok=True)
+    (paths.devices_dir() / "bench.yaml").write_text(mock, encoding="utf-8")
+    if replaced:
+        with launcher.local_launch(None, None) as ready:
+            assert ready.entry.name == "bench" and not ready.reused
+    else:
+        with pytest.raises(launcher.LaunchError), launcher.local_launch(None, None):
+            pass
+    assert agent.stopped == replaced
+
+
+def test_the_same_version_installed_again_is_another_copy(tmp_path, monkeypatch):
+    package = tmp_path / "armlab"
+    (package / "cli").mkdir(parents=True)
+    init = package / "__init__.py"
+    init.write_text("")
+    monkeypatch.setattr(daemon, "__file__", str(package / "cli" / "daemon.py"))
+    os.utime(init, (1_000, 1_000))
+    before = daemon.this_copy()
+    assert daemon.this_copy() == before
+    os.utime(init, (2_000, 2_000))
+    assert daemon.this_copy() != before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX keeps an ended child for its parent")
+def test_stop_sees_that_the_agent_ended_while_armlab_open_is_still_there(cfg, monkeypatch, capsys):
+    """`armlab open` started the agent and stays in its terminal: the ended agent is kept for it."""
+    parent = subprocess.Popen(
+        [sys.executable, "-c",
+         "import subprocess, sys; c = subprocess.Popen(['sleep', '60']); print(c.pid, flush=True);"
+         "sys.stdin.read()"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        pid = int(parent.stdout.readline())
+        monkeypatch.setattr(daemon, "AGENT_COMMAND", " sleep ")
+        record = {"pid": pid, "port": 8123, "stop_token": "t"}
+        record["identity"] = oscompat.process_identity(pid, " sleep ")
+        daemon.pid_file().parent.mkdir(parents=True, exist_ok=True)
+        daemon.pid_file().write_text(json.dumps(record))
+        monkeypatch.setattr(daemon, "status_json", lambda *a, **k: None)
+        monkeypatch.setattr(
+            daemon, "request_shutdown", lambda *a: os.kill(pid, signal.SIGTERM) is None
+        )
+        assert daemon.stop(argparse.Namespace(timeout=5)) == 0
+        assert "Stopped." in capsys.readouterr().out and not daemon.pid_file().exists()
+    finally:
+        parent.communicate()

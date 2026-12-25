@@ -140,7 +140,7 @@ const setupMixin = {
     // Each setup generation starts with a fresh wizard, prefilled by the selected profile.
     async enterSetup() {
       this.setupReturnHash = location.hash && location.hash !== "#/setup" ? location.hash : `#/${this.page}`;
-      this.setupWasRerun = Boolean(this.cfg.setup_cancel);
+      this.setupWasRerun = Boolean(this.cfg.setup_profile);
       this.setupOpening = false;
       this.setupBeginError = "";
       this.setupExit = "";
@@ -242,7 +242,7 @@ const setupMixin = {
       const same = s.devices.find((d) => d.same_arms);
       if (!s.updateName) s.updateName = (same || s.devices.find((d) => d.name === r.default) || s.devices[0] || {}).name || "";
       if (same && s.mode === "new" && !s.saved) s.mode = "update";
-      if (this.cfg?.setup_cancel) { s.mode = "update"; s.updateName = this.cfg.setup_profile.name; }
+      if (this.cfg?.setup_profile) { s.mode = "update"; s.updateName = this.cfg.setup_profile.name; }
     },
 
     setupApply(data) {
@@ -563,7 +563,7 @@ const setupMixin = {
       this.setupCalShow(null);
       this.$nextTick(() => document.querySelector(".setup-cal")?.scrollIntoView({ block: "nearest" }));
     },
-    async setupCalStart() { await this.setupCalCall("/api/setup/calibrate/start", { role: this.setup.cal.role }); },
+    async setupCalStart() { await this.setupCalCall("/api/setup/calibrate/start", { role: this.setup.cal.role, stops: this.status.stops }); },
     async setupCalHome() { await this.setupCalCall("/api/setup/calibrate/home"); },
     async setupCalFinish() { await this.setupCalCall("/api/setup/calibrate/finish"); },
     async setupCalSave() {
@@ -632,11 +632,11 @@ const setupMixin = {
       calPose = { follower: Object.create(null), leader: Object.create(null), moving: "" };
     },
     // K3a: write a calibration file to the motors (the follower goes limp while torque is off).
-    async setupWriteFile(role, id) {
+    async setupWriteFile({ role, id, path }) {
       const s = this.setup;
       s.writing[role] = true;
       s.checkError[role] = "";
-      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id }, 60000);
+      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id, path, stops: this.status.stops }, 60000);
       s.writing[role] = false;
       s.writeAsk = null;
       if (!r.ok) { s.checkError[role] = r.error; return; }

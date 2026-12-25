@@ -3,27 +3,57 @@
 ## Requirements
 
 - Linux, macOS or Windows (64-bit). See [Notes per operating system](#notes-per-operating-system).
-- Python 3.10 or newer. Use 3.12 for a new install; see [Which Python?](#which-python) below.
+- Python 3.10 to 3.13, unless you use the [one command](#one-command), which brings it; see
+  [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
-- For real arms: LeRobot with the Feetech extra. `pip install "arm-lab[lerobot]"` picks the
-  right release for your Python. arm-lab does not need LeRobot for the mock device or on a
-  laptop that only connects to an edge device.
+- For real arms: LeRobot. The `lerobot` extra of arm-lab installs the right release for your Python.
+  The demo, and a laptop that only connects to another computer, do not need it.
 
 ## Pick a route
 
-| You have | Route | Section |
-|---|---|---|
-| A laptop or desktop, new install, real arms or demo | `pip install "arm-lab[lerobot]"` (demo and remote control only: without the extra) | [Install with pip or uv](#install-with-pip-or-uv) |
-| An environment where LeRobot already works | `pip install -e .` into it, without the extra | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
-| A Jetson or another edge device with its own PyTorch | `scripts/safe-install.sh`, which lists versions and stops before pip moves a protected package | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+| You have | Go to |
+|---|---|
+| A Mac or a Linux computer | [One command](#one-command) |
+| Windows | [Windows](#windows) |
+| An environment where LeRobot already works | [One command](#one-command), or [by hand](#into-an-existing-lerobot-environment) |
+| A Jetson or another edge device with its own PyTorch | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+
+## One command
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh
+```
+
+[install.sh](../install.sh) installs for your user alone, without `sudo`:
+
+1. It looks at the computer, the free space and whether arm-lab runs, and stops with the reason if something
+   does not fit. Nothing is downloaded before that.
+2. If an environment is active that has a LeRobot which arm-lab can use, it asks whether to use it. Then it adds
+   only what is missing and changes no version there. Otherwise it makes an environment of its own, and leaves
+   yours alone.
+3. It downloads [uv](https://docs.astral.sh/uv/) if you do not have it. uv brings Python 3.12, LeRobot, PyTorch and
+   the simulation. On Linux without an NVIDIA card it takes the PyTorch for the processor, which saves about 2.5 GB.
+4. It puts `armlab` into `~/.local/bin`, and that folder on your `PATH` if it is missing there.
+5. It loads the libraries once. macOS checks each of them the first time, which takes a minute or two; without
+   this step you would wait for it when the panel opens.
+
+| Added to the end: `sh -s -- ...` | |
+|---|---|
+| `--sim` | without LeRobot and PyTorch: the demo, the simulated arm and `armlab connect` |
+| `--here` | into the active environment, without asking |
+| `--separate` | into an environment of its own, without asking |
+| `--uninstall` | remove arm-lab; settings, datasets and models stay. After `--here`: `--uninstall --here` |
+
+Run it again to update: disconnect the arm and run `armlab stop` first. To go from `--sim` to everything, run it
+without `--sim`. To read the script before it runs, download it, and start it with `sh install.sh`.
 
 ## Which Python?
 
 arm-lab supports two LeRobot release lines, because LeRobot 0.5 and newer need Python 3.12
 while some edge devices are tied to an older Python:
 
-| Your Python | LeRobot installed by `arm-lab[lerobot]` | Typical use |
+| Your Python | LeRobot installed by the `lerobot` extra | Typical use |
 |---|---|---|
 | 3.12 or 3.13 | 0.7.x | new installs on a laptop, desktop or Raspberry Pi OS Trixie |
 | 3.10 or 3.11 | 0.4.x (0.4.4 or newer) | Jetson with JetPack 6 (Python 3.10), Raspberry Pi OS Bookworm (3.11) |
@@ -33,32 +63,46 @@ If LeRobot is already installed, arm-lab uses that release when it is one of the
 (an existing 0.4 environment on Python 3.12 is fine). `armlab doctor` shows which line you have
 and what to change when the combination does not work.
 
-## Install with pip or uv
+## With pip
 
-> [!NOTE]
-> `arm-lab` is not published on PyPI yet. Install directly from GitHub (`pip install "arm-lab[lerobot] @ git+https://github.com/mlihgenel/arm-lab.git"`) or from a local clone below.
-
-One command once published (or replace `arm-lab` with `.` inside a local clone):
+arm-lab is not on PyPI, so `pip install arm-lab` does not work: the commands name this repository, and need
+git. Make an environment of its own first. Many systems refuse `pip install` outside of one.
 
 ```bash
-pip install "arm-lab[lerobot]"
-# or, in a fresh environment with uv
-uv venv --python 3.12 && uv pip install "arm-lab[lerobot]"
+python3.12 -m venv arm-lab-env         # python3.13, 3.11 or 3.10 work too
+source arm-lab-env/bin/activate        # do this again in every new terminal
+pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 ```
 
-Without the extra, arm-lab installs only its own small dependencies (FastAPI, uvicorn, pydantic,
-PyYAML, numpy, pyserial). That is enough for the mock device and for `armlab connect`.
+Windows has [its own commands](#windows). With uv, `uv venv --python 3.12 arm-lab-env` also gets Python 3.12 if
+you do not have it, and `uv pip install` takes the place of `pip install`.
+
+What stands in the brackets decides what else is installed:
 
 | Extra | Adds |
 |---|---|
-| `lerobot` | `lerobot[feetech]` for real arms and dataset recording |
+| `lerobot` | LeRobot with the driver of the arms, and PyTorch: for real arms and for recording datasets |
+| `sim` | MuJoCo and OpenCV: for the simulated arm ([usage.md](usage.md#simulation)) |
 | `dev` | pytest, ruff, httpx, OpenCV (see [development.md](development.md)) |
 
-To install from a source checkout instead:
+Without any extra (`pip install "arm-lab @ git+https://github.com/mlihgenel/arm-lab.git"`), arm-lab is small.
+That is enough for `armlab connect` and for the demo; its camera picture needs OpenCV, which `sim` and
+`lerobot` bring.
+
+To update later, install arm-lab again by force, and then anything new that it needs. A plain
+`pip install --upgrade` can leave the old code in place. In the second line, name the extras that you installed
+before: `[lerobot,sim]`, `[sim]` or none. If an agent runs, finish with `armlab restart`.
+
+```bash
+pip install --force-reinstall --no-deps "arm-lab @ git+https://github.com/mlihgenel/arm-lab.git"
+pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
+```
+
+To work from a copy of the source instead:
 
 ```bash
 git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
-pip install -e ".[lerobot]"
+pip install -e ".[lerobot,sim]"
 ```
 
 ## Into an existing LeRobot environment
@@ -152,11 +196,19 @@ while the arms and recording run on the CPU either way.
 Windows 10 or 11, 64-bit. In PowerShell:
 
 ```powershell
-uv venv --python 3.12              # or: py -3.12 -m venv .venv
-.venv\Scripts\activate
-uv pip install "arm-lab[lerobot]"  # or: pip install "arm-lab[lerobot]"
-armlab setup
-armlab doctor
+winget install --id astral-sh.uv       # then open a new PowerShell
+uv tool install --managed-python --python 3.12 "arm-lab[lerobot,sim] @ https://github.com/mlihgenel/arm-lab/archive/refs/heads/main.zip"
+uv tool update-shell                   # then open a new PowerShell
+armlab open
+```
+
+uv brings Python and an environment of its own. To update, run `armlab stop`, and then the second line with
+`--force --reinstall-package arm-lab --refresh-package arm-lab` after `install`. With pip instead:
+
+```powershell
+py -3.12 -m venv arm-lab-env
+arm-lab-env\Scripts\activate       # refused? run first: Set-ExecutionPolicy -Scope Process RemoteSigned
+pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 ```
 
 - The arms appear as COM ports (`COM3`, `COM4`, ...). Windows normally installs a driver for the
@@ -180,16 +232,20 @@ armlab doctor
 armlab open
 ```
 
-Your browser shows **Choose a device**. Pick this computer, then go through Ports, Cameras,
-Calibration and Save in the window in front of the panel. The panel is ready when the window
-closes; press **Connect** to power the arms. The next `armlab open` goes straight there.
+Your browser shows **Home**, with a simulated arm. Every page works with it, so nothing has to be set up
+before you look around.
+
+When you want to use your arms, choose **Set up your arms** on Home (also in **Settings → Arms**, and when
+you choose **Real arm** on Operate). Go through Ports, Cameras, Calibration and Save. You can leave at any
+time, and calibrate an arm later: it cannot be connected before that. Afterwards open **Operate** and press
+**Connect** to power the arms.
 [remote.md](remote.md) covers remote devices and changing the device.
 
 On a computer without a browser, `armlab setup` asks the same questions in the terminal.
 
 ## Calibration
 
-The setup window calibrates an arm step by step (**Calibration**). If you already have LeRobot
+The setup calibrates an arm step by step (**Calibration**). If you already have LeRobot
 calibration files, setup finds them and you can skip this. You can also calibrate with LeRobot
 itself, for example:
 
@@ -204,8 +260,8 @@ files are stored in LeRobot's calibration folder (by default
 folder in the device file (`armlab setup` asks for them).
 
 When you connect, arm-lab compares the calibration file with the values in the motors. If they
-differ, the panel shows the differences and does not move anything. It can write the file's
-calibration to the motors, but only after you confirm in the panel.
+differ, the panel shows the differences (**Diagnostics → Arms**) and does not move anything. It can write
+the file's calibration to the motors, but only after you confirm in the panel.
 
 When both arms have calibration files, setup and `armlab doctor` also compare their joint
 ranges and warn if one arm covers noticeably less of a joint than the other (20° or more on a
@@ -228,7 +284,7 @@ a command as administrator for you. For scripts and the panel, `armlab doctor --
 same checks as data: `ok`, the counts, and a list of `{id, status, name, detail, fix}` with
 stable ids such as `follower_port`. The exit code is 1 when a check fails.
 
-In the panel, open **Diagnostics → Computer**, expand **Installation checks** and press **Run checks**. The report comes
+In the panel, open **Diagnostics → Computer** and press **Run checks** under **Installation checks**. The report comes
 from the agent’s computer, including the port it actually uses. The panel caches the result for
 30 seconds and masks local paths and credentials. Use the terminal command for exact local paths.
 

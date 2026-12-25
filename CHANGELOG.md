@@ -9,17 +9,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Drive a simulated SO-101 follower with your leader arm on the new Simulation page (or with `armlab start --sim`), with the optional `arm-lab[sim]` packages. A table with a cube and a bin is shown from behind, from the side or from above, and **Reset scene** puts the cube in a new place without disconnecting. **Scene** (or `--scene pencil`) puts a pencil and a holder on the table instead.
-- Record in simulation from the Record page: the cube gets a new place before every episode, the dataset has the structure of a real SO-101's and is marked **Sim**, and simulated and real episodes are never mixed in one dataset. The page shows whether the cube is in the bin, and **Keep only successful episodes** leaves out the episodes that end without it.
+- **One command installs everything** on macOS and Linux (`install.sh`): Python, LeRobot and versions that work together, in an environment of its own, without `sudo`. The same line updates arm-lab.
+- **A new panel.** It opens wherever the old one did (`armlab open`, `panel`, `connect`, `setup --web`). The old panel is still at `/old` in this version and will be removed in the next one; bookmarks of its pages open the matching new ones.
+  - **Home** says what the next step is, beside a large 3D arm that you can turn and let wave, bow or dance while no arm is connected; only the drawing moves. **Operate** drives the real and the simulated arm in one place, with a large 3D view or camera, and changes between them in one step: the real arm goes to its rest pose and lets go first, and never connects by itself.
+  - **Record** has a countdown and clock large enough to read from the arm, **Rehearse** to try the length of an episode without recording, and shows each episode before it is saved if you want.
+  - **Run** has **evaluation rounds**: one to four models get the same tries in a mixed order, and the report says how often each worked, why tries failed, and whether the difference can be chance. In the simulation **Run all** does the tries by itself.
+  - The **episode viewer** in Datasets plays every camera, the arm in 3D and a chart for each joint (command and measured) on one timeline.
+  - **Training** compares two to four trainings in one chart. **Diagnostics** says what is wrong and where to go on, and makes a report for a helper.
+- Move the simulated arm without a leader arm: each joint has a slider on the Operate page. Stop and the emergency stop hold it at once, and a real arm is never moved this way.
+- Drive a simulated SO-101 follower with your leader arm on the Operate page (or with `armlab start --sim`), with the optional `arm-lab[sim]` packages. A table with a cube and a bin is shown from behind, from the side or from above, and **Reset scene** puts the cube in a new place without disconnecting. **Scene** (or `--scene pencil`) puts a pencil and a holder on the table instead.
+- Record in simulation from the Record page: the cube gets a new place before every episode, the dataset has the structure of a real SO-101's and is marked **Sim**, and simulated and real episodes are never mixed in one dataset. The page shows whether the object is in its place, and **Keep only successful episodes** leaves out the episodes that end without it.
+- A device with two cameras also has two in the simulation: the one on the gripper and one that sees the whole table. Both are shown, recorded and generated.
+- Simulate your own scene: a YAML file in the data folder (`scenes/<name>.yaml`) says what is on the table, where it begins and what the task is. It is chosen like the built-in scenes or with `--scene <name>`; a mistake in the file is named with its field. A scene has at most 20 objects and 20 containers. It has a light (`studio`, `workshop`, `dusk`) with shadows and a table of oak, white, felt or steel; the built-in scenes look as before. Merging datasets whose scenes look different gives a warning. The Scenes page lists, copies and checks scenes, and has an editor in which they are put together with the mouse or the keyboard, and a connected simulated arm can change its scene; nothing is recorded in a scene whose check says that the task cannot be done. Every dataset keeps the scene it was recorded in. See [docs/configuration.md](docs/configuration.md#scenes-of-your-own).
 - Make simulated episodes without a person with `armlab sim generate`: a program does the task with places, look and physics that differ from episode to episode, and only episodes that pass every check are kept. Activity shows the progress.
 - Replay a recorded episode on the simulated arm from the dataset's page: the arm gets the recorded goals again, with the cube where it was in a simulated episode. The real arm is never moved by a replay.
-- Find issues by tab in Diagnostics and run installation checks under Computer.
-- Edit preview, recording rate, dataset folders, trash and the per-training spending limit in Settings (with automatic backups and confirmation for raising the limit or emptying the trash); view SSH targets and safety thresholds read-only.
+- Run the installation checks in Diagnostics, under Computer.
+- Edit preview, recording rate, dataset folders, trash and the per-training spending limit in Settings (with automatic backups and confirmation for raising the limit or emptying the trash); see SSH computers and safety thresholds.
 - Preview and import LeRobot v3.0 datasets from a folder or Hugging Face in the panel or with `armlab dataset import`.
 - See the agent's Hugging Face account in Settings and review the account and visibility before uploading.
 - Sign in to Hugging Face in Settings with a short code that you approve on huggingface.co, and sign out. The token never passes through the panel. With older clients the panel shows the command to run instead.
 - A training that might outlast the Hugging Face login is refused before it costs anything.
-- View local upload status in Datasets and check the Hub on request.
+- See in Datasets whether this copy is the uploaded one, and check the Hub on request.
 - Compute a SHA-256 digest of the transfer payload with `armlab dataset revision`.
 - See whether datasets can be merged, and every reason why not, with `armlab dataset compare`. It changes nothing.
 - Merge datasets into a new one on the Datasets page or with `armlab dataset merge`: the panel shows whether they fit together before it starts. The originals stay as they are, every episode keeps where it came from, and a model trained on real and simulated episodes starts where the real arm did.
@@ -29,28 +39,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Train ACT on Hugging Face Jobs from an uploaded dataset, in the panel or with `armlab train`: the most it can cost is shown and approved first, and the model is checked on the Hub.
 - Follow a training on its own page: a progress bar, its loss and L1 charts, the learning rate, how long it has run, about what it has cost, an estimate of the time left, and warnings when it will not finish within its time limit or its loss is no longer a number. `armlab train status` prints the same without the chart.
 - See the models of your trainings on the Training page, also those started on another computer. Continue a training from its newest checkpoint, or train a model on other data; the result is a new model. In a terminal: `armlab train models` and `--from`.
-- Run a trained model on the arm from the new Run page: it is downloaded once, the arm goes to where the recordings began, and Stop, the emergency stop and the health checks work as in teleop. Whether each try worked is kept with the model.
+- Run a trained model on the arm from the Run page: it is downloaded once, the arm goes to where the recordings began, and Stop, the emergency stop and the health checks work as in teleop. Whether each try worked is kept with the model.
 - See advisory motion warnings for still joints, an arm that did not follow, and duplicate episodes in recording and dataset checks.
 - Warn in `armlab doctor` and setup when one arm's calibration file covers noticeably less of a joint than the other arm's file.
 
 ### Changed
 
+- A new logo: the A of LAB is the gripper of the SO-101, holding a cube.
+- `armlab open` and `armlab start` say when a start takes long, and wait up to two minutes for it: the first start in a new LeRobot environment is slow. `install.sh` does this slow part itself, and `armlab open` waits for an agent that is still too busy to answer.
+- `armlab stop` no longer waits minutes for an agent that has ended while the `armlab open` that started it is still in its terminal.
 - The simulated arm follows its goals as late as a real SO-101 (about 0.1 s). This makes it a new version of the scene: recordings made in the earlier one cannot be continued.
 - The panel takes control by itself when it opens and no other tab has it. **Take control** is only needed when another tab had it.
-- Start recording while teleop runs: the arm holds still while the dataset opens, then follows the leader again. When **Start recording** is closed, the reason is written under it.
-- The Models and Jobs pages are now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.
+- Start recording while teleop runs: the arm holds still while the dataset opens, then follows the leader again. When **Start recording** cannot be pressed, the page says why.
+- The Jobs page is now Training (your trainings, their models and one form for a new training) and Activity (uploads, copies and other background work, with progress bars). Old addresses lead to the new pages.
 - The menu shows how many background tasks are waiting or running, and a notice tells when one ends while another page is open.
-- The panel has a new look: larger text and buttons, menu icons, and whether this tab has control shown in the top bar on every page.
-- Control fits one screen: one large button for the next step (Connect, then Start teleop) with Stop always beside it, and the camera's preview settings in a menu. A double click on Connect cannot start teleop.
-- Datasets has a search and a filter, and one label per dataset. Each dataset has its own page with an overview, upload and copy, and edit; its main button is the next step, Upload or Train. Episodes to delete are chosen by clicking their numbers.
-- A timing problem names its episode and what was measured, and the Edit tab marks it.
-- Record shows what is missing with the button that solves it, enlarges camera and arm while recording, and says at the end how many episodes the dataset has.
-- Setup is one window that fits the screen: each step says what is missing, the arms are shown as pictures, and an emergency stop is on every step.
+- One large button is always the next step (Connect, then Start teleop), with Stop beside it. A double click on Connect cannot start teleop.
+- Datasets has a search and filters, and one state per dataset. Episodes to delete are chosen by clicking their numbers.
+- Episodes with a timing problem are marked, with what was measured.
+- Record shows what is missing, where possible with the button that solves it, and says at the end how many episodes the dataset has.
+- Each step of the setup says what is missing, and an emergency stop is on every step.
 - Calibration compares both arms with their files by itself, shows the joint you are moving in orange, and will not finish before every joint has moved.
-- The device list marks the device used last, and starts with setup when there is no device yet. When a device cannot be opened, the list stays and offers to try again.
+- `armlab open` goes straight to Home. Without a device it starts on the simulated arm; the setup is a choice on Home, on Operate and in Settings, can be left at any time, and can leave the calibration for later.
+- Settings has a section **Arms**: it calibrates one arm alone, without going through ports and cameras again.
+- After the setup Home says what is next.
+- The device list marks the device used last. When a device cannot be opened, the list stays and offers to try again.
 
 ### Fixed
 
+- `armlab open` no longer uses an agent of another copy of arm-lab, which showed that copy's panel. It is replaced when no arm is connected; otherwise a message says what to do.
+- A second camera that stops is reopened by itself, like the first one; before, it came back only after disconnecting the arms. While a recording is open it waits for your **Reopen**.
+- The emergency stop and Stop work while the agent closes: the arm goes to its rest pose then, but the panel was already cut off. The arm is now also held before a recording is closed, instead of after it.
+- A camera that hangs no longer holds up Disconnect.
+- An emergency stop that the agent made by itself, because its control loop was held up, says so.
+- The agent's warnings, such as a warm motor or a dataset with problems, are shown on every page.
+- The emergency stop works with any number of panel tabs open. With the camera shown in six tabs of one browser, the browser held the request back. Tabs in the background now let go of the camera, and at most four tabs of a browser show it.
 - Job logs and `armlab send --hub` show the torchcodec traceback as one line too.
 - A trained model that was deleted from the Hub is no longer checked again and again.
 - The Training page asks every 30 seconds instead of every 5 while Hugging Face refuses or does not answer.

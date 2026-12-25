@@ -1,7 +1,7 @@
 """Keep Python's cyclic garbage collector from freezing the agent.
 
 With torch + LeRobot imported the process tracks ~400k objects, and a full (generation 2) collection
-took 321 ms on the Orin. During it every thread stops: the control loop, the web server and the
+took 321 ms on a Jetson Orin. During it every thread stops: the control loop, the web server and the
 camera stream (measured: worker stall 337 ms and event-loop stall 280 ms at the same instant).
 
 ``freeze_startup_objects()`` moves everything allocated during start-up into the permanent

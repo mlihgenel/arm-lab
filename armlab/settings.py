@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import math
@@ -22,15 +23,21 @@ class Conflict(RuntimeError):
     """A settings change needs a fresh view or explicit confirmation."""
 
 
+LIVE = frozenset(
+    {
+        "preview.fps",
+        "preview.width",
+        "preview.quality",
+        "preview.during_recording",
+        "datasets.write_root",
+        "datasets.read_roots",
+        "loop.record_hz",
+    }
+)
+
 EDITABLE = {
-    "preview.fps",
-    "preview.width",
-    "preview.quality",
-    "preview.during_recording",
-    "loop.record_hz",
+    *LIVE,
     "record.streaming_encode",
-    "datasets.write_root",
-    "datasets.read_roots",
 }
 
 
@@ -41,6 +48,11 @@ def revision(path: Path) -> str:
         return "missing"
 
 
+def text_revision(text: str) -> str:
+    """The revision of a file that ``atomic_write_text`` made of this text."""
+    return hashlib.sha256(text.replace("\n", os.linesep).encode("utf-8")).hexdigest()
+
+
 def check_revision(path: Path, expected: str):
     if not isinstance(expected, str) or not expected:
         raise ValueError("Missing revision.")
@@ -48,8 +60,10 @@ def check_revision(path: Path, expected: str):
         raise Conflict("The file changed. Reload settings.")
 
 
-def write_device(path, old, new, *, now=None, expected=None, before_write=None):
-    """Validate, back up and reload a device for setup or the settings page."""
+def write_device(path, old, new, *, now=None, expected=None, before_write=None, after_write=None):
+    """Validate, back up and reload a device for setup or the settings page.
+
+    ``after_write`` is given the text of the new file: the file itself may be edited by then."""
     changed = _changed_keys(old, new)
     if not changed:
         return None, []
@@ -77,14 +91,14 @@ def write_device(path, old, new, *, now=None, expected=None, before_write=None):
     )
     if expected is not None:
         header = f"# Updated by arm-lab settings. Previous version: {backup.name}.\n"
-    oscompat.atomic_write_text(
-        path, header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
-    )
-    try:
-        config.load_device(path)
-    except Exception as exc:  # never leave a device that does not load
-        restore_backup(path, backup)
-        raise ValueError(f"the updated file did not load ({exc}); the old one is back") from exc
+    text = header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
+    try:  # before it is written: afterwards somebody else may have edited the file
+        config.parse_device(text, path)
+    except Exception as exc:
+        raise ValueError(f"the updated file would not load: {exc}") from exc
+    oscompat.atomic_write_text(path, text)
+    if after_write:
+        after_write(text)
     return backup, changed
 
 
@@ -117,7 +131,7 @@ def _folder(value, roots, *, writable=False):
 
 
 def save_device(
-    path: Path, changes: dict[str, Any], revision: str, *, before_write=None
+    path: Path, changes: dict[str, Any], revision: str, *, before_write=None, after_write=None
 ) -> tuple[Path | None, list[str]]:
     if not isinstance(changes, dict) or changes.keys() - EDITABLE:
         raise ValueError("Unknown setting.")
@@ -167,7 +181,9 @@ def save_device(
             }
     updated = DeviceConfig.model_validate(new)
     changed = [key for key in sorted(EDITABLE) if _value(device, key) != _value(updated, key)]
-    backup, _ = write_device(path, old, new, expected=revision, before_write=before_write)
+    backup, _ = write_device(
+        path, old, new, expected=revision, before_write=before_write, after_write=after_write
+    )
     return backup, changed
 
 
@@ -237,6 +253,22 @@ def trash_entry(root: Path, entry: str):
     return source, match[1], stamp.isoformat()
 
 
+def folder_token(root: Path, trash: int | None = None) -> str:
+    """Which folder this is, not only its path: a link can lead elsewhere later, and another disk
+    can be mounted in the same place. Opaque; "" for a folder that is not there.
+    ``trash``: the opened trash folder to look at, in place of the one at the path."""
+    from armlab import recording
+
+    try:
+        parts = [root.stat()]
+        with contextlib.suppress(FileNotFoundError):
+            parts.append((root / recording.TRASH_DIR).lstat() if trash is None else os.fstat(trash))
+    except OSError:
+        return ""
+    known = [str(root), *(f"{one.st_dev}:{one.st_ino}" for one in parts)]
+    return hashlib.sha256("\0".join(known).encode()).hexdigest()
+
+
 def _trash(root):
     from armlab import recording
 
@@ -256,11 +288,19 @@ def _trash(root):
     return rows
 
 
-def read(entry: paths.DeviceEntry, device: DeviceConfig, safety: SafetyConfig) -> dict:
+def read(
+    entry: paths.DeviceEntry,
+    device: DeviceConfig,
+    safety: SafetyConfig,
+    *,
+    running: DeviceConfig | None = None,
+) -> dict:
+    """``device``: the values to show. ``running``: the device in use, when the file differs from
+    it. Free space and trash are those of the folder in use, where restore and empty work."""
     from armlab import recording, targets
 
     reason = refusal(entry)
-    root = Path(device.datasets.write_root).expanduser()
+    root = Path((running or device).datasets.write_root).expanduser().resolve()
     try:
         destinations = [{"name": name, "ssh": t.ssh} for name, t in targets.load_targets().items()]
     except (ValueError, OSError):
@@ -271,11 +311,20 @@ def read(entry: paths.DeviceEntry, device: DeviceConfig, safety: SafetyConfig) -
             "reason": reason,
             "path": str(entry.path) if entry else None,
             "revision": revision(entry.path) if not reason else None,
+            "changed_on_disk": False,
             "values": {key: _value(device, key) for key in sorted(EDITABLE)},
+            "fields": {
+                key: {"needs": "live" if key in LIVE else "reconnect", "locked": reason}
+                for key in sorted(EDITABLE)
+            },
             "teleop_hz": device.loop.teleop_hz,
             "vcodec": device.record.vcodec,
         },
-        "storage": {"free_bytes": recording.free_bytes(root), "trash": _trash(root)},
+        "storage": {
+            "root": folder_token(root),
+            "free_bytes": recording.free_bytes(root),
+            "trash": _trash(root),
+        },
         "training": _training(),
         "targets": destinations,
         "safety": safety.model_dump(),

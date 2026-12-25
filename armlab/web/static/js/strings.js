@@ -724,7 +724,7 @@ const T = {
   motorValue: "motor",
   calibDiff: "File / motor differences",
   calibWrite: "Write the calibration file to the motors",
-  confirmCalibWrite: "The file will replace the motor calibration. Writing to the follower cuts torque, so the arm will go limp. Support the arm or move it to its rest position first. Continue?",
+  confirmCalibWrite: "The file will replace the motor calibration. The follower goes limp meanwhile, also when only the leader is written. Support the arm or move it to its rest position first. Continue?",
   yesWrite: "Yes, write",
   camera: "Camera",
   camNoFrame: "No camera image",
@@ -755,6 +755,7 @@ const T = {
   cpuDevice: "device",
   cpuCores: "cores",
   cpuTitle: "CPU usage on the edge device. Agent: the arm-lab process (100 = one core, like top). Device: share of the total across all cores (Linux only).",
+  newPanel: "New panel",
   versions: "Versions",
   // --- recording ---
   record: "Recording",

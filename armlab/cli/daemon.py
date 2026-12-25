@@ -26,7 +26,9 @@ from armlab import __version__, config, oscompat, paths
 from armlab.cli.panel import local_opener, local_request
 from armlab.config import DEFAULT_PORT, port_number
 
-START_TIMEOUT_S = 30.0
+# The first start in a new LeRobot environment took 23 s on a laptop, and only about 1 s later.
+START_TIMEOUT_S = 120.0
+START_NOTICE_S = 3.0  # after this long, say that it still works
 STOP_TIMEOUT_S = 330.0  # longer than the agent waits for a running save (worker.py)
 STOP_TOKEN_ENV = "ARMLAB_STOP_TOKEN"  # passed to the agent by `start`
 STOP_TOKEN_HEADER = "X-Armlab-Stop-Token"  # sent back by `stop` (see web/app.py)
@@ -40,7 +42,8 @@ def add_start_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--scene",
         default=None,
-        help="what is on the simulated table: cube or pencil (with --sim; it is kept)",
+        help="what is on the simulated table: cube, pencil or one of your scenes "
+        "(with --sim; it is kept)",
     )
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)
 
@@ -91,29 +94,36 @@ def status_json(port: int, timeout: float = 2.0) -> dict | None:
         return None
 
 
-def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry | None, int]:
+def this_copy() -> str:
+    """This arm-lab among others on the computer: a source checkout, an earlier version, or the
+    same version before it was installed again."""
+    package = Path(__file__).resolve().parent.parent
+    try:
+        installed = (package / "__init__.py").stat().st_mtime_ns
+    except OSError:
+        installed = 0
+    return f"{package} {__version__} {installed}"
+
+
+def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry, int]:
     from armlab.config import load_device
 
     entry = paths.resolve_start_device(args.device)
-    port = args.port or (load_device(entry.path).server.port if entry else DEFAULT_PORT)
-    return entry, port
+    return entry, args.port or load_device(entry.path).server.port
 
 
-def requested_sim(entry: paths.DeviceEntry | None, sim: bool) -> bool:
-    if entry is None:
-        if sim:
-            raise ValueError(
-                "--sim requires a device profile; use --device sim or run armlab setup"
-            )
-        return False
+def requested_sim(entry: paths.DeviceEntry, sim: bool) -> bool:
     return config.selected_device(entry.path, sim=sim).is_sim
 
 
 def check_scene(scene: str, sim: bool) -> None:
     """ValueError: the scene cannot be chosen, and why."""
-    from armlab.sim.scene import validate_scene
+    from armlab.sim.scenestore import SceneNotFound, SceneStore
 
-    validate_scene(scene)
+    try:
+        SceneStore().get(scene)
+    except SceneNotFound as exc:
+        raise ValueError(str(exc)) from None
     if not sim:
         raise ValueError("--scene is only for the simulated arm; add --sim")
 
@@ -202,7 +212,7 @@ def _start(args: argparse.Namespace) -> int:
             return 1
         if sim:
             recorded = running.get("device_path")
-            if not recorded or entry is None or Path(recorded).resolve() != entry.path.resolve():
+            if not recorded or Path(recorded).resolve() != entry.path.resolve():
                 print("error: a different simulation profile is already running", file=sys.stderr)
                 return 1
             snap = status_json(int(running["port"]), timeout=1.0)
@@ -212,17 +222,19 @@ def _start(args: argparse.Namespace) -> int:
             if scene is not None and snap.get("sim_scene") != scene:
                 print(
                     f"error: the simulation is running with the {snap.get('sim_scene')} scene; "
-                    "choose the scene on its Simulation page, or run armlab stop first",
+                    "choose the scene on its Operate page, or run armlab stop first",
                     file=sys.stderr,
                 )
                 return 1
         print(f"Agent already running (pid {running['pid']}, port {running['port']}).")
+        if running.get("copy") != this_copy():
+            print("It belongs to another copy of arm-lab. To use this one, run armlab stop first.")
         return 0
     if sim and not config.sim_available():
         print(f"error: {config.SIM_INSTALL}", file=sys.stderr)
         return 2
     mock_setup = getattr(args, "mock_setup", False)
-    if mock_setup and entry is not None:
+    if mock_setup and not paths.needs_setup():
         print("error: --mock-setup requires an empty device configuration", file=sys.stderr)
         return 2
     existing = status_json(port, timeout=0.5)
@@ -238,9 +250,8 @@ def _start(args: argparse.Namespace) -> int:
             return 0
         print(f"error: something else answers on port {port}; pass --port", file=sys.stderr)
         return 1
-    cmd = [sys.executable, "-m", "armlab.agent", "--port", str(port)]
-    if entry is not None:
-        cmd += ["--device", str(entry.path)]
+    cmd = [*oscompat.module_command("armlab.agent"), "--port", str(port)]
+    cmd += ["--device", str(entry.path)]
     if mock_setup:
         cmd += ["--mock-setup"]
     if sim:
@@ -262,17 +273,33 @@ def _start(args: argparse.Namespace) -> int:
     info = {
         "pid": proc.pid,
         "port": port,
-        "device": entry.name if entry else None,
-        "device_path": str(entry.path.resolve()) if entry else None,
-        "mode": "run" if entry else "setup",
+        "device": entry.name,
+        "device_path": str(entry.path.resolve()),
+        "copy": this_copy(),
+        "mode": "run",
         "sim": sim,
         "generation": 0,
         "stop_token": token,
         "identity": oscompat.process_identity(proc.pid, AGENT_COMMAND),
     }
     oscompat.atomic_write_text(pid_file(), json.dumps(info))
-    end = time.monotonic() + START_TIMEOUT_S
-    while time.monotonic() < end:
+    try:
+        return _wait_for_agent(proc, port, sim, entry.name, log)
+    except KeyboardInterrupt:
+        print(
+            "\nInterrupted. The agent may still be starting; `armlab stop` ends it.",
+            file=sys.stderr,
+        )
+        return 130
+
+
+def _wait_for_agent(
+    proc: subprocess.Popen, port: int, sim: bool, device_label: str, log: Path
+) -> int:
+    """Until the agent answers; the exit code of `armlab start`."""
+    began = time.monotonic()
+    noticed = False
+    while time.monotonic() - began < START_TIMEOUT_S:
         if proc.poll() is not None:
             _forget(proc.pid)
             print("error: the agent exited while starting:", file=sys.stderr)
@@ -283,12 +310,14 @@ def _start(args: argparse.Namespace) -> int:
             if not matching_sim(snap, sim):
                 print(f"error: {sim_conflict(snap)}", file=sys.stderr)
                 return 1
-            device_label = entry.name if entry else "setup"
             print(
                 f"Agent running (pid {proc.pid}, device {device_label}, http://127.0.0.1:{port})."
             )
             print(f"Open the panel with armlab panel --port {port}.")
             return 0
+        if not noticed and time.monotonic() - began >= START_NOTICE_S:
+            noticed = True
+            print("Still starting. The first time can take a minute.", flush=True)
         time.sleep(0.3)
     print(f"warning: no answer on port {port} after {START_TIMEOUT_S:.0f} s; see {log}")
     return 1
@@ -346,7 +375,9 @@ def stop(args: argparse.Namespace) -> int:
             )
     end = time.monotonic() + getattr(args, "timeout", STOP_TIMEOUT_S)
     while time.monotonic() < end:
-        if not oscompat.pid_alive(pid):
+        # An ended agent keeps its pid while the `armlab open` that started it is still there.
+        ended = oscompat.same_process(pid, AGENT_COMMAND, info.get("identity")) is False
+        if ended or not oscompat.pid_alive(pid):
             pid_file().unlink(missing_ok=True)
             print("Stopped.")
             return 0

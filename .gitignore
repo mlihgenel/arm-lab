@@ -5,7 +5,7 @@ __pycache__/
 .venv*/
 .ipynb_checkpoints/
 
-# Veri / model / çıktılar (git'e girmez)
+# Data, models and outputs
 data/
 datasets/
 outputs/
@@ -25,7 +25,13 @@ wandb/
 !tests/fixtures/**/*.parquet
 !tests/fixtures/**/*.mp4
 
-# Sistem / editör
+# Web panel
+!web/src/pages/datasets/
+web/node_modules/
+web/test-results/
+web/playwright-report/
+
+# System and editor
 .DS_Store
 .vscode/
 .idea/

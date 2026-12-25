@@ -35,6 +35,7 @@ from pathlib import PurePosixPath
 import yaml
 
 from armlab import oscompat, paths
+from armlab.cli.daemon import START_TIMEOUT_S
 from armlab.cli.launch_common import LaunchError, startup_lock, tunnel_locks
 from armlab.cli.panel import local_opener
 from armlab.config import DEFAULT_PORT, port_number
@@ -42,6 +43,8 @@ from armlab.web.sessions import PAIR_TTL_S, PANEL_PROTOCOL
 
 # Every ssh call here: a host key must already be known and unchanged.
 SSH_OPTIONS = ("-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes")
+CAPTURE_TIMEOUT_S = 30  # one short command over SSH
+REMOTE_START_TIMEOUT_S = START_TIMEOUT_S + 15  # the remote start gives up first and says why
 SETUP_WAIT_S = 60  # a cold `armlab setup --web` imports OpenCV and uvicorn on a small computer
 
 
@@ -189,7 +192,7 @@ def remote_spec(args: argparse.Namespace) -> RemoteSpec:
     return RemoteSpec(target, cfg["activate"], cfg["device"], port, args.local_port or port, setup)
 
 
-def _capture(spec: RemoteSpec, *words: str, web: bool = False, timeout: float = 30):
+def _capture(spec: RemoteSpec, *words: str, web: bool = False, timeout: float = CAPTURE_TIMEOUT_S):
     try:
         return subprocess.run(
             [
@@ -349,9 +352,10 @@ def check_probe(spec: RemoteSpec, probe: dict, *, expect_running: bool = False) 
 
 
 def remote_command(activate: str | None, *words: str) -> str:
-    """Shell command for ssh: optional environment activation, then armlab."""
+    """Shell command for ssh: optional environment activation, then armlab. Without one, also look
+    where install.sh puts it: ssh reads no profile for a command, so it may not be on the PATH."""
     cmd = shlex.join(["armlab", *words])
-    return f"{activate} && {cmd}" if activate else cmd
+    return f"{activate} && {cmd}" if activate else f'env PATH="$PATH:$HOME/.local/bin" {cmd}'
 
 
 def _ssh(target: str, command: str) -> int:
@@ -384,7 +388,7 @@ def _panel_link(
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CAPTURE_TIMEOUT_S,
         check=False,
     )
     url = result.stdout.strip()
@@ -503,7 +507,7 @@ def open_connection(args: argparse.Namespace, *, web: bool = False) -> Iterator[
                 print(f"Starting the agent on {spec.target} ...", flush=True)
                 try:
                     if web:
-                        result = _capture(spec, *words, web=True, timeout=45)
+                        result = _capture(spec, *words, web=True, timeout=REMOTE_START_TIMEOUT_S)
                         _check_ssh_result(result)
                         code = result.returncode
                     else:

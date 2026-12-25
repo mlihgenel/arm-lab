@@ -27,7 +27,7 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "config").mkdir()
     (tmp_path / ".ssh").mkdir()
-    (tmp_path / ".ssh" / "config").write_text("Host orin\n", encoding="utf-8")
+    (tmp_path / ".ssh" / "config").write_text("Host jetson\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setattr(oscompat, "port_free", lambda port: True)
@@ -83,7 +83,7 @@ def fake_local(monkeypatch):
     monkeypatch.setattr(web, "switches", switches, raising=False)
 
     @contextlib.contextmanager
-    def local_launch(device, port, *, setup, switch, mock_setup):
+    def local_launch(device, port, *, switch, mock_setup):
         started.append(device)
         switches.append(switch)
         yield launcher.LocalReady(object(), 8791, False)
@@ -180,8 +180,9 @@ def test_lists_the_terminal_choices_without_local_paths(cfg, monkeypatch, window
     client = paired(web.Controller())
     data = client.get("/api/choices").json()
     ids = [c["id"] for c in data["choices"]]
-    assert ids == [launcher_id(c) for c in launcher.choices()]
-    assert "remote:orin" in ids and "demo:mock" in ids
+    assert ids == [launcher_id(c) for c in launcher.choices() if c.kind != "setup"]
+    assert ids[0] == launcher_id(launcher.first_choice())  # arms are set up in the panel
+    assert "remote:jetson" in ids and "demo:mock" in ids
     assert str(cfg) not in str(data)
     assert data["current"] is None
 
@@ -215,13 +216,13 @@ def test_remote_tunnel_is_owned_closed_on_close_and_on_shutdown(cfg, monkeypatch
     fake = FakeRemote(monkeypatch)
     controller = web.Controller()
     client = paired(controller)
-    assert client.post("/api/open", json={"id": "remote:orin"}).json()["url"].endswith("#pair=t1")
-    assert fake.opened == ["orin"] and not fake.tunnels[0].closed
-    again = client.post("/api/open", json={"id": "remote:orin"}).json()
-    assert again["url"].endswith("#pair=fresh1") and fake.opened == ["orin"]
+    assert client.post("/api/open", json={"id": "remote:jetson"}).json()["url"].endswith("#pair=t1")
+    assert fake.opened == ["jetson"] and not fake.tunnels[0].closed
+    again = client.post("/api/open", json={"id": "remote:jetson"}).json()
+    assert again["url"].endswith("#pair=fresh1") and fake.opened == ["jetson"]
     assert client.post("/api/close", json={}).status_code == 200
     assert fake.tunnels[0].closed and controller.current is None
-    client.post("/api/open", json={"id": "remote:orin"})
+    client.post("/api/open", json={"id": "remote:jetson"})
     controller.shutdown()
     assert fake.tunnels[1].closed
 
@@ -230,7 +231,7 @@ def test_a_recording_remote_keeps_its_tunnel(cfg, fake_local, monkeypatch):
     """Closing the last panel connection makes the agent discard the episode in progress."""
     fake = FakeRemote(monkeypatch)
     client = paired(web.Controller())
-    client.post("/api/open", json={"id": "remote:orin"})
+    client.post("/api/open", json={"id": "remote:jetson"})
     for recording in (True, None):  # recording, or its state cannot be read
         fake.recording = recording
         assert client.post("/api/close", json={}).status_code == 409
@@ -246,13 +247,13 @@ def test_a_recording_remote_keeps_its_tunnel(cfg, fake_local, monkeypatch):
 def test_a_failed_open_leaves_nothing_owned(cfg, monkeypatch):
     @contextlib.contextmanager
     def refused(args, *, web=False):
-        raise LaunchError("Device unknown on orin; cannot verify requested device.")
+        raise LaunchError("Device unknown on jetson; cannot verify requested device.")
         yield
 
     monkeypatch.setattr(remote, "open_connection", refused)
     controller = web.Controller()
     client = paired(controller)
-    reply = client.post("/api/open", json={"id": "remote:orin"})
+    reply = client.post("/api/open", json={"id": "remote:jetson"})
     assert reply.status_code == 400 and "Device unknown" in reply.json()["error"]
     assert controller.current is None
 
@@ -268,7 +269,7 @@ def test_one_open_at_a_time(cfg, monkeypatch):
 
     monkeypatch.setattr(remote, "open_connection", slow)
     controller = web.Controller()
-    worker = threading.Thread(target=controller.open, args=("remote:orin",))
+    worker = threading.Thread(target=controller.open, args=("remote:jetson",))
     worker.start()
     assert entered.wait(5)
     with pytest.raises(LaunchError) as busy:
@@ -318,7 +319,7 @@ def test_a_failed_open_is_not_remembered(cfg, monkeypatch):
 
 def test_labels_do_not_repeat_the_heading_they_are_listed_under(cfg):
     labels = {c["id"]: c["label"] for c in web.Controller().listing()["choices"]}
-    assert labels["remote:orin"] == "orin"
+    assert labels["remote:jetson"] == "jetson"
     assert labels["demo:mock"] == "Demo with mock arms"
     assert "This Computer" not in str(labels)
 
@@ -424,33 +425,30 @@ def test_launcher_error_keeps_the_list():
 """)
 
 
-def test_launcher_first_start_without_devices():
+def test_the_list_is_not_shown_while_the_panel_opens_by_itself():
+    """The first start takes a while: a list then looks like a question."""
     run_page("""
-  const setup = { ...choices[0], id: "setup:new", kind: "setup", label: "Set up a device" };
-  choices = [setup, ...choices];
-  let sent;
-  answer = (path, options) => {
-    if (path !== "/api/open") return null;
-    sent = JSON.parse(options.body);
-    return { ok: false, body: { error: "port in use" } };
+  choices = [local, ...choices];
+  auto = "local:so101";
+  let finish;
+  const opened = new Promise((resolve) => { finish = resolve; });
+  answer = (path) => (path === "/api/open" ? { ok: false, body: { error: "port in use" } } : null);
+  const fetched = context.fetch;
+  context.fetch = async (path, options) => {
+    if (path === "/api/open") await opened;
+    return fetched(path, options);
   };
   await start();
-  assert.equal(byId("first").hidden, false);
-  assert.equal(byId("local-box").hidden, true);      // the big button says it already
-  assert.equal(byId("title").textContent, "Set up your arms");
-  byId("start-setup").on.click();
+  assert.equal(byId("lists").hidden, true);
+  assert.equal(byId("title").textContent, "Opening arm-lab");
+  finish();
   await tick();
-  assert.deepEqual(sent, { id: "setup:new", auto: false });
-  assert.equal(byId("notice").textContent, "port in use");
-  assert.equal(byId("start-setup").textContent, "Try again");
-  // With a device the page is a list, and setup is one row of it.
-  choices = [local, ...choices];
-  byId("reload-btn").on.click();
-  await tick();
-  assert.equal(byId("first").hidden, true);
-  assert.equal(byId("local-box").hidden, false);
+  assert.equal(byId("lists").hidden, false);     // it did not open: now a person chooses
   assert.equal(byId("title").textContent, "Choose a device");
-  assert.deepEqual(buttons().map((b) => b.textContent), ["Open", "Try again", "Open"]);
+  assert.equal(byId("notice").textContent, "port in use");
+  assert.equal(buttons()[0].textContent, "Try again");
+  buttons()[1].on.click();                       // chosen by hand: the list stays
+  assert.equal(byId("lists").hidden, false);
 """)
 
 
@@ -480,3 +478,54 @@ def test_a_new_link_in_an_open_page_is_used():
   handlers.hashchange?.();
   assert.equal(location.reloads, 1);
 """)
+
+
+def test_the_device_list_really_starts_and_ctrl_c_ends_it(tmp_path):
+    """`armlab open` as a process: everything else here goes around the server it starts."""
+    import os
+    import queue
+    import signal
+    import subprocess
+    import sys
+    import threading
+    import urllib.request
+
+    env = dict(os.environ, PYTHONUNBUFFERED="1", HF_HOME=str(tmp_path / "hf"))
+    for name in ("CONFIG", "DATA", "STATE"):
+        env[f"ARMLAB_{name}_DIR"] = str(tmp_path / name.lower())
+    code = "import sys; from armlab.cli import main; sys.exit(main())"
+    flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+    process = subprocess.Popen(
+        [sys.executable, "-c", code, "open", "--web", "--no-browser"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        **flags,
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    seen = []
+    try:
+        while (line := lines.get(timeout=30)) is not None:
+            seen.append(line)
+            if "One-time link" in line:
+                break
+        assert line, "".join(seen)
+        link = line.split()[-1]
+        assert "/#pair=" in link
+        with urllib.request.urlopen(link.partition("#")[0], timeout=10) as page:
+            assert page.status == 200
+        if os.name != "nt":
+            process.send_signal(signal.SIGINT)
+            assert process.wait(10) == 0
+    finally:
+        process.kill()
+        process.wait(10)

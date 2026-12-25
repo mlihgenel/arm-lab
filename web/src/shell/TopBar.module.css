@@ -1,0 +1,32 @@
+.bar { position: sticky; top: 0; z-index: 10; box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 80px; padding: 16px 20px; background: var(--bg); }
+.bar h1 { margin: 0; font-size: 26px; font-weight: 600; line-height: 32px; letter-spacing: -0.04em; }
+.space { flex: 1; }
+.bar > :last-child { flex: none; } /* whatever the others need, E-STOP stays in its corner */
+.icon { padding: 0 12px; }
+.recording { padding: 8px 14px; border: 1px solid var(--stop); border-radius: var(--radius-control); background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.group { min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 3px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.connection { padding: 0 12px; }
+.other { padding: 0 12px; color: var(--muted); font-size: 13px; }
+
+.bar[data-floating] { background: none; pointer-events: none; }
+.bar[data-floating] > * { pointer-events: auto; }
+.bar[data-floating] > .space { pointer-events: none; }
+.bar[data-floating] h1 { box-sizing: border-box; display: flex; align-items: center; height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass); font-size: 20px; }
+.bar[data-floating] .group { background: var(--glass); }
+
+@media (max-width: 1199px) {
+  .bar[data-floating] h1 { position: absolute; clip-path: inset(50%); }
+}
+@media (max-width: 899px) {
+  /* E-STOP keeps its corner; the rest goes to a second line. */
+  .bar { flex-wrap: wrap; padding: 12px 16px; gap: 8px 12px; }
+  .bar > :last-child { order: 1; }
+  .bar::after { content: ""; order: 2; flex-basis: 100%; }
+  .group, .target, .recording { order: 3; }
+  .group { flex-wrap: wrap; }
+  .target:empty { display: none; }
+}
+@media (max-width: 599px) {
+  .group { gap: 0; }
+  .group button, .connection { padding-inline: 8px; }
+}

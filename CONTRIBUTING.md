@@ -6,8 +6,10 @@ up and commands are in [docs/development.md](docs/development.md).
 ## Rules
 
 - **English only** for code, comments, commit messages, issues and docs.
-- **No build step for the panel.** It is plain HTML, CSS and JavaScript with a vendored
-  Alpine.js. Do not add npm, bundlers or CDN links.
+- **Users never need Node.** The panel is TypeScript in `web/`, and its compiled files in
+  `armlab/web/static/app/` are committed: build them last, right before a merge, and never edit or
+  merge them by hand. The old panel at `/old` is plain HTML, CSS and JavaScript with a vendored
+  Alpine.js; it gets only fixes and goes away in the next version. No CDN links in either.
 - **Only the hardware worker touches hardware.** The web layer turns requests into commands and
   reads status snapshots. See [docs/architecture.md](docs/architecture.md).
 - **LeRobot imports are lazy** and live only in `armlab/hw/lerobot_backend.py`,

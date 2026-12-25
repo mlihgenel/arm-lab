@@ -20,7 +20,8 @@ def build_backends(
         if device.teleop.type == "mock":
             from armlab.hw.mock import MockArm
 
-            leader = MockArm("leader", device.teleop, faults=frozenset(faults))
+            # Swinging by itself it would beat the simulated arm against the table.
+            leader = MockArm("leader", device.teleop, faults={*faults, "leader_still"})
         else:
             from armlab.hw.lerobot_backend import LeRobotArm
 

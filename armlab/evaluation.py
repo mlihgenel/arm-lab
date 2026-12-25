@@ -1,0 +1,355 @@
+"""Evaluation rounds: the same tries for one to four models, and what the results say.
+
+``<state>/evaluations/<id>.json`` holds a whole round: the plan, which is fixed when the round is
+made, and one row for every run. A run that does not count (the person repeats it, or the process of
+the model broke) stays as a row whose ``worked`` is null. The file can be read on another computer.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import random
+import re
+import statistics
+import uuid
+from collections import Counter
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from armlab import oscompat, paths
+from armlab.jobs import _file_lock, now
+from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS
+from armlab.sim.scene import MAX_SEED
+
+log = logging.getLogger(__name__)
+
+SCHEMA = 1
+FEW = 20  # with fewer tries of a model the panel makes no firm statement
+WHY = ("reach", "grip", "drop", "miss", "help", "other")
+Why = Literal["reach", "grip", "drop", "miss", "help", "other"]
+ID = r"^[0-9a-f]{12}$"
+ModelId = Annotated[str, Field(pattern=ID)]
+Place = Annotated[int, Field(ge=1, le=999)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Scene(_Strict):
+    """The simulated scene of a round: results from another one cannot be compared."""
+
+    name: str
+    scene_id: str
+    gripper_turn: int
+
+
+class RoundSpec(_Strict):
+    title: str = Field(max_length=80)
+    target: Literal["real", "sim", "mock"]
+    seconds: float = Field(ge=POLICY_SECONDS[0], le=POLICY_SECONDS[1])
+    look_every_s: float = Field(ge=POLICY_LOOK_S[0], le=POLICY_LOOK_S[1])
+    blind: bool = False  # the panel shows "Model 1" until the round is over
+    scene: Scene | None = None
+    models: list[ModelId] = Field(min_length=1, max_length=4)
+    names: dict[str, str]  # for a computer that does not have these models
+    places: list[Place] = Field(min_length=1, max_length=100)
+
+    @field_validator("title")
+    @classmethod
+    def _titled(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("a round needs a name")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def _makes_sense(self) -> RoundSpec:
+        for name, values in (("models", self.models), ("places", self.places)):
+            if len(set(values)) != len(values):
+                raise ValueError(f"{name} must be different from each other")
+        if (self.target == "sim") != (self.scene is not None):
+            raise ValueError("a simulated round, and only that, belongs to a scene")
+        if set(self.names) != set(self.models):
+            raise ValueError("every model needs a name")
+        return self
+
+
+class PlanItem(_Strict):
+    n: int
+    model: str
+    place: int
+    seed: int | None = None  # where the simulated object is put
+
+
+class TryResult(_Strict):
+    attempt: str = Field(pattern=ID)  # the run of the worker
+    worked: bool | None  # None: it does not count, and the same try comes again
+    why: Why | None = None
+    note: str | None = Field(default=None, max_length=500)
+    seconds: float | None = None
+    end: Literal["time", "stop", "estop", "problem"] | None = None
+    seed: int | None = None  # where the simulated object really was
+    auto: bool = False  # the simulation said whether it worked
+
+    @field_validator("note")
+    @classmethod
+    def _noted(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+    @model_validator(mode="after")
+    def _why_not(self) -> TryResult:
+        if self.why is not None and self.worked is not False:
+            raise ValueError("only a try that did not work has a reason")
+        return self
+
+
+class Try(TryResult):
+    n: int
+    at: str
+
+
+class Round(RoundSpec):
+    v: Literal[1] = SCHEMA
+    id: str = Field(pattern=ID)
+    created_at: str
+    closed_at: str | None = None
+    plan: list[PlanItem]
+    tries: list[Try] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------------ numbers
+
+
+def wilson(worked: int, total: int) -> tuple[float, float]:
+    """The 95% range of a success rate."""
+    if total == 0:
+        return 0.0, 1.0
+    z = 1.959963984540054
+    share, scale = worked / total, 1 + z * z / total
+    middle = (share + z * z / (2 * total)) / scale
+    half = z * math.sqrt(share * (1 - share) / total + z * z / (4 * total * total)) / scale
+    low = 0.0 if worked == 0 else max(0.0, middle - half)
+    return low, 1.0 if worked == total else min(1.0, middle + half)
+
+
+def mcnemar(better: int, worse: int) -> float:
+    """How often equal models would differ at least this unevenly (exact, two-sided)."""
+    n = better + worse
+    tail = sum(math.comb(n, k) for k in range(min(better, worse) + 1)) / 2**n
+    return min(1.0, 2 * tail)
+
+
+# ------------------------------------------------------------------ the plan
+
+
+def plan(
+    models: list[str], places: list[int], seeds: list[int] | None, rng_seed: int
+) -> list[PlanItem]:
+    """Every model at every place, in a mixed order. All models see a place before the next place
+    comes: a round that ends early is still fair, and an object stays where it is for longer."""
+    rng = random.Random(rng_seed)
+    spots = list(zip(places, seeds or [None] * len(places), strict=True))
+    rng.shuffle(spots)
+    items: list[PlanItem] = []
+    for place, seed in spots:
+        for model in rng.sample(models, len(models)):
+            items.append(PlanItem(n=len(items), model=model, place=place, seed=seed))
+    return items
+
+
+def create(spec: RoundSpec) -> Round:
+    chance = random.SystemRandom()
+    models = list(spec.models)
+    if spec.blind:  # else "Model 1" would be the one that was chosen first
+        chance.shuffle(models)
+    seeds = None
+    if spec.target == "sim":
+        seeds = [chance.randint(0, MAX_SEED) for _ in spec.places]
+    round_ = Round(
+        **{**spec.model_dump(), "models": models},
+        id=uuid.uuid4().hex[:12],
+        created_at=now(),
+        plan=plan(models, spec.places, seeds, chance.getrandbits(32)),
+    )
+    with _lock():
+        _write(round_)
+    return round_
+
+
+# ------------------------------------------------------------------ the files
+
+
+def _folder() -> Path:
+    return paths.state_dir() / "evaluations"
+
+
+def round_file(round_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{12}", round_id):
+        raise KeyError(round_id)
+    return _folder() / f"{round_id}.json"
+
+
+def _lock():
+    return _file_lock(_folder() / ".lock")
+
+
+def _write(round_: Round) -> None:
+    oscompat.atomic_write_text(round_file(round_.id), round_.model_dump_json(indent=2))
+
+
+def read(round_id: str) -> Round:
+    """KeyError: there is no such round. ValueError: its file is damaged or newer."""
+    path = round_file(round_id)
+    try:
+        found = Round.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        if found.id != round_id or [i.n for i in found.plan] != list(range(len(found.plan))):
+            raise ValueError("not the round of this name")
+        if any(not 0 <= t.n < len(found.plan) for t in found.tries):
+            raise ValueError("a result of no try")
+    except FileNotFoundError:
+        raise KeyError(round_id) from None
+    except (OSError, ValueError, RecursionError) as exc:
+        log.warning("evaluation round %s: %s", path.name, exc)
+        raise ValueError(f"The round cannot be read: {path}") from None
+    return found
+
+
+def rounds() -> tuple[list[Round], list[str]]:
+    """The rounds, newest first, and the names of the files that cannot be read."""
+    found, broken = [], []
+    for path in sorted(_folder().glob("*.json")):
+        try:
+            found.append(read(path.stem))
+        except (KeyError, ValueError):
+            broken.append(path.name)
+    return sorted(found, key=lambda r: r.created_at, reverse=True), broken
+
+
+# ------------------------------------------------------------------ the results
+
+
+def counted(round_: Round) -> dict[int, Try]:
+    return {t.n: t for t in round_.tries if t.worked is not None}
+
+
+def _secret(round_: Round) -> bool:
+    return round_.blind and not round_.closed_at
+
+
+def hidden() -> set[str]:
+    """The runs of the blind rounds that go on: beside a model they would tell which one it is."""
+    return {t.attempt for round_ in rounds()[0] if _secret(round_) for t in round_.tries}
+
+
+def results(round_: Round) -> dict[str, dict[str, int]] | None:
+    """How often each model worked; None while a blind round goes on: it would name them."""
+    if _secret(round_):
+        return None
+    known = counted(round_)
+    found = {model: {"worked": 0, "total": 0} for model in round_.models}
+    for item in round_.plan:
+        if item.n in known:
+            found[item.model]["total"] += 1
+            found[item.model]["worked"] += bool(known[item.n].worked)
+    return found
+
+
+def next_item(round_: Round) -> PlanItem | None:
+    if round_.closed_at:
+        return None
+    known = counted(round_)
+    return next((item for item in round_.plan if item.n not in known), None)
+
+
+def note(round_id: str, n: int, result: TryResult) -> Round:
+    """Keep the result of a try. A second answer for the same run corrects the first."""
+    with _lock():
+        round_ = read(round_id)
+        if not 0 <= n < len(round_.plan):
+            raise ValueError("The round has no such try.")
+        before = next((t for t in round_.tries if t.attempt == result.attempt), None)
+        if before is not None and before.n != n:
+            raise ValueError("This run belongs to another try of the round.")
+        if round_.closed_at and (before is None or result.worked is None):
+            raise ValueError("The round is over.")
+        if result.worked is not None:
+            if result.end == "problem":
+                raise ValueError("The process of the model broke, so this try does not count.")
+            if (known := counted(round_).get(n)) and known.attempt != result.attempt:
+                raise ValueError("This try already has a result.")
+        row = Try(**result.model_dump(), n=n, at=now())
+        round_.tries = [t for t in round_.tries if t.attempt != result.attempt] + [row]
+        if not round_.closed_at and next_item(round_) is None:
+            round_.closed_at = now()
+        _write(round_)
+        return round_
+
+
+def close(round_id: str) -> Round:
+    """No more tries. The results stay."""
+    with _lock():
+        round_ = read(round_id)
+        if not round_.closed_at:
+            round_.closed_at = now()
+            _write(round_)
+        return round_
+
+
+# ------------------------------------------------------------------ the report
+
+
+def _compare(round_: Round, known: dict[int, Try]) -> dict[str, Any]:
+    """The second model against the first, at the places that both have seen."""
+    first, second = round_.models
+    pairs: dict[int, dict[str, Try]] = {}
+    for item in round_.plan:
+        if item.n in known:
+            pairs.setdefault(item.place, {})[item.model] = known[item.n]
+    better, worse, same, other = [], [], 0, 0
+    for place, pair in sorted(pairs.items()):
+        if len(pair) < 2:
+            continue
+        if pair[first].seed != pair[second].seed:
+            other += 1
+        elif pair[first].worked == pair[second].worked:
+            same += 1
+        else:
+            (better if pair[second].worked else worse).append(place)
+    return {
+        "better": better,
+        "worse": worse,
+        "same": same,
+        "other_place": other,
+        "p": mcnemar(len(better), len(worse)),
+    }
+
+
+def report(round_: Round) -> dict[str, Any]:
+    known = counted(round_)
+    rows = []
+    for model in round_.models:
+        mine = [known[i.n] for i in round_.plan if i.model == model and i.n in known]
+        worked = sum(1 for t in mine if t.worked)
+        low, high = wilson(worked, len(mine))
+        times = [t.seconds for t in mine if t.seconds is not None]
+        rows.append(
+            {
+                "model": model,
+                "worked": worked,
+                "total": len(mine),
+                "low": low,
+                "high": high,
+                "median_s": statistics.median(times) if times else None,
+                "why": dict(Counter(t.why for t in mine if t.why)),
+            }
+        )
+    return {
+        "models": rows,
+        "compare": _compare(round_, known) if len(round_.models) == 2 else None,
+        "few": any(row["total"] < FEW for row in rows),
+        "left": len(round_.plan) - len(known),
+    }

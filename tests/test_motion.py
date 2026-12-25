@@ -48,7 +48,7 @@ def test_move_duration_bounds():
 
 
 def test_limits_from_real_calibration_ranges():
-    # values from the Orin follower (my_follower.json), 3 degree margin
+    # values of a real follower, 3 degree margin
     lim = limits_from_ranges({"shoulder_lift": (958, 3310), "gripper": (1842, 3298)}, 3)
     lo, hi = lim["shoulder_lift"]
     # degrees: half range 1176 ticks = 103.4 deg, minus the 3 deg margin
@@ -263,7 +263,7 @@ def test_status_reports_torque(rig):
 
 
 def test_park_and_disconnect_refused_after_estop(rig):
-    """Regression (Orin, 2026-12-10): ESTOP -> "park and disconnect" raised ESTOP -> PARKING and
+    """Regression: ESTOP -> "park and disconnect" raised ESTOP -> PARKING and
     left the worker in ERROR, where the same choice failed again."""
     rig.cmd(C.CONNECT)
     assert isinstance(rig.cmd(C.REST_SAVE), Ack)

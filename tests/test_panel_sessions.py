@@ -21,7 +21,8 @@ def panel():
 
 def test_an_unpaired_client_cannot_read_or_operate_the_panel(panel):
     client, worker, _ = panel
-    assert client.get("/").status_code == 200
+    for path in ("/", "/old", "/next"):
+        assert client.get(path).status_code == 200
     for path in ("/api/status", "/api/config", "/api/datasets", "/api/camera.mjpg"):
         assert client.get(path).status_code == 401
     assert client.post("/api/estop").status_code == 401

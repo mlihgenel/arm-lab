@@ -9,6 +9,8 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -17,23 +19,41 @@ import re
 import secrets
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from armlab import hfjobs, hub, hublogin, policymodels, targets, training, trainruns
+from armlab import (
+    evaluation,
+    hfjobs,
+    hub,
+    hublogin,
+    policykinds,
+    policymodels,
+    targets,
+    training,
+    trainruns,
+)
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
-from armlab.config import SafetyConfig
+from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
+from armlab.datasetsummary import DatasetSummary
 from armlab.jobs import busy_dataset, mask, mask_job
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import (
@@ -48,15 +68,24 @@ from armlab.protocol import (
     ErrorCode,
     ErrorMsg,
     PendingCommand,
+    RobotDescription,
     StatusSnapshot,
 )
 from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
+from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
+from armlab.sim import scenefile
+from armlab.sim.scene import SCENES
+from armlab.sim.scene3d import describe
+from armlab.sim.scenefile import SceneError
+from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
+from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import page
+from armlab.web import episodes, live, page
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
+from armlab.web.scenechecks import SceneCheck
 from armlab.web.sessions import (
     BROWSER_HEADER,
     PANEL_HEADER,
@@ -166,11 +195,23 @@ CMD_TIMEOUT_S = 2.0  # max wait for the worker to answer a command
 COMMAND_HISTORY_SIZE = 256
 log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "no-store"}
+IMMUTABLE = "public, max-age=31536000, immutable"
 NO_FRAME_DETAIL = "No camera image (not connected or frame is stale)."
 PREVIEW_OFF_DETAIL = "Live preview is off or the camera is not connected."
 MJPEG_BOUNDARY = "frame"
+NO_BUILD = (
+    '<!doctype html><html lang="en"><title>arm-lab</title><h1>The panel is not compiled</h1>'
+    "<p>This copy of arm-lab comes without the files of the panel. To make them, run "
+    "<code>npm ci &amp;&amp; npm run build</code> in <code>web/</code> and reload this page.</p>"
+    '<p>Until then, <a href="/old">open the old panel</a>.</p>'
+    '<script src="/static/js/nobuild.js"></script></html>'
+)
+# A browser opens at most six connections to one address and each stream keeps one. The rest stay
+# free for requests: with six streams the browser held back POST /api/estop.
+MJPEG_PER_BROWSER = 4
+TOO_MANY_STREAMS_DETAIL = "The live view is open in other tabs. Close one to see it here."
 # The stream sleeps until the encoder announces a new frame (no per-client polling: a 5 ms poll
-# cost ~18 % of an Orin core per viewer). This is only the longest sleep, so mode changes and
+# cost ~18 % of a Jetson Orin core per viewer). This is only the longest sleep, so mode changes and
 # disconnects are still noticed.
 MJPEG_POLL_S = 0.1
 MJPEG_IDLE_TIMEOUT_S = 3.0  # end the stream if no new frame arrives for this long
@@ -190,11 +231,19 @@ class WorkerLike(Protocol):
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict: ...
     def public_config(self) -> dict: ...
     def camera_jpeg(self) -> bytes | None: ...
+    def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None: ...
 
     def preview_latest(self) -> tuple[int, bytes] | None: ...  # (seq, jpeg) of the live preview
 
     def preview_active(self) -> bool: ...  # camera connected and preview mode != off
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]: ...
+    def extra_preview_latest(self, camera: str) -> tuple[int, bytes] | None: ...
+
+    def extra_preview_subscribe(
+        self, camera: str, *, width: int, fps: int, callback: Callable[[], None]
+    ) -> Callable[[], None]: ...
+
+    def live_pose(self) -> dict[str, dict] | None: ...  # of a simulated arm and its objects
 
 
 # ---------------------------------------------------------------- request origin
@@ -211,6 +260,33 @@ def origin_problem(host: str | None, origin: str | None, changes_state: bool) ->
         return f"host {host!r} is not this computer"
     if changes_state and origin is not None and origin.lower() != f"http://{host.lower()}":
         return f"origin {origin!r} is not the panel"
+    return None
+
+
+async def _socket_tab(
+    ws: WebSocket, sessions: PanelSessions | None
+) -> tuple[Tab | None, str] | None:
+    """The tab that opens a WebSocket and its token, or None when it was refused (and closed).
+    Every WebSocket of the panel passes here. Without sessions (route tests) the tab is None."""
+    problem = origin_problem(ws.headers.get("host"), ws.headers.get("origin"), True)
+    if problem:
+        log.warning("refused WebSocket: %s", problem)
+        await ws.close(code=1008)  # before accept: the handshake gets HTTP 403
+        return None
+    if sessions is None:
+        return None, ""
+    host = ws.headers["host"]
+    browser = sessions.browser(ws.cookies.get(sessions.cookie_name(host), ""), host)
+    protocols = ws.scope["subprotocols"]
+    if (
+        ws.headers.get("origin") == f"http://{host.lower()}"
+        and len(protocols) == 2
+        and protocols[0] == SUBPROTOCOL
+    ):
+        tab = sessions.tab(protocols[1], browser)
+        if tab is not None:
+            return tab, protocols[1]
+    await ws.close(code=1008)
     return None
 
 
@@ -299,15 +375,16 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        if (merge_check := getattr(app.state, "merge_check", None)) is not None:
-            merge_check.close()
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
+            if (check := getattr(app.state, name, None)) is not None:
+                check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()
 
 
 def content_security_policy(html: str) -> str:
-    """What the panel page may load: only the agent's own files. The one inline script is the
+    """What the old panel's page may load: only the agent's own files. The one inline script is the
     import map for the 3D view, allowed by its hash. Alpine evaluates its attributes, hence
     'unsafe-eval'; it also sets inline styles."""
     hashes = [
@@ -316,10 +393,24 @@ def content_security_policy(html: str) -> str:
             r'<script type="importmap">(.*?)</script>', html.replace("\r\n", "\n"), re.S
         )
     ]
+    return _policy(" ".join(["script-src 'self' 'unsafe-eval'", *hashes]))
+
+
+def compiled_security_policy() -> str:
+    """The panel of web/ is compiled: it needs neither inline scripts nor 'unsafe-eval'."""
+    return "; ".join(
+        [
+            _policy("script-src 'self'"),
+            "media-src 'self' blob:",  # episode clips, fetched with the tab's credential
+        ]
+    )
+
+
+def _policy(scripts: str) -> str:
     return "; ".join(
         [
             "default-src 'self'",
-            " ".join(["script-src 'self' 'unsafe-eval'", *hashes]),
+            scripts,
             "style-src 'self' 'unsafe-inline'",
             "img-src 'self' data: blob:",
             "font-src 'self'",
@@ -368,6 +459,31 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
         return await answer(switch, request)
 
+    @app.post("/api/target")
+    async def switch_target(request: Request) -> JSONResponse:
+        """Park, let go and change to the other arm; how far it is stands in the status."""
+        try:
+            body = _parse_json(await request.body())
+        except ValueError:
+            body = None
+        if (
+            not isinstance(body, dict)
+            or body.keys() - {"scene"} != {"to", "leave"}
+            or not isinstance(body.get("scene", ""), str)
+            or body["to"] not in ("sim", "real")
+            or body["leave"] not in ("rest", "release", None)
+        ):
+            error = "to: sim or real; leave: rest, release, null; scene: a name, or left out"
+            return _json({"ok": False, "error": error}, 400)
+        try:
+            found = await run_in_threadpool(
+                runtime.switch_target, body["to"], body["leave"], body.get("scene")
+            )
+        except RuntimeConflict as exc:
+            code = getattr(exc, "code", "unavailable")
+            return _json({"ok": False, "error": str(exc), "code": code}, 409)
+        return _json({"ok": True, "switch": found}, 202)
+
     @app.post("/api/settings/device")
     async def save_device(request: Request):
         def save(body):
@@ -388,13 +504,26 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
         return await answer(save, request)
 
+    def same_trash(root: Path, seen: str, held: int | None = None) -> None:
+        if seen != settings.folder_token(root, held):
+            raise RuntimeConflict("The dataset folder changed. Look at its trash again.")
+
+    def seen_root(worker, seen) -> Path:
+        """The folder in use, when it is the one whose trash was on the page: another folder can
+        hold an entry of the same name."""
+        root = Path(worker.device.datasets.write_root).expanduser().resolve()
+        if not isinstance(seen, str) or not seen:
+            raise ValueError
+        same_trash(root, seen)
+        return root
+
     @app.post("/api/trash/restore")
     async def restore(request: Request):
         def move(body):
-            if body.keys() != {"entry"}:
+            if body.keys() != {"entry", "root"}:
                 raise ValueError
             with runtime.operation() as worker:
-                root = Path(worker.device.datasets.write_root).expanduser()
+                root = seen_root(worker, body["root"])
                 _, name, _ = settings.trash_entry(root, body["entry"])
                 if not runtime.jobs:
                     raise RuntimeConflict("Restore requires a managed agent.")
@@ -412,13 +541,15 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     async def empty(request: Request):
         def delete(body):
             entries = body.get("entries")
-            if body.keys() != {"entries"} or not isinstance(entries, list):
+            if body.keys() != {"entries", "root"} or not isinstance(entries, list):
                 raise ValueError
             with runtime.operation() as worker:
-                root = Path(worker.device.datasets.write_root).expanduser()
+                root = seen_root(worker, body["root"])
                 for entry in entries:
                     settings.trash_entry(root, entry)
-                return {"deleted": recording.empty_trash(root, list(dict.fromkeys(entries)))}
+                chosen = list(dict.fromkeys(entries))
+                check = functools.partial(same_trash, root, body["root"])
+                return {"deleted": recording.empty_trash(root, chosen, check)}
 
         return await answer(delete, request)
 
@@ -481,6 +612,13 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
     async def wizard_answer(method, *args) -> JSONResponse:
         return await answer(runtime.wizard_call, method, *args)
+
+    def bad_stops(body: dict) -> JSONResponse | None:
+        """``stops``: how many stops the panel knew of when the person pressed."""
+        stops = body.get("stops")
+        if stops is None or (isinstance(stops, int) and not isinstance(stops, bool)):
+            return None
+        return _json({"ok": False, "error": "stops must be a whole number"}, 400)
 
     @app.post("/api/setup/begin")
     async def setup_begin() -> JSONResponse:
@@ -565,33 +703,73 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
-        return await wizard_answer("calibrate_start", str(body.get("role", "")))
+        attempt = body.get("attempt")
+        if attempt is not None and not isinstance(attempt, str):
+            return _json({"ok": False, "error": "attempt must be a string"}, 400)
+        if wrong := bad_stops(body):
+            return wrong
+        return await wizard_answer(
+            "calibrate_start", str(body.get("role", "")), attempt, body.get("stops")
+        )
+
+    async def attempt_of(request: Request) -> str | None | JSONResponse:
+        """The optional `attempt` of a request whose body may be empty, or the refusal."""
+        raw = await request.body()
+        if not raw.strip():
+            return None
+        mode = runtime.mode_info()
+        if not mode["setup"] or mode["transitioning"]:
+            raise RuntimeConflict("The agent is not ready for setup requests.")
+        try:
+            body = _parse_json(raw)
+        except ValueError:
+            return _json({"ok": False, "error": "the request is not valid JSON"}, 400)
+        if not isinstance(body, dict):
+            return _json({"ok": False, "error": "the request must be a JSON object"}, 400)
+        raw_attempt = body.get("attempt")
+        if raw_attempt is not None and not isinstance(raw_attempt, str):
+            return _json({"ok": False, "error": "attempt must be a string"}, 400)
+        return raw_attempt
 
     @app.post("/api/setup/calibrate/home")
-    async def setup_calibrate_home() -> JSONResponse:
-        return await wizard_answer("calibrate_home")
+    async def setup_calibrate_home(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
+        return await wizard_answer("calibrate_home", attempt)
 
     @app.post("/api/setup/calibrate/finish")
-    async def setup_calibrate_finish() -> JSONResponse:
-        return await wizard_answer("calibrate_finish")
+    async def setup_calibrate_finish(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
+        return await wizard_answer("calibrate_finish", attempt)
 
     @app.post("/api/setup/calibrate/save")
     async def setup_calibrate_save(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
         try:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
         return await wizard_answer(
-            "calibrate_save", str(body.get("id", "")), body.get("overwrite") is True
+            "calibrate_save", str(body.get("id", "")), body.get("overwrite") is True, attempt
         )
 
     @app.post("/api/setup/calibrate/cancel")
-    async def setup_calibrate_cancel() -> JSONResponse:
-        return await wizard_answer("calibrate_cancel")
+    async def setup_calibrate_cancel(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
+        return await wizard_answer("calibrate_cancel", "Cancelled", attempt)
 
     @app.get("/api/setup/calibrate/status")
-    async def setup_calibrate_status() -> JSONResponse:
-        return await wizard_answer("calibrate_status")
+    async def setup_calibrate_status(
+        attempt: str | None = None, stops: int | None = None
+    ) -> JSONResponse:
+        return await wizard_answer("calibrate_status", attempt, stops)
 
     @app.post("/api/setup/calibration/write")
     async def setup_write_calibration(request: Request) -> JSONResponse:
@@ -599,8 +777,18 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
+        sha256 = body.get("sha256")
+        if sha256 is not None and not isinstance(sha256, str):
+            return _json({"ok": False, "error": "sha256 must be a string"}, 400)
+        if wrong := bad_stops(body):
+            return wrong
         return await wizard_answer(
-            "write_calibration_file", str(body.get("role", "")), str(body.get("id", ""))
+            "write_calibration_file",
+            str(body.get("role", "")),
+            str(body.get("id", "")),
+            None if body.get("path") is None else str(body["path"]),
+            sha256,
+            body.get("stops"),
         )
 
     @app.post("/api/setup/save")
@@ -779,6 +967,7 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
             device = worker.device
             spec = runtime.device_spec()
             generation = runtime.generation
+            ds_gen = runtime.datasets_generation
         if action == "folders":
             roots = imports.allowed_roots(device)
             if body.keys() - {"path"}:
@@ -813,9 +1002,12 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
             except ValueError as exc:
                 return reply(409 if str(exc) == imports.TAKEN else 400, error=str(exc))
             with review_lock:
-                pinned = reviewed.get((key, body["approval"]))
-            if pinned is None:
+                entry = reviewed.get((key, body["approval"]))
+            if entry is None:
                 raise ReviewAgain("Review the source before adding it.")
+            reviewed_ds_gen, pinned = entry
+            if reviewed_ds_gen != ds_gen:
+                raise ReviewAgain("The dataset folder changed. Review it again.")
             source = pinned
         try:
             plan = imports.inspect(source, root, read_roots=cfg.read_roots)
@@ -833,7 +1025,7 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
             if source.kind == "hub":
                 pinned = imports.Source("hub", repo_id=source.repo_id, revision=plan["revision"])
             with review_lock:
-                reviewed[key, plan["approval"]] = pinned
+                reviewed[key, plan["approval"]] = (ds_gen, pinned)
                 if len(reviewed) > 128:
                     reviewed.popitem(last=False)
             return reply(200, plan=plan)
@@ -854,6 +1046,8 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
         with runtime.operation() as current:
             if current is not worker or runtime.generation != generation:
                 raise ReviewAgain("The device changed. Review it again.")
+            if runtime.datasets_generation != ds_gen:
+                raise ReviewAgain("The dataset folder changed. Review it again.")
             record = jobs.submit("import_" + source.kind, body["name"], params)
         return reply(202, id=record["id"])
 
@@ -903,6 +1097,19 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
         return await answer(request, "start")
 
 
+def _trained_models() -> dict[str, dict]:
+    """The finished trainings whose model was seen whole on Hugging Face, newest first."""
+    return {
+        run["id"]: run
+        for run in training.RunStore().list()
+        if run["output_state"] == "verified" and run["output_revision"]
+    }
+
+
+def _arm_kind(device: DeviceConfig) -> str:
+    return "sim" if device.is_sim else "mock" if device.is_mock else "real"
+
+
 def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     """Trained models that this arm can run. Only the control thread moves the arm: these routes
     fetch a model, hand its process to the worker, and note how a try went."""
@@ -922,14 +1129,6 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
             return reply(409, error=str(exc))
 
-    def trained() -> dict[str, dict]:
-        """The finished trainings whose model was seen whole on Hugging Face, newest first."""
-        return {
-            run["id"]: run
-            for run in training.RunStore().list()
-            if run["output_state"] == "verified" and run["output_revision"]
-        }
-
     def here(run: dict) -> dict | None:
         found = policymodels.read(run["id"])
         return found if found and found["revision"] == run["output_revision"] else None
@@ -946,7 +1145,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         with runtime.operation() as worker:
             device = worker.device
         rows, pulled = [], downloads()
-        for run_id, run in trained().items():
+        for run_id, run in _trained_models().items():
             found, job = here(run), pulled.get(run_id)
             problems = policymodels.device_problems(found, device) if found else []
             rows.append(
@@ -980,10 +1179,13 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "tries": policymodels.tries(policymodels.PRACTICE),
                 }
             )
+        hidden = evaluation.hidden()  # read last: a try is in its round before it is here
+        for row in rows:
+            row["tries"] = [t for t in row["tries"] if t.get("id") not in hidden]
         return {"models": rows}
 
     def download(run_id: str) -> dict:
-        run = trained()[run_id]
+        run = _trained_models()[run_id]
         last = downloads().get(run_id)
         if last and last["state"] in ("queued", "running"):
             raise Refused("This model is being downloaded already.")
@@ -1003,7 +1205,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
             if run_id == policymodels.PRACTICE and policymodels.has_practice(worker.device):
                 model = policymodels.practice(runtime.faults)
             else:
-                run = trained()[run_id]
+                run = _trained_models()[run_id]
                 found = here(run)
                 if found is None:
                     raise Refused("Download this model first.")
@@ -1028,11 +1230,11 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         if not isinstance(body["attempt"], str) or not isinstance(body["worked"], bool):
             raise ValueError("body must be {attempt, worked}")
         with runtime.operation() as worker:
-            policy = worker.snapshot().policy
+            policy, target = worker.snapshot().policy, _arm_kind(worker.device)
         if policy.model != run_id or policy.attempt != body["attempt"]:
             raise Refused("Only the last run can be noted.")
         end = policy.attempt_end
-        policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end)
+        policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end, target)
         return {}
 
     @app.get("/api/models")
@@ -1055,6 +1257,272 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
     async def note_try(run_id: str, request: Request) -> JSONResponse:
         raw = await request.body()
         return await answer(lambda: note(run_id, _parse_json(raw)))
+
+
+def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
+    """Rounds of tries. The browser starts each run with the same commands as a free try; these
+    routes keep the plan and the results, and check that a result belongs to the try it is for."""
+
+    def reply(status: int, **body) -> JSONResponse:
+        if "error" in body:
+            body["error"] = mask_job(body["error"], {}, jobs.store.folder)
+        return JSONResponse({"ok": status < 300, **body}, status_code=status, headers=_NO_STORE)
+
+    async def answer(call: Callable[[], dict], status: int = 200) -> JSONResponse:
+        try:
+            return reply(status, **await run_in_threadpool(call))
+        except KeyError as exc:
+            missing = "model" if str(exc.args[0]).startswith("model ") else "round"
+            return reply(404, error=f"There is no such {missing}.")
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            where = ".".join(str(part) for part in first["loc"])
+            why = first["msg"].removeprefix("Value error, ")
+            return reply(400, error=f"{where}: {why}" if where else why)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
+            return reply(409, error=str(exc))
+
+    def shown(round_: evaluation.Round) -> dict:
+        return {"round": round_.model_dump(mode="json"), "report": evaluation.report(round_)}
+
+    def fields(body: Any, allowed: set[str]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise ValueError("the body must be an object")
+        if extra := sorted(body.keys() - allowed):
+            raise ValueError(f"unknown field: {extra[0]}")
+        return body
+
+    def scene_of(worker) -> dict[str, Any] | None:
+        if not worker.device.is_sim:
+            return None
+        snap = worker.snapshot()
+        if snap.sim_scene_id is None:
+            return None
+        return {
+            "name": snap.sim_scene,
+            "scene_id": snap.sim_scene_id,
+            "gripper_turn": snap.sim_gripper_turn,
+        }
+
+    def listed() -> dict:
+        rounds, broken = evaluation.rounds()
+        return {
+            "rounds": [
+                {
+                    **r.model_dump(
+                        mode="json", include={"id", "title", "target", "created_at", "closed_at"}
+                    ),
+                    "models": len(r.models),
+                    "done": len(evaluation.counted(r)),
+                    "total": len(r.plan),
+                    "results": evaluation.results(r),
+                }
+                for r in rounds
+            ],
+            "broken": broken,
+        }
+
+    def create(body: Any) -> dict:
+        wanted = {"title", "models", "places", "seconds", "look_every_s", "blind"}
+        values = fields(body, wanted)
+        with runtime.operation() as worker:
+            device, scene = worker.device, scene_of(worker)
+        if device.is_sim and scene is None:
+            raise Refused("Connect the simulated arm first: a round belongs to its scene.")
+        known, names = _trained_models(), {}
+        models = values.get("models")
+        for model in models if isinstance(models, list) else []:
+            if not isinstance(model, str):
+                raise ValueError("models must be ids")
+            if model == policymodels.PRACTICE and policymodels.has_practice(device):
+                names[model] = "Practice model"
+            elif model in known:
+                run = known[model]
+                names[model] = f"{run['dataset']} · {run['spec']['steps']} steps"
+            else:
+                raise KeyError(f"model {model}")
+        spec = evaluation.RoundSpec(**values, target=_arm_kind(device), scene=scene, names=names)
+        return shown(evaluation.create(spec))
+
+    def note(round_id: str, body: Any) -> dict:
+        values = dict(fields(body, {"n", "attempt", "worked", "why", "note", "auto"}))
+        round_, n = evaluation.read(round_id), values.pop("n", None)
+        if type(n) is not int or not 0 <= n < len(round_.plan):
+            raise ValueError("The round has no such try.")
+        for name, fits in (("worked", (bool, type(None))), ("auto", (bool,))):
+            if not isinstance(values.get(name, False), fits):
+                raise ValueError(f"{name} must be true or false")
+        if values.get("auto") and round_.target != "sim":
+            raise ValueError("Only the simulation can say whether a try worked.")
+        attempt, model = values.get("attempt"), round_.plan[n].model
+        before = next((t for t in round_.tries if t.attempt == attempt), None)
+        if before is not None:  # a correction: the agent may have forgotten that run
+            measured = before.model_dump(include={"seconds", "end", "seed"})
+        else:
+            with runtime.operation() as worker:
+                policy = worker.snapshot().policy
+                target, scene = _arm_kind(worker.device), scene_of(worker)
+            if attempt is None or policy.attempt != attempt or policy.model != model:
+                raise Refused("Only the last run can be noted.")
+            if policy.attempt_trial != f"{round_id}/{n}":
+                raise Refused("That run was not made for this try of the round.")
+            if target != round_.target:
+                raise Refused("The round was made for another arm.")
+            wanted = round_.scene and round_.scene.model_dump()
+            if values.get("worked") is not None and scene != wanted:
+                raise Refused("The scene is not the one of the round, so the try cannot count.")
+            measured = {
+                "seconds": policy.attempt_s,
+                "end": policy.attempt_end,
+                "seed": policy.attempt_seed,
+            }
+        result = evaluation.TryResult(**values, **measured)
+        round_ = evaluation.note(round_id, n, result)
+        policymodels.note(
+            model, result.attempt, result.worked, result.seconds, result.end, round_.target
+        )
+        return shown(round_)
+
+    @app.get("/api/evaluations")
+    async def list_evaluations() -> JSONResponse:
+        return await answer(listed)
+
+    @app.post("/api/evaluations")
+    async def create_evaluation(request: Request) -> JSONResponse:
+        raw = await request.body()
+        return await answer(lambda: create(_parse_json(raw)), 201)
+
+    @app.get("/api/evaluations/{round_id}")
+    async def read_evaluation(round_id: str) -> JSONResponse:
+        return await answer(lambda: shown(evaluation.read(round_id)))
+
+    @app.post("/api/evaluations/{round_id}/try")
+    async def note_evaluation(round_id: str, request: Request) -> JSONResponse:
+        raw = await request.body()
+        return await answer(lambda: note(round_id, _parse_json(raw)))
+
+    @app.post("/api/evaluations/{round_id}/close")
+    async def close_evaluation(round_id: str) -> JSONResponse:
+        return await answer(lambda: shown(evaluation.close(round_id)))
+
+
+def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
+    """The simulated scenes: files of the user beside the built-in ones. They need no arm."""
+
+    @app.get("/api/scene3d/{name}")
+    async def scene3d(name: str) -> JSONResponse:
+        def drawn() -> dict[str, Any]:
+            if name in SCENES:
+                return describe(name)
+            # What the simulation has, although the file may have been changed since. In setup
+            # mode there is none.
+            setup = runtime.mode_info()["setup"]
+            with contextlib.nullcontext() if setup else runtime.operation() as worker:
+                arm = getattr(worker, "follower", None)
+                used = getattr(arm, "scene_file", None) if worker is not None else None
+                running = used if getattr(arm, "scene_name", None) == name else None
+            return describe(name, running or SceneStore().get(name))
+
+        try:
+            return _json(await run_in_threadpool(drawn))
+        except SceneNotFound as exc:
+            return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneError as exc:
+            return _json({"ok": False, "error": str(exc)}, 422)
+
+    @app.get("/api/scenes")
+    async def scenes() -> JSONResponse:
+        rows = await run_in_threadpool(lambda: SceneStore().list())
+        return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
+
+    scene_check = app.state.scene_check = SceneCheck()
+
+    @app.post("/api/scenes/check")
+    async def check_scene(request: Request) -> JSONResponse:
+        """A scene that need not be saved yet."""
+
+        def check(body: Any) -> dict[str, Any]:
+            if not isinstance(body, dict) or body.keys() != {"scene"}:
+                raise ValueError("body must be {scene}")
+            scene = scenefile.validate(body["scene"])
+            report = scene_check.run({"scene": scenefile.content(scene)})
+            try:
+                SceneStore().keep_check(scenefile.revision(scene), report)
+            except OSError as exc:
+                log.warning("the check of a scene could not be kept: %s", exc)
+            return report
+
+        try:
+            report = await run_in_threadpool(check, _parse_json(await request.body()))
+            return _json({"ok": True, "report": report})
+        except ValueError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        except Refused as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        except ImportError:
+            return _json({"ok": False, "error": "Checking a scene needs MuJoCo."}, 503)
+
+    @app.get("/api/scenes/{name}")
+    async def scene(name: str) -> JSONResponse:
+        def read() -> dict[str, Any]:
+            found = SceneStore().get(name)
+            return {
+                "name": name,
+                "builtin": name in SCENES,
+                "scene": scenefile.content(found),
+                "revision": scenefile.revision(found),
+            }
+
+        return await answer(read, unreadable=422)
+
+    @app.post("/api/scenes/{name}/save")
+    async def save_scene(name: str, request: Request) -> JSONResponse:
+        raw = await request.body()
+
+        def save() -> dict[str, Any]:
+            body = _parse_json(raw)
+            if not isinstance(body, dict) or body.keys() != {"scene", "expected"}:
+                raise ValueError("body must be {scene, expected}")
+            expected = body["expected"]
+            if not isinstance(expected, str | None):
+                raise ValueError("expected must be a revision or null")
+            revision = SceneStore().save(name, scenefile.validate(body["scene"]), expected)
+            return {"ok": True, "revision": revision}
+
+        return await answer(save)
+
+    @app.post("/api/scenes/{name}/copy")
+    async def copy_scene(name: str) -> JSONResponse:
+        def copy() -> dict[str, Any]:
+            new, revision = SceneStore().copy_free(name)
+            return {"ok": True, "name": new, "revision": revision}
+
+        return await answer(copy, unreadable=422)
+
+    @app.post("/api/scenes/{name}/trash")
+    async def trash_scene(name: str) -> JSONResponse:
+        def trash() -> dict[str, Any]:
+            SceneStore().trash(name)
+            return {"ok": True}
+
+        return await answer(trash)
+
+    async def answer(work: Callable[[], dict[str, Any]], unreadable: int = 400) -> JSONResponse:
+        try:
+            return _json(await run_in_threadpool(work))
+        except SceneNotFound as exc:
+            return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneConflict as exc:
+            return _json({"ok": False, "code": "changed", "error": f"{exc}."}, 409)
+        except SceneError as exc:
+            return _json({"ok": False, "error": str(exc)}, unreadable)
+        except ValueError as exc:
+            return _json({"ok": False, "error": str(exc)}, 400)
+        except OSError as exc:
+            why = exc.strerror or str(exc)
+            return _json({"ok": False, "error": f"The scene folder cannot be used: {why}."}, 500)
 
 
 def _add_replay_routes(app: FastAPI, runtime: AgentRuntime) -> None:
@@ -1229,10 +1697,22 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
         return await answer(start, 202)
 
     @app.post("/api/training/refresh")
-    async def refresh_trainings() -> JSONResponse:
+    async def refresh_trainings(request: Request) -> JSONResponse:
+        raw = await request.body()
+        try:
+            body = _parse_json(raw) if raw else {}
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or body.keys() - {"look"}:
+            return reply(400, error="invalid request")
+        others = body.get("look", True)
+        if not isinstance(others, bool):
+            return reply(400, error="invalid request")
+
         def refresh() -> dict:
             until = time.monotonic() + TRAINING_REFRESH_S
-            if look["at"] is None or time.monotonic() - look["at"] > TRAINING_LOOK_S:
+            due = look["at"] is None or time.monotonic() - look["at"] > TRAINING_LOOK_S
+            if others and due:
                 look["at"] = time.monotonic()
                 try:
                     look["unknown"] = trainruns.discover()
@@ -1297,12 +1777,51 @@ def create_app(
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
-    panel = page.render()
-    policy = content_security_policy(panel)
+    panel_headers = {
+        "Cache-Control": "no-cache",
+        "Content-Security-Policy": compiled_security_policy(),
+    }
 
     @app.get("/")
-    async def index() -> HTMLResponse:
-        return HTMLResponse(panel, headers={**_NO_STORE, "Content-Security-Policy": policy})
+    def index() -> HTMLResponse:
+        """The panel, read on every request: an update needs no restart of the agent."""
+        try:
+            built = (STATIC_DIR / "app" / "index.html").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return HTMLResponse(NO_BUILD, status_code=503, headers=panel_headers)
+        return HTMLResponse(built, headers=panel_headers)
+
+    old = page.render()
+    old_policy = content_security_policy(old)
+
+    @app.get("/old")
+    async def old_panel() -> HTMLResponse:
+        """The panel from before the compiled one. It stays for one release."""
+        return HTMLResponse(old, headers={**_NO_STORE, "Content-Security-Policy": old_policy})
+
+    @app.get("/next")
+    async def next_panel() -> RedirectResponse:
+        """Where the panel was while it was being built. The browser keeps the fragment, and with
+        it the page and a pairing ticket. Not remembered by the browser (307, no-store)."""
+        return RedirectResponse("/", status_code=307, headers=_NO_STORE)
+
+    @app.get("/api/robot")
+    async def robot() -> JSONResponse:
+        described = {**dataclasses.asdict(SO101), "can": sorted(SO101.can)}
+        return _json(RobotDescription.model_validate(described))
+
+    @app.get("/api/policy-kinds")
+    async def list_policy_kinds() -> JSONResponse:
+        return _json(
+            {
+                "ok": True,
+                "kinds": [
+                    {"name": item.name, "title": item.title} for item in policykinds.KINDS.values()
+                ],
+            }
+        )
+
+    _add_scene_routes(app, runtime)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -1517,6 +2036,18 @@ def create_app(
     async def stop() -> JSONResponse:
         return _json(await _dispatch(worker, Command(type=CommandType.STOP)))
 
+    dataset_summary = app.state.dataset_summary = DatasetSummary(
+        recording=runtime.recording_dataset
+    )
+
+    @app.get("/api/datasets/summary")
+    async def datasets_summary() -> JSONResponse:
+        try:
+            rows = await run_in_threadpool(worker.datasets)
+        except RuntimeConflict as exc:
+            return _json({"error": str(exc)}, 409)
+        return _json(await run_in_threadpool(dataset_summary.summarize, rows))
+
     @app.get("/api/datasets")
     async def datasets() -> JSONResponse:
         # disk scan: keep it off the event loop (it would stall /ws and the camera stream)
@@ -1581,6 +2112,8 @@ def create_app(
         _add_import_routes(app, runtime, jobs)
         _add_training_routes(app, runtime, jobs)
         _add_model_routes(app, runtime, jobs)
+        _add_evaluation_routes(app, runtime, jobs)
+    app.state.clips = episodes.add_routes(app, runtime)
     _add_replay_routes(app, runtime)
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)
@@ -1634,6 +2167,24 @@ def create_app(
             return _json({"detail": NO_FRAME_DETAIL}, status=503)
         return Response(content=jpeg, media_type="image/jpeg", headers=_NO_STORE)
 
+    @app.get("/api/record/take")
+    async def take_preview(token: str | None = None) -> Response:
+        """The pictures of the take that waits for a decision (see takepreview.pack)."""
+
+        def read() -> bytes | None:
+            found = worker.take_preview(token)
+            return None if found is None else pack(*found)
+
+        try:
+            data = await run_in_threadpool(read)
+        except RuntimeConflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
+        if data is None:
+            return _json({"ok": False, "error": "This take does not wait any more."}, 409)
+        return Response(content=data, media_type="application/octet-stream", headers=_NO_STORE)
+
+    camera_streams: Counter[str] = Counter()  # by browser cookie
+
     @app.get("/api/camera.mjpg")
     async def camera_stream(request: Request) -> Response:
         owner = runtime.preview_owner()
@@ -1641,16 +2192,24 @@ def create_app(
             return _json({"detail": PREVIEW_OFF_DETAIL}, status=503)
         host = request.headers["host"]
         cookie = "" if sessions is None else request.cookies.get(sessions.cookie_name(host), "")
+        if camera_streams[cookie] >= MJPEG_PER_BROWSER:
+            return _json({"detail": TOO_MANY_STREAMS_DETAIL}, status=503)
 
         async def frames():
+            if camera_streams[cookie] >= MJPEG_PER_BROWSER:
+                return  # several were asked for at once; the page tries again
             loop = asyncio.get_running_loop()
             new_frame = asyncio.Event()
             unsubscribe = owner.preview_subscribe(lambda: loop.call_soon_threadsafe(new_frame.set))
+            camera_streams[cookie] += 1
             try:
                 async for part in _frames(new_frame):
                     yield part
             finally:
                 unsubscribe()
+                camera_streams[cookie] -= 1
+                if not camera_streams[cookie]:
+                    del camera_streams[cookie]
 
         async def _frames(new_frame: asyncio.Event):
             last_seq = -1
@@ -1681,30 +2240,29 @@ def create_app(
             headers=_NO_STORE,
         )
 
+    @app.websocket("/ws/live")
+    async def live_endpoint(ws: WebSocket) -> None:
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
+            return
+        tab, token = entry
+
+        def allowed() -> bool:
+            return sessions is None or (
+                tab is not None and sessions.tab(token, tab.browser) is not None
+            )
+
+        # Neither counted in `tab.sockets` nor touched: only `/ws` keeps control of the arm.
+        await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
+        await live.serve_live(ws, runtime, allowed=allowed)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         nonlocal clients
-        problem = origin_problem(ws.headers.get("host"), ws.headers.get("origin"), True)
-        if problem:
-            log.warning("refused WebSocket: %s", problem)
-            await ws.close(code=1008)  # before accept: the handshake gets HTTP 403
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
             return
-        tab = None
-        token = ""
-        if sessions is not None:
-            host = ws.headers["host"]
-            browser = sessions.browser(ws.cookies.get(sessions.cookie_name(host), ""), host)
-            protocols = ws.scope["subprotocols"]
-            if (
-                ws.headers.get("origin") == f"http://{host.lower()}"
-                and len(protocols) == 2
-                and protocols[0] == SUBPROTOCOL
-            ):
-                token = protocols[1]
-                tab = sessions.tab(token, browser)
-            if tab is None:
-                await ws.close(code=1008)
-                return
+        tab, token = entry
         await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
         if sessions is None:
             clients += 1
@@ -1867,6 +2425,7 @@ def create_app(
                 return
             path = scope["path"]
             started = False
+            named_by_content = path.startswith("/static/app/assets/")
 
             async def send_with_headers(message: Message) -> None:
                 nonlocal started
@@ -1879,7 +2438,9 @@ def create_app(
                         headers["Cache-Control"] = "no-store"
                     elif path.startswith("/static/"):
                         # revalidate (cheap 304 via ETag): a UI update is never served stale
-                        headers["Cache-Control"] = "no-cache"
+                        # except the compiled panel's files, whose names change with their content
+                        kept = named_by_content and message["status"] in (200, 304)
+                        headers["Cache-Control"] = IMMUTABLE if kept else "no-cache"
                 await send(message)
 
             try:

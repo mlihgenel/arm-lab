@@ -62,7 +62,7 @@ def test_the_torchcodec_traceback_becomes_one_line(caplog, monkeypatch):
 
 
 def test_the_loaded_libraries_are_left_out_of_garbage_collection():
-    """Unfrozen, a full collection paused every thread for ~100 ms here (321 ms on the Orin)."""
+    """Unfrozen, a full collection paused every thread for ~100 ms (321 ms on a Jetson Orin)."""
     pytest.importorskip("lerobot")
     code = (
         "import gc; from armlab.recording import preload_lerobot; preload_lerobot(); "

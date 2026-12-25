@@ -18,11 +18,11 @@ from contextlib import nullcontext, suppress
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import Field, ValidationError
 
-from armlab import hfjobs, hub, hublogin, training, trainmetrics
+from armlab import hfjobs, hub, hublogin, policykinds, training, trainmetrics
 from armlab.config import _Strict
 from armlab.dataset_revision import commit_id, quick_status, transfer_history
 from armlab.hfjobs import JobsError, NoAnswer, NotFound, Rejected
@@ -62,9 +62,10 @@ class Options(_Strict):
     minutes: int = Field(default=300, strict=True, ge=10, le=24 * 60)
 
 
-def output_name(account: str, dataset: str, run_id: str) -> str:
+def output_name(account: str, dataset: str, run_id: str, policy: str = "act") -> str:
+    tag = policykinds.kind(policy).name
     name = re.sub(r"[^A-Za-z0-9_]+", "-", dataset)[:60].strip("-_") or "dataset"
-    return f"{account}/{name}-act-{run_id}"
+    return f"{account}/{name}-{tag}-{run_id}"
 
 
 def _uploaded(path: Path) -> tuple[str, str]:
@@ -150,7 +151,8 @@ def _finetune(old: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
     if old["output_state"] != "verified" or commit is None:
         raise Refused(f"There is no finished model in {output} to start from")
     loadable(output, commit, hfjobs.model_files(output, commit)[1])
-    if problems := training.model_problems(hfjobs.model_json(output, commit, "config.json"), info):
+    policy = policykinds.kind(old["spec"]["policy"])
+    if problems := policy.model_problems(hfjobs.model_json(output, commit, "config.json"), info):
         raise Refused(f"This dataset does not fit the model: {'; '.join(problems)}")
     return {"start": "finetune", "parent": output, "parent_revision": commit}
 
@@ -203,7 +205,8 @@ def _plan(
             "a shorter time limit or a smaller GPU, or change max_job_usd in training.yaml."
         )
     info = hfjobs.dataset_info(repo, revision)
-    if problems := training.dataset_problems(info):
+    policy = policykinds.kind(old["spec"]["policy"] if old is not None else "act")
+    if problems := policy.dataset_problems(info):
         raise Refused(f"This dataset cannot be trained: {'; '.join(problems)}")
     origin: dict[str, Any] = {}
     if old is not None:
@@ -212,7 +215,8 @@ def _plan(
     spec = TrainSpec(
         dataset=repo,
         revision=revision,
-        output=output_name(who["user"], name, "0" * 12),  # its ID is known at the start
+        output=output_name(who["user"], name, "0" * 12, policy.name),  # ID is known at the start
+        policy=policy.name,
         steps=chosen.steps,
         batch_size=batch_size,
         log_freq=training.log_every(chosen.steps, origin.get("base_step", 0)),
@@ -293,7 +297,7 @@ def start(
         if plan["approval"] != approval:
             raise ReviewAgain("The price, account, data or runs changed — review again")
         run_id = uuid.uuid4().hex[:12]
-        output = output_name(plan["account"], plan["name"], run_id)
+        output = output_name(plan["account"], plan["name"], run_id, spec.policy)
         spec = spec.model_copy(update={"output": output})
         hfjobs.create_model(spec.output)
         run = store.new(
@@ -363,7 +367,8 @@ def _import(store: RunStore, found: hfjobs.Training, account: str) -> None:
         raise ValueError("not a training of arm-lab")
     if spec.output.split("/")[0].casefold() != account.casefold():
         raise ValueError("the model of another account")
-    if not spec.output.endswith(f"-act-{found.run_id}"):  # see output_name
+    tag = policykinds.kind(spec.policy).name
+    if not spec.output.endswith(f"-{tag}-{found.run_id}"):  # see output_name
         raise ValueError("the model of another training")
     if None in (found.minutes, found.created_unix, job.stage):
         raise ValueError("not enough is known about it")
@@ -491,7 +496,10 @@ def refresh(run_id: str, starting: bool = False) -> dict[str, Any]:
     return run
 
 
-def _own(run: dict[str, Any], points: list[trainmetrics.Point]) -> list[trainmetrics.Point]:
+_Row = TypeVar("_Row", trainmetrics.Point, trainmetrics.More)
+
+
+def _own(run: dict[str, Any], points: list[_Row]) -> list[_Row]:
     """Without points that this training cannot have printed, from a damaged file."""
     spec = run["spec"]
     first, last, every = spec["base_step"], spec["steps"], spec["log_freq"]
@@ -501,6 +509,13 @@ def _own(run: dict[str, Any], points: list[trainmetrics.Point]) -> list[trainmet
 def _history(run: dict[str, Any]) -> list[trainmetrics.Point]:
     try:
         return _own(run, trainmetrics.MetricsStore().load(run["id"]))
+    except OSError:
+        return []
+
+
+def _more_history(run: dict[str, Any]) -> list[trainmetrics.More]:
+    try:
+        return _own(run, trainmetrics.MetricsStore().load_more(run["id"]))
     except OSError:
         return []
 
@@ -531,6 +546,11 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             text, steps=spec["steps"], base_step=base, log_freq=spec["log_freq"]
         )
 
+    def extras(text: list[str]) -> list[trainmetrics.More]:
+        return trainmetrics.parse_more(
+            text, steps=spec["steps"], base_step=base, log_freq=spec["log_freq"]
+        )
+
     def hole() -> bool:
         after = [p for p in known if p["step"] > read_to]
         return bool(after) and trainmetrics.has_gap(
@@ -538,11 +558,14 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         )
 
     known = _history(run)
+    known_more = _more_history(run)
     read_to = run["read_to"] if known else base
     learned: dict[str, Any] = {}
     text = hfjobs.log_lines(run["job_id"], run["account"], LOG_LINES)
     known = trainmetrics.merge(known, losses(text))
+    known_more = trainmetrics.merge_more(known_more, extras(text))
     complete = saved = False
+    saved_more = True
     if run["state"] in FINISHED or (hole() and _whole_log_due(run)):
         learned["whole_unix"] = time.time()
         with suppress(JobsError):  # the newest lines are known all the same
@@ -551,9 +574,15 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             complete = any(text) and set(text) <= set(whole)
             text = [*whole, *text]
             known = trainmetrics.merge(known, losses(whole))
+            known_more = trainmetrics.merge_more(known_more, extras(whole))
     with suppress(OSError):  # a full disk must not hide how a paid job is doing
         known = _own(run, trainmetrics.MetricsStore().add(run["id"], known))
         saved = True
+    if any(row[key] is not None for row in known_more for key in trainmetrics.MORE_KEYS):
+        try:
+            trainmetrics.MetricsStore().add_more(run["id"], known_more)
+        except OSError:
+            saved_more = False  # then the whole log is read again
     if saved and known and (complete or not hole()):
         read_to = known[-1]["step"]
     learned["read_to"] = read_to
@@ -570,7 +599,7 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             learned.update(seconds_left=left, measured_unix=time.time())
     if step:
         learned["step"] = step
-    return learned, complete and saved
+    return learned, complete and saved and saved_more
 
 
 def _close_history(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
@@ -594,14 +623,29 @@ def _close_history(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
 
 
 def metrics(run_id: str, limit: int = 500) -> dict[str, Any]:
-    """The losses of a run for a chart, ``spacing`` steps apart: at most ``limit``, and marks where
-    a loss between them was not a number. ``bad``: how many of all were not."""
+    """The losses and extra metrics of a run for a chart, ``spacing`` steps apart: at most
+    ``limit``, and marks where a loss between them was not a number. ``bad``: how many of all were
+    not. ``more`` aligns with ``points``; ``has`` lists the extra fields with at least one value.
+    """
     run = RunStore().get(run_id)
     spec, known = run["spec"], _history(run)
     points, every = trainmetrics.thin(known, limit)
     spacing, bad = every * spec["log_freq"], sum(p["loss"] is None for p in known)
     first, steps = spec["base_step"], spec["steps"]
-    return {"points": points, "spacing": spacing, "first": first, "steps": steps, "bad": bad}
+    by_step = {row["step"]: row for row in _more_history(run)}
+    more = [by_step[p["step"]] for p in points if p["step"] in by_step]
+    has = [key for key in trainmetrics.MORE_KEYS if any(row[key] is not None for row in more)]
+    if not has:
+        more = []
+    return {
+        "points": points,
+        "spacing": spacing,
+        "first": first,
+        "steps": steps,
+        "bad": bad,
+        "more": more,
+        "has": has,
+    }
 
 
 def _signed_in_as(account: str) -> bool:

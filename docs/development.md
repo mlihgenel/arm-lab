@@ -66,17 +66,48 @@ backend covers the worker, the state machine and the web layer.
 | `armlab/recording.py`, `datasets_tools.py` | Dataset writing, listing, validation and repair |
 | `armlab/jobs/` | Background jobs: the queue, the runner process and the job kinds |
 | `armlab/hub.py`, `targets.py`, `transfer_files.py` | Sending a dataset to the Hugging Face Hub or over SSH |
-| `armlab/web/` | FastAPI app and the static panel |
+| `armlab/web/` | FastAPI app, the compiled panel (`static/app/`) and the old one |
 | `armlab/paths.py`, `config.py` | Folders, device and safety configuration |
+| `web/` | Source of the panel (React, TypeScript), compiled to `armlab/web/static/app/` |
 | `tests/` | pytest tests |
 
 Read [architecture.md](architecture.md) before you change the worker or the web layer. Its rules
 (one thread owns the hardware, the web layer never touches hardware, LeRobot imports are lazy)
 are what keep the control loop safe. The wire formats are in [protocol.md](protocol.md).
 
-## The panel has no build step
+## The panel (`web/`)
 
-The panel is plain files: the markup in `armlab/web/templates/`, and in `armlab/web/static/` the
+It needs Node 24, only to work on it: the compiled files are in the repository, so users and
+robots never need Node. Start an agent with the mock device on port 8765 (see above), then:
+
+```bash
+cd web
+npm ci
+npm run dev        # http://127.0.0.1:5173, every other request goes to the agent
+armlab panel --port 8765 --local-port 5173 --url   # a link that pairs the browser with it
+```
+
+| Command | What it does |
+|---|---|
+| `npm test`, `npm run lint` | Unit tests; types of imports, layers and raw joint names |
+| `npm run build` | Type check, then the compiled panel, the licences and the digest of the source |
+| `npm run e2e` | Playwright against the compiled panel and mock agents: build first. Uses the installed Chrome |
+| `npm run types` | `src/api/types.gen.ts` from `schema.json`; first `uv run python tools/export_schema.py` after a change to `armlab/protocol.py` to the commands each state allows (`armlab/state.py`) or to the shapes of a scene (`armlab/sim/scenefile.py`, `scenebuild.py`). After a change to `newScene` in the editor: `UPDATE_FIXTURES=1 npx vitest run src/pages/scenes/draft.test.ts` |
+
+Layers, checked by the linter: `pages` use `stage` (3D view and cameras) and `shell`, which use `ui`,
+`state` and `api`. All text is
+in `src/text/en.ts`, all colours are in `src/styles/tokens.css`. `http://127.0.0.1:5173/#/dev/gallery`
+shows every component.
+
+Commit the compiled files only in the last commit before a merge. In a conflict, build again. CI
+compares the digest in `build.json` with the source (`tests/test_web_build.py`).
+
+## The old panel has no build step
+
+This is about the old panel at `/old`. It gets only fixes and will be removed in the next version; the
+panel at `/` is described [above](#the-panel-web).
+
+It is plain files: the markup in `armlab/web/templates/`, and in `armlab/web/static/` the
 `style.css`, the scripts in `js/` and a vendored `alpine.min.js` (Alpine.js). There is no npm,
 bundler or transpiler. Edit a style or a script, reload the browser. Do not add a build step or a
 CDN link; the panel must work offline on an edge device.

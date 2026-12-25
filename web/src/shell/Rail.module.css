@@ -1,0 +1,14 @@
+.rail { position: sticky; top: 0; box-sizing: border-box; flex: 0 0 var(--rail); display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100vh; padding: 12px 0; overflow-y: auto; border-right: 1px solid var(--line); background: var(--side); }
+.brand { flex: none; padding: 0 0 8px; }
+.device { display: block; max-width: 80px; margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 500; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.rail a { box-sizing: border-box; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 76px; height: 52px; border-radius: var(--radius-control); color: var(--muted); font-size: 12px; font-weight: 500; line-height: 16px; text-decoration: none; }
+.rail a:hover { color: var(--ink); }
+.rail a[aria-current] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.rail .lower { margin-top: auto; }
+.iconWrap { position: relative; display: inline-flex; }
+.badge { position: absolute; top: -7px; left: 11px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 599px) {
+  .rail { position: fixed; top: auto; bottom: 0; z-index: 20; flex-direction: row; width: 100%; height: auto; padding: 4px 8px; overflow-x: auto; border-top: 1px solid var(--line); border-right: 0; }
+  .brand { display: none; }
+  .rail .lower { margin-top: 0; }
+}

@@ -183,7 +183,7 @@ def test_devices_lists_builtin_mock(cfg, capsys):
 
 def test_remote_command_quotes_and_activates():
     cmd = remote.remote_command(None, "start", "--device", "my arm")
-    assert cmd == "armlab start --device 'my arm'"
+    assert cmd.endswith(" armlab start --device 'my arm'")
     assert remote.remote_command("conda activate lerobot", "stop") == (
         "conda activate lerobot && armlab stop"
     )
@@ -434,7 +434,8 @@ def test_doctor_prints_ascii_where_the_console_cannot_show_marks(cfg, capsys, mo
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
-def test_sigterm_still_parks_the_arm(cfg):
+@pytest.mark.parametrize("end", ["parks", "estop on the way", "ctrl-c on the way"])
+def test_sigterm_still_parks_the_arm(cfg, end):
     """uvicorn re-raises SIGTERM after shutting down, which killed the agent before the worker
     parked the arm (the follower stayed locked). A systemd stop and `kill` must park it."""
     import json
@@ -480,7 +481,17 @@ def test_sigterm_still_parks_the_arm(cfg):
             for kind in ("connect", "rest_save"):
                 assert post("/api/cmd", {"type": kind})["type"] == "ack"
                 time.sleep(0.5)
-        os.kill(pid, signal.SIGTERM)
+            if end != "parks":
+                assert post("/api/cmd", {"type": "teleop_start"})["type"] == "ack"
+                time.sleep(1.5)
+            os.kill(pid, signal.SIGTERM)
+            if end != "parks":  # the arm is on its way for seconds: the panel must still reach it
+                while (daemon.status_json(port) or {}).get("state") != "PARKING":
+                    time.sleep(0.02)
+                if end == "ctrl-c on the way":
+                    os.kill(pid, signal.SIGINT)
+                else:
+                    assert post("/api/estop", {})["type"] == "ack"
         deadline = time.monotonic() + 20
         while oscompat.pid_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -491,6 +502,7 @@ def test_sigterm_still_parks_the_arm(cfg):
         daemon.pid_file().unlink(missing_ok=True)
     log = (paths.default_log_dir() / "agent.log").read_text(encoding="utf-8")
     assert "exit: parking to rest pose" in log and "worker stopped" in log
+    assert ("exit park aborted" in log) is (end != "parks")
 
 
 def test_connect_refuses_an_incompatible_agent_and_closes_tunnel(
@@ -520,7 +532,7 @@ def test_connect_setup_runs_the_setup_page_as_the_tunnels_terminal_and_never_sta
     assert argv[:2] == ["ssh", "-tt"] and "-N" not in argv
     assert "127.0.0.1:8124:127.0.0.1:8123" in argv
     assert argv[-3:-1] == ["--", "jet"]
-    assert argv[-1] == "armlab setup --web --no-open --exit-when-closed --port 8123"
+    assert argv[-1].endswith(" armlab setup --web --no-open --exit-when-closed --port 8123")
 
 
 def test_connect_setup_refuses_while_an_agent_runs_there_before_opening_a_tunnel(
@@ -529,7 +541,7 @@ def test_connect_setup_refuses_while_an_agent_runs_there_before_opening_a_tunnel
     monkeypatch.setattr(
         remote,
         "probe_remote",
-        lambda spec, **kw: {"running": True, "device": "orin-so101", "recording": False},
+        lambda spec, **kw: {"running": True, "device": "bench-so101", "recording": False},
     )
     assert remote.run(_remote_args(setup=True)) == 1
     assert fake_ssh["popen"] == [] and fake_ssh["ssh"] == []  # no tunnel, no stop
@@ -609,7 +621,8 @@ def test_connect_requests_pairing_for_forwarded_port(monkeypatch):
     monkeypatch.setattr(remote.subprocess, "run", fake_run)
     assert remote._panel_link("jet", None, 8123, 8124) == expected
     assert "StrictHostKeyChecking=yes" in calls[0]
-    assert calls[0][-3:] == ["--", "jet", "armlab panel --url --port 8123 --local-port 8124"]
+    assert calls[0][-3:-1] == ["--", "jet"]
+    assert calls[0][-1].endswith(" armlab panel --url --port 8123 --local-port 8124")
     reply.stdout = expected.replace(":8124", ":8123")
     assert remote._panel_link("jet", None, 8123, 8124) is None
 
@@ -929,12 +942,13 @@ def test_connect_lifetime_lock_blocks_duplicate_tunnel_and_can_retry(cfg, fake_s
     assert len(fake_ssh["popen"]) == 2
 
 
-def test_start_resolution_allows_only_a_genuinely_empty_profile(cfg):
+def test_only_a_genuinely_empty_profile_starts_the_simulated_arm(cfg):
     from armlab.cli import daemon
     from armlab.config import DEFAULT_PORT
 
-    assert daemon._resolve(argparse.Namespace(device=None, port=None)) == (None, DEFAULT_PORT)
-    assert daemon._resolve(argparse.Namespace(device=None, port=8123)) == (None, 8123)
+    first = paths.practice_device()
+    assert daemon._resolve(argparse.Namespace(device=None, port=None)) == (first, DEFAULT_PORT)
+    assert daemon._resolve(argparse.Namespace(device=None, port=8123)) == (first, 8123)
     with pytest.raises(paths.DeviceNotFound):
         daemon._resolve(argparse.Namespace(device="missing", port=None))
     paths.config_dir().mkdir()
@@ -958,11 +972,13 @@ def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, caps
     try:
         assert main(["start", "--mock-setup", "--port", str(port)]) == 0
         report = daemon.status_report(None, port)
-        assert report["running"] and report["setup"]
-        assert report["mode"] == "setup" and report["device"] is None
+        first = paths.practice_device()
+        assert report["running"] and not report["setup"] and report["setup_required"]
+        assert report["mode"] == "run" and report["device"] == first.name
         info = json.loads(daemon.pid_file().read_text())
-        assert info["mode"] == "setup" and info["device_path"] is None
-        assert daemon.status_json(port)["mode"] == "setup"
+        assert info["mode"] == "run" and info["device_path"] == str(first.path)
+        assert info["copy"] == daemon.this_copy()
+        assert daemon.status_json(port)["mode"] == "run"
 
         origin = f"http://127.0.0.1:{port}"
         ticket = panel.panel_url(port).split("#pair=", 1)[1]
@@ -990,8 +1006,10 @@ def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, caps
             additional_headers={"Cookie": cookie},
             open_timeout=5,
         ) as ws:
-            assert json.loads(ws.recv(timeout=5))["mode"] == "setup"
+            assert json.loads(ws.recv(timeout=5))["mode"] == "run"
             assert post("/api/session/take", {}, tab_token)["ok"]
+            assert post("/api/setup/begin", {}, tab_token)["mode"] == "setup"
+            assert daemon.status_report(None, port)["setup"]
             assert post(
                 "/api/setup/ports/choose",
                 {
@@ -1024,7 +1042,7 @@ def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, caps
             assert result["state"] == "DISCONNECTED" and not result["setup"]
             updated = json.loads(daemon.pid_file().read_text())
             assert updated["device_path"] == str(paths.resolve_device("bench").path)
-            assert updated["mode"] == "run" and updated["generation"] == 1
+            assert updated["mode"] == "run" and updated["generation"] == 2
             assert updated["pid"] == info["pid"] and updated["stop_token"] == info["stop_token"]
             assert post("/api/setup/begin", {}, tab_token)["mode"] == "setup"
             assert daemon.status_report("bench", port)["setup"]
@@ -1142,19 +1160,19 @@ def test_explicit_unknown_remote_device_is_still_rejected():
         )
 
 
-def test_serve_without_device_starts_real_setup_mode_without_opening_hardware(cfg, monkeypatch):
+def test_serve_without_a_device_starts_the_simulated_arm_and_no_hardware(cfg, monkeypatch):
     from armlab.agent import __main__ as agent
 
     seen = []
 
     def fake_server(runtime, **kwargs):
-        seen.append((runtime.mode_info()["mode"], runtime.public_config()["mock"], kwargs["port"]))
+        seen.append((runtime.mode_info()["mode"], runtime.entry.name, kwargs["port"]))
         runtime.shutdown()
         return 0
 
     monkeypatch.setattr(agent, "serve_runtime", fake_server)
     assert main(["serve", "--no-open", "--log-dir", "", "--port", "8123"]) == 0
-    assert seen == [("setup", False, 8123)]
+    assert seen == [("run", paths.practice_device().name, 8123)]
     with pytest.raises(SystemExit) as exc:
         main(["serve", "--device", "missing", "--no-open", "--log-dir", ""])
     assert exc.value.code == 2

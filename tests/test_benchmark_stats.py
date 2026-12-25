@@ -1,4 +1,4 @@
-"""Deterministic benchmark statistics, report schema, and comparison (P5.1 Part B)."""
+"""Deterministic benchmark statistics, report schema, and comparison."""
 
 from __future__ import annotations
 

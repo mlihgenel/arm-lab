@@ -27,6 +27,7 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.PREVIEW_SET,
             C.SIM_GRIPPER,
             C.SIM_RESET,
+            C.SIM_JOINTS,
             C.CAMERA_RECONNECT,
         }
     ),
@@ -35,12 +36,20 @@ ALLOWED: dict[S, frozenset[C]] = {
     ),
     S.RECORDING: frozenset({C.RECORD_NEXT, C.RECORD_RERECORD, C.RECORD_STOP, C.PREVIEW_SET}),
     # camera_reconnect, sim_reset: only between episodes (the worker checks the "ready" phase).
+    # record_rerecord: only for a take that waits for a decision (the "review" phase).
     S.RESETTING: frozenset(
-        {C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET, C.SIM_RESET, C.CAMERA_RECONNECT}
+        {
+            C.RECORD_NEXT,
+            C.RECORD_RERECORD,
+            C.RECORD_STOP,
+            C.PREVIEW_SET,
+            C.SIM_RESET,
+            C.CAMERA_RECONNECT,
+        }
     ),
     S.SAVING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET}),
     S.REPLAY: frozenset({C.PREVIEW_SET}),
-    S.PARKING: frozenset(),
+    S.PARKING: frozenset({C.SIM_JOINTS}),  # only a move by hand (the worker checks the phase)
     S.POLICY: frozenset({C.PREVIEW_SET}),
     S.ERROR: frozenset({C.CONNECT, C.DISCONNECT, C.CALIB_WRITE, C.PREVIEW_SET}),
     S.ESTOP: frozenset({C.ESTOP_RESET, C.DISCONNECT}),

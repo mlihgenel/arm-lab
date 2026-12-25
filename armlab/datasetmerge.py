@@ -96,6 +96,7 @@ class Dataset:
     episodes: int | None = None
     frames: int | None = None
     source: str | None = None
+    look: str | None = None  # of the simulated scene, in words
     calibration: str | None = None
     tasks: list[str] = field(default_factory=list)
     lengths: dict[int, int] = field(default_factory=dict)  # episode -> frames
@@ -197,10 +198,59 @@ def _describe(d: Dataset) -> Dataset:
     d.frames = _count(d.info.get("total_frames"))
     source = d.side.get("source")
     d.source = source if isinstance(source, str) and source in (*SOURCES, MIXED) else None
+    d.look = _looks(d.side)
     calibration = d.side.get("calibration")
     follower = calibration.get("follower") if isinstance(calibration, dict) else None
     d.calibration = follower if isinstance(follower, str) and follower else None
     return d
+
+
+def _look(sim: Any) -> str | None:
+    """How a simulated scene looks; None: the record does not say."""
+    if not isinstance(sim, dict):
+        return None
+    if "file" not in sim:
+        return "built-in" if sim.get("scene_id") and isinstance(sim["scene_id"], str) else None
+    file = sim["file"] if isinstance(sim["file"], dict) else {}
+    table = file.get("table") if isinstance(file.get("table"), dict) else {}
+    look, material = file.get("look"), table.get("material")
+    known = all(isinstance(word, str) and word for word in (look, material))
+    return f"{look} light on {material}" if known else None
+
+
+def _looks(side: dict[str, Any]) -> str | None:
+    merged = side.get("merged")
+    parts = merged.get("sources") if isinstance(merged, dict) else [side]
+    parts = [p for p in parts if isinstance(p, dict)] if isinstance(parts, list) else []
+    found = {_look(p.get("sim")) for p in parts} - {None}
+    return " and ".join(sorted(found)) or None
+
+
+def _versions(side: dict[str, Any]) -> dict[str, set[str]]:
+    """The ids of each simulated scene of the user, by what is in its file."""
+    merged = side.get("merged")
+    parts = merged.get("sources") if isinstance(merged, dict) else [side]
+    found: dict[str, set[str]] = {}
+    for part in parts if isinstance(parts, list) else []:
+        sim = part.get("sim") if isinstance(part, dict) else None
+        if isinstance(sim, dict) and isinstance(sim.get("file"), dict):
+            if isinstance(known := sim.get("scene_id"), str) and known:
+                file = {key: value for key, value in sim["file"].items() if key != "title"}
+                if isinstance(task := file.get("task"), dict):  # its text says nothing of the look
+                    file["task"] = {key: value for key, value in task.items() if key != "text"}
+                found.setdefault(json.dumps(file, sort_keys=True), set()).add(known)
+    return found
+
+
+def _drawn_differently(datasets: list[Dataset]) -> list[Dataset]:
+    """Those with a scene whose file is the same in another one but whose id is not."""
+    versions = [_versions(d.side) for d in datasets]
+    ids: dict[str, set[str]] = {}
+    for one in versions:
+        for file, known in one.items():
+            ids.setdefault(file, set()).update(known)
+    changed = {file for file, known in ids.items() if len(known) > 1}
+    return [d for d, one in zip(datasets, versions, strict=True) if changed & one.keys()]
 
 
 def _feature_problems(feature: Any) -> dict[str, Any]:
@@ -663,6 +713,18 @@ def _compare_contents(datasets: list[Dataset], result: Comparison) -> None:
 
     what = "The datasets come from different sources"
     _differ(warnings, "source", what, [(d, d.source) for d in datasets if d.source])
+    looks = [(d, d.look) for d in datasets if d.look]
+    if len({look for _, look in looks}) > 1:
+        listing = _listing(_groups(looks), str)
+        message = f"The simulated scenes look different: {listing}. A model sees the difference."
+        warnings.append(_record("look", message, [d for d, _ in looks]))
+    if changed := _drawn_differently(datasets):
+        names = ", ".join(d.name for d in changed)
+        message = (
+            "The same scene was simulated by different versions of arm-lab and may look "
+            f"different: {names}. A model sees the difference."
+        )
+        warnings.append(_record("look", message, changed))
     unknown = [d for d in datasets if d.source is None]
     if unknown and len(unknown) < len(datasets):  # old datasets never say: the table shows it
         names = ", ".join(d.name for d in unknown)

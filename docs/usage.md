@@ -3,7 +3,8 @@
 Start the agent to open a paired panel. The default port is 8000.
 
 ```bash
-armlab serve                   # your default device
+armlab open                    # the device you used last, or a list to choose from
+armlab serve                   # your default device, in this terminal
 armlab serve --device mock     # no hardware
 ```
 
@@ -12,57 +13,207 @@ using `serve --no-open`, run `armlab panel` to open a tab. Pass `--port` when se
 non-default port. From another computer, use `armlab connect` ([remote guide](remote.md)).
 
 One tab at a time runs the robot and changes datasets. A page that opens takes control by itself
-when no other tab has it; otherwise it is **View only** until you select **Take control**.
-Use **You have control → Release control** in the top bar before handing over to another tab. If
+when no other tab has it; otherwise the top bar says **Another tab has control** and the page can only
+look. To hand over, choose **You have control → Release control** in the one tab and **Take control** in
+the other. If
 the live connection drops, the same tab can recover control after reconnecting unless another
 operator has taken it. Any paired tab can send **E-STOP**, even
 while its live status connection is reconnecting. A disconnected network can still prevent
 delivery, so check the confirmation.
 
-## Simulation selection
+**The old panel** is still at `/old` in this version, for example `http://127.0.0.1:8000/old`, and
+will be removed in the next one. This guide describes the new panel. Bookmarks of the old pages open
+the matching new ones.
 
-Install the optional simulation packages from a local clone with `pip install -e ".[sim]"`, or see
-[Install](install.md) for installing from GitHub.
-Open **Simulation** in the panel and press **Switch to simulation** while disconnected, or start
-with `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim`. The follower is then
-virtual and the configured leader stays. Switching never connects an arm. While the simulation is on,
-**Control** only offers the way to it and back; **Switch to the real arm** ends it. A new
-`armlab start` uses the real arm again. For a mock leader, use `--device sim` with `serve` or `start`,
-or `armlab open --local sim`; that device has no real arm to switch to. The panel displays
-**Simulation** on every page.
-An agent in the other mode must be stopped before opening the requested mode. Restarting a
-running simulation retains that mode. Hardware setup and device settings changes
-are unavailable in simulation. `armlab doctor --sim` checks the simulation profile.
-The `--sim` flag is for local agents.
+## Panel tour
+
+The menu chooses the page; the bar at the top, with the emergency stop, is on every page.
+
+| Page | What is there |
+|---|---|
+| Home | The next step to take, the state of the arm, how far you are, and your newest datasets and trainings. Without a connection the large 3D arm is only a drawing: turn it with the mouse, let it **Wave** or **Dance**, or press **Stand still**. While an arm is connected it shows that arm's pose |
+| Operate | The real or the simulated arm: a large 3D view or camera, the arm buttons, joints and what is not ready |
+| Record | The recording form, or the running session, with the same picture of the arm |
+| Run | A finished model drives the arm, and evaluation rounds that compare models |
+| Datasets | What you have; one dataset's checks, details and actions; the episode viewer |
+| Training | Your trainings on Hugging Face and their models; two to four trainings can be compared |
+| Scenes | What stands on the simulated table: use, check, copy and edit scenes |
+| Activity | Uploads, copies, merges and other background work: progress, output and cancel. **History** lists what this tab did |
+| Diagnostics | What is wrong and where to go on, measurements, installation checks, calibration and the log |
+| Settings | See [Settings](#settings) |
+
+A computer without a device starts on the simulated arm. **Set up your arms**, on Home and in
+**Settings → Arms**, finds the USB port of each arm, the cameras and the calibration, and saves the
+device. Later the same section calibrates one arm alone, or changes the ports and cameras, with the arms
+disconnected. While an arm is being calibrated it is limp: hold it. No arm moves
+by itself.
+
+The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
+never sends a command to the robot, and a running recording continues.
+
+### Top bar
+
+- **State of the arm**: such as *Not connected*, *Connected*, *Teleop*, *Recording* or *Emergency
+  stop*. If the connection to the agent drops, it says so and the panel reconnects.
+- **Disconnect** is beside it while an arm is connected.
+- **Simulation / Real arm** on Operate, Record and Run ([Simulation](#simulation)).
+- While a recording session runs, the other pages show its episode; click it to go to Record.
+- **E-STOP** stops motion at once and locks all motion commands. Press the **Space**
+  key anywhere on the page (except in a text field) for the same effect. The button shows whether the
+  agent confirmed it; an unconfirmed stop is sent again up to three times, and "Not confirmed"
+  means: press again or cut the power. **Unlock** releases it; the arm is
+  never moved automatically afterwards. By default the arm holds its
+  position with torque on (`estop_mode: hold`, [configuration.md](configuration.md#safetyyaml)).
+
+### Drive the arm (Operate)
+
+The large button is the next step: **Connect**, then **Start teleop**. **Stop** has its own place
+beside it and never moves. Right after the large button changes it takes no click for 0.8 seconds, so a
+double click on **Connect** cannot start teleop.
+
+| Button | What it does |
+|---|---|
+| Connect | Opens the buses and checks ports, voltage and calibration. The motors switch on and hold the arm where it is. LeRobot loads on the first connect |
+| Start teleop | The follower first moves smoothly to the leader's pose, then follows it |
+| Stop | Ends teleop (the arm holds its position). During an episode it is called **Stop and discard**: it ends the recording without the running episode |
+| Save rest pose | Stores the follower's current pose as the rest pose, after a question |
+| Go to rest | Moves smoothly to the saved rest pose |
+| Disconnect | Asks how the arm should let go: **Move to rest, then disconnect**, or **Let go and disconnect**, which drops it where it is. The first one needs a rest pose and is not offered after an emergency stop or an error |
+
+The rest pose is saved per device. If the calibration changes afterwards, the pose no longer counts;
+save it again.
+
+- **The picture.** Choose the 3D view or a camera as the large picture, or show all in a **Grid**. The
+  3D view shows the arm; where the leader is stands in **Joints**. Drag to turn it, Shift-drag to
+  slide, scroll to zoom, or choose **Home**, **Front**, **Side**, **Behind** or **Top**. It is drawn in your browser from joint values, so it costs the robot
+  computer little.
+- **Joints** lists the follower, the leader and the difference for each joint (degrees from the middle
+  of the calibrated range, gripper 0 to 100). A mark shows the rest pose. Differences from 5 on are
+  marked.
+- **Ready** names what is wrong, such as a silent camera or a hot servo, with **Reopen** for a camera
+  that can be opened again. It also shows whether the motors are on and the rate of the control loop.
+- **Live view** sets the pictures per second (off, 2, 10, 15, 30) and the width (320 or 640 pixels) of
+  the first camera, and opens one picture in a new tab.
+
+About the live view:
+
+- The rate is an upper limit. A slower camera sets the pace.
+- Lower rates and 320 pixels cost less CPU and bandwidth. 30 fps needs roughly three times the
+  bandwidth of 10 fps. Pick 10 or 2 fps on a slow link or when the CPU of the device is busy.
+- The choice does not affect recorded datasets. It returns to the values in **Settings → Picture** when
+  the agent restarts.
+- During recording the live view follows **Settings → Picture → While recording**.
+- If the live view stalls, the panel removes the stale picture. Recording can continue if the
+  camera still captures.
+
+### Settings
+
+Each section is saved by itself, and says before you save whether the arm must be disconnected.
+
+| Section | What is there |
+|---|---|
+| General | Theme, 3D graphics, sounds and the page the panel opens on. Kept in this browser |
+| Storage | The folder for new recordings, more folders to read, and the trash |
+| Recording | Recorded frames per second, and making the video while recording |
+| Picture | Rate, width and quality of the live view, also while recording |
+| Accounts | The Hugging Face login of the agent's computer |
+| Training | The most that one training may cost |
+| Computers | The SSH computers of `targets.yaml` (read-only) |
+| Arms | The port and calibration of each arm, **Calibrate**, **Change ports or cameras** and **Change device** |
+| Safety | The thresholds of `safety.yaml` (read-only) |
+
+### Diagnostics
+
+The lines at the top say what is wrong and lead to the part that measures it. **Copy report** makes a
+text for a helper; names, folders, addresses, serial numbers and tokens are taken out as far as they can
+be recognized, so read it before you send it. Bookmark a part directly, for example
+`#/diagnostics/cameras`. The charts show the last minute.
+
+- **Arms** shows ports, supply voltage and servo temperatures with the warning and stop levels from
+  `safety.yaml`, readings that cannot be right (see [configuration.md](configuration.md#safetyyaml)), and
+  the **Calibration**: which values of the file and the motors differ. If they differ the arm is
+  not moved. **Write the file to …** writes the file's calibration to the motors, after a question. The
+  motors of the follower let go meanwhile, also when only the leader is written: hold the arm or bring
+  it to rest first. The agent reconnects afterwards.
+- **Cameras** shows picture age and recording readiness for each camera.
+- **Control loop** shows timing, unevenness and how long the last emergency stop took.
+- **Computer** shows processor and disk measurements. **Installation checks** below shows the last
+  result; **Run checks** makes a new one.
+- **Connection** shows the way to the agent and back, and the number of open panels.
+- **Log** is what this tab saw since it was opened. The full log is in `~/.local/state/armlab/logs`
+  (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
+
+Messages name common failures: swapped ports, a calibration that does not match, low voltage, a servo
+that is too hot, a lost link.
+
+## Simulation
+
+The simulation needs the `sim` extra ([install.md](install.md#one-command)).
+
+Choose **Simulation** in the top bar of Operate, Record or Run. A connected real arm is asked for first:
+it stops teleop, goes to its rest pose and lets go (or lets go where it is), and then the simulated arm
+connects. **Real arm** leads back; the real arm never connects by itself. You can also start with
+`armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim`. The follower is then
+virtual and the configured leader stays. A new `armlab start` uses the real arm again.
+
+For a mock leader, use `--device sim` with `serve` or `start`,
+or `armlab open --local sim`; that device has no real arm to switch to, and its leader stays still.
+Models trained with recordings of the real arm can be tried in the simulation too.
+
+An agent in the other mode must be stopped before a command opens the requested mode. Restarting a
+running simulation retains that mode. Hardware setup is not available in simulation.
+`armlab doctor --sim` checks the simulation profile. The `--sim` flag is for local agents.
+**Without a leader arm**, connect the simulated arm and move its joints with the sliders under
+**Joints**: drag one, or use the arrow keys. No joint goes faster than 90° a second, or past what the
+arm can reach. Stop, or Space for the emergency stop, holds it at once, also while you still drag. The
+sliders are there while nothing else moves the arm. A real arm has none: it is moved with the leader.
+
 The simulated arm follows its goals about 0.1 s late, as a real SO-101 does; Stop and the emergency
 stop are not late.
-If the simulated gripper is turned compared with your leader's handle, press **Turn gripper 90°** on
-the Simulation page until they match. Where a wrist reads zero depends on how the arm was held during
-calibration; the choice is kept, and joint values do not change.
-Under **Scene** choose what is on the table: **Cube** (a cube and a bin) or **Pencil** (a pencil and a
-holder). This is possible only while the arm is disconnected, and the choice is kept. In a terminal:
-`armlab start --sim --scene pencil`. Where this guide says cube and bin, the pencil scene has the
-pencil and its holder.
-**Reset scene** puts the cube in a new place for another try, also during teleop; the arm stays
-connected and does not move.
+
+**Simulated table** on Operate, Record and Run has what belongs to the table:
+
+- **Scene**: what is on it. Built in are **Cube** (a cube and a bin) and **Pencil** (a pencil and a
+  holder); scenes of your own are in the same list. A connected simulated arm lets go, gets the scene
+  and connects again, and the choice is kept. In a terminal: `armlab start --sim --scene pencil`.
+- **Reset scene** puts the objects in a new place for another try, also during teleop; the arm stays
+  connected and does not move.
+- **Put the arm back** starts the simulation again, for an arm that is stuck on something.
+- **Turn gripper 90°**: press it until the simulated gripper points like your leader's handle. Where a
+  wrist reads zero depends on how the arm was held during calibration; the choice is kept, and joint
+  values do not change.
+
+The first camera is the one on the gripper, a second one sees the whole table. The table and its objects
+are also drawn in the 3D view as they move. If the simulation stops, unlock if needed, then press the
+large button to start it again.
+
+### Scenes of your own
+
+**Scenes** lists the scenes with **Use**, **Edit**, **Check**, **Duplicate** and **Move to trash**. **New
+scene** makes one in three steps and opens it in the editor, where things are placed with the mouse or
+the keyboard. **Check** tries whether the task can be done; nothing is recorded in a scene whose check
+says that it cannot. A scene is a file, described in
+[configuration.md](configuration.md#scenes-of-your-own).
+
+### Record in simulation
 
 The **Record** page works in simulation as with a real arm, and needs LeRobot
-(`pip install 'arm-lab[lerobot]'`). Before every episode, a re-recorded one included, the cube gets a
-new place by itself; you see it before you press Next, and **Reset scene** gives it another one. If no
-place is free the episode does not start: move the arm away and press Next again. Only the wrist
-camera is recorded, whichever view is on screen. The dataset has the same structure as one from a real
-SO-101 and is marked **Sim** in Datasets. Simulated and real episodes cannot be put in one dataset, and
-a simulated one is only continued in the same scene (the dataset keeps its name) and with the same
-gripper turn. An episode during which the
-simulation ran at less than 95% of real time is marked with a timing problem.
+(the `lerobot` extra). Before every episode, a repeated one included, the objects get a
+new place by themselves; you see it before you start the episode, and **Reset scene** gives another one.
+If no place is free the episode does not start: move the arm away and try again. Only the pictures of the
+simulated cameras are recorded, whichever view is on screen. The dataset has the same structure as one
+from a real SO-101 and is marked **Sim** in Datasets. Simulated and real episodes cannot be recorded into
+one dataset, and a simulated one is only continued in the same scene (the dataset keeps its name) and
+with the same gripper turn. An episode during which the simulation ran at less than 95% of real time is
+marked with a timing problem.
 
-While an episode is recorded, the page says **Cube in the bin** once the cube has lain there, let go
-and still, for half a second. What it says when the episode ends is the episode's result; a cube that
-falls in later does not count. The dataset's page tells how many episodes succeeded. With **Keep only
-successful episodes** an episode that ends without the cube in the bin is not saved: you record it
-again, with the cube in a new place, until the number of episodes you asked for is reached.
+The page says **The object is in its place** once it has lain there, let go and still, for half a second.
+What it says when the episode ends is the episode's result; an object that falls in later does not count.
+The dataset's page tells how many episodes succeeded. With **Keep only successful episodes** an episode
+that ends without it is not saved: you record it again, with the object in a new place, until the number
+of episodes you asked for is reached.
 
-#### Make episodes without a person
+### Make episodes without a person
 
 A program can do the task instead of you, faster than in real time, and make a new dataset:
 
@@ -71,7 +222,8 @@ armlab sim generate --name <new name> --episodes 60 --seed 1                 # p
 armlab sim generate --name <new name> --episodes 60 --seed 1 --scene cube
 ```
 
-It needs LeRobot and the simulation packages. Disconnect the arm first. The work is a background job:
+It needs LeRobot and the simulation packages, and works with the two built-in scenes. Disconnect the arm
+first. The work is a background job:
 the terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
 the others were not and, after three episodes, about how long it still takes. An episode takes about
 6 s and 1 MB on a MacBook Air M1.
@@ -82,237 +234,141 @@ the others were not and, after three episodes, about how long it still takes. An
 - An episode is kept only if the object ends in its container, the movement and the physics are
   plausible, and the object is in the first picture. After three tries per wanted episode the job
   stops as failed, and the dataset keeps what there is.
-- The gripper is turned as saved on the Simulation page; `--gripper-turn` changes it for this dataset.
-  The camera, its size and the dataset folder are the device's (`--device`).
-- **Cancel**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
+- The gripper is turned as saved with **Turn gripper 90°**; `--gripper-turn` changes it for this dataset.
+  The cameras, their size and the dataset folder are the device's (`--device`).
+- **Cancel job**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
   in the middle, run `armlab dataset repair <name>`.
 - While an arm is connected in the panel, real or simulated, the job waits. It goes on when the arm is
   disconnected.
 - Nothing can be added to a generated dataset, and an existing one is never written over. To train on
   it together with others, merge them.
 
-The camera card defaults to **Table**, the unrecorded scene overview with a depth cue under the
-gripper tip and a small wrist-camera inset in the top right corner. When **Table** is selected,
-**Behind**, **Side**, and **Top** switch the table camera angle (persisted across reconnects).
-Choose **Recorded view** for the wrist camera alone. The snapshot follows the chosen view;
-camera health and recording observations remain tied to the recording camera. Only the operator
-can change the view or angle.
-If the simulation stops, unlock if needed, then press **Connect** to start a new process.
+### Replay an episode in simulation
 
-## Panel tour
+On a dataset's page, choose an episode under **Play on the simulated arm** and press the button of the
+same name. This works only while the simulated arm is on; the real arm is never moved by a replay.
+Operate then shows the episode, with **Stop** beside the next step:
 
-Button labels below use the English interface. If a label differs slightly in your version, the
-position and function are the same.
+1. **Go to start**: the arm moves slowly to the first pose of the episode.
+2. **Start replay**: the arm gets the recorded goals again, at the speed they were recorded with, and
+   holds its position at the end. **Go to start** plays it once more.
 
-A sidebar chooses the page; the bar at the top, with the emergency stop, is on every page.
+In an episode that was recorded in simulation the objects are put back where they were. The page says so
+when something is different: another scene (then only the arm moves; the page says which scene to
+choose), another version of the scene, a gripper that is turned differently, or
+an object that could not be put in its place. An episode of the real arm moves only the arm: its
+objects are not in the simulation.
 
-| Page | What is there |
-|---|---|
-| Control | Camera, arm view, arm controls, joints, a health summary |
-| Simulation | Drive a simulated arm on a table with a cube and a bin, or a pencil and a holder: a large picture, camera angles, arm controls, joints |
-| Record | What is still missing before you can record, and the recording form; or the running session. Camera and arm |
-| Datasets | The dataset list with search and filter; click a name for its page: overview, upload and copy, edit |
-| Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details |
-| Run | A finished model drives the arm: download, load, go to the start, start; and how often it worked |
-| Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
-| Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
-| Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds |
+**Stop**, the emergency stop and the joint limits work as everywhere, and no joint is faster than
+`policy_max_speed` in [safety.yaml](configuration.md). The arm also stops when the tab that has
+control is closed or loses its connection.
 
-The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
-never sends a command to the robot, and a running recording continues. The camera preview streams
-only on the Control, Simulation, Record and Run pages.
+## Recording
 
-### Diagnostics
-
-Follow an issue in the summary to see its measurements. **Not measured right now** means
-the panel has no fresh status. The last 60 seconds of graphs stay available as you switch
-tabs. Bookmark a tab directly, for example `#/diagnostics/cameras`.
-
-- **Arms** shows both ports, supply voltage, servo temperatures and calibration differences.
-  Writing calibration to the motors still requires confirmation.
-- **Cameras** shows frame age and recording readiness for each camera. A preview that is
-  not streaming has no current preview rate.
-- **Control loop** shows timing, jitter and the last emergency stop latency.
-- **Computer** shows processor and disk measurements. Open **Installation checks** here
-  to see the cached result. Select **Run checks** to request a new check.
-- **Connection** shows message age, round-trip time and the number of open panels.
-- **Log** keeps the latest 50 entries. Choose **Errors** to hide other entries.
-
-### Command bar
-
-- **REC**: while a recording session runs, the episode and phase; click it to go to Record.
-- **State lamp**: `DISCONNECTED`, `CONNECTING`, `IDLE`, `TELEOP`, `RECORDING`, `RESETTING`,
-  `SAVING`, `REPLAY`, `PARKING`, `POLICY`, `ERROR`, `ESTOP`.
-- **Hz**: the real rate of the control loop.
-- **Torque**: whether the follower's motors hold position.
-- **Connection**: whether the browser still receives status from the agent. If it drops, the
-  panel says so and reconnects.
-- **EMERGENCY STOP**: stops motion at once and locks all motion commands. Press the **Space**
-  key anywhere on the page (except in a text field) for the same effect. The bar shows whether the
-  agent confirmed it; an unconfirmed stop is sent again up to three times, and "NOT confirmed"
-  means: press again and check the connection. Use the unlock button to release it; the arm is
-  never moved automatically afterwards. By default the arm holds its
-  position with torque on (`estop_mode: hold`, [configuration.md](configuration.md#safetyyaml)).
-
-### Arm controls
-
-The large button is the next step: **Connect**, then **Start teleop**. While something runs it only
-names it, and during a recording it is a link to it. **Stop** has its own place beside it and
-never moves. Right after the large button changes it takes no click for 0.8 seconds, so a double
-click on **Connect** cannot start teleop. **Save rest pose** and **Disconnect** are in the **⋯** menu.
-
-### Camera
-
-Shows the first configured camera. **Snapshot** opens a single frame in a new
-tab. On the Control page the **Preview** menu has the preview rate (off, 2, 10, 15, 30 fps) and the
-width (320 or 640 px).
-
-- The rate is an upper limit. A slower camera sets the pace.
-- Lower rates and 320 px cost less CPU and bandwidth. 30 fps needs roughly three times the
-  bandwidth of 10 fps. Pick 10 or 2 fps on a slow link or when the device CPU is high.
-- The choice does not affect recorded datasets. It returns to the device file's `preview.fps` and
-  `preview.width` when the agent restarts.
-- The menu also shows the measured preview rate, the age of the newest camera frame and the
-  age of the preview frame. A CPU readout shows the load on the device: *agent* is the arm-lab
-  process (100 means one full core, like `top`); *device* is the share of all cores (Linux only).
-- During recording the preview follows `preview.during_recording` (`off`, `low`, `normal`).
-- If the preview stalls, the panel removes the stale picture. Recording can continue if the
-  camera still captures.
-
-### Arm pose and joints
-
-A 3D model of the SO-101 moves with the arms: the follower solid, the leader as a see-through
-ghost on top of it, so a tracking difference is visible at a glance. Drag to turn the view, scroll
-to zoom, or pick **3D**, **Side**, **Front** or **Top**. It is drawn in your browser from the
-status messages, so it costs the robot computer nothing. Without WebGL a 2D side view is shown
-instead.
-
-One strip per joint shows the follower and the leader (body joints in degrees from the middle of
-the calibrated range, gripper 0 to 100); a green mark shows the saved rest pose. The model and the drawing are for viewing only and are
-never used for control.
-
-### Robot controls
-
-| Button | What it does |
-|---|---|
-| Connect | Opens the buses and checks ports, voltage and calibration. Motors do not move. `DISCONNECTED` to `IDLE`. LeRobot loads on the first connect |
-| Start teleop | The follower first moves smoothly to the leader's pose, then follows it |
-| Stop | Ends teleoperation (the arm holds position). During recording it stops the recording and discards the running episode |
-| Save rest pose | Stores the follower's current pose as the rest pose (after a confirmation) |
-| Go to rest pose | Moves smoothly to the saved rest pose. Needs a saved pose |
-| Park | Goes to the rest pose, turns torque off and disconnects |
-| Disconnect | Asks whether to go to the rest pose first. Without parking the arm goes limp where it is. Parking is offered only from `IDLE`; after an emergency stop or an error, disconnect directly |
-
-The rest pose is saved per device. If the calibration changes afterwards, the panel marks the
-pose as stale; save it again.
-
-### Recording
-
-Fill in the form while connected and idle:
+Fill in the form on the Record page:
 
 | Field | Meaning |
 |---|---|
-| Dataset name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit. An existing name is refused, but you can add episodes to that dataset |
-| Task | Free text, 1 to 200 characters, stored with the dataset |
+| New dataset / Add to one | A new dataset, or more episodes for a finished one that was recorded here. An imported or merged one does not take new episodes |
+| Name | Lowercase letters, digits, `_` and `-`, at most 64 characters, starts with a letter or digit |
+| Task | What the arm does, in one sentence of at most 200 characters. It is stored with the dataset, and a model reads it |
 | Episodes | 1 to 500 |
-| Episode length | 1 to 600 seconds |
+| Length | 1 to 600 seconds for each episode |
 | Countdown | 0 to 10 seconds before each episode; 0 turns it off |
+| Show each episode before it is saved | You see the episode and keep it, or record it again |
 
-The list above the form shows what a recording needs. A line that is not met has the button that
-solves it, for example **Connect** or **Reconnect camera**; when nothing is missing the list folds to
-**Ready to record**. For a finished dataset that was
-recorded here, **Add to it** appears under its name; an imported one does not take new episodes.
+What a recording still needs is listed below the form, where possible with the button that solves it.
+**Rehearse** starts teleop and counts the length of one episode without recording, then asks whether it
+was enough.
 
-Press **Start recording** on the Record page, also while teleop runs: the arm then holds still until
-the dataset is open. The follower moves to the leader's pose, then you pace the episodes:
+Press **Start recording**, also while teleop runs: the arm then holds still until
+the dataset is open. The follower moves to the leader's pose, then you pace the episodes with the large
+button:
 
-1. **Ready**: wait. Press the primary button (**Start episode N**) when you want to begin.
-2. **Countdown**: optional. The same button skips it.
-3. **Recording**: the operator moves the leader. The button ends the episode early.
-4. **Saving**: the episode is encoded. The follower keeps following the leader. The button queues
-   the next episode so it starts as soon as saving ends.
-5. After the last episode the dataset is closed (**Finalizing**).
+1. **Start episode N**: press it when the table is prepared.
+2. **Start now** skips the countdown.
+3. **End episode** ends it before its time is up. **Redo** discards it and starts it again, after a question.
+4. **Keep** or **Redo**, if you chose to see each episode before it is saved.
+5. While the episode is saved, the follower keeps following the leader. **Queue next** starts the next
+   episode as soon as saving ends.
 
-Keyboard shortcuts while a recording is active, on the Control, Record and Diagnostics pages (not
-while typing in a field). Space works on every page:
+Keyboard shortcuts on the Record page (not while typing in a field). Space works on every page:
 
 | Key | Action |
 |---|---|
-| Enter or Right arrow | Start the episode / skip the countdown / end the episode / queue the next one |
-| Left arrow | Re-record the current episode (asks for confirmation; the episode is deleted) |
-| Esc | Finish the recording (asks for confirmation). Esc also closes an open confirmation box |
+| Enter or Right arrow | The large button: start, skip the countdown, end, keep, queue |
+| Left arrow | Redo the episode |
+| Esc | Finish the recording (asks first). Esc also closes an open question |
 | Space | Emergency stop (anywhere outside a text field) |
 
 **Finish recording** saves the running episode if it is at least 1 second long, and closes the
-dataset. The **Stop** button during recording discards the running episode instead. The sound
-toggle turns the countdown and recording beeps on or off.
+dataset. **Stop and discard** ends the recording without the running episode. The loudspeaker in the form
+turns the sounds for the countdown and the end of an episode on or off.
 
 When the recording ends, the page shows how many episodes the dataset now has, and leads to it, to
 more episodes or to a new recording.
 
-If the camera stops during an episode, that episode is discarded and the session stays open in
-**Ready**; episodes already saved are kept. Record the episode again once the picture is back. A
-new episode does not start while the camera sends no frames.
+If the camera stops during an episode, that episode is discarded and the session stays open; episodes
+already saved are kept. Record the episode again once the picture is back. A
+new episode does not start while a camera sends no pictures.
 
 The agent reopens a camera that went silent by itself, without touching the arms: teleoperation
-goes on meanwhile. If it cannot, it tries again after 2, 5, 10 and then every 30 seconds, and the
-**Reconnect camera** button tries at once. The Diagnostics page counts the drops; a camera that drops
-repeatedly usually has a bad cable.
+goes on meanwhile. If it cannot, it tries again after 2, 5, 10 and then every 30 seconds, and
+**Reopen** tries at once. Further cameras come back in the same way, but while a
+recording is open only when you press **Reopen**. A camera that drops repeatedly usually has a bad cable.
 
-### Arms, calibration and log (Diagnostics)
+## Datasets
 
-- **Arms (health)**: voltage and temperature per arm with the warning and stop levels from
-  `safety.yaml`, the hottest servo, and a count of suspicious readings (see
-  [configuration.md](configuration.md#safetyyaml)).
-- **Arms (calibration)**: for each arm, the file and motor values that differ. If they differ the arm is
-  not configured and not moved. A button writes the file's calibration to the motors, after a
-  confirmation. Writing to the follower turns its torque off first, so support the arm or bring
-  it to rest before you press it; the agent reconnects afterwards. A hint explains common failures: swapped ports (`port_swap`), calibration
-  mismatch, low voltage, overtemperature, lost link.
-- **Log**: recent events of the agent. The full log is in `~/.local/state/armlab/logs`
-  (Windows: `%LOCALAPPDATA%\armlab\logs`); `armlab logs` shows it.
-- The bottom of the sidebar shows the short version; full software versions are in **Settings → General**.
+The page lists the datasets of the folder for new recordings (writable) and of the other folders in
+**Settings → Storage** (read-only). It sums up what you have, and searches in names and tasks. Click a
+dataset for its checks, details and actions. Each has one state:
 
-### Datasets
-
-Lists datasets under `datasets.write_root` (writable) and `datasets.read_roots` (read-only), with
-name, task, episodes, length, cameras, date and state. Search looks in the name and the task; the
-filter shows the datasets that are ready to train, not uploaded, or need attention. Each dataset has
-one label, for what matters most:
-
-- **Open session**: a recording session is open.
-- **Linked folder**: a link to a folder outside the configured ones. Select the original dataset.
-- **Not completed**: the session ended without closing the dataset, or the episode counters do
+- **Recording**: a recording session is open.
+- **Unfinished**: the session ended without closing the dataset, or the episode counters do
   not match. Run `armlab dataset repair <name>` before you train on it.
-- **Check failed**: the dataset is not consistent (its page shows the first findings; run
-  `armlab dataset validate <name>` for all).
-- **Timing problems**: camera frames came late or were used twice in some episodes.
-- **Local changes**, **Uploaded**, **Verification needed**, **Not uploaded**: how this copy compares
-  with the one on Hugging Face ([Check a dataset revision](#check-a-dataset-revision)).
+- **Problem**: something needs a look, from episodes with uneven timing or a joint that never moved to a
+  dataset that is not consistent. Its page shows what was found, and
+  `armlab dataset validate <name>` lists everything. A link to a folder outside the configured ones is
+  shown like this too: use the original dataset.
+- **On the Hub**: this copy is the one that was uploaded to Hugging Face
+  ([Check a dataset revision](#check-a-dataset-revision)).
+- **Ready**: complete; not uploaded, or changed since.
 
-Click a dataset for its page. The button at the top is the next step: **Upload**, or **Train** once it
-is uploaded. When it cannot be used, the reason is written below. **Overview** shows its size, what is
-known of its quality (also whether it was repaired), its state on Hugging Face, and its folder.
+A button that cannot be used says why.
 
 Every dataset is checked when its session closes: episode and frame counts, joint values that are
 not numbers, and the number of frames in every video. A video with more frames than its episodes
 is how datasets recorded before the re-record fix show that problem.
 
+### Watch the episodes
+
+**Look at episodes** plays the recorded episodes of a dataset: the video of every camera, the arm
+in 3D, and one chart for each joint with the command (`action`) and the measured position
+(`observation.state`). All of them show the same frame; drag in a chart or on the time line to go
+to another. `K` plays and pauses, `←` and `→` go one frame, with Shift one second, `↑` and `↓` to
+another episode. Space stays the emergency stop. The list marks episodes with a timing problem, a
+missing file, or an arm or gripper that never moved.
+
+Nothing in the dataset is changed. LeRobot keeps several episodes in one video file, so the agent
+first cuts the chosen one into a small clip (at most 640 px wide), which takes a few seconds the
+first time; the arm and the charts play meanwhile. Clips are kept in the state folder, at most
+500 MB. While a recording runs no new clip is made, and the dataset being recorded opens only
+afterwards. This needs LeRobot's dataset packages on the agent's computer.
+
 ### Continue a dataset, delete one
 
-Select a dataset on the Datasets page. If multiple rows have the same name, the list shows their
-folders; check them before sending or editing. Each row has its own link. If the folder
-disappears or is replaced, refresh and select the intended dataset again. For a linked folder,
-add the original parent directory to `datasets.read_roots` and select the original row.
+Select a dataset on the Datasets page. If several have the same name, check the folder in the details
+before sending or editing. If the folder disappears or is replaced, select the intended dataset again.
+For a linked folder, add the original parent folder in **Settings → Storage** and select the original.
 
-- **Continue recording** adds episodes to it (a closed or repaired dataset of this computer's
+- **Record more** adds episodes to it (a closed or repaired dataset of this computer's
   writable folder). The agent refuses when the frame rate, the robot, the cameras or the
   calibration differ from the dataset's, so one dataset never mixes setups. The task may differ.
   It also refuses a dataset without episodes, or one whose episode count disagrees with
   arm-lab's own record of it (run `armlab dataset repair <name>` first). A recording session that
   saved no episode does not leave an empty dataset behind.
-- **Edit → Move to trash** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
-  empty the trash:
+- **Move to trash** moves it to `<datasets folder>/.trash/`. Nothing is removed from the disk until you
+  empty the trash, here or in **Settings → Storage**:
 
 ```bash
 armlab dataset delete <name>
@@ -389,11 +445,11 @@ starts where the real episodes began and is checked against the real arm's calib
 calibration must be known. If only some of the datasets say where they were recorded, say it for the
 others with `--source <name>=real` (or `sim`, `mock`); it is never guessed.
 
-In the panel, choose **Merge datasets** on the Datasets page and select two or more datasets. The
+In the panel, tick two or more datasets on the Datasets page and press **Can they be merged?**. The
 panel says whether they fit together and why not, and asks where a dataset was recorded when that is
-not written down. Name the new dataset and press **Merge**: the work continues in Activity, where it
+not written down. **Merge…** asks for the new name; the work continues in Activity, where it
 can be cancelled. Nothing is checked or merged while a recording is open or a model drives the arm. A
-merged dataset with real and simulated episodes has the label **Sim + real**; its page names the
+merged dataset with real and simulated episodes is marked **Mixed**; its page names the
 datasets it was made of and counts the episodes of each source.
 
 ### Check a dataset revision
@@ -414,23 +470,22 @@ means there is no verified upload to compare with. For read-only datasets and da
 without an arm-lab sidecar, revisions and transfer history stay on this computer under
 the state directory's `revisions/` folder.
 
-The **Datasets** page uses cached file hashes and local metadata. **Uploaded revision**
-means the local files match the recorded upload. **Local changes** can also mean a
-file's size or modification time changed. **Verification needed** appears when the
+The dataset's page uses cached file hashes and local metadata. **Matches the verified upload**
+means the local files match the recorded upload. **Local changes since upload** can also mean a
+file's size or modification time changed. **Not verified** appears when the
 cache or upload record is missing. Run the revision command above to refresh the cache.
 
 Opening the list makes no Hub requests. The operator can choose **Check on Hub**
 to compare the repository's current branch head and visibility with the recorded upload.
-The dataset's page shows the time of the last check. **Could not check** means the remote state
+The page shows the time of the last check. **Could not reach Hugging Face** means the remote state
 is unknown, even if the local files still match.
 
 ### Upload to Hugging Face
 
 Sign in once on the computer that holds the datasets (the robot computer). In the panel, open
-**Settings → Hugging Face** and check the computer name, which matters when you use a tunnel. Then:
+**Settings → Accounts** and check the computer name, which matters when you use a tunnel. Then:
 
-1. Choose **Sign in**. The panel copies a short code and opens Hugging Face in a new tab. If your
-   browser does not allow that, copy the code and choose **Open Hugging Face**.
+1. Choose **Sign in**. The panel shows a short code. **Copy the code** and choose **Open Hugging Face**.
 2. Sign in to your account there, paste the code and approve. The code is good for a few minutes.
 3. Close that tab. The panel shows your account by itself.
 
@@ -445,7 +500,7 @@ first, or choose a shorter time limit.
 
 The panel shows a command instead of the button with older clients, such as the one LeRobot 0.4
 uses: run `hf auth login` in the LeRobot environment of that computer (older versions:
-`huggingface-cli login`) and choose **Refresh**. A fine-grained token with write access to your own
+`huggingface-cli login`) and choose **Check again**. A fine-grained token with write access to your own
 repositories is enough. A login from the `HF_TOKEN` variable is used before a saved one and can only
 be changed where the variable is set.
 
@@ -454,9 +509,9 @@ password saved in git. Other saved logins and trainings that already run are not
 or out waits for uploads, downloads and training starts of the panel, but does not see an
 `armlab send --hub` that runs in a terminal.
 
-On the dataset's page, **Upload & copy** starts a job with the repository
+On the dataset's page, **Upload / Send** starts a job with the repository
 `<your user>/<name>`, private unless you say otherwise. A public dataset shows your camera video
-to everyone. Review the account, destination and visibility before approving.
+to everyone. **Review upload** shows the account, destination and visibility before you approve.
 If the account or destination changes, review the updated preview and approve again.
 To upload from a terminal in the foreground, run
 
@@ -472,7 +527,7 @@ public repository is never used for a private upload.
 
 The terminal prints the data commit ID after arm-lab checks file names and sizes at
 that commit, plus SHA-256 hashes where Git LFS provides them. Datasets and Activity show the
-same ID in short; **Copy** takes the full one. Keep this ID to identify
+same ID; **Copy** takes the full one. Keep this ID to identify
 the uploaded data. Updating the dataset card can advance the branch separately.
 Previewing another upload to the same repository checks the expected branch head and
 visibility again. A failed upload or verification leaves the previous upload record intact.
@@ -485,9 +540,9 @@ write repositories and run Jobs. The policy is ACT, with LeRobot 0.7.1 and no pa
 fixed date.
 
 On the Training page choose **New training** and a dataset, or open the dataset on the Datasets
-page and choose **Train**. Set the GPU, the steps and the time limit, then **Review training**.
-The review shows the account, the exact data commit, the new model repository and the most it can cost: the whole time limit at the current price. Storage
-on Hugging Face is not included. Nothing is started before **Approve and start**. If the price,
+page and choose **Train**. Choose a length, or **Custom** for your own steps, batch size and time limit,
+and the GPU, then **Review cost**. The review shows the account, the exact data commit, the new model repository and the most it can cost: the whole time limit at the current price. Storage
+on Hugging Face is not included. Nothing is started before you press **Start, at most $…**. If the price,
 the account or the data changed meanwhile, review again. From a terminal:
 
 ```bash
@@ -512,11 +567,11 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
   for news every 5 seconds while a training is open in the tab that has control (every 30 seconds
   otherwise, and while Hugging Face refuses or does not answer), and shows when the state was last
   confirmed.
-- Click a training to see its page: how far it is, about how long it still takes, what it has cost,
-  its settings and its log. The bar is full only when the training is done; in a continued training
-  a thin line marks the step it went on from.
-- The charts there show the loss and the L1 loss by step, on a log or a linear scale. The learning
-  rate is a line of text unless it changes. The history is kept on this computer; what was missed
+- Click a training to see how far it is, about how long it still takes, what it has cost,
+  its settings and its log. The bar is full only when the training is done.
+- The charts there show the loss by step, on a log or a linear scale, and a second value of your
+  choice, such as the L1 loss or the learning rate. Tick two to four trainings in the list and press
+  **Compare** to see their losses in one chart and what differs in their settings. The history is kept on this computer; what was missed
   while nobody looked is read from the training's log. A falling loss means that the model repeats
   the recordings better. It does not tell whether the arm will succeed.
 - The time left is an estimate from the last printed losses, and is left out when the training has
@@ -536,7 +591,7 @@ armlab train status <id>        # step, loss, time and cost; also: logs and canc
 
 **Models** on the Training page lists finished models and trainings that were cut off after a
 checkpoint was saved, also those started with arm-lab on another computer with the same Hugging Face account. Click one to
-see its data, last loss and what it was started from. The panel does not run a model on the arm.
+see its data, last loss, tries and what it was started from. **Run it** opens it on the Run page.
 
 - **Continue training** goes on from the newest checkpoint with the same data and batch size. Give
   the new total of steps: 12,000 for a model with 6,000 steps trains 6,000 more. The dataset does
@@ -567,7 +622,7 @@ armlab train plan <name> --from <id>                 # train on other data; star
 
 ### Run a trained model on the arm
 
-**Run** in the menu, or **Run on arm** on the page of a finished model. The arm must be the one the
+**Run** in the menu, or **Run it** on the page of a finished model. The arm must be the one the
 data was recorded with, with the same calibration, camera names and camera sizes. The large button
 is always the next step, with **Stop** beside it:
 
@@ -595,36 +650,40 @@ No joint is sent anywhere faster than `policy_max_speed` in [safety.yaml](config
 joint limits and `max_relative_target` apply as always. Recordings and background jobs wait while
 a model runs.
 
-Under **More settings**, *Look again every* is how often the model looks at the camera and plans
+Under **More settings** you choose how often the model looks at the camera and plans
 again: with 2.8 seconds it follows nearly all of each plan. Shorter times react sooner to an object
 that moved. Try the first runs with an empty table, a short time and a hand near the power plug.
 
 Only ACT models can run. On the mock device a practice model turns the base from side to side.
 
-### Replay an episode in simulation
+#### Compare models with an evaluation round
 
-On a dataset's page, choose an episode under **Replay** and select **Replay in simulation**. This
-works only while the simulated arm is on; the real arm is never moved by a replay. The Simulation
-page then shows the episode, with **Stop** beside the next step:
+One good try says little about a model. On the **Run** page, **New round**
+gives one to four models the same number of tries and keeps every result:
 
-1. **Go to start**: the arm moves slowly to the first pose of the episode.
-2. **Start replay**: the arm gets the recorded goals again, at the speed they were recorded with, and
-   holds its position at the end. **Go to start** plays it once more.
+1. Choose the models, how many tries each one gets and how long a try lasts. With a real arm, mark
+   that many places on the table and number them. **Hide which model is which** shows only "Model 1"
+   and "Model 2" until the round is over, so that hopes do not decide what counts as a success.
+2. For each try the panel says where the object goes. Put it there, press **Go to start** and
+   **Start**, then **It worked** or **It did not** with the reason. On the real arm nothing moves
+   without your press. A try that was spoiled can be marked **This try does not count** and comes
+   again; so does a try whose model stopped because of a problem.
+3. In the simulation the object is put in its place for you, the same places for every model.
+   **Run all** does the remaining tries one after the other while the page is open, and the
+   simulation says whether the object is where it belongs. **Stop**, an E-STOP, a lost connection or
+   a problem ends it.
 
-In an episode that was recorded in simulation the cube is put back where it was. The page says so
-when something is different: another scene (then only the arm moves; the page says which scene to
-choose), another version of the scene, a gripper that is turned differently, or
-a cube that could not be put in its place. An episode of the real arm moves only the arm: its
-objects are not in the simulation.
-
-**Stop**, the emergency stop and the joint limits work as everywhere, and no joint is faster than
-`policy_max_speed` in [safety.yaml](configuration.md). The arm also stops when the tab that has
-control is closed or loses its connection.
+A round can be left and continued later; click a finished try to correct it. The report shows the
+success rate of each model with the range the true rate is likely in, and for two models at how many
+places one did better and whether that can be chance. With fewer than 20 tries for each model it is
+only a hint. **Export CSV** and **Export JSON** save the round; the original is a file in
+`evaluations` in the state folder. A simulated round belongs to its scene: after a change of the
+scene or of the gripper's turn it cannot go on until that is changed back.
 
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
-robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Upload & copy → Review copy** on the
+robot computer ([remote.md](remote.md#send-datasets-to-a-gpu-machine)). Then **Upload / Send → Another computer (SSH)** on the
 dataset's page, or `armlab send <name> --to <target>`. The transfer preview lists files
 whose contents differ despite having the same size. After copying, arm-lab checks paths,
 sizes and content with `sha256sum` or `shasum -a 256`. If neither is available, it records
@@ -640,7 +699,7 @@ stops and tells you to approve the transfer in the panel.
 
 ### Delete episodes
 
-On the dataset's page, choose the episodes under **Edit → Delete episodes**: click their numbers
+On the dataset's page, press **Delete episodes…** and click their numbers
 or type them, such as `2, 5-7` (from 1). It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
 copy is checked, and only then is the original moved to the trash. Datasets whose episodes share
 video files (recorded by earlier versions) cannot be edited this way on the LeRobot 0.4 line.
@@ -661,7 +720,7 @@ with a job cannot be recorded into, deleted or repaired. `armlab send`, `dataset
 While a session runs, the panel shows how the last episode went: its frames and how many reused
 the previous camera frame. An episode is marked with a **timing problem** when it has over 3%
 fewer frames than its duration needs, or over 5% reused camera frames. The page of a dataset
-says which episode it was and what was measured, and the **Edit** tab marks it.
+says how many episodes have one, and the episode viewer marks them.
 
 The last episode also names joints whose recorded targets span at most 1 degree (1 unit for the
 gripper). Dataset validation checks for a motionless arm or gripper, an arm that did not follow
@@ -698,10 +757,10 @@ recovered.
 Each recording creates `<datasets.write_root>/<name>` (default
 `~/.local/share/armlab/datasets/<name>`, on Windows `%LOCALAPPDATA%\armlab\datasets\<name>`). It is a normal LeRobot v3 dataset with the repo id
 `local/<name>`, plus a file `meta/armlab.json` with the task, device, calibration identity,
-software versions and where it was recorded (`source`: `real`, `sim` or `mock`; for a simulated arm
+software versions and software versions and where it was recorded (`source`:: `real`, `sim` or `mock`; for a simulated arm
 also the scene, and of each episode the seed of the cube's place and whether the cube ended in the bin; for a generated
 one also `method`: `scripted`, and what varied in each episode). Datasets from before this was
-written have no `source`. A recording never overwrites an existing dataset; **Continue recording**
+written have no `source`. A recording never overwrites an existing dataset; **Record more**
 only adds to it.
 
 Next steps with LeRobot:
@@ -743,7 +802,7 @@ Go through this once on each new computer, with the follower's power supply with
    `usb_serial` means the cables are crossed: fix that before anything else.
 3. Start teleoperation and move the leader slowly. The follower follows, the panel shows a loop
    rate close to 60 Hz, and Stop and the emergency stop (Space) both halt it at once.
-4. Save a rest pose, move away, and use **Go to rest pose**.
+4. Save a rest pose, move away, and use **Go to rest**.
 5. Record two short episodes, then open the dataset with LeRobot ([Where the data goes](#where-the-data-goes)).
 6. `armlab stop` (or Ctrl-C) parks the arm before the agent exits.
 

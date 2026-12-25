@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from armlab import oscompat
+
 # Usual modes, best first: what LeRobot datasets and the panel are built for comes first.
 MODES: tuple[tuple[int, int, int], ...] = ((640, 480, 30), (1280, 720, 30), (640, 480, 15))
 WARMUP_FRAMES = 3
@@ -233,7 +235,7 @@ def detect(path: str, timeout: float) -> dict[str, Any]:
     """Measure one camera in a child process. Raises :class:`DetectError`."""
     try:
         done = subprocess.run(
-            [sys.executable, "-m", "armlab.cameradetect", path],
+            [*oscompat.module_command("armlab.cameradetect"), path],
             capture_output=True,
             text=True,
             timeout=timeout,

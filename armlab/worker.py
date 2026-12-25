@@ -20,13 +20,15 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from armlab import __version__, oscompat, preload, replay, serialports
+from armlab import __version__, oscompat, preload, replay, serialports, settings
 from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
+from armlab.extracameras import ExtraCameras
 from armlab.hub import check_request
 from armlab.hw import lerobot_compat
 from armlab.hw.base import (
@@ -36,9 +38,20 @@ from armlab.hw.base import (
     CameraFrameError,
     Positions,
 )
-from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
-from armlab.policy import PolicyRun, RunnableModel
+from armlab.motion import (
+    Move,
+    RestPose,
+    clip,
+    lerp,
+    limit_step,
+    load_rest,
+    move_duration,
+    save_rest,
+)
+from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS, PolicyRun, RunnableModel
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
+from armlab.preview import unavailable as preview_unavailable
+from armlab.previewhub import PreviewHub
 from armlab.protocol import (
     Ack,
     CalibrationStatus,
@@ -81,10 +94,11 @@ from armlab.recording import (
 from armlab.replay import Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.sim import settings as sim_settings
-from armlab.sim.scene import GRIPPER_TURNS, SCENES, objects
+from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS, MAX_SEED
 from armlab.state import check_transition, is_allowed, is_valid_transition
 from armlab.streaming_video import StreamingEncodeError
 from armlab.sysload import CpuSampler, TempSampler, rss_mb
+from armlab.takepreview import TakePreview
 from armlab.targets import target as find_target
 from armlab.transfer_files import SOURCES
 
@@ -97,6 +111,7 @@ PORT_CHECK_S = 1.0  # how often the USB adapters' device paths are checked
 PORT_LIST_S = 3.0  # how often the OS port list is refreshed (Windows enumeration can be slow)
 PERCENTILES_EVERY_S = 1.0  # how often the tick p99 values are recomputed for the status
 DISK_CHECK_S = 5.0  # how often the free disk space is read for the status
+DISK_MAX_THREADS = 4  # cap stuck probes on dead network mounts
 TIMING_SLACK = 0.03  # share of frames an episode may miss before it is marked
 DUP_FRAMES_OK = 0.05  # share of reused camera frames before it is marked
 REALTIME_OK = 0.95  # simulated time per elapsed time below which an episode is marked
@@ -124,6 +139,9 @@ FAST_STATES = frozenset(
 )
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
 SIM_ONLY = "Episodes are replayed on the simulated arm only."
+BY_HAND_ONLY = "Only a simulated arm is moved joint by joint."
+BY_HAND_SPEED = 90.0  # degrees (or percent of the gripper) per second
+BY_HAND_REST_S = 0.7  # it waits this long for the next place before it is still
 HOLD_FAILED = (
     "STOP: the arm could not be held, so the panel is locked like E-STOP (torque is still on)"
 )
@@ -131,17 +149,19 @@ CAMERA_WAIT_LOG_MS = 150
 CAMERA_SILENT_S = 3.0  # no new frame for this long outside a recording -> camera warning
 CAMERA_VERIFY_S = 2.0  # a reopened camera must deliver a second, newer frame within this
 CAMERA_RETRY_S = (2.0, 5.0, 10.0, 30.0)  # waits between automatic reconnects; the last repeats
+EXTRA_CLOSE_TIMEOUT_S = 5.0  # longest wait for the cameras after the first one to close
 CAMERA_JOIN_TIMEOUT_S = 15.0  # longest wait for a running reconnect before the hardware closes
 CAMERA_SILENT_MSG = "Camera sends no frames: reconnecting. If it keeps failing, check its cable."
 
 
 def _extra_camera_msg(keys: list[str]) -> str:
-    # Only the primary camera is reopened by the agent; the others come back with the arm.
+    """While recording: these cameras are then reopened only when the user asks for it."""
     names = ", ".join(repr(k) for k in keys)
-    plural = "s" if len(keys) > 1 else ""
+    many = len(keys) > 1
     return (
-        f"Camera{plural} {names} send{'' if plural else 's'} no frames: check the cable, "
-        "then disconnect and connect again. No episode is recorded until it is back."
+        f"Camera{'s' if many else ''} {names} send{'' if many else 's'} no frames: check the "
+        f"cable, then reopen {'them' if many else 'it'}, or disconnect and connect again. "
+        "No episode is recorded until then."
     )
 
 
@@ -154,9 +174,12 @@ COMM_WINERRORS = {2, 22, 31, 433, 995, 1167}
 # counts as lost after COMM_CONFIRM_N errors within COMM_CONFIRM_S (the loop runs every 16-100 ms,
 # so a dead bus is confirmed within a few ticks), or at once when the adapter is gone from the
 # system. Until then the follower is held and the loop carries on. Validate on real hardware.
+SIM_PREVIEW_QUALITY = 90  # hard edges and flat colours show what JPEG leaves out
 COMM_CONFIRM_N = 3
 COMM_CONFIRM_S = 0.5
 CLIENT_GONE_GRACE_S = 10.0  # a page reload or short tunnel drop must not end a recording
+TAKE_KEPT = "Episode {} was complete, so it was saved."
+LOOP_HELD_UP = "The control loop was held up for {:.1f} s, so the arm was stopped."
 BG_SHUTDOWN_TIMEOUT_S = 300.0  # longest a background save/finalize may take at shutdown
 EXIT_PARK_TIMEOUT_S = 6.0
 SETTLE_TOLERANCE = 1.5  # degrees: "arrived" at the rest pose
@@ -177,16 +200,16 @@ MOTION_COMMANDS = frozenset(
         CommandType.REPLAY_START,
         CommandType.POLICY_HOME,
         CommandType.POLICY_START,
+        CommandType.SIM_JOINTS,
         CommandType.DISCONNECT,  # with park=true it is a move
     }
 )
-POLICY_SECONDS = (1.0, 300.0)  # how long one run of a model may take
-POLICY_LOOK_S = (0.3, 10.0)  # how often it may look at the camera again
 # "The arm is where the recordings began": degrees, and 0..100 for the gripper.
 AT_START = {"gripper": 10.0}
 AT_START_DEG = 5.0
 NEAR_START = 20.0  # how far off a finished move to an episode's start may end
 STUCK = "The arm could not reach the start: something is in its way. Move it with teleop first."
+TRIAL = re.compile(r"[0-9a-f]{12}/[0-9]{1,4}")  # a try of an evaluation round
 START_PROBLEMS = {
     "calibration": "the follower was calibrated again after the model's data was recorded",
     "camera": "a camera sends no fresh pictures",
@@ -209,6 +232,14 @@ def _is_comm_error(exc: BaseException) -> bool:
     if not isinstance(exc, OSError):
         return False
     return exc.errno in COMM_ERRNOS or getattr(exc, "winerror", None) in COMM_WINERRORS
+
+
+@dataclass(frozen=True)
+class _ApplySettings:
+    """Internal request to apply LIVE settings on the control thread."""
+
+    device: DeviceConfig
+    keys: frozenset[str] | None = None
 
 
 @dataclass
@@ -261,6 +292,10 @@ class RecSession:
     clock_start: tuple[float, float] | None = None
     only_successes: bool = False  # keep an episode only if the cube ended in the bin
     failed_takes: int = 0  # takes that were not kept for that reason
+    review: bool = False  # a finished take waits for the person's decision before it is saved
+    kept_by_stop: bool = False  # nobody decided about the take: a stop saved it
+    held: bool = False  # ``pending`` is such a take: complete, in the buffer, not saved yet
+    redone: int = 0  # takes that the person discarded
 
 
 def _guard_from(busy: Callable[[str], bool]):
@@ -302,6 +337,7 @@ class Worker:
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._quit = threading.Event()
+        self._last_tick_cpu = 0.0
         self._queue: queue.Queue[tuple[Command, Future[Result]]] = queue.Queue()
         self._fast: list[tuple[str, str, Future[Result], float]] = []
         self._thread: threading.Thread | None = None
@@ -312,14 +348,18 @@ class Worker:
         self._camera_problem: str | None = None  # why the camera is not open
         self._camera_job: threading.Thread | None = None  # reopens the camera off this thread
         self._camera_job_error: str | None = None
-        self._camera_leaked: threading.Thread | None = None  # reconnect that would not finish
+        self._camera_leaked: threading.Thread | None = (
+            None  # a reconnect or close that would not finish
+        )
         self._camera_failures = 0  # reconnects in a row that did not work
         self._camera_retry_at = 0.0
+        self._extras = ExtraCameras(follower, retry_s=CAMERA_RETRY_S, verify_s=CAMERA_VERIFY_S)
         self._failure_hint: FailureHint | None = None
         self._error_msg: str | None = None
         self._hold_failed = False  # the last hold did not reach the arm
         self._opening: str | None = None  # dataset a record_start is opening right now
         self._warning: str | None = None
+        self._scene_warning: str | None = None  # the last one about a scene that cannot be used
         # about a recording, kept until the next episode: health checks rebuild the warnings
         self._record_note: str | None = None
         self._joints: dict[str, dict[str, float]] = {}
@@ -342,7 +382,9 @@ class Worker:
         self._port_list_job: threading.Thread | None = None
         self._comm_errors: deque[float] = deque(maxlen=COMM_CONFIRM_N)
         pv_width = max(pv.width, 640) if device.is_sim else pv.width
-        self._preview_enc = PreviewEncoder(width=pv_width, quality=pv.quality, fps=pv.fps)
+        quality = max(pv.quality, SIM_PREVIEW_QUALITY) if device.is_sim else pv.quality
+        self._preview_enc = PreviewEncoder(width=pv_width, quality=quality, fps=pv.fps)
+        self._extra_previews = PreviewHub(width=pv_width, quality=quality, fps=pv.fps)
         self._clients = 0
         self._metrics: dict[str, float | None] = {}
         self._tick_stamps: deque[float] = deque(maxlen=120)
@@ -354,6 +396,9 @@ class Worker:
         self._late_ms = 0.0  # how much later than planned the current tick started
         self._disk_gb: float | None = None
         self._disk_at = -DISK_CHECK_S
+        self._disk_gen = 0
+        self._disk_folder: Path | None = None
+        self._disk_threads: list[threading.Thread] = []
         self._next_health = 0.0
         self._last_publish = 0.0
         self._last_tick = time.perf_counter()
@@ -367,7 +412,7 @@ class Worker:
         if device.is_sim and hasattr(follower, "set_gripper_turn"):
             saved = sim_settings.load(sim_settings_path)
             follower.set_gripper_turn(saved["gripper_turn"])
-            follower.set_scene(saved["scene"])
+            self._use_saved_scene(saved["scene"])
         self._limits: dict[str, tuple[float, float]] = {}
         self._move: Move | None = None
         self._phase: str | None = None
@@ -386,10 +431,14 @@ class Worker:
         self._motion_from: float | None = None  # when a slow command's motion really began
         self._rec: RecSession | None = None
         self._client_gone_at: float | None = None
+        self._take_preview: TakePreview | None = None  # of the take being recorded or decided on
+        self._take_unsubscribe: Callable[[], None] | None = None
         self._model: RunnableModel | None = None  # set by other threads, see set_model
         self._policy: PolicyRun | None = None
         self._policy_note: str | None = None  # why the last run ended early
-        self._attempt: tuple[str, str, float] | None = None  # id, how it ended, seconds
+        self._attempt: dict[str, Any] | None = None  # the last run, as ModelStatus names it
+        self._stops = 0  # how often Stop or E-STOP was pressed, by anyone
+        self._scene_asked: int | None = None  # the seed of the last reset, until the arm moves
         self._episode: Recorded | None = None  # set by other threads, see load_replay
         self._replay: ReplayRun | None = None
         self._replay_end: tuple[str, str | None] | None = None  # how the last one ended, why
@@ -424,6 +473,7 @@ class Worker:
         if model is not None:
             model.client.close()
         preview_stopped = self._preview_enc.stop()
+        preview_stopped = self._extra_previews.stop() and preview_stopped
         return (
             preview_stopped
             and (self._thread is None or not self._thread.is_alive())
@@ -445,6 +495,134 @@ class Worker:
         if self._release_failed or self._camera_leaked is not None or self._camera_job is not None:
             return "Hardware release could not be confirmed. Restart the agent before setup."
         return None
+
+    def _live_state_refusal(self) -> str | None:
+        if self._rec is not None or self._opening is not None or self._state in REC_STATES:
+            return "Finish the recording first."
+        if self._policy is not None or self._state is State.POLICY:
+            return "Stop the model first."
+        if self._replay is not None or self._state is State.REPLAY:
+            return "Stop the replay first."
+        if self._state is State.ESTOP:
+            return "Unlock first."
+        if self._state not in (State.DISCONNECTED, State.IDLE, State.TELEOP):
+            return "Wait for the current move to finish."
+        return None
+
+    def live_settings_refusal(self) -> str | None:
+        if self.snapshot().worker_stale:
+            return "The control worker is unresponsive."
+        return self._live_state_refusal()
+
+    def apply_settings(
+        self,
+        device: DeviceConfig,
+        *,
+        keys: frozenset[str] | None = None,
+        timeout: float = COMMAND_STALE_S,
+    ) -> None:
+        """Apply LIVE settings on the worker thread without disconnecting or restarting.
+
+        Raises RuntimeError when a recording, model, replay, E-STOP or move is active.
+        """
+        wanted = settings.LIVE if keys is None else (frozenset(keys) & settings.LIVE)
+        if "loop.record_hz" in wanted:
+            teleop_hz, record_hz = self.device.loop.teleop_hz, device.loop.record_hz
+            if record_hz <= 0 or record_hz > teleop_hz or teleop_hz % record_hz != 0:
+                raise ValueError(
+                    f"loop.record_hz ({record_hz:g}) must divide loop.teleop_hz ({teleop_hz:g})"
+                )
+        if self._quit.is_set():
+            raise RuntimeError("The control worker is stopping.")
+        if self._thread is None or threading.current_thread() is self._thread:
+            self._apply_settings_now(device, wanted)
+            return
+        if self.snapshot().worker_stale:
+            raise RuntimeError("The control worker is unresponsive.")
+        fut: Future[None] = Future()
+        self._queue.put((_ApplySettings(device, wanted), fut))
+        self._wake.set()
+        try:
+            fut.result(timeout=timeout)
+        except (TimeoutError, FutureTimeout) as exc:
+            if fut.cancel():
+                raise RuntimeError("Timed out waiting to apply settings.") from exc
+            # Already running on (or finished on) the control thread: return its real result.
+            fut.result()
+
+    def _apply_settings_now(self, device: DeviceConfig, keys: frozenset[str] | None = None) -> None:
+        """Apply requested LIVE fields in memory on the control thread (zero disk I/O),
+        rolling back all in-memory state if any step fails."""
+        if reason := self._live_state_refusal():
+            raise RuntimeError(reason)
+        wanted = settings.LIVE if keys is None else (keys & settings.LIVE)
+        if not wanted:
+            return
+        old_device = self.device
+        old_enc = (
+            self._preview_enc.normal_fps,
+            self._preview_enc.width,
+            self._preview_enc.quality,
+        )
+        old_hub = (
+            self._extra_previews._fps,
+            self._extra_previews._width,
+            self._extra_previews._quality,
+        )
+
+        pv_updates = {
+            key.split(".", 1)[1]: getattr(device.preview, key.split(".", 1)[1])
+            for key in wanted
+            if key.startswith("preview.")
+        }
+        ds_updates = {
+            key.split(".", 1)[1]: getattr(device.datasets, key.split(".", 1)[1])
+            for key in wanted
+            if key.startswith("datasets.")
+        }
+        loop_updates = {"record_hz": device.loop.record_hz} if "loop.record_hz" in wanted else {}
+        updates: dict[str, Any] = {}
+        if pv_updates:
+            updates["preview"] = old_device.preview.model_copy(update=pv_updates)
+        if ds_updates:
+            updates["datasets"] = old_device.datasets.model_copy(update=ds_updates)
+        if loop_updates:
+            updates["loop"] = old_device.loop.model_copy(update=loop_updates)
+        updated = old_device.model_copy(update=updates)
+
+        try:
+            if pv_updates:
+                pv = updated.preview
+                pv_width = max(pv.width, 640) if updated.is_sim else pv.width
+                quality = max(pv.quality, SIM_PREVIEW_QUALITY) if updated.is_sim else pv.quality
+                self._preview_enc.configure(fps=pv.fps, width=pv_width, quality=quality)
+                self._extra_previews.configure(fps=pv.fps, width=pv_width, quality=quality)
+            self.device = updated
+            if pv_updates:
+                self._apply_preview()
+            if updated.datasets.write_root != old_device.datasets.write_root:
+                with self._lock:
+                    self._disk_gen += 1
+                    self._disk_gb = None
+                self._disk_at = -DISK_CHECK_S
+                self._disk_folder = None
+            self._publish(force=True)
+        except Exception:
+            self.device = old_device
+            with contextlib.suppress(Exception):
+                self._preview_enc.configure(fps=old_enc[0], width=old_enc[1], quality=old_enc[2])
+            with contextlib.suppress(Exception):
+                self._extra_previews.configure(fps=old_hub[0], width=old_hub[1], quality=old_hub[2])
+            with contextlib.suppress(Exception):
+                self._apply_preview()
+            # A number that was given to a probe is never used again: its answer may still come.
+            with self._lock:
+                self._disk_gen += 1
+                self._disk_gb = None
+            self._disk_at, self._disk_folder = -DISK_CHECK_S, None
+            with contextlib.suppress(Exception):
+                self._publish(force=True)
+            raise
 
     def submit(self, cmd: Command) -> Future[Result]:
         fut: Future[Result] = Future()
@@ -590,6 +768,50 @@ class Worker:
         """Run ``callback`` after every new preview JPEG (preview thread); returns unsubscribe."""
         return self._preview_enc.subscribe(callback)
 
+    def extra_preview_latest(self, camera: str) -> tuple[int, bytes] | None:
+        """``preview_latest`` for a camera other than the primary one."""
+        return self._extra_previews.latest(camera)
+
+    def extra_preview_subscribe(
+        self, camera: str, *, width: int, fps: int, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        """``preview_subscribe`` for a camera other than the primary one, in the size and rate the
+        viewer needs. It stays through a reconnect; without the arm there are no pictures."""
+        return self._extra_previews.subscribe(camera, width=width, fps=fps, callback=callback)
+
+    def live_pose(self) -> dict[str, dict] | None:
+        """The simulated arm and the objects around it, newer than the status; None for a real one.
+        Any thread."""
+        read = getattr(self.follower, "live_pose", None)
+        return None if read is None else read()
+
+    def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
+        """Times and JPEGs of the take that waits in "review"; None if ``token`` is not of its
+        visit to that phase. Any thread."""
+        kept = self._take_preview  # first: a decision made meanwhile then shows in the status
+        with self._lock:
+            job = self._snap.job
+        if job.phase != "review" or token != job.phase_token or kept is None:
+            return None
+        return kept.read()
+
+    def _collect_take(self) -> None:
+        """Keep the preview pictures of the episode that begins now."""
+        kept, began, encoder = TakePreview(), time.perf_counter(), self._preview_enc
+
+        def add() -> None:  # on the preview thread; a late call can only reach its own take
+            latest = encoder.latest()
+            if latest is not None:
+                kept.add(latest[1], time.perf_counter() - began)
+
+        self._take_preview = kept
+        self._take_unsubscribe = encoder.subscribe(add)
+
+    def _end_collecting(self) -> None:
+        unsubscribe, self._take_unsubscribe = self._take_unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
+
     def _selected_preview_camera(self) -> CameraBackend | None:
         if self._preview_view == "table":
             return self._overview if self._overview_ok else None
@@ -607,10 +829,12 @@ class Worker:
             d.write_root, d.read_roots, sha, active_path=None if rec is None else rec.ds.path
         )
 
-    def _check_writable_dataset(self, name: str, expected: str | None) -> None:
+    def _check_writable_dataset(
+        self, name: str, expected: str | None, *, datasets: Any | None = None
+    ) -> None:
         if not NAME_RE.fullmatch(name):
             raise ValueError("not a writable dataset name")
-        config = self.device.datasets
+        config = datasets if datasets is not None else self.device.datasets
         path = Path(config.write_root).expanduser() / name
         if path.resolve() != path.parent.resolve() / name:
             raise DatasetConflict("cannot edit a linked dataset")
@@ -622,6 +846,18 @@ class Worker:
             for root in config.read_roots
         ):
             raise DatasetConflict("select the writable dataset explicitly")
+
+    def dataset_path(self, dataset_id: str) -> Path:
+        """The folder of a listed dataset, to read it. FileNotFoundError when there is none;
+        DatasetConflict while it is being recorded (its files are half written). Any thread."""
+        for row in self.datasets():
+            if row["dataset_id"] != dataset_id or row["linked"]:
+                continue
+            active = (self.recording_dataset() or "").casefold()
+            if active and row["root_kind"] == "write" and row["name"].casefold() == active:
+                raise DatasetConflict("This dataset is being recorded. Open it afterwards.")
+            return Path(row["path"])
+        raise FileNotFoundError(dataset_id)
 
     def recording_dataset(self) -> str | None:
         """The dataset being recorded, or just being opened for recording. Any thread."""
@@ -639,8 +875,9 @@ class Worker:
             # Looked at again with the name held: a recording that began since is seen now.
             if (self.recording_dataset() or "").casefold() == name.casefold():
                 raise RuntimeError("this dataset is being recorded")
-            self._check_writable_dataset(name, dataset_id)
-            return trash_dataset(self.device.datasets.write_root, name)
+            datasets = self.device.datasets
+            self._check_writable_dataset(name, dataset_id, datasets=datasets)
+            return trash_dataset(datasets.write_root, name)
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
@@ -756,6 +993,7 @@ class Worker:
             "mock": d.is_mock,
             "sim": d.is_sim,
             "recording_unavailable": self._recording_unavailable(),
+            "preview_unavailable": preview_unavailable(),
             "robot": {"id": d.robot.id, "port": d.robot.port},
             "teleop": {"id": d.teleop.id, "port": d.teleop.port},
             "cameras": {
@@ -781,6 +1019,7 @@ class Worker:
         """Handle waiting stop / estop requests; True if there were any."""
         with self._lock:
             pending, self._fast = self._fast, []
+        self._stops += len(pending)
         # estop first, then stop. Publish the safety state before its acknowledgement.
         replies = []
         for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] == "stop"):
@@ -847,6 +1086,10 @@ class Worker:
                 cmd, fut = self._queue.get_nowait()
             except queue.Empty:
                 return
+            if isinstance(cmd, _ApplySettings):
+                if not fut.done():
+                    fut.set_exception(RuntimeError("agent shutting down"))
+                continue
             _resolve(fut, self._shutting_down(cmd.id, cmd.type.value))
 
     @staticmethod
@@ -886,8 +1129,17 @@ class Worker:
             and self._state in MOTION_STATES
             and (now - self._last_tick) * 1000 > self.safety.worker_tick_timeout_ms
         ):
-            log.warning("control tick timed out; latching emergency stop")
+            gap_s = now - self._last_tick
+            # Little processor time: the loop waited (a device, a lock) or the whole computer
+            # stood still. Much: our own code was busy.
+            log.warning(
+                "control tick timed out: no tick for %.0f ms, %.0f ms of it processor time of this"
+                " thread; latching emergency stop",
+                gap_s * 1000,
+                (time.thread_time() - self._last_tick_cpu) * 1000,
+            )
             self._do_estop(now)
+            self._error_msg = LOOP_HELD_UP.format(gap_s)
             self._publish(force=True)
             return True
         return False
@@ -905,10 +1157,12 @@ class Worker:
             )
         self._ticked_once = True
         self._last_tick = now
+        self._last_tick_cpu = time.thread_time()
         self._late_ms = max(0.0, gap_ms)
         self._poll_background(now)
         self._check_client_gone(now)
         self._watch_camera(now)
+        self._watch_extra_cameras(now)
         if self._hw_connected and self._state in MONITORED:
             lead = self.leader.read_positions()
             self._trip_control_timeout(time.perf_counter())
@@ -961,7 +1215,18 @@ class Worker:
             except queue.Empty:
                 return
             if not fut.set_running_or_notify_cancel():
-                log.warning("command %s was cancelled by its caller; skipped", cmd.type.value)
+                name = "apply_settings" if isinstance(cmd, _ApplySettings) else cmd.type.value
+                log.warning("command %s was cancelled by its caller; skipped", name)
+                continue
+            if isinstance(cmd, _ApplySettings):
+                try:
+                    self._apply_settings_now(cmd.device, cmd.keys)
+                except Exception as exc:  # noqa: BLE001
+                    if not fut.done():
+                        fut.set_exception(exc)
+                else:
+                    if not fut.done():
+                        fut.set_result(None)
                 continue
             t_cmd = time.perf_counter()
             if (
@@ -997,6 +1262,7 @@ class Worker:
                     # Idle ticks are slower, so a command that starts the motion begins with a fresh
                     # control clock. While the arm moved, a gap is a real control gap.
                     self._last_tick = time.perf_counter() - self._period()
+                    self._last_tick_cpu = time.thread_time()
                 self._command_since = None  # only after the tick clock is current again
             try:
                 self._publish(force=True)
@@ -1088,6 +1354,8 @@ class Worker:
             return self._sim_scene(cmd)
         if t == CommandType.SIM_RESET:
             return self._sim_reset(cmd)
+        if t == CommandType.SIM_JOINTS:
+            return self._sim_joints(cmd)
         if t == CommandType.CAMERA_RECONNECT:
             return self._camera_reconnect(cmd)
         if t == CommandType.RECORD_START:
@@ -1115,11 +1383,16 @@ class Worker:
             self._close_replay(dst)
         if dst != State.IDLE:
             self._replay_homing = self._replay_homed = None
+            self._scene_asked = None  # from now on the arm may push the objects away
         if dst not in MOTION_STATES:
             self._move = None
             self._phase = None
             self._limit_hits = set()
         self._state = dst
+        if dst != State.RECORDING:
+            self._end_collecting()
+            if self._rec is None or not self._rec.held:
+                self._take_preview = None
         self._apply_preview()
         self._next_t = 0.0  # run a tick right away with the new period
 
@@ -1186,7 +1459,10 @@ class Worker:
         except Exception as exc:  # noqa: BLE001
             # e.g. the leader is unplugged while the follower still holds from an earlier fault
             self._cleanup_hw(keep_follower_torque=True)
-            if self.device.is_sim and (arm is self.follower or self.device.teleop.type == "mock"):
+            if self._scene_unusable(exc):  # nothing was started: another one can be chosen now
+                self._warning = self._scene_warning = str(exc)
+                self._set_state(State.DISCONNECTED)
+            elif self.device.is_sim and (arm is self.follower or self.device.teleop.type == "mock"):
                 self._to_error(FailureHint.SIM_LOST, self._simulation_stopped(exc))
             else:
                 self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
@@ -1329,24 +1605,29 @@ class Worker:
         self._failure_hint = None
         self._error_msg = None
 
+    def _extra_camera_keys(self) -> list[str]:
+        """Every configured camera but the primary one, which the worker opens itself."""
+        if not hasattr(self.follower, "open_extra_camera"):
+            return []
+        return list(self.device.cameras)[1:]
+
     def _open_extra_cameras(self) -> None:
-        """Open every configured camera but the primary one. The agent reopens only the primary
-        camera by itself, so a failure here is reported by name and the arms stay usable."""
-        opener = getattr(self.follower, "connect_extra_cameras", None)
-        if opener is None or not self.device.cameras:
-            return
-        try:
-            failed = opener(next(iter(self.device.cameras)))
-        except Exception as exc:  # noqa: BLE001
-            failed = {k: str(exc) for k in list(self.device.cameras)[1:]}
+        """A failure here is reported by name; the arms stay usable, and it is tried again."""
+        failed = self._extras.open(self._extra_camera_keys(), time.perf_counter())
         for key, why in failed.items():
             log.warning("camera %s could not be opened: %s", key, why)
         if failed:
             names = ", ".join(repr(k) for k in failed)
             self._warning = f"Could not open camera {names}: {'; '.join(failed.values())}"
+        # Also those that did not open: their pictures come when they do.
+        shown = {key: self.follower.extra_camera(key) for key in self._extra_camera_keys()}
+        if self.device.is_sim and self.camera is not None:
+            # Its own pictures too: the primary preview may show the table instead.
+            shown[next(iter(self.device.cameras))] = self.camera
+        self._extra_previews.attach(shown)
 
     def _camera_is_leaked(self) -> bool:
-        """A reconnect thread outlived its join timeout and may still be inside the camera:
+        """A reconnect or close outlived its join timeout and may still be inside the camera:
         closing (or reopening) the camera now would race with it."""
         return self._camera_leaked is not None and self._camera_leaked.is_alive()
 
@@ -1382,20 +1663,11 @@ class Worker:
                 log.warning("disconnect failed: %s", exc)
         self._camera_ok = False  # snapshot requests stop before the camera goes away
         self._preview_enc.attach(None)  # stop peeking before the camera goes away
-        closer = getattr(self.follower, "disconnect_extra_cameras", None)
-        if closer is not None:
-            try:
-                if closer(next(iter(self.device.cameras), None)) is False:
-                    self._release_failed = True
-            except Exception as exc:  # noqa: BLE001
-                self._release_failed = True
-                log.warning("closing the other cameras failed: %s", exc)
+        self._extra_previews.attach({})
+        if not self._extras.close(EXTRA_CLOSE_TIMEOUT_S):
+            self._release_failed = True
         if self.camera is not None and not self._camera_is_leaked():
-            try:
-                self.camera.disconnect()
-            except Exception as exc:  # noqa: BLE001
-                self._release_failed = True
-                log.warning("camera disconnect failed: %s", exc)
+            self._close_primary_camera()
         self._hw_connected = False
         self._camera_ok = False
         self._camera_problem = None
@@ -1403,6 +1675,28 @@ class Worker:
         self._health_arm_idx = 0
         self._health_warnings = {}
         self._torque = None
+
+    def _close_primary_camera(self) -> None:
+        """On a thread of its own: a driver that hangs must not hold up Disconnect for ever."""
+        camera, failed = self.camera, []
+        assert camera is not None
+
+        def close() -> None:
+            try:
+                camera.disconnect()
+            except Exception as exc:  # noqa: BLE001
+                failed.append(exc)
+
+        job = threading.Thread(target=close, name="camera-close", daemon=True)
+        job.start()
+        job.join(EXTRA_CLOSE_TIMEOUT_S)
+        if job.is_alive():
+            log.error("the camera did not close within %.0f s", EXTRA_CLOSE_TIMEOUT_S)
+            self._camera_leaked = job
+            self._release_failed = True
+        elif failed:
+            self._release_failed = True
+            log.warning("camera disconnect failed: %s", failed[0])
 
     def _do_stop(self) -> None:
         """Hold position, keep torque on, leave the current job.
@@ -1550,10 +1844,16 @@ class Worker:
         lost = self._rec is not None and self._rec.camera_note
         limit = OBS_MAX_FRAME_AGE_MS / 1000 if lost else CAMERA_SILENT_S
         silent = self._silent_extra_cameras(limit)
-        return _extra_camera_msg(silent) if silent else None
+        if not silent or self._rec is not None:
+            return _extra_camera_msg(silent) if silent else None
+        why = [e for k in silent if (e := self._extras.error(k))]
+        names = f"camera{'s' if len(silent) > 1 else ''} {', '.join(map(repr, silent))}"
+        if why:
+            return f"Could not open {names}: {'; '.join(why)}. Trying again; check the cable."
+        return f"No frames from {names}: reopening. If this stays, check the cable."
 
     def _primary_camera_trouble(self) -> str | None:
-        """The same for the primary camera only: the one the agent can reopen by itself."""
+        """The same for the primary camera only."""
         if self.camera is None or not self._hw_connected:
             return None
         if self._camera_problem:
@@ -1607,16 +1907,31 @@ class Worker:
         return lost
 
     def _camera_reconnect(self, cmd: Command) -> Result:
-        """The panel's button: reopen the camera now instead of waiting for the next retry."""
+        """The panel's button: reopen what is silent now instead of waiting for the next retry (the
+        primary camera if all of them deliver)."""
         if self.camera is None:
             return self._err(cmd, ErrorCode.RANGE, "no camera in the device file")
         if not self._hw_connected:
             return self._err(cmd, ErrorCode.BUSY, "hardware not connected")
         if self._state == State.RESETTING and self._phase != "ready":
             return self._err(cmd, ErrorCode.BUSY, "only between episodes")
-        self._camera_failures = 0
-        self._start_camera_job()
+        silent = self._silent_extra_cameras(OBS_MAX_FRAME_AGE_MS / 1000)
+        self._extras.reopen(silent, time.perf_counter(), at_once=True)
+        if not silent or self._primary_camera_trouble() is not None:
+            self._camera_failures = 0
+            self._start_camera_job()
         return self._ack(cmd)
+
+    def _watch_extra_cameras(self, now: float) -> None:
+        """Reopen the other cameras too, but by itself only without a recording: there the user
+        decides when (``camera_reconnect``), so that no camera changes between two episodes."""
+        self._extras.collect(now)
+        if (
+            self._hw_connected
+            and self._rec is None
+            and self._state not in (State.DISCONNECTED, State.CONNECTING, State.PARKING)
+        ):
+            self._extras.reopen(self._silent_extra_cameras(CAMERA_SILENT_S), now)
 
     def _watch_camera(self, now: float) -> None:
         """Collect a finished reconnect, or start one when the camera went silent.
@@ -1758,6 +2073,13 @@ class Worker:
             f"Details: {exc}"
         )
 
+    def _scene_unusable(self, exc: Exception) -> bool:
+        if not self.device.is_sim:
+            return False
+        from armlab.hw.sim import SceneUnusable
+
+        return isinstance(exc, SceneUnusable)
+
     def _simulation_link_lost(self, exc: Exception) -> bool:
         if not self.device.is_sim or not _is_comm_error(exc):
             return False
@@ -1836,14 +2158,18 @@ class Worker:
         """On shutdown (SIGTERM/SIGINT): park to the rest pose when that is safe, then disconnect.
 
         Without a valid rest pose the arm is held and disconnected (it goes limp)."""
+        # From here on a stop or an emergency stop also means: do not park.
+        stopped = self._process_fast()
+        if self._hw_connected and not self._latched():
+            # First of all: closing a recording can take minutes.
+            stopped = not self._hold_follower("exit") or stopped
         if self._rec is not None:
-            self._close_recording_now()
+            stopped = self._close_recording_now() or stopped
         if not self._hw_connected:
             return
         try:
-            if not self._latched():
-                self.follower.hold()
-            if self._state in {State.IDLE, State.PARKING} | MOTION_STATES and self._rest_valid():
+            may_move = self._state in {State.IDLE, State.PARKING} | MOTION_STATES
+            if may_move and not stopped and self._rest_valid():
                 self._blocking_park()
         except Exception:  # noqa: BLE001
             log.exception("park/hold on exit failed")
@@ -1854,13 +2180,18 @@ class Worker:
         target = self._rest.positions  # type: ignore[union-attr]
         dur = move_duration(start, target, self.safety.rest_speed, self.safety.rest_max_s)
         log.info("exit: parking to rest pose over %.1f s", dur)
+        if self._state is not State.PARKING:  # the panel is still there and shows it
+            self._set_state(State.IDLE)
+            self._set_state(State.PARKING)
+        self._phase = "parking"
         t0 = time.perf_counter()
         period = 1.0 / self.device.loop.teleop_hz
         while True:
             if self._process_fast():  # stop / e-stop pressed during the exit park: hold and quit
                 log.warning("exit park aborted by stop/estop")
                 break
-            now = time.perf_counter()
+            now = self._last_tick = time.perf_counter()
+            self._publish()
             a = Move("parking", start, target, t0, dur, "disconnect").alpha(now)
             goal, _ = clip(lerp(start, target, a), self._limits)
             self.follower.write_goal(goal)
@@ -1910,6 +2241,9 @@ class Worker:
         mv = self._move
         if mv is None or mv.target is None:
             self._set_state(State.IDLE)
+            return None
+        if mv.kind == "by_hand":
+            self._by_hand_step(mv, now)
             return None
         self._send(lerp(mv.start, mv.target, mv.alpha(now)))
         if not mv.done(now):
@@ -1993,6 +2327,54 @@ class Worker:
         self._phase = phase
         log.info("%s: moving over %.2f s (then=%s)", phase, dur, then)
 
+    # ------------------------------------------------------------------ joint by joint
+
+    def _movable(self) -> bool:
+        """The joints can be moved from the panel: nothing can break, and nobody is hit."""
+        return (self.device.is_sim or self.device.is_mock) and hasattr(
+            self.follower, "goal_positions"
+        )
+
+    def _sim_joints(self, cmd: Command) -> Result:
+        """Send joints of the simulated arm somewhere; asked again on the way, it goes on there."""
+        if not self._movable():
+            return self._err(cmd, ErrorCode.UNSUPPORTED, BY_HAND_ONLY)
+        move = self._move
+        if self._state == State.PARKING and (move is None or move.kind != "by_hand"):
+            return self._err(cmd, ErrorCode.BUSY, "the arm is moving")
+        if cmd.args.get("stops", self._stops) != self._stops:
+            return self._err(cmd, ErrorCode.BUSY, "stopped before this command came")
+        joints = cmd.args.get("joints")
+        if not isinstance(joints, dict) or not joints or not joints.keys() <= self._limits.keys():
+            return self._err(cmd, ErrorCode.RANGE, "joints must name joints of this arm")
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in joints.values()):
+            return self._err(cmd, ErrorCode.RANGE, "each joint needs a number")
+        wanted, _ = clip({j: float(v) for j, v in joints.items()}, self._limits)
+        now = time.perf_counter()
+        if self._state == State.PARKING and move is not None and move.target is not None:
+            move.target, move.t0 = {**move.target, **wanted}, now
+            return self._ack(cmd)
+        if not self._torque:
+            self.follower.hold()  # it was limp: an old goal says nothing about it
+        self.follower.torque(True)
+        self._torque = True
+        # From where it was sent, not from where it is: the gripper goes on holding what it holds.
+        start = self.follower.goal_positions()
+        self._set_state(State.PARKING)
+        self._move = Move("by_hand", start, wanted, now, 0.0, "idle")
+        self._phase = "by_hand"
+        return self._ack(cmd)
+
+    def _by_hand_step(self, move: Move, now: float) -> None:
+        assert move.target is not None
+        goal = limit_step(move.start, move.target, BY_HAND_SPEED * self._period())
+        self._send(goal)  # only what was asked for: the other joints keep their goals
+        move.start = {**move.start, **goal}
+        if goal != move.target:
+            move.t0 = now
+        elif now - move.t0 >= BY_HAND_REST_S:
+            self._set_state(State.IDLE)
+
     # ------------------------------------------------------------------ a trained model
 
     def _start_target(self, model: RunnableModel | Recorded) -> Positions:
@@ -2006,7 +2388,8 @@ class Worker:
         )
 
     def _start_problem(self, model: RunnableModel) -> str | None:
-        if model.calibration and model.calibration != self._rest_sha():
+        # The simulated arm has no calibration: its joints are exact, and nothing can break.
+        if model.calibration and not self.device.is_sim and model.calibration != self._rest_sha():
             return "calibration"
         if self._camera_job is not None or not self._camera_fresh():
             return "camera"
@@ -2018,6 +2401,8 @@ class Worker:
             return self._err(cmd, ErrorCode.BUSY, "no model is loaded")
         if cmd.args.get("model") != model.id:
             return self._err(cmd, ErrorCode.RANGE, "another model is loaded")
+        if cmd.args.get("stops", self._stops) != self._stops:
+            return self._err(cmd, ErrorCode.BUSY, "stopped before this command came")
         status = model.client.status(time.perf_counter())
         if status.state != "ready":
             return self._err(
@@ -2046,8 +2431,13 @@ class Worker:
             if not low <= value <= high:  # NaN too
                 return self._err(cmd, ErrorCode.RANGE, f"{name} must be {low:g} to {high:g}")
             values.append(float(value))
+        trial, seed = cmd.args.get("trial"), cmd.args.get("seed")
+        if trial is not None and not (isinstance(trial, str) and TRIAL.fullmatch(trial)):
+            return self._err(cmd, ErrorCode.RANGE, "trial must be the id of a round and a number")
         if self._clients == 0:
             return self._err(cmd, ErrorCode.BUSY, "no panel is open to stop the arm")
+        if seed is not None and (type(seed) is not int or seed != self._placed_seed()):
+            return self._err(cmd, ErrorCode.BUSY, "the objects are not in their place yet")
         self.follower.torque(True)
         self._torque = True
         position = self.follower.read_positions()
@@ -2061,6 +2451,8 @@ class Worker:
             max_speed=self.safety.policy_max_speed,
             position=position,
             now=time.perf_counter(),
+            trial=trial,
+            scene_seed=getattr(self.follower, "scene_seed", None),
         )
         with self._lock:
             if self._model is not model:  # replaced this very moment
@@ -2103,7 +2495,13 @@ class Worker:
         seconds = round(run.elapsed(time.perf_counter()), 1)
         self._policy_note = run.problem
         if run.began is not None:
-            self._attempt = (run.id, how, seconds)
+            self._attempt = {
+                "attempt": run.id,
+                "attempt_end": how,
+                "attempt_s": seconds,
+                "attempt_trial": run.trial,
+                "attempt_seed": run.scene_seed,
+            }
         log.info("model run %s ended after %.1f s: %s %s", run.id, seconds, how, run.problem or "")
 
     def _model_status(self, now: float) -> ModelStatus:
@@ -2112,7 +2510,6 @@ class Worker:
             status = model.client.status(now)
         if model is None or status is None or status.state == "closed":
             return ModelStatus()
-        attempt, how, seconds = self._attempt or (None, None, None)
         connected = self._hw_connected and self._state is State.IDLE
         return ModelStatus(
             model=model.id,
@@ -2123,9 +2520,7 @@ class Worker:
             answer_ms=status.answer_ms,
             at_start=self._hw_connected and self._at_start(model),
             start_problem=self._start_problem(model) if connected else None,
-            attempt=attempt,
-            attempt_end=how,
-            attempt_s=seconds,
+            **(self._attempt or {}),
         )
 
     # ------------------------------------------------------------------ a recorded episode
@@ -2186,7 +2581,7 @@ class Worker:
                 position=position,
                 now=time.perf_counter(),
                 ready=(lambda: self.follower.scene_ready) if scene else None,
-                thing=objects(self.follower.scene_name)[0] if scene else "",
+                thing=self.follower.scene_objects[0] if scene else "",
             )
         self._replay_end, self._cube_moved = None, False
         self._client_gone_at = None  # of a tab that left before this
@@ -2297,6 +2692,9 @@ class Worker:
         if width is not None and width not in widths:
             return self._err(cmd, ErrorCode.RANGE, f"width must be one of {widths}")
         self._preview_enc.configure(fps=fps, width=width)
+        self._extra_previews.configure(
+            fps=self._preview_enc.normal_fps, width=self._preview_enc.width
+        )
         if view != self._preview_view:
             self._preview_view = view
             self._preview_enc.attach(self._selected_preview_camera())
@@ -2335,13 +2733,28 @@ class Worker:
         if not hasattr(self.follower, "set_scene"):
             return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated arm has scenes.")
         name = cmd.args.get("scene")
-        if not isinstance(name, str) or name not in SCENES:
-            return self._err(cmd, ErrorCode.RANGE, f"scene must be one of {SCENES}")
+        before = self.follower.scene_name
+        try:
+            self.follower.set_scene(name)
+        except ValueError as exc:
+            return self._err(cmd, ErrorCode.RANGE, f"This scene cannot be used. {exc}")
         if failed := self._save_sim(cmd, scene=name):
+            self._use_saved_scene(before)
             return failed
-        self.follower.set_scene(name)
+        if self._warning == self._scene_warning:
+            self._warning = None
         log.info("simulated scene: %s", name)
         return self._ack(cmd)
+
+    def _use_saved_scene(self, name: str) -> None:
+        """A scene of the user may be gone or broken. The choice is kept: it can come back."""
+        try:
+            self.follower.set_scene(name)
+        except ValueError as exc:
+            log.warning("simulated scene %s not used: %s", name, exc)
+            self.follower.set_scene(DEFAULT_SCENE)
+            why = f'The scene "{name}" cannot be used, so the cube is on the table. {exc}'
+            self._warning = self._scene_warning = why
 
     def _sim_reset(self, cmd: Command) -> Result:
         """Put the simulated cube in a new place; the arm and what it is doing stay."""
@@ -2349,11 +2762,30 @@ class Worker:
             return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated scene can be reset.")
         if self._state == State.RESETTING and self._phase != "ready":
             return self._err(cmd, ErrorCode.BUSY, "only between episodes")
-        self._reset_scene()
+        if "seed" in cmd.args:
+            seed = cmd.args["seed"]
+            if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+                return self._err(cmd, ErrorCode.RANGE, f"seed must be from 0 to {MAX_SEED}")
+            self._reset_scene(seed)
+        else:
+            self._reset_scene()
         return self._ack(cmd)
 
-    def _reset_scene(self) -> None:
-        log.info("simulated scene reset (seed %d)", self.follower.reset_scene())
+    def _scene_id(self) -> str | None:
+        if not self._hw_connected or not hasattr(self.follower, "scene_info"):
+            return None
+        return self.follower.scene_info()["scene_id"]
+
+    def _placed_seed(self) -> int | None:
+        """The seed that was asked for, once the objects are there and every picture shows it."""
+        if self._scene_asked is None or not self.follower.scene_ready:
+            return None
+        return self._scene_asked
+
+    def _reset_scene(self, seed: int | None = None) -> None:
+        asked = self.follower.reset_scene() if seed is None else self.follower.reset_scene(seed)
+        self._scene_asked = asked if self._state is State.IDLE else None
+        log.info("simulated scene reset (seed %d)", asked)
         if self._rec is not None:
             self._rec.scene_new = True
 
@@ -2370,6 +2802,7 @@ class Worker:
         if self._state in REC_STATES and mode != "off":
             mode = self.device.preview.during_recording
         self._preview_enc.set_mode(mode)  # type: ignore[arg-type]
+        self._extra_previews.set_mode(mode)  # type: ignore[arg-type]
         self._effective_preview = mode
 
     def _recording_unavailable(self) -> str | None:
@@ -2456,6 +2889,8 @@ class Worker:
             return self._err(cmd, ErrorCode.RANGE, full)
         if not clean["append"] and self._recording_path(clean).exists():
             return self._err(cmd, ErrorCode.RANGE, f"dataset '{clean['dataset']}' already exists")
+        if failed := getattr(self.follower, "scene_check_failed", None):
+            return self._err(cmd, ErrorCode.RANGE, failed)
         return None
 
     def _recording_path(self, clean: dict) -> Path:
@@ -2528,6 +2963,7 @@ class Worker:
             base=base,
             source=source["source"],
             only_successes=clean["only_successes"],
+            review=clean["review"],
         )
         self._metrics["camera_wait_max_ms"] = None
         self._record_note = None
@@ -2629,7 +3065,7 @@ class Worker:
             if now - rec.phase_t0 >= rec.episode_s:
                 self._end_episode(now)
             return positions
-        if self._state == State.RESETTING:  # ready (waits for the user) or countdown
+        if self._state == State.RESETTING:  # ready / review (wait for the user) or countdown
             self._send(lead)
             if self._phase == "countdown" and (
                 rec.scene_wait_t0 is not None or now - rec.phase_t0 >= rec.countdown_s
@@ -2656,6 +3092,7 @@ class Worker:
 
     def _take_again(self, rec: RecSession, now: float) -> None:
         """Discard the take in progress, and wait for the user to record the episode again."""
+        rec.held, rec.pending = False, None
         rec.ds.discard_episode()
         rec.frames = 0
         rec.attempt += 1
@@ -2709,7 +3146,7 @@ class Worker:
                 self._phase = "countdown"
         elif now - rec.scene_wait_t0 >= SCENE_WAIT_S:
             log.warning("recording: the simulated cube has no new place after %g s", SCENE_WAIT_S)
-            thing, _ = objects(self.follower.scene_name)
+            thing, _ = self.follower.scene_objects
             self._record_note = self._warning = SCENE_BLOCKED.format(thing)
             rec.scene_new = False  # the next try asks for a place again
             self._enter_ready(now, renew=False)
@@ -2732,6 +3169,8 @@ class Worker:
             rec.clock_start = self.follower.clock
         self._set_state(State.RECORDING)
         self._phase = "recording"
+        if rec.review:
+            self._collect_take()
         log.info("recording episode %d/%d", rec.index + 1, rec.total)
 
     def _end_episode(self, now: float) -> None:
@@ -2754,20 +3193,33 @@ class Worker:
             rec.pending = None
             rec.failed_takes += 1
             self._take_again(rec, now)
-            names = objects(self.follower.scene_name)
+            names = self.follower.scene_objects
             self._record_note = self._warning = NOT_IN_BIN.format(*names)
             if rec.stop_requested:
                 self._finalize_recording()
             return
         log.info(
-            "episode %d done (%d frames, %d reused camera frames, %d late ticks), saving",
+            "episode %d done (%d frames, %d reused camera frames, %d late ticks)",
             rec.index + 1,
             stats.frames,
             stats.dup_frames,
             stats.late_ticks,
         )
-        self._set_state(State.SAVING)
-        self._phase = "saving"
+        if rec.review and not rec.stop_requested:
+            rec.held = True
+            rec.phase_t0 = now
+            self._set_state(State.RESETTING)
+            self._phase = "review"
+            return
+        self._save_take(rec)
+
+    def _save_take(self, rec: RecSession) -> None:
+        """Write the finished take in the background. The arm can be stopped already."""
+        rec.held = False
+        self._take_preview = None
+        if self._state in REC_STATES:
+            self._set_state(State.SAVING)
+            self._phase = "saving"
         self._start_background("save", lambda: self._save_episode(rec))
 
     def _episode_stats(self, rec: RecSession, now: float) -> EpisodeStats:
@@ -2961,6 +3413,8 @@ class Worker:
                     self._to_error(FailureHint.SAVE_FAILED, f"Could not save episode: {error}")
                 return
             log.info("episode %d saved in %.1f s", rec.index + 1, took)
+            if rec.kept_by_stop and rec.pending is not None:
+                self._record_note = self._warning = TAKE_KEPT.format(rec.pending.index + 1)
             rec.last = rec.pending
             rec.index += 1
             rec.attempt = 0
@@ -3000,6 +3454,10 @@ class Worker:
         rec = self._rec
         if rec is None or rec.finalizing:
             return
+        if rec.held:  # complete: only the person may discard it. _poll_background closes after it
+            rec.stop_requested = True
+            self._save_take(rec)
+            return
         if self._phase == "approach":
             # The approach ramp is unfinished: never jump to the raw leader pose while closing.
             rec.follow = False
@@ -3022,7 +3480,8 @@ class Worker:
         recording: bool | None = None,
         discard_empty: bool = False,
     ) -> None:
-        """Stop/estop/fault: drop the episode in progress (never save half an episode).
+        """Stop/estop/fault: drop the episode in progress (never save half an episode), but save
+        a finished take that still waits for a decision.
         ``recording`` says whether one was in progress when the state was already latched."""
         rec = self._rec
         if recording is None:
@@ -3033,6 +3492,7 @@ class Worker:
         rec.follow = False
         rec.stop_requested = True
         rec.next_queued = False
+        rec.kept_by_stop = rec.kept_by_stop or rec.held  # a second press finds it saving
         if rec.bg is not None:
             return  # the running save/finalize finishes; _poll_background then finalizes
         if recording and (rec.frames or discard_empty):
@@ -3042,21 +3502,37 @@ class Worker:
                 log.exception("discarding the episode failed")
                 rec.save_failed = True
             rec.frames = 0
-        if change_state:
+        if change_state or rec.held:
             self._finalize_recording()
         else:
             self._start_background("finalize", lambda: self._close_dataset(rec))
 
-    def _close_recording_now(self) -> None:
-        """Shutdown path: finish whatever runs, drop the partial episode, close synchronously."""
+    def _wait_at_exit(self, rec: RecSession, end: float) -> bool:
+        """Wait until ``end`` for the background work of a recording, and answer stop and E-STOP
+        meanwhile. True if there was one."""
+        stopped = False
+        while rec.bg is not None and rec.bg.is_alive() and time.perf_counter() < end:
+            stopped = self._process_fast() or stopped
+            self._last_tick = time.perf_counter()
+            self._publish()
+            rec.bg.join(0.02)
+        return stopped
+
+    def _close_recording_now(self) -> bool:
+        """Shutdown path: finish whatever runs, drop the partial episode, close the dataset.
+        True if a stop or an emergency stop came meanwhile."""
         rec = self._rec
         if rec is None:
-            return
+            return False
+        end = time.perf_counter() + BG_SHUTDOWN_TIMEOUT_S
+        stopped = False
+        if rec.held:
+            self._save_take(rec)
         if rec.bg is not None:
-            rec.bg.join(BG_SHUTDOWN_TIMEOUT_S)
+            stopped = self._wait_at_exit(rec, end)
             if rec.bg.is_alive():  # never close a dataset that is still being written
                 log.error("background %s still running at shutdown; dataset left open", rec.bg_kind)
-                return
+                return stopped
             if rec.bg_kind == "save":
                 self._account_save(rec, rec.bg_error)
             if rec.bg_error is not None:
@@ -3065,10 +3541,18 @@ class Worker:
             try:
                 if rec.frames and self._state == State.RECORDING:
                     rec.ds.discard_episode()
-                self._close_dataset(rec)
+                rec.bg = None
+                self._start_background("finalize", lambda: self._close_dataset(rec))
+                stopped = self._wait_at_exit(rec, end) or stopped
+                if rec.bg.is_alive():
+                    log.error("closing the dataset did not finish at shutdown")
+                    return stopped
+                if rec.bg_error is not None:
+                    raise rec.bg_error
             except Exception:  # noqa: BLE001
                 log.exception("closing the dataset on shutdown failed")
         self._rec = None
+        return stopped
 
     def _record_next(self, cmd: Command) -> Result:
         rec = self._rec
@@ -3096,6 +3580,8 @@ class Worker:
             if rec.frames < rec.fps:  # same 1 s minimum as record_stop
                 return self._err(cmd, ErrorCode.BUSY, "episode must be at least 1 s")
             self._end_episode(now)
+        elif phase == "review":
+            self._save_take(rec)
         elif phase == "saving" and not rec.stop_requested:
             rec.next_queued = True
         elif phase == "approach":
@@ -3104,9 +3590,10 @@ class Worker:
 
     def _record_rerecord(self, cmd: Command) -> Result:
         rec = self._rec
-        if rec is None or self._phase != "recording":
+        if rec is None or self._phase not in ("recording", "review"):
             return self._err(cmd, ErrorCode.BUSY, "only while an episode is being recorded")
         log.info("episode %d discarded for re-recording", rec.index + 1)
+        rec.redone += 1
         self._take_again(rec, time.perf_counter())
         return self._ack(cmd)
 
@@ -3114,9 +3601,17 @@ class Worker:
         rec = self._rec
         if rec is None:
             return self._err(cmd, ErrorCode.BUSY, "no recording")
+        keep = cmd.args.get("keep", True)
+        if not isinstance(keep, bool):
+            return self._err(cmd, ErrorCode.RANGE, "keep must be true or false")
         rec.stop_requested = True
         rec.next_queued = False
-        if self._state == State.RECORDING and self._phase == "recording" and rec.frames >= rec.fps:
+        if rec.held and not keep:
+            rec.held, rec.pending = False, None
+            rec.ds.discard_episode()
+            rec.frames = 0
+        long_enough = self._phase == "recording" and rec.frames >= rec.fps
+        if self._state == State.RECORDING and long_enough and keep:
             self._end_episode(time.perf_counter())  # keep it (>= 1 s); finalize after the save
         elif self._state != State.SAVING:
             self._finalize_recording()
@@ -3202,19 +3697,52 @@ class Worker:
             log.warning("checking the USB adapters failed: %s", exc)
         return dict(self._ports)
 
+    def _refresh_disk(self, folder: Path, gen: int) -> None:  # runs on a helper thread
+        try:
+            free = free_bytes(folder)
+            gb = None if free is None else round(free / 1e9, 1)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("checking free disk space failed: %s", exc)
+            return
+        with self._lock:
+            if gen == self._disk_gen:
+                self._disk_gb = gb
+
     def _host_status(self) -> HostStatus:
         agent, total, cores = self._cpu.read()
         now = time.perf_counter()
-        if now - self._disk_at >= DISK_CHECK_S:
+        folder = Path(self.device.datasets.write_root).expanduser()
+        self._disk_threads = [t for t in self._disk_threads if t.is_alive()]
+        folder_changed = folder != self._disk_folder
+        same_folder_busy = not folder_changed and any(
+            getattr(t, "_disk_folder", None) == folder for t in self._disk_threads
+        )
+        due = folder_changed or (not same_folder_busy and now - self._disk_at >= DISK_CHECK_S)
+        if due and len(self._disk_threads) < DISK_MAX_THREADS:
+            with self._lock:
+                if folder_changed:
+                    self._disk_gen += 1
+                    self._disk_gb = None
+                gen = self._disk_gen
             self._disk_at = now
-            free = free_bytes(Path(self.device.datasets.write_root).expanduser())
-            self._disk_gb = None if free is None else round(free / 1e9, 1)
+            self._disk_folder = folder
+            thread = threading.Thread(
+                target=self._refresh_disk,
+                args=(folder, gen),
+                name="armlab-disk",
+                daemon=True,
+            )
+            thread._disk_folder = folder  # type: ignore[attr-defined]
+            self._disk_threads.append(thread)
+            thread.start()
+        with self._lock:
+            disk_gb = self._disk_gb
         return HostStatus(
             cpu_agent_pct=agent,
             cpu_total_pct=total,
             cpu_cores=cores,
             temp_c=self._host_temp.read(),
-            disk_free_gb=self._disk_gb,
+            disk_free_gb=disk_gb,
         )
 
     def _cameras_status(self) -> dict[str, CameraKeyStatus]:
@@ -3228,13 +3756,18 @@ class Worker:
             seen = {}
         primary = next(iter(self.device.cameras), None)
         out = {}
-        for key in self.device.cameras:  # the configured cameras, whatever the backend returns
+        sim = self.device.is_sim
+        # the configured cameras, whatever the backend returns
+        for key, configured in self.device.cameras.items():
             age = seen.get(key)
             out[key] = CameraKeyStatus(
                 primary=key == primary,
                 age_ms=None if age is None else round(age * 1000, 1),
                 problem="no frames" if age is None or age > CAMERA_SILENT_S else None,
                 ready=age is not None and age <= OBS_MAX_FRAME_AGE_MS / 1000,
+                preview_fps=(None if key == primary and not sim else self._extra_previews.fps(key)),
+                source=configured.path if sim else None,
+                size=(configured.width, configured.height) if sim else None,
             )
         return out
 
@@ -3334,6 +3867,8 @@ class Worker:
             countdown_s=rec.countdown_s,
             stop_requested=rec.stop_requested,
             last_episode=rec.last,
+            take=rec.pending if rec.held else None,
+            redone=rec.redone,
             cube_in_bin=self._cube_in_bin(rec),
             failed_takes=rec.failed_takes if rec.only_successes else None,
         )
@@ -3383,12 +3918,21 @@ class Worker:
             seq=self._seq,
             state=self._state,
             sim=self.device.is_sim,
+            mock=self.device.is_mock,
+            stops=self._stops,
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             sim_scene=getattr(self.follower, "scene_name", None),
+            sim_scene_revision=getattr(self.follower, "scene_revision", None),
+            sim_success=getattr(self.follower, "scene_success", None),
+            sim_scene_id=self._scene_id(),
+            sim_seed=self._placed_seed(),
             hz=self._hz(),
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,
             joints={k: dict(v) for k, v in self._joints.items()},
+            movable={j: list(reach) for j, reach in self._limits.items()}
+            if self._hw_connected and self._movable()
+            else {},
             temp_c={k: dict(v) for k, v in self._temp.items()},
             voltage_v=dict(self._voltage),
             health_samples={

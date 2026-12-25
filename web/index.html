@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>arm-lab</title>
+    <link rel="icon" type="image/svg+xml" href="/static/assets/brand/favicon.svg" />
+    <link rel="alternate icon" type="image/png" href="/static/assets/brand/favicon.png" />
+    <link rel="apple-touch-icon" href="/static/assets/brand/apple-touch-icon.png" />
+    <script src="%BASE_URL%theme.js"></script>
+    <style>
+      /* Shown only when the panel's own files did not load, for example after an update. */
+      .boot { margin: 48px auto; max-width: 480px; font: 14px/20px system-ui, sans-serif; opacity: 0; animation: boot 0s 5s forwards; }
+      @keyframes boot { to { opacity: 1; } }
+    </style>
+  </head>
+  <body>
+    <div id="root"><p class="boot">The panel did not load. Reload the page.</p></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

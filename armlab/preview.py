@@ -9,12 +9,13 @@ Frames are picked by capture timestamp, not by a wall-clock timer: the thread pe
 ``preview.fps`` interval (minus a jitter tolerance) after the previous one. A free-running timer
 beats against the camera clock and produces uneven gaps; this does not.
 
-OpenCV is imported lazily: it is present on the Orin and in the Mac dev extra, but it is not a hard
-dependency (pip would fight the Orin's numpy pin).
+OpenCV is imported lazily: LeRobot and the `sim` and `dev` extras bring it, but it is not a hard
+dependency (pip would fight the numpy pin of a Jetson).
 """
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import threading
 import time
@@ -25,6 +26,7 @@ from typing import Literal
 import numpy as np
 
 from armlab.hw.base import CameraBackend
+from armlab.installation import command
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +38,14 @@ IDLE_WAIT_S = 0.5  # off / detached: sleep until woken
 POLL_S = 0.005  # how often an active preview looks for a new camera frame
 WATCH_GRACE_S = 2.0  # a new viewer may wait this long for its first JPEG
 CAP_TOLERANCE_S = 0.01  # a frame may be this early (capture timestamp jitter)
+
+
+def unavailable() -> str | None:
+    """Why no camera picture can be shown on this computer; None when it can."""
+    if importlib.util.find_spec("cv2") is not None:
+        return None
+    how = command("pip install opencv-python-headless")
+    return f"Camera pictures need OpenCV on this computer: {how}"
 
 
 def encode_jpeg(frame_rgb: np.ndarray, *, width: int | None = None, quality: int = 70) -> bytes:
@@ -60,7 +70,15 @@ class PreviewEncoder:
     limited to ``LOW_FPS``, or ``fps`` if that is lower.
     """
 
-    def __init__(self, *, width: int = 320, quality: int = 70, fps: float = 30.0) -> None:
+    def __init__(
+        self,
+        *,
+        width: int = 320,
+        quality: int = 70,
+        fps: float = 30.0,
+        name: str = "armlab-preview",
+    ) -> None:
+        self._name = name
         self.width = width
         self.quality = quality
         self.normal_fps = fps
@@ -86,7 +104,7 @@ class PreviewEncoder:
 
     def start(self) -> None:
         if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name="armlab-preview", daemon=True)
+            self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
             self._thread.start()
 
     def stop(self) -> bool:
@@ -118,10 +136,14 @@ class PreviewEncoder:
                 self._last_frame_ts = None
         self._wake.set()
 
-    def configure(self, *, fps: float | None = None, width: int | None = None) -> None:
-        """Change the normal-mode rate limit and/or the JPEG width while running."""
+    def configure(
+        self, *, fps: float | None = None, width: int | None = None, quality: int | None = None
+    ) -> None:
+        """Change the normal-mode rate limit, JPEG width and/or quality while running."""
         if fps is not None and fps <= 0:
             raise ValueError(f"preview fps must be > 0, got {fps!r}")
+        if quality is not None and not 1 <= quality <= 100:
+            raise ValueError(f"preview quality must be in [1, 100], got {quality!r}")
         with self._lock:
             changed = False
             if fps is not None and fps != self.normal_fps:
@@ -129,6 +151,9 @@ class PreviewEncoder:
                 changed = True
             if width is not None and width != self.width:
                 self.width = int(width)
+                changed = True
+            if quality is not None and quality != self.quality:
+                self.quality = int(quality)
                 changed = True
             if changed:
                 self._generation += 1  # take the next frame right away
@@ -266,8 +291,8 @@ class PreviewEncoder:
             return ts  # repeated buffer, no new camera frame to encode
         try:
             with self._lock:
-                width = self.width
-            jpeg = encode_jpeg(frame, width=width, quality=self.quality)
+                width, quality = self.width, self.quality
+            jpeg = encode_jpeg(frame, width=width, quality=quality)
         except Exception:  # noqa: BLE001 - one bad frame must not kill the preview thread
             self.errors += 1
             if self.errors % 50 == 1:

@@ -253,7 +253,7 @@ def plan_episode(
     yaw = math.atan2(float(R_target[1, 0]), float(R_target[0, 0]))
     axis_xy = np.array([math.cos(yaw), math.sin(yaw), 0.0])
 
-    pan = math.atan2(float(c[1]), float(c[0]) - 0.0388)
+    pan = math.atan2(float(c[1]), float(c[0]) - scene_mod.PAN_X)
     q0 = q_start.copy()
     q0[0] = -pan
     q0[5] = OPEN_RAD
@@ -352,7 +352,7 @@ def plan_episode(
     # Drop orientation: leaning into the holder for the pencil, neutral for the cube
     over_pt = np.array([c_pos[0], c_pos[1], c_top + 0.05])
     in_pt = np.array([c_pos[0], c_pos[1], c_top + 0.02])
-    ahead = math.atan2(c_pos[1], c_pos[0] - 0.0388)
+    ahead = math.atan2(c_pos[1], c_pos[0] - scene_mod.PAN_X)
     q_drop_seed = np.zeros_like(q_start)
     q_drop_seed[0] = -ahead
     q_drop_seed[5] = lo[5]

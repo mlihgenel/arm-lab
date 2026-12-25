@@ -40,6 +40,57 @@ def runtime(tmp_path, monkeypatch):
         runtime.shutdown()
 
 
+def test_sim_runtime_allows_live_settings_on_user_device_and_blocks_restart_keys(
+    tmp_path, monkeypatch
+):
+    import sys
+    from types import SimpleNamespace
+
+    for area in ("config", "data", "state"):
+        monkeypatch.setenv(f"ARMLAB_{area.upper()}_DIR", str(tmp_path / area))
+    path = paths.devices_dir() / "bench.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(paths.resolve_device("mock").path.read_bytes())
+    new_root = tmp_path / "sim_datasets"
+    new_root.mkdir()
+    monkeypatch.setattr("armlab.dataset_import.allowed_roots", lambda device: [tmp_path.resolve()])
+
+    def fake_sim(robot, cameras):
+        follower = MockArm("follower", robot)
+        cam = MockCamera(next(iter(cameras.values())))
+        return follower, cam
+
+    monkeypatch.setitem(sys.modules, "armlab.hw.sim", SimpleNamespace(build_sim=fake_sim))
+    runtime = AgentRuntime.running(paths.resolve_device(path), SafetyConfig(), sim=True)
+    runtime.start()
+    try:
+        data = runtime.read_settings()
+        assert data["device"]["fields"]["datasets.write_root"] == {"needs": "live", "locked": None}
+        assert data["device"]["fields"]["record.streaming_encode"]["needs"] == "reconnect"
+        assert data["device"]["fields"]["record.streaming_encode"]["locked"] is not None
+
+        res = runtime.save_settings(
+            {"datasets.write_root": str(new_root)}, data["device"]["revision"]
+        )
+        assert res["applied"] == "live"
+        assert runtime._worker.device.is_sim is True
+        assert runtime._worker.device.datasets.write_root == str(new_root)
+
+        fresh_rev = runtime.read_settings()["device"]["revision"]
+        with pytest.raises(RuntimeConflict, match="Simulation"):
+            runtime.save_settings({"record.streaming_encode": True}, fresh_rev)
+
+        # Hand-edited device file in sim mode stays read-only with changed_on_disk=True.
+        path.write_text(path.read_text(encoding="utf-8") + "# hand edit\n", encoding="utf-8")
+        edited = runtime.read_settings()
+        assert edited["device"]["changed_on_disk"] is True
+        assert all(f["needs"] == "reconnect" for f in edited["device"]["fields"].values())
+        with pytest.raises(RuntimeConflict, match="Simulation"):
+            runtime.save_settings({"preview.fps": 15}, edited["device"]["revision"])
+    finally:
+        runtime.shutdown()
+
+
 def wait_mode(socket, mode):
     for _ in range(30):
         socket.send_text("ping")
@@ -104,6 +155,7 @@ def test_same_socket_and_credentials_across_save_and_cancel(runtime, monkeypatch
             assert status["operator"]
             cfg = client.get("/api/config", headers=operator).json()
             assert cfg["setup_cancel"] and cfg["setup_profile"]["name"] == "bench"
+            assert cfg["setup_id"] == runtime._wizard.id
             assert client.get("/api/setup/ports", headers=operator).json()["roles"]["follower"]
             assert not old._thread.is_alive()
             assert not old.follower.connected and not old.camera.connected
@@ -506,3 +558,13 @@ def test_saving_second_profile_preserves_configured_default(runtime):
     runtime.save(SAVE)
     assert runtime.entry.name == "bench"
     assert paths.resolve_device(None).name == "first"
+
+
+def test_setup_has_no_live_pictures(runtime):
+    """Its worker has no cameras: a panel that still watches one must not reach it."""
+    runtime.save(SAVE)
+    assert runtime.extra_preview_owner() is runtime._worker
+    runtime.begin_setup()
+    assert runtime.extra_preview_owner() is None and runtime.preview_owner() is None
+    runtime.cancel_setup()
+    assert runtime.extra_preview_owner() is runtime._worker

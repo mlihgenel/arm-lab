@@ -34,10 +34,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from armlab import calibcheck, calibfiles
+from armlab.hw.base import JOINTS
 
 log = logging.getLogger("armlab.calibration")
 
-JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
 FULL_TURN = ("wrist_roll",)  # LeRobot: range 0..resolution-1, not recorded
 RESOLUTION = 4096  # STS3215, 12 bit
 HALF_TURN = (RESOLUTION - 1) // 2  # 2047: where homing puts the middle pose
@@ -162,10 +162,18 @@ def _same(written: dict[str, dict[str, int]], read: dict[str, dict[str, int]]) -
 
 
 def write_to_motors(
-    bus: CalibBus, calibration: dict[str, dict[str, int]], role: str
+    bus: CalibBus,
+    calibration: dict[str, dict[str, int]],
+    role: str,
+    go_on: Callable[[], None] = lambda: None,
 ) -> dict[str, dict[str, int]]:
-    """Torque off, write a calibration, read it back. Raises if the motors do not hold it."""
+    """Torque off, write a calibration, read it back. Raises if the motors do not hold it.
+
+    ``go_on`` raises when somebody stopped it. A write that began is finished: motors with half of
+    a calibration would be worse."""
+    go_on()
     bus.prepare()  # writing calibration registers needs the torque off: the arm goes limp
+    go_on()
     bus.write(calibration)
     back = bus.read_back()
     if wrong := _same(calibration, back):
@@ -204,11 +212,13 @@ class Session:
 
     # ------------------------------------------------------------------ steps
 
-    def start(self) -> None:
-        """Open the bus, torque off, position mode. The follower goes limp here."""
+    def start(self, go_on: Callable[[], None] = lambda: None) -> None:
+        """Open the bus, torque off, position mode. The follower goes limp here, unless ``go_on``
+        raises: somebody stopped it while the bus was opened, which can take seconds."""
         try:
             self.opened = True  # even a partial open must be closed on failure
             self._bus.open()
+            go_on()
             self._bus.prepare()
             self.ids = self._bus.motor_ids()
         except Exception as exc:

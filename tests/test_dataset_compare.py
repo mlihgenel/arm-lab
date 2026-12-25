@@ -426,11 +426,11 @@ def test_one_dataset_is_much_larger(tmp_path):
 
 
 def test_task_texts_differ(tmp_path):
-    a = make(tmp_path, "a", task="kalemi kutuya koy")
+    a = make(tmp_path, "a", task="sort the pens")
     b = make(tmp_path, "b", seed=100, task="put the pen\nin the box")
     result = compare(a, b)
     assert result.ok and messages(result.warnings, "tasks") == [
-        'The task texts differ: "kalemi kutuya koy" (a), "put the pen\\nin the box" (b).'
+        'The task texts differ: "sort the pens" (a), "put the pen\\nin the box" (b).'
     ]
 
 
@@ -517,6 +517,87 @@ def test_a_simulated_arm_has_no_calibration_to_compare(tmp_path, source):
     assert result.ok and messages(result.warnings, "source") == [
         f"The datasets come from different sources: real (a), {source} (b)."
     ]
+
+
+def in_look(look, material, **more):
+    file = {"look": look, "table": {"material": material}}
+    return {"source": "sim", "sim": {"scene": "desk", "scene_id": "x", "file": file, **more}}
+
+
+CUBE = {"source": "sim", "sim": {"scene": "cube", "scene_id": "y"}}
+
+
+def test_merging_two_looks_warns(tmp_path):
+    a = make(tmp_path, "a", side=in_look("studio", "oak"))
+    b = make(tmp_path, "b", seed=100, side=in_look("dusk", "oak"))
+    c = make(tmp_path, "c", seed=200, side=CUBE)
+    result = compare(a, b, c)
+    assert result.ok and messages(result.warnings, "look") == [
+        "The simulated scenes look different: studio light on oak (a), dusk light on oak (b), "
+        "built-in (c). A model sees the difference."
+    ]
+
+
+def test_one_look_is_nothing_to_warn_about(tmp_path):
+    a = make(tmp_path, "a", side=in_look("studio", "oak"))
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak", scene="other"))
+    real = make(tmp_path, "real", seed=200)
+    assert "look" not in codes(compare(a, b, real).warnings)
+
+
+def test_one_scene_that_was_drawn_differently_warns(tmp_path):
+    """Its file is the same, but the arm in the pictures was yellow and is white now."""
+    a = make(tmp_path, "a", side=in_look("studio", "oak", scene_id="old"))
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak", scene_id="new"))
+    parts = [in_look("studio", "oak", scene_id="new"), in_look("dusk", "oak")]
+    c = make(tmp_path, "c", seed=200, side={"source": "sim", "merged": {"sources": parts}})
+    said = [
+        "The same scene was simulated by different versions of arm-lab and may look different: "
+        "a, b. A model sees the difference."
+    ]
+    assert messages(compare(a, b).warnings, "look") == said
+    assert said[0].replace("a, b.", "a, c.") in messages(compare(a, c).warnings, "look")
+    assert "look" not in codes(compare(b, make(tmp_path, "d", seed=300, side=b_side())).warnings)
+
+
+def test_another_title_or_task_text_is_still_the_same_scene(tmp_path):
+    a = in_look("studio", "oak", scene_id="old")
+    b = in_look("studio", "oak", scene_id="new")
+    task = {"put": "block", "into": "tray"}
+    a["sim"]["file"] |= {"title": "Desk", "task": {"text": "Put it in", **task}}
+    b["sim"]["file"] |= {"title": "My desk", "task": {"text": "Tidy up", **task}}
+    paths = make(tmp_path, "a", side=a), make(tmp_path, "b", seed=100, side=b)
+    assert "look" in codes(compare(*paths).warnings)
+    b["sim"]["file"]["task"]["put"] = "mug"  # another scene
+    paths = make(tmp_path, "c", side=a), make(tmp_path, "d", seed=100, side=b)
+    assert "look" not in codes(compare(*paths).warnings)
+
+
+def b_side():
+    return in_look("studio", "oak", scene_id="new")
+
+
+def test_a_merged_dataset_has_the_looks_of_its_parts(tmp_path):
+    parts = [in_look("studio", "oak"), in_look("dusk", "felt"), in_look("studio", "oak")]
+    merged = {"source": "sim", "merged": {"sources": parts}}
+    a = make(tmp_path, "a", side=merged)
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak"))
+    (said,) = messages(compare(a, b).warnings, "look")
+    assert "dusk light on felt and studio light on oak (a), studio light on oak (b)" in said
+
+
+@pytest.mark.parametrize(
+    "sim",
+    [
+        *(None, 3, [], {"file": 3}, {"file": {"look": ["x"], "table": 4}}, {"scene_id": ""}),
+        {"file": {"look": "", "table": {"material": "oak"}}},
+        {"file": {"look": "dusk", "table": {"material": ""}}},
+    ],
+)
+def test_a_damaged_scene_record_has_no_look(tmp_path, sim):
+    a = make(tmp_path, "a", side={"source": "sim", "sim": sim})
+    b = make(tmp_path, "b", seed=100, side=in_look("studio", "oak"))
+    assert "look" not in codes(compare(a, b).warnings)
 
 
 def test_old_datasets_without_a_source_compare_their_calibration(tmp_path):

@@ -1,0 +1,36 @@
+.joints { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.joint { display: grid; grid-template-columns: 1fr 48px 48px 48px; align-items: baseline; gap: 2px 8px; line-height: 18px; }
+.jointHead { color: var(--muted); font-size: 12px; }
+.number, .asked, .apart { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.asked { color: var(--accent-text); }
+.apart { color: var(--muted); }
+.apart[data-far] { color: var(--warn); font-weight: 600; }
+.jointHead .number, .jointHead .asked, .jointHead .apart { font-family: var(--font); }
+.track { position: relative; grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--line); }
+.track[hidden] { display: none; }
+.slider { grid-column: 1 / -1; width: 100%; height: 16px; margin: -6px 0; appearance: none; background: none; cursor: pointer; }
+.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--strong); }
+.slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--strong); }
+.slider::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); }
+.slider::-moz-range-thumb { width: 10px; height: 10px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); }
+.slider:disabled { cursor: default; opacity: .5; }
+@media (pointer: coarse) { .slider { height: 32px; margin: 0; } }
+.fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--ink); }
+.tick { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--chart-accent); }
+.tick[hidden] { display: none; }
+.restMark { position: absolute; top: -1px; width: 6px; height: 6px; margin-left: -3px; border-radius: 3px; background: var(--muted); }
+
+.fact, .choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 13px; }
+.choice { flex-wrap: wrap; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.note { margin: 0; color: var(--muted); font-size: 13px; line-height: 18px; }
+.note:empty { display: none; }
+
+.doing { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; min-width: 150px; margin: 0; padding: 0 8px; font-size: 13px; line-height: 18px; }
+.doing strong { font-size: 14px; }
+.doing span { color: var(--muted); }
+.stop { margin-left: auto; }
+.stop:enabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* Two orange buttons side by side are mistaken for each other. */
+.main ~ .stop:enabled, :has(> .main) ~ .stop:enabled { background: var(--raised); border-color: var(--stop); color: var(--ink); }
+.doing a { color: var(--ink); font-size: 13px; font-weight: 600; }

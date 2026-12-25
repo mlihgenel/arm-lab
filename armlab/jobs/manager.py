@@ -6,7 +6,6 @@ import contextlib
 import logging
 import shutil
 import subprocess
-import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -89,16 +88,24 @@ class JobManager:
     def pause_if_idle(self) -> bool:
         """Prevent queue admission and spawning while the runtime is in setup."""
         with self._lock, self.store.transaction():
-            records, unreadable = self.store.scan()
-            if unreadable or any(
-                r["state"] in ACTIVE
-                or self.store.transfer_path(r["id"]).is_dir()
-                or import_stage.pending(r, self._write_root)
-                for r in records
-            ):
+            if not self._idle():
                 return False
             self._paused = True
             return True
+
+    def is_idle(self) -> bool:
+        """Whether `pause_if_idle` would succeed now."""
+        with self._lock, self.store.transaction():
+            return self._idle()
+
+    def _idle(self) -> bool:
+        records, unreadable = self.store.scan()
+        return not unreadable and not any(
+            r["state"] in ACTIVE
+            or self.store.transfer_path(r["id"]).is_dir()
+            or import_stage.pending(r, self._write_root)
+            for r in records
+        )
 
     def _loop(self) -> None:
         while not self._quit.wait(POLL_S):
@@ -265,7 +272,11 @@ class JobManager:
                 return
 
     def _spawn(self, record: dict[str, Any]) -> None:
-        command = [sys.executable, "-m", "armlab.jobs.runner", record["id"], str(self.store.folder)]
+        command = [
+            *oscompat.module_command("armlab.jobs.runner"),
+            record["id"],
+            str(self.store.folder),
+        ]
         proc = self._procs[record["id"]] = oscompat.detached_popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )

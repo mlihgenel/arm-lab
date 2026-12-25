@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import hashlib
 import json
 import logging
 import platform
+import secrets
 import subprocess
 import sys
 import threading
@@ -31,12 +33,14 @@ from armlab import (
     calibsession,
     cameradetect,
     camerasetup,
+    oscompat,
     paths,
     portsetup,
     serialports,
 )
 from armlab.cli import setup as cli_setup
 from armlab.config import DeviceConfig
+from armlab.hw.base import JOINTS
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
 
@@ -45,7 +49,7 @@ log = logging.getLogger("armlab.setup")
 ROLES = ("follower", "leader")
 # macOS shows its camera-permission box during the first open and waits for the user.
 PROBE_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 8.0
-CALIB_READ_TIMEOUT_S = 45.0  # LeRobot's import alone takes ~10 s on the Orin
+CALIB_READ_TIMEOUT_S = 45.0  # LeRobot's import alone takes ~10 s on a Jetson Orin
 DETECT_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 20.0  # one camera, all its modes
 PORT_RETURN_TIMEOUT_S = 3.0  # USB-serial re-enumeration on macOS/Linux/Windows
 PORT_REMOVE_TIMEOUT_S = 1.5  # brief wait if the user clicks before the OS drops the port
@@ -121,7 +125,7 @@ def probe_camera(draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]
     )
     try:
         done = subprocess.run(
-            [sys.executable, "-m", "armlab.setupmode", "--probe", request],
+            [*oscompat.module_command("armlab.setupmode"), "--probe", request],
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT_S - 1,
@@ -223,7 +227,11 @@ class SetupWorker:
 
     def snapshot(self) -> StatusSnapshot:
         return StatusSnapshot(
-            state=State.DISCONNECTED, mode="setup", message=SETUP_MESSAGE, clients=self._clients
+            state=State.DISCONNECTED,
+            mode="setup",
+            message=SETUP_MESSAGE,
+            clients=self._clients,
+            stops=self._wizard.stop_count() if self._wizard is not None else 0,
         )
 
     def set_clients(self, n: int) -> None:
@@ -238,6 +246,9 @@ class SetupWorker:
 
     def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
         raise FileNotFoundError(name)
+
+    def dataset_path(self, dataset_id: str) -> Path:
+        raise FileNotFoundError(dataset_id)
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         raise ValueError("setup mode has no datasets")
@@ -263,6 +274,9 @@ class SetupWorker:
     def preview_active(self) -> bool:
         return False
 
+    def live_pose(self) -> None:
+        return None
+
     def preview_subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         return lambda: None
 
@@ -285,6 +299,7 @@ class Wizard:
         port_poll_s: float = PORT_POLL_S,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self.id = secrets.token_hex(8)  # generations count from 0 again after a restart
         self._scan = scan or cli_setup._scan_ports
         self._probe = probe
         self._camera_list = camera_list or cli_setup.cameras
@@ -304,8 +319,15 @@ class Wizard:
         self._bus_lock = threading.Lock()  # one serial port open at a time
         self._calib_bus = calib_bus or calibsession.LeRobotCalibBus
         self._session: calibsession.Session | None = None
+        self._session_attempt: str | None = None
         self._calibration_lock = threading.RLock()
         self._last_session: calibsession.Session | None = None  # how the last one ended
+        self._last_session_attempt: str | None = None
+        self._cancelled_attempts: dict[str, None] = {}
+        self._done_attempts: dict[str, None] = {}
+        self._writing = threading.Lock()  # held while a file is written to the motors
+        self._stop_lock = threading.Lock()
+        self._stops: list[str] = []  # why, for each stop so far
         self._extra_dirs: list[Path] = []  # calibration roots the user added on the page
         self._matched: dict[str, dict[str, Path]] = {r: {} for r in ROLES}  # id -> matching file
         self._lock = threading.Lock()
@@ -787,30 +809,78 @@ class Wizard:
             return "The calibration bus has not been released."
         return None
 
-    def calibrate_start(self, role: str) -> dict[str, Any]:
-        """Open ``role``'s bus for a calibration: torque off (the follower goes limp)."""
+    @staticmethod
+    def _norm_attempt(attempt: str | None) -> str | None:
+        return attempt.strip() if isinstance(attempt, str) and attempt.strip() else None
+
+    @staticmethod
+    def _record_attempt(store: dict[str, None], attempt: str) -> None:
+        store[attempt] = None
+        while len(store) > 256:
+            store.pop(next(iter(store)))
+
+    def stop_count(self) -> int:
+        """How often Stop or E-STOP was pressed, or the panel with control closed."""
+        with self._stop_lock:
+            return len(self._stops)
+
+    def calibrate_start(
+        self, role: str, attempt: str | None = None, stops: int | None = None
+    ) -> dict[str, Any]:
+        """Open ``role``'s bus for a calibration: torque off (the follower goes limp).
+        ``stops``: the count the panel knew when the person pressed. A request that was still on
+        its way when a stop was confirmed finds another one, and must not touch the arm."""
+        key = self._norm_attempt(attempt)
         with self._calibration_lock:
-            port = self._arm(role)
-            if self._release_failed or (
-                self._last_session is not None and not self._last_session.released()
-            ):
-                raise WizardError("the previous calibration bus has not been released")
-            if not self._bus_lock.acquire(blocking=False):
-                raise WizardError("an arm is in use already (a reading or a calibration)")
+            # A stop counts first and then waits for this lock: it is seen here, or it ends the
+            # session that begins here.
+            known = self.stop_count() if stops is None else stops
+
+            def go_on() -> None:
+                if self.stop_count() != known:
+                    raise WizardError("A stop came first: the calibration did not begin.")
+
             try:
-                session = calibsession.Session(
-                    role, self._calib_bus(role, port.device, port.serial_number)
-                )
-            except Exception:
-                self._bus_lock.release()
+                go_on()
+            except WizardError:
+                if key is not None:
+                    self._record_attempt(self._cancelled_attempts, key)
                 raise
-            self._session = session
+            if key is not None:
+                if key in self._cancelled_attempts:
+                    raise WizardError("this calibration start was cancelled")
+                if key in self._done_attempts or self._session_attempt == key:
+                    raise WizardError("this calibration start was already used")
             try:
-                session.start()
-            except calibsession.CalibrationError as exc:
-                self._end_session()
-                raise WizardError(str(exc)) from exc
-            return session.status()
+                port = self._arm(role)
+                if self._release_failed or (
+                    self._last_session is not None and not self._last_session.released()
+                ):
+                    raise WizardError("the previous calibration bus has not been released")
+                if not self._bus_lock.acquire(blocking=False):
+                    raise WizardError("an arm is in use already (a reading or a calibration)")
+                try:
+                    session = calibsession.Session(
+                        role, self._calib_bus(role, port.device, port.serial_number)
+                    )
+                except Exception:
+                    self._bus_lock.release()
+                    raise
+                self._session = session
+                self._session_attempt = key
+                try:
+                    session.start(go_on)
+                except calibsession.CalibrationError as exc:
+                    self._end_session()
+                    raise WizardError(str(exc)) from exc
+            except Exception:
+                if key is not None and self._session is None:
+                    self._record_attempt(self._done_attempts, key)
+                raise
+            status = session.status()
+            if key is not None:
+                status = {**status, "attempt": key}
+            return status
 
     def _current(self) -> calibsession.Session:
         if self._session is None:
@@ -818,7 +888,7 @@ class Wizard:
         return self._session
 
     def _step(self, call: Callable[[], Any]) -> dict[str, Any]:
-        session = self._current()
+        session, attempt = self._current(), self._session_attempt
         try:
             call()
         except calibsession.CalibrationError as exc:
@@ -827,74 +897,163 @@ class Wizard:
             raise WizardError(str(exc)) from exc
         if session.state in ("error", "saved", "cancelled"):
             self._end_session()
-        return session.status()
+        return {**session.status(), **({"attempt": attempt} if attempt else {})}
 
-    def calibrate_home(self) -> dict[str, Any]:
+    def _of(self, attempt: str | None) -> calibsession.Session:
+        """The running calibration. A late step of one that was stopped must not reach the next."""
+        session, key = self._current(), self._norm_attempt(attempt)
+        if key is not None and key != self._session_attempt:
+            raise WizardError("this step belongs to another calibration, which is over")
+        return session
+
+    def calibrate_home(self, attempt: str | None = None) -> dict[str, Any]:
         with self._calibration_lock:
-            return self._step(self._current().home)
+            return self._step(self._of(attempt).home)
 
-    def calibrate_finish(self) -> dict[str, Any]:
+    def calibrate_finish(self, attempt: str | None = None) -> dict[str, Any]:
         with self._calibration_lock:
-            return self._step(self._current().finish)
+            return self._step(self._of(attempt).finish)
 
-    def calibrate_save(self, calib_id: str, overwrite: bool = False) -> dict[str, Any]:
+    def calibrate_save(
+        self, calib_id: str, overwrite: bool = False, attempt: str | None = None
+    ) -> dict[str, Any]:
         with self._calibration_lock:
             root = calibfiles.lerobot_root()
-            session = self._current()
+            session = self._of(attempt)
             out = self._step(lambda: session.save(root, calib_id, overwrite=overwrite))
             self._matched[session.role] = {
                 calib_id: calibfiles.current_path(root, session.role, calib_id)
             }
             return out
 
-    def calibrate_status(self) -> dict[str, Any]:
+    def calibrate_status(
+        self, attempt: str | None = None, stops: int | None = None
+    ) -> dict[str, Any]:
         """The running calibration, else how the last one ended (an emergency stop ends it from
-        another request: the page must learn that it was cancelled, and why)."""
+        another request: the page must learn that it was cancelled, and why). ``attempt`` with
+        its ``stops``: whether that start can still run."""
+        key = self._norm_attempt(attempt)
         with self._calibration_lock:
             session = self._session or self._last_session
             if session is None:
-                return {"state": "idle"}
-            status = session.status()
-            if session.state in ("error", "saved", "cancelled"):
-                self._end_session()
+                status: dict[str, Any] = {"state": "idle"}
+            else:
+                status = session.status()
+                owner = (
+                    self._session_attempt
+                    if self._session is not None
+                    else self._last_session_attempt
+                )
+                if owner is not None:
+                    status["attempt"] = owner
+                if session.state in ("error", "saved", "cancelled"):
+                    self._end_session()
+            if key is not None:
+                running = self._session is not None and self._session_attempt == key
+                status["attempt_done"] = not running and (
+                    key in self._cancelled_attempts
+                    or key in self._done_attempts
+                    or (stops is not None and stops != self.stop_count())
+                )
             return status
 
-    def calibrate_cancel(self, reason: str = "Cancelled") -> dict[str, Any]:
+    def calibrate_cancel(
+        self, reason: str = "Cancelled", attempt: str | None = None
+    ) -> dict[str, Any]:
+        key = self._norm_attempt(attempt)
         with self._calibration_lock:
+            if key is not None:
+                self._record_attempt(self._cancelled_attempts, key)
             session = self._session
             if session is None:
-                return {"state": "idle"}
+                return (
+                    {"state": "idle", "attempt_done": True}
+                    if key is not None
+                    else {"state": "idle"}
+                )
             session.cancel(reason)
             self._end_session()
-            return session.status()
+            status = session.status()
+            if self._last_session_attempt is not None:
+                status["attempt"] = self._last_session_attempt
+            if key is not None:
+                status["attempt_done"] = True
+            return status
 
     def _end_session(self) -> None:
         session, self._session = self._session, None
+        attempt, self._session_attempt = self._session_attempt, None
         if session is not None:
             session.close()
             if self._bus_lock.locked():
                 self._bus_lock.release()
             self._last_session = session
+            self._last_session_attempt = attempt
+            if attempt is not None:
+                self._record_attempt(self._done_attempts, attempt)
 
     def emergency(self, reason: str) -> None:
         """An emergency stop or a closed panel: end a running calibration (port closed, no file
-        changed). The follower's torque is already off while it calibrates."""
+        changed). The follower's torque is already off while it calibrates. Returns when nothing
+        touches an arm any more."""
+        with self._stop_lock:
+            self._stops.append(reason)
         with self._calibration_lock:
             if self._session is not None:
                 log.warning("calibration stopped: %s", reason)
                 self.calibrate_cancel(reason)
+        with self._writing:  # it ends at its next step; covers open through close
+            pass
 
-    def write_calibration_file(self, role: str, calib_id: str) -> dict[str, Any]:
-        """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
-        The follower goes limp while its torque is off."""
-        port = self._arm(role)
-        known = {f.id: f.path for f in calibfiles.find(role, self._extra_dirs)}
-        source = self._matched[role].get(calib_id) or known.get(calib_id)
-        if source is None:
+    def _file_to_write(self, role: str, calib_id: str, path: str | None) -> Path:
+        """The file at ``path``, one of the list; without it the only one of that name. Folders
+        can hold files of one name with other values: which one is meant is never guessed."""
+        known = [f.path for f in calibfiles.find(role, self._extra_dirs) if f.id == calib_id]
+        if path is not None:
+            known = [one for one in known if str(one) == path]
+        if not known:
             raise WizardError(f"no calibration file called {calib_id!r}")
         try:
-            data = json.loads(Path(source).read_text(encoding="utf-8"))
-            calibcheck.load_file(Path(source))  # every joint has its fields
+            differ = len({one.read_bytes() for one in known}) > 1
+        except OSError as exc:
+            raise WizardError(f"a file called {calib_id!r} cannot be read: {exc}") from exc
+        if differ:
+            raise WizardError(
+                f"more than one calibration file is called {calib_id!r}, with other values: "
+                "reload the page, read the arm and choose one"
+            )
+        return known[0]
+
+    def write_calibration_file(
+        self,
+        role: str,
+        calib_id: str,
+        path: str | None = None,
+        sha256: str | None = None,
+        stops: int | None = None,
+    ) -> dict[str, Any]:
+        """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
+        The follower goes limp while its torque is off. ``stops`` as in :meth:`calibrate_start`."""
+        known = self.stop_count() if stops is None else stops
+
+        def go_on() -> None:
+            with self._stop_lock:
+                if len(self._stops) != known:
+                    why = self._stops[-1] if self._stops else "Stopped"
+                    raise WizardError(f"{why}: {calib_id} was not written to the {role}")
+
+        go_on()
+        port = self._arm(role)
+        source = self._file_to_write(role, calib_id, path)
+        want_sha = sha256.strip().lower() if isinstance(sha256, str) and sha256.strip() else None
+        try:
+            raw = Path(source).read_bytes()
+            if want_sha is not None and hashlib.sha256(raw).hexdigest() != want_sha:
+                raise WizardError(
+                    f"{source} changed after it was read: read the arm again before writing it."
+                )
+            data = json.loads(raw.decode("utf-8"))
+            calibcheck.load_bytes(raw)  # every joint has its fields
             calibration = {
                 j: {
                     k: int(v[k])
@@ -902,7 +1061,9 @@ class Wizard:
                 }
                 for j, v in data.items()
             }
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except WizardError:
+            raise
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise WizardError(f"{source} is not a calibration file: {exc}") from exc
         if self._release_failed or (
             self._last_session is not None and not self._last_session.released()
@@ -911,10 +1072,14 @@ class Wizard:
         if not self._bus_lock.acquire(blocking=False):
             raise WizardError("an arm is in use already (a reading or a calibration)")
         bus = None
+        self._writing.acquire()
         try:
+            go_on()
             bus = self._calib_bus(role, port.device, port.serial_number)
             bus.open()
-            calibsession.write_to_motors(bus, calibration, role)
+            calibsession.write_to_motors(bus, calibration, role, go_on)
+        except WizardError:
+            raise
         except calibsession.CalibrationError as exc:
             raise WizardError(str(exc)) from exc
         except Exception as exc:
@@ -927,6 +1092,7 @@ class Wizard:
                 self._release_failed = True
                 raise WizardError(f"could not close the calibration bus: {exc}") from exc
             finally:
+                self._writing.release()
                 self._bus_lock.release()
         self._matched[role] = {calib_id: Path(source)}
         log.warning("%s: calibration %s written to the motors from %s", role, calib_id, source)
@@ -1130,9 +1296,7 @@ class MockBench:
 
     MOTORS = {
         joint: {"homing_offset": 10 * i, "range_min": 800 + i, "range_max": 3200 + i}
-        for i, joint in enumerate(
-            ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
-        )
+        for i, joint in enumerate(JOINTS)
     }
 
     def read_motors(self, role: str, port: str, serial: str | None) -> calibcheck.Calibration:

@@ -32,7 +32,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
             help="start from the model of this training; without a dataset it goes on where that "
             "one stopped, and --steps is the new total",
         )
-        s.add_argument("--steps", type=int, default=default.steps)
+        s.add_argument(
+            "--steps", type=int, default=default.steps, help="training steps (default: %(default)s)"
+        )
         s.add_argument(
             "--batch-size", type=int, help=f"default: {default.batch_size}, or as it was"
         )
@@ -47,12 +49,12 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     sub.add_parser("list", help="trainings of this account")
     sub.add_parser("models", help="what the trainings left behind, to start from with --from")
     s = sub.add_parser("status", help="ask Hugging Face how a training is doing")
-    s.add_argument("id")
+    s.add_argument("id", help="the id of armlab train list")
     s = sub.add_parser("logs", help="the last output of a training")
-    s.add_argument("id")
-    s.add_argument("-n", "--lines", type=int, default=50)
+    s.add_argument("id", help="the id of armlab train list")
+    s.add_argument("-n", "--lines", type=int, default=50, help="last lines to show (default: 50)")
     s = sub.add_parser("cancel", help="stop a training")
-    s.add_argument("id")
+    s.add_argument("id", help="the id of armlab train list")
 
 
 def run(args: argparse.Namespace) -> int:

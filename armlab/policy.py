@@ -10,7 +10,6 @@ import contextlib
 import logging
 import os
 import subprocess
-import sys
 import threading
 import time
 import uuid
@@ -21,7 +20,7 @@ from typing import Any, Literal
 
 import numpy as np
 
-from armlab import policy_server
+from armlab import oscompat, policy_server
 from armlab.hw.base import JOINTS, Positions
 from armlab.motion import limit_step, smoothstep
 
@@ -33,6 +32,8 @@ GRACE_S = 0.5  # how long the last goal is held for a plan that is late
 FIRST_PLAN_S = 3.0
 STUCK_S = 10.0  # a model that has not answered for this long will not
 CLOSE_S = 2.0
+POLICY_SECONDS = (1.0, 300.0)  # how long one run of a model may take
+POLICY_LOOK_S = (0.3, 10.0)  # how often it may look at the camera again
 
 
 @dataclass(frozen=True)
@@ -81,11 +82,11 @@ class ChunkPlayer:
 
 
 def model_command(folder: str | Path) -> list[str]:
-    return [sys.executable, "-m", "armlab.policy_server", "--model", str(folder)]
+    return [*oscompat.module_command("armlab.policy_server"), "--model", str(folder)]
 
 
 def fake_command(fault: str | None = None) -> list[str]:
-    command = [sys.executable, "-m", "armlab.policy_server", "--fake"]
+    command = [*oscompat.module_command("armlab.policy_server"), "--fake"]
     return command + (["--fault", fault] if fault else [])
 
 
@@ -295,8 +296,12 @@ class PolicyRun:
         max_speed: float,
         position: Positions,
         now: float,
+        trial: str | None = None,
+        scene_seed: int | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
+        self.trial = trial  # for which try of an evaluation round
+        self.scene_seed = scene_seed  # where the simulated objects were
         self.model = model
         self.seconds, self.look_every_s, self.max_speed = seconds, look_every_s, max_speed
         self.began: float | None = None  # when the first plan came

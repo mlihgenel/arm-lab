@@ -1,0 +1,9 @@
+/* The page is scrolled over the arm: only a drag to the side turns it on a touch screen. */
+.arm canvas { touch-action: pan-y !important; }
+.arm img { position: absolute; box-sizing: border-box; width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; padding: 24px; }
+.moves { position: absolute; right: 8px; bottom: 8px; left: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.moves[data-beside] { left: auto; right: 20px; align-items: flex-end; justify-content: center; }
+.moves p { margin: 0; padding: 3px 8px; border-radius: 8px; background: var(--glass); color: var(--muted); font-size: 12px; line-height: 16px; }
+.buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass); box-shadow: var(--shadow); pointer-events: auto; }
+.moves[data-beside] .buttons { flex-direction: column; align-items: stretch; }
+.moves[data-beside] .buttons button { justify-content: flex-start; }

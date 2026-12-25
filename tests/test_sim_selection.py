@@ -34,7 +34,7 @@ def source(tmp_path, monkeypatch):
     return path
 
 
-def test_variant_preserves_source_and_uses_only_primary_camera(source):
+def test_variant_preserves_source_and_uses_its_cameras(source):
     from armlab.config import sim_variant
 
     before = load_device(source)
@@ -45,11 +45,56 @@ def test_variant_preserves_source_and_uses_only_primary_camera(source):
     assert (
         sim.teleop == before.teleop and sim.loop == before.loop and sim.datasets == before.datasets
     )
-    assert list(sim.cameras) == ["front"]
-    assert sim.cameras["front"].path == "sim://gripper"
+    assert {name: camera.path for name, camera in sim.cameras.items()} == {
+        "front": "sim://gripper",
+        "side": "sim://scene",
+    }
+    assert {camera.type for camera in sim.cameras.values()} == {"sim"}
     assert sim.cameras["front"].width == before.cameras["front"].width
     assert load_device(source) == before and before.robot.type == "so101_follower"
     assert sim_variant(sim) == sim
+
+
+@pytest.mark.parametrize(
+    "names, views",
+    [
+        (["front"], ["gripper"]),  # as before there was a second one, whatever its name
+        (["wrist"], ["gripper"]),
+        (["wrist", "front"], ["gripper", "scene"]),
+        (["front", "wrist"], ["scene", "gripper"]),
+        (["top", "Gripper_cam"], ["scene", "gripper"]),
+        (["wrist_left", "wrist_right"], ["gripper", "scene"]),
+        (["front", "side", "wrist"], ["gripper", "scene"]),  # the third is left out
+    ],
+)
+def test_a_camera_named_after_the_wrist_is_the_one_on_the_gripper(source, names, views, caplog):
+    from armlab.config import sim_variant
+
+    device = load_device(source)
+    camera = device.cameras["front"]
+    device.cameras = {n: camera.model_copy(update={"path": str(i)}) for i, n in enumerate(names)}
+    sim = sim_variant(device)
+    assert [camera.path for camera in sim.cameras.values()] == [f"sim://{view}" for view in views]
+    assert list(sim.cameras) == names[:2]
+    assert ("'wrist'" in caplog.text) == (len(names) == 3)
+
+
+def test_a_simulation_profile_can_have_both_cameras_once(source):
+    from armlab.config import sim_variant
+
+    data = sim_variant(load_device(source)).model_dump()
+    assert len(DeviceConfig.model_validate(data).cameras) == 2
+    for path in ("sim://gripper", "sim://side"):
+        data["cameras"]["side"]["path"] = path
+        with pytest.raises(ValueError, match="cameras"):
+            DeviceConfig.model_validate(data)
+
+
+def test_every_camera_of_a_profile_can_be_drawn():
+    from armlab.config import SIM_CAMERAS
+    from armlab.sim import scene
+
+    assert set(SIM_CAMERAS) == set(scene.RECORDED_CAMERAS)
 
 
 @pytest.mark.parametrize("bad", ["leader", "sim_camera", "real_camera", "mock_camera", "path"])
@@ -112,6 +157,7 @@ def fake_backends(monkeypatch):
         camera = MockCamera(next(iter(cameras.values()))) if cameras else None
         if camera:
             follower.camera = (next(iter(cameras)), camera)
+            follower.extra_cameras = {n: MockCamera(c) for n, c in list(cameras.items())[1:]}
         return follower, camera
 
     monkeypatch.setattr(serialports, "list_ports", lambda: [])
@@ -145,7 +191,8 @@ def test_runtime_keeps_sim_and_blocks_profile_mutation(source, fake_backends):
             runtime.begin_setup()
         with pytest.raises(RuntimeConflict, match="Simulation"):
             runtime.save_settings({}, "ignored")
-        reply = runtime.submit(Command(type=CommandType.CONNECT)).result(5)
+        # The first connection waits until torch and LeRobot were read from the disk.
+        reply = runtime.submit(Command(type=CommandType.CONNECT)).result(30)
         assert reply.type == "ack"
         assert "leader connected" in fake_backends
         assert source.read_bytes() == before
@@ -159,12 +206,14 @@ def test_open_refuses_opposite_mode_even_after_start_race(source, monkeypatch, s
 
     monkeypatch.setattr(config, "sim_available", lambda: True)
     record = {"pid": 1, "port": 8123, "device_path": str(source), "sim": not sim}
+    record["copy"] = daemon.this_copy()
     monkeypatch.setattr(daemon, "_read_pid", lambda: record)
     monkeypatch.setattr(daemon, "status_json", lambda *a, **k: {"state": "IDLE", "sim": not sim})
     monkeypatch.setattr(panel, "run", lambda a: pytest.fail("wrong agent opened"))
-    with pytest.raises(launcher.LaunchError, match="[Ss]im"):
-        with launcher.local_launch(str(source), 8123, sim=sim):
-            pytest.fail("opened opposite agent")
+    if sim:  # not asked for, the simulation that runs is opened: the panel changes between the two
+        with pytest.raises(launcher.LaunchError, match="[Ss]im"):
+            with launcher.local_launch(str(source), 8123, sim=sim):
+                pytest.fail("opened opposite agent")
     records = iter([None, record])
     monkeypatch.setattr(daemon, "_read_pid", lambda: next(records))
     monkeypatch.setattr(daemon, "start", lambda args: 0)
@@ -269,18 +318,19 @@ def test_status_compares_simulation_mode(source, monkeypatch):
     assert daemon.status_report(str(source), 8123)["device_matches"] is False
 
 
-def test_sim_without_profile_never_opens_setup(tmp_path, monkeypatch, capsys):
+def test_sim_without_profile_opens_the_simulated_arm_and_no_setup(tmp_path, monkeypatch):
+    from armlab import config
     from armlab.agent import __main__ as agent
 
     monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path / "empty"))
     monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr(agent, "serve_runtime", lambda *a, **k: pytest.fail("opened setup"))
+    monkeypatch.setattr(config, "sim_available", lambda: True)
     monkeypatch.setattr(daemon, "_read_pid", lambda: None)
-    with pytest.raises(SystemExit) as exc:
-        main(["serve", "--sim", "--no-open", "--log-dir", ""])
-    assert exc.value.code == 2
-    assert main(["start", "--sim"]) != 0
-    assert "profile" in capsys.readouterr().err
+    served = []
+    monkeypatch.setattr(agent, "serve_runtime", lambda runtime, *a, **k: served.append(runtime))
+    main(["serve", "--sim", "--no-open", "--log-dir", ""])
+    (runtime,) = served
+    assert (runtime.entry.name, runtime.sim, runtime.mode_info()["mode"]) == ("sim", True, "run")
 
 
 def test_builtin_sim_has_writable_rest_location(source):

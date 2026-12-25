@@ -18,7 +18,7 @@
 
 ## Checklist
 
-- [ ] No build step, bundler, or CDN links added to the web panel
+- [ ] No CDN links in the panel; its compiled files are built last, right before the merge
 - [ ] LeRobot imports remain lazy (mock device works without LeRobot installed)
 - [ ] Safety behavior (`ESTOP`, park/hold, loopback-only binding) is preserved
 - [ ] Docs updated and `CHANGELOG.md` (`## Unreleased`) updated for user-visible changes

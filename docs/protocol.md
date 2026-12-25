@@ -46,13 +46,18 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/` | The panel |
-| GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
-| POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
+| GET | `/` | The panel; 503 with a link to `/old` when it is not compiled |
+| GET | `/old` | The old panel, until the next version |
+| GET | `/next` | Leads to `/` (307), where the panel was while it was being built |
+| GET | `/api/robot` | The robot: `{kind, title, joints: [{name, title, group, unit}], model3d, can}` |
+| GET | `/api/settings` | Device values, per-field `fields` (`needs`, `locked`) and revision, storage, training limit and revision, read-only targets and safety |
+| POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed, applied}` (`"live"` or `"restart"`) |
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
 | POST | `/api/sim` | Operator only. Switch between real arm and simulation (`{sim: true\|false}` -> `{sim}`) while disconnected and idle; 400 on non-boolean, 409 when busy, in setup, missing MuJoCo, or on built-in `sim` |
-| POST | `/api/trash/restore` | Restore `{entry}` and return `{name}` |
-| POST | `/api/trash/empty` | Permanently delete only the supplied `{entries}` and return `{deleted}` |
+| POST | `/api/target` | Operator only. Go to the other arm in one request, also while connected: `{to: "sim"\|"real", leave: "rest"\|"release"\|null}` -> 202 `{switch}`. It stops teleop, moves the real arm to its rest pose (`rest`) or lets it go where it is (`release`), changes, and connects the simulated arm; the real arm is never connected. Progress, and why it ended, is `switch` in the status. A stop, an E-STOP or a closed tab gives it up. With `scene` (a name; `to` is `sim`) a simulated arm gets another scene, or the same one anew: teleop stops, the arm disconnects, changes the scene and connects again. 409 with `code`: `needs_choice` (connected, `leave` missing), `needs_rest`, `busy`, `locked`, `unavailable`, `scene` (there is no such scene, or its file is broken: the arm stays connected) |
+| POST | `/api/trash/restore` | Restore `{entry, root}` and return `{name}` |
+| POST | `/api/trash/empty` | Permanently delete only the supplied `{entries, root}` and return `{deleted}` |
+| GET | `/api/record/take?token=` | The preview pictures of the take that waits in `review`; `token` is its `job.phase_token`. `application/octet-stream`: `{"times": [s, ...]}` and then one JPEG per time, every part behind its length (4 bytes, big-endian). No pictures when the preview is off while recording. 409 when that take does not wait any more |
 | GET | `/api/status` | Current `StatusSnapshot` |
 | GET | `/api/benchmark/samples?after=0` | Read-only buffered control-loop tick samples after `after` (`{generation, next_seq, dropped, rss_current_mb, rss_peak_mb, samples}`); requires a paired viewer tab |
 | POST | `/api/cmd` | Send a command; returns `ack`, `error`, or `pending` for a tracked command |
@@ -78,32 +83,55 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/jobs/{id}/cancel` | Stop a waiting or running job |
 | GET | `/api/training` | `{runs, look, unknown}`. `runs`: the known trainings, newest first, as last confirmed: the last 50, and older ones that are still open or left a model. No Hugging Face request. `look` is true when `/refresh` would look for trainings of other computers, `unknown` counts those that could not be read. Each run has `id`, `dataset`, `account`, `flavor`, `minutes`, `max_usd`, `state` (`submitting`, `submission_unknown`, `scheduling`, `running`, `done`, `failed`, `cancelled`), `message`, `url`, `step`, `steps`, `revision`, `output`, `output_url`, `output_state` (`pending`, `verified`, `missing`), `output_revision`, `created_at`, `checked_at`, `check_error`, `finished_at`, `open` (there is still something to ask), `loss` and `loss_step` (the last one printed), `loss_broken` (that loss was not a number), `elapsed_s`, `left_s` (an estimate), `late` (it will not finish within its minutes) and `cost` (US dollars until now, without storage); `read_to` and `history_open` (with `loss_step`, they change when `/metrics` has something new); `start` (`scratch`, `resume`, `finetune`), `parent_model` (the repository it started from), `base_step` (the step it went on from, else 0), `checkpoint_step` (the newest complete checkpoint), `batch_size`, `dataset_repo` and `imported` (started on another computer). A time or cost that is not known is null; `late` and `loss_broken` are then false |
 | GET | `/api/training/hardware` | GPUs of Hugging Face Jobs with their price now, `max_job_usd` and the default options |
+| GET | `/api/policy-kinds` | The model kinds arm-lab can train and run: `{kinds: [{name, title}]}` |
 | POST | `/api/training/preview` | `{dataset, dataset_id, options}` with `options` `{steps, batch_size, flavor, minutes}`: the plan, with `max_usd`, `approval` and `maybe_running` (IDs of earlier trainings that were most likely not started). `dataset_id` is optional. `parent`, the ID of a training, starts from its model: with `dataset` on that data from step 0, without it the training goes on with its own data and `steps` is the new total. Starts nothing |
 | POST | `/api/training/start` | The same with `approval`: starts one paid training, 202 `{run}`; with the state `submission_unknown` it may or may not have started. A 409 with `review: true` means that what was approved has changed; a 500 that it may be running but could not be recorded |
-| POST | `/api/training/refresh` | Ask Hugging Face about the unfinished trainings, for about 30 seconds and those that waited longest first, and at most every five minutes look for trainings that other computers started; answers like `GET /api/training` |
+| POST | `/api/training/refresh` | Ask Hugging Face about the unfinished trainings, for about 30 seconds and those that waited longest first, and at most every five minutes look for trainings that other computers started (not with `{"look": false}`); answers like `GET /api/training` |
 | GET | `/api/training/{id}/model` | Returns the current model details as `{ok, model: {id, commit, finished, checkpoint_step}}` |
-| GET | `/api/training/{id}/metrics` | The loss history kept on this computer: `{points, spacing, first, steps, bad}`, at most 500 points `{step, time, loss, l1, lr}` `spacing` steps apart, and one more between two of them where a loss was not a number; a `loss` that was not a number is null, and `bad` counts them all. No Hugging Face request |
+| GET | `/api/training/{id}/metrics` | The loss and extra metrics history kept on this computer: `{points, spacing, first, steps, bad, more, has}`, at most 500 points `{step, time, loss, l1, lr}` `spacing` steps apart, and one more between two of them where a loss was not a number; a `loss` that was not a number is null, and `bad` counts them all. `more` aligns with the chosen steps (`{step, grad, epoch, rate, data_s, step_s, mem_gb}`, null where missing or damaged), and `has` lists only the extra fields that have at least one value. Empty for runs kept without extra metrics. No Hugging Face request |
 | GET | `/api/training/{id}/log?tail=200` | The end of a training's output |
 | POST | `/api/training/{id}/cancel` | Stop a training |
-| GET | `/api/models` | `{models}`: the finished models that this arm may run, each with `id` (of its training), `dataset`, `steps`, `finished_at`, `downloaded`, `problem` (why this device cannot run it), `calibration_known` (false: the recordings do not say which calibration the arm had, so it cannot be compared), `job` (its newest download: `id`, `state`, `progress`, `message`) and `tries` (`id`, `worked`, `seconds`, `end`, `at`) |
+| GET | `/api/models` | `{models}`: the finished models that this arm may run, each with `id` (of its training), `dataset`, `steps`, `finished_at`, `downloaded`, `problem` (why this device cannot run it), `calibration_known` (false: the recordings do not say which calibration the arm had, so it cannot be compared), `job` (its newest download: `id`, `state`, `progress`, `message`) and `tries` (`id`, `worked`, `seconds`, `end`, `at`, `target`: `real`, `sim`, `mock`, or `unknown` for a result from before this was kept; the runs of a blind round are left out until it is closed) |
 | POST | `/api/models/{id}/download` | Queue the download of a model and of its recordings' joint values, 202 `{job}` |
 | POST | `/api/models/{id}/load` | Start the process of a downloaded model; `policy` in the status says when it is ready. Moves nothing. Refused with 409 while a recording or a model runs |
 | POST | `/api/models/unload` | End the process of the loaded model |
 | POST | `/api/replay/load` | `{dataset, dataset_id, episode}` (counted from 0): read an episode for `replay_home` and `replay_start`; `replay` in the status shows it. Moves nothing. 400 when it cannot be played, 409 when not now or, with `code: "unsupported"`, not on this device |
 | POST | `/api/replay/unload` | Let go of the loaded episode |
 | POST | `/api/models/{id}/try` | `{attempt, worked}`: note the result of the last run (`policy.attempt`) |
-| POST | `/api/shutdown` | Shut the agent down cleanly (park, close the dataset); used by `armlab stop`. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
-| GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off) |
+| GET | `/api/evaluations` | `{rounds, broken}`: the evaluation rounds, newest first (`id`, `title`, `target`, `created_at`, `closed_at`, number of `models`, `done` and `total` tries, and per model `results` `{worked, total}`, null while a blind round goes on), and the names of the files that cannot be read |
+| POST | `/api/evaluations` | `{title, models, places, seconds, look_every_s, blind}`: make a round of tries, 201 `{round, report}`. One to four models; every model gets every place (1 to 100 numbers) once, in a mixed order that is fixed now. The agent adds `target`, and in the simulation (which must be connected) the `scene` and a `seed` for every place. `blind` mixes the order of `models` too |
+| GET | `/api/evaluations/{id}` | `{round, report}`: the whole round with its `plan` and `tries`; per model the results with a 95% Wilson range, the median time and the reasons; for two models the places where they differ and the exact McNemar `p`; `few`: a model has fewer than 20 tries |
+| POST | `/api/evaluations/{id}/try` | `{n, attempt, worked, why?, note?, auto?}`: the result of the run that was started with `trial` `<id>/<n>`. `worked: null`: it does not count and the try comes again. The same `attempt` again corrects its result; another run cannot replace it. `why`: `reach`, `grip`, `drop`, `miss`, `help` or `other`. Refused with 409 for a run of another try, arm or scene. Also counts for the model |
+| POST | `/api/evaluations/{id}/close` | End the round early. Its results stay |
+| POST | `/api/shutdown` | Shut the agent down cleanly (close the dataset, park); used by `armlab stop`. The agent answers until the arm is released, so `/api/estop` and `stop` end the park; other commands are refused. Needs the `X-Armlab-Stop-Token` header with the token `armlab start` gave the agent; 403 otherwise, and always 403 for an agent started without a token |
+| GET | `/api/camera.mjpg` | MJPEG live preview (503 when the preview is off, or when four are open in this browser: the other connections stay free for requests such as E-STOP) |
 | GET | `/api/camera/snapshot.jpg` | One full-size JPEG |
+| GET | `/api/episodes?dataset_id&offset&around` | One page (200) of a dataset's episodes, from `offset` or, with `around`, the page of that episode (the first page when it is not there): `total`, `offset`, `fps`, `cameras`, `quality_known` and `episodes` (`index` from 0, `length` in frames, `duration_s`, `task`, `success` as in `last_episode`, `problems`: any of `timing`, `arm_still`, `gripper_still`, `missing_file`). These routes only read; none names a path. 400 with the reason when the dataset cannot be shown, 404 for an unknown id, 409 while it is being recorded. |
+| GET | `/api/episodes/{index}?dataset_id` | One episode: the fields above, `joints`, `source`, `gripper_turn` (degrees, in simulation) and at most 600 moments: `t` (s), and for each of them a row of `action` (commands) and of `state` (measured), null where a value is missing. |
+| GET | `/api/episodes/{index}/frames?dataset_id` | Every frame as little-endian float32: `t`, then the `action` and the `state` of each joint; NaN where a value is missing |
+| GET | `/api/episodes/{index}/clip?dataset_id&camera` | The episode alone as an MP4, at most 640 px wide, or 202 `{preparing: true}` while it is being made: ask again about once a second. One is made at a time; one that nobody has asked for in 5 s gives way to the next. 400 with the reason when it cannot be made (the next request tries again), and while recording for a clip that is not there yet. |
 | GET | `/api/datasets` | Datasets found under the write and read roots, including local `revision_status`, `hub_revision` (the data commit of the last verified upload, or null) and the last `hub_state` (state and check time, or null). No Hub request. |
-| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `sim_switch` (null or refusal reason), `sim_switch_available`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null) and the current `setup_profile` when re-running setup |
-| POST | `/api/setup/begin` | Re-run setup for the current user device while disconnected and idle |
+| GET | `/api/datasets/summary` | Summary across datasets without local paths: `{datasets, episodes, seconds, bytes, by_source: {real, sim, mock, unknown}, attention, tasks: [{text, episodes}], pending}`. Disk sizes are measured in the background and cached until a dataset changes; `pending` counts datasets not yet measured. Scanning does not start and stops while recording. |
+| GET | `/api/config` | Safe summary of the device configuration, including `mode`, `setup`, `sim`, `sim_switch` (null or refusal reason), `sim_switch_available`, `transitioning`, `generation`, `setup_cancel`, `recording_unavailable` (a blocking message or null), `preview_unavailable` (why no camera picture can be made, or null), `needs_setup` (no device of this computer: a built-in arm runs), `uncalibrated` (arms without a calibration file, which Connect would refuse), the current `setup_profile` when re-running setup (null in a first setup), and `setup_id`, another one for each setup, also after a restart (null in run mode) |
+| POST | `/api/setup/begin` | Begin a first setup from the built-in arm, or re-run setup for the current user device, while disconnected and idle |
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
-| POST | `/api/setup/cancel` | Return to the saved device from re-run setup |
+| POST | `/api/setup/cancel` | Return to the arm that ran before the setup |
 | GET/POST | `/api/setup/*` | Existing wizard operations, accepted in setup mode; 409 in run mode except begin |
+| POST | `/api/setup/calibrate/start`, `/cancel` | Optional `attempt`: a name the panel gives to one start. A start whose attempt was cancelled, or used before, is refused, also when it arrives late. Optional `stops`: the count of the status when the person pressed; after another stop the start is refused |
+| POST | `/api/setup/calibrate/home`, `/finish`, `/save` | Optional `attempt`: refused when another calibration is running |
+| GET | `/api/setup/calibrate/status?attempt=…&stops=…` | `attempt_done` is true when that start can no longer run. Until then an `idle` does not mean that no arm is limp |
+| POST | `/api/setup/calibration/write` | Optional `sha256`, from the list of files: a file that changed since is refused. Optional `stops` as for `/start` |
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
+| GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
+| POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed` and `picture` (JPEG, base64). A newer check ends the one before (409); 503 without MuJoCo |
+| GET | `/api/scenes/{name}` | `{name, builtin, scene, revision}`; 404 unknown, 422 a file that cannot be used |
+| POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
+| POST | `/api/scenes/{name}/copy` | A copy under a free name, also of a built-in scene: `{name, revision}` |
+| POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |
+| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, and what its `cameras` see, for drawing it in the browser |
+| WS | `/ws/live` | Camera pictures and joint values for the panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
 as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `id`, `status`,
@@ -114,19 +142,35 @@ is a successful check. The cache is refreshed when the agent changes mode.
 
 ### Local settings and trash
 
-Paired viewers can read settings. All four POSTs require the operator. Saving either
-settings file requires a managed, disconnected agent with no recording or queued or
-running jobs. Send back the corresponding opaque file revision. Invalid input returns
-400. A changed file or busy agent returns 409.
+Paired viewers can read settings. All four POSTs require the operator. Live device
+settings (`preview.*`, `datasets.write_root`, `datasets.read_roots`, `loop.record_hz`)
+apply without disconnecting or restarting the worker while disconnected, idle or in
+teleop (including in `--sim` on a user device file), and are refused while recording,
+running a model, replaying, in E-STOP or during a move; changing `datasets.write_root`
+also requires no queued or running jobs. Non-live device settings
+(`record.streaming_encode`) and `training.yaml` require a managed, disconnected agent
+with no recording or queued or running jobs. Send back the corresponding opaque file
+revision. Invalid input returns 400. A changed file or busy agent returns 409.
 
-`device` includes `editable`, `reason`, `path`, `revision`, `teleop_hz`, `vcodec` and
-`values`. Both `values` and `changes` use dotted keys. Only `preview.fps`, `preview.width`,
-`preview.quality`, `preview.during_recording`, `loop.record_hz`, `record.streaming_encode`,
-`datasets.write_root` and `datasets.read_roots` are editable. Choose existing folders
+`device` includes `editable`, `reason`, `path`, `revision`, `changed_on_disk`,
+`teleop_hz`, `vcodec`, `values` and `fields`. Both `values`, `fields` and `changes` use
+dotted keys. Each entry in `fields` gives `needs` (`"live"` or `"reconnect"`) and
+`locked` (the refusal reason or null). When the device file changed on disk outside
+arm-lab, `GET /api/settings` returns the disk values and revision with
+`changed_on_disk: true` and marks every field `needs: "reconnect"`; saving then follows
+the disconnected restart path so the full file is reloaded before live saves resume;
+empty `changes` do that alone. `storage` (`root`, `free_bytes`, `trash`, `dataset_count`)
+always tells of the folder in use. `root` is opaque: it stands for the folder itself, not only for its path. Restore and empty need it back, and are refused
+with 409 when another folder is in use by then: it can hold entries of the same names.
+Only `preview.fps`, `preview.width`, `preview.quality`, `preview.during_recording`,
+`loop.record_hz`, `record.streaming_encode`, `datasets.write_root` and
+`datasets.read_roots` are editable. Choose existing folders
 within the folder browser's roots. Changing the write root keeps the previous root
 readable unless an explicit list replaces it. No datasets move. The agent backs up
-the file before restarting the worker. The response names the backup or returns null
-for an unchanged file. The built-in demo and files outside the devices folder are read-only.
+the file before writing; if a live apply or restart fails, the backup is restored and
+the worker stays unchanged. The response names the backup (or null for an unchanged
+file), the changed keys and `applied` (`"live"` or `"restart"`). The built-in demo and
+files outside the devices folder are read-only.
 
 `training` includes `max_job_usd` as a decimal string, `revision` and `error`. An increase
 returns 409 unless the operator separately confirms it with `confirm_increase: true`.
@@ -152,23 +196,25 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `estop_reset` | — | |
 | `rest_save` | — | save the current follower pose as the rest pose |
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
-| `sim_scene` | `scene`: `cube` or `pencil` | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
-| `sim_reset` | — | put the simulated cube at rest in a new random place, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
+| `sim_scene` | `scene`: `cube`, `pencil` or the name of a scene of the user | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
+| `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
+| `sim_joints` | `{"joints": {name: value}, "stops"?}` | move these joints of the simulated arm there, degrees or 0–100 for the gripper, no faster than 90 a second and only within `movable`; the others keep their goals. Sent again on the way, the arm goes on to the new place. The state is `PARKING` with `job.phase` `by_hand` until 0.7 s after it arrived. Simulated and mock arm only, a real arm answers `unsupported` |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
-| `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors |
+| `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors, then connect again: the follower lets go meanwhile, also with `"leader"` |
 | `record_start` | `{"dataset", "task", "episodes", "episode_s", "countdown_s"}` | prepare a recording session |
 | `record_next` | `{"expected_phase_token"?}` | start, skip the countdown, finish or queue the next episode |
 | `record_start` with `"only_successes": true` | (with the other `record_start` arguments; default `false`) | simulated arm only, others answer `unsupported`: an episode that ends (time, `record_next` or `record_stop`) while the cube is not in the bin is discarded and recorded again in a new place. One whose result is not known is kept |
 | `record_start` with `"append": true` | (with the other `record_start` arguments) | add episodes to the existing dataset; `range` error when it does not fit this setup |
-| `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode |
-| `record_stop` | `{"expected_phase_token"?}` | close the session, saving an episode that has enough frames |
-| `policy_home` | `{"model": id}` | move slowly to the pose the recordings of the loaded model began in |
-| `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10}` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
+| `record_start` with `"review": true` | (with the other `record_start` arguments; default `false`) | an episode that ends by time or with `record_next` waits in the phase `review` before it is saved: `record_next` keeps it, `record_rerecord` discards it. The arm goes on following. The take waits in memory (or in unfinished video files), so a power cut loses it; a stop, an E-STOP, a fault, a closed tab and the end of the agent save it |
+| `record_rerecord` | `{"expected_phase_token"?}` | discard the current episode, or the take that waits in `review` |
+| `record_stop` | `{"expected_phase_token"?, "keep"?}` | close the session, saving an episode that has enough frames, or the take that waits in `review`. `"keep": false` discards it |
+| `policy_home` | `{"model": id, "stops"?}` | move slowly to the pose the recordings of the loaded model began in |
+| `policy_start` | `{"model": id, "seconds": 1…300, "look_every_s": 0.3…10, "stops"?}`, for a try of an evaluation round also `"trial": "<round id>/<n>"` and, in the simulation, `"seed"` | let the loaded model drive the follower. `busy` unless `policy.start_problem` is `null`. `stop`, `estop` and the end of the time all hold the arm in place with torque on |
 | `replay_home` | `{"replay": id}` | move slowly to the first pose of the loaded episode. Simulated and mock arm only, a real arm answers `unsupported` |
 | `replay_start` | `{"replay": id}` | play the loaded episode: its recorded goals, at its own speed, no joint faster than `policy_max_speed`. `busy` unless `replay.at_start`. The simulated cube is first put where it was. `stop`, `estop` and the end of the episode all hold the arm in place with torque on. Simulated and mock arm only, a real arm answers `unsupported` |
 | `preview_set` | `{"mode"?: "off"\|"low"\|"normal", "fps"?: 0<x≤60, "width"?: 320\|640, "view"?: "table"\|"recorded", "angle"?: "behind"\|"side"\|"top"}` | any subset; applied while running, recording is not affected; `view` and `angle` are simulation only |
-| `camera_reconnect` | — | reopen only the camera now, in the background (IDLE, TELEOP, or between episodes); the ack means it started, the outcome shows in `camera.problem`. The agent also does this by itself when the camera goes silent |
+| `camera_reconnect` | — | reopen the silent cameras now, in the background (IDLE, TELEOP, or between episodes); if all of them deliver, the primary one. The ack means it started, the outcome shows in `camera.problem` and `cameras`. The agent also does this by itself: the primary camera whenever no episode runs, the others only without a recording |
 
 Replies:
 
@@ -195,13 +241,13 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect`, `sim_scene` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `sim_joints`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
-| `RESETTING` | Between episodes (`job.phase` `ready` or `countdown`); teleop runs, nothing is recorded | `record_next`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
+| `RESETTING` | Between episodes (`job.phase` `ready`, `countdown` or `review`); teleop runs, nothing is recorded | `record_next`, `record_rerecord`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
 | `REPLAY` | A recorded episode is played (`job.phase` `placing` until the simulated cube is in its place, then `playing`) | `preview_set` |
-| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to where a model or an episode starts (`policy_home`, `replay_home`, `job.phase` `to_start`) | none |
+| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to where a model or an episode starts (`policy_home`, `replay_home`, `job.phase` `to_start`), or where the simulated arm was sent by hand (`sim_joints`, `by_hand`; only then is that command accepted) | `sim_joints` |
 | `POLICY` | A trained model drives the follower (`job.phase` `thinking` until its first plan, then `running`) | `preview_set` |
 | `ERROR` | A fault, with `failure_hint` and `message` | `connect`, `disconnect`, `calib_write`, `preview_set` |
 | `ESTOP` | Emergency stop latched: no goal is written until `estop_reset` | `estop_reset`, `disconnect` |
@@ -217,7 +263,8 @@ when the dataset could not be closed; an emergency stop during it latches `ESTOP
 write goes on.
 
 A command that the current state does not list is refused with `busy` (`camera_reconnect` and
-`sim_reset` in `RESETTING` are also refused outside the `ready` phase). Legal transitions follow
+`sim_reset` in `RESETTING` are also refused outside the `ready` phase, `record_rerecord` outside
+`review`). Legal transitions follow
 `armlab/state.py` (`VALID_TRANSITIONS`). The panel keeps a copy of the command table
 (`js/state.js`); a test keeps the two equal, and the agent checks every command itself.
 
@@ -271,7 +318,9 @@ A command that the current state does not list is refused with `busy` (`camera_r
   (`none`, `loading`, `ready` or `failed`), `device`, `answer_ms`, `at_start` and `start_problem`
   (`calibration`, `camera` or `not_at_start`: why `policy_start` would be refused now). After a run
   `attempt` is its id, `attempt_s` its length and `attempt_end` how it ended: `time`, `stop`, `estop`
-  or `problem`, with the reason in `message`. The arm is held at once when the model's process fails
+  or `problem`, with the reason in `message`. `attempt_trial` is the `trial` it was started with, and
+  `attempt_seed` tells where the simulated objects were: another seed than the one asked for when
+  the arm was in the way. The arm is held at once when the model's process fails
   or the operator tab goes away. When only new plans or fresh camera frames are missing, the plan at
   hand is played to its end and the arm is held half a second later.
 - `replay` describes the recorded episode that is loaded: `id` (the commands name it), `dataset`,
@@ -287,11 +336,31 @@ A command that the current state does not list is refused with `busy` (`camera_r
   `camera.age_ms` and `camera.problem`), `age_ms` of its newest capture and `problem` (`"no frames"`). It is
   empty while disconnected. `ready` is the agent's own answer to "would a recording observation get
 a frame from this camera now" (newest capture under 200 ms old); the record button, the checklist
-and the agent's refusal all follow it. `problem` means silent for seconds. The agent reopens only the primary camera by itself; a silent second
-  camera is named in the warning, and no episode is recorded until it delivers frames again.
+and the agent's refusal all follow it. `problem` means silent for seconds. A silent second camera is
+  named in the warning and reopened by the agent, but during a recording only by `camera_reconnect`; no
+  episode is recorded until it delivers frames again. `preview_fps` is the rate of its live pictures on
+  `/ws/live`; null while nobody looks, and for the primary camera of a real arm (that is
+  `camera.fps`).
+  In a simulation `source` says which camera of the scene it is (a key of `cameras` in
+  `/api/scene3d/{name}`) and `size` how wide and high its pictures are: the panel draws what it
+  sees itself. Recordings and models always get the pictures of the simulation. Both are `null` for a real camera.
+- `movable` has the lowest and highest value of each joint that `sim_joints` takes; empty while
+  disconnected and with a real arm.
+- `mock` is true for the demo device, which has no hardware.
+- `stops` counts how often Stop or E-STOP was pressed, by any client. A client that sends the next
+  step by itself passes the number it knows as `stops` to `policy_home`, `policy_start` and `sim_joints`: after
+  another stop they answer `busy`, so nobody's stop is followed by a move that was on its way.
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.
-- `sim_scene` is what is on the simulated table, `cube` or `pencil`; null with a real arm.
+- `sim_scene` is what is on the simulated table: `cube`, `pencil` or the name of a scene of the user;
+  null with a real arm. `sim_scene_revision` is the version of the user's scene that is used: the file is
+  read when the scene is chosen and again when the arm connects, never in between. Null for the built-in
+  scenes.
+  `sim_success` says whether its object is in its place now, also outside a recording; null with a
+  real arm or when it is not known.
+- `sim_scene_id` changes with everything that is in the simulated scene; null while disconnected and
+  with a real arm. `sim_seed` is the `seed` of the last `sim_reset`, once the objects are in their
+  place and every camera picture shows it; null again as soon as the arm starts to move.
 - `camera.preview_view` is `table` or `recorded`, and `camera.preview_angle` is `behind`,
   `side` or `top` (simulation only). Simulation defaults to `table` (`behind`, 640 px) and only the
   selected preview source is sent by `/api/camera.mjpg` and `/api/camera/snapshot.jpg`.
@@ -331,7 +400,7 @@ messages, measured at the message's `t`), `countdown_s`, `min_frames_to_save`, `
 the last episode or the camera or disk is not ready, which returns to `ready`) and
 `stop_requested`. Only while recording with a simulated arm, `cube_in_bin` says whether the cube lies
 in the bin now (let go and still for half a second), and with `only_successes` `failed_takes` counts
-the episodes that were not kept; otherwise both are `null`. `phase` is `approach` (ramp to the leader, nothing recorded), `follow` (teleop),
+the episodes that were not kept; otherwise both are `null`. `phase` is `approach` (ramp to the leader, nothing recorded), `review` (a finished take waits, see `record_start`; `take` holds its statistics and `redone` counts the discarded ones), `follow` (teleop),
 `parking`, `ready` (waits for `record_next`), `countdown`, `recording`, `saving` or `finalizing`
 (closing the dataset, then `IDLE`).
 
@@ -397,7 +466,7 @@ requests. The agent therefore refuses (HTTP 403, logged) every request that:
 
 - names a host other than `localhost`, `127.0.0.1` or `[::1]` in its `Host` header (a site
   whose name was made to resolve to 127.0.0.1, known as DNS rebinding), or
-- changes something (`POST`, the `/ws` WebSocket) and carries an `Origin` other than the
+- changes something (`POST`, the `/ws` and `/ws/live` WebSockets) and carries an `Origin` other than the
   panel's own address. Browsers always send `Origin` on such requests from another site.
 
 Clients that send no `Origin`, such as `curl`, scripts and `armlab stop`, are not affected. Through
@@ -428,6 +497,44 @@ The panel closes and reopens its socket when no status arrives for 6 s (`STATUS_
 This limit must not be shorter than the agent's ping timeout: with a shorter one a slow link made
 the page reconnect in a loop. The close code and reason are shown in the panel's log. Reconnect
 delays are 1, 2 and then 5 s.
+
+## Live pictures and joints (`/ws/live`)
+
+A second WebSocket with the same origin, cookie and tab checks as `/ws`. It is **not** a heartbeat:
+control of the arm depends on `/ws` alone. When that one closes, a running model stops at once, a
+recording ends after a short wait for the panel to return, and teleop goes on (`docs/usage.md`).
+
+The client says what it wants to see, as JSON of at most 4 KB. Each message replaces the one
+before, and `{}` ends everything:
+
+```json
+{"cameras": {"front": {"width": 640, "fps": 15}}, "joints": 30}
+```
+
+`width` is 160 to 1280, `fps` 1 to 30, `joints` 0 to 30 messages per second. A message that is not
+valid closes the socket (1008). The primary camera is sent in the
+width set with `preview_set`, the others in the width asked for, up to that one; a name that is not
+configured is ignored. Nothing is encoded for a camera nobody asked for.
+
+The agent answers with binary messages:
+
+| Bytes | Content |
+|---|---|
+| 0 | layout version, `1` |
+| 1 | kind: `1` JPEG picture, `2` joint values |
+| 2–3 | length of the header, little-endian |
+| 4… | the header as JSON, then the payload |
+
+- Kind 1: header `{camera, seq, age_ms}`, payload the JPEG.
+- Kind 2: header `{generation, seq, t, follower, leader}` with the joint values, no payload. Sent only
+  when they changed. `generation` is that of the status: it says which arm the values belong to. With a simulated arm it also has `objects`: for each body of the scene that can move
+  `[x, y, z, qw, qx, qy, qz]`, in metres from the base of the arm with z up, at the same moment as
+  `follower`.
+
+The cameras of a simulated arm always show here what is recorded, also while `camera.preview_view`
+is `table`.
+
+There is no queue. A slow client gets the newest picture and misses the ones in between.
 
 ## Versioning
 

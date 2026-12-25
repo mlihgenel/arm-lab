@@ -1,4 +1,4 @@
-"""Read-only control-loop benchmark (P5.1): mock by default, or attach to a running agent.
+"""Read-only control-loop benchmark: mock by default, or attach to a running agent.
 
 Never sends motion, recording, delete, or control-take commands. With ``--attach``, the operator
 drives phases (idle, teleop, recording, saving) from the panel while this command only reads
@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from armlab import benchmark, paths
+from armlab import benchmark, oscompat, paths
 from armlab.config import port_number
 from armlab.web.sessions import PANEL_HEADER, PANEL_PROTOCOL, TAB_HEADER
 
@@ -311,9 +311,7 @@ def _run_mock(duration_s: float, warmup_s: float) -> dict[str, Any]:
         }
         proc = subprocess.Popen(
             [
-                sys.executable,
-                "-m",
-                "armlab.agent",
+                *oscompat.module_command("armlab.agent"),
                 "--device",
                 "mock",
                 "--port",

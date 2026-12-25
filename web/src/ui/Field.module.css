@@ -1,0 +1,7 @@
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 13px; font-weight: 600; line-height: 18px; }
+.input { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.input > :first-child { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--strong); border-radius: var(--radius-control); background: var(--inset); color: var(--ink); font: 400 14px/20px var(--font); }
+.input > [aria-invalid] { border-color: var(--stop); }
+.hint { font-size: 13px; line-height: 18px; color: var(--muted); }
+.error { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--warn); }

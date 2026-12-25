@@ -69,7 +69,7 @@ def load(path: Path, episode: int) -> Recorded:
         raise ValueError("The dataset has no usable frame rate.")
     side = read_sidecar(path)
     row = _row(side, episode)
-    source, scene = _origin(side, row)
+    source, scene = origin(side, row)
     scene_id, turn = scene.get("scene_id"), scene.get("gripper_turn")
     return Recorded(
         dataset=path.name,
@@ -97,7 +97,7 @@ def _row(side: dict, episode: int) -> dict:
     return next((row for row in rows if row.get("index") == episode), {})
 
 
-def _origin(side: dict, row: dict) -> tuple[Any, dict]:
+def origin(side: dict, row: dict) -> tuple[Any, dict]:
     """The source of an episode and its scene. In a merged dataset every episode has its own."""
     source = dataset_source(side)
     if source != MIXED and "merged" not in side:

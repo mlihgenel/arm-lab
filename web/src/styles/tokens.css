@@ -1,0 +1,44 @@
+/* The colours, sizes and type of the panel. No other file has a raw colour. */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#dfe2e7, #0b0c0f);
+  --side: light-dark(#f6f7f9, #0b0c0f);
+  --surface: light-dark(#fcfcfd, #15171b);
+  --glass: light-dark(rgb(255 255 255 / 0.92), rgb(18 20 24 / 0.88));
+  --raised: light-dark(#ffffff, #1d2127);
+  --inset: light-dark(#f1f3f5, #101318);
+  --line: light-dark(#dde1e6, #2a2e36);
+  --strong: light-dark(#c6ccd4, #3a414c);
+  --ink: light-dark(#16181d, #eceef2);
+  --muted: light-dark(#545b66, #a0a8b4);
+  --accent: #ff7a2f;
+  --on-accent: #1c0f06;
+  --accent-text: light-dark(#a83e00, #ff9a61);
+  --accent-soft: light-dark(#ffe9dc, #33211a);
+  --ok: light-dark(#0f6b51, #5fd0a8);
+  --ok-soft: light-dark(#dcf1ea, #14302a);
+  --warn: light-dark(#7a4f00, #e0b341);
+  --stop: #c62318;
+  --on-stop: #ffffff;
+  --stop-text: light-dark(#c62318, #ff8a7d);
+  --mat: #08090c;
+  --on-mat: #c9ced6;
+  --chart-accent: light-dark(#dd5a0c, #ff7a2f);
+  --chart-blue: light-dark(#257de0, #338ced);
+  --chart-green: light-dark(#00936f, #00a888);
+
+  --shadow-near: light-dark(rgb(22 24 29 / 0.05), rgb(0 0 0 / 0.4));
+  --shadow-far: light-dark(rgb(22 24 29 / 0.06), rgb(0 0 0 / 0.28));
+  --shadow: 0 1px 2px var(--shadow-near), 0 12px 30px var(--shadow-far);
+  --scrim: rgb(8 9 12 / 0.55);
+
+  --font: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --radius: 16px;
+  --radius-control: 10px;
+  --rail: 88px;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

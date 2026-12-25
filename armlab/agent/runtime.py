@@ -10,7 +10,9 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from armlab import config, paths, settings
+from armlab import calibfiles, config, paths, settings
+from armlab.agent.conflict import OperationRunning, RuntimeConflict
+from armlab.agent.switch import TargetSwitch
 from armlab.config import SIM_INSTALL, SafetyConfig, selected_device
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
@@ -24,8 +26,7 @@ log = logging.getLogger(__name__)
 TRANSITION_SHUTDOWN_TIMEOUT_S = 5.0
 
 
-class RuntimeConflict(RuntimeError):
-    """An incompatible operation or mode; the panel should show the reason."""
+EDITED = "The device file was edited meanwhile and was left as it is."
 
 
 class AgentRuntime:
@@ -48,6 +49,7 @@ class AgentRuntime:
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
     ) -> None:
         self._lock = threading.Lock()
+        self._settings_lock = threading.Lock()
         self._worker = worker if worker is not None else SetupWorker(wizard)
         self._wizard = wizard
         self.entry = entry
@@ -70,6 +72,7 @@ class AgentRuntime:
         self._clients = 0
         self._client_gone_pending = False
         self._operations = 0
+        self._root_changing = False
         self._commands: set[Future] = set()
         self._transitioning = False
         self._transition_done = threading.Event()
@@ -79,8 +82,12 @@ class AgentRuntime:
         self._stranded: Worker | None = None
         self._estop_pending = False
         self._generation = 0
+        self._datasets_generation = 0
+        self._device_revision = self._current_device_revision(entry)
         self._saved: tuple[dict, dict] | None = None
-        self._setup_profile: dict | None = None
+        self._setup_profile: dict | None = None  # of the device that is set up again
+        self._mock_bench = False  # a first setup finds made-up arms and cameras (tests)
+        self._switch = TargetSwitch(self)
 
     def _import_root(self):
         device = getattr(self._worker, "device", None)
@@ -95,11 +102,13 @@ class AgentRuntime:
         *,
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
         sim: bool = False,
+        mock_bench: bool = False,
     ) -> AgentRuntime:
         sim = selected_device(entry.path, sim=sim).is_sim
         runtime = cls(
             entry=entry, safety=safety, faults=faults, on_mode_change=on_mode_change, sim=sim
         )
+        runtime._mock_bench = mock_bench
         runtime._worker = runtime._build_worker(entry)
         return runtime
 
@@ -134,10 +143,21 @@ class AgentRuntime:
             self._worker.start()
             self.jobs.start()
 
+    @staticmethod
+    def _current_device_revision(entry: paths.DeviceEntry | None) -> str | None:
+        if entry is None or settings.refusal(entry) is not None:
+            return None
+        return settings.revision(entry.path)
+
     @property
     def generation(self) -> int:
         with self._lock:
             return self._generation
+
+    @property
+    def datasets_generation(self) -> int:
+        with self._lock:
+            return self._datasets_generation
 
     def device_spec(self) -> str | None:
         with self._lock:
@@ -166,6 +186,7 @@ class AgentRuntime:
                 "transitioning": self._transitioning,
                 "generation": self._generation,
                 "clients": self._clients,
+                "switch": self._switch.status(),
             }
             if self._blocked:
                 updates.update(
@@ -199,14 +220,49 @@ class AgentRuntime:
             return True, "Hardware release not confirmed. Restart the agent."
         return True, None
 
+    def sim_switch_info(self) -> tuple[bool, str | None]:
+        with self._lock:
+            return self._sim_switch_info()
+
+    def _first_setup(self) -> bool:
+        """The arm that runs is a built-in one, and this computer has no other device."""
+        entry = self.entry
+        return (
+            entry is not None
+            and entry.path.parent.resolve() == paths.BUILTIN_DEVICES.resolve()
+            and paths.needs_setup()
+        )
+
+    @staticmethod
+    def _uncalibrated(entry: paths.DeviceEntry | None) -> list[str]:
+        """The arms whose calibration file is not there: Connect would refuse them. Whether a
+        file fits its arm is only known when the motors are read."""
+        try:
+            device = config.load_device(entry.path) if entry is not None else None
+        except (OSError, ValueError):
+            return []  # another message tells of a broken file
+        if device is None:
+            return []
+        root = Path(device.calibration_dir or calibfiles.lerobot_root()).expanduser()
+        return [
+            role
+            for role, arm in (("follower", device.robot), ("leader", device.teleop))
+            if arm.type not in ("mock", "sim")
+            and not calibfiles.current_path(root, role, arm.id).is_file()
+        ]
+
     def public_config(self) -> dict:
+        needs_setup, uncalibrated = self._first_setup(), self._uncalibrated(self.entry)
         with self._lock:
             switch_available, switch_reason = self._sim_switch_info()
             return {
                 **self._worker.public_config(),
                 **self._mode_info_locked(),
-                "setup_cancel": self._wizard is not None and self._setup_profile is not None,
+                "needs_setup": needs_setup,
+                "uncalibrated": uncalibrated,
+                "setup_cancel": self._wizard is not None and self.entry is not None,
                 "setup_profile": self._setup_profile,
+                "setup_id": None if self._wizard is None else self._wizard.id,
                 "sim_switch_available": switch_available,
                 "sim_switch": switch_reason,
             }
@@ -236,6 +292,8 @@ class AgentRuntime:
     def operation(self, *, setup: bool = False):
         with self._lock:
             self._check_available()
+            if self._root_changing:
+                raise OperationRunning("Dataset folders are changing. Wait a moment.")
             if setup and self._wizard is None:
                 raise RuntimeConflict("The agent is in run mode.")
             if setup and self._client_gone_pending:
@@ -250,11 +308,51 @@ class AgentRuntime:
             with self._lock:
                 self._operations -= 1
 
+    @contextlib.contextmanager
+    def _exclusive_live_root(self):
+        """Exclusive gate for live dataset-root changes. Refuses immediately when any foreground
+        operation is running and blocks new operations while active, without affecting E-STOP."""
+        with self._lock:
+            self._check_available()
+            if self._wizard is not None:
+                raise RuntimeConflict("Finish setup first.")
+            if self._operations:
+                raise OperationRunning("Another operation is still running. Wait a moment.")
+            if self._root_changing:
+                raise OperationRunning("Dataset folders are changing. Wait a moment.")
+            worker = self._worker
+            self._root_changing = True
+        try:
+            yield worker
+        finally:
+            with self._lock:
+                self._root_changing = False
+
     def wizard_call(self, method: str, *args):
         with self.operation(setup=True) as wizard:
             return getattr(wizard, method)(*args)
 
+    def switch_target(self, to: str, leave: str | None, scene: str | None = None) -> str:
+        """Go to the simulated or the real arm: park, let go, change. With ``scene`` the simulated
+        arm gets another scene. Progress is in the status."""
+        if scene is None:
+            self._require_managed()
+        return self._switch.start(to, leave, scene)
+
     def submit(self, cmd: Command) -> Future:
+        if (future := self._switch.admit(cmd)) is not None:
+            return future
+        message = "The arm is being switched. Wait a moment, or press Stop."
+        return self._completed(
+            ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=message)
+        )
+
+    def commands_running(self) -> bool:
+        with self._lock:
+            return any(not future.done() for future in self._commands)
+
+    def submit_for_switch(self, cmd: Command) -> Future:
+        """Past the gate that keeps others out while the arm is being switched."""
         with self._lock:
             try:
                 self._check_available()
@@ -327,10 +425,16 @@ class AgentRuntime:
             stop_setup()
         return future
 
+    def stop_worker_motion(self, cmd_id: str) -> Future:
+        """A stop that belongs to the switch itself, and does not give it up."""
+        return self._safety_request(cmd_id, estop=False)
+
     def request_estop(self, cmd_id: str) -> Future:
+        self._switch.cancel("Emergency stop.")
         return self._safety_request(cmd_id, estop=True)
 
     def request_stop(self, cmd_id: str) -> Future:
+        self._switch.cancel("Stopped.")
         return self._safety_request(cmd_id, estop=False)
 
     def set_clients(self, n: int) -> None:
@@ -339,6 +443,8 @@ class AgentRuntime:
             self._worker.set_clients(n)
 
     def client_gone(self) -> None:
+        if self._switch.cancel("The panel that had control was closed."):
+            self.stop_worker_motion("client-gone")  # whoever could stop it has just left
         with self._lock:
             worker = self._worker
             if self._transitioning:
@@ -388,6 +494,10 @@ class AgentRuntime:
         with self.operation() as worker:
             return worker.delete_dataset(name, dataset_id)
 
+    def dataset_path(self, dataset_id: str) -> Path:
+        with self.operation() as worker:
+            return worker.dataset_path(dataset_id)
+
     def camera_jpeg(self) -> bytes | None:
         with self._lock:
             if self._wizard is not None or self._transitioning:
@@ -395,9 +505,20 @@ class AgentRuntime:
         with self.operation() as worker:
             return worker.camera_jpeg()
 
+    def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
+        with self.operation() as worker:
+            return worker.take_preview(token)
+
     def preview_owner(self) -> WorkerLike | None:
         with self._lock:
             if self._transitioning or self._blocked or not self._worker.preview_active():
+                return None
+            return self._worker
+
+    def extra_preview_owner(self) -> WorkerLike | None:
+        """For the other cameras: they have pictures also while the primary one has none."""
+        with self._lock:
+            if self._transitioning or self._blocked or self._wizard is not None:
                 return None
             return self._worker
 
@@ -407,15 +528,21 @@ class AgentRuntime:
 
     @contextlib.contextmanager
     def _transition(self, *, setup: bool, cancel: bool = False):
+        if self._switch.active and not self._switch.mine():
+            raise RuntimeConflict("The arm is being switched. Wait a moment.")
         with self._lock:
             self._check_available()
             if (self._wizard is not None) != setup:
                 raise RuntimeConflict("The agent is not in the required mode.")
-            if self._operations or any(not fut.done() for fut in self._commands):
-                raise RuntimeConflict("Another operation is still running. Wait a moment.")
+            if (
+                self._operations
+                or self._root_changing
+                or any(not fut.done() for fut in self._commands)
+            ):
+                raise OperationRunning("Another operation is still running. Wait a moment.")
             if setup:
                 if cancel:
-                    if self._setup_profile is None or self.entry is None:
+                    if self.entry is None:
                         raise RuntimeConflict("First-time setup cannot be cancelled.")
                     if self._saved is not None:
                         raise RuntimeConflict("The device was saved. Retry Save to finish setup.")
@@ -456,7 +583,7 @@ class AgentRuntime:
         if not isinstance(answer, Ack) or worker.snapshot().state is not State.ESTOP:
             raise RuntimeConflict("E-STOP could not be confirmed.")
 
-    def _publish_run(self, entry: paths.DeviceEntry, worker: Worker) -> None:
+    def _publish_run(self, entry: paths.DeviceEntry, worker: Worker, revision: str | None) -> None:
         inherent_sim = self._is_inherent_sim(entry)
         latched = False
         while True:
@@ -470,6 +597,8 @@ class AgentRuntime:
                     self.entry = entry
                     self._inherent_sim = inherent_sim
                     self._generation += 1
+                    self._datasets_generation += 1
+                    self._device_revision = revision
                     self._estop_pending = False
                     self._setup_profile = None
                     self._saved = None
@@ -489,6 +618,9 @@ class AgentRuntime:
         with self._lock:
             if self._closing:
                 raise RuntimeConflict("The agent is shutting down.")
+        # Read before the file is loaded: an edit in between is then seen as one, never missed. Not
+        # under the lock, which STOP and E-STOP take.
+        revision = self._current_device_revision(entry)
         worker = self._build_worker(entry)
         old_entry, old_mode, old_generation = self.entry, self.mode_info()["mode"], self.generation
         recorded = False
@@ -503,7 +635,7 @@ class AgentRuntime:
             if self._on_mode_change is not None:
                 self._on_mode_change(entry, "run", old_generation + 1)
                 recorded = True
-            self._publish_run(entry, worker)
+            self._publish_run(entry, worker, revision)
             self.jobs.resume()
         except Exception:
             # No subsequent setup operation may open hardware until this candidate is gone.
@@ -544,10 +676,18 @@ class AgentRuntime:
                     save_body = {**body, "update": True}
                 saved = wizard.save(save_body)
                 self._saved = (dict(body), saved)
+            old_sim, first = self.sim, self._setup_profile is None
             try:
                 entry = paths.resolve_device(saved["path"])
+                if first:  # the simulated arm made room for the real ones
+                    self.sim = selected_device(entry.path, sim=False).is_sim
                 self._start_run(entry)
             except Exception as exc:
+                if self.sim != old_sim:
+                    self.sim = old_sim
+                    if self._on_mode_change is not None:
+                        with contextlib.suppress(Exception):
+                            self._on_mode_change(self.entry, "setup", self.generation)
                 log.exception("could not activate the saved device")
                 raise WizardError(
                     f"Device saved, but could not start it: {exc}. Try Save again."
@@ -575,15 +715,59 @@ class AgentRuntime:
         with self.operation() as worker:
             if not hasattr(worker, "device"):
                 raise RuntimeConflict("Device settings are unavailable.")
-            result = settings.read(self.entry, worker.device, self.safety or worker.safety)
-            if self.sim:
-                result["device"].update(
-                    editable=False, reason="Simulation device settings are read-only."
-                )
+            with self._lock:
+                device = worker.device
+                entry = self.entry
+                running_rev = self._device_revision
+            file_reason = settings.refusal(entry)
+            changed_on_disk = False
+            shown_device = device
+            shown_rev = running_rev
+            if file_reason is None and entry is not None:
+                disk_rev = settings.revision(entry.path)
+                if running_rev is not None and disk_rev != running_rev:
+                    changed_on_disk = True
+                    shown_rev = disk_rev
+                    try:
+                        shown_device = config.load_device(entry.path)
+                    except Exception:
+                        shown_device = device
+            result = settings.read(
+                entry, shown_device, self.safety or worker.safety, running=device
+            )
+            if file_reason is None and shown_rev is not None:
+                result["device"]["revision"] = shown_rev
+            result["device"]["changed_on_disk"] = changed_on_disk
+            if file_reason is not None:
+                live_reason = restart_reason = file_reason
             elif not self._managed:
-                result["device"].update(editable=False, reason="This agent cannot restart.")
-            elif reason := worker.setup_refusal():
-                result["device"].update(editable=False, reason=reason)
+                live_reason = restart_reason = "This agent cannot restart."
+            else:
+                live_reason = (
+                    worker.live_settings_refusal()
+                    if hasattr(worker, "live_settings_refusal")
+                    else worker.setup_refusal()
+                )
+                restart_reason = (
+                    "Simulation device settings are read-only."
+                    if self.sim
+                    else worker.setup_refusal()
+                )
+            if restart_reason is not None:
+                result["device"].update(editable=False, reason=restart_reason)
+            result["device"]["fields"] = {
+                key: {
+                    "needs": "live"
+                    if not changed_on_disk and key in settings.LIVE
+                    else "reconnect",
+                    "locked": (
+                        live_reason
+                        if not changed_on_disk and key in settings.LIVE
+                        else restart_reason
+                    ),
+                }
+                for key in sorted(settings.EDITABLE)
+            }
             result["storage"]["dataset_count"] = len(worker.datasets())
             return result
 
@@ -637,59 +821,182 @@ class AgentRuntime:
                 ) from exc
             return {"sim": self.sim}
 
+    @staticmethod
+    def _still(path: Path, revision: str) -> bool:
+        """Whether the file is as it was written, and so may be put back."""
+        try:
+            return settings.revision(path) == revision
+        except OSError:
+            return False
+
+    def _save_live_settings(self, changes: dict, revision: str) -> dict:
+        self._require_managed()
+        root_keys = {"datasets.write_root", "datasets.read_roots"}
+        changes_roots = bool(changes.keys() & root_keys)
+        with self._settings_lock:
+            gate = self._exclusive_live_root() if changes_roots else self.operation()
+            with gate as worker:
+                if self._switch.active and not self._switch.mine():
+                    raise RuntimeConflict("The arm is being switched. Wait a moment.")
+                entry = self.entry
+                if reason := settings.refusal(entry):
+                    raise RuntimeConflict(reason)
+                if hasattr(worker, "live_settings_refusal") and (
+                    reason := worker.live_settings_refusal()
+                ):
+                    raise RuntimeConflict(reason)
+                running_rev = self._device_revision
+
+                def check_matches_running() -> None:
+                    if running_rev is not None and (
+                        revision != running_rev or settings.revision(entry.path) != running_rev
+                    ):
+                        raise settings.Conflict("The file changed. Reload settings.")
+
+                written = ""
+
+                def keep(text: str) -> None:
+                    nonlocal written
+                    written = text
+
+                paused_jobs = False
+                if changes_roots:
+                    if not self.jobs.pause_if_idle():
+                        raise RuntimeConflict(
+                            "Finish queued or running jobs before changing settings."
+                        )
+                    paused_jobs = True
+                try:
+                    backup, changed = settings.save_device(
+                        entry.path,
+                        changes,
+                        revision,
+                        before_write=check_matches_running,
+                        after_write=keep,
+                    )
+                    if not changed:
+                        check_matches_running()
+                    if changed:
+                        # What was written, not the file: somebody may edit it at this moment.
+                        new_rev = settings.text_revision(written)
+                        try:
+                            new_device = config.parse_device(written, entry.path)
+                            worker.apply_settings(new_device, keys=frozenset(changed))
+                        except Exception as exc:
+                            if not self._still(entry.path, new_rev):
+                                raise RuntimeConflict(f"{exc}. {EDITED}") from exc
+                            if backup is not None:
+                                try:
+                                    settings.restore_backup(entry.path, backup)
+                                except Exception as restore_exc:
+                                    log.exception(
+                                        "could not restore device backup after failed live apply"
+                                    )
+                                    raise RuntimeConflict(
+                                        f"Could not apply settings ({exc}), and restoring the "
+                                        f"previous device file failed ({restore_exc}). Check "
+                                        f"{entry.path.name} and restart the agent."
+                                    ) from exc
+                            raise RuntimeConflict(str(exc)) from exc
+                        with self._lock:
+                            self._device_revision = new_rev
+                            if set(changed) & root_keys:
+                                self._datasets_generation += 1
+                finally:
+                    if paused_jobs and not self._blocked and not self._closing:
+                        self.jobs.resume()
+                return {
+                    "backup": backup.name if backup else None,
+                    "changed": changed,
+                    "applied": "live",
+                }
+
+    def _edited(self, entry: paths.DeviceEntry | None) -> bool:
+        """Whether the device file differs from what is in use."""
+        with self._lock:
+            running = self._device_revision
+        if entry is None or running is None or settings.refusal(entry) is not None:
+            return False
+        return settings.revision(entry.path) != running
+
     def save_settings(self, changes: dict, revision: str) -> dict:
+        with self._lock:
+            entry = self.entry
+        if (
+            not self._edited(entry)
+            and isinstance(changes, dict)
+            and changes
+            and not (changes.keys() - settings.LIVE)
+        ):
+            return self._save_live_settings(changes, revision)
         if self.sim:
             raise RuntimeConflict("Simulation device settings are read-only.")
-        with self._settings_change():
-            entry = self.entry
-            if reason := settings.refusal(entry):
-                raise RuntimeConflict(reason)
-            stopped = False
+        with self._settings_lock:
+            with self._settings_change():
+                entry = self.entry
+                if reason := settings.refusal(entry):
+                    raise RuntimeConflict(reason)
+                stopped = False
 
-            def stop():
-                nonlocal stopped
-                if not self._stop_worker(self._worker):
-                    with self._lock:
-                        self._blocked = True
-                    raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
-                stopped = True
+                def stop():
+                    nonlocal stopped
+                    if not self._stop_worker(self._worker):
+                        with self._lock:
+                            self._blocked = True
+                        raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
+                    stopped = True
 
-            backup = None
-            try:
-                backup, changed = settings.save_device(
-                    entry.path, changes, revision, before_write=stop
-                )
-                if stopped:
-                    self._start_run(entry)
-            except Exception as exc:
-                if not stopped:
-                    raise
+                backup, written = None, ""
+
+                def keep(text: str) -> None:
+                    nonlocal written
+                    written = text
+
                 try:
+                    backup, changed = settings.save_device(
+                        entry.path, changes, revision, before_write=stop, after_write=keep
+                    )
+                    if not changed and self._edited(entry):
+                        stop()  # nothing to write, but the file is not in use yet
+                    if stopped:
+                        self._start_run(entry)
+                except Exception as exc:
+                    if not stopped:
+                        raise
+                    ours = backup and self._still(entry.path, settings.text_revision(written))
+                    try:
+                        if ours:
+                            settings.restore_backup(entry.path, backup)
+                        if self._blocked:
+                            raise RuntimeConflict("Worker shutdown failed.")
+                        self._start_run(entry)
+                    except Exception as recovery:
+                        with self._lock:
+                            self._blocked = True
+                        raise RuntimeConflict(
+                            "Recovery failed. Check the device file and restart the agent."
+                        ) from recovery
+                    if backup and not ours:
+                        raise RuntimeConflict(f"Could not start. {EDITED}") from exc
                     if backup:
-                        settings.restore_backup(entry.path, backup)
-                    if self._blocked:
-                        raise RuntimeConflict("Worker shutdown failed.")
-                    self._start_run(entry)
-                except Exception as recovery:
-                    with self._lock:
-                        self._blocked = True
-                    raise RuntimeConflict(
-                        "Recovery failed. Check the device file and restart the agent."
-                    ) from recovery
-                if backup:
-                    raise RuntimeConflict(
-                        "Could not start. The previous settings were restored."
-                    ) from exc
-                raise
-            return {"backup": backup.name if backup else None, "changed": changed}
+                        raise RuntimeConflict(
+                            "Could not start. The previous settings were restored."
+                        ) from exc
+                    raise
+                return {
+                    "backup": backup.name if backup else None,
+                    "changed": changed,
+                    "applied": "restart" if stopped else "live",
+                }
 
     def begin_setup(self) -> dict:
-        if self.sim:
+        first = self._first_setup()
+        if self.sim and not first:
             raise RuntimeConflict("Simulation cannot enter hardware setup.")
         self._require_managed()
         with self._transition(setup=False):
             entry = self.entry
-            if (
+            if not first and (
                 entry is None
                 or entry.builtin
                 or entry.path.parent.resolve() != paths.devices_dir().resolve()
@@ -717,11 +1024,14 @@ class AgentRuntime:
                 raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
             try:
                 device = old.device
-                wizard = MockBench().wizard(persist_mock=True) if device.is_mock else Wizard()
-                profile = old.public_config()
-                profile["calibration_dir"] = device.calibration_dir
-                profile["name"] = entry.name
-                wizard.prepare_update(device)
+                pretend = self._mock_bench if first else device.is_mock
+                wizard = MockBench().wizard(persist_mock=True) if pretend else Wizard()
+                profile = None
+                if not first:
+                    profile = old.public_config()
+                    profile["calibration_dir"] = device.calibration_dir
+                    profile["name"] = entry.name
+                    wizard.prepare_update(device)
             except Exception as exc:
                 try:
                     self._start_run(entry)
@@ -757,6 +1067,8 @@ class AgentRuntime:
     def shutdown(self) -> None:
         with self._lock:
             self._closing = True
+        if self._switch.cancel("The agent is shutting down."):
+            self._switch.join(TRANSITION_SHUTDOWN_TIMEOUT_S)
         timed_out = not self._transition_done.wait(TRANSITION_SHUTDOWN_TIMEOUT_S)
         if timed_out:
             log.warning("mode transition did not finish before shutdown; closing active owner")

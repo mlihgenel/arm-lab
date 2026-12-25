@@ -48,33 +48,47 @@ class Captured(MockDataset):
         self.scenes: list[list[int]] = []  # per saved episode: the scene each picture shows
         self.actions: list[dict] = []
         self._scenes: list[int] = []
+        self.others: list[list[int]] = []  # the same for a second camera
+        self._others: list[int] = []
+        self.seen: set[str] = set()
 
     def add_frame(self, observation, action):
         super().add_frame(observation, action)
         self._scenes.append(int(observation["front"][-1, -1, 0]))
+        self.seen = {key for key in observation if not key.endswith(".pos")}
+        self._others.append(int(observation.get("wrist", observation["front"])[-1, -1, 0]))
         self.actions.append(dict(action))
 
     def discard_episode(self):
         super().discard_episode()
-        self._scenes = []
+        self._scenes, self._others = [], []
 
     def save_episode(self):
         super().save_episode()
         self.scenes.append(self._scenes)
-        self._scenes = []
+        self.others.append(self._others)
+        self._scenes, self._others = [], []
 
 
 class SimRig:
-    def __init__(self, root, *extra: str, leader=None, delay: float = 0.05):
+    def __init__(self, root, *extra: str, leader=None, delay: float = 0.05, cameras=("front",)):
         self.root = root
         device = _sim_device()
         device.datasets.write_root = str(root)
-        command = [sys.executable, "-m", "tests.fake_sim", "--camera", "front:640x480", *extra]
+        paths = ("sim://gripper", "sim://scene")
+        first = device.cameras["front"]
+        device.cameras = {
+            n: first.model_copy(update={"path": p}) for n, p in zip(cameras, paths, strict=False)
+        }
+        wanted = [part for name in cameras for part in ("--camera", f"{name}:640x480")]
+        command = [sys.executable, "-m", "tests.fake_sim", *wanted, *extra]
         self.arm = SimArm(device.robot, command=command, cameras=device.cameras)
         self.made: list[Captured] = []
 
         def factory(path, repo_id, task, fps, *, append=False):
-            ds = Captured(path, repo_id, task, fps, append=append, cameras={"front": (480, 640)})
+            ds = Captured(
+                path, repo_id, task, fps, append=append, cameras=dict.fromkeys(cameras, (480, 640))
+            )
             ds.delay = delay
             self.made.append(ds)
             return ds
@@ -554,10 +568,14 @@ def test_the_recorded_camera_is_drawn_twice_as_often_and_the_table_still_moves()
     assert camera.cfg.fps == 30
     try:
         arm.connect()
+        while arm.overview.latest_timestamp() is None:
+            time.sleep(0.01)
+        arm.overview.read_latest(1000)
         time.sleep(0.5)
         seen = {name: arm._frames[name][2] for name in ("front", "overview")}
         began, oldest = time.perf_counter(), 0.0
         while (took := time.perf_counter() - began) < 2.0:
+            arm.overview.read_latest(1000)  # somebody looks at it
             oldest = max(oldest, time.perf_counter() - arm.overview.latest_timestamp())
             time.sleep(0.005)
         rate = {name: (arm._frames[name][2] - n) / took for name, n in seen.items()}
@@ -565,6 +583,44 @@ def test_the_recorded_camera_is_drawn_twice_as_often_and_the_table_still_moves()
         arm.disconnect(torque_off=True)
     assert rate["front"] > 50
     assert rate["overview"] >= 15 and oldest < 0.2
+
+
+@pytest.mark.timing
+def test_two_recorded_cameras_both_keep_their_rate():
+    pytest.importorskip("mujoco")
+    from armlab.hw.sim import build_sim
+
+    device = _sim_device()
+    first = device.cameras["front"]
+    cameras = {"wrist": first, "front": first.model_copy(update={"path": "sim://scene"})}
+    arm, _ = build_sim(device.robot, cameras)
+    try:
+        arm.connect()
+        time.sleep(0.5)
+        seen, clock = {name: arm._frames[name][2] for name in cameras}, arm.clock
+        began = time.perf_counter()
+        time.sleep(2.0)
+        took = time.perf_counter() - began
+        rate = {name: (arm._frames[name][2] - n) / took for name, n in seen.items()}
+        speed = (arm.clock[0] - clock[0]) / (arm.clock[1] - clock[1])
+    finally:
+        arm.disconnect(torque_off=True)
+    assert min(rate.values()) > 40, rate  # read 30 times a second
+    assert speed > 0.97
+
+
+def test_two_cameras_are_recorded_in_step_and_both_show_the_new_scene(make_rig):
+    rig = make_rig(cameras=("wrist", "front"))
+    rig.start(episodes=2)
+    for _ in range(2):
+        rig.phase("ready")
+        rig.next()
+        rig.until(lambda s: s.job.phase != "ready")
+    rig.closed()
+    [ds] = rig.made
+    assert len(ds.scenes) == 2 and ds.seen == {"wrist", "front"}
+    for scenes, others in zip(ds.scenes, ds.others, strict=True):
+        assert len(set(scenes)) == 1 and scenes == others
 
 
 # --- stops ------------------------------------------------------------------------------------

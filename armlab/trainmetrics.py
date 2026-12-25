@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
@@ -20,6 +20,19 @@ class Point(TypedDict):
     loss: float | None
     l1: float | None
     lr: float | None
+
+
+MORE_KEYS = ("grad", "epoch", "rate", "data_s", "step_s", "mem_gb")
+
+
+class More(TypedDict):
+    step: int
+    grad: float | None
+    epoch: float | None
+    rate: float | None
+    data_s: float | None
+    step_s: float | None
+    mem_gb: float | None
 
 
 _BAR = re.compile(r"Training:[^\r\n]*?\|\s*(\d{1,12})/(\d{1,12})\s*\[")
@@ -44,13 +57,22 @@ def _number(text: str | None) -> float | None:
     return value if math.isfinite(value) else None
 
 
-def parse(lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int) -> list[Point]:
-    """The losses. A step from a thousand on is printed rounded: the bar on the same line, never
-    one from a previous line, tells which it was. The bar is drawn about once a second at most, so
-    smaller steps, which are exact, count without one."""
+def _opt_number(text: str | None) -> float | None:
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except (ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _iter_rows(
+    lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int
+) -> Iterator[tuple[int, float, dict[str, str]]]:
+    """Match LeRobot log lines to exact training steps. Shared by ``parse`` and ``parse_more``."""
     if log_freq <= 0:
         raise ValueError("log_freq must be positive")
-    points: list[Point] = []
     for line in lines:
         for redraw in line.splitlines():
             if " loss:" not in redraw:
@@ -87,18 +109,55 @@ def parse(lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int
                 continue
             try:
                 when = datetime.fromisoformat(stamp[1]).replace(tzinfo=timezone.utc)
-                points.append(
-                    Point(
-                        step=step,
-                        time=when.timestamp(),
-                        loss=_number(fields["loss"]),
-                        l1=_number(fields.get("l1_loss")),
-                        lr=_number(fields.get("lr")),
-                    )
-                )
+                timestamp = when.timestamp()
             except (ValueError, OverflowError, OSError):
                 continue
+            yield step, timestamp, fields
+
+
+def parse(lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int) -> list[Point]:
+    """The losses. A step from a thousand on is printed rounded: the bar on the same line, never
+    one from a previous line, tells which it was. The bar is drawn about once a second at most, so
+    smaller steps, which are exact, count without one."""
+    points: list[Point] = []
+    for step, timestamp, fields in _iter_rows(
+        lines, steps=steps, base_step=base_step, log_freq=log_freq
+    ):
+        try:
+            points.append(
+                Point(
+                    step=step,
+                    time=timestamp,
+                    loss=_number(fields["loss"]),
+                    l1=_number(fields.get("l1_loss")),
+                    lr=_number(fields.get("lr")),
+                )
+            )
+        except (ValueError, OverflowError):
+            continue
     return merge([], points)
+
+
+def parse_more(
+    lines: Iterable[str], *, steps: int, base_step: int = 0, log_freq: int
+) -> list[More]:
+    """Extra per-step metrics from LeRobot 0.7+ log lines, matched to steps with the same rule as
+    ``parse()``. A missing or damaged number becomes None without dropping the step."""
+    rows = [
+        More(
+            step=step,
+            grad=_opt_number(fields.get("grdn")),
+            epoch=_opt_number(fields.get("epch")),
+            rate=_opt_number(fields.get("smp/s")),
+            data_s=_opt_number(fields.get("data_s")),
+            step_s=_opt_number(fields.get("step_s")),
+            mem_gb=_opt_number(fields.get("mem_gb")),
+        )
+        for step, _timestamp, fields in _iter_rows(
+            lines, steps=steps, base_step=base_step, log_freq=log_freq
+        )
+    ]
+    return merge_more([], rows)
 
 
 def last_step(lines: Iterable[str], *, steps: int, base_step: int = 0) -> int | None:
@@ -119,6 +178,26 @@ def merge(old: list[Point], new: list[Point]) -> list[Point]:
     for group in (old, new):
         for point in group:
             by_step.setdefault(point["step"], point)
+    return [by_step[step] for step in sorted(by_step)]
+
+
+def merge_more(old: list[More], new: list[More]) -> list[More]:
+    by_step: dict[int, More] = {}
+    for group in (old, new):
+        for row in group:
+            prev = by_step.get(row["step"])
+            if prev is None:
+                by_step[row["step"]] = row
+            elif any(prev[k] is None and row[k] is not None for k in MORE_KEYS):
+                by_step[row["step"]] = More(
+                    step=prev["step"],
+                    grad=prev["grad"] if prev["grad"] is not None else row["grad"],
+                    epoch=prev["epoch"] if prev["epoch"] is not None else row["epoch"],
+                    rate=prev["rate"] if prev["rate"] is not None else row["rate"],
+                    data_s=prev["data_s"] if prev["data_s"] is not None else row["data_s"],
+                    step_s=prev["step_s"] if prev["step_s"] is not None else row["step_s"],
+                    mem_gb=prev["mem_gb"] if prev["mem_gb"] is not None else row["mem_gb"],
+                )
     return [by_step[step] for step in sorted(by_step)]
 
 
@@ -176,6 +255,20 @@ def _valid(point: object) -> bool:
     return 0 < point["time"] < 1e11  # seconds since 1970
 
 
+def _valid_more(row: object) -> bool:
+    if not isinstance(row, dict) or row.keys() != More.__annotations__.keys():
+        return False
+    if type(row["step"]) is not int or row["step"] <= 0:
+        return False
+    for key in MORE_KEYS:
+        value = row[key]
+        if value is None:
+            continue
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return False
+    return True
+
+
 class MetricsStore:
     """One atomic history file per run, separate from the training records."""
 
@@ -186,6 +279,9 @@ class MetricsStore:
         if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{12}", run_id):
             raise KeyError(run_id)
         return self.folder / f"{run_id}.json"
+
+    def _more_file(self, run_id: str) -> Path:
+        return self._file(run_id).with_suffix(".more.json")
 
     def load(self, run_id: str) -> list[Point]:
         try:
@@ -201,6 +297,24 @@ class MetricsStore:
         with _file_lock(self.folder / ".write"):
             old = self.load(run_id)
             combined = merge(old, points)
+            if combined != old:
+                oscompat.atomic_write_text(path, json.dumps(combined, allow_nan=False))
+            return combined
+
+    def load_more(self, run_id: str) -> list[More]:
+        try:
+            data = json.loads(self._more_file(run_id).read_text(encoding="utf-8"))
+            if isinstance(data, list) and all(_valid_more(row) for row in data):
+                return merge_more([], data)
+        except (FileNotFoundError, ValueError, RecursionError, OverflowError):
+            pass
+        return []
+
+    def add_more(self, run_id: str, rows: list[More]) -> list[More]:
+        path = self._more_file(run_id)
+        with _file_lock(self.folder / ".write"):
+            old = self.load_more(run_id)
+            combined = merge_more(old, rows)
             if combined != old:
                 oscompat.atomic_write_text(path, json.dumps(combined, allow_nan=False))
             return combined

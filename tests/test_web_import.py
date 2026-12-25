@@ -225,9 +225,9 @@ def test_source_names_the_agent_computer():
     from tests.test_web_static import _run_panel_script
 
     _run_panel_script("""
-    view.cfg = { name: "bench", host: "orin-nano" };
-    assert.ok(view.importComputerLabel().includes("orin-nano"));
-    assert.ok(view.importOtherComputerNote().includes("orin-nano"));
+    view.cfg = { name: "bench", host: "jetson-nano" };
+    assert.ok(view.importComputerLabel().includes("jetson-nano"));
+    assert.ok(view.importOtherComputerNote().includes("jetson-nano"));
     view.cfg = { name: "bench" };
     assert.ok(view.importComputerLabel().length > 0);
     """)

@@ -62,7 +62,9 @@ def test_javascript_parses():
 def test_no_cdn_references():
     for path in own_files(".html", ".js", ".mjs", ".css", ".json"):
         text = path.read_text(encoding="utf-8")
-        assert not re.search(r"https?://(?!127\.0\.0\.1|localhost|www\.w3\.org/)", text), path.name
+        # react.dev/errors/ is text in React's own error messages, nothing is loaded from there
+        allowed = r"127\.0\.0\.1|localhost|www\.w3\.org/|react\.dev/errors/"
+        assert not re.search(rf"https?://(?!{allowed})", text), path.name
 
 
 def test_m1_features_referenced():
@@ -79,13 +81,14 @@ def test_m3_rest_and_park_referenced():
     assert re.search(r"""["']disconnect["']\s*,\s*\{\s*park\s*:\s*true\s*\}""", js)
 
 
-def test_allowed_mirror_parking_has_no_commands():
+def test_allowed_mirror_parking_has_no_command_but_the_one_by_hand():
+    """The agent takes it only while the simulated arm is moved by hand, never while it parks."""
     js = panel_js()
     block = re.search(r"const\s+ALLOWED\s*=\s*\{(.*?)\};", js, re.S)
     assert block, "ALLOWED table not found"
     parking = re.search(r"\bPARKING\s*:\s*\[([^\]]*)\]", block.group(1))
     assert parking, "PARKING missing from ALLOWED"
-    assert parking.group(1).strip() == ""
+    assert parking.group(1).strip() == '"sim_joints"'
 
 
 def test_allowed_mirror_matches_state_table():
@@ -211,7 +214,7 @@ context.verify(assert, sent).catch((err) => { console.error(err); process.exitCo
 
 def test_heartbeat_does_not_run_on_a_timer():
     """Background tabs throttle timers (Chrome: once a minute); a setInterval ping let the agent
-    drop the socket every ~13 s while the panel sat in a hidden tab (Orin run, 10.12.2026)."""
+    drop the socket every ~13 s while the panel sat in a hidden tab."""
     js = panel_js()
     assert "setInterval(" not in js
     onmessage = js[js.index("ws.onmessage") : js.index("ws.onclose")]
@@ -235,15 +238,48 @@ def test_package_data_includes_subfolders():
     assert '"web/static/**/*"' in pyproject
 
 
-def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
+def test_every_page_has_the_icon_of_arm_lab_in_its_tab():
+    """The panel, the list of devices that `armlab open` shows first, and the old panel."""
+    pages = {
+        "panel": (STATIC.parents[2] / "web/index.html").read_text(encoding="utf-8"),
+        "devices": (STATIC / "launcher.html").read_text(encoding="utf-8"),
+        "old panel": panel_page.html(),
+    }
+    icons = ("favicon.svg", "favicon.png", "apple-touch-icon.png")
+    for page, html in pages.items():
+        for name in icons:
+            assert f'href="/static/assets/brand/{name}"' in html, page
+    for name in ("favicon.png", "apple-touch-icon.png"):
+        assert (STATIC / "assets/brand" / name).read_bytes().startswith(b"\x89PNG")
+    for theme in ("light", "dark"):
+        assert f"/static/assets/brand/logo-{theme}.svg" in pages["devices"]
+
+
+def test_the_logo_is_the_same_drawing_everywhere():
+    """The panel draws it from Logo.tsx; the other pages, the README and the icon hold copies."""
+    root = STATIC.parents[2]
+    brand = STATIC / "assets/brand"
+    logo = (root / "web/src/shell/Logo.tsx").read_text(encoding="utf-8")
+    ink, accent = re.findall(r'^const (?:INK|ACCENT) = "(M[^"]+)"', logo, re.M)
+    for theme in ("light", "dark"):
+        drawing = (brand / f"logo-{theme}.svg").read_text(encoding="utf-8")
+        assert ink in drawing and accent in drawing
+        assert (root / f"docs/img/logo-{theme}.svg").read_text(encoding="utf-8") == drawing
+        assert f"docs/img/logo-{theme}.svg" in (root / "README.md").read_text(encoding="utf-8")
+    for file in brand.glob("*.svg"):
+        svg = file.read_text(encoding="utf-8")
+        assert svg.startswith("<svg") and "<script" not in svg, file.name
+
+
+def test_the_old_panel_has_a_logo_for_each_theme():
     html = panel_page.html()
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    for name in ("arm-light.png", "arm-dark.png", "favicon.png", "apple-touch-icon.png"):
-        assert f"/static/assets/brand/{name}" in html
-        assert (STATIC / "assets/brand" / name).read_bytes().startswith(b"\x89PNG")
+    for theme in ("light", "dark"):
+        assert f"/static/assets/brand/logo-wide-{theme}.svg" in html
+        assert (STATIC / f"assets/brand/logo-wide-{theme}.svg").is_file()
     # one image shows per theme, for the system setting and for a chosen theme
-    assert ".logo-arm.for-dark { display: none; }" in css
-    assert ':root[data-theme="dark"] .logo-arm.for-dark { display: block; }' in css
+    assert ".logo .for-dark { display: none; }" in css
+    assert ':root[data-theme="dark"] .logo .for-dark { display: block; }' in css
     assert html.count('name="theme-color"') == 2
     # the tab title follows the page and shows a red dot while recording
     router = (STATIC / "js/router.js").read_text(encoding="utf-8")
@@ -411,7 +447,9 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 const parse = (text) => JSON.parse(JSON.stringify(vm.runInContext("parseEpisodes", context)(text)));
 assert.deepEqual(parse("1"), [0]);
 assert.deepEqual(parse("5-7, 2, 6"), [1, 4, 5, 6]);
-for (const bad of ["", "0", "a", "3-1", "1,", "1-9999"]) assert.equal(parse(bad), null, bad);
+for (const bad of ["", "0", "a", "3-1", "1,", "1-9999", "9007199254740992"]) {
+  assert.equal(parse(bad), null, bad);
+}
 """
     jobs_js = next(p for p in panel_scripts() if p.name == "jobs.js")
     done = subprocess.run(
@@ -2107,5 +2145,28 @@ def test_sim_switch_reasons_follow_the_live_status():
       view.simSwitching = true;
       assert.equal(view.simSwitchEnabled(), false);
       assert.equal(view.simSwitchReason(), T.switching);
+    """
+    )
+
+
+def test_a_tab_in_the_background_lets_go_of_the_camera():
+    """Each stream takes one of the browser's six connections, which E-STOP needs too."""
+    _run_panel_script(
+        """
+    const img = { src: "", removeAttribute() { this.src = ""; } };
+    Object.assign(view, { $refs: { cam: img }, connected: true, paired: false, page: "control",
+      cameraShown: () => true, setupMode: () => false });
+    view.status = { state: "IDLE", camera: { preview: "normal" } };
+    document.hidden = false;
+    view.syncCamera();
+    assert(img.src.startsWith("/api/camera.mjpg"));
+    document.hidden = true;
+    view.tabShown();
+    assert.equal(img.src, "", "let go at once");
+    view.syncCamera();
+    assert.equal(img.src, "", "a status message does not bring it back");
+    document.hidden = false;
+    view.tabShown();
+    assert(img.src.startsWith("/api/camera.mjpg"), "back when the tab is shown");
     """
     )

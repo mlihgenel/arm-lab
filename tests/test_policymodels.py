@@ -287,19 +287,37 @@ def test_only_ids_name_a_folder(name):
 
 def test_tries_are_counted_and_can_be_corrected(hub):
     assert policymodels.tries(RUN) == []
-    policymodels.note(RUN, "aaaaaaaaaaaa", True, 12.5, "stop")
-    policymodels.note(RUN, "bbbbbbbbbbbb", False, 25.0, "time")
-    policymodels.note(RUN, "bbbbbbbbbbbb", True, 25.0, "time")  # pressed the wrong one
+    policymodels.note(RUN, "aaaaaaaaaaaa", True, 12.5, "stop", "real")
+    policymodels.note(RUN, "bbbbbbbbbbbb", False, 25.0, "time", "real")
+    policymodels.note(RUN, "bbbbbbbbbbbb", True, 25.0, "time", "real")  # pressed the wrong one
     assert [t["worked"] for t in policymodels.tries(RUN)] == [True, True]
     pull()  # a new download keeps them
     assert len(policymodels.tries(RUN)) == 2
 
 
+def test_old_tries_have_an_unknown_target(hub):
+    policymodels.note(RUN, "aaaaaaaaaaaa", True, 12.5, "stop", "sim")
+    path = policymodels.tries_file(RUN)
+    old = {"id": "cccccccccccc", "worked": True, "seconds": 1.0, "end": "time", "at": "x"}
+    path.write_text(json.dumps([old, *json.loads(path.read_text())]))
+    assert [t["target"] for t in policymodels.tries(RUN)] == ["unknown", "sim"]
+    policymodels.note(RUN, "bbbbbbbbbbbb", False, 25.0, "time", "real")
+    assert "target" not in json.loads(path.read_text())[0], "nothing is made up in the file"
+
+
+def test_a_result_that_is_taken_back_goes(hub):
+    policymodels.note(RUN, "aaaaaaaaaaaa", None, 1.0, "stop", "real")
+    assert not policymodels.tries_file(RUN).exists()
+    policymodels.note(RUN, "aaaaaaaaaaaa", True, 1.0, "stop", "real")
+    policymodels.note(RUN, "aaaaaaaaaaaa", None, 1.0, "stop", "real")
+    assert policymodels.tries(RUN) == []
+
+
 def test_a_damaged_list_of_tries_is_not_overwritten(hub):
-    policymodels.note(RUN, "aaaaaaaaaaaa", True, 1.0, "time")
+    policymodels.note(RUN, "aaaaaaaaaaaa", True, 1.0, "time", "real")
     path = policymodels.tries_file(RUN)
     path.write_text("{")
     assert policymodels.tries(RUN) == []
     with pytest.raises(ValueError, match="read"):
-        policymodels.note(RUN, "bbbbbbbbbbbb", True, 1.0, "time")
+        policymodels.note(RUN, "bbbbbbbbbbbb", True, 1.0, "time", "real")
     assert path.read_text() == "{"

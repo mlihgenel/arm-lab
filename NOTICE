@@ -15,6 +15,10 @@ tools/build_arm_assets.py.
 The panel includes three.js (MIT, armlab/web/static/vendor/three/) and the DM Sans and Anton
 fonts (SIL Open Font License 1.1, armlab/web/static/vendor/fonts/).
 
+The new panel (web/, compiled to armlab/web/static/app/) includes React, Zustand, three.js (MIT)
+and Lucide icons (ISC), and the Geist and Geist Mono fonts (SIL Open Font License 1.1):
+see armlab/web/static/app/licenses/.
+
 Episode motion checks and the dataset comparison are adapted from hashtag-robotics-app (fcb8e7c),
 with permission of its author.
 

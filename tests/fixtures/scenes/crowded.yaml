@@ -1,0 +1,14 @@
+# Every shape at once, with ids that are also names of parts of the arm.
+version: 1
+title: Crowded
+table: {size: [1.0, 1.0], material: steel}
+objects:
+  - {id: gripper, shape: box, size: [0.04, 0.02, 0.03], start: {x: [0.14, 0.26], y: [-0.14, 0.04], turn: [-90, 90]}}
+  - {id: world, shape: cylinder, start: {x: [0.14, 0.3], y: [-0.2, 0.05]}}
+  - {id: table, shape: sphere, start: {x: [0.14, 0.3], y: [-0.2, 0.05]}}
+  - {id: cube, shape: pencil, start: {x: [0.2, 0.35], y: [-0.25, 0.0], turn: [-180, 180]}}
+containers:
+  - {id: base, shape: tray, at: [0.2, 0.2], turn: 30}
+  - {id: bin, shape: cup, at: [0.38, 0.12]}
+  - {id: overview, shape: bin, at: [0.4, -0.3], turn: -45}
+task: {put: gripper, in: base, text: Clear the table}

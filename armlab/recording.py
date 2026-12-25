@@ -16,8 +16,10 @@ import math
 import os
 import re
 import shutil
+import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -100,6 +102,9 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
     only_successes = args.get("only_successes", False)
     if not isinstance(only_successes, bool):
         return None, "only_successes must be true or false"
+    review = args.get("review", False)
+    if not isinstance(review, bool):
+        return None, "review must be true or false"
     # `reset_s` (old fixed pause between episodes) is ignored: the user starts each episode.
     return {
         "dataset": name,
@@ -109,6 +114,7 @@ def validate_request(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str |
         "countdown_s": countdown_s,
         "append": append,
         "only_successes": only_successes,
+        "review": review,
     }, None
 
 
@@ -314,14 +320,14 @@ def _source_problem(side: dict[str, Any], source: str, sim: dict[str, Any]) -> s
     if (name := scene_name(old)) != scene_name(sim):
         return (
             f"the dataset was recorded in the {name} scene, now it is the {scene_name(sim)} "
-            f"scene: disconnect and choose {name} on the Simulation page"
+            f"scene: disconnect and choose {name} on the Operate page"
         )
     if old.get("scene_id") != sim.get("scene_id"):
         return "the simulated scene changed since this dataset was recorded; record a new one"
     if old.get("gripper_turn") != sim.get("gripper_turn"):
         return (
             f"the dataset was recorded with the gripper turned {old.get('gripper_turn')} degrees, "
-            f"now it is {sim.get('gripper_turn')}: turn it on the Simulation page"
+            f"now it is {sim.get('gripper_turn')}: turn it on the Operate page"
         )
     return None
 
@@ -381,6 +387,8 @@ def append_problem(
 # ---------------------------------------------------------------- trash
 
 TRASH_DIR = ".trash"  # inside the write root; hidden from the dataset list
+# Can a folder be kept open, and deleted from, wherever its path leads meanwhile?
+HELD_TRASH = sys.version_info >= (3, 11) and shutil.rmtree.avoids_symlink_attacks
 
 
 def _trash_folder(root: Path) -> Path:
@@ -426,16 +434,35 @@ def restore_dataset(write_root: str | Path, entry: str) -> Path:
     return root / name
 
 
-def empty_trash(write_root: str | Path, entries: list[str] | None = None) -> int:
+def empty_trash(
+    write_root: str | Path,
+    entries: list[str] | None = None,
+    check: Callable[[int | None], None] | None = None,
+) -> int:
     """Delete trashed datasets for good: ``entries`` (the list the user confirmed) or all.
 
-    Entries that arrived after the list was shown are kept. Returns how many were deleted."""
+    Entries that arrived after the list was shown are kept. Returns how many were deleted.
+    ``check`` raises when this is not the trash that was seen. It is given the opened folder that
+    is deleted from, so that nothing can take its place afterwards; without such folders (Windows)
+    it is asked before each entry."""
     root = Path(write_root).expanduser()
     present = trashed(root)
     chosen = present if entries is None else [e for e in entries if e in present]
     folder = _trash_folder(root)
-    for entry in chosen:
-        shutil.rmtree(folder / entry)
+    held = os.open(folder, os.O_RDONLY | os.O_NOFOLLOW) if HELD_TRASH and chosen else None
+    try:
+        if check and held is not None:
+            check(held)
+        for entry in chosen:
+            if held is not None:
+                shutil.rmtree(entry, dir_fd=held)
+                continue
+            if check:
+                check(None)
+            shutil.rmtree(folder / entry)
+    finally:
+        if held is not None:
+            os.close(held)
     return len(chosen)
 
 
@@ -512,10 +539,12 @@ def _merged(side: dict[str, Any], total: int | None) -> dict[str, Any] | None:
                 "episodes": 0,
             }
     by_source: dict[str, int] = {}
+    seen: set[int] = set()
     for row in map(_dict, _list(side.get("episodes"))):
         index = _number(row.get("index"), count=True)
-        if index is None or (total is not None and index >= total):
+        if index is None or (total is not None and index >= total) or index in seen:
             continue
+        seen.add(index)
         source = dataset_source(row) or "unknown"
         by_source[source] = by_source.get(source, 0) + 1
         digest = _dict(row.get("from")).get("digest")
@@ -799,7 +828,7 @@ def mock_dataset_factory(
 # ---------------------------------------------------------------- LeRobot backend
 
 
-# libx264 settings for episode encoding on the Orin. LeRobot 0.4's encode_video_frames only
+# libx264 settings for episode encoding on a Jetson Orin. LeRobot 0.4's encode_video_frames only
 # passes g/crf (preset is libsvtav1-only), so x264 ran its "medium" preset on all 6 cores while
 # the arm was being tele-operated. Same output format (h264, yuv420p, g=2, crf=30), cheaper preset.
 # LeRobot 0.7 takes these as encoder settings; 0.4 needs the patched encoder below.
@@ -825,7 +854,7 @@ def _encode_video_frames(
     X264_OPTIONS for h264; every other codec goes to the original function unchanged.
 
     ``newer`` takes arguments added within the 0.4 line: the 0.4.4 release passes
-    ``encoder_threads``, a February 2026 source checkout (on the Orin) does not. For h264 the
+    ``encoder_threads``, a February 2026 source checkout (on a Jetson Orin) does not. For h264 the
     thread count comes from X264_OPTIONS."""
     import glob
 

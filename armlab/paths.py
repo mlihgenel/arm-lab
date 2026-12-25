@@ -7,7 +7,7 @@ then the XDG base directory, then the usual default of the operating system:
   (Windows: ``%APPDATA%\\armlab``) for ``config.yaml``, ``safety.yaml``, ``remotes.yaml``,
   ``devices/<name>.yaml`` and rest poses
 - data: ``ARMLAB_DATA_DIR`` → ``$XDG_DATA_HOME/armlab`` → ``~/.local/share/armlab``
-  (Windows: ``%LOCALAPPDATA%\\armlab``) for ``datasets/``
+  (Windows: ``%LOCALAPPDATA%\\armlab``) for ``datasets/`` and ``scenes/``
 - state: ``ARMLAB_STATE_DIR`` → ``$XDG_STATE_HOME/armlab`` → ``~/.local/state/armlab``
   (Windows: ``%LOCALAPPDATA%\\armlab``) for ``logs/`` and the pid file of a background agent
 
@@ -56,6 +56,11 @@ def devices_dir() -> Path:
 
 def default_datasets_dir() -> Path:
     return data_dir() / "datasets"
+
+
+def scenes_dir() -> Path:
+    """The simulated scenes that the user made."""
+    return data_dir() / "scenes"
 
 
 def default_log_dir() -> Path:
@@ -147,14 +152,28 @@ def resolve_device(spec: str | Path | None) -> DeviceEntry:
     raise DeviceNotFound(_not_found("several devices and no default_device"))
 
 
-def resolve_start_device(spec: str | Path | None) -> DeviceEntry | None:
-    """Allow setup only when a valid, empty configuration has no default device."""
+def practice_device() -> DeviceEntry:
+    """The simulated arm, or without the simulator the pretend ones: what a computer without a
+    device shows, so that nobody has to set up arms before looking around."""
+    from armlab.config import sim_available
+
+    name = "sim" if sim_available() else "mock"
+    return DeviceEntry(name, BUILTIN_DEVICES / f"{name}.yaml", True)
+
+
+def needs_setup() -> bool:
+    """Whether this computer has no device file of its own yet."""
+    return all(entry.builtin for entry in list_devices())
+
+
+def resolve_start_device(spec: str | Path | None) -> DeviceEntry:
+    """The device to run. A valid, empty configuration gives :func:`practice_device`."""
     try:
         return resolve_device(spec)
     except NoDeviceConfigured:
         if spec is not None:
             raise
-        return None
+        return practice_device()
 
 
 def _not_found(why: str) -> str:

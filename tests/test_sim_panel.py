@@ -296,3 +296,12 @@ def test_panel_virtual_ports_and_simulation_failure_have_no_cable_hint():
     assert(view.portRows().find(row => row.role === "leader").text.includes(T.portPresent));
     assert(view.portRows().find(row => row.role === "follower").text.includes(T.virtualPort));
     """)
+
+
+def test_the_panel_is_told_why_there_can_be_no_picture(sim_worker, monkeypatch):
+    from armlab import worker as module
+
+    worker, _, _ = sim_worker
+    assert worker.public_config()["preview_unavailable"] is None
+    monkeypatch.setattr(module, "preview_unavailable", lambda: "no OpenCV")
+    assert worker.public_config()["preview_unavailable"] == "no OpenCV"

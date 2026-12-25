@@ -93,9 +93,9 @@ ever holds the newest snapshot. The schema is in [protocol.md](protocol.md).
 
 ## What the page may load
 
-The page is served with a Content-Security-Policy that allows only the agent's own files (the one
-inline script, the 3D view's import map, by its hash) and forbids other pages from framing it, so
-the controls and the emergency stop cannot be overlaid by another site.
+Both panels are served with a Content-Security-Policy that allows only the agent's own files and forbids
+other pages from framing them, so the controls and the emergency stop cannot be overlaid by another site.
+The old panel also needs `unsafe-eval` for Alpine.js, and its one inline script is allowed by its hash.
 
 ## Browser disconnects
 
@@ -125,14 +125,17 @@ The panel pings over the WebSocket; no ping for `client_ping_timeout_s` counts a
 
 ## Panel
 
-The panel is server-assembled HTML templates (`armlab/web/templates/`), layered CSS and modular
-JavaScript files (`armlab/web/static/js/`) with vendored Alpine.js and Three.js: no build step,
-no CDN, so it works offline through a tunnel. Two update paths keep it smooth:
+The panel at `/` is a React and TypeScript application (`web/`). Its compiled files are part of the
+package (`armlab/web/static/app/`), so users need no Node, and nothing comes from a CDN: it works offline
+through a tunnel. Two update paths keep it smooth:
 
-- **Hot path** (`requestAnimationFrame`): the arm schematic, dials, joint strips and recording
-  clock are written straight to the DOM and eased toward the latest values.
-- **Cold path** (Alpine): state lamp, button permissions, banners, forms and tables, derived once
-  per status message.
+- **Fast path** (`/ws/live`): camera pictures and joint values go straight to the 3D view, the pictures
+  and the joint table, without passing through React.
+- **Slow path** (`/ws`): the state of the arm, which buttons may be pressed, messages, forms and lists
+  follow the status message.
+
+The old panel at `/old` (`armlab/web/templates/`, `armlab/web/static/js/`, Alpine.js) uses the same agent
+and stays for one version.
 
 Colour carries meaning only (green ok, amber warning, red danger); the emergency stop is always
 visible and bound to the Space key.

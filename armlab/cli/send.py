@@ -18,7 +18,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     where.add_argument("--to", metavar="TARGET", help="copy over SSH to a target of targets.yaml")
     p.add_argument("--repo-id", help="default: <your user>/<dataset name>")
     p.add_argument("--public", action="store_true", help="visible to everyone (default: private)")
-    p.add_argument("--license")
+    p.add_argument("--license", help="with --hub: the license of the dataset card")
     p.add_argument("--device", default=None, help="device name or YAML path")
 
 

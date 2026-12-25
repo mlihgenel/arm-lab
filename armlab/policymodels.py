@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from armlab import oscompat, paths, recording, training
+from armlab import oscompat, paths, policykinds, recording
 from armlab.config import DeviceConfig
 from armlab.hw.base import JOINTS
 from armlab.jobs import now
@@ -61,7 +61,11 @@ def facts(config: dict[str, Any], data: Path) -> dict[str, Any]:
     """What it takes to run the model with this ``config.json``, from the data it was trained with
     (``meta/`` and ``data/`` are enough). ValueError: arm-lab cannot run it."""
     info = json.loads((data / "meta/info.json").read_text(encoding="utf-8"))
-    problems = training.dataset_problems(info) or training.model_problems(config, info)
+    policy_type = config.get("type") if isinstance(config, dict) else None
+    policy = policykinds.KINDS.get(policy_type) if isinstance(policy_type, str) else None
+    if policy is None:
+        policy = policykinds.kind("act")
+    problems = policy.dataset_problems(info) or policy.model_problems(config, info)
     if problems:
         raise ValueError(f"This model cannot run here: {problems[0]}")
     joints = [f"{joint}.pos" for joint in JOINTS]
@@ -239,23 +243,36 @@ def _tries(run_id: str) -> list[dict[str, Any]]:
 
 
 def tries(run_id: str) -> list[dict[str, Any]]:
-    """The noted results, oldest first."""
+    """The noted results, oldest first. ``target`` is "real", "sim" or "mock"; it was not kept at
+    first, so an old result has "unknown"."""
     try:
-        return _tries(run_id)
+        return [{"target": "unknown", **t} for t in _tries(run_id)]
     except (OSError, ValueError):
         log.warning("the tries of model %s cannot be read", run_id)
         return []
 
 
-def note(run_id: str, attempt: str, worked: bool, seconds: float | None, end: str | None) -> None:
-    """Keep the result of one run; a second answer for the same run replaces the first."""
+def note(
+    run_id: str,
+    attempt: str,
+    worked: bool | None,
+    seconds: float | None,
+    end: str | None,
+    target: str,
+) -> None:
+    """Keep the result of one run; a second answer for the same run replaces the first. None: the
+    run does not count, so an earlier answer goes."""
     path = tries_file(run_id)
     with _tries_lock:
         try:
             known = _tries(run_id)
         except (OSError, ValueError):
             raise ValueError(f"The earlier results cannot be read: {path}") from None
-        row = {"id": attempt, "worked": worked, "seconds": seconds, "end": end, "at": now()}
-        rows = [t for t in known if t.get("id") != attempt] + [row]
+        rows = [t for t in known if t.get("id") != attempt]
+        if worked is not None:
+            row = {"id": attempt, "worked": worked, "seconds": seconds, "end": end, "at": now()}
+            rows.append({**row, "target": target})
+        elif len(rows) == len(known):
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         oscompat.atomic_write_text(path, json.dumps(rows, indent=2))

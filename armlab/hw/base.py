@@ -11,17 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
+from armlab.robots import SO101
+
 if TYPE_CHECKING:
     import numpy as np
 
-JOINTS: tuple[str, ...] = (
-    "shoulder_pan",
-    "shoulder_lift",
-    "elbow_flex",
-    "wrist_flex",
-    "wrist_roll",
-    "gripper",
-)
+JOINTS: tuple[str, ...] = SO101.names
 
 # joint name -> LeRobot value: body joints in degrees from the middle of the calibrated range
 # (LeRobot's SO-101 default, use_degrees=True), gripper 0..100.

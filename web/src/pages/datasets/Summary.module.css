@@ -1,0 +1,21 @@
+.card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.title { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.totals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 20px; }
+.sep { color: var(--muted); }
+.pending { color: var(--muted); font-size: 12px; font-weight: 400; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.bar { display: flex; flex: 1 1 200px; gap: 2px; height: 8px; overflow: hidden; border-radius: 999px; background: var(--inset); }
+.segReal { background: var(--ink); }
+.segSim { background: var(--accent); }
+.segMock { background: var(--muted); }
+.segUnknown { background: var(--strong); }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.item { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+.swatch { width: 8px; height: 8px; border-radius: 999px; flex: none; }
+.attentionBtn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--warn); font-size: 12px; font-weight: 600; cursor: pointer; }
+.attentionBtn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.tasks { display: flex; flex-wrap: wrap; gap: 8px; }
+.taskTag { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
+.taskTag[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.taskCount { color: var(--muted); }

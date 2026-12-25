@@ -44,36 +44,32 @@ def arm_with(**cams):
     return arm
 
 
-def test_every_camera_but_the_primary_is_opened_separately():
+def test_one_extra_camera_is_opened_and_closed_without_the_others():
     front, wrist, side = FakeCam(), FakeCam(), FakeCam()
     arm = arm_with(front=front, wrist=wrist, side=side)
-    assert arm.connect_extra_cameras("front") == {}
-    assert (front.connects, wrist.connects, side.connects) == (0, 1, 1)  # the worker owns front
-    assert arm.connect_extra_cameras("front") == {}  # already open: nothing is reopened
-    assert (wrist.connects, side.connects) == (1, 1)
-
-
-def test_a_camera_that_does_not_open_is_named_and_the_others_still_open():
-    wrist, side = FakeCam(fails=True), FakeCam()
-    arm = arm_with(front=FakeCam(), wrist=wrist, side=side)
-    failed = arm.connect_extra_cameras("front")
-    assert list(failed) == ["wrist"] and "no such camera" in failed["wrist"]
-    assert side.is_connected
-
-
-def test_disconnect_closes_the_other_cameras_and_forgets_their_timestamps():
-    wrist = FakeCam()
-    arm = arm_with(front=FakeCam(), wrist=wrist)
-    arm.connect_extra_cameras("front")
+    arm.open_extra_camera("wrist")
+    arm.open_extra_camera("wrist")  # already open: nothing is reopened
+    assert (front.connects, wrist.connects, side.connects) == (0, 1, 0)
     assert arm.camera_ages()["wrist"] is not None
-    arm.disconnect_extra_cameras("front")
-    assert wrist.disconnects == 1 and arm.camera_ages()["wrist"] is None
+    arm.close_extra_camera("wrist")
+    assert (front.disconnects, wrist.disconnects, side.disconnects) == (0, 1, 0)
+    assert arm.camera_ages()["wrist"] is None  # its timestamp is forgotten
+
+
+def test_a_camera_that_does_not_open_says_why():
+    arm = arm_with(front=FakeCam(), wrist=FakeCam(fails=True))
+    with pytest.raises(ConnectionError, match="no such camera"):
+        arm.open_extra_camera("wrist")
+
+
+def test_closing_a_camera_of_an_arm_that_never_connected_is_nothing():
+    LeRobotArm("follower", SimpleNamespace(port="x", id="f"), None, {}).close_extra_camera("wrist")
 
 
 def test_ages_never_wait_for_a_camera_lock():
     wrist = FakeCam()
     arm = arm_with(front=FakeCam(), wrist=wrist)
-    arm.connect_extra_cameras("front")
+    arm.open_extra_camera("wrist")
     first = arm.camera_ages()["wrist"]
     time.sleep(0.05)
     with wrist.frame_lock:  # the capture thread is in the middle of publishing a frame
@@ -107,7 +103,7 @@ def test_a_camera_lock_held_by_a_stuck_capture_never_blocks_the_control_loop():
 
     front = FakeCam()
     arm = arm_with(front=front)
-    arm.connect_extra_cameras("none")
+    arm.open_extra_camera("front")
     camera = LeRobotCamera(arm, "front")
     first = camera.latest_timestamp()
     assert first is not None

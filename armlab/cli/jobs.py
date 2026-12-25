@@ -12,10 +12,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     sub = p.add_subparsers(dest="action", metavar="<action>", required=True)
     sub.add_parser("list", help="recent jobs")
     s = sub.add_parser("logs", help="the output of a job")
-    s.add_argument("id")
-    s.add_argument("-n", "--lines", type=int, default=50)
+    s.add_argument("id", help="the id of armlab jobs list")
+    s.add_argument("-n", "--lines", type=int, default=50, help="last lines to show (default: 50)")
     s = sub.add_parser("cancel", help="stop a job")
-    s.add_argument("id")
+    s.add_argument("id", help="the id of armlab jobs list")
 
 
 def run(args: argparse.Namespace) -> int:

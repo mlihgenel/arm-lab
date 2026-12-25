@@ -1,0 +1,2112 @@
+{
+  "title": "Protocol",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "Command",
+    "LiveWant",
+    "Ack",
+    "ErrorMsg",
+    "PendingCommand",
+    "StatusSnapshot",
+    "PanelStatus",
+    "RobotDescription"
+  ],
+  "properties": {
+    "Command": {
+      "$ref": "#/$defs/Command"
+    },
+    "LiveWant": {
+      "$ref": "#/$defs/LiveWant"
+    },
+    "Ack": {
+      "$ref": "#/$defs/Ack"
+    },
+    "ErrorMsg": {
+      "$ref": "#/$defs/ErrorMsg"
+    },
+    "PendingCommand": {
+      "$ref": "#/$defs/PendingCommand"
+    },
+    "StatusSnapshot": {
+      "$ref": "#/$defs/StatusSnapshot"
+    },
+    "PanelStatus": {
+      "$ref": "#/$defs/PanelStatus"
+    },
+    "RobotDescription": {
+      "$ref": "#/$defs/RobotDescription"
+    }
+  },
+  "$defs": {
+    "CameraWant": {
+      "properties": {
+        "width": {
+          "maximum": 1280,
+          "minimum": 160,
+          "type": "integer"
+        },
+        "fps": {
+          "maximum": 30,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "fps"
+      ],
+      "type": "object"
+    },
+    "Command": {
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/CommandType"
+        },
+        "v": {
+          "default": 1,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "CommandType": {
+      "enum": [
+        "connect",
+        "disconnect",
+        "teleop_start",
+        "stop",
+        "estop",
+        "estop_reset",
+        "rest_save",
+        "rest_go",
+        "park",
+        "calib_write",
+        "record_start",
+        "record_next",
+        "record_rerecord",
+        "record_stop",
+        "replay_home",
+        "replay_start",
+        "policy_home",
+        "policy_start",
+        "preview_set",
+        "sim_gripper",
+        "sim_scene",
+        "sim_reset",
+        "sim_joints",
+        "camera_reconnect"
+      ],
+      "type": "string"
+    },
+    "LiveWant": {
+      "description": "What a tab wants to see on `/ws/live`. Each message replaces the one before.",
+      "properties": {
+        "cameras": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CameraWant"
+          },
+          "type": "object"
+        },
+        "joints": {
+          "default": 0,
+          "maximum": 30,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Ack": {
+      "properties": {
+        "type": {
+          "const": "ack",
+          "default": "ack",
+          "type": "string"
+        },
+        "v": {
+          "default": 1,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "t": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "id",
+        "cmd",
+        "t"
+      ],
+      "type": "object"
+    },
+    "CalibrationStatus": {
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "match": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "diff": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "match",
+        "sha256",
+        "diff"
+      ]
+    },
+    "CameraKeyStatus": {
+      "description": "One configured camera, by the name in the device file (``cameras:`` key).",
+      "properties": {
+        "primary": {
+          "default": false,
+          "type": "boolean"
+        },
+        "age_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ready": {
+          "default": false,
+          "type": "boolean"
+        },
+        "preview_fps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "primary",
+        "age_ms",
+        "problem",
+        "ready",
+        "preview_fps",
+        "source",
+        "size"
+      ]
+    },
+    "CameraStatus": {
+      "properties": {
+        "fps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "age_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preview_age_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preview_watched": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preview_stale": {
+          "default": false,
+          "type": "boolean"
+        },
+        "preview": {
+          "default": "off",
+          "type": "string"
+        },
+        "preview_view": {
+          "default": "recorded",
+          "enum": [
+            "table",
+            "recorded"
+          ],
+          "type": "string"
+        },
+        "preview_angle": {
+          "default": "behind",
+          "enum": [
+            "behind",
+            "side",
+            "top"
+          ],
+          "type": "string"
+        },
+        "preview_capture_age_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preview_fps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preview_width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "fps",
+        "age_ms",
+        "preview_age_ms",
+        "preview_watched",
+        "preview_stale",
+        "preview",
+        "preview_view",
+        "preview_angle",
+        "preview_capture_age_ms",
+        "preview_fps",
+        "preview_width",
+        "problem"
+      ]
+    },
+    "EpisodeStats": {
+      "description": "How well one episode was recorded (also kept per episode in the dataset's sidecar).",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "frames": {
+          "type": "integer"
+        },
+        "wall_s": {
+          "type": "number"
+        },
+        "dup_frames": {
+          "type": "integer"
+        },
+        "late_ticks": {
+          "type": "integer"
+        },
+        "max_tick_late_ms": {
+          "type": "number"
+        },
+        "camera_wait_max_ms": {
+          "type": "number"
+        },
+        "realtime_factor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timing_ok": {
+          "type": "boolean"
+        },
+        "still_joints": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "index",
+        "frames",
+        "wall_s",
+        "dup_frames",
+        "late_ticks",
+        "max_tick_late_ms",
+        "camera_wait_max_ms",
+        "realtime_factor",
+        "timing_ok",
+        "still_joints",
+        "success"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "enum": [
+        "schema",
+        "range",
+        "busy",
+        "version",
+        "internal",
+        "cancelled",
+        "stale_phase",
+        "unsupported"
+      ],
+      "type": "string"
+    },
+    "ErrorMsg": {
+      "properties": {
+        "type": {
+          "const": "error",
+          "default": "error",
+          "type": "string"
+        },
+        "v": {
+          "default": 1,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "id",
+        "cmd",
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "FailureHint": {
+      "enum": [
+        "link_lost",
+        "sim_lost",
+        "overtemp",
+        "undervolt",
+        "calib_mismatch",
+        "port_swap",
+        "save_failed"
+      ],
+      "type": "string"
+    },
+    "HealthSampleStatus": {
+      "properties": {
+        "age_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "suspect_joints": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "live": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "age_ms",
+        "suspect_joints",
+        "live"
+      ]
+    },
+    "HostStatus": {
+      "description": "CPU load of the device running the agent (armlab/sysload.py).",
+      "properties": {
+        "cpu_agent_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cpu_total_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cpu_cores": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "temp_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "disk_free_gb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "cpu_agent_pct",
+        "cpu_total_pct",
+        "cpu_cores",
+        "temp_c",
+        "disk_free_gb"
+      ]
+    },
+    "JobStatus": {
+      "description": "Current job. ``phase``:\nteleop: \"approach\" | \"follow\"; rest/park: \"parking\"; `sim_joints`: \"by_hand\" (PARKING);\na trained model: \"to_start\" (PARKING, on the way to its start pose), then \"thinking\" (POLICY,\nwaits for the first plan) and \"running\" (POLICY, ends by itself after ``duration_s``);\nrecording (user-paced, no reset timer):\n  \"approach\"   RECORDING  ramp to the leader, nothing recorded\n  \"ready\"      RESETTING  waits for the user (record_next) as long as needed, teleop runs\n  \"countdown\"  RESETTING  ``duration_s`` seconds before recording starts, nothing recorded\n  \"recording\"  RECORDING  frames are recorded; ends by itself after ``duration_s``\n  \"review\"     RESETTING  a finished take waits for a decision (``record_start`` with\n                          ``review``): record_next keeps it, record_rerecord discards it\n  \"saving\"     SAVING     episode written in the background, follower keeps following\n  \"finalizing\" SAVING     closing the dataset, then IDLE\n\nThe clock: ``elapsed_s`` was measured at snapshot time ``t`` (wall clock of the status message);\n``timer_running`` tells the client it may extrapolate ``elapsed_s`` between messages.",
+      "properties": {
+        "dataset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "task": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "episode": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "episodes_total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "episodes_saved": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "elapsed_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "duration_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timer_running": {
+          "default": false,
+          "type": "boolean"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "phase_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "min_frames_to_save": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "save_elapsed_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "next_queued": {
+          "default": false,
+          "type": "boolean"
+        },
+        "countdown_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stop_requested": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_episode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EpisodeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "take": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EpisodeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "redone": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cube_in_bin": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "failed_takes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "dataset",
+        "task",
+        "episode",
+        "episodes_total",
+        "episodes_saved",
+        "frame",
+        "elapsed_s",
+        "duration_s",
+        "timer_running",
+        "phase",
+        "phase_token",
+        "min_frames_to_save",
+        "save_elapsed_s",
+        "next_queued",
+        "countdown_s",
+        "stop_requested",
+        "last_episode",
+        "take",
+        "redone",
+        "cube_in_bin",
+        "failed_takes"
+      ]
+    },
+    "ModelStatus": {
+      "description": "The trained model that is loaded, and how its last run ended.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "state": {
+          "default": "none",
+          "enum": [
+            "none",
+            "loading",
+            "ready",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "answer_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "at_start": {
+          "default": false,
+          "type": "boolean"
+        },
+        "start_problem": {
+          "anyOf": [
+            {
+              "enum": [
+                "calibration",
+                "camera",
+                "not_at_start"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attempt_end": {
+          "anyOf": [
+            {
+              "enum": [
+                "time",
+                "stop",
+                "estop",
+                "problem"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attempt_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attempt_trial": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attempt_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "model",
+        "name",
+        "state",
+        "message",
+        "device",
+        "answer_ms",
+        "at_start",
+        "start_problem",
+        "attempt",
+        "attempt_end",
+        "attempt_s",
+        "attempt_trial",
+        "attempt_seed"
+      ]
+    },
+    "PanelStatus": {
+      "description": "What `/ws` sends to a panel tab: the snapshot and who has control.",
+      "properties": {
+        "type": {
+          "const": "status",
+          "default": "status",
+          "type": "string"
+        },
+        "v": {
+          "default": 1,
+          "type": "integer"
+        },
+        "t": {
+          "type": "number"
+        },
+        "seq": {
+          "default": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/State",
+          "default": "DISCONNECTED"
+        },
+        "mode": {
+          "default": "run",
+          "enum": [
+            "setup",
+            "run"
+          ],
+          "type": "string"
+        },
+        "sim": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mock": {
+          "default": false,
+          "type": "boolean"
+        },
+        "stops": {
+          "default": 0,
+          "type": "integer"
+        },
+        "sim_gripper_turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transitioning": {
+          "default": false,
+          "type": "boolean"
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "generation": {
+          "default": 0,
+          "type": "integer"
+        },
+        "hz": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "worker_stale": {
+          "default": false,
+          "type": "boolean"
+        },
+        "failure_hint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "joints": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "movable": {
+          "additionalProperties": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "temp_c": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "voltage_v": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "health_samples": {
+          "additionalProperties": {
+            "$ref": "#/$defs/HealthSampleStatus"
+          },
+          "type": "object"
+        },
+        "calibration": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CalibrationStatus"
+          },
+          "type": "object"
+        },
+        "job": {
+          "$ref": "#/$defs/JobStatus"
+        },
+        "rest": {
+          "$ref": "#/$defs/RestStatus"
+        },
+        "policy": {
+          "$ref": "#/$defs/ModelStatus"
+        },
+        "replay": {
+          "$ref": "#/$defs/ReplayStatus"
+        },
+        "torque": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "camera": {
+          "$ref": "#/$defs/CameraStatus"
+        },
+        "cameras": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CameraKeyStatus"
+          },
+          "type": "object"
+        },
+        "host": {
+          "$ref": "#/$defs/HostStatus"
+        },
+        "ports": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        },
+        "clients": {
+          "default": 0,
+          "type": "integer"
+        },
+        "versions": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "operator": {
+          "default": false,
+          "type": "boolean"
+        },
+        "control_free": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "type",
+        "v",
+        "t",
+        "seq",
+        "state",
+        "mode",
+        "sim",
+        "mock",
+        "stops",
+        "sim_gripper_turn",
+        "sim_scene",
+        "sim_scene_revision",
+        "sim_success",
+        "sim_scene_id",
+        "sim_seed",
+        "transitioning",
+        "switch",
+        "generation",
+        "hz",
+        "worker_stale",
+        "failure_hint",
+        "message",
+        "joints",
+        "movable",
+        "temp_c",
+        "voltage_v",
+        "health_samples",
+        "calibration",
+        "job",
+        "rest",
+        "policy",
+        "replay",
+        "torque",
+        "camera",
+        "cameras",
+        "host",
+        "ports",
+        "clients",
+        "versions",
+        "metrics",
+        "operator",
+        "control_free"
+      ]
+    },
+    "PendingCommand": {
+      "properties": {
+        "type": {
+          "const": "pending",
+          "default": "pending",
+          "type": "string"
+        },
+        "v": {
+          "default": 1,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "cmd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "id",
+        "cmd"
+      ],
+      "type": "object"
+    },
+    "ReplayStatus": {
+      "description": "The recorded episode that can be played on the simulated arm.",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dataset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dataset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "episode": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "sim",
+                "real",
+                "mock"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "at_start": {
+          "default": false,
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "enum": [
+              "scene",
+              "gripper",
+              "cube",
+              "no_objects"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "enum": [
+                "time",
+                "stop",
+                "estop",
+                "problem"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "dataset",
+        "dataset_id",
+        "episode",
+        "seconds",
+        "source",
+        "scene",
+        "at_start",
+        "notes",
+        "ended",
+        "message"
+      ]
+    },
+    "RestStatus": {
+      "description": "Saved rest pose (devices/<name>.rest.yaml).",
+      "properties": {
+        "available": {
+          "default": false,
+          "type": "boolean"
+        },
+        "valid": {
+          "default": false,
+          "type": "boolean"
+        },
+        "saved_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "positions": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object",
+      "required": [
+        "available",
+        "valid",
+        "saved_at",
+        "positions"
+      ]
+    },
+    "RobotDescription": {
+      "description": "`GET /api/robot` (armlab/robots.py).",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "joints": {
+          "items": {
+            "$ref": "#/$defs/RobotJoint"
+          },
+          "type": "array"
+        },
+        "model3d": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "joints",
+        "model3d",
+        "can"
+      ],
+      "type": "object"
+    },
+    "RobotJoint": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "group": {
+          "enum": [
+            "arm",
+            "gripper",
+            "base"
+          ],
+          "type": "string"
+        },
+        "unit": {
+          "enum": [
+            "deg",
+            "percent",
+            "m_s",
+            "deg_s"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "group",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "State": {
+      "enum": [
+        "DISCONNECTED",
+        "CONNECTING",
+        "IDLE",
+        "TELEOP",
+        "RECORDING",
+        "RESETTING",
+        "SAVING",
+        "REPLAY",
+        "PARKING",
+        "POLICY",
+        "ERROR",
+        "ESTOP"
+      ],
+      "type": "string"
+    },
+    "StatusSnapshot": {
+      "properties": {
+        "type": {
+          "const": "status",
+          "default": "status",
+          "type": "string"
+        },
+        "v": {
+          "default": 1,
+          "type": "integer"
+        },
+        "t": {
+          "type": "number"
+        },
+        "seq": {
+          "default": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/State",
+          "default": "DISCONNECTED"
+        },
+        "mode": {
+          "default": "run",
+          "enum": [
+            "setup",
+            "run"
+          ],
+          "type": "string"
+        },
+        "sim": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mock": {
+          "default": false,
+          "type": "boolean"
+        },
+        "stops": {
+          "default": 0,
+          "type": "integer"
+        },
+        "sim_gripper_turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transitioning": {
+          "default": false,
+          "type": "boolean"
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "generation": {
+          "default": 0,
+          "type": "integer"
+        },
+        "hz": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "worker_stale": {
+          "default": false,
+          "type": "boolean"
+        },
+        "failure_hint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "joints": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "movable": {
+          "additionalProperties": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "temp_c": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "voltage_v": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "health_samples": {
+          "additionalProperties": {
+            "$ref": "#/$defs/HealthSampleStatus"
+          },
+          "type": "object"
+        },
+        "calibration": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CalibrationStatus"
+          },
+          "type": "object"
+        },
+        "job": {
+          "$ref": "#/$defs/JobStatus"
+        },
+        "rest": {
+          "$ref": "#/$defs/RestStatus"
+        },
+        "policy": {
+          "$ref": "#/$defs/ModelStatus"
+        },
+        "replay": {
+          "$ref": "#/$defs/ReplayStatus"
+        },
+        "torque": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "camera": {
+          "$ref": "#/$defs/CameraStatus"
+        },
+        "cameras": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CameraKeyStatus"
+          },
+          "type": "object"
+        },
+        "host": {
+          "$ref": "#/$defs/HostStatus"
+        },
+        "ports": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        },
+        "clients": {
+          "default": 0,
+          "type": "integer"
+        },
+        "versions": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        }
+      },
+      "type": "object",
+      "required": [
+        "type",
+        "v",
+        "t",
+        "seq",
+        "state",
+        "mode",
+        "sim",
+        "mock",
+        "stops",
+        "sim_gripper_turn",
+        "sim_scene",
+        "sim_scene_revision",
+        "sim_success",
+        "sim_scene_id",
+        "sim_seed",
+        "transitioning",
+        "switch",
+        "generation",
+        "hz",
+        "worker_stale",
+        "failure_hint",
+        "message",
+        "joints",
+        "movable",
+        "temp_c",
+        "voltage_v",
+        "health_samples",
+        "calibration",
+        "job",
+        "rest",
+        "policy",
+        "replay",
+        "torque",
+        "camera",
+        "cameras",
+        "host",
+        "ports",
+        "clients",
+        "versions",
+        "metrics"
+      ]
+    },
+    "SwitchStatus": {
+      "description": "The way from the real arm to the simulated one or back, or to another simulated scene\n(``POST /api/target``).\n\nHow it ended is kept until the next command.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "to": {
+          "enum": [
+            "sim",
+            "real"
+          ],
+          "type": "string"
+        },
+        "step": {
+          "enum": [
+            "stopping",
+            "parking",
+            "releasing",
+            "starting",
+            "connecting",
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "to",
+        "step",
+        "message",
+        "scene"
+      ],
+      "type": "object"
+    }
+  }
+}

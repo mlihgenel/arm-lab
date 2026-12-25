@@ -238,6 +238,7 @@ def test_coming_back_from_hugging_face_asks_at_once():
     view.paired = true;
     await view.loadHub();
     calls.length = 0;
+    view.$refs = {};
     view.tabShown();
     assert(calls.includes("GET /api/hub/login"));
     """)
