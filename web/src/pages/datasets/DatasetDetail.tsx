@@ -13,6 +13,7 @@ import {
   formatDate,
   formatDuration,
   loadReplay,
+  MAX_EPISODE_BOXES,
   removeWhy,
   replayWhy,
   rowSource,
@@ -274,17 +275,32 @@ export function DatasetDetail({ row, remove, onDeleted }: Props) {
         <h3>{words.replayTitle}</h3>
         <div className={css.replayRow}>
           <label htmlFor="replay-ep-select">{text.datasets.replay.episode}</label>
-          <select
-            id="replay-ep-select"
-            className={css.select}
-            value={Math.min(replayEpisode, Math.max(1, episodesCount))}
-            disabled={episodesCount === 0}
-            onChange={(e) => setReplayEpisode(Number(e.target.value))}
-          >
-            {Array.from({ length: episodesCount }, (_, idx) => (
-              <option key={idx + 1} value={idx + 1}>{idx + 1}</option>
-            ))}
-          </select>
+          {episodesCount > MAX_EPISODE_BOXES ? (
+            <input
+              id="replay-ep-select"
+              type="number"
+              min={1}
+              max={episodesCount}
+              className={css.select}
+              value={Math.min(replayEpisode, Math.max(1, episodesCount))}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                if (Number.isSafeInteger(next) && next >= 1) setReplayEpisode(Math.min(episodesCount, next));
+              }}
+            />
+          ) : (
+            <select
+              id="replay-ep-select"
+              className={css.select}
+              value={Math.min(replayEpisode, Math.max(1, episodesCount))}
+              disabled={episodesCount === 0}
+              onChange={(e) => setReplayEpisode(Number(e.target.value))}
+            >
+              {Array.from({ length: episodesCount }, (_, idx) => (
+                <option key={idx + 1} value={idx + 1}>{idx + 1}</option>
+              ))}
+            </select>
+          )}
           <Button
             size="s"
             icon={Play}
@@ -336,10 +352,17 @@ export function DatasetDetail({ row, remove, onDeleted }: Props) {
       </section>
 
       {sendOpen && <SendDataset key={row.dataset_id} row={row} onClose={() => setSendOpen(false)} />}
-      {(editOpen || remove !== undefined) && <DeleteEpisodes key={row.dataset_id} row={row} first={remove} onClose={() => {
-        setEditOpen(false);
-        if (remove !== undefined) go(`datasets/${encodeURIComponent(row.dataset_id)}`);
-      }} />}
+      {(editOpen || remove !== undefined) && (
+        <DeleteEpisodes
+          key={`${row.dataset_id}:${remove ?? "manual"}`}
+          row={row}
+          first={remove}
+          onClose={() => {
+            setEditOpen(false);
+            if (remove !== undefined) go(`datasets/${encodeURIComponent(row.dataset_id)}`);
+          }}
+        />
+      )}
       {trashOpen && (
         <Dialog
           title={words.trashConfirmTitle(row.name)}

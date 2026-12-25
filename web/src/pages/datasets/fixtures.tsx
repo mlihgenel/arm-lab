@@ -117,6 +117,7 @@ export function mockBaseApi(extra?: (url: string, init?: RequestInit) => Respons
     if (url === "/api/targets") return json({ targets: [{ name: "orin", ssh: "m@orin" }] });
     if (url === "/api/jobs") return json({ ok: true, jobs: [] });
     if (url === "/api/hub") return json({ user: "alice", orgs: [], reason: null });
+    if (url.includes("/clip")) return json({ error: "No clip" }, 404);
     return json({ ok: true });
   });
 }

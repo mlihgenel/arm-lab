@@ -413,7 +413,9 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 const parse = (text) => JSON.parse(JSON.stringify(vm.runInContext("parseEpisodes", context)(text)));
 assert.deepEqual(parse("1"), [0]);
 assert.deepEqual(parse("5-7, 2, 6"), [1, 4, 5, 6]);
-for (const bad of ["", "0", "a", "3-1", "1,", "1-9999"]) assert.equal(parse(bad), null, bad);
+for (const bad of ["", "0", "a", "3-1", "1,", "1-9999", "9007199254740992"]) {
+  assert.equal(parse(bad), null, bad);
+}
 """
     jobs_js = next(p for p in panel_scripts() if p.name == "jobs.js")
     done = subprocess.run(

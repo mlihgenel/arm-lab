@@ -62,8 +62,19 @@ export function SendDataset({ row, onClose }: Props) {
   }, [row.dataset_id, row.name]);
 
   const activeTarget = targets.some((t) => t.name === target) ? target : (targets[0]?.name ?? "");
+  const validReview = review && (
+    (review.kind === "hub_push"
+      && mode === "hub"
+      && review.params.repo_id === repoId.trim()
+      && review.params.private === isPrivate)
+    || (review.kind === "ssh_send"
+      && mode === "ssh"
+      && Boolean(activeTarget)
+      && review.params.target === activeTarget)
+  ) ? review : null;
 
   function clearReview() {
+    if (submitting) return;
     askRef.current++;
     setReview(null);
     setError("");
@@ -89,38 +100,49 @@ export function SendDataset({ row, onClose }: Props) {
   }
 
   async function approve() {
-    if (!operator || !review || checking || submitting) return;
-    const { kind, params, plan } = review;
+    if (!operator || !validReview || checking || submitting) return;
+    const { kind, params, plan } = validReview;
+    const mine = ++askRef.current;
     setSubmitting(true);
     setError("");
     try {
       await submitJob(kind, row.name, row.dataset_id, { ...params, approval: plan.approval });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || askRef.current !== mine) return;
       notify({ tone: "ok", text: words.started(row.name), source: "transfer" });
       onClose();
       go("activity");
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || askRef.current !== mine) return;
       if (err instanceof ApiError && err.review && kind === "hub_push") {
         setSubmitting(false);
         setReview(null);
-        await runPreview(kind, params);
-        if (mountedRef.current) setError(words.reviewAgain);
+        setChecking(true);
+        setError(words.reviewAgain);
+        try {
+          const refreshed = await previewTransfer(kind, row.name, row.dataset_id, params);
+          if (!mountedRef.current || askRef.current !== mine) return;
+          setReview({ kind, params, plan: refreshed });
+        } catch (previewErr) {
+          if (!mountedRef.current || askRef.current !== mine) return;
+          setError((previewErr as Error).message);
+        } finally {
+          if (mountedRef.current && askRef.current === mine) setChecking(false);
+        }
         return;
       }
       setError((err as Error).message);
     } finally {
-      if (mountedRef.current) setSubmitting(false);
+      if (mountedRef.current && askRef.current === mine) setSubmitting(false);
     }
   }
 
   const why = !operator ? text.datasets.why.viewOnly : undefined;
-  const replaced = new Set(review?.plan.replace ?? []);
-  const approveLabel = !review
+  const replaced = new Set(validReview?.plan.replace ?? []);
+  const approveLabel = !validReview
     ? ""
-    : review.plan.remove.length > 0
+    : validReview.plan.remove.length > 0
       ? words.approveDeleteSend
-      : review.kind === "hub_push"
+      : validReview.kind === "hub_push"
         ? words.approveUpload
         : words.approveSend;
 
@@ -128,12 +150,13 @@ export function SendDataset({ row, onClose }: Props) {
     <Dialog
       title={words.title(row.name)}
       onClose={onClose}
-      actions={<Button onClick={onClose}>{text.datasets.detail.cancel}</Button>}
+      actions={<Button disabled={submitting} onClick={onClose}>{text.datasets.detail.cancel}</Button>}
     >
       <div className={css.body}>
         <Segmented<Mode>
           label={words.modeLabel}
           value={mode}
+          disabled={!operator || submitting || checking}
           onChange={(next) => {
             setMode(next);
             clearReview();
@@ -178,10 +201,10 @@ export function SendDataset({ row, onClose }: Props) {
             {!isPrivate && row.imported && <p className={css.bad}>{words.importedPublicWarning}</p>}
             <div className={css.actions}>
               <Button
-                variant={review ? "default" : "primary"}
+                variant={validReview ? "default" : "primary"}
                 busy={checking}
                 why={why}
-                disabled={!repoId.trim().includes("/")}
+                disabled={submitting || !repoId.trim().includes("/")}
                 onClick={() => void runPreview("hub_push", { repo_id: repoId.trim(), private: isPrivate })}
               >
                 {words.reviewUpload}
@@ -207,10 +230,10 @@ export function SendDataset({ row, onClose }: Props) {
             </Field>
             <div className={css.actions}>
               <Button
-                variant={review ? "default" : "primary"}
+                variant={validReview ? "default" : "primary"}
                 busy={checking}
                 why={why}
-                disabled={!activeTarget}
+                disabled={submitting || !activeTarget}
                 onClick={() => void runPreview("ssh_send", { target: activeTarget })}
               >
                 {words.reviewSend}
@@ -225,53 +248,53 @@ export function SendDataset({ row, onClose }: Props) {
 
         <div className={css.review} role="region" aria-label={words.reviewTitle}>
           <p className={css.reviewHead}>{words.reviewTitle}</p>
-          {!review ? (
+          {!validReview ? (
             <p className={css.hint} role="status">{checking ? words.reviewChecking : words.reviewEmpty}</p>
           ) : (
             <>
-              <p className={css.dest}>{review.plan.destination}</p>
-              {review.plan.account && (
+              <p className={css.dest}>{validReview.plan.destination}</p>
+              {validReview.plan.account && (
                 <p className={css.hint}>
-                  {words.signedInAs} <strong>{review.plan.account}</strong>
-                  {review.plan.visibility && ` · ${words.visibility[review.plan.visibility] ?? review.plan.visibility}`}
+                  {words.signedInAs} <strong>{validReview.plan.account}</strong>
+                  {validReview.plan.visibility && ` · ${words.visibility[validReview.plan.visibility] ?? validReview.plan.visibility}`}
                 </p>
               )}
-              {review.plan.remote_status && (
+              {validReview.plan.remote_status && (
                 <p className={css.hint}>
-                  {text.datasets.detail.remoteStates[review.plan.remote_status.state] ?? review.plan.remote_status.state}
+                  {text.datasets.detail.remoteStates[validReview.plan.remote_status.state] ?? validReview.plan.remote_status.state}
                 </p>
               )}
               {row.source === "sim" && <p className={css.hint}>{words.simSource}</p>}
               {row.source === "mixed" && <p className={css.hint}>{words.mixedSource}</p>}
-              {(review.plan.warnings ?? []).map((w) => (
+              {(validReview.plan.warnings ?? []).map((w) => (
                 <p key={w} className={css.bad}>{w}</p>
               ))}
               <p>
-                <strong>{words.transferSize(review.plan.files.length, formatBytes(review.plan.bytes))}</strong>{" "}
+                <strong>{words.transferSize(validReview.plan.files.length, formatBytes(validReview.plan.bytes))}</strong>{" "}
                 <span className={css.hint}>
-                  {words.transferNew(review.plan.files.length - review.plan.replace.length, review.plan.replace.length)}
+                  {words.transferNew(validReview.plan.files.length - validReview.plan.replace.length, validReview.plan.replace.length)}
                 </span>
               </p>
-              {review.plan.remove.length > 0 ? (
+              {validReview.plan.remove.length > 0 ? (
                 <div>
-                  <p className={css.bad}><strong>{words.transferRemove(review.plan.remove.length)}</strong></p>
+                  <p className={css.bad}><strong>{words.transferRemove(validReview.plan.remove.length)}</strong></p>
                   <ul className={css.fileList}>
-                    {review.plan.remove.map((f) => <li key={f} className={css.fileName}>{f}</li>)}
+                    {validReview.plan.remove.map((f) => <li key={f} className={css.fileName}>{f}</li>)}
                   </ul>
                 </div>
               ) : (
                 <p className={css.hint}>{words.nothingRemoved}</p>
               )}
-              {(review.plan.changed_same_size?.length ?? 0) > 0 && (
+              {(validReview.plan.changed_same_size?.length ?? 0) > 0 && (
                 <div>
                   <p className={css.warn}><strong>{words.sameSize}</strong></p>
                   <ul className={css.fileList}>
-                    {review.plan.changed_same_size!.map((f) => <li key={f} className={css.fileName}>{f}</li>)}
+                    {validReview.plan.changed_same_size!.map((f) => <li key={f} className={css.fileName}>{f}</li>)}
                   </ul>
                 </div>
               )}
               <ul className={css.fileList}>
-                {review.plan.files.map((name) => (
+                {validReview.plan.files.map((name) => (
                   <li key={name} className={css.fileRow}>
                     <span className={css.fileName}>{name}</span>
                     <span className={css.fileNote}>{replaced.has(name) ? words.fileReplaced : words.fileNew}</span>
@@ -280,14 +303,14 @@ export function SendDataset({ row, onClose }: Props) {
               </ul>
               <div className={css.actions}>
                 <Button
-                  variant={review.plan.remove.length > 0 ? "danger" : "primary"}
+                  variant={validReview.plan.remove.length > 0 ? "danger" : "primary"}
                   busy={submitting}
                   why={why}
                   onClick={() => void approve()}
                 >
                   {approveLabel}
                 </Button>
-                <Button variant="quiet" onClick={clearReview}>{text.datasets.detail.cancel}</Button>
+                <Button variant="quiet" disabled={submitting} onClick={clearReview}>{text.datasets.detail.cancel}</Button>
               </div>
             </>
           )}

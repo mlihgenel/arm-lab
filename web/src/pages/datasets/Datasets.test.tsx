@@ -137,4 +137,72 @@ describe("Datasets list and merge", () => {
     const links = screen.getAllByRole("link").map((el) => el.textContent);
     expect(links).toEqual(["pencil-sim", "pencil", "cube-hd"]);
   });
+
+  test("summary refreshes periodically while open and reloads when a job finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      resetPanel({ operator: true });
+      let summaryCalls = 0;
+      let datasetCalls = 0;
+      let jobState = "running";
+      mockBaseApi((url) => {
+        if (url === "/api/datasets/summary") { summaryCalls++; return null; }
+        if (url === "/api/datasets") { datasetCalls++; return null; }
+        if (url === "/api/jobs") {
+          return json({
+            ok: true,
+            jobs: [{ id: "del-1", kind: "delete_episodes", dataset: "pencil", state: jobState, progress: 0.5, phase: "writing", message: null }],
+          });
+        }
+        return null;
+      });
+
+      renderDatasets();
+      await vi.waitFor(() => expect(summaryCalls).toBe(1));
+      const initialDatasets = datasetCalls;
+
+      // Job finishes on the next poll -> list and summary refresh automatically.
+      jobState = "done";
+      await vi.advanceTimersByTimeAsync(2100);
+      await vi.waitFor(() => expect(datasetCalls).toBeGreaterThan(initialDatasets));
+      const afterJobSummary = summaryCalls;
+
+      // After 60 seconds with tab visible, summary refreshes again even when pending === 0.
+      await vi.advanceTimersByTimeAsync(60_500);
+      await vi.waitFor(() => expect(summaryCalls).toBeGreaterThan(afterJobSummary));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("removing a selected dataset closes an open merge confirmation dialog", async () => {
+    resetPanel({ operator: true });
+    mockBaseApi((url) => (
+      url === "/api/datasets/merge/check"
+        ? json({
+          ok: true,
+          plan: {
+            ok: true, episodes: 110, frames: 31000, bytes: 15000,
+            by_source: { real: 30, sim: 80 }, summary: "73% simulated",
+            blockers: [], problems: [], warnings: [], ask: [],
+          },
+        })
+        : null
+    ));
+
+    renderDatasets();
+    await screen.findByLabelText("Select pencil to merge");
+    fireEvent.click(screen.getByLabelText("Select pencil to merge"));
+    fireEvent.click(screen.getByLabelText("Select pencil-sim to merge"));
+    fireEvent.click(screen.getByLabelText("Select cube-hd to merge"));
+    await screen.findByText(/Yes\. 110 episodes/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Merge…" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    const { useRecording } = await import("../../state/recording");
+    useRecording.setState((s) => ({ datasets: s.datasets.filter((d) => d.dataset_id !== "id-cube") }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(/Yes\. 110 episodes/)).toBeNull();
+  });
 });

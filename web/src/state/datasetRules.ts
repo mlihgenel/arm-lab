@@ -153,17 +153,39 @@ export function compatibilityHint(base: Dataset, other: Dataset): "fps" | "camer
   return null;
 }
 
-export function parseEpisodes(input: string): number[] | null {
+export const MAX_EPISODE_SPAN = 1000;
+export const MAX_EPISODE_SELECT = 1000;
+export const MAX_EPISODE_BOXES = 500;
+
+export type EpisodeParseResult =
+  | { episodes: number[]; error: "" }
+  | { episodes: null; error: "bad" | "range" };
+
+export function parseEpisodesChecked(input: string, total?: number): EpisodeParseResult {
   const out = new Set<number>();
   for (const part of String(input).split(",")) {
     const match = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(part);
-    if (!match) return null;
+    if (!match) return { episodes: null, error: "bad" };
     const from = Number(match[1]);
     const to = match[2] === undefined ? from : Number(match[2]);
-    if (from < 1 || to < from || to - from > 1000) return null;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from) {
+      return { episodes: null, error: "bad" };
+    }
+    if (total !== undefined) {
+      if (!Number.isSafeInteger(total) || total < 1 || to > total) {
+        return { episodes: null, error: "range" };
+      }
+    }
+    if (to - from > MAX_EPISODE_SPAN || out.size + (to - from + 1) > MAX_EPISODE_SELECT) {
+      return { episodes: null, error: "bad" };
+    }
     for (let n = from; n <= to; n++) out.add(n - 1);
   }
-  return [...out].sort((a, b) => a - b);
+  return { episodes: [...out].sort((a, b) => a - b), error: "" };
+}
+
+export function parseEpisodes(input: string, total?: number): number[] | null {
+  return parseEpisodesChecked(input, total).episodes;
 }
 
 export function episodesText(episodes: number[]): string {

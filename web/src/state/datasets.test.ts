@@ -8,6 +8,7 @@ import {
   loadSummary,
   parseEpisodes,
   resetDatasetsState,
+  startMerge,
   toggleMergeSelection,
   useDatasets,
 } from "./datasets";
@@ -174,5 +175,52 @@ describe("datasets state", () => {
     expect(datasetStatus(row({ revision_status: "uploaded" })).key).toBe("hub");
     expect(datasetStatus(row({ recording_status: "incomplete" })).key).toBe("unfinished");
     expect(datasetStatus(row({ linked: true })).key).toBe("problem");
+  });
+
+  test("parseEpisodes rejects unsafe integers, out-of-bounds totals, and oversized lists without hanging", () => {
+    expect(parseEpisodes("9007199254740992")).toBeNull();
+    expect(parseEpisodes("9007199254740992-9007199254740993")).toBeNull();
+    expect(parseEpisodes("1-1000", 10)).toBeNull();
+    expect(parseEpisodes("11", 10)).toBeNull();
+    expect(parseEpisodes("1-5", 10)).toEqual([0, 1, 2, 3, 4]);
+    expect(parseEpisodes("1-600, 601-1200", 2000)).toBeNull();
+  });
+
+  test("removing a selected dataset drops stale merge plan and startMerge refuses mismatched IDs", async () => {
+    resetPanel({ operator: true });
+    const a = row({ dataset_id: "d1", name: "a" });
+    const b = row({ dataset_id: "d2", name: "b" });
+    const c = row({ dataset_id: "d3", name: "c" });
+    useRecording.setState({ datasets: [a, b, c] });
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({
+      ok: true,
+      plan: {
+        ok: true, episodes: 30, frames: 900, bytes: 3000, by_source: { real: 30 },
+        summary: "", blockers: [], problems: [], warnings: [], ask: ["d3"],
+      },
+    }));
+
+    toggleMergeSelection("d1");
+    toggleMergeSelection("d2");
+    toggleMergeSelection("d3");
+    await vi.waitFor(() => expect(useDatasets.getState().mergePlan?.episodes).toBe(30));
+
+    // Dataset c disappears from the catalog (trashed or removed elsewhere).
+    useRecording.setState({ datasets: [a, b] });
+    expect(useDatasets.getState().selectedIds).toEqual(["d1", "d2"]);
+    expect(useDatasets.getState().mergePlan).toBeNull();
+    expect(useDatasets.getState().mergeAsked).toEqual([]);
+
+    // Even if someone forces a stale mergePlan in state for a different set, startMerge must refuse.
+    const callsBefore = fetchMock.mock.calls.length;
+    useDatasets.setState({
+      mergePlan: {
+        ok: true, episodes: 30, frames: 900, bytes: 3000, by_source: { real: 30 },
+        summary: "", blockers: [], problems: [], warnings: [], ask: [],
+      },
+    });
+    await expect(startMerge("combined")).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(callsBefore);
   });
 });

@@ -9,14 +9,16 @@ const JOBS_COUNT_MS = 10000; // elsewhere, and only while one is waiting or runn
 const JOBS_KEEP_DATA = ["delete_episodes", "import_folder", "import_hub", "merge_datasets"]; // the source is only read
 
 // "2, 5-7" as shown in the panel (from 1) -> [1, 4, 5, 6] (from 0); null when not understood.
-function parseEpisodes(text) {
+function parseEpisodes(text, total) {
   const out = new Set();
   for (const part of String(text).split(",")) {
     const m = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(part);
     if (!m) return null;
     const from = Number(m[1]);
     const to = m[2] === undefined ? from : Number(m[2]);
-    if (from < 1 || to < from || to - from > 1000) return null;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from || to - from > 1000) return null;
+    if (total !== undefined && (!Number.isSafeInteger(total) || total < 1 || to > total)) return null;
+    if (out.size + (to - from + 1) > 1000) return null;
     for (let n = from; n <= to; n++) out.add(n - 1);
   }
   return [...out].sort((a, b) => a - b);

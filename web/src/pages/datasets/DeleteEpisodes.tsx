@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { episodesText, parseEpisodes } from "../../state/datasets";
+import { episodesText, MAX_EPISODE_BOXES, parseEpisodes, parseEpisodesChecked } from "../../state/datasets";
 import { submitJob } from "../../state/jobs";
 import { notify, useSession } from "../../state/panel";
 import type { Dataset } from "../../state/recording";
@@ -13,22 +13,31 @@ interface Props {
   onClose: () => void;
 }
 
+function initialChoice(first: string, total: number): string {
+  if (!/^\d+$/.test(first)) return "";
+  const num = Number(first);
+  if (!Number.isSafeInteger(num) || num < 1 || (total > 0 && num > total)) return "";
+  return String(num);
+}
+
 export function DeleteEpisodes({ row, first = "", onClose }: Props) {
   const words = text.datasets.editEpisodes;
   const { operator } = useSession();
-  const [input, setInput] = useState(/^\d+$/.test(first) ? first : "");
+  const total = typeof row.episodes === "number" ? row.episodes : 0;
+  const [input, setInput] = useState(() => initialChoice(first, total));
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
-  const total = typeof row.episodes === "number" ? row.episodes : 0;
   const trimmed = input.trim();
-  const parsed = trimmed ? parseEpisodes(trimmed) : [];
+  const checked = trimmed
+    ? parseEpisodesChecked(trimmed, total > 0 ? total : undefined)
+    : { episodes: [] as number[], error: "" as const };
+  const parsed = checked.episodes;
   const chosen = new Set(parsed ?? []);
-  const outside = total > 0 && [...chosen].some((n) => n >= total);
-  const parseError = !parsed
+  const parseError = checked.error === "bad"
     ? words.bad
-    : outside
+    : checked.error === "range"
       ? words.range(total)
       : total > 0 && chosen.size >= total
         ? words.all
@@ -43,7 +52,7 @@ export function DeleteEpisodes({ row, first = "", onClose }: Props) {
   );
 
   function toggle(num: number) {
-    const current = new Set((parseEpisodes(input) ?? []).filter((e) => e < total));
+    const current = new Set(parseEpisodes(input, total > 0 ? total : undefined) ?? []);
     if (!current.delete(num - 1)) current.add(num - 1);
     setInput(episodesText([...current].sort((a, b) => a - b)));
     setConfirming(false);
@@ -103,7 +112,7 @@ export function DeleteEpisodes({ row, first = "", onClose }: Props) {
       <div className={css.body}>
         <p className={css.note}>{words.note}</p>
 
-        {total > 0 && (
+        {total > 0 && total <= MAX_EPISODE_BOXES ? (
           <div className={css.boxes} role="group" aria-label={text.datasets.columns.episodes}>
             {Array.from({ length: total }, (_, idx) => {
               const n = idx + 1;
@@ -123,7 +132,9 @@ export function DeleteEpisodes({ row, first = "", onClose }: Props) {
               );
             })}
           </div>
-        )}
+        ) : total > MAX_EPISODE_BOXES ? (
+          <p className={css.note}>{words.manyEpisodes(total)}</p>
+        ) : null}
 
         {(row.timing_episodes?.length ?? 0) > 0 && (
           <div>

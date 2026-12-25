@@ -257,4 +257,98 @@ describe("Datasets detail, dialogs and safety", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText("alice/pencil-stale")).toBeNull();
   });
+
+  test("changing delete route from episode 2 to 3 resets selection and confirmation, and delete never matches by name", async () => {
+    resetPanel({ operator: true });
+    mockBaseApi();
+
+    const { rerender } = renderDatasets("id-pencil", "2");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Episodes to delete")).toHaveValue("2");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Review deleting 1 episode/ }));
+    expect(within(dialog).getByRole("button", { name: "Delete 1 episode" })).toBeTruthy();
+
+    rerender(
+      <DialogSafety value={<button type="button">E-STOP</button>}>
+        <Datasets open="id-pencil" remove="3" />
+      </DialogSafety>,
+    );
+    const updated = screen.getByRole("dialog");
+    expect(within(updated).getByLabelText("Episodes to delete")).toHaveValue("3");
+    expect(within(updated).queryByRole("button", { name: "Delete 1 episode" })).toBeNull();
+
+    // A delete route with a dataset name (not its dataset_id) must not open the wrong dataset.
+    rerender(
+      <DialogSafety value={<button type="button">E-STOP</button>}>
+        <Datasets open="pencil" remove="3" />
+      </DialogSafety>,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("DeleteEpisodes handles >500 episodes without rendering hundreds of boxes and ignores unsafe route numbers", async () => {
+    resetPanel({ operator: true });
+    mockBaseApi((url) => (
+      url === "/api/datasets"
+        ? json({ datasets: [{ ...sampleDatasets[0], episodes: 600 }] })
+        : null
+    ));
+
+    renderDatasets("id-pencil", "9007199254740992");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Episodes to delete")).toHaveValue("");
+    expect(within(dialog).queryByRole("group", { name: "Episodes" })).toBeNull();
+    expect(within(dialog).getByText(/600 episodes/i)).toBeTruthy();
+  });
+
+  test("SendDataset locks form while submitting, re-previews on 409 review, and drops review if target disappears", async () => {
+    resetPanel({ operator: true });
+    let previewCalls = 0;
+    let resolveApprove!: (r: Response) => void;
+    const pendingApprove = new Promise<Response>((resolve) => { resolveApprove = resolve; });
+
+    mockBaseApi((url, init) => {
+      if (url === "/api/jobs/preview") {
+        previewCalls++;
+        const body = JSON.parse(String(init?.body));
+        const dest = body.kind === "ssh_send" ? `ssh:${body.params.target}` : `alice/pencil-v${previewCalls}`;
+        return json({
+          ok: true,
+          plan: {
+            destination: dest, account: body.kind === "hub_push" ? "alice" : null,
+            visibility: body.kind === "hub_push" ? "private" : null,
+            files: ["meta/info.json"], replace: [], remove: [], bytes: 1024, approval: `appr-${previewCalls}`,
+          },
+        });
+      }
+      if (url === "/api/jobs" && init?.method === "POST") return pendingApprove;
+      return null;
+    });
+
+    renderDatasets("id-pencil");
+    await screen.findByRole("heading", { name: "pencil" });
+    fireEvent.click(screen.getByRole("button", { name: "Upload / Send" }));
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByLabelText("Repository")).toHaveValue("alice/pencil"));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Review upload" }));
+    await within(dialog).findByText("alice/pencil-v1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve and upload" }));
+
+    // While submitting, mode switcher is disabled so user cannot mutate destination mid-submit.
+    expect(within(dialog).getByRole("radio", { name: "Another computer (SSH)" })).toBeDisabled();
+
+    // 409 review: true triggers a fresh preview and displays the refreshed destination.
+    resolveApprove(json({ ok: false, error: "Destination changed", review: true }, 409));
+    await within(dialog).findByText("alice/pencil-v2");
+    expect(previewCalls).toBe(2);
+
+    // Switching to SSH, previewing target "orin", then targets changing drops the old SSH review.
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Another computer (SSH)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Review send" }));
+    await within(dialog).findByText("ssh:orin");
+    const { useJobs } = await import("../../state/jobs");
+    useJobs.setState({ targets: [{ name: "backup", ssh: "m@backup" }] });
+    await waitFor(() => expect(within(dialog).queryByText("ssh:orin")).toBeNull());
+  });
 });

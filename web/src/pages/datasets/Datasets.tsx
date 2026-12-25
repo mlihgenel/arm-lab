@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { go } from "../../routes";
 import {
   clearTrackedMergeJob,
@@ -26,12 +26,21 @@ interface Props {
   remove?: string;
 }
 
-function resolveSelection(datasets: Dataset[], open: string | undefined): Dataset | null {
+const HEX_DATASET_ID = /^(?:link-)?[0-9a-f]{64}$/i;
+const SUMMARY_PENDING_MS = 1000;
+const SUMMARY_REFRESH_MS = 60_000;
+const JOBS_POLL_MS = 2000;
+
+function resolveSelection(datasets: Dataset[], open: string | undefined, exactIdOnly: boolean): Dataset | null {
   if (!open || open === "add" || open === "merge") return null;
-  const target = open.startsWith("id:") ? open.slice(3) : open;
-  return datasets.find((d) => d.dataset_id === target)
-    ?? datasets.find((d) => d.name === target && d.root_kind === "write")
-    ?? datasets.find((d) => d.name === target)
+  if (open.startsWith("id:")) {
+    const id = open.slice(3);
+    return datasets.find((d) => d.dataset_id === id) ?? null;
+  }
+  const byId = datasets.find((d) => d.dataset_id === open) ?? null;
+  if (byId || exactIdOnly || HEX_DATASET_ID.test(open)) return byId;
+  return datasets.find((d) => d.name === open && d.root_kind === "write")
+    ?? datasets.find((d) => d.name === open)
     ?? null;
 }
 
@@ -64,34 +73,46 @@ export default function Datasets({ open, remove }: Props) {
 
   const showAdd = addModalOpen || open === "add";
 
+  const seenFinishedRef = useRef<Set<string> | null>(null);
+
   useEffect(() => {
     if (link !== "open") return;
-    void Promise.all([loadDatasets(), loadSummary(), loadTargets()]);
+    void Promise.all([loadDatasets(), loadSummary(), loadTargets(), loadJobs()]);
   }, [link, generation]);
 
   const pendingSizes = summary?.pending ?? 0;
   useEffect(() => {
-    if (link !== "open" || pendingSizes <= 0) return;
+    if (link !== "open") return;
+    const wait = pendingSizes > 0 ? SUMMARY_PENDING_MS : SUMMARY_REFRESH_MS;
     const timer = setInterval(() => {
       if (!document.hidden) void loadSummary();
-    }, 1000);
+    }, wait);
     return () => clearInterval(timer);
   }, [link, pendingSizes]);
 
   const trackedMergeJob = mergeJobId ? jobs.find((j) => j.id === mergeJobId) ?? null : null;
-  const mergeActive = Boolean(
-    mergeJobId && (!trackedMergeJob || (JOB_ACTIVE as readonly string[]).includes(trackedMergeJob.state)),
-  );
+  const hasActiveJobs = jobs.some((j) => (JOB_ACTIVE as readonly string[]).includes(j.state))
+    || Boolean(mergeJobId && (!trackedMergeJob || (JOB_ACTIVE as readonly string[]).includes(trackedMergeJob.state)));
 
   useEffect(() => {
-    if (!mergeJobId || !mergeActive) return;
+    if (link !== "open" || !hasActiveJobs) return;
     const timer = setInterval(() => {
       if (!document.hidden) void loadJobs();
-    }, 2000);
+    }, JOBS_POLL_MS);
     return () => clearInterval(timer);
-  }, [mergeJobId, mergeActive]);
+  }, [link, hasActiveJobs]);
 
   useEffect(() => {
+    const finished = jobs.filter((j) => !(JOB_ACTIVE as readonly string[]).includes(j.state));
+    if (seenFinishedRef.current === null) {
+      seenFinishedRef.current = new Set(finished.map((j) => j.id));
+    } else {
+      const newlyFinished = finished.filter((j) => !seenFinishedRef.current!.has(j.id));
+      for (const job of newlyFinished) seenFinishedRef.current.add(job.id);
+      if (newlyFinished.length > 0 && !newlyFinished.every((j) => j.id === mergeJobId)) {
+        void refreshDatasetsAndSummary();
+      }
+    }
     if (!mergeJobId || !trackedMergeJob) return;
     if (trackedMergeJob.state === "done") {
       const createdName = mergeJobName;
@@ -104,7 +125,7 @@ export default function Datasets({ open, remove }: Props) {
     } else if (!(JOB_ACTIVE as readonly string[]).includes(trackedMergeJob.state)) {
       clearTrackedMergeJob();
     }
-  }, [mergeJobId, mergeJobName, trackedMergeJob, words.merge]);
+  }, [jobs, mergeJobId, mergeJobName, trackedMergeJob, words.merge]);
 
   const counts = useMemo<Record<FilterKey, number>>(() => {
     let hub = 0;
@@ -144,7 +165,7 @@ export default function Datasets({ open, remove }: Props) {
     });
   }, [datasets, activeTask, filter, query, sort]);
 
-  const selected = resolveSelection(datasets, open);
+  const selected = resolveSelection(datasets, open, remove !== undefined);
   const addWhy = !operator ? words.why.viewOnly : undefined;
 
   function closeAdd() {

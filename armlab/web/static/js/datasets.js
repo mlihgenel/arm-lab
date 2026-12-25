@@ -268,10 +268,10 @@ const datasetsMixin = {
       const why = !parsed ? T.episodesBad : outside ? T.episodesRange(total)
         : total > 0 && chosen.size >= total ? T.episodesAll : "";
       return {
-        boxes: Array.from({ length: total }, (_, n) => {
+        boxes: total <= 500 ? Array.from({ length: total }, (_, n) => {
           const why = marks.get(n) || "";
           return { n: n + 1, on: chosen.has(n), why, name: why || T.episodeName(n + 1) };
-        }),
+        }) : [],
         count: chosen.size,
         text: total > 0 && !why ? T.episodesChosen(chosen.size, total - chosen.size) : "",
         why,

@@ -271,6 +271,7 @@ export const datasetsText = {
   editEpisodes: {
     title: (name: string) => `Delete episodes from "${name}"`,
     note: "Select episodes to remove. A clean copy is written without those episodes.",
+    manyEpisodes: (total: number) => `This dataset has ${total} episodes. Type episode numbers or ranges below instead of picking boxes.`,
     timingMarks: "Episodes marked with timing problems:",
     inputLabel: "Episodes to delete",
     inputPlaceholder: "e.g. 2, 5-7",

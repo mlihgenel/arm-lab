@@ -41,6 +41,7 @@ interface DatasetsStore {
   mergeSources: Record<string, "real" | "sim">;
   mergeAsked: string[];
   mergePlan: MergePlan | null;
+  mergePlanIds: string[];
   mergeChecking: boolean;
   mergeError: string;
   mergeJobId: string | null;
@@ -56,6 +57,7 @@ const empty: DatasetsStore = {
   mergeSources: {},
   mergeAsked: [],
   mergePlan: null,
+  mergePlanIds: [],
   mergeChecking: false,
   mergeError: "",
   mergeJobId: null,
@@ -132,9 +134,24 @@ export async function deleteDataset(row: Dataset): Promise<void> {
     method: "POST",
     timeout: 15_000,
   });
-  useDatasets.setState((s) => ({
-    selectedIds: s.selectedIds.filter((id) => id !== row.dataset_id),
-  }));
+  const state = useDatasets.getState();
+  if (state.selectedIds.includes(row.dataset_id)) {
+    const kept = state.selectedIds.filter((id) => id !== row.dataset_id);
+    const nextSources: Record<string, "real" | "sim"> = {};
+    for (const id of kept) {
+      if (state.mergeSources[id]) nextSources[id] = state.mergeSources[id];
+    }
+    mergeAsk++;
+    useDatasets.setState({
+      selectedIds: kept,
+      mergeSources: nextSources,
+      mergeAsked: [],
+      mergePlan: null,
+      mergePlanIds: [],
+      mergeChecking: false,
+      mergeError: "",
+    });
+  }
   await refreshDatasetsAndSummary();
 }
 
@@ -158,6 +175,32 @@ function mergePayload(ids: string[], sources: Record<string, "real" | "sim">) {
     }));
 }
 
+export function syncMergeSelection(datasets: Dataset[]) {
+  const { selectedIds, mergeSources } = useDatasets.getState();
+  if (!selectedIds.length) return;
+  const usable = new Set(datasets.filter((d) => !blockedWhy(d)).map((d) => d.dataset_id));
+  const kept = selectedIds.filter((id) => usable.has(id));
+  if (kept.length === selectedIds.length) return;
+  const nextSources: Record<string, "real" | "sim"> = {};
+  for (const id of kept) {
+    if (mergeSources[id]) nextSources[id] = mergeSources[id];
+  }
+  mergeAsk++;
+  useDatasets.setState({
+    selectedIds: kept,
+    mergeSources: nextSources,
+    mergeAsked: [],
+    mergePlan: null,
+    mergePlanIds: [],
+    mergeChecking: false,
+    mergeError: "",
+  });
+}
+
+useRecording.subscribe((state, prev) => {
+  if (state.datasets !== prev.datasets) syncMergeSelection(state.datasets);
+});
+
 export function clearMergeSelection() {
   mergeAsk++;
   useDatasets.setState({
@@ -165,6 +208,7 @@ export function clearMergeSelection() {
     mergeSources: {},
     mergeAsked: [],
     mergePlan: null,
+    mergePlanIds: [],
     mergeChecking: false,
     mergeError: "",
   });
@@ -188,6 +232,7 @@ export function toggleMergeSelection(id: string) {
     mergeSources: nextSources,
     mergeAsked: [],
     mergePlan: null,
+    mergePlanIds: [],
     mergeChecking: false,
     mergeError: "",
   });
@@ -201,6 +246,7 @@ export function setMergeSource(id: string, source: "real" | "sim") {
   useDatasets.setState((s) => ({
     mergeSources: { ...s.mergeSources, [id]: source },
     mergePlan: null,
+    mergePlanIds: [],
     mergeChecking: false,
     mergeError: "",
   }));
@@ -211,30 +257,49 @@ export function setMergeSource(id: string, source: "real" | "sim") {
 
 export async function checkMergeNow(): Promise<void> {
   const { selectedIds, mergeSources } = useDatasets.getState();
-  if (selectedIds.length < 2) return;
+  const checkedIds = [...selectedIds];
+  if (checkedIds.length < 2) return;
+  const payload = mergePayload(checkedIds, mergeSources);
+  if (payload.length !== checkedIds.length) return;
   const mine = ++mergeAsk;
-  useDatasets.setState({ mergeChecking: true, mergeError: "", mergePlan: null });
+  useDatasets.setState({ mergeChecking: true, mergeError: "", mergePlan: null, mergePlanIds: [] });
   try {
     const data = await api<{ plan: MergePlan }>("/api/datasets/merge/check", {
       method: "POST",
-      body: { datasets: mergePayload(selectedIds, mergeSources) },
+      body: { datasets: payload },
       timeout: 60_000,
     });
     if (mine !== mergeAsk) return;
+    const current = useDatasets.getState().selectedIds;
+    if (current.length !== checkedIds.length || current.some((id, idx) => id !== checkedIds[idx])) return;
     const plan = data.plan;
-    const asked = selectedIds.filter((id) => plan.ask.includes(id) || Boolean(mergeSources[id]));
-    useDatasets.setState({ mergePlan: plan, mergeAsked: asked, mergeChecking: false, mergeError: "" });
+    const asked = checkedIds.filter((id) => plan.ask.includes(id) || Boolean(mergeSources[id]));
+    useDatasets.setState({
+      mergePlan: plan,
+      mergePlanIds: checkedIds,
+      mergeAsked: asked,
+      mergeChecking: false,
+      mergeError: "",
+    });
   } catch (error) {
     if (mine !== mergeAsk) return;
-    useDatasets.setState({ mergePlan: null, mergeChecking: false, mergeError: (error as Error).message });
+    useDatasets.setState({ mergePlan: null, mergePlanIds: [], mergeChecking: false, mergeError: (error as Error).message });
   }
 }
 
 export async function startMerge(name: string): Promise<string> {
-  const { selectedIds, mergeSources } = useDatasets.getState();
-  const id = await submitJob("merge_datasets", name, undefined, {
-    datasets: mergePayload(selectedIds, mergeSources),
-  });
+  const { selectedIds, mergePlan, mergePlanIds, mergeSources } = useDatasets.getState();
+  const payload = mergePayload(selectedIds, mergeSources);
+  const matches =
+    Boolean(mergePlan?.ok)
+    && mergePlanIds.length === selectedIds.length
+    && mergePlanIds.every((id, idx) => id === selectedIds[idx])
+    && payload.length === selectedIds.length
+    && payload.every((item, idx) => item.dataset_id === selectedIds[idx]);
+  if (!matches) {
+    throw new Error(text.datasets.merge.unchecked);
+  }
+  const id = await submitJob("merge_datasets", name, undefined, { datasets: payload });
   clearMergeSelection();
   useDatasets.setState({ mergeJobId: id, mergeJobName: name });
   return id;
