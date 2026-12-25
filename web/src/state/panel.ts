@@ -84,11 +84,12 @@ export function receive(status: PanelStatus) {
     set({ takeUntil: until, mayTakeControl: Date.now() <= until });
   }
   const ask = get().mayTakeControl && !status.operator && status.control_free && !status.worker_stale;
-  if (ask || status.operator) set({ mayTakeControl: false });
+  if (ask) set({ mayTakeControl: false });
+  if (status.operator) set({ mayTakeControl: false, takeUntil: 0 }); // had it: given back, it stays free
   const before = get().status;
   if (before && before.generation !== status.generation) live.forget(before.generation);
   set({ status, link: "open" });
-  if (ask) void changeControl("take").catch(() => set({ mayTakeControl: true })); // asks again with the next status, while there is time
+  if (ask) void changeControl("take").catch(() => { if (get().takeUntil) set({ mayTakeControl: true }); }); // asks again with the next status, while there is time
 }
 
 /** Once per page load, outside React. */

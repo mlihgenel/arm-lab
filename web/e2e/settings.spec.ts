@@ -7,7 +7,7 @@ test("the settings page: sections, this browser, and a device that cannot be cha
   await page.goto(agent.link());
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("radio", { name: "Operate" }).click();
-  for (const name of ["Storage", "Recording", "Picture", "Training", "Computers", "Device", "Safety"]) {
+  for (const name of ["Storage", "Recording", "Picture", "Training", "Computers", "Arms", "Safety"]) {
     await page.getByRole("navigation", { name: "Sections of the settings" }).getByRole("link", { name }).click();
     await expect(page.getByRole("heading").filter({ hasNotText: "Settings" }).first()).toBeVisible();
     await expect(page.getByText("Reading the settings…")).toHaveCount(0);

@@ -52,6 +52,17 @@ test("a refused try is made again while the page is new", async () => {
   receive(status({ operator: false, control_free: true }));
   expect(taken()).toBe(2);
 });
+test("control that the person gave back is not taken again by a try that failed late", async () => {
+  let fail!: (answer: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { fail = resolve; }));
+  receive(status({ operator: false, control_free: true }));
+  receive(status({ operator: true })); // by hand
+  receive(status({ operator: false, control_free: true })); // and given back
+  fail(json({ error: "late" }, 409));
+  await new Promise((resolve) => setTimeout(resolve));
+  receive(status({ operator: false, control_free: true }));
+  expect(taken()).toBe(1);
+});
 test("control is not taken from an agent that does not answer", () => {
   receive(status({ operator: false, control_free: true, worker_stale: true }));
   expect(taken()).toBe(0);

@@ -1,5 +1,6 @@
 import { expect, test } from "./agent";
 
+test.use({ cameras: ["wrist"] }); // a device of its own: without one there is no real arm to come from
 // Runs with and without MuJoCo: without it the agent refuses before the arm moves.
 test("from the connected arm to the simulation and back, in one step each", async ({ page, agent }) => {
   await page.goto(agent.link());

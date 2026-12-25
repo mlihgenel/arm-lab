@@ -206,12 +206,14 @@ def test_open_refuses_opposite_mode_even_after_start_race(source, monkeypatch, s
 
     monkeypatch.setattr(config, "sim_available", lambda: True)
     record = {"pid": 1, "port": 8123, "device_path": str(source), "sim": not sim}
+    record["copy"] = daemon.this_copy()
     monkeypatch.setattr(daemon, "_read_pid", lambda: record)
     monkeypatch.setattr(daemon, "status_json", lambda *a, **k: {"state": "IDLE", "sim": not sim})
     monkeypatch.setattr(panel, "run", lambda a: pytest.fail("wrong agent opened"))
-    with pytest.raises(launcher.LaunchError, match="[Ss]im"):
-        with launcher.local_launch(str(source), 8123, sim=sim):
-            pytest.fail("opened opposite agent")
+    if sim:  # not asked for, the simulation that runs is opened: the panel changes between the two
+        with pytest.raises(launcher.LaunchError, match="[Ss]im"):
+            with launcher.local_launch(str(source), 8123, sim=sim):
+                pytest.fail("opened opposite agent")
     records = iter([None, record])
     monkeypatch.setattr(daemon, "_read_pid", lambda: next(records))
     monkeypatch.setattr(daemon, "start", lambda args: 0)
@@ -316,18 +318,19 @@ def test_status_compares_simulation_mode(source, monkeypatch):
     assert daemon.status_report(str(source), 8123)["device_matches"] is False
 
 
-def test_sim_without_profile_never_opens_setup(tmp_path, monkeypatch, capsys):
+def test_sim_without_profile_opens_the_simulated_arm_and_no_setup(tmp_path, monkeypatch):
+    from armlab import config
     from armlab.agent import __main__ as agent
 
     monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path / "empty"))
     monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr(agent, "serve_runtime", lambda *a, **k: pytest.fail("opened setup"))
+    monkeypatch.setattr(config, "sim_available", lambda: True)
     monkeypatch.setattr(daemon, "_read_pid", lambda: None)
-    with pytest.raises(SystemExit) as exc:
-        main(["serve", "--sim", "--no-open", "--log-dir", ""])
-    assert exc.value.code == 2
-    assert main(["start", "--sim"]) != 0
-    assert "profile" in capsys.readouterr().err
+    served = []
+    monkeypatch.setattr(agent, "serve_runtime", lambda runtime, *a, **k: served.append(runtime))
+    main(["serve", "--sim", "--no-open", "--log-dir", ""])
+    (runtime,) = served
+    assert (runtime.entry.name, runtime.sim, runtime.mode_info()["mode"]) == ("sim", True, "run")
 
 
 def test_builtin_sim_has_writable_rest_location(source):

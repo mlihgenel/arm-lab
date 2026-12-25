@@ -104,7 +104,7 @@
   "setupAddCalibrationDir": {"where": ["state/setup.ts", "function addFolder("]},
   "setupAddCamera": {"where": ["state/setup.ts", "function addCamera("]},
   "setupBack": {"where": ["state/setup.ts", "function goTo("]},
-  "setupBegin": {"where": ["pages/setup/Setup.tsx", "beginSetup()"]},
+  "setupBegin": {"where": ["pages/setup/Setup.tsx", "beginFirstSetup : beginSetup)()"]},
   "setupCalCancel": {"where": ["state/calibrate.ts", "function cancelCalibration"]},
   "setupCalClose": {"where": ["state/calibrate.ts", "function closeCalibration"]},
   "setupCalLive": {"where": ["state/setupRules.ts", "const calLive"]},

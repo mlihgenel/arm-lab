@@ -91,12 +91,13 @@ function Foot({ off, onLeave }: { off: boolean; onLeave?: () => void }) {
 /** `one`: the setup was begun for this arm alone, so what was calibrated is saved at once. */
 function CalibrationFoot({ off, one }: { off: boolean; one: boolean }) {
   const calibration = useCalibration(), files = useSetup(({ files: all }) => all), joints = useRobot()?.joints;
+  const reading = useSetup(busy); // the motors, right after the save
   const { busy: working } = calibration, limp = useSetup((setup) => setup.limp), { view, label, why } = calMain(calibration, files, joints ?? []), finish = one && view === "saved";
   return (
     <footer className={css.foot}>
       {view !== "saved" && <Button disabled={working || (off && limp)} onClick={() => void (limp ? cancelCalibration() : closeCalibration())}>{view === "stopped" ? words.calChooseFile : words.cancel}</Button>}
       <p id="setup-why" role="status">{why}</p>
-      <Button variant="primary" size="l" busy={working} disabled={why !== "" || !joints || (off && (finish || view !== "saved"))} aria-describedby="setup-why"
+      <Button variant="primary" size="l" busy={working || (finish && reading)} disabled={why !== "" || !joints || (off && (finish || view !== "saved"))} aria-describedby="setup-why"
         onClick={({ detail }) => { if (detail < 2 && joints) void (finish ? saveCalibrated() : calibrateNext(joints)); }}>{finish ? words.finish : label}</Button>
     </footer>
   );

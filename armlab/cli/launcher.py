@@ -377,8 +377,10 @@ def _stop_for_switch(running: dict) -> bool:
     if not running.get("verified", True) or not running.get("stop_token"):
         return False
     snap = daemon.status_json(int(running["port"]), timeout=1.0) or {}
+    switch = (snap.get("switch") or {}).get("step", "done")
     if (
         snap.get("state") != "DISCONNECTED"
+        or switch not in ("done", "failed")  # between the real arm and the simulated one
         or snap.get("mode") == "setup"  # an arm that is being calibrated is limp
         or snap.get("transitioning")
         or snap.get("worker_stale")

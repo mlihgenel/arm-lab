@@ -174,6 +174,9 @@ test("one arm that was calibrated is saved with one press", async () => {
   expect(await screen.findByRole("heading", { name: "Calibrate the leader" })).toBeTruthy();
   act(() => useCalibration.setState({ status: { role: "leader", state: "saved", message: "", homed: true, full_turn: [], joints: {}, result: { id: "l7", path: "/calib/l7.json", backup: "" } } }));
   agent.posts = [];
+  act(() => setSetup({ checking: { follower: false, leader: true } })); // the motors are read after the save
+  expect((screen.getByRole("button", { name: /Finish/ }) as HTMLButtonElement).disabled).toBe(true);
+  act(() => setSetup({ checking: { follower: false, leader: false } }));
   await press("Finish");
   await waitFor(() => expect(agent.posts.find(({ path }) => path === "/api/setup/save")?.body).toMatchObject({ name: "lab", update: true }));
 });

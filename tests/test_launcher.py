@@ -620,8 +620,20 @@ def test_an_agent_in_setup_is_never_stopped_by_itself(nothing_set_up, monkeypatc
     assert agent.stopped == 0
 
 
+def test_an_agent_that_changes_its_arm_is_never_stopped_by_itself(nothing_set_up, monkeypatch):
+    """On the way from the real arm to the simulated one it is disconnected for a moment."""
+    agent = Recorded(monkeypatch)
+    agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=False, mock_setup=False))
+    status = {"state": "DISCONNECTED", "sim": False, "switch": {"step": "starting"}}
+    monkeypatch.setattr(daemon, "status_json", lambda _port, timeout=1: status)
+    assert launcher._stop_for_switch(agent.record) is False and agent.stopped == 0
+    status["switch"] = {"step": "done"}
+    assert launcher._stop_for_switch(agent.record) is True and agent.stopped == 1
+
+
 def test_an_agent_of_an_unknown_device_is_left_alone(nothing_set_up, monkeypatch):
-    record = {"pid": 1, "port": 8000, "device": None, "device_path": None, "sim": True}
+    sim = nothing_set_up.name == "sim"  # the made-up arm where MuJoCo is not installed
+    record = {"pid": 1, "port": 8000, "device": None, "device_path": None, "sim": sim}
     agent = Recorded(monkeypatch, record, state="IDLE")
     with (
         pytest.raises(launcher.LaunchError, match="left alone|not changed"),
