@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -743,3 +744,29 @@ def test_unexpected_error_in_scanner_does_not_kill_worker_or_stick_pending(tmp_p
         assert out["bytes"] == _dir_size(ds2)
     finally:
         summary.close()
+
+
+def test_folders_are_measured_on_windows_where_a_listing_has_no_identity(tmp_path, monkeypatch):
+    """Simulated: `os.scandir` gives 0 for `st_dev` and `st_ino` there. Each folder then looked as
+    if it had been replaced during the scan, and no size was ever shown."""
+    ds = _make_dataset(tmp_path, "pencil", payload_bytes=2048)
+    listing = os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self.path, self.name, self.is_symlink = entry.path, entry.name, entry.is_symlink
+            self._entry = entry
+
+        def stat(self, **kwargs):
+            st = list(self._entry.stat(**kwargs))
+            st[1] = st[2] = 0  # st_ino, st_dev
+            return os.stat_result(st)
+
+    @contextlib.contextmanager
+    def scandir(path):
+        with listing(path) as entries:
+            yield [Entry(entry) for entry in entries]
+
+    expected = _dir_size(ds)
+    monkeypatch.setattr(datasetsummary.os, "scandir", scandir)
+    assert datasetsummary._measure_dir(ds, lambda: False) == expected

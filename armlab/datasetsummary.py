@@ -123,10 +123,14 @@ def _measure_dir(path: Path, stop: Callable[[], bool]) -> int | None:
                 if stat.S_ISLNK(st.st_mode):
                     continue
                 if stat.S_ISDIR(st.st_mode):
+                    sub = Path(entry.path)
+                    try:
+                        st = os.lstat(sub)  # on Windows a listing has no st_dev and st_ino
+                    except FileNotFoundError:
+                        return None
                     key = (st.st_dev, st.st_ino)
                     if key not in seen_dirs:
                         seen_dirs.add(key)
-                        sub = Path(entry.path)
                         dir_states.append((sub, st.st_dev, st.st_ino, st.st_mtime_ns))
                         stack.append(sub)
                 elif stat.S_ISREG(st.st_mode):
