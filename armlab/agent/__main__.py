@@ -408,7 +408,7 @@ def serve_runtime(
         log.warning("OpenCV missing: camera preview will not work")
     oscompat.raise_open_file_limit()
     install_gc_monitor()
-    freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on the Orin
+    freeze_startup_objects()  # before any thread starts: a full GC took 321 ms on a Jetson Orin
     # Windows: 1 ms timer resolution for the 60 Hz loop until the arm is parked (oscompat).
     with oscompat.high_res_timer():
         try:

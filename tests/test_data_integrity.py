@@ -1,4 +1,4 @@
-"""Data-integrity fixes from the full review (R3)."""
+"""What must never damage a dataset."""
 
 from __future__ import annotations
 

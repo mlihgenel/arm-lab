@@ -426,11 +426,11 @@ def test_one_dataset_is_much_larger(tmp_path):
 
 
 def test_task_texts_differ(tmp_path):
-    a = make(tmp_path, "a", task="kalemi kutuya koy")
+    a = make(tmp_path, "a", task="sort the pens")
     b = make(tmp_path, "b", seed=100, task="put the pen\nin the box")
     result = compare(a, b)
     assert result.ok and messages(result.warnings, "tasks") == [
-        'The task texts differ: "kalemi kutuya koy" (a), "put the pen\\nin the box" (b).'
+        'The task texts differ: "sort the pens" (a), "put the pen\\nin the box" (b).'
     ]
 
 

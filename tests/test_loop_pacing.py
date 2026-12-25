@@ -1,4 +1,4 @@
-"""P5.2-A control-loop optimizations: staggered health reads and publish-paced follower reads."""
+"""What the control loop leaves out of a tick: health reads and follower reads take turns."""
 
 from __future__ import annotations
 

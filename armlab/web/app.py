@@ -211,7 +211,7 @@ NO_BUILD = (
 MJPEG_PER_BROWSER = 4
 TOO_MANY_STREAMS_DETAIL = "The live view is open in other tabs. Close one to see it here."
 # The stream sleeps until the encoder announces a new frame (no per-client polling: a 5 ms poll
-# cost ~18 % of an Orin core per viewer). This is only the longest sleep, so mode changes and
+# cost ~18 % of a Jetson Orin core per viewer). This is only the longest sleep, so mode changes and
 # disconnects are still noticed.
 MJPEG_POLL_S = 0.1
 MJPEG_IDLE_TIMEOUT_S = 3.0  # end the stream if no new frame arrives for this long

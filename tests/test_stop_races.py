@@ -1,4 +1,4 @@
-"""Safety-critical concurrency fixes from the full review (R2)."""
+"""Stops and other commands that arrive at the same moment."""
 
 from __future__ import annotations
 

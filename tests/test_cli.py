@@ -541,7 +541,7 @@ def test_connect_setup_refuses_while_an_agent_runs_there_before_opening_a_tunnel
     monkeypatch.setattr(
         remote,
         "probe_remote",
-        lambda spec, **kw: {"running": True, "device": "orin-so101", "recording": False},
+        lambda spec, **kw: {"running": True, "device": "bench-so101", "recording": False},
     )
     assert remote.run(_remote_args(setup=True)) == 1
     assert fake_ssh["popen"] == [] and fake_ssh["ssh"] == []  # no tunnel, no stop

@@ -1,4 +1,4 @@
-"""Repeatable control-loop measurements (P5.1).
+"""Repeatable control-loop measurements.
 
 The control loop only appends one lightweight :class:`TickSample` tuple per tick into a bounded
 :class:`TickRing` (no lock, no disk or network I/O). Readers copy the ring off the loop thread.
@@ -250,7 +250,7 @@ def summarize_samples(
             "p99": _round_opt(percentile_first(saves, 0.99)),
             "max": _round_opt(max(saves) if saves else None),
         },
-        # Explicitly unmeasured in P5.1; kept in the schema as null.
+        # Not measured; kept in the schema as null.
         "network": {"tunnel_bytes_per_s": None},
         "cameras": {"drop_by_camera": None},
     }

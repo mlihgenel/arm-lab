@@ -176,6 +176,7 @@ SIM_CAMERAS = ("sim://gripper", "sim://scene")
 
 
 # arm-lab is not on PyPI: a name alone would find nothing, or somebody else's package.
+# Not on PyPI: every install command names the repository.
 SIM_PACKAGE = '"arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git"'
 SIM_INSTALL = f"Install simulation support with pip install {SIM_PACKAGE}."
 

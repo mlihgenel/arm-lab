@@ -338,7 +338,7 @@ def _count_holds(rig) -> list[int]:
 
 
 def test_repeated_estop_does_not_creep_the_arm_down(rig):
-    """Each hold makes the sagged present position the new goal: on the Orin, pressing the
+    """Each hold makes the sagged present position the new goal: on a Jetson Orin, pressing the
     emergency stop ~28 times lowered the follower step by step. Only the first press holds."""
     rig.cmd(C.CONNECT)
     held = _count_holds(rig)
@@ -720,7 +720,7 @@ def test_slow_command_is_not_reported_as_a_stall():
         original = r.follower.connect
 
         def slow_connect():
-            time.sleep(0.5)  # like the camera warm-up on the Orin
+            time.sleep(0.5)  # like the camera warm-up on a Jetson Orin
             original()
 
         r.follower.connect = slow_connect

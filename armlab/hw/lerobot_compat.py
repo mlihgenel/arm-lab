@@ -6,7 +6,7 @@ Two lines are supported, because LeRobot 0.5+ needs Python 3.12 while some edge 
 - the 0.4 line: LeRobot 0.4.4 or newer 0.4.x, on Python 3.10 or newer,
 - the 0.7 line: LeRobot 0.7.x, on Python 3.12 or newer.
 
-``pip install 'arm-lab[lerobot]'`` picks the line from the Python version. LeRobot does not run
+The ``lerobot`` extra of arm-lab picks the line from the Python version. LeRobot does not run
 on Python 3.14 yet (its config parser, draccus, fails there: huggingface/lerobot#4509), so real
 arms need Python 3.13 or older; the mock device and ``armlab connect`` work on any version.
 
@@ -53,7 +53,7 @@ LINES = (
 )
 MAX_PYTHON = (3, 13)  # newest Python LeRobot runs on (see the module docstring)
 RECOMMENDED_PYTHON = "3.12"
-INSTALL_HINT = "pip install 'arm-lab[lerobot]'"
+INSTALL_HINT = "pip install 'arm-lab[lerobot] @ git+https://github.com/mlihgenel/arm-lab.git'"
 
 
 def _release(version: str) -> tuple[int, int, int] | None:

@@ -297,7 +297,7 @@ def test_attach_disconnect_writes_partial_report_and_exits_nonzero(tmp_path, mon
 
         def get(self, path: str) -> dict:
             if path == "/api/config":
-                return {"name": "orin", "cameras": {}}
+                return {"name": "jetson", "cameras": {}}
             if path == "/api/status":
                 return {
                     "versions": {"agent": "0.1", "lerobot": "0.4.4"},
@@ -367,7 +367,7 @@ def test_collect_disconnect_note_includes_http_status_without_body(tmp_path):
     class HttpErrClient:
         def get(self, path: str) -> dict:
             if path == "/api/config":
-                return {"name": "orin", "cameras": {}}
+                return {"name": "jetson", "cameras": {}}
             if path == "/api/status":
                 return {
                     "versions": {"agent": "0.1", "lerobot": None},

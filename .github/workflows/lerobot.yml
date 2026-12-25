@@ -31,7 +31,7 @@ on:
       - "tests/test_preload.py"
       - "tests/test_targets.py"
       - "tests/test_unplug.py"
-      - "tests/test_r3_fixes.py"
+      - "tests/test_data_integrity.py"
       - "tests/test_episodes*.py"
       - "tests/test_clips.py"
       - "tests/episode_fixture.py"
@@ -61,7 +61,7 @@ on:
       - "tests/test_preload.py"
       - "tests/test_targets.py"
       - "tests/test_unplug.py"
-      - "tests/test_r3_fixes.py"
+      - "tests/test_data_integrity.py"
       - "tests/test_episodes*.py"
       - "tests/test_clips.py"
       - "tests/episode_fixture.py"
@@ -102,7 +102,7 @@ jobs:
       - run: >
           uv run pytest -q tests/test_lerobot_recording.py tests/test_lerobot_durability.py
           tests/test_hub.py tests/test_targets.py tests/test_lerobot_compat.py tests/test_unplug.py
-          tests/test_r3_fixes.py tests/test_hub_revision.py tests/test_preload.py
+          tests/test_data_integrity.py tests/test_hub_revision.py tests/test_preload.py
           tests/test_lerobot_policy.py tests/test_policymodels.py tests/test_episodes.py
           tests/test_clips.py tests/test_episodes_api.py tests/test_episodes_lerobot.py
       # Can the 0.7 line train on a dataset recorded with 0.4 (a Jetson on Python 3.10)?

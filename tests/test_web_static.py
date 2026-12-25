@@ -213,7 +213,7 @@ context.verify(assert, sent).catch((err) => { console.error(err); process.exitCo
 
 def test_heartbeat_does_not_run_on_a_timer():
     """Background tabs throttle timers (Chrome: once a minute); a setInterval ping let the agent
-    drop the socket every ~13 s while the panel sat in a hidden tab (Orin run, 10.12.2026)."""
+    drop the socket every ~13 s while the panel sat in a hidden tab."""
     js = panel_js()
     assert "setInterval(" not in js
     onmessage = js[js.index("ws.onmessage") : js.index("ws.onclose")]

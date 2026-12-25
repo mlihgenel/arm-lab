@@ -1,4 +1,4 @@
-"""Read-only control-loop benchmark (P5.1): mock by default, or attach to a running agent.
+"""Read-only control-loop benchmark: mock by default, or attach to a running agent.
 
 Never sends motion, recording, delete, or control-take commands. With ``--attach``, the operator
 drives phases (idle, teleop, recording, saving) from the panel while this command only reads

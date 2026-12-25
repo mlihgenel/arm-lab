@@ -1,4 +1,5 @@
-"""A dataset recorded with LeRobot 0.4 (tests/fixtures/lr044_tiny) trains with the 0.7 line.
+"""A dataset recorded with LeRobot 0.4 (tests/fixtures/lr044_tiny, made by
+scripts/make-lr044-fixture.py) trains with the 0.7 line.
 
 Needs LeRobot's training packages (``lerobot[training]``): skipped without them.
 """

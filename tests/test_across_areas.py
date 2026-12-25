@@ -1,4 +1,4 @@
-"""Fixes from the last cross-area review: things that only go wrong when two areas meet."""
+"""Things that only go wrong when two areas meet."""
 
 from __future__ import annotations
 

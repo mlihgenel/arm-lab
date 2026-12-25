@@ -48,7 +48,7 @@ log = logging.getLogger("armlab.setup")
 ROLES = ("follower", "leader")
 # macOS shows its camera-permission box during the first open and waits for the user.
 PROBE_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 8.0
-CALIB_READ_TIMEOUT_S = 45.0  # LeRobot's import alone takes ~10 s on the Orin
+CALIB_READ_TIMEOUT_S = 45.0  # LeRobot's import alone takes ~10 s on a Jetson Orin
 DETECT_TIMEOUT_S = 40.0 if sys.platform == "darwin" else 20.0  # one camera, all its modes
 PORT_RETURN_TIMEOUT_S = 3.0  # USB-serial re-enumeration on macOS/Linux/Windows
 PORT_REMOVE_TIMEOUT_S = 1.5  # brief wait if the user clicks before the OS drops the port

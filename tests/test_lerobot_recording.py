@@ -1,4 +1,4 @@
-"""Exercise the real writer when the Orin's LeRobot dependencies are installed."""
+"""Exercise the real writer when LeRobot is installed."""
 
 import json
 import subprocess

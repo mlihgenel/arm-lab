@@ -1,4 +1,4 @@
-"""CLI and consistency fixes from the full review (R5)."""
+"""The commands agree with each other, with the panel and with the examples."""
 
 from __future__ import annotations
 

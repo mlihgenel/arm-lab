@@ -1,4 +1,4 @@
-"""Guards found by the mutation audit (2026-12-14): each fails when the code it names is broken."""
+"""Each of these fails when the code it names is broken."""
 
 from __future__ import annotations
 

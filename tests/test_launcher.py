@@ -51,13 +51,13 @@ def _fake_started_agent(monkeypatch, on_start=lambda args: None):
 def test_ssh_aliases_read_text_only_and_skip_patterns_comments_and_negations(tmp_path):
     config = tmp_path / "ssh_config"
     config.write_text(
-        "Host orin jetson.lab\n  User x\nHost *\nHost -oProxyCommand=evil dev-?\n"
-        "  host Orin\nHost !bad ok_1\nHost lab # test rack\nHost=eq-host\n"
+        "Host jetson jetson.lab\n  User x\nHost *\nHost -oProxyCommand=evil dev-?\n"
+        "  host Jetson\nHost !bad ok_1\nHost lab # test rack\nHost=eq-host\n"
         'Host named !named\nHost \'quoted\' "also"\nMatch exec "touch /tmp/x"\n'
         "Include other_config\n"
     )
     assert launcher.ssh_aliases(config) == [
-        "orin", "jetson.lab", "Orin", "ok_1", "lab", "eq-host"
+        "jetson", "jetson.lab", "Jetson", "ok_1", "lab", "eq-host"
     ]  # fmt: skip
     assert launcher.ssh_aliases(tmp_path / "missing") == []
     assert not (tmp_path / "x").exists()
@@ -66,15 +66,15 @@ def test_ssh_aliases_read_text_only_and_skip_patterns_comments_and_negations(tmp
 def test_choices_show_devices_remotes_ssh_aliases_and_the_demo(cfg):
     (cfg / "config" / "devices").mkdir()
     (cfg / "config" / "devices" / "so101.yaml").write_text("name: so101\n")
-    (cfg / "config" / "remotes.yaml").write_text("orin:\n  ssh: me@orin.local\n")
+    (cfg / "config" / "remotes.yaml").write_text("jetson:\n  ssh: me@jetson.local\n")
     ssh = cfg / "ssh_config"
-    ssh.write_text("Host orin\nHost gpu-box\n")
+    ssh.write_text("Host jetson\nHost gpu-box\n")
     items = launcher.choices(ssh)
     got = [(c.kind, c.name, c.source) for c in items]
     assert ("local", "so101", "") in got
-    assert ("remote", "orin", "remotes.yaml") in got
+    assert ("remote", "jetson", "remotes.yaml") in got
     assert ("remote", "gpu-box", "ssh config") in got
-    assert got.count(("remote", "orin", "ssh config")) == 0  # a saved name hides its alias
+    assert got.count(("remote", "jetson", "ssh config")) == 0  # a saved name hides its alias
     assert got[-1] == ("demo", "mock", "")
     assert all(c.name != "mock" for c in items if c.kind == "local")
     # targets.yaml is where datasets go, not a device to open
@@ -124,10 +124,10 @@ def test_a_running_agent_for_the_same_device_is_reused(cfg, monkeypatch):
 def test_remote_hands_over_to_connect_with_the_chosen_name(cfg, monkeypatch):
     seen = []
     monkeypatch.setattr(remote, "run", lambda a: seen.append(a) or 0)
-    assert launcher.run(args(remote="orin", port=8001, local_port=8002)) == 0
+    assert launcher.run(args(remote="jetson", port=8001, local_port=8002)) == 0
     a = seen[0]
     assert (a.host, a.port, a.local_port, a.no_start, a.stop_on_exit) == (
-        "orin", 8001, 8002, False, False
+        "jetson", 8001, 8002, False, False
     )  # fmt: skip
 
 
@@ -233,14 +233,14 @@ def test_a_computer_without_a_device_offers_setup(cfg, monkeypatch):
 @pytest.mark.parametrize(
     "yaml_text",
     [
-        "orin:\n  ssh: [a, b]\n",
-        "orin:\n  device: [x]\n",
-        "orin:\n  port: nope\n",
-        "orin:\n  port: 70000\n",
-        "orin:\n  activate: [a]\n",
-        "orin: 5\n",
-        "orin:\n  ssh: -oProxyCommand=x\n",
-        "orin:\n  ssh: a b\n",
+        "jetson:\n  ssh: [a, b]\n",
+        "jetson:\n  device: [x]\n",
+        "jetson:\n  port: nope\n",
+        "jetson:\n  port: 70000\n",
+        "jetson:\n  activate: [a]\n",
+        "jetson: 5\n",
+        "jetson:\n  ssh: -oProxyCommand=x\n",
+        "jetson:\n  ssh: a b\n",
         "42: {ssh: a}\n'42': {ssh: b}\n",
     ],
 )
@@ -249,7 +249,7 @@ def test_bad_remote_profiles_are_errors_in_both_the_menu_and_connect(cfg, capsys
     assert launcher.run(args(list=True)) == 2
     assert "remotes.yaml" in capsys.readouterr().err
     connect = argparse.Namespace(
-        host="orin", remote_env=None, device=None, port=None, local_port=None,
+        host="jetson", remote_env=None, device=None, port=None, local_port=None,
         no_start=False, stop_on_exit=False, no_browser=True,
     )  # fmt: skip
     assert remote.run(connect) == 2
@@ -266,7 +266,7 @@ def test_a_numeric_profile_name_means_the_same_in_the_menu_and_in_connect(cfg):
 
 
 def test_connect_refuses_a_remote_agent_that_runs_another_device(cfg, monkeypatch, capsys):
-    (cfg / "config" / "remotes.yaml").write_text("orin:\n  device: so101\n")
+    (cfg / "config" / "remotes.yaml").write_text("jetson:\n  device: so101\n")
     calls = []
     monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/ssh")
     monkeypatch.setattr(remote, "_port_free", lambda port: True)
@@ -283,7 +283,7 @@ def test_connect_refuses_a_remote_agent_that_runs_another_device(cfg, monkeypatc
     )
     monkeypatch.setattr(remote.subprocess, "Popen", lambda argv: pytest.fail("a tunnel was opened"))
     connect = argparse.Namespace(
-        host="orin", remote_env=None, device=None, port=None, local_port=None,
+        host="jetson", remote_env=None, device=None, port=None, local_port=None,
         no_start=False, stop_on_exit=False, no_browser=True,
     )  # fmt: skip
     assert remote.run(connect) == 1

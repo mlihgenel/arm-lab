@@ -9,8 +9,8 @@ Frames are picked by capture timestamp, not by a wall-clock timer: the thread pe
 ``preview.fps`` interval (minus a jitter tolerance) after the previous one. A free-running timer
 beats against the camera clock and produces uneven gaps; this does not.
 
-OpenCV is imported lazily: it is present on the Orin and in the Mac dev extra, but it is not a hard
-dependency (pip would fight the Orin's numpy pin).
+OpenCV is imported lazily: LeRobot and the `sim` and `dev` extras bring it, but it is not a hard
+dependency (pip would fight the numpy pin of a Jetson).
 """
 
 from __future__ import annotations

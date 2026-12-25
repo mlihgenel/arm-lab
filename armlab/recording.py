@@ -828,7 +828,7 @@ def mock_dataset_factory(
 # ---------------------------------------------------------------- LeRobot backend
 
 
-# libx264 settings for episode encoding on the Orin. LeRobot 0.4's encode_video_frames only
+# libx264 settings for episode encoding on a Jetson Orin. LeRobot 0.4's encode_video_frames only
 # passes g/crf (preset is libsvtav1-only), so x264 ran its "medium" preset on all 6 cores while
 # the arm was being tele-operated. Same output format (h264, yuv420p, g=2, crf=30), cheaper preset.
 # LeRobot 0.7 takes these as encoder settings; 0.4 needs the patched encoder below.
@@ -854,7 +854,7 @@ def _encode_video_frames(
     X264_OPTIONS for h264; every other codec goes to the original function unchanged.
 
     ``newer`` takes arguments added within the 0.4 line: the 0.4.4 release passes
-    ``encoder_threads``, a February 2026 source checkout (on the Orin) does not. For h264 the
+    ``encoder_threads``, a February 2026 source checkout (on a Jetson Orin) does not. For h264 the
     thread count comes from X264_OPTIONS."""
     import glob
 

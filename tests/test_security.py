@@ -1,4 +1,4 @@
-"""Regressions found while reviewing the security fixes (Codex, 2026-12-14)."""
+"""Pairing, pages from other sites and other ways in that must stay closed."""
 
 from __future__ import annotations
 

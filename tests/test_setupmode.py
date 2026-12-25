@@ -546,8 +546,8 @@ def test_check_calibration_over_http_needs_a_role(client):
 
 # ------------------------------------------------------------------------------ update a device
 
-ORIN_LIKE = """# hand-written device file
-name: orin-so101
+HAND_WRITTEN = """# hand-written device file
+name: bench-so101
 robot: # follower
   type: so101_follower
   id: my_follower
@@ -573,7 +573,7 @@ cameras:
 loop: {teleop_hz: 60, record_hz: 30, idle_hz: 10, health_every_n: 30}
 record: {vcodec: h264, batch_encoding_size: 1, image_writer_threads_per_camera: 4}
 datasets:
-  write_root: ~/robot-lab/data/datasets
+  write_root: ~/robots/datasets
   read_roots: [~/elsewhere/lerobot-data]
 server: {host: 127.0.0.1, port: 8000}
 """
@@ -582,13 +582,13 @@ server: {host: 127.0.0.1, port: 8000}
 @pytest.fixture
 def orin_like(dirs):
     paths.devices_dir().mkdir(parents=True, exist_ok=True)
-    path = paths.devices_dir() / "orin-so101.yaml"
-    path.write_text(ORIN_LIKE)
+    path = paths.devices_dir() / "bench-so101.yaml"
+    path.write_text(HAND_WRITTEN)
     return path
 
 
 def update(wizard, **extra):
-    body = {"name": "orin-so101", "update": True, "follower_id": "my_follower",
+    body = {"name": "bench-so101", "update": True, "follower_id": "my_follower",
             "leader_id": "my_leader", "cameras": []} | extra  # fmt: skip
     return wizard.save(body)
 
@@ -601,14 +601,14 @@ def test_updating_changes_ports_ids_and_keeps_every_other_setting(wizard, orin_l
     assert data["robot"]["usb_serial"] == "MOCK-F-0001"
     assert data["teleop"]["id"] == "my_leader"
     # untouched: what setup does not know
-    assert data["datasets"]["write_root"] == "~/robot-lab/data/datasets"
+    assert data["datasets"]["write_root"] == "~/robots/datasets"
     assert data["datasets"]["read_roots"] == ["~/elsewhere/lerobot-data"]
     assert data["loop"]["teleop_hz"] == 60 and data["record"]["vcodec"] == "h264"
     assert data["cameras"]["front"]["fourcc"] == "YUYV"  # no camera chosen: cameras untouched
     assert data["robot"]["max_relative_target"] == 10
     # a backup with the comments, and what changed
     backup = Path(out["backup"])
-    assert backup.read_text() == ORIN_LIKE and backup.name.startswith("orin-so101.yaml.bak-")
+    assert backup.read_text() == HAND_WRITTEN and backup.name.startswith("bench-so101.yaml.bak-")
     assert "teleop.id" in out["changed"] and "loop.teleop_hz" not in out["changed"]
     from armlab.config import load_device
 
@@ -677,21 +677,21 @@ def test_an_update_that_would_not_load_is_never_written(wizard, orin_like, monke
     monkeypatch.setattr(armlab.config, "parse_device", broken)
     with pytest.raises(WizardError, match="would not load"):
         update(wizard)
-    assert orin_like.read_text() == ORIN_LIKE
+    assert orin_like.read_text() == HAND_WRITTEN
 
 
 def test_devices_lists_the_device_of_these_arms_first(wizard, orin_like, dirs):
     find_both(wizard)
     (paths.devices_dir() / "other.yaml").write_text(
-        ORIN_LIKE.replace("orin-so101", "other")
+        HAND_WRITTEN.replace("bench-so101", "other")
         .replace("/dev/old-follower", "/dev/mock-follower")
         .replace("/dev/old-leader", "/dev/mock-leader")
     )
     out = wizard.devices()
     names = [(d["name"], d["same_arms"]) for d in out["devices"]]
-    assert names == [("other", True), ("orin-so101", False)]
+    assert names == [("other", True), ("bench-so101", False)]
     # one arm in common (a replugged follower kept its serial) is enough
-    orin_like.write_text(ORIN_LIKE.replace('"OLD-F"', '"MOCK-F-0001"'))
+    orin_like.write_text(HAND_WRITTEN.replace('"OLD-F"', '"MOCK-F-0001"'))
     assert [d["same_arms"] for d in wizard.devices()["devices"]] == [True, True]
     assert out["devices"][1]["ids"] == ["my_follower", "leader"]
 
@@ -702,7 +702,7 @@ def test_updating_keeps_a_calibration_folder_that_holds_the_chosen_files(wizard,
     own = dirs / "somewhere" / "calibration"
     write(own, "follower", "my_follower", MOTORS)
     write(own, "leader", "my_leader", MOTORS)
-    orin_like.write_text(ORIN_LIKE.replace("~/somewhere/calibration", str(own)))
+    orin_like.write_text(HAND_WRITTEN.replace("~/somewhere/calibration", str(own)))
     find_both(wizard)
     out = update(wizard)
     assert "calibration_dir" not in out["changed"]
@@ -796,10 +796,10 @@ def test_a_match_in_the_updated_devices_own_folder_is_not_copied(wizard, bench, 
     own = dirs / "own"
     write(own, "follower", "my_follower", bench.read_motors("follower", "/dev/mock-follower", None))
     write(own, "leader", "my_leader", bench.read_motors("leader", "/dev/mock-leader", None))
-    orin_like.write_text(ORIN_LIKE.replace("~/somewhere/calibration", str(own)))
+    orin_like.write_text(HAND_WRITTEN.replace("~/somewhere/calibration", str(own)))
     find_both(wizard)
     for role in ("follower", "leader"):
-        assert wizard.check_calibration(role)["files"][0]["source"] == "device orin-so101"
+        assert wizard.check_calibration(role)["files"][0]["source"] == "device bench-so101"
     out = update(wizard)
     assert out["copied"] == []
     assert yaml.safe_load(orin_like.read_text())["calibration_dir"] == str(own)

@@ -2,7 +2,7 @@
 
 No extra dependency: the agent's own CPU time comes from ``os.times()`` (all threads, so the
 preview encoder and the web server are included). The device total comes from ``/proc/stat`` on
-Linux (the Orin, a Raspberry Pi); elsewhere (the Mac dev box) it is ``None``.
+Linux (a Jetson, a Raspberry Pi); elsewhere it is ``None``.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def hottest_temp_c(root: Path = SYSFS_ROOT) -> float | None:
     """Hottest processor sensor in deg C under ``root`` (``/sys``), else None.
 
     Thermal zones are chosen by their ``type`` and hwmon chips by their ``name`` (``cpu``, ``soc``,
-    ``tj``, ``gpu``, ``coretemp`` ...). Linux only (the Orin, a Raspberry Pi); elsewhere the files
+    ``tj``, ``gpu``, ``coretemp`` ...). Linux only (a Jetson, a Raspberry Pi); elsewhere the files
     do not exist. Never raises and never runs a subprocess.
     """
     try:

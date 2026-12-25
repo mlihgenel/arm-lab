@@ -27,7 +27,7 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "config").mkdir()
     (tmp_path / ".ssh").mkdir()
-    (tmp_path / ".ssh" / "config").write_text("Host orin\n", encoding="utf-8")
+    (tmp_path / ".ssh" / "config").write_text("Host jetson\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setattr(oscompat, "port_free", lambda port: True)
@@ -181,7 +181,7 @@ def test_lists_the_terminal_choices_without_local_paths(cfg, monkeypatch, window
     data = client.get("/api/choices").json()
     ids = [c["id"] for c in data["choices"]]
     assert ids == [launcher_id(c) for c in launcher.choices()]
-    assert "remote:orin" in ids and "demo:mock" in ids
+    assert "remote:jetson" in ids and "demo:mock" in ids
     assert str(cfg) not in str(data)
     assert data["current"] is None
 
@@ -215,13 +215,13 @@ def test_remote_tunnel_is_owned_closed_on_close_and_on_shutdown(cfg, monkeypatch
     fake = FakeRemote(monkeypatch)
     controller = web.Controller()
     client = paired(controller)
-    assert client.post("/api/open", json={"id": "remote:orin"}).json()["url"].endswith("#pair=t1")
-    assert fake.opened == ["orin"] and not fake.tunnels[0].closed
-    again = client.post("/api/open", json={"id": "remote:orin"}).json()
-    assert again["url"].endswith("#pair=fresh1") and fake.opened == ["orin"]
+    assert client.post("/api/open", json={"id": "remote:jetson"}).json()["url"].endswith("#pair=t1")
+    assert fake.opened == ["jetson"] and not fake.tunnels[0].closed
+    again = client.post("/api/open", json={"id": "remote:jetson"}).json()
+    assert again["url"].endswith("#pair=fresh1") and fake.opened == ["jetson"]
     assert client.post("/api/close", json={}).status_code == 200
     assert fake.tunnels[0].closed and controller.current is None
-    client.post("/api/open", json={"id": "remote:orin"})
+    client.post("/api/open", json={"id": "remote:jetson"})
     controller.shutdown()
     assert fake.tunnels[1].closed
 
@@ -230,7 +230,7 @@ def test_a_recording_remote_keeps_its_tunnel(cfg, fake_local, monkeypatch):
     """Closing the last panel connection makes the agent discard the episode in progress."""
     fake = FakeRemote(monkeypatch)
     client = paired(web.Controller())
-    client.post("/api/open", json={"id": "remote:orin"})
+    client.post("/api/open", json={"id": "remote:jetson"})
     for recording in (True, None):  # recording, or its state cannot be read
         fake.recording = recording
         assert client.post("/api/close", json={}).status_code == 409
@@ -246,13 +246,13 @@ def test_a_recording_remote_keeps_its_tunnel(cfg, fake_local, monkeypatch):
 def test_a_failed_open_leaves_nothing_owned(cfg, monkeypatch):
     @contextlib.contextmanager
     def refused(args, *, web=False):
-        raise LaunchError("Device unknown on orin; cannot verify requested device.")
+        raise LaunchError("Device unknown on jetson; cannot verify requested device.")
         yield
 
     monkeypatch.setattr(remote, "open_connection", refused)
     controller = web.Controller()
     client = paired(controller)
-    reply = client.post("/api/open", json={"id": "remote:orin"})
+    reply = client.post("/api/open", json={"id": "remote:jetson"})
     assert reply.status_code == 400 and "Device unknown" in reply.json()["error"]
     assert controller.current is None
 
@@ -268,7 +268,7 @@ def test_one_open_at_a_time(cfg, monkeypatch):
 
     monkeypatch.setattr(remote, "open_connection", slow)
     controller = web.Controller()
-    worker = threading.Thread(target=controller.open, args=("remote:orin",))
+    worker = threading.Thread(target=controller.open, args=("remote:jetson",))
     worker.start()
     assert entered.wait(5)
     with pytest.raises(LaunchError) as busy:
@@ -318,7 +318,7 @@ def test_a_failed_open_is_not_remembered(cfg, monkeypatch):
 
 def test_labels_do_not_repeat_the_heading_they_are_listed_under(cfg):
     labels = {c["id"]: c["label"] for c in web.Controller().listing()["choices"]}
-    assert labels["remote:orin"] == "orin"
+    assert labels["remote:jetson"] == "jetson"
     assert labels["demo:mock"] == "Demo with mock arms"
     assert "This Computer" not in str(labels)
 
