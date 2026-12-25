@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { api } from "../api/http";
+import { parseRoute } from "../routes";
 import { text } from "../text/en";
 import { blockedWhy } from "./datasetRules";
+import { tellsItself } from "./jobNews";
 import { submitJob } from "./jobs";
 import { usePanel } from "./panel";
 import { loadDatasets, useRecording, type Dataset } from "./recording";
@@ -265,6 +267,7 @@ export async function startMerge(name: string): Promise<string> {
     throw new Error(text.datasets.merge.unchecked);
   }
   const id = await submitJob("merge_datasets", name, undefined, { datasets: payload });
+  if (parseRoute(location.hash).page === "datasets") tellsItself.set(id, "done"); // before the first list with it can come
   clearMergeSelection();
   useDatasets.setState({ mergeJobId: id, mergeJobName: name });
   return id;

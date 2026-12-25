@@ -74,7 +74,7 @@ async function call(step: "start" | "home" | "finish" | "save" | "cancel", body?
     pendingAttempt = { attempt: newAttempt(), stops: usePanel.getState().status?.stops ?? 0 };
     payload = { ...body, ...pendingAttempt };
     setSetup({ limp: true });
-  }
+  } else if (step !== "cancel" && get().status?.attempt) payload = { ...body, attempt: get().status!.attempt }; // late, it must not reach the next one
   try {
     const status = await api<Calibrating>(`/api/setup/calibrate/${step}`, { method: "POST", body: payload, timeout: 60_000 });
     if (mine !== session) return;

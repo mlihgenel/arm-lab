@@ -704,42 +704,57 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             "calibrate_start", str(body.get("role", "")), attempt, body.get("stops")
         )
 
+    async def attempt_of(request: Request) -> str | None | JSONResponse:
+        """The optional `attempt` of a request whose body may be empty, or the refusal."""
+        raw = await request.body()
+        if not raw.strip():
+            return None
+        mode = runtime.mode_info()
+        if not mode["setup"] or mode["transitioning"]:
+            raise RuntimeConflict("The agent is not ready for setup requests.")
+        try:
+            body = _parse_json(raw)
+        except ValueError:
+            return _json({"ok": False, "error": "the request is not valid JSON"}, 400)
+        if not isinstance(body, dict):
+            return _json({"ok": False, "error": "the request must be a JSON object"}, 400)
+        raw_attempt = body.get("attempt")
+        if raw_attempt is not None and not isinstance(raw_attempt, str):
+            return _json({"ok": False, "error": "attempt must be a string"}, 400)
+        return raw_attempt
+
     @app.post("/api/setup/calibrate/home")
-    async def setup_calibrate_home() -> JSONResponse:
-        return await wizard_answer("calibrate_home")
+    async def setup_calibrate_home(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
+        return await wizard_answer("calibrate_home", attempt)
 
     @app.post("/api/setup/calibrate/finish")
-    async def setup_calibrate_finish() -> JSONResponse:
-        return await wizard_answer("calibrate_finish")
+    async def setup_calibrate_finish(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
+        return await wizard_answer("calibrate_finish", attempt)
 
     @app.post("/api/setup/calibrate/save")
     async def setup_calibrate_save(request: Request) -> JSONResponse:
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
         try:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
         return await wizard_answer(
-            "calibrate_save", str(body.get("id", "")), body.get("overwrite") is True
+            "calibrate_save", str(body.get("id", "")), body.get("overwrite") is True, attempt
         )
 
     @app.post("/api/setup/calibrate/cancel")
     async def setup_calibrate_cancel(request: Request) -> JSONResponse:
-        raw = await request.body()
-        attempt: str | None = None
-        if raw.strip():
-            mode = runtime.mode_info()
-            if not mode["setup"] or mode["transitioning"]:
-                raise RuntimeConflict("The agent is not ready for setup requests.")
-            try:
-                body = _parse_json(raw)
-            except ValueError:
-                return _json({"ok": False, "error": "the request is not valid JSON"}, 400)
-            if not isinstance(body, dict):
-                return _json({"ok": False, "error": "the request must be a JSON object"}, 400)
-            raw_attempt = body.get("attempt")
-            if raw_attempt is not None and not isinstance(raw_attempt, str):
-                return _json({"ok": False, "error": "attempt must be a string"}, 400)
-            attempt = raw_attempt
+        attempt = await attempt_of(request)
+        if isinstance(attempt, JSONResponse):
+            return attempt
         return await wizard_answer("calibrate_cancel", "Cancelled", attempt)
 
     @app.get("/api/setup/calibrate/status")

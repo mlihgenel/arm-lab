@@ -26,7 +26,7 @@ export function watchFinishedJobs(): () => void {
     const ended = jobs.filter((job) => !isJobActive(job));
     const news = seen ? ended.filter(({ id }) => !seen!.has(id)) : [];
     seen = new Set([...(seen ?? []), ...ended.map(({ id }) => id)]);
-    if (parseRoute(location.hash).page === "activity") return;
+    if (parseRoute(location.hash).page === "activity") { for (const { id } of news) told.add(id); return; } // seen there
     for (const { id, kind, state, dataset } of news) {
       const own = tellsItself.get(id);
       if (own === "all" || own === state) continue;

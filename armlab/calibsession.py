@@ -212,11 +212,13 @@ class Session:
 
     # ------------------------------------------------------------------ steps
 
-    def start(self) -> None:
-        """Open the bus, torque off, position mode. The follower goes limp here."""
+    def start(self, go_on: Callable[[], None] = lambda: None) -> None:
+        """Open the bus, torque off, position mode. The follower goes limp here, unless ``go_on``
+        raises: somebody stopped it while the bus was opened, which can take seconds."""
         try:
             self.opened = True  # even a partial open must be closed on failure
             self._bus.open()
+            go_on()
             self._bus.prepare()
             self.ids = self._bus.motor_ids()
         except Exception as exc:

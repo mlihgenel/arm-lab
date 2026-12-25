@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { resetDatasetsState, useDatasets } from "../../state/datasets";
+import { resetDatasetsState, startMerge, useDatasets } from "../../state/datasets";
 import { tellsItself, watchFinishedJobs } from "../../state/jobNews";
 import { loadJobs, resetJobs } from "../../state/jobs";
 import { usePanel } from "../../state/panel";
@@ -239,6 +239,46 @@ describe("Datasets list and merge", () => {
     off();
     expect(usePanel.getState().notices.map(({ text }) => text)).toEqual(["Merge datasets finished: pencil"]);
     expect(location.hash).toBe("#/datasets");
+  });
+
+  test("a merge that was seen to end on Activity is not told again", async () => {
+    let state = "running";
+    mockBaseApi((url) => (url === "/api/jobs" ? json({ ok: true, jobs: [{ id: "m2", kind: "merge_datasets", dataset: "pencil", state, progress: null, phase: null, message: null }] }) : null));
+    const off = watchFinishedJobs();
+    useDatasets.setState({ mergeJobId: "m2", mergeJobName: "pencil" });
+    location.hash = "#/activity";
+    await loadJobs();
+    state = "done";
+    await loadJobs();
+    location.hash = "#/datasets";
+    renderDatasets();
+    await waitFor(() => expect(useDatasets.getState().mergeJobId).toBeNull());
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    off();
+    expect(usePanel.getState().notices).toEqual([]);
+    expect(location.hash).toBe("#/datasets");
+  });
+
+  test("a merge that ends at once still opens the new dataset", async () => {
+    let started = false;
+    mockBaseApi((url, options) => {
+      if (url !== "/api/jobs") return null;
+      if (options?.method === "POST") { started = true; return json({ ok: true, id: "m3" }, 202); }
+      return json({ ok: true, jobs: started ? [{ id: "m3", kind: "merge_datasets", dataset: "pencil", state: "done", progress: 1, phase: null, message: null }] : [] });
+    });
+    location.hash = "#/datasets";
+    await loadJobs();
+    const off = watchFinishedJobs();
+    await loadJobs();
+    renderDatasets();
+    await screen.findByLabelText("Select pencil to merge");
+    await act(async () => {
+      useDatasets.setState({ selectedIds: ["id-pencil", "id-cube"], mergePlanIds: ["id-pencil", "id-cube"], mergeSources: { "id-pencil": "real", "id-cube": "real" }, mergePlan: { ok: true, episodes: 1, frames: 1, bytes: 1, by_source: { real: 1 }, summary: "", blockers: [], problems: [], warnings: [], ask: [] } });
+      await startMerge("pencil");
+    });
+    await waitFor(() => expect(location.hash).toBe("#/datasets/id-pencil"));
+    off();
+    expect(usePanel.getState().notices.map(({ source }) => source)).toEqual(["merge"]);
   });
 
   test("jobs that ended before the page was opened do not load the list again", async () => {

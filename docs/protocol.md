@@ -496,7 +496,8 @@ delays are 1, 2 and then 5 s.
 ## Live pictures and joints (`/ws/live`)
 
 A second WebSocket with the same origin, cookie and tab checks as `/ws`. It is **not** a heartbeat:
-control of the arm depends on `/ws` alone, and the arm stops when that one closes.
+control of the arm depends on `/ws` alone. When that one closes, a running model stops at once, a
+recording ends after a short wait for the panel to return, and teleop goes on (`docs/usage.md`).
 
 The client says what it wants to see, as JSON of at most 4 KB. Each message replaces the one
 before, and `{}` ends everything:

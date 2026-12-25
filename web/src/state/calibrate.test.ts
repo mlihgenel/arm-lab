@@ -348,3 +348,11 @@ test("a start says how many stops were known, so that one which comes after a st
   expect(vi.mocked(fetch).mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith(STATUS)).at(-1)).toContain("stops=3");
   expect(useSetup.getState().limp).toBe(false);
 });
+test("each later step names the calibration that it belongs to", async () => {
+  openCalibration("leader"); setCalibration({ held: true });
+  agent.answer[START] = { ...session("ready"), attempt: "mine" };
+  await calibrateNext(joints);
+  agent.answer["/api/setup/calibrate/home"] = { ...session("recording"), attempt: "mine" };
+  await calibrateNext(joints);
+  expect(agent.posts.at(-1)).toEqual({ path: "/api/setup/calibrate/home", body: { attempt: "mine" } });
+});

@@ -833,10 +833,18 @@ class Wizard:
         with self._calibration_lock:
             # A stop counts first and then waits for this lock: it is seen here, or it ends the
             # session that begins here.
-            if stops is not None and stops != self.stop_count():
+            known = self.stop_count() if stops is None else stops
+
+            def go_on() -> None:
+                if self.stop_count() != known:
+                    raise WizardError("A stop came first: the calibration did not begin.")
+
+            try:
+                go_on()
+            except WizardError:
                 if key is not None:
                     self._record_attempt(self._cancelled_attempts, key)
-                raise WizardError("A stop came first: the calibration did not begin.")
+                raise
             if key is not None:
                 if key in self._cancelled_attempts:
                     raise WizardError("this calibration start was cancelled")
@@ -860,7 +868,7 @@ class Wizard:
                 self._session = session
                 self._session_attempt = key
                 try:
-                    session.start()
+                    session.start(go_on)
                 except calibsession.CalibrationError as exc:
                     self._end_session()
                     raise WizardError(str(exc)) from exc
@@ -879,7 +887,7 @@ class Wizard:
         return self._session
 
     def _step(self, call: Callable[[], Any]) -> dict[str, Any]:
-        session = self._current()
+        session, attempt = self._current(), self._session_attempt
         try:
             call()
         except calibsession.CalibrationError as exc:
@@ -888,20 +896,29 @@ class Wizard:
             raise WizardError(str(exc)) from exc
         if session.state in ("error", "saved", "cancelled"):
             self._end_session()
-        return session.status()
+        return {**session.status(), **({"attempt": attempt} if attempt else {})}
 
-    def calibrate_home(self) -> dict[str, Any]:
+    def _of(self, attempt: str | None) -> calibsession.Session:
+        """The running calibration. A late step of one that was stopped must not reach the next."""
+        session, key = self._current(), self._norm_attempt(attempt)
+        if key is not None and key != self._session_attempt:
+            raise WizardError("this step belongs to another calibration, which is over")
+        return session
+
+    def calibrate_home(self, attempt: str | None = None) -> dict[str, Any]:
         with self._calibration_lock:
-            return self._step(self._current().home)
+            return self._step(self._of(attempt).home)
 
-    def calibrate_finish(self) -> dict[str, Any]:
+    def calibrate_finish(self, attempt: str | None = None) -> dict[str, Any]:
         with self._calibration_lock:
-            return self._step(self._current().finish)
+            return self._step(self._of(attempt).finish)
 
-    def calibrate_save(self, calib_id: str, overwrite: bool = False) -> dict[str, Any]:
+    def calibrate_save(
+        self, calib_id: str, overwrite: bool = False, attempt: str | None = None
+    ) -> dict[str, Any]:
         with self._calibration_lock:
             root = calibfiles.lerobot_root()
-            session = self._current()
+            session = self._of(attempt)
             out = self._step(lambda: session.save(root, calib_id, overwrite=overwrite))
             self._matched[session.role] = {
                 calib_id: calibfiles.current_path(root, session.role, calib_id)

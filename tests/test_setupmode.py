@@ -1247,6 +1247,8 @@ def test_a_calibration_step_sent_before_a_stop_does_nothing_after_it(
         for bad in ("1", True, 1.5):
             r = c.post("/api/setup/calibrate/start", json={**start, "stops": bad})
             assert r.status_code == 400 and "stops" in r.json()["error"]
+            r = c.post("/api/setup/calibration/write", json={**write, "stops": bad})
+            assert r.status_code == 400 and "stops must be" in r.json()["error"]
         assert opened == []
 
         # Pressed again, after the stop was seen: that is a new decision.
@@ -1256,3 +1258,43 @@ def test_a_calibration_step_sent_before_a_stop_does_nothing_after_it(
         )
         assert again.status_code == 200 and opened == ["follower"]
         c.post("/api/setup/calibrate/cancel")
+
+
+def test_a_stop_while_the_bus_opens_keeps_the_arm_from_going_limp(wizard, bench, monkeypatch):
+    find_both(wizard)
+    done = []
+    plain = bench.calib_bus
+
+    def bus_of(*args):
+        bus = plain(*args)
+        real = bus.open
+
+        def open_while_stopped():
+            real()
+            wizard._stops.append("Emergency stop")  # it counts first, then waits for this start
+
+        bus.open = open_while_stopped
+        for name in ("prepare", "close"):
+            call = getattr(bus, name)
+            setattr(bus, name, lambda call=call, name=name: (done.append(name), call())[1])
+        return bus
+
+    monkeypatch.setattr(wizard, "_calib_bus", bus_of)
+    with pytest.raises(WizardError, match="top"):
+        wizard.calibrate_start("follower", "a1")
+    assert done == ["close"] and wizard._session is None
+    assert wizard.calibrate_status("a1")["attempt_done"] is True
+
+
+@pytest.mark.parametrize("step", ["home", "finish", "save"])
+def test_a_late_step_of_a_stopped_calibration_does_not_reach_the_next_one(client, wizard, step):
+    find_both(wizard)
+    url = "/api/setup/calibrate/"
+    client.post(url + "start", json={"role": "follower", "attempt": "first"})
+    client.post("/api/estop")
+    client.post(url + "start", json={"role": "follower", "attempt": "second"})
+    late = client.post(url + step, json={"attempt": "first", "id": "x"})
+    assert late.status_code == 400 and "another calibration" in late.json()["error"]
+    assert client.get(url + "status").json()["state"] == "ready"
+    assert client.post(url + "home", json={"attempt": "second"}).json()["state"] == "recording"
+    client.post(url + "cancel")
