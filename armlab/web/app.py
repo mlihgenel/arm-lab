@@ -886,6 +886,7 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
             device = worker.device
             spec = runtime.device_spec()
             generation = runtime.generation
+            ds_gen = runtime.datasets_generation
         if action == "folders":
             roots = imports.allowed_roots(device)
             if body.keys() - {"path"}:
@@ -920,9 +921,12 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
             except ValueError as exc:
                 return reply(409 if str(exc) == imports.TAKEN else 400, error=str(exc))
             with review_lock:
-                pinned = reviewed.get((key, body["approval"]))
-            if pinned is None:
+                entry = reviewed.get((key, body["approval"]))
+            if entry is None:
                 raise ReviewAgain("Review the source before adding it.")
+            reviewed_ds_gen, pinned = entry
+            if reviewed_ds_gen != ds_gen:
+                raise ReviewAgain("The dataset folder changed. Review it again.")
             source = pinned
         try:
             plan = imports.inspect(source, root, read_roots=cfg.read_roots)
@@ -940,7 +944,7 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
             if source.kind == "hub":
                 pinned = imports.Source("hub", repo_id=source.repo_id, revision=plan["revision"])
             with review_lock:
-                reviewed[key, plan["approval"]] = pinned
+                reviewed[key, plan["approval"]] = (ds_gen, pinned)
                 if len(reviewed) > 128:
                     reviewed.popitem(last=False)
             return reply(200, plan=plan)
@@ -961,6 +965,8 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
         with runtime.operation() as current:
             if current is not worker or runtime.generation != generation:
                 raise ReviewAgain("The device changed. Review it again.")
+            if runtime.datasets_generation != ds_gen:
+                raise ReviewAgain("The dataset folder changed. Review it again.")
             record = jobs.submit("import_" + source.kind, body["name"], params)
         return reply(202, id=record["id"])
 

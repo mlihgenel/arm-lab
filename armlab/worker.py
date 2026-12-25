@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from armlab import __version__, oscompat, preload, replay, serialports
+from armlab import __version__, oscompat, preload, replay, serialports, settings
 from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.extracameras import ExtraCameras
@@ -224,6 +224,7 @@ class _ApplySettings:
     """Internal request to apply LIVE settings on the control thread."""
 
     device: DeviceConfig
+    keys: frozenset[str] | None = None
 
 
 @dataclass
@@ -498,25 +499,33 @@ class Worker:
             return "The control worker is unresponsive."
         return self._live_state_refusal()
 
-    def apply_settings(self, device: DeviceConfig, *, timeout: float = COMMAND_STALE_S) -> None:
+    def apply_settings(
+        self,
+        device: DeviceConfig,
+        *,
+        keys: frozenset[str] | None = None,
+        timeout: float = COMMAND_STALE_S,
+    ) -> None:
         """Apply LIVE settings on the worker thread without disconnecting or restarting.
 
         Raises RuntimeError when a recording, model, replay, E-STOP or move is active.
         """
-        teleop_hz, record_hz = self.device.loop.teleop_hz, device.loop.record_hz
-        if record_hz <= 0 or record_hz > teleop_hz or teleop_hz % record_hz != 0:
-            raise ValueError(
-                f"loop.record_hz ({record_hz:g}) must divide loop.teleop_hz ({teleop_hz:g})"
-            )
+        wanted = settings.LIVE if keys is None else (frozenset(keys) & settings.LIVE)
+        if "loop.record_hz" in wanted:
+            teleop_hz, record_hz = self.device.loop.teleop_hz, device.loop.record_hz
+            if record_hz <= 0 or record_hz > teleop_hz or teleop_hz % record_hz != 0:
+                raise ValueError(
+                    f"loop.record_hz ({record_hz:g}) must divide loop.teleop_hz ({teleop_hz:g})"
+                )
         if self._quit.is_set():
             raise RuntimeError("The control worker is stopping.")
         if self._thread is None or threading.current_thread() is self._thread:
-            self._apply_settings_now(device)
+            self._apply_settings_now(device, wanted)
             return
         if self.snapshot().worker_stale:
             raise RuntimeError("The control worker is unresponsive.")
         fut: Future[None] = Future()
-        self._queue.put((_ApplySettings(device), fut))
+        self._queue.put((_ApplySettings(device, wanted), fut))
         self._wake.set()
         try:
             fut.result(timeout=timeout)
@@ -526,32 +535,82 @@ class Worker:
             # Already running on (or finished on) the control thread: return its real result.
             fut.result()
 
-    def _apply_settings_now(self, device: DeviceConfig) -> None:
-        """Apply LIVE fields in memory on the control thread (zero disk I/O)."""
+    def _apply_settings_now(self, device: DeviceConfig, keys: frozenset[str] | None = None) -> None:
+        """Apply requested LIVE fields in memory on the control thread (zero disk I/O),
+        rolling back all in-memory state if any step fails."""
         if reason := self._live_state_refusal():
             raise RuntimeError(reason)
-        updated = self.device.model_copy(
-            update={
-                "preview": device.preview.model_copy(deep=True),
-                "datasets": device.datasets.model_copy(deep=True),
-                "loop": self.device.loop.model_copy(update={"record_hz": device.loop.record_hz}),
-            }
+        wanted = settings.LIVE if keys is None else (keys & settings.LIVE)
+        if not wanted:
+            return
+        old_device = self.device
+        old_enc = (
+            self._preview_enc.normal_fps,
+            self._preview_enc.width,
+            self._preview_enc.quality,
         )
-        pv = updated.preview
-        pv_width = max(pv.width, 640) if updated.is_sim else pv.width
-        quality = max(pv.quality, SIM_PREVIEW_QUALITY) if updated.is_sim else pv.quality
-        self._preview_enc.configure(fps=pv.fps, width=pv_width, quality=quality)
-        self._extra_previews.configure(fps=pv.fps, width=pv_width, quality=quality)
-        old_root = self.device.datasets.write_root
-        self.device = updated
-        self._apply_preview()
-        if updated.datasets.write_root != old_root:
+        old_hub = (
+            self._extra_previews._fps,
+            self._extra_previews._width,
+            self._extra_previews._quality,
+        )
+        old_disk_state = (self._disk_at, self._disk_folder)
+        with self._lock:
+            old_disk_gen = self._disk_gen
+            old_disk_gb = self._disk_gb
+
+        pv_updates = {
+            key.split(".", 1)[1]: getattr(device.preview, key.split(".", 1)[1])
+            for key in wanted
+            if key.startswith("preview.")
+        }
+        ds_updates = {
+            key.split(".", 1)[1]: getattr(device.datasets, key.split(".", 1)[1])
+            for key in wanted
+            if key.startswith("datasets.")
+        }
+        loop_updates = {"record_hz": device.loop.record_hz} if "loop.record_hz" in wanted else {}
+        updates: dict[str, Any] = {}
+        if pv_updates:
+            updates["preview"] = old_device.preview.model_copy(update=pv_updates)
+        if ds_updates:
+            updates["datasets"] = old_device.datasets.model_copy(update=ds_updates)
+        if loop_updates:
+            updates["loop"] = old_device.loop.model_copy(update=loop_updates)
+        updated = old_device.model_copy(update=updates)
+
+        try:
+            if pv_updates:
+                pv = updated.preview
+                pv_width = max(pv.width, 640) if updated.is_sim else pv.width
+                quality = max(pv.quality, SIM_PREVIEW_QUALITY) if updated.is_sim else pv.quality
+                self._preview_enc.configure(fps=pv.fps, width=pv_width, quality=quality)
+                self._extra_previews.configure(fps=pv.fps, width=pv_width, quality=quality)
+            self.device = updated
+            if pv_updates:
+                self._apply_preview()
+            if updated.datasets.write_root != old_device.datasets.write_root:
+                with self._lock:
+                    self._disk_gen += 1
+                    self._disk_gb = None
+                self._disk_at = -DISK_CHECK_S
+                self._disk_folder = None
+            self._publish(force=True)
+        except Exception:
+            self.device = old_device
+            with contextlib.suppress(Exception):
+                self._preview_enc.configure(fps=old_enc[0], width=old_enc[1], quality=old_enc[2])
+            with contextlib.suppress(Exception):
+                self._extra_previews.configure(fps=old_hub[0], width=old_hub[1], quality=old_hub[2])
+            with contextlib.suppress(Exception):
+                self._apply_preview()
             with self._lock:
-                self._disk_gen += 1
-                self._disk_gb = None
-            self._disk_at = -DISK_CHECK_S
-            self._disk_folder = None
-        self._publish(force=True)
+                self._disk_gen = old_disk_gen
+                self._disk_gb = old_disk_gb
+            self._disk_at, self._disk_folder = old_disk_state
+            with contextlib.suppress(Exception):
+                self._publish(force=True)
+            raise
 
     def submit(self, cmd: Command) -> Future[Result]:
         fut: Future[Result] = Future()
@@ -758,10 +817,12 @@ class Worker:
             d.write_root, d.read_roots, sha, active_path=None if rec is None else rec.ds.path
         )
 
-    def _check_writable_dataset(self, name: str, expected: str | None) -> None:
+    def _check_writable_dataset(
+        self, name: str, expected: str | None, *, datasets: Any | None = None
+    ) -> None:
         if not NAME_RE.fullmatch(name):
             raise ValueError("not a writable dataset name")
-        config = self.device.datasets
+        config = datasets if datasets is not None else self.device.datasets
         path = Path(config.write_root).expanduser() / name
         if path.resolve() != path.parent.resolve() / name:
             raise DatasetConflict("cannot edit a linked dataset")
@@ -802,8 +863,9 @@ class Worker:
             # Looked at again with the name held: a recording that began since is seen now.
             if (self.recording_dataset() or "").casefold() == name.casefold():
                 raise RuntimeError("this dataset is being recorded")
-            self._check_writable_dataset(name, dataset_id)
-            return trash_dataset(self.device.datasets.write_root, name)
+            datasets = self.device.datasets
+            self._check_writable_dataset(name, dataset_id, datasets=datasets)
+            return trash_dataset(datasets.write_root, name)
 
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         """Check a job request and fill in the dataset's folder. Any thread; raises ValueError."""
@@ -1145,7 +1207,7 @@ class Worker:
                 continue
             if isinstance(cmd, _ApplySettings):
                 try:
-                    self._apply_settings_now(cmd.device)
+                    self._apply_settings_now(cmd.device, cmd.keys)
                 except Exception as exc:  # noqa: BLE001
                     if not fut.done():
                         fut.set_exception(exc)

@@ -557,7 +557,7 @@ def test_a_failed_apply_restores_the_file(agent, path, monkeypatch):
     before_rev = rev(path)
     before_fps = agent._worker.device.preview.fps
 
-    def boom(device):
+    def boom(device, **kwargs):
         raise RuntimeError("cannot apply now")
 
     monkeypatch.setattr(agent._worker, "apply_settings", boom)
@@ -698,3 +698,252 @@ def test_live_settings_during_teleop_has_no_late_ticks(agent, path, tmp_path, mo
     assert worst_late_ms < 25.0, f"late tick during live settings: {worst_late_ms:.1f} ms"
     assert worst_tick_ms < 25.0, f"slow tick during live settings: {worst_tick_ms:.1f} ms"
     assert agent.snapshot().state == State.TELEOP
+
+
+# ------------------------------------------------------------------ review 19 regressions
+
+
+def _make_tiny_dataset(root: Path, name: str, marker: str) -> str:
+    folder = root / name
+    (folder / "meta").mkdir(parents=True, exist_ok=True)
+    (folder / "meta" / "info.json").write_text(
+        json.dumps({"codebase_version": "v3.0", "marker": marker}), encoding="utf-8"
+    )
+    return recording.dataset_id(folder)
+
+
+def test_root_change_cannot_interleave_with_delete_dataset(agent, path, tmp_path, monkeypatch):
+    old_root = Path(agent._worker.device.datasets.write_root).expanduser()
+    new_root = tmp_path / "other_root"
+    old_root.mkdir(parents=True, exist_ok=True)
+    new_root.mkdir()
+    old_id = _make_tiny_dataset(old_root, "lift", "old")
+    new_id = _make_tiny_dataset(new_root, "lift", "new")
+    assert old_id != new_id
+    monkeypatch.setattr("armlab.dataset_import.allowed_roots", lambda device: [tmp_path.resolve()])
+
+    entered = threading.Event()
+    release = threading.Event()
+    trashed: list[tuple[Path, str]] = []
+    real_check = agent._worker._check_writable_dataset
+
+    def paused_check(name, expected, *args, **kwargs):
+        real_check(name, expected, *args, **kwargs)
+        entered.set()
+        release.wait(5)
+
+    def record_trash(root, name):
+        trashed.append((Path(root), name))
+        return Path(root) / ".trash" / name
+
+    monkeypatch.setattr(agent._worker, "_check_writable_dataset", paused_check)
+    monkeypatch.setattr("armlab.worker.trash_dataset", record_trash)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        deleting = pool.submit(agent.delete_dataset, "lift", old_id)
+        assert entered.wait(2)
+        with pytest.raises(RuntimeConflict):
+            agent.save_settings({"datasets.write_root": str(new_root)}, rev(path))
+        # E-STOP is never blocked by folder-change logic or ongoing operations.
+        assert isinstance(agent.request_estop("e-during-op").result(2), Ack)
+        release.set()
+        deleting.result(5)
+
+    assert trashed == [(old_root, "lift")]
+
+    # Defense in depth: even if worker.device changes mid-delete, trash uses the validated root.
+    trashed.clear()
+    entered.clear()
+    release.clear()
+
+    def swap_during_check(name, expected, *args, **kwargs):
+        real_check(name, expected, *args, **kwargs)
+        agent._worker.device = agent._worker.device.model_copy(
+            update={
+                "datasets": agent._worker.device.datasets.model_copy(
+                    update={"write_root": str(new_root)}
+                )
+            }
+        )
+
+    monkeypatch.setattr(agent._worker, "_check_writable_dataset", swap_during_check)
+    agent._worker.delete_dataset("lift", old_id)
+    assert trashed == [(old_root, "lift")]
+
+    # Reverse direction: while a root change is active, new operations are refused (409)
+    # without blocking E-STOP.
+    with agent._exclusive_live_root():
+        with pytest.raises(RuntimeConflict):
+            agent.delete_dataset("lift", old_id)
+        assert isinstance(agent.request_estop("e-during-root-change").result(2), Ack)
+
+
+def test_import_is_refused_when_write_root_changes_during_preview_or_inspect(
+    agent, path, client, tmp_path, monkeypatch
+):
+    from armlab import dataset_import as imports
+
+    source = tmp_path / "src_ds"
+    (source / "meta").mkdir(parents=True)
+    (source / "meta" / "info.json").write_text(
+        json.dumps(
+            {
+                "codebase_version": "v3.0",
+                "total_episodes": 1,
+                "total_frames": 10,
+                "fps": 30,
+                "features": {
+                    "observation.state": {"dtype": "float32", "shape": [6]},
+                    "action": {"dtype": "float32", "shape": [6]},
+                    "observation.images.front": {
+                        "dtype": "video",
+                        "shape": [480, 640, 3],
+                        "names": ["height", "width", "channels"],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    new_root = tmp_path / "new_import_root"
+    new_root.mkdir()
+    monkeypatch.setattr("armlab.dataset_import.allowed_roots", lambda device: [tmp_path.resolve()])
+    submitted: list[tuple] = []
+    monkeypatch.setattr(
+        agent.jobs, "submit", lambda *a, **k: submitted.append((a, k)) or {"id": "j"}
+    )
+
+    # Case A: write_root changes between preview and start.
+    prev = client.post("/api/import/preview", json={"source": "folder", "path": str(source)})
+    assert prev.status_code == 200, prev.text
+    approval = prev.json()["plan"]["approval"]
+    assert (
+        agent.save_settings({"datasets.write_root": str(new_root)}, rev(path))["applied"] == "live"
+    )
+    res = client.post(
+        "/api/import",
+        json={"source": "folder", "path": str(source), "name": "imp1", "approval": approval},
+    )
+    assert res.status_code == 409 and res.json().get("review") is True
+    assert submitted == []
+
+    # Case B: write_root changes DURING inspect of POST /api/import.
+    second_root = tmp_path / "second_import_root"
+    second_root.mkdir()
+    prev2 = client.post("/api/import/preview", json={"source": "folder", "path": str(source)})
+    assert prev2.status_code == 200, prev2.text
+    approval2 = prev2.json()["plan"]["approval"]
+
+    real_inspect = imports.inspect
+    entered = threading.Event()
+    release = threading.Event()
+
+    def paused_inspect(*args, **kwargs):
+        plan = real_inspect(*args, **kwargs)
+        entered.set()
+        release.wait(5)
+        return plan
+
+    monkeypatch.setattr(imports, "inspect", paused_inspect)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(
+            client.post,
+            "/api/import",
+            json={"source": "folder", "path": str(source), "name": "imp2", "approval": approval2},
+        )
+        assert entered.wait(2)
+        assert (
+            agent.save_settings({"datasets.write_root": str(second_root)}, rev(path))["applied"]
+            == "live"
+        )
+        release.set()
+        res2 = fut.result(5)
+    assert res2.status_code == 409 and res2.json().get("review") is True
+    assert submitted == []
+
+
+def test_externally_edited_file_is_rejected_and_get_revision_matches_running_values(
+    agent, path, tmp_path, monkeypatch
+):
+    import yaml
+
+    external = tmp_path / "external_root"
+    external.mkdir()
+    old_root = agent._worker.device.datasets.write_root
+    running_rev = rev(path)
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["datasets"]["write_root"] = str(external)
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    disk_rev = rev(path)
+    assert disk_rev != running_rev
+
+    # GET returns values and revision from the same running snapshot, not mixed with disk.
+    shown = agent.read_settings()
+    assert shown["device"]["values"]["datasets.write_root"] == old_root
+    assert shown["device"]["revision"] == running_rev
+
+    monkeypatch.setattr(agent.jobs, "pause_if_idle", lambda: False)
+    with pytest.raises(settings.Conflict):
+        agent.save_settings({"preview.quality": 69}, shown["device"]["revision"])
+    with pytest.raises(settings.Conflict):
+        agent.save_settings({"preview.quality": 69}, disk_rev)
+    assert agent._worker.device.datasets.write_root == old_root
+    assert agent._worker.device.preview.quality == 70
+
+
+def test_partial_encoder_failure_rolls_back_file_device_and_all_encoders(agent, path, monkeypatch):
+    before_rev = rev(path)
+    before_quality = agent._worker.device.preview.quality
+
+    def fail_extra(*args, **kwargs):
+        raise RuntimeError("preview failed")
+
+    monkeypatch.setattr(agent._worker._extra_previews, "configure", fail_extra)
+    with pytest.raises(RuntimeConflict, match="preview failed"):
+        agent.save_settings({"preview.quality": 69}, before_rev)
+
+    assert rev(path) == before_rev
+    assert load_device(path).preview.quality == before_quality
+    assert agent._worker.device.preview.quality == before_quality
+    assert agent._worker._preview_enc.quality == before_quality
+
+
+def test_second_load_device_failure_restores_backup_and_surfaces_restore_error(
+    agent, path, monkeypatch
+):
+    import armlab.agent.runtime as runtime_mod
+
+    before_rev = rev(path)
+    before_quality = agent._worker.device.preview.quality
+    real_load = runtime_mod.config.load_device
+    calls = 0
+
+    def fail_second_reload(p):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("second load failed")
+        return real_load(p)
+
+    monkeypatch.setattr(runtime_mod.config, "load_device", fail_second_reload)
+    with pytest.raises(RuntimeConflict, match="second load failed"):
+        agent.save_settings({"preview.quality": 69}, before_rev)
+    assert calls == 2
+
+    monkeypatch.setattr(runtime_mod.config, "load_device", real_load)
+    assert rev(path) == before_rev
+    assert load_device(path).preview.quality == before_quality
+    assert agent._worker.device.preview.quality == before_quality
+
+    # When both apply and restore_backup fail, the error explicitly says restore failed.
+    monkeypatch.setattr(
+        agent._worker, "apply_settings", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    monkeypatch.setattr(
+        settings,
+        "restore_backup",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("disk gone")),
+    )
+    with pytest.raises(RuntimeConflict, match="restoring.*failed|disk gone"):
+        agent.save_settings({"preview.quality": 69}, before_rev)

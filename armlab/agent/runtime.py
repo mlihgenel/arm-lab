@@ -69,6 +69,7 @@ class AgentRuntime:
         self._clients = 0
         self._client_gone_pending = False
         self._operations = 0
+        self._root_changing = False
         self._commands: set[Future] = set()
         self._transitioning = False
         self._transition_done = threading.Event()
@@ -78,6 +79,8 @@ class AgentRuntime:
         self._stranded: Worker | None = None
         self._estop_pending = False
         self._generation = 0
+        self._datasets_generation = 0
+        self._device_revision = self._current_device_revision(entry)
         self._saved: tuple[dict, dict] | None = None
         self._setup_profile: dict | None = None
         self._switch = TargetSwitch(self)
@@ -134,10 +137,21 @@ class AgentRuntime:
             self._worker.start()
             self.jobs.start()
 
+    @staticmethod
+    def _current_device_revision(entry: paths.DeviceEntry | None) -> str | None:
+        if entry is None or settings.refusal(entry) is not None:
+            return None
+        return settings.revision(entry.path)
+
     @property
     def generation(self) -> int:
         with self._lock:
             return self._generation
+
+    @property
+    def datasets_generation(self) -> int:
+        with self._lock:
+            return self._datasets_generation
 
     def device_spec(self) -> str | None:
         with self._lock:
@@ -241,6 +255,8 @@ class AgentRuntime:
     def operation(self, *, setup: bool = False):
         with self._lock:
             self._check_available()
+            if self._root_changing:
+                raise OperationRunning("Dataset folders are changing. Wait a moment.")
             if setup and self._wizard is None:
                 raise RuntimeConflict("The agent is in run mode.")
             if setup and self._client_gone_pending:
@@ -254,6 +270,26 @@ class AgentRuntime:
         finally:
             with self._lock:
                 self._operations -= 1
+
+    @contextlib.contextmanager
+    def _exclusive_live_root(self):
+        """Exclusive gate for live dataset-root changes. Refuses immediately when any foreground
+        operation is running and blocks new operations while active, without affecting E-STOP."""
+        with self._lock:
+            self._check_available()
+            if self._wizard is not None:
+                raise RuntimeConflict("Finish setup first.")
+            if self._operations:
+                raise OperationRunning("Another operation is still running. Wait a moment.")
+            if self._root_changing:
+                raise OperationRunning("Dataset folders are changing. Wait a moment.")
+            worker = self._worker
+            self._root_changing = True
+        try:
+            yield worker
+        finally:
+            with self._lock:
+                self._root_changing = False
 
     def wizard_call(self, method: str, *args):
         with self.operation(setup=True) as wizard:
@@ -461,7 +497,11 @@ class AgentRuntime:
             self._check_available()
             if (self._wizard is not None) != setup:
                 raise RuntimeConflict("The agent is not in the required mode.")
-            if self._operations or any(not fut.done() for fut in self._commands):
+            if (
+                self._operations
+                or self._root_changing
+                or any(not fut.done() for fut in self._commands)
+            ):
                 raise OperationRunning("Another operation is still running. Wait a moment.")
             if setup:
                 if cancel:
@@ -520,6 +560,8 @@ class AgentRuntime:
                     self.entry = entry
                     self._inherent_sim = inherent_sim
                     self._generation += 1
+                    self._datasets_generation += 1
+                    self._device_revision = self._current_device_revision(entry)
                     self._estop_pending = False
                     self._setup_profile = None
                     self._saved = None
@@ -625,8 +667,14 @@ class AgentRuntime:
         with self.operation() as worker:
             if not hasattr(worker, "device"):
                 raise RuntimeConflict("Device settings are unavailable.")
-            result = settings.read(self.entry, worker.device, self.safety or worker.safety)
-            file_reason = settings.refusal(self.entry)
+            with self._lock:
+                device = worker.device
+                entry = self.entry
+                running_rev = self._device_revision
+            result = settings.read(entry, device, self.safety or worker.safety)
+            file_reason = settings.refusal(entry)
+            if file_reason is None and running_rev is not None:
+                result["device"]["revision"] = running_rev
             if file_reason is not None:
                 live_reason = restart_reason = file_reason
             elif not self._managed:
@@ -706,8 +754,11 @@ class AgentRuntime:
 
     def _save_live_settings(self, changes: dict, revision: str) -> dict:
         self._require_managed()
+        root_keys = {"datasets.write_root", "datasets.read_roots"}
+        changes_roots = bool(changes.keys() & root_keys)
         with self._settings_lock:
-            with self.operation() as worker:
+            gate = self._exclusive_live_root() if changes_roots else self.operation()
+            with gate as worker:
                 if self._switch.active and not self._switch.mine():
                     raise RuntimeConflict("The arm is being switched. Wait a moment.")
                 entry = self.entry
@@ -717,8 +768,16 @@ class AgentRuntime:
                     reason := worker.live_settings_refusal()
                 ):
                     raise RuntimeConflict(reason)
+                running_rev = self._device_revision
+
+                def check_matches_running() -> None:
+                    if running_rev is not None and (
+                        revision != running_rev or settings.revision(entry.path) != running_rev
+                    ):
+                        raise settings.Conflict("The file changed. Reload settings.")
+
                 paused_jobs = False
-                if "datasets.write_root" in changes:
+                if changes_roots:
                     if not self.jobs.pause_if_idle():
                         raise RuntimeConflict(
                             "Finish queued or running jobs before changing settings."
@@ -726,21 +785,33 @@ class AgentRuntime:
                     paused_jobs = True
                 try:
                     backup, changed = settings.save_device(
-                        entry.path, changes, revision, before_write=None
+                        entry.path, changes, revision, before_write=check_matches_running
                     )
+                    if not changed:
+                        check_matches_running()
                     if changed:
-                        new_device = config.load_device(entry.path)
                         try:
-                            worker.apply_settings(new_device)
+                            new_device = config.load_device(entry.path)
+                            worker.apply_settings(new_device, keys=frozenset(changed))
                         except Exception as exc:
                             if backup is not None:
                                 try:
                                     settings.restore_backup(entry.path, backup)
-                                except Exception:
+                                except Exception as restore_exc:
                                     log.exception(
                                         "could not restore device backup after failed live apply"
                                     )
+                                    raise RuntimeConflict(
+                                        f"Could not apply settings ({exc}), and restoring the "
+                                        f"previous device file failed ({restore_exc}). Check "
+                                        f"{entry.path.name} and restart the agent."
+                                    ) from exc
                             raise RuntimeConflict(str(exc)) from exc
+                        new_rev = settings.revision(entry.path)
+                        with self._lock:
+                            self._device_revision = new_rev
+                            if set(changed) & root_keys:
+                                self._datasets_generation += 1
                 finally:
                     if paused_jobs and not self._blocked and not self._closing:
                         self.jobs.resume()

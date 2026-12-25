@@ -1428,12 +1428,12 @@ def test_apply_settings_timeout_returns_real_result_if_already_running(monkeypat
         real_apply = rig.worker._apply_settings_now
         fail_next = False
 
-        def slow_apply(device):
+        def slow_apply(device, keys=None):
             entered.set()
             release.wait(5)
             if fail_next:
                 raise RuntimeError("real apply failure")
-            return real_apply(device)
+            return real_apply(device, keys)
 
         monkeypatch.setattr(rig.worker, "_apply_settings_now", slow_apply)
         updated = rig.device.model_copy(
