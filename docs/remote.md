@@ -83,7 +83,7 @@ Host my-jetson
 
 ## Connect from your laptop
 
-The laptop needs only `pip install arm-lab` (no LeRobot). It can run Linux, macOS or Windows
+The laptop needs only arm-lab without extras, not LeRobot ([install.md](install.md#new-install)). It can run Linux, macOS or Windows
 (Windows 10 and 11 include the OpenSSH client). The device runs Linux or macOS: `armlab connect`
 starts the agent with POSIX shell commands, so it cannot start one on a Windows computer. With
 the arms plugged into a Windows computer, run `armlab serve` there instead.

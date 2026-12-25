@@ -147,8 +147,7 @@ that is too hot, a lost link.
 
 ## Simulation
 
-Install the optional simulation packages from a local clone with `pip install -e ".[sim]"`, or see
-[Install](install.md) for installing from GitHub.
+The simulation needs the `sim` extra ([install.md](install.md#new-install)).
 
 Choose **Simulation** in the top bar of Operate, Record or Run. A connected real arm is asked for first:
 it stops teleop, goes to its rest pose and lets go (or lets go where it is), and then the simulated arm
@@ -193,7 +192,7 @@ says that it cannot. A scene is a file, described in
 ### Record in simulation
 
 The **Record** page works in simulation as with a real arm, and needs LeRobot
-(`pip install 'arm-lab[lerobot]'`). Before every episode, a repeated one included, the objects get a
+(the `lerobot` extra). Before every episode, a repeated one included, the objects get a
 new place by themselves; you see it before you start the episode, and **Reset scene** gives another one.
 If no place is free the episode does not start: move the arm away and try again. Only the pictures of the
 simulated cameras are recorded, whichever view is on screen. The dataset has the same structure as one

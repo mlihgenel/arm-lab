@@ -6,24 +6,23 @@
 - Python 3.10 or newer. Use 3.12 for a new install; see [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
-- For real arms: LeRobot with the Feetech extra. `pip install "arm-lab[lerobot]"` picks the
-  right release for your Python. arm-lab does not need LeRobot for the mock device or on a
-  laptop that only connects to an edge device.
+- For real arms: LeRobot. The `lerobot` extra of arm-lab installs the right release for your Python.
+  The demo, and a laptop that only connects to another computer, do not need it.
 
 ## Pick a route
 
-| You have | Route | Section |
-|---|---|---|
-| A laptop or desktop, new install, real arms or demo | `pip install "arm-lab[lerobot]"` (demo and remote control only: without the extra) | [Install with pip or uv](#install-with-pip-or-uv) |
-| An environment where LeRobot already works | `pip install -e .` into it, without the extra | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
-| A Jetson or another edge device with its own PyTorch | `scripts/safe-install.sh`, which lists versions and stops before pip moves a protected package | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+| You have | Go to |
+|---|---|
+| A laptop or desktop, and a new install | [New install](#new-install) |
+| An environment where LeRobot already works | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
+| A Jetson or another edge device with its own PyTorch | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
 
 ## Which Python?
 
 arm-lab supports two LeRobot release lines, because LeRobot 0.5 and newer need Python 3.12
 while some edge devices are tied to an older Python:
 
-| Your Python | LeRobot installed by `arm-lab[lerobot]` | Typical use |
+| Your Python | LeRobot installed by the `lerobot` extra | Typical use |
 |---|---|---|
 | 3.12 or 3.13 | 0.7.x | new installs on a laptop, desktop or Raspberry Pi OS Trixie |
 | 3.10 or 3.11 | 0.4.x (0.4.4 or newer) | Jetson with JetPack 6 (Python 3.10), Raspberry Pi OS Bookworm (3.11) |
@@ -33,34 +32,40 @@ If LeRobot is already installed, arm-lab uses that release when it is one of the
 (an existing 0.4 environment on Python 3.12 is fine). `armlab doctor` shows which line you have
 and what to change when the combination does not work.
 
-## Install with pip or uv
+## New install
 
-> [!NOTE]
-> `arm-lab` is not published on PyPI yet. Install directly from GitHub (`pip install "arm-lab[lerobot] @ git+https://github.com/mlihgenel/arm-lab.git"`) or from a local clone below.
-
-One command once published (or replace `arm-lab` with `.` inside a local clone):
+arm-lab is not on PyPI, so `pip install arm-lab` does not work: the commands name this repository, and need
+git. Make an environment of its own first. Many systems refuse `pip install` outside of one.
 
 ```bash
-pip install "arm-lab[lerobot]"
-# or, in a fresh environment with uv
-uv venv --python 3.12 && uv pip install "arm-lab[lerobot]"
+python3.12 -m venv arm-lab-env
+source arm-lab-env/bin/activate        # do this again in every new terminal
+pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 ```
 
-Without the extra, arm-lab installs only its own small dependencies (FastAPI, uvicorn, pydantic,
-PyYAML, numpy, pyserial). That is enough for `armlab connect` and for the mock
-device; its camera picture needs OpenCV, which the `sim` and `lerobot` extras bring.
+Windows has [its own commands](#windows). With uv, `uv venv --python 3.12 arm-lab-env` also gets Python 3.12 if
+you do not have it, and `uv pip install` takes the place of `pip install`.
+
+What stands in the brackets decides what else is installed:
 
 | Extra | Adds |
 |---|---|
-| `lerobot` | `lerobot[feetech]` for real arms and dataset recording |
-| `sim` | MuJoCo and OpenCV, for the simulated arm ([usage.md](usage.md#simulation)) |
+| `lerobot` | LeRobot with the driver of the arms, and PyTorch: for real arms and for recording datasets |
+| `sim` | MuJoCo and OpenCV: for the simulated arm ([usage.md](usage.md#simulation)) |
 | `dev` | pytest, ruff, httpx, OpenCV (see [development.md](development.md)) |
 
-To install from a source checkout instead:
+Without any extra (`pip install "arm-lab @ git+https://github.com/mlihgenel/arm-lab.git"`), arm-lab is small.
+That is enough for `armlab connect` and for the demo; its camera picture needs OpenCV, which `sim` and
+`lerobot` bring.
+
+To update later, run the same `pip install` with `--upgrade --force-reinstall --no-deps`, then `armlab restart`
+if an agent runs.
+
+To work from a copy of the source instead:
 
 ```bash
 git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
-pip install -e ".[lerobot]"
+pip install -e ".[lerobot,sim]"
 ```
 
 ## Into an existing LeRobot environment
@@ -154,10 +159,10 @@ while the arms and recording run on the CPU either way.
 Windows 10 or 11, 64-bit. In PowerShell:
 
 ```powershell
-uv venv --python 3.12              # or: py -3.12 -m venv .venv
-.venv\Scripts\activate
-uv pip install "arm-lab[lerobot]"  # or: pip install "arm-lab[lerobot]"
-armlab setup
+py -3.12 -m venv arm-lab-env
+arm-lab-env\Scripts\activate
+pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
+armlab open
 armlab doctor
 ```
 
@@ -183,7 +188,8 @@ armlab open
 ```
 
 Your browser shows **Choose a device**. Pick this computer, then go through Ports, Cameras,
-Calibration and Save. Then the panel is ready: open **Operate** and press **Connect** to power the arms. The next `armlab open` goes straight there.
+Calibration and Save. Then the panel is ready: open **Operate** and press **Connect** to power the arms.
+The next `armlab open` goes straight there.
 [remote.md](remote.md) covers remote devices and changing the device.
 
 On a computer without a browser, `armlab setup` asks the same questions in the terminal.
