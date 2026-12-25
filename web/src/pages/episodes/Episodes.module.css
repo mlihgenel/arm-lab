@@ -13,7 +13,7 @@
 .problems { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--warn); font-size: 13px; line-height: 20px; }
 .problems svg { flex: none; margin-top: 2px; }
 
-.list { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 128px); padding: 6px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.list { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 140px); padding: 6px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .list button { display: flex; content-visibility: auto; contain-intrinsic-height: auto 30px; /* thousands are cheap */ flex: none; flex-direction: column; gap: 2px; padding: 7px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: 400 12px/16px var(--font); text-align: left; cursor: pointer; }
 .list .more { color: var(--muted); font-size: 13px; }
 .list button:hover { background: var(--inset); }

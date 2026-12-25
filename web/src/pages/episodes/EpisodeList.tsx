@@ -5,13 +5,20 @@ import { text } from "../../text/en";
 import css from "./Episodes.module.css";
 
 const words = text.episodes;
+const EDGE = 6; // px around the chosen line
 
 interface Props { rows: EpisodeRow[]; offset: number; total: number; chosen: number; onChoose: (number: number) => void }
 
 /** One page of the episodes. The first and the last line lead to the pages beside it. */
 export function EpisodeList({ rows, offset, total, chosen, onChoose }: Props) {
   const current = useRef<HTMLButtonElement>(null);
-  useEffect(() => { current.current?.scrollIntoView?.({ block: "nearest" }); }, [chosen, rows.length]);
+  useEffect(() => {
+    const mine = current.current;
+    const list = mine?.parentElement;
+    if (!mine || !list) return;
+    // Only the list moves: scrollIntoView() would move the page with it.
+    list.scrollTop = Math.min(mine.offsetTop - EDGE, Math.max(list.scrollTop, mine.offsetTop + mine.offsetHeight + EDGE - list.clientHeight));
+  }, [chosen, offset]);
   const end = offset + rows.length;
   const first = rows[0]?.index ?? 0;
   return (

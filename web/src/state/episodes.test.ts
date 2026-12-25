@@ -35,6 +35,9 @@ test("a list of a dataset that was left does not fill the new one", async () => 
   await waitFor(() => expect(result.current.total).toBe(1));
   await answer("/api/episodes?dataset_id=old&around=0", page(7, 0));
   expect(result.current.total).toBe(1);
+  rerender({ of: "third" });
+  expect(result.current).toMatchObject({ rows: [], ready: false }); // nor is its own list shown for the next one
+  expect(asks()).toContain("/api/episodes?dataset_id=third&around=0");
 });
 
 test("of a large dataset only the page of the asked episode is read", async () => {

@@ -347,4 +347,6 @@ test("a large dataset is shown page by page", async () => {
   expect(screen.queryByRole("button", { name: /^After:/ })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Previous episode" }));
   await screen.findByRole("heading", { name: "Episode 400" });
+  await userEvent.click(screen.getByRole("button", { name: "Before: 1–200" }));
+  await screen.findByRole("heading", { name: "Episode 1" });
 });

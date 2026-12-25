@@ -21,8 +21,8 @@ async function bothShow(page: Page, frame: number, before: number) {
   }).toPass({ timeout: 5000 });
 }
 
-async function open(page: Page, agent: Agent, episode: number) {
-  test.skip(!agent.dataset("pencil", LENGTHS), "LeRobot's packages are not installed");
+async function open(page: Page, agent: Agent, episode: number, lengths = LENGTHS) {
+  test.skip(!agent.dataset("pencil", lengths), "LeRobot's packages are not installed");
   const listed = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/datasets");
   await page.goto(agent.link());
   await page.getByText("You have control").waitFor();
@@ -94,4 +94,14 @@ test("nothing is wider than a small window, and E-STOP stays in reach", async ({
   await page.screenshot({ path: info.outputPath("narrow.png"), fullPage: true });
   await page.getByRole("figure", { name: "Gripper" }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("button", { name: "E-STOP" })).toBeInViewport();
+});
+
+test("an episode far down the list is shown in it, and the page stays where it is", async ({ page, agent }) => {
+  await open(page, agent, 38, Array.from({ length: 40 }, () => 6));
+  const scrolled = () => page.evaluate(() => [...document.querySelectorAll("*")].filter((one) => one.scrollTop > 0).map((one) => one.ariaLabel ?? one.tagName));
+  for (const number of [38, 39]) {
+    await expect(page.getByRole("button", { name: new RegExp(`^Episode ${number}`) })).toBeInViewport({ ratio: 1 });
+    expect(await scrolled()).toEqual(["Episodes"]); // the list alone
+    await page.keyboard.press("ArrowDown");
+  }
 });
