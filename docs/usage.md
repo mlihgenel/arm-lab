@@ -31,7 +31,7 @@ The menu chooses the page; the bar at the top, with the emergency stop, is on ev
 
 | Page | What is there |
 |---|---|
-| Home | The next step to take, the state of the arm, how far you are, and your newest datasets and trainings |
+| Home | The next step to take, the state of the arm, how far you are, and your newest datasets and trainings. Without a connection the large 3D arm is only a drawing: turn it with the mouse, let it **Wave** or **Dance**, or press **Stand still**. While an arm is connected it shows that arm's pose |
 | Operate | The real or the simulated arm: a large 3D view or camera, the arm buttons, joints and what is not ready |
 | Record | The recording form, or the running session, with the same picture of the arm |
 | Run | A finished model drives the arm, and evaluation rounds that compare models |

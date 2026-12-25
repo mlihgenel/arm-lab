@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - **A new panel.** It opens wherever the old one did (`armlab open`, `panel`, `connect`, `setup --web`). The old panel is still at `/old` in this version and will be removed in the next one; bookmarks of its pages open the matching new ones.
-  - **Home** says what the next step is. **Operate** drives the real and the simulated arm in one place, with a large 3D view or camera, and changes between them in one step: the real arm goes to its rest pose and lets go first, and never connects by itself.
+  - **Home** says what the next step is, beside a large 3D arm that you can turn and let wave, bow or dance while no arm is connected; only the drawing moves. **Operate** drives the real and the simulated arm in one place, with a large 3D view or camera, and changes between them in one step: the real arm goes to its rest pose and lets go first, and never connects by itself.
   - **Record** has a countdown and clock large enough to read from the arm, **Rehearse** to try the length of an episode without recording, and shows each episode before it is saved if you want.
   - **Run** has **evaluation rounds**: one to four models get the same tries in a mixed order, and the report says how often each worked, why tries failed, and whether the difference can be chance. In the simulation **Run all** does the tries by itself.
   - The **episode viewer** in Datasets plays every camera, the arm in 3D and a chart for each joint (command and measured) on one timeline.

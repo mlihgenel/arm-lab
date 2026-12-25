@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
 import { Home } from "./pages/home/Home";
-import { NotYet } from "./pages/NotYet";
 import { Settings } from "./pages/settings/Settings";
 import { Scenes } from "./pages/scenes/Scenes";
 import { StagePage } from "./pages/StagePage";
@@ -76,7 +75,7 @@ export function App() {
           <TopBar page={page} floating={over} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}
+          {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : <Suspense><Diagnostics open={parts[0]} /></Suspense>}
         </main>
       </div>
     </DialogSafety>

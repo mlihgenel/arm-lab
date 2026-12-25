@@ -309,10 +309,6 @@ export const text = {
       estop: "Emergency stop.", problem: "The replay ended early because of a problem.",
     } as Record<string, string>,
   },
-  empty: {
-    title: (page: string) => `${page} is not here yet`,
-    text: "This is the new panel, and it grows page by page. Until this page is ready, use the current panel.",
-  },
   settings: settingsText,
   ui: {
     pictureOf: (name: string) => `Live picture of ${name}`, close: "Close", dismiss: "Dismiss", ready: "Ready", notReady: "Not ready",
