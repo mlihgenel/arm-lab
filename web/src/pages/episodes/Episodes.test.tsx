@@ -200,6 +200,28 @@ test("the keys play, step and choose", async () => {
   expect(location.hash).toBe("#/datasets/a%2Fb/episodes/1");
 });
 
+test("a key that something else took does nothing here, and one that is taken here does not scroll", async () => {
+  await open(2);
+  expect(fireEvent.keyDown(document.body, { key: "ArrowRight" })).toBe(false); // prevented
+  renderer.key.mockReturnValueOnce(true); // the 3D view turned
+  fireEvent.keyDown(screen.getByRole("img", { name: /3D view/ }), { key: "ArrowRight" });
+  expect(slider().value).toBe("1");
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  dialog.setAttribute("open", "");
+  fireEvent.keyDown(document.body, { key: "ArrowRight" });
+  fireEvent.keyDown(document.body, { key: "ArrowDown" });
+  dialog.remove();
+  expect(slider().value).toBe("1");
+  expect(screen.getByRole("heading", { name: "Episode 2" })).toBeVisible();
+});
+
+test("while the joint values are read it says so", async () => {
+  answers["/api/episodes/0/frames"] = () => new Promise(() => {});
+  await open();
+  expect(screen.getByText("Reading the joint values…")).toBeVisible();
+  expect(slider()).toBeEnabled();
+});
+
 test("a key with Ctrl or ⌘ is left to the browser", async () => {
   await open();
   fireEvent.keyDown(document.body, { key: "k", metaKey: true });

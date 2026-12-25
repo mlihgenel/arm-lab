@@ -75,7 +75,7 @@ describe("Datasets detail, dialogs and safety", () => {
   test("a link with something else than a number chooses nothing", async () => {
     resetPanel({ operator: true });
     mockBaseApi();
-    renderDatasets("id-pencil", "all");
+    renderDatasets("id-pencil", "1-5");
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryAllByRole("button", { pressed: true })).toEqual([]);
   });
