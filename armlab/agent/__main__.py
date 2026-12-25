@@ -149,7 +149,8 @@ def add_serve_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--scene",
         default=None,
-        help="what is on the simulated table: cube or pencil (with --sim; it is kept)",
+        help="what is on the simulated table: cube, pencil or one of your scenes "
+        "(with --sim; it is kept)",
     )
     p.add_argument("--mock-fault", default=None, help="comma-separated mock faults")
     p.add_argument("--mock-setup", action="store_true", help=argparse.SUPPRESS)

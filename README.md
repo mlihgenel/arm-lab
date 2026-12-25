@@ -8,7 +8,7 @@
 
 <p align="center">
   <strong>Local agent and web panel for LeRobot SO-101 arms</strong><br>
-  Browser setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, live 3D pose, diagnostics, and dataset delivery — locally or over SSH.
+  Browser setup, 60 Hz teleoperation, simulation, crash-safe LeRobot v3 recording, training, and running trained models — locally or over SSH.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 https://github.com/user-attachments/assets/7e48fa9b-b878-4497-a829-fc14e4d8bd66
 
 <p align="center">
-  <sub>Real SO-101 follower (white) and leader (black) teleoperating at 60 Hz alongside the live arm-lab Control panel (wrist camera + synchronized 3D pose, LeRobot 0.7.1).</sub>
+  <sub>Real SO-101 follower (white) and leader (black) teleoperating at 60 Hz alongside the live arm-lab panel (wrist camera + synchronized 3D pose, LeRobot 0.7.1).</sub>
 </p>
 
 ---
@@ -37,15 +37,17 @@ pip install "arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 armlab open --demo
 ```
 
-This starts a local mock agent and opens a paired browser tab where you can connect, teleoperate, inspect the 3D arm, record mock episodes, and test emergency stops. (If you plan to develop locally, clone the repository and install with `pip install -e .` instead.)
+This starts a local mock agent and opens a paired browser tab where you can connect, teleoperate, inspect the 3D arm, record mock episodes, and test emergency stops. (If you plan to develop locally, clone the repository and install with `pip install -e ".[sim]"` instead.)
 
 ---
 
 ## Highlights
 
 - **Single-flow browser setup (`armlab open`, `armlab setup --web`):** Identify USB serial ports by unplugging a cable, probe and preview cameras, and run interactive 3D calibration with live range tracking and motor write-back — switching seamlessly between setup and run mode in one process.
-- **60 Hz teleoperation & live 3D view:** Real-time follower control with a 3D SO-101 model (solid follower + translucent leader ghost), per-joint strips with rest-pose markers, smooth approach/park motions, and a zero-build frontend (light and dark themes).
-- **Safety & security first:** Persistent `Space` emergency stop reachable from every tab, single-operator control lock, one-time loopback pairing links (`armlab panel`), temperature/voltage/calibration guards, lost-link handling, and strict loopback-only binding.
+- **60 Hz teleoperation & live 3D view:** Real-time follower control with a 3D SO-101 model (solid follower + translucent leader ghost), per-joint strips with rest-pose markers, smooth approach/park motions, and light and dark themes.
+- **Simulation:** Drive a simulated SO-101 with your leader arm, build your own scenes, record there, replay episodes, or let `armlab sim generate` make them.
+- **Train and try models:** Train ACT on Hugging Face Jobs (paid, the highest cost is approved first), run the model on the arm, and compare models with evaluation rounds.
+- **Safety & security first:** Persistent `Space` emergency stop on every page and from every tab, single-operator control lock, one-time loopback pairing links (`armlab panel`), temperature/voltage/calibration guards, lost-link handling, and strict loopback-only binding.
 - **Crash-safe LeRobot v3 recording:** User-paced episodes with multi-camera support, one file per episode with `fsync`, append to existing datasets, post-crash `armlab dataset validate` and `repair`, and non-destructive trash/restore.
 - **Dataset delivery & background jobs (`armlab send`):** Upload datasets to the Hugging Face Hub or copy over SSH/rsync with pre-transfer diff preview and explicit approval, managed in an isolated job queue. HF tokens are never accepted over HTTP.
 - **Diagnostics & repeatable benchmarking:** Live Diagnostics page (host CPU, processor temperature, WebSocket round-trip, tick latency/jitter), `armlab doctor --json`, and read-only `armlab benchmark` (`--attach`, `--compare`).
@@ -56,7 +58,7 @@ This starts a local mock agent and opens a paired browser tab where you can conn
 
 ```mermaid
 flowchart LR
-    Browser["Browser Panel\n(3D SO-101 · Alpine.js · Zero-build)"]
+    Browser["Browser Panel\n(React · 3D SO-101 · works offline)"]
     Tunnel["Loopback / SSH Tunnel\n(Paired tab · Single operator)"]
     Agent["arm-lab Agent\n(60 Hz control loop · Safety · Preview)"]
     HW["SO-101 Arms & Cameras\n(LeRobot 0.4.4+ / 0.7.x or Mock)"]
@@ -85,9 +87,9 @@ pip install ".[lerobot]"
 armlab open
 ```
 
-If no device is configured yet, `armlab open` launches the browser setup wizard (Ports → Cameras → Calibration → Save) and transitions straight into the Control panel. You can also run `armlab doctor` at any time to verify ports, cameras, and calibration files.
+If no device is configured yet, `armlab open` launches the browser setup wizard (Ports → Cameras → Calibration → Save) and then opens the panel; press **Connect** on **Operate** to power the arms. You can also run `armlab doctor` at any time to verify ports, cameras, and calibration files.
 
-If you already have a LeRobot environment (for example conda on a Jetson), install into it without changing PyTorch or NumPy: `pip install --no-deps -e .` or see [docs/install.md](docs/install.md).
+If you already have a LeRobot environment (for example conda on a Jetson), install into it without the extra: `pip install -e .`. On a Jetson use the guarded installer, which never replaces PyTorch or NumPy: [docs/install.md](docs/install.md#jetson-and-other-edge-devices).
 
 ### B. An edge device (Jetson Orin, Raspberry Pi) reached over SSH
 
@@ -96,7 +98,7 @@ Install arm-lab on the edge device once, then from your laptop (no LeRobot requi
 ```bash
 pip install .
 armlab connect my-device           # SSH host name or user@host
-# or run the setup wizard on the remote device first:
+# a device that is not set up yet opens the setup by itself; to add a second one:
 armlab connect my-device --setup
 ```
 
@@ -105,7 +107,7 @@ Details: [docs/remote.md](docs/remote.md).
 ### C. Built-in mock device (no hardware)
 
 ```bash
-pip install .
+pip install ".[sim]"
 armlab open --demo
 ```
 
@@ -139,26 +141,31 @@ Use Python **3.12** for new installs (`pip install ".[lerobot]"` installs LeRobo
 | `armlab open [--demo \| --local \| --remote]` | Main entry point: open the last device, choose a device, or try the demo |
 | `armlab setup [--web]` | Create or update a device profile (terminal or browser wizard) |
 | `armlab doctor [--json]` | Check Python, LeRobot, ports, cameras, calibration, and writable paths |
-| `armlab serve` / `start \| stop \| status \| logs` | Run the agent in the foreground or manage the background daemon |
+| `armlab serve` / `start \| stop \| restart \| status \| logs` | Run the agent in the foreground or manage it in the background |
+| `armlab devices` | List the device profiles |
 | `armlab connect HOST [--setup]` | Start the agent on a remote computer over SSH and open a tunneled panel |
 | `armlab panel [--url]` | Open or print a one-time pairing link for the running agent |
-| `armlab dataset list \| import \| revision \| validate \| compare \| merge \| repair \| delete \| restore` | Inspect, import, verify, compare and merge, recover after a crash, or trash/restore datasets |
+| `armlab dataset list \| import \| revision \| validate \| compare \| merge \| repair \| delete \| restore \| empty-trash` | Inspect, import, verify, compare and merge, recover after a crash, or trash/restore datasets |
+| `armlab sim generate --name NAME --episodes N` | Make simulated episodes without a person |
 | `armlab send NAME --hub \| --to TARGET` | Preview diff and upload to Hugging Face Hub or copy over SSH/rsync |
-| `armlab train plan \| start \| status \| models \| cancel` | Train ACT on Hugging Face Jobs (paid) after approving the highest cost; go on from an earlier model with `--from` |
+| `armlab targets list \| check NAME` | The computers `send --to` can copy to |
+| `armlab jobs list \| logs \| cancel` | Uploads, merges and other background work |
+| `armlab train hardware \| plan \| start \| list \| models \| status \| logs \| cancel` | Train ACT on Hugging Face Jobs (paid) after approving the highest cost; go on from an earlier model with `--from` |
 | `armlab benchmark [--attach] [--compare A B]` | Read-only control-loop timing report (isolated mock by default) |
+| `armlab service install \| uninstall \| show` | Start the agent at boot (Linux, systemd) |
 
 ---
 
 ## Project status
 
-arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 2,100+ automated tests. Hub dataset versioning and training on Hugging Face Jobs are on `main` and not released yet; Colab is planned next.
+arm-lab is in **active Alpha ([v0.1.0](https://github.com/mlihgenel/arm-lab/releases/tag/v0.1.0))**. Setup, 60 Hz teleoperation, crash-safe LeRobot v3 recording, opt-in streaming H.264 encoding (verified on Jetson Orin), Hub/SSH delivery, diagnostics, and read-only benchmarking are implemented and covered by 2,100+ automated tests. The new panel, simulation, Hub dataset versioning, training on Hugging Face Jobs and running models are on `main` and not released yet; Colab is planned next.
 
 ---
 
 ## Documentation
 
 - [Install](docs/install.md) — requirements, Python/LeRobot lines, OS notes, Jetson safe install, calibration
-- [Usage](docs/usage.md) — panel tour, recording workflow, benchmarking, stopping cleanly
+- [Usage](docs/usage.md) — panel tour, simulation, recording, training, running models, benchmarking, stopping cleanly
 - [Configuration](docs/configuration.md) — device files, safety thresholds, environment variables
 - [Remote devices](docs/remote.md) — SSH, tunnels, background agent, systemd service
 - [Architecture](docs/architecture.md) & [Protocol](docs/protocol.md) — state machine, HTTP/WebSocket API, metrics
@@ -179,4 +186,4 @@ Contributions, bug reports, and real-hardware test reports are very welcome — 
 
 ## License
 
-arm-lab is licensed under the [Apache License, Version 2.0](LICENSE). Bundled third-party assets (Alpine.js, Three.js, fonts, SO-101 3D meshes) retain their respective licenses; see [NOTICE](NOTICE).
+arm-lab is licensed under the [Apache License, Version 2.0](LICENSE). Bundled third-party assets (React, Three.js, Alpine.js, fonts, SO-101 3D meshes) retain their respective licenses; see [NOTICE](NOTICE).

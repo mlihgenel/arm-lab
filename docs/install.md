@@ -47,11 +47,13 @@ uv venv --python 3.12 && uv pip install "arm-lab[lerobot]"
 ```
 
 Without the extra, arm-lab installs only its own small dependencies (FastAPI, uvicorn, pydantic,
-PyYAML, numpy, pyserial). That is enough for the mock device and for `armlab connect`.
+PyYAML, numpy, pyserial). That is enough for `armlab connect` and for the mock
+device; its camera picture needs OpenCV, which the `sim` and `lerobot` extras bring.
 
 | Extra | Adds |
 |---|---|
 | `lerobot` | `lerobot[feetech]` for real arms and dataset recording |
+| `sim` | MuJoCo and OpenCV, for the simulated arm ([usage.md](usage.md#simulation)) |
 | `dev` | pytest, ruff, httpx, OpenCV (see [development.md](development.md)) |
 
 To install from a source checkout instead:
@@ -181,15 +183,14 @@ armlab open
 ```
 
 Your browser shows **Choose a device**. Pick this computer, then go through Ports, Cameras,
-Calibration and Save in the window in front of the panel. The panel is ready when the window
-closes; press **Connect** to power the arms. The next `armlab open` goes straight there.
+Calibration and Save. Then the panel is ready: open **Operate** and press **Connect** to power the arms. The next `armlab open` goes straight there.
 [remote.md](remote.md) covers remote devices and changing the device.
 
 On a computer without a browser, `armlab setup` asks the same questions in the terminal.
 
 ## Calibration
 
-The setup window calibrates an arm step by step (**Calibration**). If you already have LeRobot
+The setup calibrates an arm step by step (**Calibration**). If you already have LeRobot
 calibration files, setup finds them and you can skip this. You can also calibrate with LeRobot
 itself, for example:
 
@@ -204,8 +205,8 @@ files are stored in LeRobot's calibration folder (by default
 folder in the device file (`armlab setup` asks for them).
 
 When you connect, arm-lab compares the calibration file with the values in the motors. If they
-differ, the panel shows the differences and does not move anything. It can write the file's
-calibration to the motors, but only after you confirm in the panel.
+differ, the panel shows the differences (**Diagnostics → Arms**) and does not move anything. It can write
+the file's calibration to the motors, but only after you confirm in the panel.
 
 When both arms have calibration files, setup and `armlab doctor` also compare their joint
 ranges and warn if one arm covers noticeably less of a joint than the other (20° or more on a
@@ -228,7 +229,7 @@ a command as administrator for you. For scripts and the panel, `armlab doctor --
 same checks as data: `ok`, the counts, and a list of `{id, status, name, detail, fix}` with
 stable ids such as `follower_port`. The exit code is 1 when a check fails.
 
-In the panel, open **Diagnostics → Computer**, expand **Installation checks** and press **Run checks**. The report comes
+In the panel, open **Diagnostics → Computer** and press **Run checks** under **Installation checks**. The report comes
 from the agent’s computer, including the port it actually uses. The panel caches the result for
 30 seconds and masks local paths and credentials. Use the terminal command for exact local paths.
 

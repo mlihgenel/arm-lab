@@ -188,3 +188,46 @@ def test_installation_check_endpoint_table_matches_the_agent_routes():
     }
     documented = {row[0] for row in _table_rows(DOC, "## Endpoints") if row[1] == "`/api/doctor`"}
     assert actual == documented == {"GET", "POST"}
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GUIDES = ["README.md", "CONTRIBUTING.md", "SECURITY.md"]
+GUIDES += sorted(f"docs/{path.name}" for path in (ROOT / "docs").glob("*.md"))
+
+
+def _commands(text: str) -> list[list[str]]:
+    """The words of every `armlab ...` in code: a line of a block, or between backticks."""
+    code = re.findall(r"```[a-z]*\n(.*?)```", text, re.S)
+    lines = [line for block in code for line in block.splitlines()]
+    lines += re.findall(r"(?<!`)`([^`]+)`(?!`)", re.sub(r"```.*?```", "", text, flags=re.S))
+    found = []
+    for line in lines:
+        for part in re.split(r"&&|;|\|(?!\|)", line.split(" #")[0].replace("\\|", " ")):
+            if match := re.search(r"(?:^|\s|/)armlab\s+(.+)", part.strip()):
+                found.append(match[1].split())
+    return found
+
+
+def _subcommands(parser) -> dict:
+    return next((a.choices for a in parser._actions if isinstance(a.choices, dict)), {})
+
+
+@pytest.mark.parametrize("name", GUIDES)
+def test_every_command_in_the_guides_exists(name):
+    from armlab.cli import _parser
+
+    wrong = []
+    for words in _commands((ROOT / name).read_text(encoding="utf-8")):
+        parser, rest = _parser(), list(words)
+        while rest and (inner := _subcommands(parser)):
+            if not re.fullmatch(r"[a-z][a-z-]*", rest[0]):
+                break
+            if rest[0] not in inner:
+                wrong.append(" ".join(words))
+                break
+            parser = inner[rest.pop(0)]
+        for word in rest:
+            option = re.match(r"\[?(--[a-z][a-z-]*|-[a-zA-Z]\b)", word)
+            if option and option[1] not in parser._option_string_actions:
+                wrong.append(" ".join(words))
+    assert not wrong, f"{name}: not a command or option of armlab: {wrong}"

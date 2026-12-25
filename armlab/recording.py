@@ -320,14 +320,14 @@ def _source_problem(side: dict[str, Any], source: str, sim: dict[str, Any]) -> s
     if (name := scene_name(old)) != scene_name(sim):
         return (
             f"the dataset was recorded in the {name} scene, now it is the {scene_name(sim)} "
-            f"scene: disconnect and choose {name} on the Simulation page"
+            f"scene: disconnect and choose {name} on the Operate page"
         )
     if old.get("scene_id") != sim.get("scene_id"):
         return "the simulated scene changed since this dataset was recorded; record a new one"
     if old.get("gripper_turn") != sim.get("gripper_turn"):
         return (
             f"the dataset was recorded with the gripper turned {old.get('gripper_turn')} degrees, "
-            f"now it is {sim.get('gripper_turn')}: turn it on the Simulation page"
+            f"now it is {sim.get('gripper_turn')}: turn it on the Operate page"
         )
     return None
 

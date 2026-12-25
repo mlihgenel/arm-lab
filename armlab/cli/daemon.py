@@ -216,7 +216,7 @@ def _start(args: argparse.Namespace) -> int:
             if scene is not None and snap.get("sim_scene") != scene:
                 print(
                     f"error: the simulation is running with the {snap.get('sim_scene')} scene; "
-                    "choose the scene on its Simulation page, or run armlab stop first",
+                    "choose the scene on its Operate page, or run armlab stop first",
                     file=sys.stderr,
                 )
                 return 1

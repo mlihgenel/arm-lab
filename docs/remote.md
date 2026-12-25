@@ -15,9 +15,8 @@ armlab open --list [--json]   # only print the choices
 ```
 
 **The first time**, the browser shows **Choose a device**: this computer, a remote device or the
-demo. The panel then opens in the same tab. If this computer has no device yet, the panel opens
-with the setup window in front of it: Ports, Cameras, Calibration, Save. After Save the window
-closes and the same panel is ready. No arm moves and no motor is powered by this: press
+demo. The panel then opens in the same tab. If this computer has no device yet, it opens with
+**Set up a device**: Ports, Cameras, Calibration, Save. After Save the same panel is ready. No arm moves and no motor is powered by this: press
 **Connect** when you are ready.
 
 **After that**, `armlab open` goes straight to the device you opened last. If that device is gone
@@ -28,7 +27,7 @@ or cannot be opened, the list comes back with the reason.
 one, but only an agent that `armlab start` or `armlab open` started, with its arms disconnected and
 nothing being recorded. Anything else is left alone and the page says why.
 
-**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Device → Re-run setup**.
+**Other ports, cameras or calibration:** disconnect the arms, then **Settings → Device → Run setup again**.
 Cancel goes back without changing the device file.
 
 Keep the terminal open: it holds the device list and the SSH tunnel. Ctrl-C closes both; agents
@@ -68,7 +67,7 @@ A one-time pairing link grants access to the browser on the forwarded port.
 
 On the device, install arm-lab with LeRobot ([install.md](install.md); use the guarded
 installer on a Jetson). You can set up the arms from your laptop: the first
-`armlab connect` to a device without a device file opens the setup window in the panel, and the
+`armlab connect` to a device without a device file opens the setup in the panel, and the
 ports and cameras it finds are the ones on the device. In a terminal on the device, `armlab setup`
 does the same; `armlab doctor` checks the result.
 
@@ -179,9 +178,9 @@ parks the arm. Logs: `journalctl --user -u armlab`.
 
 - The agent loads LeRobot and PyTorch in the background when it starts, so it holds a few hundred
   MB even before you press Connect.
-- The preview is the main cost. Lower the rate (10 or 2 fps) or the width (320 px) in the camera's
-  **Preview** menu on a slow link or a busy CPU. Recording is not affected. The **Preview** menu
-  (and **Diagnostics → Computer**) shows the CPU load on the device.
+- The live pictures are the main cost. Lower the rate (10 or 2) or the width (320) under
+  **Live view** on Operate, on a slow link or a busy CPU. Recording is not affected.
+  **Diagnostics → Computer** shows the CPU load on the device.
 - Wi-Fi power saving can cause stutter in the preview and late status updates. On Linux you can
   turn it off for the interface (for example `sudo iw dev wlan0 set power_save off`). A wired link
   is better for recording sessions.

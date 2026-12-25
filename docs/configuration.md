@@ -20,7 +20,7 @@ Linux.
 | `<config>/safety.yaml` | Safety limits; overrides the built-in defaults field by field |
 | `<config>/remotes.yaml` | Per-host settings for `armlab connect` |
 | `<config>/targets.yaml` | Computers `armlab send --to` copies to over SSH |
-| `<config>/training.yaml` | `max_job_usd`: the most one paid training may cost, in US dollars and without storage (default 5; editable in **Settings → Training limit**) |
+| `<config>/training.yaml` | `max_job_usd`: the most one paid training may cost, in US dollars and without storage (default 5; editable in **Settings → Training**) |
 | `<config>/devices/<name>.yaml` | One device file per arm pair (preview, recording rate and dataset folders are editable live in **Settings** while disconnected, idle or in teleop; `record.streaming_encode` applies after reconnecting; a `.bak-*` backup is saved first) |
 | `<config>/devices/<name>.rest.yaml` | The saved rest pose of that device |
 | `<data>/datasets/<name>/` | Recorded datasets (default `datasets.write_root`) |
@@ -110,7 +110,7 @@ cameras:
   pictures, so a model sees them: datasets with different looks can be merged, with a warning. The 3D
   view of the panel has the same table, in its own light.
 
-The Scenes page of the new panel makes a scene in three steps, lists the scenes, copies them and moves them to the trash
+The **Scenes** page makes a scene in three steps, lists the scenes, copies them and moves them to the trash
 (`scenes/.trash`). **Edit** opens a scene in the
 editor: things are dragged on the table in steps of 5 mm, or their place is typed in centimetres; what is
 not saved stays in the browser. The grey arc is about as far as the arm reaches.
