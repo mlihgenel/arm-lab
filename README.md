@@ -48,7 +48,7 @@ armlab open --demo
 ```
 
 The panel opens in your browser with a made-up arm and camera. Open **Operate**, press **Connect**, then
-**Start teleop**. `armlab stop` ends it.
+**Start teleop**. `armlab stop` ends it. The very first start can take half a minute.
 
 ## Use it with real arms
 
