@@ -5,6 +5,8 @@
 .path a { color: var(--accent-text); }
 .path span { overflow-wrap: anywhere; }
 .task { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.remove { color: var(--muted); font-size: 13px; line-height: 20px; }
+.remove:hover { color: var(--ink); }
 .columns { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 16px; align-items: start; }
 .main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .fact { margin: 0; color: var(--muted); font-size: 13px; line-height: 20px; }

@@ -1,4 +1,4 @@
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { go } from "../../routes";
 import {
@@ -23,6 +23,7 @@ import { Summary } from "./Summary";
 
 interface Props {
   open?: string;
+  remove?: string;
 }
 
 function resolveSelection(datasets: Dataset[], open: string | undefined): Dataset | null {
@@ -38,7 +39,7 @@ function durationOf(row: Dataset): number {
   return row.frames && row.fps && row.fps > 0 ? row.frames / row.fps : 0;
 }
 
-export default function Datasets({ open }: Props) {
+export default function Datasets({ open, remove }: Props) {
   const words = text.datasets;
   const link = usePanel((p) => p.link);
   const generation = useStatus((s) => s.generation, null);
@@ -158,9 +159,6 @@ export default function Datasets({ open }: Props) {
           <Button variant={selected || selectedIds.length >= 2 ? "default" : "primary"} icon={Plus} why={addWhy} onClick={() => setAddModalOpen(true)}>
             {words.addDataset}
           </Button>
-          <Button variant="quiet" icon={RefreshCw} onClick={() => void refreshDatasetsAndSummary()}>
-            {words.refresh}
-          </Button>
         </div>
       </div>
 
@@ -226,6 +224,7 @@ export default function Datasets({ open }: Props) {
               <DatasetDetail
                 key={selected.dataset_id}
                 row={selected}
+                remove={remove}
                 onDeleted={() => go("datasets")}
               />
             ) : (

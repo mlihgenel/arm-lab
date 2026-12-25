@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { episodeDetail, episodeFrames, episodePage, type EpisodeDetail, type EpisodePage, type EpisodeRow } from "../api/episodes";
+import { episodeClip, episodeDetail, episodeFrames, episodePage, type EpisodeDetail, type EpisodePage, type EpisodeRow } from "../api/episodes";
 
 export interface EpisodeList { rows: EpisodeRow[]; total: number; fps: number; cameras: string[]; known: boolean; failed: string }
 const empty: EpisodeList = { rows: [], total: -1, fps: 30, cameras: [], known: true, failed: "" };
@@ -53,3 +53,20 @@ export function valuesAt({ detail: { joints }, frames }: Joints, frame: number):
 }
 /** LeRobot calls a joint's position "shoulder_pan.pos". */
 export const jointName = (name: string) => name.replace(/\.pos$/, "");
+
+/** The video of one camera: null while it is made. Its address is released with the component. */
+export function useClip(dataset: string, index: number, camera: string) {
+  const [clip, setClip] = useState<{ url: string } | { failed: string } | null>(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    const gone = new AbortController();
+    let url = "";
+    episodeClip(dataset, index, camera, gone.signal).then((made) => {
+      if (gone.signal.aborted) return;
+      url = URL.createObjectURL(made);
+      setClip({ url });
+    }, (error: Error) => { if (!gone.signal.aborted) setClip({ failed: error.message }); });
+    return () => { gone.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [dataset, index, camera, tries]);
+  return { clip, fail: (failed: string) => setClip({ failed }), again: () => { setClip(null); setTries((count) => count + 1); } };
+}

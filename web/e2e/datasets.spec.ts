@@ -57,8 +57,7 @@ test("recorded dataset shows in summary and detail, opens dialogs with E-STOP, a
   await expect(page).toHaveURL(/#\/datasets\/[^/]+$/);
   const detail = page.getByRole("article", { name: "e2e-ds" });
   await expect(detail.getByRole("heading", { name: "e2e-ds" })).toBeVisible();
-  await expect(detail.locator("[data-slot='episode-preview']")).toBeVisible();
-  await expect(detail.locator("[data-slot='episode-preview'] img")).toHaveCount(0);
+  await expect(detail.getByText("Recorded with the mock arm: there is no video and no joint data.")).toBeVisible();
 
   // Check responsive viewports and dark/light themes without errors.
   for (const theme of ["dark", "light"] as const) {

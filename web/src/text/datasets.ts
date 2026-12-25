@@ -82,7 +82,6 @@ export const datasetsText = {
   },
 
   detail: {
-    previewHint: "Episode preview appears here.",
     checksTitle: "Checks",
     hubTitle: "Hugging Face Hub",
     detailsTitle: "Details",
@@ -168,6 +167,7 @@ export const datasetsText = {
 
   why: {
     viewOnly: "Take control in this tab first.",
+    mock: "Recorded with the mock arm: there is no video and no joint data.",
     openSession: "Wait until the current recording finishes.",
     incomplete: (name: string) => `Run \`armlab dataset repair ${name}\` first.`,
     invalid: (name: string) => `Check with \`armlab dataset validate ${name}\` first.`,

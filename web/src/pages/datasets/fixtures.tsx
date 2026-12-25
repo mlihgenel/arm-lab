@@ -97,10 +97,10 @@ export const sampleSummary = {
   pending: 0,
 };
 
-export function renderDatasets(open?: string) {
+export function renderDatasets(open?: string, remove?: string) {
   return render(
     <DialogSafety value={<button type="button">E-STOP</button>}>
-      <Datasets open={open} />
+      <Datasets open={open} remove={remove} />
     </DialogSafety>,
   );
 }

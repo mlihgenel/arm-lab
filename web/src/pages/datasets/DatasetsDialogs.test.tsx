@@ -6,7 +6,7 @@ import { resetRecording } from "../../state/recording";
 import { ack, json, resetPanel } from "../../test/panel";
 import { DialogSafety } from "../../ui";
 import Datasets from "./Datasets";
-import { mockBaseApi, renderDatasets } from "./fixtures";
+import { mockBaseApi, renderDatasets, sampleDatasets } from "./fixtures";
 
 afterEach(() => {
   cleanup();
@@ -19,6 +19,67 @@ afterEach(() => {
 });
 
 describe("Datasets detail, dialogs and safety", () => {
+  const clip = "/api/episodes/0/clip?dataset_id=id-cube&camera=front";
+
+  test("the first episode plays small beside the facts, and opens the viewer", async () => {
+    resetPanel({ operator: true });
+    URL.createObjectURL = vi.fn(() => "blob:first");
+    URL.revokeObjectURL = vi.fn();
+    const asked: string[] = [];
+    mockBaseApi((url) => {
+      asked.push(url);
+      return url === clip ? new Response(new Blob(["mp4"])) : null;
+    });
+    const page = renderDatasets("id-cube");
+    const link = await screen.findByRole("link", { name: "Watch episode 1" });
+    await waitFor(() => expect(link.querySelector("video")).toHaveAttribute("src", "blob:first"));
+    expect(link).toHaveAttribute("href", "#/datasets/id-cube/episodes/1");
+    expect(asked.filter((url) => url.includes("/clip"))).toEqual([clip]); // one camera is enough
+    page.unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first");
+  });
+
+  test("a mock recording has no video, and says so before anybody asks", async () => {
+    resetPanel({ operator: true });
+    const asked: string[] = [];
+    mockBaseApi((url) => {
+      asked.push(url);
+      return url === "/api/datasets" ? json({ datasets: [{ ...sampleDatasets[2], source: "mock" }] }) : null;
+    });
+    renderDatasets("id-cube");
+    expect(await screen.findByRole("button", { name: /Look at episodes/ })).toHaveAccessibleDescription(/mock arm/);
+    expect(asked.filter((url) => url.includes("/clip"))).toEqual([]);
+  });
+
+  test("without a video the reason stands there", async () => {
+    resetPanel({ operator: true });
+    mockBaseApi((url) => (url === clip ? json({ error: "The video file is missing." }, 400) : null));
+    renderDatasets("id-cube");
+    expect(await screen.findByText("The video file is missing.")).toBeVisible();
+  });
+
+  test("the viewer's link opens the deletion with its episode chosen, and nothing is deleted by it", async () => {
+    resetPanel({ operator: true });
+    const sent: string[] = [];
+    mockBaseApi((url, init) => { if (init?.method === "POST") sent.push(url); return null; });
+    location.hash = "#/datasets/id-pencil/delete/3";
+    renderDatasets("id-pencil", "3");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "3" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("29"); // what stays
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(location.hash).toBe("#/datasets/id-pencil"); // which closes it
+    expect(sent.filter((url) => url === "/api/jobs")).toEqual([]);
+  });
+
+  test("a link with something else than a number chooses nothing", async () => {
+    resetPanel({ operator: true });
+    mockBaseApi();
+    renderDatasets("id-pencil", "all");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryAllByRole("button", { pressed: true })).toEqual([]);
+  });
+
   test("every action of the old page is reachable and confirmations are required", async () => {
     resetPanel({ operator: true, sim: true, state: "IDLE" });
     let trashSubmitted = 0;
@@ -82,10 +143,6 @@ describe("Datasets detail, dialogs and safety", () => {
     renderDatasets("id-pencil");
     await screen.findByRole("heading", { name: "pencil" });
 
-    // Preview slot exists with no fake image.
-    const slot = document.querySelector("[data-slot='episode-preview']");
-    expect(slot).not.toBeNull();
-    expect(slot?.querySelector("img")).toBeNull();
 
     // Copy revision & Hub check.
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));

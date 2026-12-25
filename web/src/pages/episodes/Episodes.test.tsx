@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { live } from "../../api/live";
 import { loadRenderer } from "../../stage/loadRenderer";
@@ -31,6 +31,7 @@ const frames = (index: number) => {
 };
 const number = (path: string) => Number(/episodes\/(\d+)/.exec(path)![1]);
 
+beforeAll(async () => { await import("./Episodes"); }); // the page is loaded when it is opened first
 beforeEach(() => {
   localStorage.clear();
   screenWidth(1366);
@@ -261,6 +262,11 @@ test("a dataset with many episodes is listed whole", async () => {
   expect(asked.filter((path) => path.startsWith("/api/episodes?")).map((path) => /offset=(\d+)/.exec(path)![1])).toEqual(["0", "50", "100"]);
   expect(screen.getByRole("button", { name: /Episode 120/ })).toHaveAttribute("aria-current", "true");
   expect(screen.getByText("pencil")).toBeVisible();
+});
+
+test("an episode is thrown away on the dataset's page, with its number", async () => {
+  await open(2);
+  expect(screen.getByRole("link", { name: "Delete episode…" })).toHaveAttribute("href", "#/datasets/a%2Fb/delete/2");
 });
 
 test("an episode that is not there says so", async () => {

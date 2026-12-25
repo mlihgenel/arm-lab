@@ -24,14 +24,17 @@ import { text } from "../../text/en";
 import { Button, Dialog, StatusDot } from "../../ui";
 import css from "./DatasetDetail.module.css";
 import { DeleteEpisodes } from "./DeleteEpisodes";
+import { FirstEpisode } from "./FirstEpisode";
 import { SendDataset } from "./SendDataset";
 
 interface Props {
   row: Dataset;
+  /** The episode to delete, as the address of the viewer's link names it. */
+  remove?: string;
   onDeleted: () => void;
 }
 
-export function DatasetDetail({ row, onDeleted }: Props) {
+export function DatasetDetail({ row, remove, onDeleted }: Props) {
   const words = text.datasets.detail;
   const { operator } = useSession();
   const sim = useStatus((s) => s.sim, false);
@@ -59,7 +62,7 @@ export function DatasetDetail({ row, onDeleted }: Props) {
     ? text.datasets.why.openSession
     : episodesCount === 0
       ? text.datasets.why.noEpisodes
-      : undefined;
+      : src === "mock" ? text.datasets.why.mock : undefined;
   const trainWhy = blocked || (!row.hub_revision ? text.datasets.why.uploadFirst : !operator ? text.datasets.why.viewOnly : "");
   const uploadWhy = !canSendDataset(row) ? (blocked || text.datasets.why.notOwn) : !operator ? text.datasets.why.viewOnly : "";
   const deleteEpWhy = editWhy(row, operator);
@@ -141,9 +144,7 @@ export function DatasetDetail({ row, onDeleted }: Props) {
         {row.task && <p className={css.task}>{row.task}</p>}
       </header>
 
-      <div className={css.previewSlot} data-slot="episode-preview" aria-label={words.previewHint}>
-        <span>{words.previewHint}</span>
-      </div>
+      {!episodesWhy && row.cameras?.[0] && <FirstEpisode row={row} camera={row.cameras[0]} />}
 
       <div className={css.stats}>
         <div className={css.stat}><strong>{row.episodes ?? text.datasets.none}</strong><span>{words.episodes}</span></div>
@@ -335,7 +336,10 @@ export function DatasetDetail({ row, onDeleted }: Props) {
       </section>
 
       {sendOpen && <SendDataset key={row.dataset_id} row={row} onClose={() => setSendOpen(false)} />}
-      {editOpen && <DeleteEpisodes key={row.dataset_id} row={row} onClose={() => setEditOpen(false)} />}
+      {(editOpen || remove !== undefined) && <DeleteEpisodes key={row.dataset_id} row={row} first={remove} onClose={() => {
+        setEditOpen(false);
+        if (remove !== undefined) go(`datasets/${encodeURIComponent(row.dataset_id)}`);
+      }} />}
       {trashOpen && (
         <Dialog
           title={words.trashConfirmTitle(row.name)}

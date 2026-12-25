@@ -4,7 +4,9 @@
 .titleRow h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
 .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--inset); border: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; }
 .task { margin: 0; color: var(--muted); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-.previewSlot { min-height: 112px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: var(--radius-control); background: var(--inset); color: var(--muted); font-size: 12px; }
+.preview { display: flex; align-items: center; justify-content: center; height: 180px; margin: 0; padding: 0 12px; overflow: hidden; border-radius: var(--radius-control); background: var(--mat); color: var(--on-mat); font-size: 13px; line-height: 18px; text-align: center; text-decoration: none; }
+.preview:has(video) { justify-content: flex-start; width: fit-content; padding: 0; } /* as wide as the picture: no bars */
+.preview video { display: block; height: 100%; max-width: 100%; object-fit: contain; }
 .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); font-variant-numeric: tabular-nums; }
 .stat { display: flex; flex-direction: column; gap: 2px; }
 .stat strong { font-size: 15px; line-height: 20px; }

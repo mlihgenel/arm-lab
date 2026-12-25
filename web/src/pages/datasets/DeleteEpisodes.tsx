@@ -9,13 +9,14 @@ import css from "./DeleteEpisodes.module.css";
 
 interface Props {
   row: Dataset;
+  first?: string;
   onClose: () => void;
 }
 
-export function DeleteEpisodes({ row, onClose }: Props) {
+export function DeleteEpisodes({ row, first = "", onClose }: Props) {
   const words = text.datasets.editEpisodes;
   const { operator } = useSession();
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(/^\d+$/.test(first) ? first : "");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");

@@ -2,6 +2,7 @@
 export const episodes = {
   title: (number: number) => `Episode ${number}`,
   list: "Episodes", datasets: "Datasets", dataset: "Dataset",
+  remove: "Delete episode…", watch: "Watch episode 1",
   before: "Previous episode", after: "Next episode",
   loading: "Reading the episodes…", reading: "Reading the joint values…",
   failed: "The episodes cannot be shown", again: "Try again",

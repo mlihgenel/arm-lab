@@ -46,6 +46,16 @@ test("both cameras, the time and the charts show the same frame of the right epi
   await expect(page.getByRole("heading", { name: "Episode 3" })).toBeVisible();
   await expect(page.locator("video")).toHaveCount(2, { timeout: 30_000 });
   await bothShow(page, 0, 50);
+  // To the dataset's page and back.
+  await page.getByRole("link", { name: "Delete episode…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "3", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  const first = page.getByRole("link", { name: "Watch episode 1" });
+  await expect(first.locator("video")).toHaveCount(1, { timeout: 30_000 });
+  await first.click();
+  await expect(page.getByRole("heading", { name: "Episode 1" })).toBeVisible();
 });
 
 test("an episode plays at its speed, stays together and stops at its end", async ({ page, agent }) => {

@@ -31,6 +31,7 @@ export default function Episodes({ dataset, asked }: { dataset: string; asked: s
         {row && <>
           <h2>{words.title(row.index + 1)}</h2>
           <span className={css.task}>{row.task}</span>
+          <a className={css.remove} href={`#/${address}/delete/${row.index + 1}`}>{words.remove}</a>
           <Button size="s" icon={ChevronLeft} aria-label={words.before} title={`${words.before} (↑)`} disabled={at === 0} onClick={() => step(-1)} />
           <Button size="s" icon={ChevronRight} aria-label={words.after} title={`${words.after} (↓)`} disabled={at === rows.length - 1} onClick={() => step(1)} /></>}
       </div>
