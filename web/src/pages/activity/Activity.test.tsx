@@ -122,6 +122,31 @@ test("a late log response for an earlier job does not overwrite the selected job
   expect(screen.queryByText(/STALE log from slow/)).toBeNull();
 });
 
+test("a late log response on refresh does not overwrite newer log output for the same job", async () => {
+  jobs = [job({ id: "same", state: "running", progress: 0.2, phase: "step 1" })];
+  let resolveFirst!: (r: Response) => void;
+  let calls = 0;
+  logs.same = () => {
+    calls += 1;
+    if (calls === 1) return new Promise<Response>((resolve) => { resolveFirst = resolve; });
+    return Promise.resolve(json({ ok: true, log: "newer refresh log" }));
+  };
+
+  await open("#/activity/same");
+  await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+
+  act(() => {
+    useJobs.setState({ jobs: [job({ id: "same", state: "running", progress: 0.6, phase: "step 2" })] });
+  });
+  expect(await screen.findByText("newer refresh log")).toBeTruthy();
+
+  await act(async () => {
+    resolveFirst(json({ ok: true, log: "OLDER slow log" }));
+  });
+  expect(screen.getByText("newer refresh log")).toBeTruthy();
+  expect(screen.queryByText(/OLDER slow log/)).toBeNull();
+});
+
 test("a viewer tab cannot cancel a running job", async () => {
   resetPanel({ operator: false });
   await open("#/activity/j1");
