@@ -95,8 +95,14 @@ def status_json(port: int, timeout: float = 2.0) -> dict | None:
 
 
 def this_copy() -> str:
-    """This arm-lab among others on the computer (a source checkout, an earlier version)."""
-    return f"{Path(__file__).resolve().parent.parent} {__version__}"
+    """This arm-lab among others on the computer: a source checkout, an earlier version, or the
+    same version before it was installed again."""
+    package = Path(__file__).resolve().parent.parent
+    try:
+        installed = (package / "__init__.py").stat().st_mtime_ns
+    except OSError:
+        installed = 0
+    return f"{package} {__version__} {installed}"
 
 
 def _resolve(args: argparse.Namespace) -> tuple[paths.DeviceEntry, int]:

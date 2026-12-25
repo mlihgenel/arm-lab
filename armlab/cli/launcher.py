@@ -379,6 +379,7 @@ def _stop_for_switch(running: dict) -> bool:
     snap = daemon.status_json(int(running["port"]), timeout=1.0) or {}
     if (
         snap.get("state") != "DISCONNECTED"
+        or snap.get("mode") == "setup"  # an arm that is being calibrated is limp
         or snap.get("transitioning")
         or snap.get("worker_stale")
         or recording_status(snap) is not False
@@ -464,7 +465,8 @@ def local_launch(
             if not _stop_for_switch(running):
                 raise LaunchError(
                     "The agent that runs here belongs to another copy of arm-lab, and is in use. "
-                    "Disconnect its arms in its panel, then open again."
+                    "In its panel, disconnect the arms or leave the setup, then open again. "
+                    "Or put the arms down safely and run `armlab stop`."
                 )
             running = None
         reused = running is not None

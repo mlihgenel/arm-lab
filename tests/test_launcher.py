@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 
 import pytest
 
@@ -595,6 +596,30 @@ def test_an_agent_of_another_arm_lab_keeps_a_connected_arm(cfg, monkeypatch):
     assert agent.stopped == 0
 
 
+@pytest.mark.parametrize("same", [True, False], ids=["another copy", "another device"])
+def test_an_agent_in_setup_is_never_stopped_by_itself(nothing_set_up, monkeypatch, same):
+    """An arm that is being calibrated is limp, and a person holds it. The state does not tell."""
+    agent = Recorded(monkeypatch)
+    monkeypatch.setattr(
+        daemon,
+        "status_json",
+        lambda _port, timeout=1: {
+            "state": "DISCONNECTED",
+            "sim": agent.record["sim"],
+            "mode": "setup",
+        },
+    )
+    demo = str(paths.BUILTIN_DEVICES / "mock.yaml")
+    agent.start(argparse.Namespace(device=str(nothing_set_up.path), sim=True, mock_setup=False))
+    agent.record["copy"] = "/elsewhere/armlab 0.1.0" if same else daemon.this_copy()
+    with (
+        pytest.raises(launcher.LaunchError, match="setup" if same else "not changed|left alone|"),
+        launcher.local_launch(None if same else demo, None, switch=True),
+    ):
+        pass
+    assert agent.stopped == 0
+
+
 def test_an_agent_of_an_unknown_device_is_left_alone(nothing_set_up, monkeypatch):
     record = {"pid": 1, "port": 8000, "device": None, "device_path": None, "sim": True}
     agent = Recorded(monkeypatch, record, state="IDLE")
@@ -655,3 +680,16 @@ def test_the_simulated_arm_makes_room_for_arms_set_up_since(
         with pytest.raises(launcher.LaunchError), launcher.local_launch(None, None):
             pass
     assert agent.stopped == replaced
+
+
+def test_the_same_version_installed_again_is_another_copy(tmp_path, monkeypatch):
+    package = tmp_path / "armlab"
+    (package / "cli").mkdir(parents=True)
+    init = package / "__init__.py"
+    init.write_text("")
+    monkeypatch.setattr(daemon, "__file__", str(package / "cli" / "daemon.py"))
+    os.utime(init, (1_000, 1_000))
+    before = daemon.this_copy()
+    assert daemon.this_copy() == before
+    os.utime(init, (2_000, 2_000))
+    assert daemon.this_copy() != before
