@@ -671,10 +671,23 @@ class AgentRuntime:
                 device = worker.device
                 entry = self.entry
                 running_rev = self._device_revision
-            result = settings.read(entry, device, self.safety or worker.safety)
             file_reason = settings.refusal(entry)
-            if file_reason is None and running_rev is not None:
-                result["device"]["revision"] = running_rev
+            changed_on_disk = False
+            shown_device = device
+            shown_rev = running_rev
+            if file_reason is None and entry is not None:
+                disk_rev = settings.revision(entry.path)
+                if running_rev is not None and disk_rev != running_rev:
+                    changed_on_disk = True
+                    shown_rev = disk_rev
+                    try:
+                        shown_device = config.load_device(entry.path)
+                    except Exception:
+                        shown_device = device
+            result = settings.read(entry, shown_device, self.safety or worker.safety)
+            if file_reason is None and shown_rev is not None:
+                result["device"]["revision"] = shown_rev
+            result["device"]["changed_on_disk"] = changed_on_disk
             if file_reason is not None:
                 live_reason = restart_reason = file_reason
             elif not self._managed:
@@ -694,8 +707,14 @@ class AgentRuntime:
                 result["device"].update(editable=False, reason=restart_reason)
             result["device"]["fields"] = {
                 key: {
-                    "needs": "live" if key in settings.LIVE else "reconnect",
-                    "locked": live_reason if key in settings.LIVE else restart_reason,
+                    "needs": "live"
+                    if not changed_on_disk and key in settings.LIVE
+                    else "reconnect",
+                    "locked": (
+                        live_reason
+                        if not changed_on_disk and key in settings.LIVE
+                        else restart_reason
+                    ),
                 }
                 for key in sorted(settings.EDITABLE)
             }
@@ -822,7 +841,21 @@ class AgentRuntime:
                 }
 
     def save_settings(self, changes: dict, revision: str) -> dict:
-        if isinstance(changes, dict) and changes and not (changes.keys() - settings.LIVE):
+        with self._lock:
+            entry = self.entry
+            running_rev = self._device_revision
+        disk_changed = (
+            entry is not None
+            and settings.refusal(entry) is None
+            and running_rev is not None
+            and settings.revision(entry.path) != running_rev
+        )
+        if (
+            not disk_changed
+            and isinstance(changes, dict)
+            and changes
+            and not (changes.keys() - settings.LIVE)
+        ):
             return self._save_live_settings(changes, revision)
         if self.sim:
             raise RuntimeConflict("Simulation device settings are read-only.")

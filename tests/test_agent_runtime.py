@@ -79,6 +79,14 @@ def test_sim_runtime_allows_live_settings_on_user_device_and_blocks_restart_keys
         fresh_rev = runtime.read_settings()["device"]["revision"]
         with pytest.raises(RuntimeConflict, match="Simulation"):
             runtime.save_settings({"record.streaming_encode": True}, fresh_rev)
+
+        # Hand-edited device file in sim mode stays read-only with changed_on_disk=True.
+        path.write_text(path.read_text(encoding="utf-8") + "# hand edit\n", encoding="utf-8")
+        edited = runtime.read_settings()
+        assert edited["device"]["changed_on_disk"] is True
+        assert all(f["needs"] == "reconnect" for f in edited["device"]["fields"].values())
+        with pytest.raises(RuntimeConflict, match="Simulation"):
+            runtime.save_settings({"preview.fps": 15}, edited["device"]["revision"])
     finally:
         runtime.shutdown()
 

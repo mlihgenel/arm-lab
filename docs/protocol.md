@@ -147,12 +147,16 @@ also requires no queued or running jobs. Non-live device settings
 with no recording or queued or running jobs. Send back the corresponding opaque file
 revision. Invalid input returns 400. A changed file or busy agent returns 409.
 
-`device` includes `editable`, `reason`, `path`, `revision`, `teleop_hz`, `vcodec`,
-`values` and `fields`. Both `values`, `fields` and `changes` use dotted keys. Each
-entry in `fields` gives `needs` (`"live"` or `"reconnect"`) and `locked` (the refusal
-reason or null). Only `preview.fps`, `preview.width`, `preview.quality`,
-`preview.during_recording`, `loop.record_hz`, `record.streaming_encode`,
-`datasets.write_root` and `datasets.read_roots` are editable. Choose existing folders
+`device` includes `editable`, `reason`, `path`, `revision`, `changed_on_disk`,
+`teleop_hz`, `vcodec`, `values` and `fields`. Both `values`, `fields` and `changes` use
+dotted keys. Each entry in `fields` gives `needs` (`"live"` or `"reconnect"`) and
+`locked` (the refusal reason or null). When the device file changed on disk outside
+arm-lab, `GET /api/settings` returns the disk values and revision with
+`changed_on_disk: true` and marks every field `needs: "reconnect"`; saving then follows
+the disconnected restart path so the full file is reloaded before live saves resume.
+Only `preview.fps`, `preview.width`, `preview.quality`, `preview.during_recording`,
+`loop.record_hz`, `record.streaming_encode`, `datasets.write_root` and
+`datasets.read_roots` are editable. Choose existing folders
 within the folder browser's roots. Changing the write root keeps the previous root
 readable unless an explicit list replaces it. No datasets move. The agent backs up
 the file before writing; if a live apply or restart fails, the backup is restored and

@@ -1419,6 +1419,47 @@ def test_apply_settings_timeout_cancels_queued_request(monkeypatch):
         rig.close()
 
 
+def test_apply_settings_catches_distinct_py310_future_timeout(monkeypatch):
+    import concurrent.futures
+
+    import armlab.worker as worker_mod
+
+    assert worker_mod.FutureTimeout is concurrent.futures.TimeoutError
+
+    class Py310TimeoutError(Exception):
+        """Python 3.10 concurrent.futures.TimeoutError is not a builtin TimeoutError."""
+
+    cancelled = False
+
+    class FakeFuture:
+        def result(self, timeout=None):
+            raise Py310TimeoutError("timeout")
+
+        def cancel(self):
+            nonlocal cancelled
+            cancelled = True
+            return True
+
+        def set_running_or_notify_cancel(self):
+            return False
+
+        def done(self):
+            return True
+
+    monkeypatch.setattr(worker_mod, "FutureTimeout", Py310TimeoutError)
+    monkeypatch.setattr(worker_mod, "Future", FakeFuture)
+    rig = Rig()
+    try:
+        updated = rig.device.model_copy(
+            update={"preview": rig.device.preview.model_copy(update={"fps": 11.0})}
+        )
+        with pytest.raises(RuntimeError, match="[Tt]imed out"):
+            rig.worker.apply_settings(updated, timeout=0.01)
+        assert cancelled is True
+    finally:
+        rig.close()
+
+
 def test_apply_settings_timeout_returns_real_result_if_already_running(monkeypatch):
     entered = threading.Event()
     release = threading.Event()

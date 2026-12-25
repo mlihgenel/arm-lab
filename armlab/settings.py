@@ -277,6 +277,7 @@ def read(entry: paths.DeviceEntry, device: DeviceConfig, safety: SafetyConfig) -
             "reason": reason,
             "path": str(entry.path) if entry else None,
             "revision": revision(entry.path) if not reason else None,
+            "changed_on_disk": False,
             "values": {key: _value(device, key) for key in sorted(EDITABLE)},
             "fields": {
                 key: {"needs": "live" if key in LIVE else "reconnect", "locked": reason}

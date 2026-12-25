@@ -20,6 +20,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -529,7 +530,7 @@ class Worker:
         self._wake.set()
         try:
             fut.result(timeout=timeout)
-        except TimeoutError as exc:
+        except (TimeoutError, FutureTimeout) as exc:
             if fut.cancel():
                 raise RuntimeError("Timed out waiting to apply settings.") from exc
             # Already running on (or finished on) the control thread: return its real result.

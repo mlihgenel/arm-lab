@@ -862,8 +862,8 @@ def test_import_is_refused_when_write_root_changes_during_preview_or_inspect(
     assert submitted == []
 
 
-def test_externally_edited_file_is_rejected_and_get_revision_matches_running_values(
-    agent, path, tmp_path, monkeypatch
+def test_externally_edited_file_reloads_and_restarts_then_returns_to_live(
+    agent, path, client, tmp_path, monkeypatch
 ):
     import yaml
 
@@ -878,18 +878,65 @@ def test_externally_edited_file_is_rejected_and_get_revision_matches_running_val
     disk_rev = rev(path)
     assert disk_rev != running_rev
 
-    # GET returns values and revision from the same running snapshot, not mixed with disk.
-    shown = agent.read_settings()
-    assert shown["device"]["values"]["datasets.write_root"] == old_root
-    assert shown["device"]["revision"] == running_rev
+    # Stale revision from before the hand-edit is still rejected as Conflict.
+    with pytest.raises(settings.Conflict):
+        agent.save_settings({"preview.quality": 69}, running_rev)
 
-    monkeypatch.setattr(agent.jobs, "pause_if_idle", lambda: False)
-    with pytest.raises(settings.Conflict):
-        agent.save_settings({"preview.quality": 69}, shown["device"]["revision"])
-    with pytest.raises(settings.Conflict):
-        agent.save_settings({"preview.quality": 69}, disk_rev)
+    # GET shows the disk values and disk revision, marks changed_on_disk, and switches all
+    # fields to reconnect so nothing hidden can be applied live.
+    shown = client.get("/api/settings").json()
+    assert shown["device"]["changed_on_disk"] is True
+    assert shown["device"]["values"]["datasets.write_root"] == str(external)
+    assert shown["device"]["revision"] == disk_rev
+    assert all(f["needs"] == "reconnect" for f in shown["device"]["fields"].values())
+
+    # While connected, saving even a LIVE key is refused with 409 (must disconnect to restart).
+    assert isinstance(command(agent, CommandType.CONNECT), Ack)
+    busy_conn = client.post(
+        "/api/settings/device", json={"changes": {"preview.quality": 69}, "revision": disk_rev}
+    )
+    assert busy_conn.status_code == 409
     assert agent._worker.device.datasets.write_root == old_root
     assert agent._worker.device.preview.quality == 70
+    assert isinstance(command(agent, CommandType.DISCONNECT), Ack)
+    _wait_state(agent, lambda s: s.state == State.DISCONNECTED)
+
+    # While a job runs, restart save is refused (cannot bypass job pause).
+    with monkeypatch.context() as mp:
+        mp.setattr(agent.jobs, "pause_if_idle", lambda: False)
+        with pytest.raises(RuntimeConflict, match="jobs"):
+            agent.save_settings({"preview.quality": 69}, disk_rev)
+        assert agent._worker.device.datasets.write_root == old_root
+
+    # Once disconnected and idle, saving reloads the full file via restart.
+    gen_before = agent.generation
+    saved = agent.save_settings({"preview.quality": 69}, disk_rev)
+    assert saved["applied"] == "restart"
+    assert agent.generation == gen_before + 1
+    assert agent._worker.device.datasets.write_root == str(external)
+    assert agent._worker.device.preview.quality == 69
+
+    # Subsequent GET clears changed_on_disk and live saves work again while connected.
+    after = client.get("/api/settings").json()
+    assert after["device"]["changed_on_disk"] is False
+    assert after["device"]["fields"]["preview.fps"]["needs"] == "live"
+    assert isinstance(command(agent, CommandType.CONNECT), Ack)
+    live_res = agent.save_settings({"preview.fps": 15}, after["device"]["revision"])
+    assert live_res["applied"] == "live"
+    assert agent._worker.device.preview.fps == 15
+
+
+def test_externally_broken_yaml_preserves_get_and_400_on_save(client, path):
+    path.write_text("[broken", encoding="utf-8")
+    shown = client.get("/api/settings")
+    assert shown.status_code == 200
+    assert shown.json()["device"]["changed_on_disk"] is True
+    assert all(f["needs"] == "reconnect" for f in shown.json()["device"]["fields"].values())
+    response = client.post(
+        "/api/settings/device",
+        json={"changes": {"preview.fps": 15}, "revision": shown.json()["device"]["revision"]},
+    )
+    assert response.status_code == 400 and "broken" not in response.text
 
 
 def test_partial_encoder_failure_rolls_back_file_device_and_all_encoders(agent, path, monkeypatch):
