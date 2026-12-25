@@ -57,7 +57,8 @@ second one's name contains `wrist`, `gripper` or `hand`. A third camera is not s
 cameras every simulated episode has both, also those of `armlab sim generate`.
 A real leader needs a USB serial number or a stable `/dev/serial/by-id/` port. A shared follower
 and leader port or USB serial is refused. A simulation profile has its own rest pose file.
-The built-in `sim` profile uses a mock leader and needs no physical devices.
+The built-in `sim` profile uses a mock leader, which stays still, and needs no physical devices. To move
+the simulated arm with your own leader arm, use `--sim` with your device.
 
 ### Scenes of your own
 

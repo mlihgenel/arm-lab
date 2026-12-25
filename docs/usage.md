@@ -28,7 +28,8 @@ with `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim`. 
 virtual and the configured leader stays. Switching never connects an arm. While the simulation is on,
 **Control** only offers the way to it and back; **Switch to the real arm** ends it. A new
 `armlab start` uses the real arm again. For a mock leader, use `--device sim` with `serve` or `start`,
-or `armlab open --local sim`; that device has no real arm to switch to. The panel displays
+or `armlab open --local sim`; that device has no real arm to switch to, and its leader stays still.
+Models trained with recordings of the real arm can be tried in the simulation too. The panel displays
 **Simulation** on every page.
 An agent in the other mode must be stopped before opening the requested mode. Restarting a
 running simulation retains that mode. Hardware setup and device settings changes

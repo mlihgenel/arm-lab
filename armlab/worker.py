@@ -2322,7 +2322,8 @@ class Worker:
         )
 
     def _start_problem(self, model: RunnableModel) -> str | None:
-        if model.calibration and model.calibration != self._rest_sha():
+        # The simulated arm has no calibration: its joints are exact, and nothing can break.
+        if model.calibration and not self.device.is_sim and model.calibration != self._rest_sha():
             return "calibration"
         if self._camera_job is not None or not self._camera_fresh():
             return "camera"

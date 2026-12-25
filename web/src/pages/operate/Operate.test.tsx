@@ -279,6 +279,17 @@ test("the stage stays the same element from Operate to Record", async () => {
   expect(screen.getByRole("region", { name: "Main view" })).toBe(main);
 });
 
+test("a simulated arm without a leader arm says why teleop does not move it", async () => {
+  config = { ...config, sim: true, teleop: { id: "mock_leader", port: "mock://leader" } };
+  await show({ state: "TELEOP", sim: true });
+  expect(await dock().findByText(/no leader arm/)).toBeTruthy();
+  config = { ...config, teleop: { id: "leader", port: "/dev/leader" } };
+  resetConfig();
+  become({ state: "IDLE", sim: true });
+  become({ state: "TELEOP", sim: true });
+  expect(dock().queryByText(/no leader arm/)).toBeNull();
+});
+
 test("where no picture can be made at all, the reason stands in its place", async () => {
   config = { ...config, preview_unavailable: "Camera pictures need OpenCV." };
   let watching = 0;

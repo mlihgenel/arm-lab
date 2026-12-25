@@ -2,6 +2,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
 import { command, refusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
+import { useConfig } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { endRunAll, useRounds } from "../../state/rounds";
 import { text } from "../../text/en";
@@ -58,11 +59,13 @@ export function Actions({ settled }: { settled: boolean }) {
   const sim = useStatus((status) => status.sim, false);
   const rested = useStatus((status) => status.rest.valid, false);
   const noRest = useRefusal("rest_go");
+  const pretend = useConfig()?.teleop?.port.startsWith("mock://") ?? false; // the leader arm
   const [saving, setSaving] = useState(false);
   const main: Action | null = state === "DISCONNECTED" ? { type: "connect", label: words.connect }
     : state === "ERROR" ? { type: "connect", label: words.again }
     : state === "IDLE" ? { type: "teleop_start", label: words.teleop } : null;
-  const note = state === "DISCONNECTED" ? (sim ? words.simNote : words.connectNote)
+  const note = state === "DISCONNECTED" ? (sim ? (pretend ? words.noLeader : words.simNote) : words.connectNote)
+    : state === "TELEOP" && sim && pretend ? words.noLeader
     : state === "ESTOP" ? text.why.states.ESTOP : "";
   const recording = ["RECORDING", "RESETTING", "SAVING"].includes(state);
   return <>
