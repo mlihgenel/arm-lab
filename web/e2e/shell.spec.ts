@@ -23,7 +23,7 @@ test("opens, connects and stops", async ({ page, agent }) => {
   page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(agent.link());
-  await expect(page).toHaveURL(/\/next#\/home$/); // the ticket does not stay in the address
+  await expect(page).toHaveURL(/:\d+\/#\/home$/); // the ticket does not stay in the address
   await expect(page.getByText("You have control")).toBeVisible();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
 
@@ -87,7 +87,7 @@ test("nothing covers the emergency stop at any width", async ({ page, agent }) =
   for (const [width, height] of [[1366, 768], [900, 700], [683, 384], [500, 800], [360, 640]] as const) {
     await page.setViewportSize({ width, height });
     for (const route of ["home", "operate", "record", "settings"]) {
-      await page.goto(`/next#/${route}`.replace(/^/, `http://127.0.0.1:${agent.port}`));
+      await page.goto(`http://127.0.0.1:${agent.port}/#/${route}`);
       const button = page.getByRole("button", { name: "E-STOP" });
       const box = (await button.boundingBox())!;
       expect(box.x + box.width, `${route} at ${width}`).toBeLessThanOrEqual(width);

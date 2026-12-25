@@ -4,7 +4,7 @@ import { expect, test } from "./agent";
 test("from the connected arm to the simulation and back, in one step each", async ({ page, agent }) => {
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/operate`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/operate`);
   const dock = page.getByRole("group", { name: "Controls" });
   const press = (name: string) => dock.getByRole("button", { name, exact: true }).click({ timeout: 20_000 });
   await press("Connect");

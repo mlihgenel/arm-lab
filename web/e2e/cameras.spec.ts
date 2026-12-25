@@ -4,7 +4,7 @@ test.use({ cameras: ["wrist"] });
 test("every camera is live, in a tile and large, and E-STOP stays quick", async ({ page, agent }) => {
   await page.goto(agent.link());
   await page.getByText("You have control").waitFor();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/operate`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/operate`);
   await page.getByRole("group", { name: "Controls" }).getByRole("button", { name: "Connect" }).click();
   const live = async (name: string) => {
     const canvas = page.locator(`canvas[aria-label*="${name}"]`);

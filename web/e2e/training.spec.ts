@@ -5,7 +5,7 @@ async function open(page: Page, agent: Agent, hash: string) {
   agent.trainings();
   await page.goto(agent.link());
   await page.getByText("You have control").waitFor();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/${hash}`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/${hash}`);
 }
 
 test("a training shows its numbers, and two are compared", async ({ page, agent }) => {

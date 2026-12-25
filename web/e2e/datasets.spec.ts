@@ -7,7 +7,7 @@ test("empty Datasets page opens Add dataset dialog with E-STOP and responds to S
 
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/datasets`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/datasets`);
 
   await expect(page.getByRole("heading", { name: "No datasets yet" })).toBeVisible();
   await page.getByRole("button", { name: "Add dataset" }).first().click();
@@ -30,7 +30,7 @@ test("recorded dataset shows in summary and detail, opens dialogs with E-STOP, a
   await expect(page.getByText("You have control")).toBeVisible();
 
   // Record one quick mock dataset.
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/record`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/record`);
   const dock = page.getByRole("group", { name: "Controls" });
   await dock.getByRole("button", { name: "Connect" }).click();
   await page.getByLabel("Name").fill("e2e-ds");
@@ -46,7 +46,7 @@ test("recorded dataset shows in summary and detail, opens dialogs with E-STOP, a
   await expect(page.getByRole("region", { name: "Recorded" })).toContainText("1 episode in this dataset", { timeout: 20_000 });
 
   // Open Datasets page.
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/datasets`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/datasets`);
   const summary = page.getByRole("region", { name: "What we have" });
   await expect(summary).toContainText("1 dataset");
   await expect(summary).toContainText("1 episode");

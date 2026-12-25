@@ -133,7 +133,7 @@ jobs:
             curl -fsS -o /dev/null "http://127.0.0.1:8123/static/$f"
           done
           curl -fsS -o /dev/null http://127.0.0.1:8123/
-          curl -fsS -o /dev/null http://127.0.0.1:8123/next
+          curl -fsS -o /dev/null http://127.0.0.1:8123/old
           armlab status
           armlab stop
           armlab logs -n 200 | grep -q 'shutdown requested by `armlab stop`'
@@ -167,7 +167,8 @@ jobs:
           if (-not ((armlab doctor --device mock --json | Out-String | ConvertFrom-Json).ok)) { throw "doctor reported a problem" }
           armlab start --device mock --port 8123
           armlab panel --port 8123 --url | Out-Null
-          Invoke-WebRequest "http://127.0.0.1:8123/next" -UseBasicParsing | Out-Null
+          Invoke-WebRequest "http://127.0.0.1:8123/" -UseBasicParsing | Out-Null
+          Invoke-WebRequest "http://127.0.0.1:8123/old" -UseBasicParsing | Out-Null
           foreach ($f in "js/panel.js", "js/arm3d/viewer.mjs", "vendor/three/build/three.core.min.js", "assets/so101/follower.glb") {
             Invoke-WebRequest "http://127.0.0.1:8123/static/$f" -UseBasicParsing | Out-Null
           }

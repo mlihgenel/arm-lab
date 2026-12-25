@@ -4,7 +4,7 @@ import { expect, test, type Agent } from "./agent";
 async function open(page: Page, agent: Agent) {
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/run`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/run`);
   const dock = page.getByRole("group", { name: "Controls" });
   const press = (name: string) => dock.getByRole("button", { name, exact: true }).click({ timeout: 20_000 });
   await press("Load model");

@@ -25,7 +25,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -194,9 +200,11 @@ NO_FRAME_DETAIL = "No camera image (not connected or frame is stale)."
 PREVIEW_OFF_DETAIL = "Live preview is off or the camera is not connected."
 MJPEG_BOUNDARY = "frame"
 NO_BUILD = (
-    "<!doctype html><title>arm-lab</title><p>The new panel is not compiled in this copy. "
-    'Run <code>npm ci && npm run build</code> in <code>web/</code>, or use <a href="/">the '
-    "panel</a>.</p>"
+    '<!doctype html><html lang="en"><title>arm-lab</title><h1>The panel is not compiled</h1>'
+    "<p>This copy of arm-lab comes without the files of the panel. To make them, run "
+    "<code>npm ci &amp;&amp; npm run build</code> in <code>web/</code> and reload this page.</p>"
+    '<p>Until then, <a href="/old">open the old panel</a>.</p>'
+    '<script src="/static/js/nobuild.js"></script></html>'
 )
 # A browser opens at most six connections to one address and each stream keeps one. The rest stay
 # free for requests: with six streams the browser held back POST /api/estop.
@@ -376,7 +384,7 @@ async def _lifespan(app: FastAPI):
 
 
 def content_security_policy(html: str) -> str:
-    """What the panel page may load: only the agent's own files. The one inline script is the
+    """What the old panel's page may load: only the agent's own files. The one inline script is the
     import map for the 3D view, allowed by its hash. Alpine evaluates its attributes, hence
     'unsafe-eval'; it also sets inline styles."""
     hashes = [
@@ -388,8 +396,8 @@ def content_security_policy(html: str) -> str:
     return _policy(" ".join(["script-src 'self' 'unsafe-eval'", *hashes]))
 
 
-def next_security_policy() -> str:
-    """The new panel (web/) is compiled: it needs neither inline scripts nor 'unsafe-eval'."""
+def compiled_security_policy() -> str:
+    """The panel of web/ is compiled: it needs neither inline scripts nor 'unsafe-eval'."""
     return "; ".join(
         [
             _policy("script-src 'self'"),
@@ -1769,26 +1777,33 @@ def create_app(
     clients = 0
     commands: dict[uuid.UUID, tuple[Command, concurrent.futures.Future[Ack | ErrorMsg]]] = {}
 
-    panel = page.render()
-    policy = content_security_policy(panel)
-
-    @app.get("/")
-    async def index() -> HTMLResponse:
-        return HTMLResponse(panel, headers={**_NO_STORE, "Content-Security-Policy": policy})
-
-    next_headers = {
+    panel_headers = {
         "Cache-Control": "no-cache",
-        "Content-Security-Policy": next_security_policy(),
+        "Content-Security-Policy": compiled_security_policy(),
     }
 
-    @app.get("/next")
-    def next_index() -> HTMLResponse:
-        """The new panel, read on every request: an update needs no restart of the agent."""
+    @app.get("/")
+    def index() -> HTMLResponse:
+        """The panel, read on every request: an update needs no restart of the agent."""
         try:
             built = (STATIC_DIR / "app" / "index.html").read_text(encoding="utf-8")
         except FileNotFoundError:
-            return HTMLResponse(NO_BUILD, status_code=503, headers=next_headers)
-        return HTMLResponse(built, headers=next_headers)
+            return HTMLResponse(NO_BUILD, status_code=503, headers=panel_headers)
+        return HTMLResponse(built, headers=panel_headers)
+
+    old = page.render()
+    old_policy = content_security_policy(old)
+
+    @app.get("/old")
+    async def old_panel() -> HTMLResponse:
+        """The panel from before the compiled one. It stays for one release."""
+        return HTMLResponse(old, headers={**_NO_STORE, "Content-Security-Policy": old_policy})
+
+    @app.get("/next")
+    async def next_panel() -> RedirectResponse:
+        """Where the panel was while it was being built. The browser keeps the fragment, and with
+        it the page and a pairing ticket. Not remembered by the browser (307, no-store)."""
+        return RedirectResponse("/", status_code=307, headers=_NO_STORE)
 
     @app.get("/api/robot")
     async def robot() -> JSONResponse:

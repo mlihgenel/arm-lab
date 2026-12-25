@@ -99,8 +99,8 @@ def test_only_the_new_panel_may_play_its_downloaded_clips(env):
     def policy(path):
         return env.client.get(path, headers=env.viewer).headers["content-security-policy"]
 
-    assert "media-src 'self' blob:" in policy("/next")
-    assert "media-src" not in policy("/")
+    assert "media-src 'self' blob:" in policy("/")
+    assert "media-src" not in policy("/old")
 
 
 def test_every_frame_can_be_asked_for_as_plain_numbers(env):

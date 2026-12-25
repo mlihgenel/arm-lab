@@ -97,7 +97,7 @@ def client(worker: FakeWorker):
 
 
 def test_index_served(client):
-    r = client.get("/")
+    r = client.get("/old")
     assert r.status_code == 200
     assert "<html" in r.text.lower()
     assert client.get("/static/style.css").status_code == 200
@@ -472,7 +472,7 @@ def test_the_panel_page_carries_a_content_security_policy(client):
     import hashlib
     import re
 
-    r = client.get("/")
+    r = client.get("/old")
     policy = r.headers["content-security-policy"]
     assert "default-src 'self'" in policy and "frame-ancestors 'none'" in policy
     assert "unsafe-inline" not in policy.split("script-src")[1].split(";")[0]

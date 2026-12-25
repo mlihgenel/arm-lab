@@ -1,14 +1,16 @@
-"""The compiled new panel at /next: how it is served, and that it belongs to the source."""
+"""The addresses of both panels, and that the compiled one belongs to its source."""
 
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from armlab.web import app as webapp
+from tests.panel_page import html
 from tests.test_web_app import FakeWorker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,29 +32,59 @@ def client(static):
         yield made
 
 
-def test_next_serves_the_built_panel(client, static):
+def test_the_new_panel_is_the_start_page(client, static):
     (static / "app" / "index.html").write_text("<html>new panel é</html>", encoding="utf-8")
-    page = client.get("/next")
+    page = client.get("/")
     assert page.status_code == 200 and page.text == "<html>new panel é</html>"
     assert page.headers["content-type"].startswith("text/html")
     assert page.headers["cache-control"] == "no-cache"
 
 
-def test_next_needs_no_eval(client, static):
+def test_the_old_panel_is_still_there(client):
+    page = client.get("/old")
+    assert page.status_code == 200 and page.text == html()
+    assert page.headers["cache-control"] == "no-store"
+    # its own links stay in it: only the one to the new panel leaves
+    leaving = re.findall(r'href="(/(?!static/)[^"]*)"', page.text)
+    assert leaving == ["/"]
+
+
+@pytest.mark.parametrize("path", ["/next", "/next/", "/next?from=bookmark"])
+def test_bookmarks_still_open(client, static, path):
+    """A browser keeps the fragment (page, pairing ticket) only when the target names none."""
+    (static / "app" / "index.html").write_text("<html>new</html>", encoding="utf-8")
+    moved = client.get("/next", follow_redirects=False)
+    assert moved.status_code == 307 and moved.headers["location"] == "/"
+    assert moved.headers["cache-control"] == "no-store"  # the next version may use the address
+    page = client.get(path)
+    assert page.text == "<html>new</html>" and page.url.path == "/"
+
+
+def test_the_new_panel_needs_no_eval(client, static):
     (static / "app" / "index.html").write_text("<html></html>", encoding="utf-8")
-    new = client.get("/next").headers["content-security-policy"]
+    new = client.get("/").headers["content-security-policy"]
     assert "unsafe-eval" not in new
     assert "script-src 'self';" in new
     assert "frame-ancestors 'none'" in new
-    assert "'unsafe-eval'" in client.get("/").headers["content-security-policy"]
+    assert "'unsafe-eval'" in client.get("/old").headers["content-security-policy"]
 
 
-def test_next_without_a_build_says_so(client):
-    page = client.get("/next")
+def test_without_a_build_the_start_page_leads_to_the_old_panel(client):
+    page = client.get("/")
     assert page.status_code == 503
-    assert "npm run build" in page.text
-    assert "content-security-policy" in page.headers
-    assert client.get("/").status_code == 200
+    assert "npm run build" in page.text and 'href="/old"' in page.text
+    policy = page.headers["content-security-policy"]
+    assert "script-src 'self';" in policy
+    assert "<script>" not in page.text  # the policy would block it
+    # A one-time ticket is in the fragment, which a plain link would drop.
+    assert '<script src="/static/js/nobuild.js"></script>' in page.text
+    assert client.get("/old").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/", "/old", "/next"])
+def test_every_address_checks_the_host(client, path):
+    answer = client.get(path, headers={"Host": "evil.example"}, follow_redirects=False)
+    assert answer.status_code == 403
 
 
 def test_only_files_named_by_their_content_are_kept_by_the_browser(client, static):

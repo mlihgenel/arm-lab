@@ -26,9 +26,9 @@ async function open(page: Page, agent: Agent, episode: number, lengths = LENGTHS
   const listed = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/datasets");
   await page.goto(agent.link());
   await page.getByText("You have control").waitFor();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/record`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/record`);
   const { datasets } = await (await listed).json() as { datasets: { dataset_id: string }[] };
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/datasets/${encodeURIComponent(datasets[0]!.dataset_id)}/episodes/${episode}`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/datasets/${encodeURIComponent(datasets[0]!.dataset_id)}/episodes/${episode}`);
   await expect(page.locator("video")).toHaveCount(2, { timeout: 30_000 });
 }
 

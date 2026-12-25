@@ -6,7 +6,7 @@ test("three episodes from the keyboard, one of them again, then the result", asy
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/record`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/record`);
   const dock = page.getByRole("group", { name: "Controls" });
   await dock.getByRole("button", { name: "Connect" }).click();
   await page.getByLabel("Name").fill("e2e-set");
@@ -60,7 +60,7 @@ test("three episodes from the keyboard, one of them again, then the result", asy
 test("Space stops at once while an episode is recorded", async ({ page, agent }) => {
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/record`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/record`);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByLabel("Task").fill("Move the cube");
   await page.getByRole("button", { name: "Start recording" }).click();

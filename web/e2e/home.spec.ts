@@ -29,7 +29,7 @@ test("trainings and their tries are counted", async ({ page, agent }) => {
 
 test("a second tab that opens while the arm follows the leader shows Operate", async ({ page, agent, context }) => {
   await page.goto(agent.link());
-  await page.goto(`http://127.0.0.1:${agent.port}/next#/operate`);
+  await page.goto(`http://127.0.0.1:${agent.port}/#/operate`);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("button", { name: "Start teleop" }).click();
   await expect(page.getByRole("button", { name: "Stop", exact: true }).first()).toBeVisible();

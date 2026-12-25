@@ -17,7 +17,7 @@ test("the settings page: sections, this browser, and a device that cannot be cha
     }
   }
   await expect(page.getByRole("button", { name: "E-STOP" })).toBeVisible();
-  await page.goto(`http://127.0.0.1:${agent.port}/next`);
+  await page.goto(`http://127.0.0.1:${agent.port}/`);
   await expect(page).toHaveURL(/#\/operate$/);
   expect(problems).toEqual([]);
 });

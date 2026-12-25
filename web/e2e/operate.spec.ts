@@ -24,7 +24,7 @@ async function count(page: Page) {
   });
 }
 const seen = (page: Page) => page.evaluate(() => ({ ...(window as unknown as { seen: { contexts: number; draws: number } }).seen }));
-const at = (page: Page, port: number, route: string) => page.goto(`http://127.0.0.1:${port}/next#/${route}`);
+const at = (page: Page, port: number, route: string) => page.goto(`http://127.0.0.1:${port}/#/${route}`);
 
 test("connect, teleop, stop, rest pose, disconnect", async ({ page, agent }) => {
   const problems: string[] = [];

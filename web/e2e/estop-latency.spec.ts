@@ -11,12 +11,12 @@ for (const panel of ["current", "new"] as const) {
       const tabs = [];
       for (let i = 0; i < count; i++) {
         const page = await context.newPage();
-        await page.goto(agent.link(panel === "new" ? "/next" : "/"));
+        await page.goto(agent.link(panel === "new" ? "/" : "/old"));
         await page.waitForTimeout(500);
         tabs.push(page);
       }
       const last = tabs.at(-1)!;
-      for (const page of tabs) await page.goto(`http://127.0.0.1:${agent.port}${panel === "new" ? "/next#/operate" : "/#/control"}`);
+      for (const page of tabs) await page.goto(`http://127.0.0.1:${agent.port}${panel === "new" ? "/#/operate" : "/old#/control"}`);
       const first = tabs[0]!; // this one has control
       await first.getByRole("button", { name: "Connect", exact: true }).click();
       await last.waitForTimeout(2500); // connected, pictures and joints arrive
