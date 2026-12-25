@@ -29,13 +29,14 @@ export function Player({ dataset, row, fps, cameras, onStep }: Props) {
   const now = useMemo(() => (joints ? valuesAt(joints, frame) : NOTHING), [joints, frame]);
   const seek = useCallback((seconds: number) => timeline.seek(seconds * fps), [timeline, fps]);
   const [seconds, end] = [frame / fps, (row.length - 1) / fps];
-  const known = joints && robot && joints.detail.joints.every((name) => robot.joints.some((joint) => joint.name === jointName(name)));
+  const names = useMemo(() => joints?.detail.joints.map(jointName) ?? [], [joints]);
+  const known = joints && robot && names.length === robot.joints.length && robot.joints.every(({ name }) => names.includes(name));
   return <>
     <div className={css.media}>
       {cameras.map((camera) => <Clip key={camera} dataset={dataset} index={row.index} camera={camera} timeline={timeline} />)}
       {!cameras.length && <div className={css.tile}><p className={css.waiting}>{words.noCamera}</p></div>}
       <div className={css.arm}>
-        {known ? <RecordedArm measured={now.measured} command={now.command} gripperTurn={joints.detail.gripper_turn} label={words.arm} />
+        {known ? <RecordedArm joints={names} measured={now.measured} command={now.command} gripperTurn={joints.detail.gripper_turn} label={words.arm} />
           : <p className={css.waiting}>{failed || (joints && robot ? words.other : words.reading)}</p>}
       </div>
     </div>

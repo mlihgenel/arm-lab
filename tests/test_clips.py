@@ -167,6 +167,27 @@ def test_the_oldest_clips_go_when_the_cache_is_full(root, new_maker):
     assert new.is_file()
 
 
+def test_a_clip_that_was_just_asked_for_is_not_pruned(root, new_maker):
+    """Its answer may not have been sent yet."""
+    maker = new_maker(max_bytes=1)
+    first = made(maker, episodes.video_segment(root, 0, "front"))
+    second = made(maker, episodes.video_segment(root, 1, "front"))
+    maker._prune(keep=second)
+    assert first.is_file()
+    os.utime(first, (time.time() - 120,) * 2)
+    maker._prune(keep=second)
+    assert not first.exists()
+
+
+def test_a_clip_runs_at_the_exact_rate_of_the_recording(root, new_maker):
+    whole = episodes.video_segment(root, 1, "front")
+    fps = 30000 / 1001
+    clip = made(new_maker(), episodes.Segment(whole.file, whole.start, whole.end, 30, fps))
+    with av.open(str(clip)) as video:
+        times = [float(f.pts * f.time_base) for f in video.decode(video=0)]
+    assert times == pytest.approx([i / fps for i in range(30)], abs=1e-4)
+
+
 def test_asking_never_waits_for_the_encode(root, new_maker, tmp_path, monkeypatch):
     """A request that waited would hold one of the few connections a browser has to the agent,
     and the emergency stop needs one."""

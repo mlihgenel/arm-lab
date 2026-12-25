@@ -1,8 +1,8 @@
 export interface Moment { frame: number; playing: boolean; rate: number }
 
 const LONGEST_STEP_MS = 100; // after a pause of the browser it goes on from where it was
-const FAR_S = 0.3; // a camera this far from the first one jumps to it; a nearer one catches up
-const CATCH_UP = 0.1;
+const FAR_S = 0.15; // a camera this far from the first one jumps to it; a nearer one catches up
+const CATCH_UP = 0.25;
 
 /** The one time of an episode. The first video that plays gives it, and the other videos, the arm
  * and the charts follow. Without a video it is a clock of its own. */
@@ -33,7 +33,11 @@ export class Timeline {
     video.playbackRate = this.now.rate;
     video.currentTime = this.at;
     if (this.now.playing) this.start(video);
-    return () => { this.videos.splice(this.videos.indexOf(video), 1); };
+    return () => {
+      this.videos.splice(this.videos.indexOf(video), 1);
+      video.pause();
+      if (this.now.playing) for (const other of this.videos) other.currentTime = this.at; // one of them gives the time now
+    };
   }
   private start(video: HTMLVideoElement) {
     video.play().catch(() => { /* the clock goes on without it */ });
@@ -82,7 +86,7 @@ export class Timeline {
     for (const video of playing) {
       const behind = this.at - video.currentTime;
       const speed = Math.abs(behind) < 0.5 / this.fps ? rate : rate * (1 + Math.sign(behind) * CATCH_UP);
-      if (Math.abs(behind) > FAR_S) video.currentTime = this.at;
+      if (Math.abs(behind) > FAR_S && !video.seeking) video.currentTime = this.at;
       else if (video.playbackRate !== speed) video.playbackRate = speed;
     }
     const frame = Math.min(this.frames - 1, Math.floor(this.at * this.fps + 1e-3));

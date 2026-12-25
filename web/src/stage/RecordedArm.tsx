@@ -6,16 +6,16 @@ import css from "./Stage.module.css";
 import type { StageRenderer } from "./three/renderer";
 import { useRendererState } from "./useRenderer";
 
-interface Props { measured: Record<string, number>; command: Record<string, number>; gripperTurn: number; label: string }
+interface Props { joints: string[]; measured: Record<string, number>; command: Record<string, number>; gripperTurn: number; label: string }
 
 /** The one 3D canvas with the arm of a recording: where it was, and see-through where it was told
  * to go. Nothing of the arm of now is in it. */
-export function RecordedArm({ measured, command, gripperTurn, label }: Props) {
+export function RecordedArm({ joints, measured, command, gripperTurn, label }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [renderer, setRenderer] = useState<StageRenderer | null>(null);
   const state = useRendererState();
-  // The other pages do not begin with the last pose of a recording.
-  const middle = useEffectEvent(() => Object.fromEntries(Object.keys(measured).map((name) => [name, 0])));
+  // The arm keeps the last value of a joint. Neither page begins with the pose of the other.
+  const toMiddle = useEffectEvent((made: StageRenderer) => made.setJoints({ follower: Object.fromEntries(joints.map((name) => [name, 0])), leader: {} }));
   useEffect(() => {
     const element = host.current!;
     let stop: (() => void) | undefined;
@@ -23,10 +23,11 @@ export function RecordedArm({ measured, command, gripperTurn, label }: Props) {
     void loadRenderer().then((made) => {
       if (!wanted || !made) return;
       made.setTable(null);
+      toMiddle(made);
       made.setLive(true); // the command is drawn only then
       made.attach(element);
       setRenderer(made);
-      stop = () => { made.setLive(false); made.turnGripper(0); made.setJoints({ follower: middle(), leader: {} }); made.detach(element); };
+      stop = () => { made.setLive(false); made.turnGripper(0); toMiddle(made); made.detach(element); };
     });
     return () => { wanted = false; stop?.(); };
   }, []);

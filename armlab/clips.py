@@ -30,6 +30,7 @@ OPTIONS = {"crf": "23", "preset": "veryfast", "bf": "0", "g": "10"}
 MAX_CACHE_BYTES = 500 * 1024 * 1024
 ENCODE_TIMEOUT_S = 120.0
 FORGOTTEN_S = 5.0  # without a question: nobody wants the clip any more
+KEPT_S = 60.0  # a clip asked for in this time stays: its answer may still be on the way
 LOOK_S = 0.05  # how often a running encode is looked at
 TOLD_S = 60.0  # how long a failure waits for who asked
 
@@ -50,9 +51,10 @@ def encode(segment: Segment, out: Path, widest: int = WIDTH) -> None:
         video = source.streams.video[0]
         width = max(2, min(widest, video.width) // 2 * 2)
         height = max(2, round(video.height * width / video.width / 2) * 2)
-        stream = target.add_stream("libx264", round(segment.fps), options=OPTIONS)
+        rate = Fraction(segment.fps).limit_denominator(1001)  # 30, or 30000/1001
+        stream = target.add_stream("libx264", rate, options=OPTIONS)
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
-        step = 1 / Fraction(round(segment.fps))
+        step = 1 / rate
         source.seek(int(segment.start / video.time_base), stream=video)  # the keyframe before
         for frame in source.decode(video):
             at = float(frame.pts * video.time_base)
@@ -246,10 +248,10 @@ class ClipMaker:
                     continue
                 total += stat.st_size
                 clips.append((stat.st_mtime, stat.st_size, path))
-        for _, size, path in sorted(clips):
+        for used, size, path in sorted(clips):
             if total <= self.max_bytes:
                 break
-            if path != keep:
+            if path != keep and time.time() - used > KEPT_S:
                 with contextlib.suppress(OSError):
                     path.unlink()
                     total -= size

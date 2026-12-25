@@ -311,3 +311,33 @@ def test_columns_that_are_not_needed_are_not_read(root, monkeypatch):
     )
     assert episodes.list_episodes(root)["total"] == 3
     assert "blob" not in asked and "stats/x" not in asked and "length" in asked
+
+
+def test_a_table_that_is_too_large_is_refused_before_it_is_read(root, monkeypatch):
+    import pyarrow.parquet as pq
+
+    edit_table(
+        root / "meta/episodes/chunk-000/file-000.parquet",
+        lambda row: row | {"tasks": ["x" * 5000 + str(row["episode_index"])]},
+    )
+    episodes.list_episodes(root)
+    monkeypatch.setattr(episodes, "MAX_TABLE_BYTES", 4000)
+    monkeypatch.setattr(pq, "read_table", lambda *_a, **_k: pytest.fail("it was read"))
+    with pytest.raises(episodes.EpisodeError, match="damaged"):
+        episodes.list_episodes(root)
+
+
+def test_joint_data_that_is_too_large_is_refused_before_it_is_read(root, monkeypatch):
+    import pyarrow.parquet as pq
+
+    real = pq.read_table
+    monkeypatch.setattr(episodes, "MAX_DATA_BYTES", 100)
+    monkeypatch.setattr(
+        pq,
+        "read_table",
+        lambda file, **k: (
+            pytest.fail("it was read") if "timestamp" in k["columns"] else real(file, **k)
+        ),
+    )
+    with pytest.raises(episodes.EpisodeError, match="damaged"):
+        episodes.episode_frames(root, 0)

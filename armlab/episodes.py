@@ -27,7 +27,8 @@ PAGE = 50
 MAX_EPISODES = 100_000
 MAX_FRAMES = 200_000  # an hour at 50 Hz
 MAX_FILE_BYTES = 16 * 1024 * 1024  # of info.json
-MAX_TABLE_BYTES = 64 * 1024 * 1024  # of one episode's joint values
+MAX_TABLE_BYTES = 64 * 1024 * 1024  # of an episode table, and of one episode's joint values
+MAX_DATA_BYTES = 512 * 1024 * 1024  # of the joint values in one file, which holds many episodes
 VIDEO_PREFIX = "observation.images."
 OUTSIDE = "The dataset names a file that cannot be used."
 DAMAGED_TABLE = "The episode table is damaged. Run a dataset repair."
@@ -111,6 +112,18 @@ def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _bytes(about, names: list[str]) -> int:
+    """What these columns of a parquet file take when they are read, as the file itself says."""
+    wanted = tuple(name + "." for name in names)  # a list is "tasks.list.element" there
+    groups = [about.row_group(i) for i in range(about.num_row_groups)]
+    return sum(
+        column.total_uncompressed_size
+        for group in groups
+        for column in map(group.column, range(group.num_columns))
+        if (column.path_in_schema + ".").startswith(wanted)
+    )
+
+
 def _rows(root: Path) -> list[dict[str, Any]]:
     """The episode table, only the columns that are used here."""
     pq = _parquet()
@@ -123,6 +136,8 @@ def _rows(root: Path) -> list[dict[str, Any]]:
             if len(rows) + about.num_rows > MAX_EPISODES:
                 raise ValueError
             names = [n for n in about.schema.to_arrow_schema().names if COLUMN.fullmatch(n)]
+            if _bytes(about, names) > MAX_TABLE_BYTES:
+                raise ValueError
             rows += pq.read_table(file, columns=names).to_pylist()
         except EpisodeError:
             raise
@@ -248,9 +263,12 @@ def _frames(root: Path, info: dict, row: dict) -> tuple[np.ndarray, np.ndarray, 
     if length > MAX_FRAMES:
         raise EpisodeError("This episode is too long to be shown.")
     try:
+        file, names = _data_file(root, info, row), ["timestamp", "action", "observation.state"]
+        if _bytes(pq.read_metadata(file), names) > MAX_DATA_BYTES:
+            raise ValueError
         table = pq.read_table(
-            _data_file(root, info, row),
-            columns=["timestamp", "action", "observation.state"],
+            file,
+            columns=names,
             filters=[("episode_index", "=", row["episode_index"])],
         )
         if not table.num_rows:

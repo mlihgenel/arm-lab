@@ -121,6 +121,36 @@ test("a second camera that falls behind catches up to within one frame", () => {
   expect(Math.abs(front.currentTime - wrist.currentTime)).toBeLessThan(1 / 30);
 });
 
+test("a camera a little behind is together again within half a second", () => {
+  const line = new Timeline(1800, 30);
+  const [front, wrist] = [new Video(60), new Video(60)];
+  line.follow(as(front));
+  line.follow(as(wrist));
+  line.play();
+  pass(1000, front, wrist);
+  for (const late of [0.05, 0.1, 0.2, -0.1, -0.2]) {
+    wrist.currentTime = front.currentTime - late;
+    for (let i = 0; i < 31; i++) pass(16, front, wrist);
+    expect(Math.abs(front.currentTime - wrist.currentTime)).toBeLessThan(1 / 30);
+  }
+});
+
+test("when the first camera goes, the time goes on from the same moment", () => {
+  const line = new Timeline(300, 30);
+  const [front, wrist] = [new Video(10), new Video(10)];
+  const leave = line.follow(as(front));
+  line.follow(as(wrist));
+  line.play();
+  front.currentTime = 5.01;
+  wrist.currentTime = 4.95;
+  pass(0);
+  expect(line.now.frame).toBe(150);
+  leave();
+  expect(front.paused).toBe(true);
+  pass(16, wrist);
+  expect(line.now.frame).toBeGreaterThanOrEqual(150);
+});
+
 test("over a minute the frame never leaves the video", () => {
   const line = new Timeline(1800, 30);
   const video = new Video(60);

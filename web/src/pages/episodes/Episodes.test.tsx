@@ -305,6 +305,21 @@ test("joints of another robot are drawn as charts only", async () => {
   expect(renderer.attach).not.toHaveBeenCalled();
 });
 
+test("a recording without one of the arm's joints is not drawn as if it knew it", async () => {
+  joints = ["pan.pos"];
+  answers["/api/episodes/0/frames"] = () => new Response(new Float32Array(60 * 3).buffer);
+  await open();
+  expect(screen.getByText("Recorded with other joints than this arm has.")).toBeVisible();
+});
+
+test("a value that is missing at first does not show the pose of the page before", async () => {
+  answers["/api/episodes/0/frames"] = () => new Response(new Float32Array(60 * 5).fill(NaN).buffer);
+  const page = await open();
+  expect(renderer.setJoints.mock.calls[0]![0]).toEqual({ follower: { pan: 0, jaw: 0 }, leader: {} });
+  page.unmount();
+  expect(shown()).toEqual({ follower: { pan: 0, jaw: 0 }, leader: {} });
+});
+
 test("the 3D view does not mix with the arm of now", async () => {
   const page = await open();
   expect(live.joints).not.toHaveBeenCalled();
