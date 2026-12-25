@@ -228,15 +228,10 @@ test("on a dark system the button offers the light theme, and follows the system
   expect(screen.getByRole("button", { name: "Dark theme" })).toBeTruthy();
 });
 
-test("the menu begins with the logo, and its arm fits the theme", async () => {
-  delete document.documentElement.dataset.theme;
+test("the menu begins with the logo, in the colours of the theme", () => {
   render(<App />);
   const logo = within(screen.getByRole("navigation", { name: "Pages" })).getByRole("img", { name: "arm-lab" });
-  const picture = () => logo.querySelector("img")!.getAttribute("src");
-  expect(picture()).toContain("arm-light");
-  await userEvent.click(screen.getByRole("button", { name: "Dark theme" }));
-  expect(picture()).toContain("arm-dark");
-  act(() => setTheme("auto"));
+  expect([...logo.querySelectorAll("path")].map((path) => path.getAttribute("fill"))).toEqual(["currentColor", "var(--accent)"]);
 });
 
 test("nothing leads away to the old panel", () => {

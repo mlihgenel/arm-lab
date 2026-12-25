@@ -249,22 +249,37 @@ def test_every_page_has_the_icon_of_arm_lab_in_its_tab():
     for page, html in pages.items():
         for name in icons:
             assert f'href="/static/assets/brand/{name}"' in html, page
-    svg = (STATIC / "assets/brand/favicon.svg").read_text(encoding="utf-8")
-    assert svg.startswith("<svg") and "<script" not in svg
+    for name in ("favicon.png", "apple-touch-icon.png"):
+        assert (STATIC / "assets/brand" / name).read_bytes().startswith(b"\x89PNG")
     for theme in ("light", "dark"):
-        assert f"/static/assets/brand/logo-{theme}.png" in pages["devices"]
-        assert (STATIC / f"assets/brand/logo-{theme}.png").read_bytes().startswith(b"\x89PNG")
+        assert f"/static/assets/brand/logo-{theme}.svg" in pages["devices"]
 
 
-def test_the_wordmark_has_an_arm_for_each_theme_and_a_favicon():
+def test_the_logo_is_the_same_drawing_everywhere():
+    """The panel draws it from Logo.tsx; the other pages, the README and the icon hold copies."""
+    root = STATIC.parents[2]
+    brand = STATIC / "assets/brand"
+    logo = (root / "web/src/shell/Logo.tsx").read_text(encoding="utf-8")
+    ink, accent = re.findall(r'^const (?:INK|ACCENT) = "(M[^"]+)"', logo, re.M)
+    for theme in ("light", "dark"):
+        drawing = (brand / f"logo-{theme}.svg").read_text(encoding="utf-8")
+        assert ink in drawing and accent in drawing
+        assert (root / f"docs/img/logo-{theme}.svg").read_text(encoding="utf-8") == drawing
+        assert f"docs/img/logo-{theme}.svg" in (root / "README.md").read_text(encoding="utf-8")
+    for file in brand.glob("*.svg"):
+        svg = file.read_text(encoding="utf-8")
+        assert svg.startswith("<svg") and "<script" not in svg, file.name
+
+
+def test_the_old_panel_has_a_logo_for_each_theme():
     html = panel_page.html()
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    for name in ("arm-light.png", "arm-dark.png", "favicon.png", "apple-touch-icon.png"):
-        assert f"/static/assets/brand/{name}" in html
-        assert (STATIC / "assets/brand" / name).read_bytes().startswith(b"\x89PNG")
+    for theme in ("light", "dark"):
+        assert f"/static/assets/brand/logo-wide-{theme}.svg" in html
+        assert (STATIC / f"assets/brand/logo-wide-{theme}.svg").is_file()
     # one image shows per theme, for the system setting and for a chosen theme
-    assert ".logo-arm.for-dark { display: none; }" in css
-    assert ':root[data-theme="dark"] .logo-arm.for-dark { display: block; }' in css
+    assert ".logo .for-dark { display: none; }" in css
+    assert ':root[data-theme="dark"] .logo .for-dark { display: block; }' in css
     assert html.count('name="theme-color"') == 2
     # the tab title follows the page and shows a red dot while recording
     router = (STATIC / "js/router.js").read_text(encoding="utf-8")

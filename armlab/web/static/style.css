@@ -144,20 +144,16 @@
   }
   .brand { display: flex; flex-direction: column; gap: 7px; padding: 14px 18px 10px; }
   .title { font: 400 24px/1.1 var(--display); letter-spacing: .04em; text-transform: uppercase; }
-  /* wordmark, placed in em so it scales with font-size: ARM in front, the SO-101 over LAB (its
-     left edge sits .51em before the L), LAB behind. The two arm images differ only in colours
-     (ring in the sidebar colour, outline in the text colour), so one shows per theme. */
-  .logo { position: relative; display: block; font-size: 38px; line-height: 1; height: 1em; width: 3.42em; }
-  .logo-a { position: absolute; left: 0; top: 0; z-index: 3; }
-  .logo-b { position: absolute; left: 1.939em; top: 0; z-index: 1; }
-  .logo-arm { position: absolute; left: -.506em; top: 0; height: 1em; width: auto; z-index: 2; }
-  .logo-arm.for-dark { display: none; }
+  /* the logo: a picture for each theme, as high as the font is */
+  .logo { display: block; font-size: 38px; line-height: 1; height: 1em; }
+  .logo img { display: block; height: 1em; width: auto; }
+  .logo .for-dark { display: none; }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .logo-arm.for-light { display: none; }
-    :root:not([data-theme="light"]) .logo-arm.for-dark { display: block; }
+    :root:not([data-theme="light"]) .logo .for-light { display: none; }
+    :root:not([data-theme="light"]) .logo .for-dark { display: block; }
   }
-  :root[data-theme="dark"] .logo-arm.for-light { display: none; }
-  :root[data-theme="dark"] .logo-arm.for-dark { display: block; }
+  :root[data-theme="dark"] .logo .for-light { display: none; }
+  :root[data-theme="dark"] .logo .for-dark { display: block; }
   .camlist { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .camchip.bad { font-weight: 700; }
   .device { color: var(--ink-3); font: 13px/1.3 var(--sans); max-width: 165px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1255,7 +1251,7 @@
 .launcher-icon.local { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v11H4zM9 20h6M12 16v4'/%3E%3C/svg%3E"); }
 .launcher-icon.remote { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01'/%3E%3C/svg%3E"); }
 .launcher-icon.demo { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5l11 7-11 7z'/%3E%3C/svg%3E"); }
-.launcher-logo { display: block; height: 117px; }
+.launcher-logo { display: block; height: 102px; }
 .launcher-logo .for-dark { display: none; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .launcher-logo .for-light { display: none; }

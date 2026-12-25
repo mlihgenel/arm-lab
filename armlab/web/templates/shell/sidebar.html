@@ -1,6 +1,6 @@
 <nav class="sidebar" :aria-label="T.navigation">
   <div class="brand">
-    <span class="title logo" role="img" :aria-label="T.title"><span class="logo-a">ARM</span><span class="logo-b">LAB<img class="logo-arm for-light" src="/static/assets/brand/arm-light.png" alt="" width="139" height="128"><img class="logo-arm for-dark" src="/static/assets/brand/arm-dark.png" alt="" width="139" height="128"></span></span>
+    <span class="title logo" role="img" :aria-label="T.title"><img class="for-light" src="/static/assets/brand/logo-wide-light.svg" alt="" width="413" height="100"><img class="for-dark" src="/static/assets/brand/logo-wide-dark.svg" alt="" width="413" height="100"></span>
     <span class="device" x-show="deviceName()" x-text="deviceName() + (machineName() ? ' @ ' + machineName() : '')" :title="deviceName() + (machineName() ? ' · ' + T.machine + ' ' + machineName() : '')"></span>
   </div>
   <a class="navlink" href="#/control" :class="{ active: page === 'control' }" :aria-current="page === 'control' ? 'page' : false"
