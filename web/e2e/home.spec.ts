@@ -77,7 +77,7 @@ test("the arm on Home covers nothing, lets the page scroll, and leaves the view 
   await expect.poll(async () => (await arm()).equals(before)).toBe(true);
 });
 
-test("the drawn arm moves by itself, on a button and with the mouse, and a connected one does not", async ({ page, agent }) => {
+test("the drawn arm moves by itself, on a button and with the mouse, and a connected real one does not", async ({ page, agent }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   const sent: string[] = [];
   page.on("request", (request) => { if (request.method() === "POST") sent.push(request.url()); });
@@ -106,8 +106,13 @@ test("the drawn arm moves by itself, on a button and with the mouse, and a conne
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("button", { name: "Start teleop" })).toBeEnabled();
   await page.getByRole("link", { name: "Home", exact: true }).click();
-  await expect(page.getByText("The arm as it stands now")).toBeVisible();
+  const note = page.getByText("The arm as it stands now.");
+  await expect(note).toBeVisible();
   await expect(wave).toHaveCount(0);
+  const [words, cards] = [(await note.boundingBox())!, (await page.locator("[class*=cards]").boundingBox())!];
+  expect(words.x + words.width).toBeLessThanOrEqual(1366);
+  expect(words.y + words.height).toBeLessThanOrEqual(cards.y);
+  if (process.env.LOOK) await page.screenshot({ path: process.env.LOOK });
 });
 
 test("warnings above Home take their room from the arm: it stands between them and the cards", async ({ page, agent }) => {
@@ -143,4 +148,29 @@ test("in a low window the buttons beside the arm stay clear of the top bar and t
     return Math.min(buttons.y - stop.y - stop.height, cards.y - note.y - note.height);
   };
   await expect.poll(free).toBeGreaterThanOrEqual(8);
+});
+
+test.describe("with the simulated arm", () => {
+  test.use({ fresh: true });
+  test("the drawing on Home goes on, and keeps its buttons, while the arm is connected", async ({ page, agent }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(agent.link());
+    await page.getByRole("link", { name: "Open Operate" }).click();
+    await page.getByRole("group", { name: "Controls" }).getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByRole("slider", { name: "Shoulder pan" })).toBeVisible();
+    const arm = () => page.screenshot({ clip: { x: 600, y: 80, width: 520, height: 400 } });
+    const moves = async (ms: number) => { const before = await arm(); await page.waitForTimeout(ms); return !(await arm()).equals(before); };
+    for (const other of ["Datasets", "Operate"]) {
+      await page.getByRole("link", { name: other, exact: true }).click();
+      await page.getByRole("link", { name: "Home", exact: true }).click();
+      await expect(page.getByText("Simulated arm: Connected")).toBeVisible();
+      await expect(page.getByText("Only the drawing moves.")).toBeVisible();
+      expect(await moves(1500)).toBe(true);
+    }
+    await page.getByRole("button", { name: "Stand still" }).click();
+    await page.waitForTimeout(200);
+    expect(await moves(400)).toBe(false);
+    await page.getByRole("button", { name: "Wave", exact: true }).click();
+    expect(await moves(400)).toBe(true);
+  });
 });
