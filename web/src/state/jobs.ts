@@ -1,7 +1,20 @@
+import { useEffect } from "react";
 import { create } from "zustand";
 import { api } from "../api/http";
+import { every } from "./every";
+import { usePanel } from "./panel";
 
 export const JOB_ACTIVE = ["queued", "running"] as const;
+const ACTIVITY_POLL_MS = 2000;
+const BADGE_POLL_MS = 10_000;
+
+export function isJobActive(job: { state: string }): boolean {
+  return (JOB_ACTIVE as readonly string[]).includes(job.state);
+}
+
+export function activeJobCount(jobs: { state: string }[]): number {
+  return jobs.filter(isJobActive).length;
+}
 
 export interface JobRow {
   id: string;
@@ -167,6 +180,56 @@ export async function submitJob(
 export async function cancelJob(id: string): Promise<void> {
   await api(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST", timeout: 10_000 });
   await loadJobs();
+}
+
+export async function loadJobLog(id: string): Promise<string> {
+  const data = await api<{ log?: string }>(`/api/jobs/${encodeURIComponent(id)}/log`, {
+    timeout: 10_000,
+  });
+  return typeof data.log === "string" ? data.log : "";
+}
+
+let watchFast = 0;
+let watchTotal = 0;
+let stopPoll: (() => void) | null = null;
+let pollMs = 0;
+
+function syncJobPoll() {
+  const link = usePanel.getState().link;
+  const active = activeJobCount(useJobs.getState().jobs) > 0;
+  const wantMs = link === "open" && (watchFast > 0 || (watchTotal > 0 && active))
+    ? (watchFast > 0 ? ACTIVITY_POLL_MS : BADGE_POLL_MS)
+    : 0;
+  if (wantMs === pollMs) return;
+  stopPoll?.();
+  stopPoll = wantMs > 0 ? every(wantMs, loadJobs) : null;
+  pollMs = wantMs;
+}
+
+/** Poll jobs frequently while Activity is open, and slowly elsewhere while any job is active. */
+export function useWatchJobs(onActivityPage: boolean) {
+  const link = usePanel((panel) => panel.link);
+  const active = useJobs((state) => activeJobCount(state.jobs) > 0);
+
+  useEffect(() => {
+    const wasFast = watchFast;
+    const wasTotal = watchTotal;
+    watchTotal += 1;
+    if (onActivityPage) watchFast += 1;
+    if (link === "open" && (wasTotal === 0 || (onActivityPage && wasFast === 0))) {
+      void loadJobs();
+    }
+    syncJobPoll();
+    return () => {
+      watchTotal = Math.max(0, watchTotal - 1);
+      if (onActivityPage) watchFast = Math.max(0, watchFast - 1);
+      syncJobPoll();
+    };
+  }, [link, onActivityPage]);
+
+  useEffect(() => {
+    syncJobPoll();
+  }, [link, active, onActivityPage]);
 }
 
 export async function listImportFolders(path?: string): Promise<ImportFolderListing> {

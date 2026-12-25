@@ -5,6 +5,7 @@ import { vi } from "vitest";
 import { App } from "../App";
 import { live } from "../api/live";
 import { resetConfig } from "../state/config";
+import { resetJobs } from "../state/jobs";
 import { resetModels } from "../state/models";
 import { usePanel } from "../state/panel";
 import { resetRounds, type Report, type Round, type Try } from "../state/rounds";
@@ -43,7 +44,7 @@ export function resetAgent() {
   screenWidth(1366);
   location.hash = `#/run/round/${ID}`;
   Object.assign(agent, { sent: [], kept: round(), said: report({ few: true, left: 4 }), refuse: {}, models: [model(A, "pencil"), model(B, "cube")] });
-  resetConfig(); resetModels(); resetRounds();
+  resetConfig(); resetJobs(); resetModels(); resetRounds();
   vi.spyOn(live, "camera").mockReturnValue(() => {});
   vi.spyOn(live, "joints").mockReturnValue(() => {});
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
@@ -52,6 +53,7 @@ export function resetAgent() {
     if (path === "/api/scenes") return json({ scenes: [] });
     if (path === "/api/config") return json({ generation: 1, mode: "run", cameras: {}, loop: { record_hz: 30 } });
     if (path === "/api/datasets") return json({ datasets: [] });
+    if (path === "/api/jobs") return json({ jobs: [] });
     if (path.startsWith("/api/scene3d/")) return json({ scene: path.split("/").at(-1), statics: [], bodies: [] });
     if (path === "/api/models") return json({ ok: true, models: agent.models });
     if (path === "/api/evaluations" && init?.method !== "POST") return json({ ok: true, broken: ["bad.json"], rounds: [{ id: ID, title: agent.kept.title, target: agent.kept.target, created_at: agent.kept.created_at, closed_at: null, models: 2, done: agent.kept.tries.length, total: 4 }] });

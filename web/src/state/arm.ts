@@ -3,6 +3,7 @@ import allowed from "../api/allowed.gen.json";
 import { api } from "../api/http";
 import type { CommandType, PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
+import { recordEvent } from "./events";
 import { dismiss, notify, usePanel } from "./panel";
 
 export type State = PanelStatus["state"];
@@ -45,6 +46,7 @@ export async function command(type: CommandType, args: Record<string, unknown> =
     return false;
   }
   dismissCommand(type);
+  recordEvent(text.activity.history.command(type));
   return true;
 }
 
@@ -71,5 +73,6 @@ export async function stop() {
     notify({ text: `${text.stop.failed} ${(error as Error).message}`, sticky: true, source: "stop" });
     return;
   }
+  recordEvent(text.activity.history.command("stop"));
   dismiss(({ source }) => source === "stop");
 }

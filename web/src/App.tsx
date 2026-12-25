@@ -12,6 +12,7 @@ import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
 import { useWatchDevice } from "./state/events";
+import { useWatchJobs } from "./state/jobs";
 import { useWatchModel } from "./state/models";
 import { usePanel, useStatus } from "./state/panel";
 import { useWatchRecording } from "./state/recording";
@@ -21,6 +22,7 @@ import { text } from "./text/en";
 import { DialogSafety } from "./ui";
 import css from "./App.module.css";
 
+const Activity = lazy(() => import("./pages/activity/Activity"));
 const Datasets = lazy(() => import("./pages/datasets/Datasets"));
 const Diagnostics = lazy(() => import("./pages/diagnostics/Diagnostics"));
 const Editor = lazy(() => import("./pages/scenes/Editor"));
@@ -42,6 +44,7 @@ export function App() {
   useWatchModel();
   useWatchDevice();
   useLeaveSetup();
+  useWatchJobs(page === "activity");
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);
@@ -65,7 +68,7 @@ export function App() {
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}
+          {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

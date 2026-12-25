@@ -4,6 +4,8 @@
 .rail a:hover { color: var(--ink); }
 .rail a[aria-current] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .rail .lower { margin-top: auto; }
+.iconWrap { position: relative; display: inline-flex; }
+.badge { position: absolute; top: -7px; right: -11px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 599px) {
   .rail { position: fixed; top: auto; bottom: 0; z-index: 20; flex-direction: row; width: 100%; height: auto; padding: 4px 8px; overflow-x: auto; border-top: 1px solid var(--line); border-right: 0; }
   .brand { display: none; }

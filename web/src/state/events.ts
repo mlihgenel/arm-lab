@@ -10,12 +10,13 @@ let id = 0;
 /** What this tab saw happen, newest first. It is gone with the tab. */
 export const useEvents = create<{ events: Event[] }>(() => ({ events: [] }));
 export const resetEvents = () => useEvents.setState({ events: [] });
-function add(said: string, error = false) {
+export function recordEvent(said: string, error = false) {
   useEvents.setState(({ events: [last, ...rest] }) => ({
     events: last?.text === said && last.error === error ? [{ ...last, at: new Date(), count: last.count + 1 }, ...rest]
       : [{ id: ++id, at: new Date(), text: said, error, count: 1 }, ...(last ? [last, ...rest] : [])].slice(0, KEPT),
   }));
 }
+const add = recordEvent;
 
 /** Every status is measured, also while the diagnostics are closed. */
 export function watchMeasure() {

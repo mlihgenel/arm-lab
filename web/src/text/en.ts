@@ -1,3 +1,4 @@
+import { activityText } from "./activity";
 import { datasetsText } from "./datasets";
 import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
@@ -333,6 +334,7 @@ export const text = {
     } as Record<string, string>,
   },
   stop: { label: "Stop", discard: "Stop and discard", failed: "Stop was not confirmed. Use E-STOP." },
+  activity: activityText,
   datasets: datasetsText,
   home: homeText,
   training: trainingText,
