@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { command, refusal, useRefusal } from "../../state/arm";
-import { useConfig } from "../../state/config";
+import { useConfig, useNoLeader } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { formProblems, mayGoOn, recordCommand, recordingNow, setForm, startRecording, useForm, useRecording } from "../../state/recording";
 import { useSceneFailure } from "../../state/scenes";
@@ -96,6 +96,7 @@ function Before({ settled }: { settled: boolean }) {
   const datasets = useRecording((recording) => recording.datasets);
   const rehearsal = useRehearsal();
   const failure = useSceneFailure();
+  const noLeader = useNoLeader();
   if (!status || !["IDLE", "TELEOP"].includes(status.state)) return <Actions settled={settled} />;
   const silent = Object.entries(status.cameras).filter(([, camera]) => camera.problem).map(([name]) => name);
   const dark = silent.length ? words.noPicture(silent) : status.camera.problem ? words.noCamera : "";
@@ -112,7 +113,7 @@ function Before({ settled }: { settled: boolean }) {
   return <>
     <div className={css.doing} role="status">
       <strong>{length === null || !following ? text.operate.states[status.state] : done ? words.enough(length) : words.rehearsal(shown, length)}</strong>
-      {why ? <span>{why}</span> : status.state === "TELEOP" && length === null ? <span>{words.fromTeleop}</span> : status.state === "TELEOP" && length !== null && (placed !== null ? <span>{words.placed(placed)}</span> : !done && <span>{words.rehearsalNote}</span>)}
+      {why ? <span>{why}</span> : noLeader ? <span>{text.operate.noLeader}</span> : status.state === "TELEOP" && length === null ? <span>{words.fromTeleop}</span> : status.state === "TELEOP" && length !== null && (placed !== null ? <span>{words.placed(placed)}</span> : !done && <span>{words.rehearsalNote}</span>)}
     </div>
     {status.state === "IDLE" && !noTeleop && <Button size="l" onClick={() => void rehearse()}>{words.rehearse}</Button>}
     {done && following && <>

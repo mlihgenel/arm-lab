@@ -54,20 +54,22 @@ export function withReopen(items: CheckItem[], status: PanelStatus): CheckItem[]
 
 export function ReadyPanel() {
   const status = usePanel((panel) => panel.status);
+  const open = usePanel(({ link }) => link === "open");
   const config = useConfig();
   const robot = useRobot();
-  const hz = useStatus((now) => now.hz, null);
+  const hz = useStatus((status) => status.hz, null);
   if (!status) return null;
   const items = withReopen(readiness(status, config, robot), status);
   const wrong = items.filter(({ ok }) => !ok);
   const stopped = status.state === "ERROR" || status.state === "ESTOP"; // the message above says why
-  const torque = connected(status.state) ? status.torque : null;
+  const now = open && connected(status.state); // old values would pass for those of this moment
+  const torque = now ? status.torque : null;
   if (stopped && !wrong.length && torque === null) return null;
   return (
     <Panel title={words.ready} tone="glass" collapsible>
       {(!stopped || wrong.length > 0) && <CheckList items={wrong.length || !items.length ? wrong : [{ key: "all", ok: true, label: words.allReady }]} />}
       {torque !== null && <p className={css.fact}><span>{words.motors}</span><strong>{torque ? words.motorsOn : words.motorsOff}</strong></p>}
-      {connected(status.state) && hz !== null && <p className={css.fact}><span>{words.facts}</span><span className={css.number}>{words.hz(hz)}</span></p>}
+      {now && hz !== null && <p className={css.fact}><span>{words.facts}</span><span className={css.number}>{words.hz(hz)}</span></p>}
       {status.rest.valid && <SaveRestButton />}
     </Panel>
   );

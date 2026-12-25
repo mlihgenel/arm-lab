@@ -373,6 +373,9 @@ test("a second camera without a picture stops the start too, by its name", async
 test("the frames of the running episode are counted", async () => {
   await show(recording);
   expect(screen.getByText("90 frames")).toBeTruthy();
+  act(() => usePanel.setState({ link: "lost" }));
+  expect(screen.queryByText("90 frames")).toBeNull(); // more may have been taken since
+  act(() => usePanel.setState({ link: "open" }));
   await become(ready);
   expect(screen.queryByText("90 frames")).toBeNull(); // the last count is not one of this moment
 });

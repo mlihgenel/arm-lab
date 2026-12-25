@@ -289,4 +289,6 @@ test("the hint makes room for the running time", async () => {
   expect(screen.queryByText(/^Drag to turn/)).toBeNull();
   await act(async () => usePanel.setState({ status: status({ state: "IDLE", cameras: front }) }));
   expect(screen.getByText(/^Drag to turn/)).toBeTruthy();
+  await act(async () => usePanel.setState({ status: status({ state: "RECORDING", job: { dataset: "a", phase: "recording" }, cameras: front }) }));
+  expect(screen.queryByText(/^Drag to turn/)).toBeNull();
 });

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { live, type Joints } from "../../api/live";
+import { setForm } from "../../state/recording";
 import { usePanel } from "../../state/panel";
 import { setPrefs } from "../../state/prefs";
 import { resetScenes } from "../../state/scenes";
@@ -283,6 +284,8 @@ test("a simulated arm without a leader arm says why teleop does not move it", as
   config = { ...config, sim: true, teleop: { id: "mock_leader", port: "mock://leader" } };
   await show({ state: "TELEOP", sim: true });
   expect(await dock().findByText(/no leader arm/)).toBeTruthy();
+  become({ state: "DISCONNECTED", sim: true });
+  expect(dock().getByText(/no leader arm/)).toBeTruthy();
   config = { ...config, teleop: { id: "leader", port: "/dev/leader" } };
   resetConfig();
   become({ state: "IDLE", sim: true });
@@ -311,10 +314,32 @@ test("whether the motors hold the arm is shown, also after an emergency stop", a
   const motors = () => screen.queryByText("Motors")?.parentElement?.textContent;
   await show({ state: "IDLE", torque: true });
   expect(motors()).toBe("MotorsOn");
+  act(() => usePanel.setState({ link: "lost" }));
+  expect(motors()).toBeUndefined(); // they may have been switched off since
+  expect(screen.queryByText("Control rate")).toBeNull();
+  act(() => usePanel.setState({ link: "open" }));
   become({ state: "ESTOP", torque: false });
   expect(motors()).toBe("MotorsOff");
   become({ state: "IDLE", torque: null });
   expect(motors()).toBeUndefined();
   become({ state: "DISCONNECTED", torque: true });
   expect(motors()).toBeUndefined();
+});
+
+test("before a recording it is said that nothing moves the arm without a leader arm", async () => {
+  config = { ...config, sim: true, teleop: { id: "mock_leader", port: "mock://leader" } };
+  setForm({ dataset: "my-set", task: "Put it down" });
+  location.hash = "#/record";
+  await show({ state: "IDLE", sim: true });
+  expect(await dock().findByText(/no leader arm/)).toBeTruthy();
+  become({ state: "TELEOP", sim: true });
+  expect(dock().getByText(/no leader arm/)).toBeTruthy();
+  become({ state: "IDLE", mock: true }); // the leader of a practice arm moves by itself
+  expect(dock().queryByText(/no leader arm/)).toBeNull();
+});
+
+test("the page opens while the settings are still those of the setup, which name no ports", async () => {
+  config = { ...config, mode: "setup", robot: {}, teleop: {} };
+  await show({ state: "DISCONNECTED", sim: true });
+  expect(dock().getByRole("button", { name: "Connect" })).toBeTruthy();
 });

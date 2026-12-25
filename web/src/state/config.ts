@@ -9,8 +9,8 @@ export interface Config {
   mode: string;
   name?: string; // of the device
   host?: string; // the computer of the agent
-  robot?: { id: string | null; port: string };
-  teleop?: { id: string | null; port: string };
+  robot?: { id?: string | null; port?: string }; // empty during the setup
+  teleop?: { id?: string | null; port?: string };
   generation: number;
   sim_switch_available?: boolean;
   sim_switch?: string | null; // why switching is not possible
@@ -54,4 +54,9 @@ export function useConfig(): Config | null {
     return () => { wanted = false; clearTimeout(timer); };
   }, [open, current, generation]);
   return config;
+}
+/** A simulated arm that no leader arm drives: it stays where it is. */
+export function useNoLeader(): boolean {
+  const pretend = useConfig()?.teleop?.port?.startsWith("mock://") ?? false;
+  return useStatus((status) => status.sim, false) && pretend;
 }

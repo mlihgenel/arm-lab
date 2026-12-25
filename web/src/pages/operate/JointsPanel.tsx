@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { live } from "../../api/live";
 import type { RobotJoint } from "../../api/types.gen";
 import { connected } from "../../state/arm";
-import { useStatus } from "../../state/panel";
+import { usePanel, useStatus } from "../../state/panel";
 import { useRobot } from "../../state/robot";
 import { text } from "../../text/en";
 import { Panel } from "../../ui";
@@ -18,7 +18,8 @@ const share = (value: number, unit: RobotJoint["unit"]) => {
 
 function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
   const row = useRef<HTMLDivElement>(null);
-  const on = useStatus((status) => connected(status.state), false);
+  const open = usePanel(({ link }) => link === "open");
+  const on = useStatus((status) => connected(status.state), false) && open;
   const rest = useStatus((status) => (status.rest.valid ? status.rest.positions[name] : undefined), undefined);
   // Written past React: thirty times a second for each joint.
   useEffect(() => {
@@ -45,7 +46,7 @@ function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
       <span role="cell" className={css.number} data-part="arm" />
       <span role="cell" className={css.asked} data-part="leader" />
       <span role="cell" className={css.apart} data-part="apart" />
-      <span role="cell" className={css.track}>
+      <span aria-hidden className={css.track}>
         <span className={css.fill} data-part="fill" />
         {rest !== undefined && <span className={css.restMark} title={words.rest0} style={{ left: `${share(rest, unit)}%` }} />}
         <span className={css.tick} data-part="tick" />
