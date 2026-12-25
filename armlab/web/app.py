@@ -36,6 +36,7 @@ from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
+from armlab.datasetsummary import DatasetSummary
 from armlab.jobs import busy_dataset, mask, mask_job
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import (
@@ -355,7 +356,7 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check", "clips"):
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
@@ -1903,6 +1904,18 @@ def create_app(
     @app.post("/api/stop")
     async def stop() -> JSONResponse:
         return _json(await _dispatch(worker, Command(type=CommandType.STOP)))
+
+    dataset_summary = app.state.dataset_summary = DatasetSummary(
+        recording=runtime.recording_dataset
+    )
+
+    @app.get("/api/datasets/summary")
+    async def datasets_summary() -> JSONResponse:
+        try:
+            rows = await run_in_threadpool(worker.datasets)
+        except RuntimeConflict as exc:
+            return _json({"error": str(exc)}, 409)
+        return _json(await run_in_threadpool(dataset_summary.summarize, rows))
 
     @app.get("/api/datasets")
     async def datasets() -> JSONResponse:
