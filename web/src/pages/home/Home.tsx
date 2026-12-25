@@ -7,6 +7,7 @@ import { loadModels, useModels, useReadModels } from "../../state/models";
 import { usePanel, useStatus } from "../../state/panel";
 import { every } from "../../state/every";
 import { addTo, loadDatasets, setForm, useRecording, type Dataset } from "../../state/recording";
+import { usePrefs } from "../../state/prefs";
 import { useRobot } from "../../state/robot";
 import { running, suggest, type Suggestion } from "../../state/suggest";
 import { isActive, loadTraining, useTraining, useWatchTraining, type Run } from "../../state/training";
@@ -29,7 +30,7 @@ function useOpenOnWork() {
     looked.current = true;
     if (location.hash) return;
     const work = status.mode === "run" && !status.worker_stale ? running(status) : null;
-    history.replaceState(null, "", work?.href ?? "#/home");
+    history.replaceState(null, "", work?.href ?? `#/${usePrefs.getState().start}`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, [status]);
 }

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { Home } from "./pages/home/Home";
 import { NotYet } from "./pages/NotYet";
-import { Settings } from "./pages/Settings";
+import { Settings } from "./pages/settings/Settings";
 import { Scenes } from "./pages/scenes/Scenes";
 import { StagePage } from "./pages/StagePage";
 import { parseRoute, STAGE_PAGES, useRoute } from "./routes";
@@ -57,7 +57,7 @@ export function App() {
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : <NotYet page={page} />}
+          {page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

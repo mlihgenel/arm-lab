@@ -4,6 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { resetConfig } from "../../state/config";
 import { resetModels } from "../../state/models";
 import { usePanel } from "../../state/panel";
+import { setPrefs } from "../../state/prefs";
 import { resetRecording, useForm, type Dataset } from "../../state/recording";
 import { resetTraining, type Run } from "../../state/training";
 import { front, json, resetPanel, robot, status } from "../../test/panel";
@@ -139,6 +140,19 @@ test("a control worker that does not answer: no page is opened, and nothing is c
   expect(location.hash).toBe("#/home");
   expect(screen.queryByText("Everything that was checked is fine")).toBeNull();
   expect(screen.queryByText(/: Recording/)).toBeNull();
+});
+test("the panel opens on Operate when that was chosen, and Home can still be opened", async () => {
+  setPrefs({ start: "operate" });
+  try {
+    location.hash = "";
+    const { unmount } = render(<Home />);
+    await waitFor(() => expect(location.hash).toBe("#/operate"));
+    unmount();
+    location.hash = "#/home";
+    render(<Home />);
+    await next();
+    expect(location.hash).toBe("#/home");
+  } finally { setPrefs({ start: "home" }); }
 });
 test("what was read on an earlier page suggests nothing until it is read again", async () => {
   const { unmount } = render(<Home />);

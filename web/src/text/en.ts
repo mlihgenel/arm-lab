@@ -1,4 +1,5 @@
 import { datasetsText } from "./datasets";
+import { settingsText } from "./settings";
 import { homeText } from "./home";
 import { trainingText } from "./training";
 import { episodes } from "./episodes";
@@ -305,7 +306,7 @@ export const text = {
     title: (page: string) => `${page} is not here yet`,
     text: "This is the new panel, and it grows page by page. Until this page is ready, use the current panel.",
   },
-  settings: { graphics: "3D graphics", graphicsLevels: { auto: "Automatic", high: "High", low: "Low" }, appearance: "Appearance", theme: "Theme", themes: { auto: "System", light: "Light", dark: "Dark" } },
+  settings: settingsText,
   ui: {
     pictureOf: (name: string) => `Live picture of ${name}`, close: "Close", dismiss: "Dismiss", ready: "Ready", notReady: "Not ready",
     range: (min: number, max: number) => `Enter a number from ${min} to ${max}.`,

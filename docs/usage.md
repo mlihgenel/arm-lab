@@ -116,7 +116,7 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Run | A finished model drives the arm: download, load, go to the start, start; and how often it worked |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
 | Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log |
-| Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds |
+| Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds. In the new panel each section is saved by itself, says before you save whether the arm must be disconnected, and **General** also chooses the page the panel opens on |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams
