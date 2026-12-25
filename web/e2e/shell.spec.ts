@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 /** Commands that have no button in the new panel yet, sent as the page would. */
 async function command(page: Page, type: string) {
@@ -19,9 +19,7 @@ async function command(page: Page, type: string) {
 }
 
 test("opens, connects and stops", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link());
   await expect(page).toHaveURL(/:\d+\/#\/home$/); // the ticket does not stay in the address
   await expect(page.getByText("You have control")).toBeVisible();

@@ -1,9 +1,7 @@
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test("the settings page: sections, this browser, and a device that cannot be changed", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link());
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("radio", { name: "Operate" }).click();

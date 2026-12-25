@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 const control = (page: Page) => expect(page.getByText("You have control")).toBeVisible();
 /** Another address: only a new page load asks the agent (a new fragment alone does not). */
@@ -35,9 +35,7 @@ test("bookmarks of the old panel open the page that took over", async ({ page, a
 
 test("the old panel pairs, works and stays at its address, and links to the new one", async ({ page, agent }) => {
   const at = `http://127.0.0.1:${agent.port}`;
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link("/old"));
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   for (const name of ["Record", "Datasets", "Settings", "Control"]) {

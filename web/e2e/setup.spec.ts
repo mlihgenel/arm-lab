@@ -1,11 +1,9 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test.use({ fresh: true });
 function watch(page: Page) {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   return problems;
 }
 const arm = (page: Page, name: string) => page.locator("section").filter({ has: page.getByRole("heading", { name, exact: true }) });

@@ -1,9 +1,7 @@
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test("activity: jobs, log, guidance after a crash, history, phone width, and E-STOP", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
 
   agent.job({
     id: "aaaaaaaaaaaa",

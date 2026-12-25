@@ -1,9 +1,7 @@
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test("empty Datasets page opens Add dataset dialog with E-STOP and responds to Space", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) problems.push(msg.text()); });
-  page.on("pageerror", (err) => problems.push(err.message));
+  const problems = problemsOf(page);
 
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
@@ -22,9 +20,7 @@ test("empty Datasets page opens Add dataset dialog with E-STOP and responds to S
 });
 
 test("recorded dataset shows in summary and detail, opens dialogs with E-STOP, and moves to trash", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) problems.push(msg.text()); });
-  page.on("pageerror", (err) => problems.push(err.message));
+  const problems = problemsOf(page);
 
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();

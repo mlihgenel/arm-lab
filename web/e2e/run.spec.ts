@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, type Agent } from "./agent";
+import { type Agent, expect, problemsOf, test } from "./agent";
 
 async function open(page: Page, agent: Agent) {
   await page.goto(agent.link());
@@ -15,9 +15,7 @@ async function open(page: Page, agent: Agent) {
 }
 
 test("the practice model runs, is stopped, noted, and runs until the time is up", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   const { dock, press } = await open(page, agent);
   await press("Start");
   await expect(page.getByText(/^\d+\.\d \/ 25 s$/)).toBeVisible({ timeout: 10_000 });
@@ -92,8 +90,7 @@ async function oneTry(page: Page, press: (name: string) => Promise<void>) {
 }
 
 test("a round of tries is done, corrected, and reported", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
+  const problems = problemsOf(page);
   const { dock, press } = await open(page, agent);
   await newRound(page, 2);
   await expect(dock.getByText("Try 1 of 2")).toBeVisible();

@@ -1,9 +1,7 @@
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test("the diagnostics: every part, a report, and the emergency stop", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link());
   await expect(page.getByRole("link", { name: "Diagnostics", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Operate", exact: true }).click();

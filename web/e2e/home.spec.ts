@@ -1,10 +1,8 @@
 import type { Locator } from "@playwright/test";
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test("the panel opens on Home, with one next step that leads to its page", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link());
   const next = page.getByRole("region", { name: "Next step" });
   await expect(next.getByRole("heading", { name: "Move the simulated arm" })).toBeVisible(); // no arms are set up

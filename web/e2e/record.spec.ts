@@ -1,9 +1,7 @@
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 test("three episodes from the keyboard, one of them again, then the result", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
   await page.goto(`http://127.0.0.1:${agent.port}/#/record`);

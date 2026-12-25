@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test as base } from "@playwright/test";
+import { test as base, type Page } from "@playwright/test";
 
 const bin = process.env.ARMLAB_BIN ?? join(import.meta.dirname, "../../.venv/bin/armlab");
 
@@ -100,4 +100,16 @@ export const test = base.extend<{ agent: Agent; fault: string; cameras: string[]
     agent.clean();
   },
 });
+/** Said by the browser itself, not by the panel: that a computer without a graphics card draws slowly,
+ * and that a page was left before its connection for pictures stood. */
+const HARMLESS = /GL Driver Message .*GPU stall|\/ws\/live' failed: WebSocket is closed before the connection is established/;
+/** What the page complains about from now on. */
+export function problemsOf(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("console", (message) => {
+    if (["error", "warning"].includes(message.type()) && !HARMLESS.test(message.text())) problems.push(message.text());
+  });
+  page.on("pageerror", (error) => problems.push(error.message));
+  return problems;
+}
 export { expect } from "@playwright/test";

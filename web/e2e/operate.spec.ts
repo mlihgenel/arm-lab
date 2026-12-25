@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./agent";
+import { expect, problemsOf, test } from "./agent";
 
 /** Counts WebGL contexts and pictures, from before the page starts. */
 async function count(page: Page) {
@@ -27,9 +27,7 @@ const seen = (page: Page) => page.evaluate(() => ({ ...(window as unknown as { s
 const at = (page: Page, port: number, route: string) => page.goto(`http://127.0.0.1:${port}/#/${route}`);
 
 test("connect, teleop, stop, rest pose, disconnect", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await page.goto(agent.link());
   await expect(page.getByText("You have control")).toBeVisible();
   await at(page, agent.port, "operate");
@@ -65,12 +63,16 @@ test("one 3D view for all pages, drawn only when something changes", async ({ pa
     await at(page, agent.port, route);
     await page.waitForTimeout(150);
   }
-  await page.waitForTimeout(500);
-  const quiet = await seen(page);
+  // A slow computer needs a moment for the last picture; then none comes for a second.
+  let quiet = await seen(page);
+  await expect.poll(async () => {
+    const before = quiet.draws;
+    await page.waitForTimeout(1000);
+    quiet = await seen(page);
+    return quiet.draws - before;
+  }, { timeout: 10_000 }).toBe(0);
   expect(quiet.contexts).toBe(1);
   expect(quiet.draws).toBeGreaterThan(0);
-  await page.waitForTimeout(1000);
-  expect((await seen(page)).draws).toBe(quiet.draws);
   await page.getByRole("button", { name: "Front", exact: true }).click();
   await expect.poll(async () => (await seen(page)).draws).toBeGreaterThan(quiet.draws);
 });

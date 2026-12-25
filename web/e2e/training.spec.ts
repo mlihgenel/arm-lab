@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, type Agent } from "./agent";
+import { type Agent, expect, problemsOf, test } from "./agent";
 
 async function open(page: Page, agent: Agent, hash: string) {
   agent.trainings();
@@ -9,9 +9,7 @@ async function open(page: Page, agent: Agent, hash: string) {
 }
 
 test("a training shows its numbers, and two are compared", async ({ page, agent }) => {
-  const problems: string[] = [];
-  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = problemsOf(page);
   await open(page, agent, "training");
   await page.getByRole("link", { name: "pencil-sim" }).click();
   const loss = page.getByRole("slider", { name: "Loss" });
