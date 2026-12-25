@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from armlab import oscompat, paths, recording, training
+from armlab import oscompat, paths, policykinds, recording
 from armlab.config import DeviceConfig
 from armlab.hw.base import JOINTS
 from armlab.jobs import now
@@ -61,7 +61,11 @@ def facts(config: dict[str, Any], data: Path) -> dict[str, Any]:
     """What it takes to run the model with this ``config.json``, from the data it was trained with
     (``meta/`` and ``data/`` are enough). ValueError: arm-lab cannot run it."""
     info = json.loads((data / "meta/info.json").read_text(encoding="utf-8"))
-    problems = training.dataset_problems(info) or training.model_problems(config, info)
+    policy_type = config.get("type") if isinstance(config, dict) else None
+    policy = policykinds.KINDS.get(policy_type) if isinstance(policy_type, str) else None
+    if policy is None:
+        policy = policykinds.kind("act")
+    problems = policy.dataset_problems(info) or policy.model_problems(config, info)
     if problems:
         raise ValueError(f"This model cannot run here: {problems[0]}")
     joints = [f"{joint}.pos" for joint in JOINTS]

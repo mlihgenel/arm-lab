@@ -31,7 +31,17 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from armlab import evaluation, hfjobs, hub, hublogin, policymodels, targets, training, trainruns
+from armlab import (
+    evaluation,
+    hfjobs,
+    hub,
+    hublogin,
+    policykinds,
+    policymodels,
+    targets,
+    training,
+    trainruns,
+)
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
@@ -1689,6 +1699,17 @@ def create_app(
     async def robot() -> JSONResponse:
         described = {**dataclasses.asdict(SO101), "can": sorted(SO101.can)}
         return _json(RobotDescription.model_validate(described))
+
+    @app.get("/api/policy-kinds")
+    async def list_policy_kinds() -> JSONResponse:
+        return _json(
+            {
+                "ok": True,
+                "kinds": [
+                    {"name": item.name, "title": item.title} for item in policykinds.KINDS.values()
+                ],
+            }
+        )
 
     _add_scene_routes(app, runtime)
 

@@ -10,9 +10,11 @@ from pathlib import Path
 
 import numpy as np
 
+from armlab import policykinds
+
 log = logging.getLogger("armlab.policy")
 
-POLICY_TYPE = "act"  # the only one that arm-lab trains
+POLICY_TYPE = policykinds.kind("act").name  # the only one that arm-lab trains
 
 
 def best_device() -> str:
@@ -55,9 +57,12 @@ def _config(folder: Path, device: str):
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.act.configuration_act import ACTConfig
 
+    act = policykinds.kind(POLICY_TYPE)
     written = json.loads((folder / "config.json").read_text(encoding="utf-8"))
-    if written.get("type") != POLICY_TYPE:
-        raise ValueError(f"arm-lab runs ACT models, and this one is {written.get('type')!r}")
+    if written.get("type") != act.name:
+        raise ValueError(
+            f"arm-lab runs {act.title} models, and this one is {written.get('type')!r}"
+        )
     known = {f.name for f in fields(ACTConfig)} | {"type"}
     if unknown := sorted(written.keys() - known):
         log.info("settings of another LeRobot version left out: %s", ", ".join(unknown))
@@ -68,11 +73,10 @@ def _config(folder: Path, device: str):
         return PreTrainedConfig.from_pretrained(temporary)
 
 
-def load(folder: str | Path, device: str | None = None) -> LoadedPolicy:
+def _load_act(folder: Path, device: str | None = None) -> LoadedPolicy:
     from lerobot.policies.act.modeling_act import ACTPolicy
     from lerobot.policies.factory import make_pre_post_processors
 
-    folder = Path(folder)
     config = _config(folder, device or best_device())
     policy = ACTPolicy.from_pretrained(folder, config=config)
     policy.eval()
@@ -82,3 +86,13 @@ def load(folder: str | Path, device: str | None = None) -> LoadedPolicy:
         preprocessor_overrides={"device_processor": {"device": config.device}},
     )
     return LoadedPolicy(policy, before, after, config.device)
+
+
+def load(folder: str | Path, device: str | None = None) -> LoadedPolicy:
+    folder = Path(folder)
+    written = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    policy_type = written.get("type")
+    if not isinstance(policy_type, str) or policy_type not in policykinds.KINDS:
+        act = policykinds.kind(POLICY_TYPE)
+        raise ValueError(f"arm-lab runs {act.title} models, and this one is {policy_type!r}")
+    return policykinds.kind(policy_type).load(folder, device)

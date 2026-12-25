@@ -22,7 +22,7 @@ from typing import Any, TypeVar
 
 from pydantic import Field, ValidationError
 
-from armlab import hfjobs, hub, hublogin, training, trainmetrics
+from armlab import hfjobs, hub, hublogin, policykinds, training, trainmetrics
 from armlab.config import _Strict
 from armlab.dataset_revision import commit_id, quick_status, transfer_history
 from armlab.hfjobs import JobsError, NoAnswer, NotFound, Rejected
@@ -62,9 +62,10 @@ class Options(_Strict):
     minutes: int = Field(default=300, strict=True, ge=10, le=24 * 60)
 
 
-def output_name(account: str, dataset: str, run_id: str) -> str:
+def output_name(account: str, dataset: str, run_id: str, policy: str = "act") -> str:
+    tag = policykinds.kind(policy).name
     name = re.sub(r"[^A-Za-z0-9_]+", "-", dataset)[:60].strip("-_") or "dataset"
-    return f"{account}/{name}-act-{run_id}"
+    return f"{account}/{name}-{tag}-{run_id}"
 
 
 def _uploaded(path: Path) -> tuple[str, str]:
@@ -150,7 +151,8 @@ def _finetune(old: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
     if old["output_state"] != "verified" or commit is None:
         raise Refused(f"There is no finished model in {output} to start from")
     loadable(output, commit, hfjobs.model_files(output, commit)[1])
-    if problems := training.model_problems(hfjobs.model_json(output, commit, "config.json"), info):
+    policy = policykinds.kind(old["spec"]["policy"])
+    if problems := policy.model_problems(hfjobs.model_json(output, commit, "config.json"), info):
         raise Refused(f"This dataset does not fit the model: {'; '.join(problems)}")
     return {"start": "finetune", "parent": output, "parent_revision": commit}
 
@@ -203,7 +205,8 @@ def _plan(
             "a shorter time limit or a smaller GPU, or change max_job_usd in training.yaml."
         )
     info = hfjobs.dataset_info(repo, revision)
-    if problems := training.dataset_problems(info):
+    policy = policykinds.kind(old["spec"]["policy"] if old is not None else "act")
+    if problems := policy.dataset_problems(info):
         raise Refused(f"This dataset cannot be trained: {'; '.join(problems)}")
     origin: dict[str, Any] = {}
     if old is not None:
@@ -212,7 +215,8 @@ def _plan(
     spec = TrainSpec(
         dataset=repo,
         revision=revision,
-        output=output_name(who["user"], name, "0" * 12),  # its ID is known at the start
+        output=output_name(who["user"], name, "0" * 12, policy.name),  # ID is known at the start
+        policy=policy.name,
         steps=chosen.steps,
         batch_size=batch_size,
         log_freq=training.log_every(chosen.steps, origin.get("base_step", 0)),
@@ -293,7 +297,7 @@ def start(
         if plan["approval"] != approval:
             raise ReviewAgain("The price, account, data or runs changed — review again")
         run_id = uuid.uuid4().hex[:12]
-        output = output_name(plan["account"], plan["name"], run_id)
+        output = output_name(plan["account"], plan["name"], run_id, spec.policy)
         spec = spec.model_copy(update={"output": output})
         hfjobs.create_model(spec.output)
         run = store.new(
@@ -363,7 +367,8 @@ def _import(store: RunStore, found: hfjobs.Training, account: str) -> None:
         raise ValueError("not a training of arm-lab")
     if spec.output.split("/")[0].casefold() != account.casefold():
         raise ValueError("the model of another account")
-    if not spec.output.endswith(f"-act-{found.run_id}"):  # see output_name
+    tag = policykinds.kind(spec.policy).name
+    if not spec.output.endswith(f"-{tag}-{found.run_id}"):  # see output_name
         raise ValueError("the model of another training")
     if None in (found.minutes, found.created_unix, job.stage):
         raise ValueError("not enough is known about it")
