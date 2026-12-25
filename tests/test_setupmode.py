@@ -667,15 +667,15 @@ def test_updating_refuses_a_missing_broken_or_mock_device(wizard, dirs):
         update(wizard, name="mymock")
 
 
-def test_an_update_that_does_not_load_puts_the_old_file_back(wizard, orin_like, monkeypatch):
+def test_an_update_that_would_not_load_is_never_written(wizard, orin_like, monkeypatch):
     find_both(wizard)
     import armlab.config
 
-    def broken(path):
+    def broken(text, path):
         raise ValueError("pretend the new file does not load")
 
-    monkeypatch.setattr(armlab.config, "load_device", broken)
-    with pytest.raises(WizardError, match="old one is back"):
+    monkeypatch.setattr(armlab.config, "parse_device", broken)
+    with pytest.raises(WizardError, match="would not load"):
         update(wizard)
     assert orin_like.read_text() == ORIN_LIKE
 

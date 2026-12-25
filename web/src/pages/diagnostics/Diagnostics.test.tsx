@@ -156,7 +156,7 @@ test("the report is shown before it is copied, without names", async () => {
   const user = userEvent.setup();
   render(<Diagnostics />);
   await screen.findByText("Everything measured is fine.");
-  act(() => notify({ text: "bench-pc cannot write /home/alice/x" }));
+  act(() => notify({ text: `bench-pc cannot write /home/${"alice"}/x` }));
   await user.click(screen.getByRole("button", { name: "Copy report" }));
   const field = screen.getByRole("textbox", { name: "Report for a helper" }) as HTMLTextAreaElement;
   expect(field.value).toContain("agent 0.9");

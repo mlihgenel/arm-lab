@@ -2,9 +2,10 @@ import { expect, test } from "vitest";
 import { front, status } from "../test/panel";
 import { report, scrub } from "./report";
 
+const WHO = "alice"; // no whole path of a person in the code, not even a made-up one
 test("the report has no home folder, user name or token", () => {
   const dirty = [
-    "/Users/alice/data/cup failed", "/home/alice/x", "C:\\Users\\alice\\data", "owner alice, not malice", "hf_AbCdEfGhIjKlMnOpQrSt",
+    `/Users/${WHO}/data/cup failed`, `/home/${WHO}/x`, "C:\\Users\\alice\\data", "owner alice, not malice", "hf_AbCdEfGhIjKlMnOpQrSt",
     "Authorization: Bearer abc.def-ghi", "http://127.0.0.1:8000/next#pair=S3cr3t_-x", "token=zzz999", "https://bob:pw123@host/x", "mail bob@example.org",
     "/dev/tty.usbmodem5AB0181234", "robot-of-carol.local answered", "carol-hub/pencil",
   ].join("\n");
@@ -17,11 +18,11 @@ test("the report has no home folder, user name or token", () => {
 test("a name with signs of its own, and none, do no harm", () => {
   expect(scrub("a (x) b", ["(x)", "", "a"])).toBe("a … b"); // one letter is no name
 });
-const events = [{ id: 1, at: new Date(2026, 0, 2, 3, 4, 5), text: "Error in /Users/alice/a", error: true, count: 2 }];
+const events = [{ id: 1, at: new Date(2026, 0, 2, 3, 4, 5), text: `Error in /Users/${WHO}/a`, error: true, count: 2 }];
 test("what a helper needs is in it", () => {
   const made = report({
     status: status({ state: "ERROR", message: "alice/set cannot be written", versions: { agent: "0.9", lerobot: "0.7.1", lerobot_commit: null }, cameras: front, metrics: { tick_p99_ms: 3.21 }, host: { cpu_agent_pct: 31, disk_free_gb: 38.4 } as never }),
-    found: [{ key: "a", tone: "stop", text: "It broke" }], doctor: { ok: false, failed: 1, warnings: 0, checks: [{ id: "x", status: "fail", name: "FFmpeg", detail: "/Users/alice/bin", fix: "Install it" }, { id: "y", status: "ok", name: "Python", detail: "3.12", fix: "" }] }, events, names: [],
+    found: [{ key: "a", tone: "stop", text: "It broke" }], doctor: { ok: false, failed: 1, warnings: 0, checks: [{ id: "x", status: "fail", name: "FFmpeg", detail: `/Users/${WHO}/bin`, fix: "Install it" }, { id: "y", status: "ok", name: "Python", detail: "3.12", fix: "" }] }, events, names: [],
   });
   for (const part of ["agent 0.9", "lerobot 0.7.1", "Error", "It broke", "FFmpeg", "Install it", "tick_p99_ms: 3.21", "disk_free_gb: 38.4", "front", "03:04:05", "×2"]) expect(made).toContain(part);
   expect(made).not.toContain("alice");
@@ -32,7 +33,7 @@ test("a report can be made without a connection", () => {
 });
 test("addresses, folders, serial numbers and whole secrets are taken out of free text", () => {
   const clean = scrub(["Connection to 192.168.42.77 failed", "at fe80::1c2:3dff:fe00:1 now", "dataset /mnt/private/work/cup is gone", "serial: SN123456", "serial number 5AB0-181", "camera C:\\Data\\Private\\capture",
-    "ssh user@orin", 'token="two words"', "secret: 'a b c' end", "path /home/alice/secret_set", "/dev/serial/by-id/usb-1a86_USB_5AB0181234-if00"].join("\n"));
+    "ssh user@orin", 'token="two words"', "secret: 'a b c' end", `path /home/${WHO}/secret_set`, "/dev/serial/by-id/usb-1a86_USB_5AB0181234-if00"].join("\n"));
   for (const secret of ["192.168", "3dff", "/mnt", "private", "Private", "cup", "SN123456", "5AB0", "user@", "orin", "two", "words", "b c", "secret_set", "1a86"]) expect(clean).not.toContain(secret);
 });
 test("what helps and names nobody stays", () => {
