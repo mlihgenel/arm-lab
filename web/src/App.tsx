@@ -4,7 +4,7 @@ import { NotYet } from "./pages/NotYet";
 import { Settings } from "./pages/settings/Settings";
 import { Scenes } from "./pages/scenes/Scenes";
 import { StagePage } from "./pages/StagePage";
-import { parseRoute, STAGE_PAGES, useRoute } from "./routes";
+import { STAGE_PAGES, useRoute } from "./routes";
 import { Banners } from "./shell/Banners";
 import { EstopButton, useSpaceIsEstop } from "./shell/EstopButton";
 import { NoAccess } from "./shell/NoAccess";
@@ -13,8 +13,9 @@ import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
 import { useWatchDevice } from "./state/events";
 import { useWatchModel } from "./state/models";
-import { usePanel } from "./state/panel";
+import { usePanel, useStatus } from "./state/panel";
 import { useWatchRecording } from "./state/recording";
+import { useLeaveSetup } from "./state/setupSession";
 import { RecordingSounds } from "./state/sounds";
 import { text } from "./text/en";
 import { DialogSafety } from "./ui";
@@ -24,11 +25,14 @@ const Datasets = lazy(() => import("./pages/datasets/Datasets"));
 const Diagnostics = lazy(() => import("./pages/diagnostics/Diagnostics"));
 const Editor = lazy(() => import("./pages/scenes/Editor"));
 const Episodes = lazy(() => import("./pages/episodes/Episodes"));
+const Setup = lazy(() => import("./pages/setup/Setup"));
 const Training = lazy(() => import("./pages/training/Training"));
 const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/dev/Gallery")) : null;
 
 export function App() {
-  const { page, parts, moved } = useRoute();
+  const { page: asked, parts, moved } = useRoute();
+  const setup = useStatus((status) => status.mode === "setup", false);
+  const page = setup ? "setup" : asked;
   const access = usePanel((panel) => panel.access);
   const edited = page === "scenes" && parts[0] === "edit" ? parts[1] : undefined;
   const floats = useWidth(900) && (STAGE_PAGES.includes(page) || edited !== undefined);
@@ -37,12 +41,13 @@ export function App() {
   useWatchRecording();
   useWatchModel();
   useWatchDevice();
+  useLeaveSetup();
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-    document.title = `${text.pages[parseRoute(location.hash).page]} · ${text.title}`;
+    document.title = `${text.pages[page]} · ${text.title}`;
   }, [page, moved]);
   useEffect(() => {
     const gone = (event: Event) => { event.preventDefault(); usePanel.setState({ updated: true }); };
@@ -55,12 +60,12 @@ export function App() {
   return (
     <DialogSafety value={<EstopButton />}>
       <div className={css.app}>
-        <Rail page={page} />
+        {!setup && <Rail page={page} />}
         <main className={css.main}>
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}
+          {page === "setup" ? <Suspense><Setup /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

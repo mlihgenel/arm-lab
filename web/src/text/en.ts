@@ -1,6 +1,7 @@
 import { datasetsText } from "./datasets";
 import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
+import { setupText } from "./setup";
 import { homeText } from "./home";
 import { trainingText } from "./training";
 import { episodes } from "./episodes";
@@ -9,10 +10,11 @@ import { episodes } from "./episodes";
 export const text = {
   episodes,
   diagnostics: diagnosticsText,
+  setup: setupText,
   title: "arm-lab",
   pages: {
     home: "Home", operate: "Operate", record: "Record", run: "Run", datasets: "Datasets",
-    training: "Training", scenes: "Scenes", activity: "Activity", diagnostics: "Diagnostics", settings: "Settings",
+    training: "Training", scenes: "Scenes", activity: "Activity", diagnostics: "Diagnostics", settings: "Settings", setup: "Set up a device",
   },
   nav: "Pages",
   states: {
@@ -36,7 +38,6 @@ export const text = {
     unlock: "Unlock", unlockWhy: "Take control to unlock.",
     stale: "The control worker does not answer. The arm cannot be moved. Restart the agent.",
     error: "The arm reported a problem.",
-    setup: "Setup is running. Finish it in the current panel.",
     version: "The panel and the agent are different versions. Reload the page.",
     updated: "The panel was updated. Reload the page to go on. If this tab has control, the arm stops.",
     reload: "Reload",

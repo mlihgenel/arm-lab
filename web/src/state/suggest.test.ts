@@ -16,8 +16,8 @@ const done = run({ state: "done", output_state: "verified", open: false });
 const lab = (over: Partial<Lab> = {}): Lab => ({ status: status(), problem: null, datasets: [data()], models: [], runs: [done], goal: null, ...over });
 const next = (over: Partial<Lab> = {}) => suggest(lab(over));
 
-test("no arms set up yet: set them up, in the current panel, which has that page", () => {
-  expect(next({ status: status({ mode: "setup" }) })).toMatchObject({ key: "setup", href: "/#/setup" });
+test("no arms set up yet: set them up", () => {
+  expect(next({ status: status({ mode: "setup" }) })).toMatchObject({ key: "setup", href: "#/setup" });
 });
 test.each([
   ["RECORDING", "recording", "#/record"], ["RESETTING", "recording", "#/record"], ["SAVING", "recording", "#/record"],

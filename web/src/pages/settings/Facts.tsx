@@ -19,7 +19,7 @@ export function Device({ data: { device } }: Part) {
   return (
     <Panel title={words.sections.device}>
       <Rows rows={[[words.deviceFile, device.path ?? words.unknown], [words.controlRate, `${device.teleop_hz} Hz`]]} />
-      <p><a href="/#/setup">{words.setup}</a></p>
+      <p><a href="#/setup">{words.setup}</a></p>
       <p className={css.hint}>{words.setupHint}</p>
       <p>{words.otherDevice}<br /><code className={css.path}>armlab open --choose</code></p>
     </Panel>

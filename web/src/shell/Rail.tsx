@@ -3,7 +3,7 @@ import { PAGES, type Page } from "../routes";
 import { text } from "../text/en";
 import css from "./Rail.module.css";
 
-const ICONS: Record<Page, LucideIcon> = {
+const ICONS: Record<(typeof PAGES)[number], LucideIcon> = {
   home: House, operate: Gamepad2, record: CircleDot, run: Play, datasets: Database, training: Cpu,
   scenes: Boxes, activity: ListChecks, diagnostics: Stethoscope, settings: Settings,
 };

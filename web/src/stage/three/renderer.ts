@@ -103,6 +103,8 @@ export class StageRenderer {
     const carried = this.placeObjects(moved);
     if (this.placeLeader() || moved || carried || (target && this.live)) this.draw();
   }
+  /** The joint that a person moves now is orange. */
+  markJoint(name: string | null) { if (this.follower.mark(name, this.look.marked)) this.draw(); }
   /** True when an object moved. `reached`: the gripper is somewhere else, and so is its mark. */
   private placeObjects(reached: boolean): boolean {
     if (!this.table) return false;

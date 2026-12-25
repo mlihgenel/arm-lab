@@ -115,8 +115,9 @@ A sidebar chooses the page; the bar at the top, with the emergency stop, is on e
 | Training | Your trainings on Hugging Face and the models they left; click one for its progress, charts and details. In the new panel two to four can be compared |
 | Run | A finished model drives the arm: download, load, go to the start, start; and how often it worked |
 | Activity | Uploads, copies, added datasets and episode edits: progress, output and cancel |
-| Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log. In the new panel one line at the top says what is wrong and where to go on, and **Copy report** makes a text for a helper without your user name, home folder or tokens |
+| Diagnostics | Arms, Cameras, Control loop, Computer, Connection and Log. In the new panel one line at the top says what is wrong and where to go on, and **Copy report** makes a text for a helper; names, folders, addresses, serial numbers and tokens are taken out as far as they can be recognized, so read it before you send it |
 | Settings | Colour theme, sound, device preview/recording/storage settings, trash, Hugging Face account, training limit, and read-only SSH targets and safety thresholds. In the new panel each section is saved by itself, says before you save whether the arm must be disconnected, and **General** also chooses the page the panel opens on |
+| Set up a device | New panel only: finds the USB port of each arm, the cameras and the calibration, and saves the device. It opens by itself on a computer without a device; later choose **Settings → Device → Run setup again** with the arms disconnected. While an arm is being calibrated it is limp: hold it. No arm moves by itself |
 
 The address keeps the page (for example `#/record`), so reloading stays there. Changing pages
 never sends a command to the robot, and a running recording continues. The camera preview streams

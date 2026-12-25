@@ -36,6 +36,7 @@ function studioLight(gl: WebGLRenderer, theme: Theme): Texture {
 export class Look {
   readonly print = new MeshStandardMaterial({ roughness: 0.62 });
   readonly motor = new MeshStandardMaterial({ roughness: 0.38, metalness: 0.15 });
+  readonly marked = new MeshStandardMaterial({ color: GHOST, roughness: 0.6 });
   // Behind the solid arm where both are in the same place, so equal poses do not flicker.
   readonly ghost = new MeshStandardMaterial({
     color: GHOST, transparent: true, opacity: 0.3, depthWrite: false, roughness: 0.8,

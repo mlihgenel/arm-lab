@@ -6,11 +6,11 @@ import css from "./Stage.module.css";
 import type { StageRenderer } from "./three/renderer";
 import { useRendererState } from "./useRenderer";
 
-interface Props { joints: string[]; measured: Record<string, number>; command: Record<string, number>; gripperTurn: number; label: string }
+interface Props { joints: string[]; measured: Record<string, number>; command: Record<string, number>; gripperTurn: number; label: string; marked?: string | null }
 
 /** The one 3D canvas with the arm of a recording: where it was, and see-through where it was told
  * to go. Nothing of the arm of now is in it. */
-export function RecordedArm({ joints, measured, command, gripperTurn, label }: Props) {
+export function RecordedArm({ joints, measured, command, gripperTurn, label, marked = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [renderer, setRenderer] = useState<StageRenderer | null>(null);
   const state = useRendererState();
@@ -31,12 +31,13 @@ export function RecordedArm({ joints, measured, command, gripperTurn, label }: P
       made.setLive(true); // the command is drawn only then
       made.attach(element);
       setRenderer(made);
-      stop = () => { made.setLive(false); made.turnGripper(0); toMiddle(made); made.detach(element); };
+      stop = () => { made.setLive(false); made.turnGripper(0); made.markJoint(null); toMiddle(made); made.detach(element); };
     });
     return () => { wanted = false; stop?.(); };
   }, []);
   useEffect(() => { renderer?.turnGripper(gripperTurn); }, [renderer, gripperTurn]);
   useEffect(() => { renderer?.setJoints({ follower: measured, leader: command }); }, [renderer, measured, command]);
+  useEffect(() => { renderer?.markJoint(marked); }, [renderer, marked]);
   const press = (event: KeyboardEvent) => { if (!event.metaKey && !event.ctrlKey && !event.altKey && renderer?.key(event.key, event.shiftKey)) event.preventDefault(); };
   return <>
     <div ref={host} className={css.canvas} tabIndex={0} role="img" aria-label={`${label}. ${text.views.keys}`} onKeyDown={press} />

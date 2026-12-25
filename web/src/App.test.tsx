@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { usePanel } from "./state/panel";
+import { setSetup, useSetup } from "./state/setup";
 import { ack, json, resetPanel, robot, screenWidth, status } from "./test/panel";
 
 vi.mock("./stage/loadRenderer", () => ({ loadRenderer: async () => null }));
@@ -124,4 +125,38 @@ test("an old address is replaced by the new one", async () => {
   expect(location.hash).toBe("#/operate");
   expect(screen.getByRole("heading", { level: 1, name: "Operate" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Operate" }).getAttribute("aria-current")).toBe("page");
+});
+
+const mode = (over: object) => act(async () => usePanel.setState({ status: status(over as never) }));
+test("while the arms are set up, every address shows the setup, and Space still stops", async () => {
+  render(<App />);
+  await open("#/datasets");
+  await mode({ mode: "setup", generation: 2, message: "Setup mode: no arm is connected." });
+  expect(await screen.findByRole("heading", { name: "Set up a device" })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
+  expect(screen.queryByText(/Setup mode/)).toBeNull(); // the page says it
+  expect(document.title).toMatch(/^Set up a device/);
+  await userEvent.keyboard(" ");
+  expect(stops()).toBe(1);
+});
+test("after a save the arm is next; after leaving, the page from before", async () => {
+  render(<App />);
+  await open("#/datasets");
+  await mode({ mode: "setup", generation: 2 });
+  act(() => setSetup({ exit: "cancel", rerun: true }));
+  await mode({ generation: 3 });
+  expect(location.hash).toBe("#/datasets");
+  expect(screen.getByRole("navigation", { name: "Pages" })).toBeTruthy();
+  await mode({ mode: "setup", generation: 4 });
+  act(() => setSetup({ saving: true, rerun: true })); // the agent changed before its answer came
+  await mode({ generation: 5 });
+  expect(location.hash).toBe("#/operate");
+  expect(screen.getByText(/The device was saved/)).toBeTruthy();
+  expect(useSetup.getState()).toMatchObject({ generation: null, saving: false });
+});
+test("the setup has an address of its own, but no place among the pages", async () => {
+  render(<App />);
+  await open("#/setup");
+  expect(await screen.findByRole("button", { name: "Run setup again" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Set up a device" })).toBeNull();
 });

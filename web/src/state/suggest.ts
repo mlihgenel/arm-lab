@@ -33,7 +33,7 @@ export function running(status: PanelStatus): { key: "recording" | "model" | "re
 
 /** The next step: the first rule that fits. */
 export function suggest({ status, problem, datasets, models, runs, goal }: Lab): Suggestion {
-  if (status.mode === "setup") return { key: "setup", ...words.setup, href: "/#/setup" };
+  if (status.mode === "setup") return { key: "setup", ...words.setup, href: "#/setup" };
   if (status.worker_stale) return { key: "stale", ...words.stale, href: at("operate") };
   const now = running(status);
   if (now) return { ...words[now.key], ...now };

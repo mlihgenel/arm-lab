@@ -52,6 +52,7 @@ export class Arm {
   readonly root: Object3D;
   private readonly turning = new Map<string, Turning>();
   private readonly links = new Map<string, Object3D>();
+  private marked: { joint: string; before: [Mesh, Material | Material[]][] } | null = null;
 
   constructor(private readonly model: ArmModel, parts: Object3D, materials: { print: Material; motor: Material }, solid: boolean) {
     const links = new Map(parts.children.map((node) => [node.name, node as Object3D]));
@@ -97,6 +98,25 @@ export class Arm {
       moved = true;
     }
     return moved;
+  }
+
+  /** Colours what this joint turns, up to the next joint; null: nothing. True when that changed. */
+  mark(joint: string | null, material: Material): boolean {
+    if ((this.marked?.joint ?? null) === joint) return false;
+    for (const [mesh, before] of this.marked?.before ?? []) mesh.material = before;
+    this.marked = null;
+    const link = joint === null ? undefined : this.links.get(this.model.joints.find(({ name }) => name === joint)?.child ?? "");
+    if (joint === null || !link) return true;
+    const others = new Set([...this.links.values()].filter((one) => one !== link));
+    const before: [Mesh, Material | Material[]][] = [];
+    const visit = (node: Object3D) => {
+      if (others.has(node)) return;
+      if (node instanceof Mesh) { before.push([node, node.material]); node.material = material; }
+      node.children.forEach(visit);
+    };
+    visit(link);
+    this.marked = { joint, before };
+    return true;
   }
 
   /** The link that carries the gripper's moving part. */

@@ -9,7 +9,7 @@ import { resetRecording } from "../../state/recording";
 import { ack, json, resetPanel, robot, screenWidth } from "../../test/panel";
 
 vi.mock("../../stage/loadRenderer", () => ({ loadRenderer: vi.fn() }));
-const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn() };
+const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn(), markJoint: vi.fn() };
 
 const FPS = 30;
 const row = (index: number, over = {}) => ({ index, length: 60 + index, duration_s: (60 + index) / FPS, task: "pick", problems: [] as string[], success: null as boolean | null, ...over });

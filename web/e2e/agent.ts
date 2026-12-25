@@ -27,7 +27,7 @@ export class Agent {
   };
   /** What the agent said; a failed test keeps it. */
   readonly log = join(this.home, "agent.log");
-  constructor(readonly port: number, private readonly args: string[] = [], cameras: string[] = []) {
+  constructor(readonly port: number, private readonly args: string[] = [], cameras: string[] = [], private readonly device: string[] = ["--device", "mock"]) {
     if (!cameras.length) return;
     // The mock device with more cameras.
     const mock = readFileSync(join(import.meta.dirname, "../../armlab/devices/mock.yaml"), "utf8");
@@ -39,7 +39,7 @@ export class Agent {
 
   async start() {
     const log = openSync(this.log, "a");
-    this.process = spawn(bin, ["serve", "--device", "mock", "--no-open", "--port", `${this.port}`, ...this.args], { env: this.env, stdio: ["ignore", log, log] });
+    this.process = spawn(bin, ["serve", ...this.device, "--no-open", "--port", `${this.port}`, ...this.args], { env: this.env, stdio: ["ignore", log, log] });
     closeSync(log);
     for (let i = 0; i < 400; i++) {
       try { if ((await fetch(`http://127.0.0.1:${this.port}/api/health`)).ok) return; } catch { /* not yet */ }
@@ -76,12 +76,14 @@ export class Agent {
   clean() { rmSync(this.home, { recursive: true, force: true }); }
 }
 
-/** `fault`: what the mock device does wrong. `cameras`: the ones after front (test.use). */
-export const test = base.extend<{ agent: Agent; fault: string; cameras: string[] }>({
+/** `fault`: what the mock device does wrong. `cameras`: the ones after front. `fresh`:
+ * no device yet, so the agent begins with setup, with made-up arms and cameras (test.use). */
+export const test = base.extend<{ agent: Agent; fault: string; cameras: string[]; fresh: boolean }>({
+  fresh: [false, { option: true }],
   cameras: [[], { option: true }],
   fault: ["", { option: true }],
-  agent: async ({ fault, cameras }, provide, info) => {
-    const agent = new Agent(await freePort(), fault ? ["--mock-fault", fault] : [], cameras);
+  agent: async ({ fault, cameras, fresh }, provide, info) => {
+    const agent = new Agent(await freePort(), fault ? ["--mock-fault", fault] : [], cameras, fresh ? ["--mock-setup"] : undefined);
     await agent.start();
     await provide(agent);
     await agent.kill();

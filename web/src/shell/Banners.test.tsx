@@ -31,3 +31,9 @@ test("nothing is said twice", () => {
   show({ state: "IDLE", message: "Worker not responding", worker_stale: true });
   expect(screen.queryByText("Worker not responding")).toBeNull();
 });
+
+test("an emergency stop that is on during setup is unlocked after it", () => {
+  show({ state: "ESTOP", mode: "setup" });
+  expect(screen.getByText("E-STOP is latched. It will carry into run mode; unlock after setup.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
+});

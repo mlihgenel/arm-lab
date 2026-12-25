@@ -51,6 +51,7 @@ function RunningRecording() {
 }
 
 export function TopBar({ page, floating }: { page: Page; floating: boolean }) {
+  const setup = useStatus((status) => status.mode === "setup", false); // no arm is connected in it
   return (
     <header className={css.bar} data-floating={floating || undefined}>
       <h1>{text.pages[page]}</h1>
@@ -58,7 +59,7 @@ export function TopBar({ page, floating }: { page: Page; floating: boolean }) {
       {page !== "record" && <RunningRecording />}
       {STAGE_PAGES.includes(page) && <div className={css.target}><TargetSwitch /></div>}
       <div className={css.group}><CurrentPanel page={page} /></div>
-      <div className={css.group}><span className={css.connection}><Connection /></span><Disconnect /><Control /></div>
+      <div className={css.group}><span className={css.connection}><Connection /></span>{!setup && <Disconnect />}<Control /></div>
       <EstopButton />
     </header>
   );

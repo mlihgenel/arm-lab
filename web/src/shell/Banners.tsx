@@ -30,14 +30,14 @@ export function Banners({ floating = false }: { floating?: boolean }) {
   const notices = usePanel((panel) => panel.notices);
   const state = useStatus((status) => status.state as string, "");
   const stale = useStatus((status) => status.worker_stale, false);
-  const setup = useStatus((status) => status.mode === "setup", false);
+  const setup = useStatus((status) => status.mode === "setup", false); // its page says what the message says
   const version = useStatus((status) => status.v, SCHEMA);
   const hint = useStatus((status) => status.failure_hint, null);
   const message = useStatus((status) => status.message, null);
   const camera = useStatus((status) => status.camera.problem, null);
   const [dismissed, setDismissed] = useState("");
   if (dismissed && message !== dismissed) setDismissed(""); // the same may come again later
-  const said = message && message !== camera && message !== dismissed && state !== "ERROR" ? message : "";
+  const said = message && message !== camera && message !== dismissed && state !== "ERROR" && !setup ? message : "";
   const unswitched = useStatus((status) => (status.switch?.step === "failed" ? status.switch.message : null), null);
   const reload = <Button size="s" onClick={() => location.reload()}>{text.banner.reload}</Button>;
   return (
@@ -47,11 +47,10 @@ export function Banners({ floating = false }: { floating?: boolean }) {
         : version !== SCHEMA && <Banner tone="warn" action={reload}>{text.banner.version}</Banner>}
       {link === "open" && <>
         {stale && <Banner tone="stop">{text.banner.stale}</Banner>}
-        {state === "ESTOP" && <Banner tone="stop" action={<Unlock />}>{text.banner.estop} {hint && text.hints[hint]}</Banner>}
+        {state === "ESTOP" && setup ? <Banner tone="stop">{text.setup.estopCarry}</Banner> : state === "ESTOP" && <Banner tone="stop" action={<Unlock />}>{text.banner.estop} {hint && text.hints[hint]}</Banner>}
         {state === "ERROR" && <Banner tone="stop">{hint ? text.hints[hint] : message || text.banner.error}</Banner>}
         {unswitched && state !== "ESTOP" && <Banner tone="warn">{unswitched}</Banner>}
         {said && !stale && <Banner tone="warn" action={<Button size="s" onClick={() => setDismissed(said)}>{text.ui.dismiss}</Button>}>{said}</Banner>}
-        {setup && <Banner tone="warn">{text.banner.setup}</Banner>}
       </>}
       {notices.map((notice) => <Toast key={notice.id} tone={notice.tone} text={notice.text} sticky={notice.sticky}
         onDismiss={() => dismiss(({ id }) => id === notice.id)} />)}

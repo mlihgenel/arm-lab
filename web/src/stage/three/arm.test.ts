@@ -1,4 +1,4 @@
-import { Group, Quaternion, Vector3 } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from "three";
 import { expect, test } from "vitest";
 import type { RobotJoint } from "../../api/types.gen";
 import { Arm, type ArmModel } from "./arm";
@@ -21,4 +21,24 @@ test("a turned gripper turns with the joint that carries it, and keeps the turn 
   expect(pointing()).toEqual([-1, 0, 0]);
   arm.turnGripper(joints, 0);
   expect(pointing()).toEqual([0, 1, 0]);
+});
+
+test("the joint in a person's hand is marked: what it turns, not what hangs on it", () => {
+  const parts = new Group();
+  for (const name of ["base", "hand", "finger"]) {
+    const link = new Group(); link.name = name;
+    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial()); mesh.name = `${name}-mesh`;
+    link.add(mesh); parts.add(link);
+  }
+  const [print, motor, marked] = [new MeshBasicMaterial(), new MeshBasicMaterial(), new MeshBasicMaterial()];
+  const arm = new Arm(model, parts, { print, motor }, true);
+  const lit = () => ["base", "hand", "finger"].filter((name) => (arm.root.getObjectByName(`${name}-mesh`) as Mesh).material === marked);
+  expect(arm.mark("pan", marked)).toBe(true);
+  expect(lit()).toEqual(["hand"]);
+  expect(arm.mark("pan", marked)).toBe(false);
+  arm.mark("jaw", marked);
+  expect(lit()).toEqual(["finger"]);
+  arm.mark(null, marked);
+  expect(lit()).toEqual([]);
+  expect((arm.root.getObjectByName("hand-mesh") as Mesh).material).toBe(print);
 });
