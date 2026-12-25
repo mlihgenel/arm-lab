@@ -1,10 +1,11 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
-import { command, refusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
+import { chooseScene, command, refusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
 import { useNoLeader } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { endRunAll, useRounds } from "../../state/rounds";
+import { useStuck } from "../../state/stuck";
 import { text } from "../../text/en";
 import { Button } from "../../ui";
 import css from "./Operate.module.css";
@@ -60,11 +61,14 @@ export function Actions({ settled }: { settled: boolean }) {
   const rested = useStatus((status) => status.rest.valid, false);
   const noRest = useRefusal("rest_go");
   const noLeader = useNoLeader();
+  const stuck = useStuck();
+  const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
   const [saving, setSaving] = useState(false);
   const main: Action | null = state === "DISCONNECTED" ? { type: "connect", label: words.connect }
     : state === "ERROR" ? { type: "connect", label: words.again }
     : state === "IDLE" ? { type: "teleop_start", label: words.teleop } : null;
   const note = state === "DISCONNECTED" ? (sim ? (noLeader ? words.noLeader : words.simNote) : words.connectNote)
+    : stuck ? text.sim.stuck
     : state === "TELEOP" && noLeader ? words.noLeader
     : state === "ESTOP" ? text.why.states.ESTOP : "";
   const recording = ["RECORDING", "RESETTING", "SAVING"].includes(state);
@@ -73,6 +77,7 @@ export function Actions({ settled }: { settled: boolean }) {
     {state === "IDLE" && !noRest && (rested
       ? <Button size="l" onClick={() => void command("rest_go")}>{words.rest}</Button>
       : <Button size="l" onClick={() => setSaving(true)}>{words.saveRest}</Button>)}
+    {stuck && <Button size="l" onClick={() => void chooseScene(scene)}>{text.sim.restart}</Button>}
     {main && <MainButton action={main} settled={settled} />}
     {saving && <SaveRest onClose={() => setSaving(false)} />}
   </>;

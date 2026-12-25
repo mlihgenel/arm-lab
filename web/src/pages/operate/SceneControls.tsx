@@ -14,6 +14,7 @@ export function SceneControls() {
   const noScene = usePanel(sceneRefusal);
   const noReset = useRefusal("sim_reset");
   const noTurn = useRefusal("sim_gripper");
+  const connected = useStatus((status) => status.state !== "DISCONNECTED", false);
   const rows = useScenes();
   const listed = rows.some(({ name }) => name === scene) ? rows : [...rows, { name: scene, problem: null }];
   const choose = (next: string) => { if (next !== scene) void chooseScene(next); };
@@ -30,6 +31,7 @@ export function SceneControls() {
           onChange={choose} /></div>}
       <div className={css.buttons}>
         <Button size="s" tucked why={noReset ?? undefined} onClick={() => void command("sim_reset")}>{words.reset}</Button>
+        {connected && <Button size="s" tucked why={noScene ?? undefined} onClick={() => void chooseScene(scene)}>{words.restart}</Button>}
         <Button size="s" tucked why={noTurn ?? undefined} onClick={() => void command("sim_gripper", { turn: (turn + 270) % 360 })}>{words.turn}</Button>
       </div>
       <p className={css.note}>{noReset ? "" : `${words.note} ${words.sceneNote}`}</p>

@@ -292,3 +292,11 @@ test("the hint makes room for the running time", async () => {
   await act(async () => usePanel.setState({ status: status({ state: "RECORDING", job: { dataset: "a", phase: "recording" }, cameras: front }) }));
   expect(screen.queryByText(/^Drag to turn/)).toBeNull();
 });
+
+test("only the arm itself is drawn, not a second one where the leader is", async () => {
+  let tell: Parameters<typeof live.joints>[0] = () => {};
+  vi.spyOn(live, "joints").mockImplementation((each) => { tell = each; return () => {}; });
+  await open();
+  act(() => tell({ follower: { a: 1 }, leader: { a: 90 }, objects: { cube: [1] } }));
+  expect(renderer.setJoints.mock.lastCall![0]).toEqual({ follower: { a: 1 }, leader: {}, objects: { cube: [1] } });
+});

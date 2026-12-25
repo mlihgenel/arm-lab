@@ -250,8 +250,8 @@ export const text = {
     },
   },
   sim: {
-    title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", turn: "Turn gripper 90°",
-    note: "Reset puts the objects in a new place. Turn the gripper until it points like your leader.",
+    title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
+    note: "Reset puts the objects in a new place. “Put the arm back” starts the simulation again. Turn the gripper until it points like your leader.",
     sceneNote: "With another scene the simulated arm connects again.",
     broken: (name: string, why: string) => `The file of "${name}" cannot be used. ${why}`,
   },

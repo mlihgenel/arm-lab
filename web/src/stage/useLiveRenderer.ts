@@ -6,7 +6,8 @@ import { useScene3d } from "../state/scene3d";
 import { loadRenderer } from "./loadRenderer";
 import type { StageRenderer } from "./three/renderer";
 
-/** The 3D view of the page, with the arm and the objects where they are now. Null until it is there. */
+/** The 3D view of the page, with the arm and the objects where they are now. Where the leader is stands
+ * in the table of the joints: a second arm, drawn into the first, was hard to read. Null until it is there. */
 export function useLiveRenderer(): StageRenderer | null {
   const [renderer, setRenderer] = useState<StageRenderer | null>(null);
   const isLive = useStatus((status) => connected(status.state), false);
@@ -17,7 +18,7 @@ export function useLiveRenderer(): StageRenderer | null {
     void loadRenderer().then((made) => { if (wanted) setRenderer(made); });
     return () => { wanted = false; };
   }, []);
-  useEffect(() => (renderer ? live.joints((joints) => renderer.setJoints(joints)) : undefined), [renderer]);
+  useEffect(() => (renderer ? live.joints((joints) => renderer.setJoints({ ...joints, leader: {} })) : undefined), [renderer]);
   useEffect(() => { renderer?.setLive(isLive); }, [renderer, isLive]);
   useEffect(() => { renderer?.setTable(table); }, [renderer, table]);
   useEffect(() => { renderer?.turnGripper(turn); }, [renderer, turn]);
