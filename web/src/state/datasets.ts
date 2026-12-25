@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { api } from "../api/http";
-import { parseRoute } from "../routes";
 import { text } from "../text/en";
 import { blockedWhy } from "./datasetRules";
 import { tellsItself } from "./jobNews";
@@ -254,6 +253,14 @@ export async function checkMergeNow(): Promise<void> {
   }
 }
 
+/** Whether the list of datasets is on the page: it tells how a merge ends. Else a message does. */
+let listOpen = false;
+export function setListOpen(open: boolean) {
+  listOpen = open;
+  const { mergeJobId } = useDatasets.getState();
+  if (!open && mergeJobId) tellsItself.delete(mergeJobId);
+}
+
 export async function startMerge(name: string): Promise<string> {
   const { selectedIds, mergePlan, mergePlanIds, mergeSources } = useDatasets.getState();
   const payload = mergePayload(selectedIds, mergeSources);
@@ -267,7 +274,7 @@ export async function startMerge(name: string): Promise<string> {
     throw new Error(text.datasets.merge.unchecked);
   }
   const id = await submitJob("merge_datasets", name, undefined, { datasets: payload });
-  if (parseRoute(location.hash).page === "datasets") tellsItself.set(id, "done"); // before the first list with it can come
+  if (listOpen) tellsItself.set(id, "done"); // before the first list of jobs with it can come
   clearMergeSelection();
   useDatasets.setState({ mergeJobId: id, mergeJobName: name });
   return id;

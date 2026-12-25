@@ -69,7 +69,7 @@ function Way({ datasets, models, runs }: Pick<ReturnType<typeof useLists>, "data
   const tries = models?.flatMap((model) => (model.dataset === null ? [] : model.tries)) ?? [];
   const arms = (["real", "sim"] as const).map((arm) => ({ arm, of: tries.filter((one) => one.target === arm) })).filter(({ of }) => of.length);
   const steps: { key: keyof typeof words.steps; href: string; load: () => unknown; body: ReactNode }[] = [
-    { key: "record", href: "#/record", load: loadDatasets, body: datasets && words.recorded(kept.reduce((sum, row) => sum + row.episodes!, 0), kept.length) },
+    { key: "record", href: "#/record", load: loadDatasets, body: datasets && words.recorded(kept.reduce((sum, row) => sum + row.episodes!, 0), kept.length, datasets.filter((row) => row.source === "mock").length) },
     { key: "train", href: "#/training", load: () => loadTraining(false), body: runs && words.trained(runs.filter(isModel).length, runs.filter(isActive).length) },
     { key: "run", href: "#/run", load: loadModels, body: models && (arms.length ? arms.map(({ arm, of }) => <span key={arm}>{`${words[arm]}: ${words.worked(of.filter(({ worked }) => worked).length, of.length)}`}</span>) : words.untried) },
   ];

@@ -43,7 +43,7 @@ export function MainButton({ action, settled }: { action: Action; settled: boole
     await (action.run ?? (async () => { if (action.type) await command(action.type, action.args); }))();
     setBusy(false);
   }
-  return <Button variant="primary" size="l" className={css.main} busy={busy} disabled={!settled || action.off} tucked={action.tucked} why={refused ?? undefined} onClick={(event) => void press(event)}>{action.label}</Button>;
+  return <Button variant="primary" size="l" className={action.off || refused ? undefined : css.main} busy={busy} disabled={!settled || action.off} tucked={action.tucked} why={refused ?? undefined} onClick={(event) => void press(event)}>{action.label}</Button>;
 }
 
 function doing(status: PanelStatus): string {

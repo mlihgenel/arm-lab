@@ -1296,5 +1296,6 @@ def test_a_late_step_of_a_stopped_calibration_does_not_reach_the_next_one(client
     late = client.post(url + step, json={"attempt": "first", "id": "x"})
     assert late.status_code == 400 and "another calibration" in late.json()["error"]
     assert client.get(url + "status").json()["state"] == "ready"
-    assert client.post(url + "home", json={"attempt": "second"}).json()["state"] == "recording"
+    going = client.post(url + "home", json={"attempt": "second"}).json()
+    assert (going["state"], going["attempt"]) == ("recording", "second")
     client.post(url + "cancel")

@@ -175,7 +175,7 @@ export const text = {
       keys: "Enter or → keeps it, ← redoes it, Esc finishes. Space is E-STOP.",
     },
     keys: "Enter or → goes on, ← redoes, Esc finishes. Space is E-STOP.",
-    lastKnown: "last known", noCamera: "No camera gives a picture.",
+    lastKnown: "last known", noCamera: "No camera gives a picture.", noPicture: (names: string[]) => `No picture from ${names.join(", ")}.`,
     recorded: "Recorded", nothing: "Nothing was saved.", inDataset: (count: number) => `${count} ${count === 1 ? "episode" : "episodes"} in this dataset`, look: "Open the dataset", more: "Record more", another: "New recording",
   },
   run: {

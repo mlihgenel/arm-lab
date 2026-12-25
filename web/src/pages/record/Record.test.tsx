@@ -344,6 +344,7 @@ test("the running time stands still while the agent does not answer", async () =
   await waitFor(() => expect(screen.getByText(/^3\.[1-9] /)).toBeTruthy());
   act(() => usePanel.setState({ link: "lost" }));
   const shown = screen.getByText(/last known/).textContent;
+  expect(parseFloat(shown!)).toBeGreaterThan(3); // not back to what the agent said last
   await act(() => new Promise((done) => setTimeout(done, 350)));
   expect(screen.getByText(/last known/).textContent).toBe(shown);
   act(() => usePanel.setState({ link: "open" }));
@@ -354,4 +355,10 @@ test("without a picture nothing is recorded, and it says so before it is pressed
   await type("Task", "Move it");
   expect(button("Start recording")).toBeDisabled();
   expect(dock().getAllByText("No camera gives a picture.").length).toBeGreaterThan(0);
+});
+test("a second camera without a picture stops the start too, by its name", async () => {
+  await show({ cameras: { ...front, wrist: { ...Object.values(front)[0]!, primary: false, problem: "no frames" } } as never });
+  await type("Task", "Move it");
+  expect(button("Start recording")).toBeDisabled();
+  expect(dock().getAllByText("No picture from wrist.").length).toBeGreaterThan(0);
 });

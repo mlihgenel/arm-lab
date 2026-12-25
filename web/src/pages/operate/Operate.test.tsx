@@ -281,6 +281,17 @@ test("the stage stays the same element from Operate to Record", async () => {
 
 test("where no picture can be made at all, the reason stands in its place", async () => {
   config = { ...config, preview_unavailable: "Camera pictures need OpenCV." };
+  let watching = 0;
+  vi.mocked(live.camera).mockImplementation(() => { watching++; return () => { watching--; }; });
   await show({ state: "IDLE", cameras: front });
   expect((await screen.findAllByText("Camera pictures need OpenCV.")).length).toBeGreaterThan(0);
+  expect(watching).toBe(0); // asking for pictures would only fill the log of the agent
+  // Without a first picture the agent calls the preview old: that is not the reason.
+  become({ state: "IDLE", camera: { ...status().camera, preview_stale: true } });
+  expect(screen.getAllByText("Camera pictures need OpenCV.").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/Waiting for a picture/)).toBeNull();
+  // A second camera says the same.
+  become({ state: "IDLE", cameras: { ...front, wrist: { ...Object.values(front)[0]!, primary: false } } as never });
+  expect(screen.getAllByText("Camera pictures need OpenCV.").length).toBe(2);
+  expect(watching).toBe(0);
 });

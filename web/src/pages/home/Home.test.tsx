@@ -88,6 +88,11 @@ test("tries of the practice model are nobody's progress", async () => {
   render(<Home />);
   expect(await screen.findByText("No tries yet")).toBeTruthy();
 });
+test("practice recordings are counted apart, not left out in silence", async () => {
+  datasets = [{ ...pencil, name: "try", dataset_id: "m1", source: "mock", episodes: 2 }];
+  render(<Home />);
+  expect(await screen.findByText("0 episodes in 0 datasets · 1 mock dataset")).toBeTruthy();
+});
 test("the way so far, in numbers", async () => {
   runs = [run({ id: "going" }), run({ id: "r1", state: "done", output_state: "verified", open: false })];
   tries = [{ id: "1", worked: true, target: "real" }, { id: "2", worked: false, target: "real" }, { id: "3", worked: true, target: "sim" }];

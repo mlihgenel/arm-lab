@@ -97,10 +97,11 @@ function Before({ settled }: { settled: boolean }) {
   const rehearsal = useRehearsal();
   const failure = useSceneFailure();
   if (!status || !["IDLE", "TELEOP"].includes(status.state)) return <Actions settled={settled} />;
-  const silent = status.camera.problem;
+  const silent = Object.entries(status.cameras).filter(([, camera]) => camera.problem).map(([name]) => name);
+  const dark = silent.length ? words.noPicture(silent) : status.camera.problem ? words.noCamera : "";
   const problems = Object.keys(formProblems(form, datasets));
   const wrong = problems.length === 1 && !form.task ? words.noTask : problems.length ? words.fields : undefined;
-  const why = config?.recording_unavailable || refusal("record_start", { link, status }) || (failure ? `${text.scenes.fails}.` : silent ? words.noCamera : wrong);
+  const why = config?.recording_unavailable || refusal("record_start", { link, status }) || (failure ? `${text.scenes.fails}.` : dark || wrong);
   const noTeleop = refusal("teleop_start", { link, status });
   const { length, shown, placed, following } = rehearsal;
   const done = length !== null && shown >= length;

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { resetDatasetsState, startMerge, useDatasets } from "../../state/datasets";
 import { tellsItself, watchFinishedJobs } from "../../state/jobNews";
-import { loadJobs, resetJobs } from "../../state/jobs";
+import { loadJobs, resetJobs, useJobs } from "../../state/jobs";
 import { usePanel } from "../../state/panel";
 import { resetRecording, useRecording, type Dataset } from "../../state/recording";
 import { json, resetPanel } from "../../test/panel";
@@ -272,13 +272,41 @@ describe("Datasets list and merge", () => {
     await loadJobs();
     renderDatasets();
     await screen.findByLabelText("Select pencil to merge");
+    // The list of jobs can come before the page is drawn again: here it always does.
+    const done = { id: "m3", kind: "merge_datasets", dataset: "pencil", state: "done", progress: 1, phase: null, message: null };
+    const soon = useDatasets.subscribe(({ mergeJobId }, before) => { if (mergeJobId === "m3" && !before.mergeJobId) useJobs.setState({ jobs: [done as never] }); });
     await act(async () => {
       useDatasets.setState({ selectedIds: ["id-pencil", "id-cube"], mergePlanIds: ["id-pencil", "id-cube"], mergeSources: { "id-pencil": "real", "id-cube": "real" }, mergePlan: { ok: true, episodes: 1, frames: 1, bytes: 1, by_source: { real: 1 }, summary: "", blockers: [], problems: [], warnings: [], ask: [] } });
       await startMerge("pencil");
     });
     await waitFor(() => expect(location.hash).toBe("#/datasets/id-pencil"));
-    off();
+    off(); soon();
     expect(usePanel.getState().notices.map(({ source }) => source)).toEqual(["merge"]);
+  });
+
+  test("a merge whose answer comes on another page is told there", async () => {
+    let answer: (response: Response) => void = () => {};
+    let state = "running";
+    mockBaseApi((url, options) => {
+      if (url !== "/api/jobs") return null;
+      if (options?.method === "POST") return new Promise<Response>((resolve) => { answer = resolve; });
+      return json({ ok: true, jobs: [{ id: "m4", kind: "merge_datasets", dataset: "pencil", state, progress: null, phase: null, message: null }] });
+    });
+    location.hash = "#/datasets";
+    const off = watchFinishedJobs();
+    await loadJobs();
+    const page = renderDatasets();
+    await screen.findByLabelText("Select pencil to merge");
+    act(() => useDatasets.setState({ selectedIds: ["id-pencil", "id-cube"], mergePlanIds: ["id-pencil", "id-cube"], mergeSources: { "id-pencil": "real", "id-cube": "real" }, mergePlan: { ok: true, episodes: 1, frames: 1, bytes: 1, by_source: { real: 1 }, summary: "", blockers: [], problems: [], warnings: [], ask: [] } }));
+    const started = startMerge("pencil");
+    location.hash = "#/datasets/id-pencil/episodes/1"; // still under Datasets, but the list is closed
+    page.unmount();
+    answer(json({ ok: true, id: "m4" }, 202));
+    await started;
+    state = "done";
+    await loadJobs();
+    off();
+    expect(usePanel.getState().notices.map(({ source }) => source)).toEqual(["job m4"]);
   });
 
   test("jobs that ended before the page was opened do not load the list again", async () => {

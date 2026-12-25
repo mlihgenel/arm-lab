@@ -11,13 +11,14 @@ import { useLiveRenderer } from "./useLiveRenderer";
 
 const SIZES = { tile: { width: 320, fps: 15 }, large: { width: 960, fps: 30 } };
 
-/** Why this camera shows no picture now; "" when one should come. */
-function missing(status: PanelStatus, name: string): string {
+/** Why this camera shows no picture now; "" when one should come. `never`: why none can be made. */
+function missing(status: PanelStatus, name: string, never: string | null): string {
   const camera = status.cameras[name];
   if (status.transitioning || ["DISCONNECTED", "CONNECTING"].includes(status.state)) return text.camera.connect;
   if (status.camera.preview === "off") return text.camera.off;
-  if (!camera?.primary) return camera?.problem ?? "";
+  if (!camera?.primary) return camera?.problem || never || "";
   if (camera.problem || status.camera.problem) return camera.problem || status.camera.problem || "";
+  if (never) return never; // the agent calls a picture that never came old: that is not the reason
   // In a simulation `preview_stale` can be about the table view of the current panel.
   return status.worker_stale || (status.camera.preview_stale && !status.sim) ? text.camera.waiting : "";
 }
@@ -25,7 +26,6 @@ function missing(status: PanelStatus, name: string): string {
 function LivePicture({ name, large }: { name: string; large: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [seen, setSeen] = useState(false);
-  const never = useNoPreview();
   useEffect(() => {
     let next: Blob | null = null;
     let busy = false;
@@ -54,7 +54,7 @@ function LivePicture({ name, large }: { name: string; large: boolean }) {
   }, [name, large]);
   return <>
     <canvas ref={canvas} role="img" aria-label={text.ui.pictureOf(name)} className={css.picture} hidden={!seen} />
-    {!seen && <p className={css.empty}>{never || text.camera.waiting}</p>}
+    {!seen && <p className={css.empty}>{text.camera.waiting}</p>}
   </>;
 }
 
@@ -74,8 +74,9 @@ function DrawnPicture({ name, seen, size }: { name: string; seen: SceneCamera; s
 
 export function CameraView({ name, large }: { name: string; large: boolean }) {
   const lost = usePanel((panel) => panel.link !== "open");
-  const why = useStatus((status) => missing(status, name), "");
   const drawn = useDrawnCamera(name);
+  const never = useNoPreview();
+  const why = useStatus((status) => missing(status, name, drawn ? null : never), ""); // what is drawn here needs no picture
   if (why || lost) return <p className={css.empty}>{why || text.camera.waiting}</p>;
   if (drawn) return <DrawnPicture name={name} {...drawn} />;
   return <LivePicture name={name} large={large} />;

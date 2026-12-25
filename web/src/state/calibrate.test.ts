@@ -355,4 +355,7 @@ test("each later step names the calibration that it belongs to", async () => {
   agent.answer["/api/setup/calibrate/home"] = { ...session("recording"), attempt: "mine" };
   await calibrateNext(joints);
   expect(agent.posts.at(-1)).toEqual({ path: "/api/setup/calibrate/home", body: { attempt: "mine" } });
+  // Cancel names none: it ends whatever holds the arm limp.
+  await cancelCalibration();
+  expect(agent.posts.at(-1)).toEqual({ path: "/api/setup/calibrate/cancel", body: undefined });
 });

@@ -21,7 +21,7 @@ export const homeText = {
   now: "The arm now", real: "Real arm", sim: "Simulated arm", mock: "Demo arm", good: "Everything that was checked is fine",
   notConnected: "Cameras, temperature and supply are checked when it is connected.", disk: (gb: number) => `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB free for recordings`,
   way: "How far you are", steps: { record: "Record", train: "Train", run: "Run" },
-  recorded: (n: number, sets: number) => `${episodes(n)} in ${sets} ${sets === 1 ? "dataset" : "datasets"}`,
+  recorded: (n: number, sets: number, mock: number) => `${episodes(n)} in ${sets} ${sets === 1 ? "dataset" : "datasets"}${mock ? ` · ${mock} mock ${mock === 1 ? "dataset" : "datasets"}` : ""}`,
   trained: (n: number, going: number) => `${n} ${n === 1 ? "model" : "models"}${going ? `, ${going} in training` : ""}`,
   worked: (n: number, of: number) => `${n} of ${of} tries worked`, untried: "No tries yet", unknown: "Could not be read", tryAgain: "Try again",
   datasets: "Newest datasets", trainings: "Newest trainings", noDatasets: "Nothing recorded yet.", noTrainings: "No training is known here yet.", attention: "Needs a look", episodes, all: "All",

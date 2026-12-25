@@ -6,6 +6,7 @@ import {
   datasetNeedsAttention,
   loadSummary,
   refreshDatasetsAndSummary,
+  setListOpen,
   toggleMergeSelection,
   useDatasets,
 } from "../../state/datasets";
@@ -65,6 +66,7 @@ export default function Datasets({ open, remove }: Props) {
   const selectedIds = useDatasets((d) => d.selectedIds);
   const mergeJobId = useDatasets((d) => d.mergeJobId);
   useTellsItself(mergeJobId, "done");
+  useEffect(() => { setListOpen(true); return () => setListOpen(false); }, []);
   const mergeJobName = useDatasets((d) => d.mergeJobName);
   const jobs = useJobs((j) => j.jobs);
   const jobsLoaded = useJobs((j) => j.jobsLoaded);
