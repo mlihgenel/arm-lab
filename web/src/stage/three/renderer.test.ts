@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { RobotDescription } from "../../api/types.gen";
 import type { Scene3d, SceneCamera } from "../../state/scene3d";
 import type { ArmModel } from "./arm";
+import { Look } from "./look";
 import { StageRenderer } from "./renderer";
 
 // Everything but the drawing is real: the fake WebGL only remembers the scene it was given.
@@ -298,4 +299,19 @@ test("coming back to Home with a connected arm never shows the greeting, not eve
   renderer.setJoints(at(41));
   renderer.welcome(true); // drawn at once, before the page says whether an arm is connected
   expect(degrees()).toBe(41);
+});
+
+test("without a graphics card the light from around, which takes seconds, is only made when a person wants the high quality", () => {
+  const lit: string[] = [];
+  const studio = vi.spyOn(Look.prototype as unknown as { studio(theme: string): null }, "studio").mockImplementation((theme) => { lit.push(theme); return null; });
+  const card = (software: boolean, graphics: "auto" | "high") =>
+    new StageRenderer(gl(), { joints: [] } as unknown as RobotDescription, { model: "", root: "base", joints: [] } as ArmModel, new Object3D(), graphics, software);
+  const slow = card(true, "auto");
+  slow.setLook("dark");
+  expect(lit).toEqual([]);
+  slow.setGraphics("high");
+  expect(lit).toEqual(["dark"]);
+  card(false, "auto").setLook("light");
+  expect(lit).toEqual(["dark", "light"]);
+  studio.mockRestore();
 });

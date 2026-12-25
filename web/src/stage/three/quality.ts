@@ -12,14 +12,27 @@ const WAITED_MS = 30; // asked for later than this after the last one: the value
 const ENOUGH = 3; // pictures
 const PAUSE_MS = 500; // nothing moved in between: says nothing about speed
 
+/** The processor draws, not a graphics card: a virtual machine, a remote desktop, a missing driver. */
+export const drawnBySoftware = (name: string) => /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+/** The name of the graphics card, or of the program that draws in its place. Empty when the browser hides it. */
+export function drawer(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
+  const names = gl.getExtension("WEBGL_debug_renderer_info");
+  return String((names && gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || "");
+}
+
 /** Steps down when drawing stays slow, never up: it would go back and forth. */
 export class Quality {
   level: Level;
+  /** Whether the light from all around is worth its time. */
+  readonly rich: boolean;
   private since = 0;
   private count = 0;
   private spent = 0;
   private last = -Infinity;
-  constructor(private readonly graphics: Graphics) { this.level = graphics === "low" ? "low" : "high"; }
+  constructor(private readonly graphics: Graphics, software = false) {
+    this.level = graphics === "low" || (graphics === "auto" && software) ? "low" : "high";
+    this.rich = !software || this.level === "high";
+  }
 
   private restart(now: number) { this.since = now; this.count = this.spent = 0; }
 

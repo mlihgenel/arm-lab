@@ -1,11 +1,10 @@
-import { ACESFilmicToneMapping, Group, PCFShadowMap, PerspectiveCamera, Scene, Spherical, Vector3, WebGLRenderer, type Object3D } from "three";
+import { ACESFilmicToneMapping, Group, PCFShadowMap, PerspectiveCamera, Scene, Spherical, Vector3, type Object3D, type WebGLRenderer } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { Joints } from "../../api/live";
 import type { RobotDescription } from "../../api/types.gen";
 import { NOTHING_COVERED, type SafeArea } from "../../shell/safeArea";
 import { Editing, type Draft3d, type Hands } from "./editing";
-import { Arm, creased, type ArmModel } from "./arm";
+import { Arm, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
 import { Player, type MotionName } from "./motions";
 import { LEVELS, Quality, type Graphics } from "./quality";
@@ -65,7 +64,7 @@ export class StageRenderer {
   private readonly films = new Set<Film>();
   private ratio = 1; // pixels of the canvas for one of the page
 
-  constructor(private readonly gl: WebGLRenderer, private readonly robot: RobotDescription, model: ArmModel, parts: Object3D, graphics: Graphics) {
+  constructor(private readonly gl: WebGLRenderer, private readonly robot: RobotDescription, model: ArmModel, parts: Object3D, graphics: Graphics, private readonly software = false) {
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = PCFShadowMap;
     gl.toneMapping = ACESFilmicToneMapping;
@@ -82,7 +81,8 @@ export class StageRenderer {
     Object.assign(this.controls, { enableDamping: false, maxTargetRadius: FAR_M, cursorStyle: "grab", minDistance: 0.25, maxDistance: 2, maxPolarAngle: Math.PI / 2 - 0.02 });
     this.controls.cursor.copy(TARGET); // what maxTargetRadius is measured from
     this.controls.addEventListener("change", () => { this.stayAbove(); this.uncover(); this.draw(); });
-    this.quality = new Quality(graphics);
+    this.quality = new Quality(graphics, software);
+    this.look.rich = this.quality.rich;
     this.applyQuality();
     this.setView("home");
     gl.domElement.addEventListener("dblclick", () => { if (this.chosen) this.viewHome(); else this.setView("home"); });
@@ -258,7 +258,11 @@ export class StageRenderer {
     this.draw();
   }
   setLook(theme: Theme) { this.theme = theme; this.look.set(theme); this.table?.setLook(theme); this.draw(); }
-  setGraphics(graphics: Graphics) { this.quality = new Quality(graphics); this.applyQuality(); }
+  setGraphics(graphics: Graphics) {
+    this.quality = new Quality(graphics, this.software);
+    this.applyQuality();
+    if (this.quality.rich !== this.look.rich) { this.look.rich = this.quality.rich; this.setLook(this.theme); }
+  }
 
   /** The point looked at does not go below the table, so the camera does not either. */
   private stayAbove() {
@@ -378,23 +382,4 @@ export class StageRenderer {
     if (this.quality.drawn(now, this.asked)) this.applyQuality();
     if (goesOn) this.draw();
   };
-}
-
-/** Null when this browser has no WebGL or a model file is missing. */
-export async function createRenderer(robot: RobotDescription, graphics: Graphics): Promise<StageRenderer | null> {
-  if (!robot.model3d) return null;
-  let gl: WebGLRenderer | null = null;
-  try {
-    const answer = await fetch(robot.model3d);
-    if (!answer.ok) return null;
-    const model = (await answer.json()).arms.follower as ArmModel;
-    const { scene: parts } = await new GLTFLoader().loadAsync(new URL(model.model, new URL(robot.model3d, location.href)).href);
-    parts.traverse((node) => { if ("geometry" in node) node.geometry = creased(node.geometry as Parameters<typeof creased>[0]); });
-    gl = new WebGLRenderer({ antialias: true });
-    return new StageRenderer(gl, robot, model, parts, graphics);
-  } catch (error) {
-    gl?.dispose();
-    console.info("3D view unavailable:", error);
-    return null;
-  }
 }

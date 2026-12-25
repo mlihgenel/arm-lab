@@ -12,6 +12,8 @@ export type Theme = keyof typeof LOOKS;
 const GHOST = 0xff7a2f;
 const TABLE_FLOOR = -0.6;
 
+const WITHOUT_STUDIO = 1.5; // more light from the sky then
+
 /** Soft light from all around, made of a few bright walls: no picture file is needed. */
 function studioLight(gl: WebGLRenderer, theme: Theme): Texture {
   const room = new Scene();
@@ -49,6 +51,8 @@ export class Look {
   private readonly plane: Mesh;
   private table = false;
   private plain = false;
+  /** The light from all around. Without a graphics card it holds the page, E-STOP included, for a second or more. */
+  rich = true;
 
   constructor(private readonly gl: WebGLRenderer, private readonly scene: Scene) {
     const plane = this.plane = new Mesh(new PlaneGeometry(12, 12), this.floor);
@@ -70,14 +74,14 @@ export class Look {
     this.print.color.setHex(look.print);
     this.motor.color.setHex(look.motor);
     this.floor.color.setHex(look.bg);
-    this.sky.groundColor.setHex(look.ground);
-    this.sky.intensity = look.hemi;
+    this.sky.groundColor.setHex(this.rich ? look.ground : look.bg);
+    this.sky.intensity = look.hemi + (this.rich ? 0 : WITHOUT_STUDIO);
     this.sun.intensity = look.sun;
     this.gl.toneMappingExposure = look.exposure;
     scene.background = new Color(look.bg);
     scene.fog = new Fog(look.bg, 1.3, 3.2);
     scene.environment?.dispose();
-    scene.environment = studioLight(this.gl, theme);
+    scene.environment = this.rich ? this.studio(theme) : null;
     scene.environmentIntensity = look.env;
     if (this.grid) { scene.remove(this.grid); this.grid.dispose(); }
     this.grid = new GridHelper(1.2, 24, look.grid, look.grid);
@@ -85,6 +89,8 @@ export class Look {
     this.grid.visible = !this.table && !this.plain;
     scene.add(this.grid);
   }
+
+  private studio(theme: Theme) { return studioLight(this.gl, theme); }
 
   /** The solid arm, see-through or not. */
   thin(yes: boolean) {

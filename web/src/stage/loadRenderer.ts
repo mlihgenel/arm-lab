@@ -21,7 +21,7 @@ function followTheme(renderer: StageRenderer) {
 /** The one 3D view of the page, made when it is first shown. Null: not possible in this browser. */
 export function loadRenderer(): Promise<StageRenderer | null> {
   made ??= (async () => {
-    const [{ createRenderer }, robot] = await Promise.all([import("./three/renderer"), loadRobot()]);
+    const [{ createRenderer }, robot] = await Promise.all([import("./three/create"), loadRobot()]);
     const renderer = await createRenderer(robot, usePrefs.getState().graphics);
     if (!renderer) return null;
     followTheme(renderer);
