@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.png">
-    <img src="docs/img/logo-light.png" alt="arm-lab" width="280">
+    <img src="docs/img/logo-light.png" alt="arm-lab" width="150">
   </picture>
 </h1>
 
@@ -64,7 +64,7 @@ armlab open
 This also installs LeRobot and PyTorch, which are large. On Linux, your user must be allowed to use the
 serial ports first ([how](docs/install.md#linux)).
 
-Choose **Set up a device**. The panel finds the ports and cameras and calibrates both arms. Afterwards, open
+In the list that opens, press **Start setup**. The panel finds the ports and cameras and calibrates both arms. Afterwards, open
 **Operate** and press **Connect**: the motors switch on and hold the arm where it is. `armlab doctor` checks
 the installation and says how to fix what it finds.
 
@@ -81,13 +81,13 @@ the installation and says how to fix what it finds.
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/episodes-dark.webp"><img src="docs/img/episodes-light.webp" alt="The episode viewer"></picture><br><b>Datasets</b>: watch an episode with its cameras, the arm and every joint on one timeline.</td>
   </tr>
   <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/run-dark.webp"><img src="docs/img/run-light.webp" alt="The Run page"></picture><br><b>Run</b>: let a trained model drive the arm, and compare models with the same tries.</td>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/home-dark.webp"><img src="docs/img/home-light.webp" alt="The Home page"></picture><br><b>Home</b>: what is connected, and what to do next.</td>
     <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/scenes-dark.webp"><img src="docs/img/scenes-light.webp" alt="The Scenes page"></picture><br><b>Scenes</b>: put together the table that the simulated arm works on.</td>
   </tr>
 </table>
 
-There are also **Home** (the next step), **Operate**, **Training**, **Activity**, **Diagnostics** and
-**Settings**. [docs/usage.md](docs/usage.md) describes them all. Much of it works in the terminal too:
+There are also **Operate** (above), **Training**, **Run** (let a trained model drive the arm, and compare
+models), **Activity**, **Diagnostics** and **Settings**. [docs/usage.md](docs/usage.md) describes them all. Much of it works in the terminal too:
 `armlab --help`.
 
 Training on Hugging Face costs money. The panel shows the most it can cost and starts nothing before you

@@ -187,7 +187,7 @@ armlab doctor
 armlab open
 ```
 
-Your browser shows **Choose a device**. Pick this computer, then go through Ports, Cameras,
+Your browser shows **Choose a device**. Press **Start setup**, then go through Ports, Cameras,
 Calibration and Save. Then the panel is ready: open **Operate** and press **Connect** to power the arms.
 The next `armlab open` goes straight there.
 [remote.md](remote.md) covers remote devices and changing the device.
