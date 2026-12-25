@@ -5,6 +5,7 @@ import { changeControl, openSession, parsePairing } from "../api/session";
 import { connectStatus } from "../api/status";
 import type { PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
+import { addRoundTrip } from "./measure";
 
 export interface Notice { id: number; tone: "ok" | "stop"; text: string; sticky: boolean; source: string }
 
@@ -102,5 +103,6 @@ export async function start() {
     onStatus: receive,
     onLost: () => set({ link: "lost" }),
     onRefused: () => set({ access: "refused" }),
+    onRoundTrip: addRoundTrip,
   });
 }

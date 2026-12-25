@@ -7,12 +7,15 @@ interface Limits { warn: number; stop: number }
 /** The parts of `GET /api/config` that the panel uses. */
 export interface Config {
   mode: string;
+  host?: string; // the computer of the agent
+  robot?: { id: string | null; port: string };
+  teleop?: { id: string | null; port: string };
   generation: number;
   sim_switch_available?: boolean;
   sim_switch?: string | null; // why switching is not possible
   recording_unavailable?: string | null; // why nothing can be recorded here
-  cameras?: Record<string, { width: number; height: number }>;
-  loop?: { record_hz: number };
+  cameras?: Record<string, { width: number; height: number; fps?: number; path?: string | number }>;
+  loop?: { record_hz: number; teleop_hz?: number };
   temperature_c?: Limits;
   voltage_v?: Record<string, Limits>;
 }

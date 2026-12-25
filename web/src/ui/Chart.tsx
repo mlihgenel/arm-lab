@@ -6,15 +6,18 @@ interface Props {
   title: string; unit?: string; x: number[]; series: Series[];
   now?: string[]; // what each line says at the cursor
   cursor?: number; onCursor?: (x: number) => void;
+  least?: number; // less movement than this is drawn as standing still
+  digits?: number; // of the scale
+  floor?: number; // the values never go below this, nor does the scale
 }
-const LEAST_SPAN = 2; // less movement than this is drawn as standing still
 
-function scaleOf(series: Series[]) {
+function scaleOf(series: Series[], least: number, floor: number) {
   let [low, high] = [Infinity, -Infinity];
   for (const { values } of series) for (const value of values) if (value !== null) { low = Math.min(low, value); high = Math.max(high, value); }
   if (low > high) return null;
-  const room = Math.max(0, LEAST_SPAN - (high - low)) / 2;
-  return { low: low - room, high: high + room };
+  const room = Math.max(0, least - (high - low)) / 2;
+  const under = Math.min(room, Math.max(0, low - floor));
+  return { low: low - under, high: high + 2 * room - under };
 }
 function draw(x: number[], values: (number | null)[], { low, high }: { low: number; high: number }) {
   const [first, last] = [x[0]!, x.at(-1)!];
@@ -29,15 +32,15 @@ function draw(x: number[], values: (number | null)[], { low, high }: { low: numb
 }
 
 /** Lines over one scale. The cursor can be moved from outside; a press on the plot tells where. */
-export function Chart({ title, unit = "", x, series, now, cursor, onCursor }: Props) {
-  const scale = useMemo(() => scaleOf(series), [series]);
+export function Chart({ title, unit = "", x, series, now, cursor, onCursor, least = 2, digits = 0, floor = -Infinity }: Props) {
+  const scale = useMemo(() => scaleOf(series, least, floor), [series, least, floor]);
   const paths = useMemo(() => series.map(({ values }) => (scale ? draw(x, values, scale) : "")), [x, series, scale]);
   const [first, last] = [x[0] ?? 0, x.at(-1) ?? 0];
   const tell = (event: PointerEvent<HTMLElement>) => {
     const { left, width } = event.currentTarget.getBoundingClientRect();
     onCursor?.(first + Math.min(1, Math.max(0, (event.clientX - left) / (width || 1))) * (last - first));
   };
-  const label = (value: number) => `${Math.round(value)}${unit}`;
+  const label = (value: number) => `${Number(value.toFixed(digits))}${unit}`;
   return (
     <figure aria-label={title} className={css.chart}>
       <figcaption className={css.head}><span className={css.title}>{title}</span>

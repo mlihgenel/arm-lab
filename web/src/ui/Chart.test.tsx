@@ -36,3 +36,14 @@ test("without any value it is empty and does not fail", () => {
   render(<Chart title="Pan" x={[0, 1]} series={lines([null, null])} cursor={1} />);
   expect(path("ink")).toBe("");
 });
+
+test("small values keep their decimals and their movement", () => {
+  render(<Chart title="Supply" unit=" V" digits={1} least={0.5} x={[0, 1]} series={[{ name: "Supply", tone: "ink", values: [11.8, 12.4] }]} />);
+  expect(screen.getByRole("figure", { name: "Supply" })).toHaveTextContent("12.4 V");
+  expect(screen.getByRole("figure", { name: "Supply" })).toHaveTextContent("11.8 V");
+});
+
+test("a value that cannot be negative has no scale under zero", () => {
+  render(<Chart title="Delay" unit="" least={50} floor={0} x={[0, 1]} series={[{ name: "Delay", tone: "ink", values: [8, 12] }]} />);
+  expect(screen.getByRole("figure", { name: "Delay" }).textContent).toBe("Delay500");
+});

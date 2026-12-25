@@ -5,6 +5,7 @@ const RECONNECT_S = [1, 2, 5];
 // The heartbeat answers the agent's ~10 Hz status instead of running on a timer: browsers
 // throttle timers in background tabs, and the agent then dropped the socket.
 const PING_MS = 500;
+const KEPT_PINGS = 20;
 // Not shorter than the agent's ping timeout (safety.client_ping_timeout_s): see docs/protocol.md.
 const SILENCE_MS = 6000;
 
@@ -12,10 +13,11 @@ interface Handlers {
   onStatus: (status: PanelStatus) => void;
   onLost: () => void;
   onRefused: () => void; // the agent does not know this tab (any more): no further attempts
+  onRoundTrip?: (ms: number) => void;
 }
 
 /** The one `/ws` socket: status and heartbeat. Connects again by itself; returns a stop. */
-export function connectStatus({ onStatus, onLost, onRefused }: Handlers): () => void {
+export function connectStatus({ onStatus, onLost, onRefused, onRoundTrip }: Handlers): () => void {
   let socket: WebSocket | null = null;
   let retry = 0;
   let stopped = false;
@@ -26,12 +28,18 @@ export function connectStatus({ onStatus, onLost, onRefused }: Handlers): () => 
     const mine = new WebSocket(`${scheme}://${location.host}/ws`, ["armlab.v1", tabToken()]);
     socket = mine;
     let silence: ReturnType<typeof setTimeout> | undefined;
-    let pinged = 0;
+    let pinged = 0, asked = 0;
+    const waiting = new Map<string, number>(); // questions without an answer; the agent leaves some out
     const heard = () => {
       clearTimeout(silence);
       silence = setTimeout(() => lost(), SILENCE_MS);
     };
-    const ping = () => { mine.send("ping"); pinged = performance.now(); };
+    const ping = () => {
+      pinged = performance.now();
+      mine.send(`ping:${++asked}`);
+      waiting.set(`pong:${asked}`, pinged);
+      waiting.delete(`pong:${asked - KEPT_PINGS}`);
+    };
     // Also called by the timer: close() of a dead connection reports it only much later.
     const lost = () => {
       clearTimeout(silence);
@@ -46,6 +54,12 @@ export function connectStatus({ onStatus, onLost, onRefused }: Handlers): () => 
     mine.onopen = () => { heard(); ping(); };
     mine.onmessage = ({ data }) => {
       if (socket !== mine) return;
+      const since = waiting.get(data);
+      if (since !== undefined) {
+        waiting.clear(); // older ones were left out
+        onRoundTrip?.(performance.now() - since);
+        return;
+      }
       let next: PanelStatus;
       try { next = JSON.parse(data); } catch { return; }
       if (next?.type !== "status") return;

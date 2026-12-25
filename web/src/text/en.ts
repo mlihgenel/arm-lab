@@ -1,4 +1,5 @@
 import { datasetsText } from "./datasets";
+import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
 import { homeText } from "./home";
 import { trainingText } from "./training";
@@ -7,6 +8,7 @@ import { episodes } from "./episodes";
 // Every word of the panel. Components have no text of their own.
 export const text = {
   episodes,
+  diagnostics: diagnosticsText,
   title: "arm-lab",
   pages: {
     home: "Home", operate: "Operate", record: "Record", run: "Run", datasets: "Datasets",

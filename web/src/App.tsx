@@ -11,6 +11,7 @@ import { NoAccess } from "./shell/NoAccess";
 import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
+import { useWatchDevice } from "./state/events";
 import { useWatchModel } from "./state/models";
 import { usePanel } from "./state/panel";
 import { useWatchRecording } from "./state/recording";
@@ -20,6 +21,7 @@ import { DialogSafety } from "./ui";
 import css from "./App.module.css";
 
 const Datasets = lazy(() => import("./pages/datasets/Datasets"));
+const Diagnostics = lazy(() => import("./pages/diagnostics/Diagnostics"));
 const Editor = lazy(() => import("./pages/scenes/Editor"));
 const Episodes = lazy(() => import("./pages/episodes/Episodes"));
 const Training = lazy(() => import("./pages/training/Training"));
@@ -34,6 +36,7 @@ export function App() {
   useSpaceIsEstop();
   useWatchRecording();
   useWatchModel();
+  useWatchDevice();
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);
@@ -57,7 +60,7 @@ export function App() {
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : <NotYet page={page} />}
+          {page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "diagnostics" ? <Suspense><Diagnostics open={parts[0]} /></Suspense> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

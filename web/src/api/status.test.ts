@@ -17,7 +17,7 @@ class FakeSocket {
 }
 const newest = () => FakeSocket.made.at(-1)!;
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-const handlers = () => ({ onStatus: vi.fn(), onLost: vi.fn(), onRefused: vi.fn() });
+const handlers = () => ({ onStatus: vi.fn(), onLost: vi.fn(), onRefused: vi.fn(), onRoundTrip: vi.fn() });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -39,8 +39,12 @@ test("a heartbeat answers the status, at most every half second", async () => {
     socket.onmessage!({ data: JSON.stringify(status()) });
   }
   expect(on.onStatus).toHaveBeenCalledTimes(10);
-  expect(socket.sent).toEqual(["ping", "ping", "ping"]);
-  socket.onmessage!({ data: "pong:1" });
+  expect(socket.sent).toEqual(["ping:1", "ping:2", "ping:3"]);
+  await wait(40);
+  socket.onmessage!({ data: "pong:3" });
+  socket.onmessage!({ data: "pong:3" }); // only once
+  socket.onmessage!({ data: "pong:99" });
+  expect(on.onRoundTrip.mock.calls).toEqual([[40]]);
   socket.onmessage!({ data: "{" });
   expect(on.onStatus).toHaveBeenCalledTimes(10);
   stop();
@@ -95,4 +99,15 @@ test("after stopping, nothing connects again", async () => {
   stop();
   await wait(20000);
   expect(FakeSocket.made.length).toBe(1);
+});
+
+test("a slow way to the agent is measured too: the answer belongs to its own question", async () => {
+  const on = handlers();
+  const stop = connectStatus(on);
+  const socket = newest();
+  socket.onopen!();
+  for (let i = 0; i < 12; i++) { await wait(100); socket.onmessage!({ data: JSON.stringify(status()) }); }
+  socket.onmessage!({ data: "pong:1" });
+  expect(on.onRoundTrip.mock.calls).toEqual([[1200]]);
+  stop();
 });
