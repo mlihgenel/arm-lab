@@ -354,6 +354,7 @@ def test_a_table_that_grows_when_it_is_read_is_refused(root, monkeypatch):
     )
     episodes.list_episodes(root)
     monkeypatch.setattr(episodes, "MAX_TABLE_BYTES", 15_000)  # one row fits, all three do not
+    monkeypatch.setattr(episodes, "BATCH", 1)
     with pytest.raises(episodes.EpisodeError, match="damaged"):
         episodes.list_episodes(root)
 
