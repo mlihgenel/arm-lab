@@ -1214,3 +1214,45 @@ def test_calibration_span_warns_when_both_files_exist_and_never_blocks_save(clie
         json={"name": "bench", "follower_id": "f1", "leader_id": "l1", "cameras": []},
     )
     assert saved.status_code == 200 and saved.json()["ok"] is True
+
+
+@pytest.mark.parametrize("how", ["estop", "stop"])
+def test_a_calibration_step_sent_before_a_stop_does_nothing_after_it(
+    wizard, bench, dirs, monkeypatch, how
+):
+    """The stop was confirmed: a request that was still on its way must not make the arm limp."""
+    from armlab.agent.runtime import AgentRuntime
+
+    paths = two_files_of_one_name(bench, dirs, wizard)
+    opened = []
+    plain = bench.calib_bus
+    monkeypatch.setattr(wizard, "_calib_bus", lambda *a: (opened.append(a[0]), plain(*a))[1])
+    app = webapp.create_app(AgentRuntime(SetupWorker(wizard), wizard=wizard), sessions=None)
+    with TestClient(app, base_url="http://localhost") as c:
+        known = c.get("/api/status").json()["stops"]
+        assert c.post(f"/api/{how}").json()["type"] == "ack"
+        assert c.get("/api/status").json()["stops"] == known + 1
+
+        start = {"role": "follower", "attempt": "a1", "stops": known}
+        # The answer may be lost: the page can ask, and need not wait for ever.
+        asked = {"attempt": "a1", "stops": known}
+        assert c.get("/api/setup/calibrate/status", params=asked).json()["attempt_done"] is True
+        late = c.post("/api/setup/calibrate/start", json=start)
+        assert late.status_code == 400 and "stop" in late.json()["error"].lower()
+        write = {"role": "follower", "id": "same", "path": paths[50], "stops": known}
+        late = c.post("/api/setup/calibration/write", json=write)
+        assert late.status_code == 400 and "not written" in late.json()["error"]
+        assert opened == [] and wizard._session is None
+
+        for bad in ("1", True, 1.5):
+            r = c.post("/api/setup/calibrate/start", json={**start, "stops": bad})
+            assert r.status_code == 400 and "stops" in r.json()["error"]
+        assert opened == []
+
+        # Pressed again, after the stop was seen: that is a new decision.
+        again = c.post(
+            "/api/setup/calibrate/start",
+            json={"role": "follower", "attempt": "a2", "stops": known + 1},
+        )
+        assert again.status_code == 200 and opened == ["follower"]
+        c.post("/api/setup/calibrate/cancel")

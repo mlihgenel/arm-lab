@@ -115,7 +115,7 @@ test("a tab without control reads no arm by itself", async () => {
 test("a file is written to the motors, and what they hold then is read", async () => {
   bothArms();
   await writeFile("leader", files(["old", false])[0]!);
-  expect(agent.posts.map(({ path, body }) => [path.split("/").at(-1), body])).toEqual([["write", { role: "leader", id: "old", path: "/calib/old.json", sha256: "sha-old" }], ["check", { role: "leader" }]]);
+  expect(agent.posts.map(({ path, body }) => [path.split("/").at(-1), body])).toEqual([["write", { role: "leader", id: "old", path: "/calib/old.json", sha256: "sha-old", stops: 0 }], ["check", { role: "leader" }]]);
 });
 test("the device that uses these arms is offered for an update", async () => {
   bothArms();

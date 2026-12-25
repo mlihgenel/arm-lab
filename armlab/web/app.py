@@ -605,6 +605,13 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     async def wizard_answer(method, *args) -> JSONResponse:
         return await answer(runtime.wizard_call, method, *args)
 
+    def bad_stops(body: dict) -> JSONResponse | None:
+        """``stops``: how many stops the panel knew of when the person pressed."""
+        stops = body.get("stops")
+        if stops is None or (isinstance(stops, int) and not isinstance(stops, bool)):
+            return None
+        return _json({"ok": False, "error": "stops must be a whole number"}, 400)
+
     @app.post("/api/setup/begin")
     async def setup_begin() -> JSONResponse:
         return await answer(runtime.begin_setup)
@@ -691,7 +698,11 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
         attempt = body.get("attempt")
         if attempt is not None and not isinstance(attempt, str):
             return _json({"ok": False, "error": "attempt must be a string"}, 400)
-        return await wizard_answer("calibrate_start", str(body.get("role", "")), attempt)
+        if wrong := bad_stops(body):
+            return wrong
+        return await wizard_answer(
+            "calibrate_start", str(body.get("role", "")), attempt, body.get("stops")
+        )
 
     @app.post("/api/setup/calibrate/home")
     async def setup_calibrate_home() -> JSONResponse:
@@ -732,8 +743,10 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
         return await wizard_answer("calibrate_cancel", "Cancelled", attempt)
 
     @app.get("/api/setup/calibrate/status")
-    async def setup_calibrate_status(attempt: str | None = None) -> JSONResponse:
-        return await wizard_answer("calibrate_status", attempt)
+    async def setup_calibrate_status(
+        attempt: str | None = None, stops: int | None = None
+    ) -> JSONResponse:
+        return await wizard_answer("calibrate_status", attempt, stops)
 
     @app.post("/api/setup/calibration/write")
     async def setup_write_calibration(request: Request) -> JSONResponse:
@@ -744,12 +757,15 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
         sha256 = body.get("sha256")
         if sha256 is not None and not isinstance(sha256, str):
             return _json({"ok": False, "error": "sha256 must be a string"}, 400)
+        if wrong := bad_stops(body):
+            return wrong
         return await wizard_answer(
             "write_calibration_file",
             str(body.get("role", "")),
             str(body.get("id", "")),
             None if body.get("path") is None else str(body["path"]),
             sha256,
+            body.get("stops"),
         )
 
     @app.post("/api/setup/save")

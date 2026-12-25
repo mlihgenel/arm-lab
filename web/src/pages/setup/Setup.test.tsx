@@ -94,7 +94,7 @@ test("writing a calibration asks first, and says that the follower goes limp", a
   expect(agent.posts).toEqual([]);
   await userEvent.click(card("Follower").getByRole("button", { name: "Write “old” to the motors" }));
   await press("I am holding it, write");
-  expect(agent.posts[0]).toEqual({ path: "/api/setup/calibration/write", body: { role: "follower", id: "old", path: "/calib/old.json", sha256: "sha-old" } });
+  expect(agent.posts[0]).toEqual({ path: "/api/setup/calibration/write", body: { role: "follower", id: "old", path: "/calib/old.json", sha256: "sha-old", stops: 0 } });
 });
 test("a file is chosen, and arms whose ranges do not fit are told", async () => {
   bothArms();

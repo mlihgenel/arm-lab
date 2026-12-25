@@ -220,8 +220,10 @@ def test_follower_start_needs_the_holding_box():
     await view.setupCalNext();
     assert.equal(calls.length, 0);
     s.cal.held = true;
+    view.status.stops = 3; // a stop that comes later than this press refuses the start
     await view.setupCalNext();
-    assert.equal(calls[0][1], "/api/setup/calibrate/start");
+    assert.deepEqual(calls[0],
+      ["POST", "/api/setup/calibrate/start", { role: "follower", stops: 3 }]);
     clearTimeout(calPoll);
     """
     )
@@ -380,9 +382,10 @@ def test_span_warning_checked_only_when_both_ids_are_set_and_shown_in_page():
 def test_the_file_that_was_pressed_is_written_also_when_two_have_its_name():
     run(
         """
+    view.status.stops = 3;
     await view.setupWriteFile({ role: "follower", id: "same", path: "/b/same.json" });
     assert.deepEqual(calls[0], ["POST", "/api/setup/calibration/write",
-      { role: "follower", id: "same", path: "/b/same.json" }]);
+      { role: "follower", id: "same", path: "/b/same.json", stops: 3 }]);
     """
     )
     assert "writeAsk = { role, id: f.id, path: f.path }" in MODAL

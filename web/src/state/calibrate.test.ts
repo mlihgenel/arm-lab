@@ -336,3 +336,15 @@ test("an older adoption GET does not override a newer one", async () => {
   expect(get().role).toBeNull();
   expect(useSetup.getState().limp).toBe(false);
 });
+
+test("a start says how many stops were known, so that one which comes after a stop is refused", async () => {
+  usePanel.setState({ status: status({ mode: "setup", state: "DISCONNECTED", stops: 3 }) });
+  await lostStart();
+  expect(agent.posts.at(-1)).toMatchObject({ path: START, body: { role: "leader", stops: 3 } });
+  // The question about it names the same count, also after the stop.
+  usePanel.setState({ status: status({ mode: "setup", state: "DISCONNECTED", stops: 4 }) });
+  agent.lost = []; agent.calibrating = { ok: true, state: "idle", attempt_done: true };
+  await vi.advanceTimersByTimeAsync(600);
+  expect(vi.mocked(fetch).mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith(STATUS)).at(-1)).toContain("stops=3");
+  expect(useSetup.getState().limp).toBe(false);
+});

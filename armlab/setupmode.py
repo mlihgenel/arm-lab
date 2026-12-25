@@ -226,7 +226,11 @@ class SetupWorker:
 
     def snapshot(self) -> StatusSnapshot:
         return StatusSnapshot(
-            state=State.DISCONNECTED, mode="setup", message=SETUP_MESSAGE, clients=self._clients
+            state=State.DISCONNECTED,
+            mode="setup",
+            message=SETUP_MESSAGE,
+            clients=self._clients,
+            stops=self._wizard.stop_count() if self._wizard is not None else 0,
         )
 
     def set_clients(self, n: int) -> None:
@@ -814,10 +818,25 @@ class Wizard:
         while len(store) > 256:
             store.pop(next(iter(store)))
 
-    def calibrate_start(self, role: str, attempt: str | None = None) -> dict[str, Any]:
-        """Open ``role``'s bus for a calibration: torque off (the follower goes limp)."""
+    def stop_count(self) -> int:
+        """How often Stop or E-STOP was pressed, or the panel with control closed."""
+        with self._stop_lock:
+            return len(self._stops)
+
+    def calibrate_start(
+        self, role: str, attempt: str | None = None, stops: int | None = None
+    ) -> dict[str, Any]:
+        """Open ``role``'s bus for a calibration: torque off (the follower goes limp).
+        ``stops``: the count the panel knew when the person pressed. A request that was still on
+        its way when a stop was confirmed finds another one, and must not touch the arm."""
         key = self._norm_attempt(attempt)
         with self._calibration_lock:
+            # A stop counts first and then waits for this lock: it is seen here, or it ends the
+            # session that begins here.
+            if stops is not None and stops != self.stop_count():
+                if key is not None:
+                    self._record_attempt(self._cancelled_attempts, key)
+                raise WizardError("A stop came first: the calibration did not begin.")
             if key is not None:
                 if key in self._cancelled_attempts:
                     raise WizardError("this calibration start was cancelled")
@@ -889,9 +908,12 @@ class Wizard:
             }
             return out
 
-    def calibrate_status(self, attempt: str | None = None) -> dict[str, Any]:
+    def calibrate_status(
+        self, attempt: str | None = None, stops: int | None = None
+    ) -> dict[str, Any]:
         """The running calibration, else how the last one ended (an emergency stop ends it from
-        another request: the page must learn that it was cancelled, and why)."""
+        another request: the page must learn that it was cancelled, and why). ``attempt`` with
+        its ``stops``: whether that start can still run."""
         key = self._norm_attempt(attempt)
         with self._calibration_lock:
             session = self._session or self._last_session
@@ -909,8 +931,11 @@ class Wizard:
                 if session.state in ("error", "saved", "cancelled"):
                     self._end_session()
             if key is not None:
-                status["attempt_done"] = (
-                    key in self._cancelled_attempts or key in self._done_attempts
+                running = self._session is not None and self._session_attempt == key
+                status["attempt_done"] = not running and (
+                    key in self._cancelled_attempts
+                    or key in self._done_attempts
+                    or (stops is not None and stops != self.stop_count())
                 )
             return status
 
@@ -987,19 +1012,19 @@ class Wizard:
         calib_id: str,
         path: str | None = None,
         sha256: str | None = None,
+        stops: int | None = None,
     ) -> dict[str, Any]:
         """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
-        The follower goes limp while its torque is off."""
-        with self._stop_lock:
-            stops = len(self._stops)
+        The follower goes limp while its torque is off. ``stops`` as in :meth:`calibrate_start`."""
+        known = self.stop_count() if stops is None else stops
 
         def go_on() -> None:
             with self._stop_lock:
-                if len(self._stops) > stops:
-                    raise WizardError(
-                        f"{self._stops[-1]}: {calib_id} was not written to the {role}"
-                    )
+                if len(self._stops) != known:
+                    why = self._stops[-1] if self._stops else "Stopped"
+                    raise WizardError(f"{why}: {calib_id} was not written to the {role}")
 
+        go_on()
         port = self._arm(role)
         source = self._file_to_write(role, calib_id, path)
         want_sha = sha256.strip().lower() if isinstance(sha256, str) and sha256.strip() else None

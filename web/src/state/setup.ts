@@ -207,7 +207,7 @@ export async function writeFile(role: Role, { id, path, sha256 }: Pick<CalibFile
   arm("checkError", role, "");
   const written = await send<object>(
     "calibration/write",
-    { role, id, path, ...(sha256 ? { sha256 } : {}) },
+    { role, id, path, ...(sha256 ? { sha256 } : {}), stops: usePanel.getState().status?.stops ?? 0 },
     60_000,
     (why) => arm("checkError", role, why),
   );

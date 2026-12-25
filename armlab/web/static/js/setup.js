@@ -563,7 +563,7 @@ const setupMixin = {
       this.setupCalShow(null);
       this.$nextTick(() => document.querySelector(".setup-cal")?.scrollIntoView({ block: "nearest" }));
     },
-    async setupCalStart() { await this.setupCalCall("/api/setup/calibrate/start", { role: this.setup.cal.role }); },
+    async setupCalStart() { await this.setupCalCall("/api/setup/calibrate/start", { role: this.setup.cal.role, stops: this.status.stops }); },
     async setupCalHome() { await this.setupCalCall("/api/setup/calibrate/home"); },
     async setupCalFinish() { await this.setupCalCall("/api/setup/calibrate/finish"); },
     async setupCalSave() {
@@ -636,7 +636,7 @@ const setupMixin = {
       const s = this.setup;
       s.writing[role] = true;
       s.checkError[role] = "";
-      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id, path }, 60000);
+      const r = await this.setupApi("POST", "/api/setup/calibration/write", { role, id, path, stops: this.status.stops }, 60000);
       s.writing[role] = false;
       s.writeAsk = null;
       if (!r.ok) { s.checkError[role] = r.error; return; }
