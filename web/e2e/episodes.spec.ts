@@ -35,6 +35,11 @@ async function open(page: Page, agent: Agent, episode: number) {
 test("both cameras, the time and the charts show the same frame of the right episode", async ({ page, agent }) => {
   await open(page, agent, 2);
   await bothShow(page, 0, 20);
+  // On a small laptop the cameras and the arm stand side by side, with the charts below in view.
+  const tops = await page.locator("[data-clip], [data-arm]").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+  expect(tops).toHaveLength(3);
+  expect(new Set(tops).size).toBe(1);
+  await expect(page.getByRole("figure", { name: "Gripper" })).toBeInViewport({ ratio: 1 });
   await slider(page).press("End");
   await bothShow(page, 29, 20);
   for (const frame of [28, 27, 26]) {

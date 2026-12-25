@@ -1,5 +1,5 @@
 import { RotateCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useClip } from "../../state/episodes";
 import { text } from "../../text/en";
 import { Button } from "../../ui";
@@ -14,7 +14,7 @@ export function Clip({ dataset, index, camera, timeline }: { dataset: string; in
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   useEffect(() => (video ? timeline.follow(video) : undefined), [timeline, video]);
   return (
-    <div className={css.tile} data-clip>
+    <div className={css.tile} data-clip style={video?.videoWidth ? { "--ratio": video.videoWidth / video.videoHeight } as CSSProperties : undefined}>
       {clip && "url" in clip
         ? <video src={clip.url} muted playsInline preload="auto" aria-label={camera} onLoadedMetadata={(event) => setVideo(event.currentTarget)}
             onError={() => { setVideo(null); fail(words.unplayable); }} />

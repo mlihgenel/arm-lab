@@ -35,7 +35,7 @@ export function Player({ dataset, row, fps, cameras, onStep }: Props) {
     <div className={css.media}>
       {cameras.map((camera) => <Clip key={camera} dataset={dataset} index={row.index} camera={camera} timeline={timeline} />)}
       {!cameras.length && <div className={css.tile}><p className={css.waiting}>{words.noCamera}</p></div>}
-      <div className={css.arm}>
+      <div className={css.arm} data-arm>
         {known ? <RecordedArm joints={names} measured={now.measured} command={now.command} gripperTurn={joints.detail.gripper_turn} label={words.arm} />
           : <p className={css.waiting}>{failed || (joints && robot ? words.other : words.reading)}</p>}
       </div>
