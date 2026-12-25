@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { resetDatasetsState } from "../../state/datasets";
+import { tellsItself } from "../../state/jobNews";
 import { resetJobs } from "../../state/jobs";
 import { resetRecording } from "../../state/recording";
 import { ack, json, resetPanel } from "../../test/panel";
@@ -209,6 +210,7 @@ describe("Datasets detail, dialogs and safety", () => {
     await within(addDialog).findByText("LeRobot v3 dataset");
     fireEvent.click(within(addDialog).getByRole("button", { name: "Add dataset" }));
     await within(addDialog).findByText(/Copying dataset in the background/);
+    expect(tellsItself.get("imp-1")).toBe("all"); // the dialog tells the end: no message besides
   });
 
   test("viewer without operator control sees disabled write buttons with why", async () => {

@@ -27,8 +27,10 @@ export function datasetHref(job: JobRow): string | null {
   return null;
 }
 
-export function leftBehindFor(kind: string): string {
-  return text.activity.leftBehind[kind] ?? text.activity.leftBehindFallback;
+/** What a job that was cancelled or crashed left; null for another one. */
+export function leftBehindFor({ kind, state }: JobRow): string | null {
+  if (state !== "cancelled" && state !== "lost") return null;
+  return (state === "lost" ? text.activity.crashed[kind] : null) ?? text.activity.leftBehind[kind] ?? text.activity.leftBehindFallback;
 }
 
 export function shortDate(iso: string | null | undefined): string {

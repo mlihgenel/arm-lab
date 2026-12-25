@@ -1,6 +1,6 @@
 import { expect, test } from "./agent";
 
-test("activity: jobs, log, cancelled guidance, history, phone width, and E-STOP", async ({ page, agent }) => {
+test("activity: jobs, log, guidance after a crash, history, phone width, and E-STOP", async ({ page, agent }) => {
   const problems: string[] = [];
   page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
   page.on("pageerror", (error) => problems.push(error.message));
@@ -10,17 +10,17 @@ test("activity: jobs, log, cancelled guidance, history, phone width, and E-STOP"
     kind: "sim_generate",
     dataset: "sim-box",
     params: {},
-    state: "cancelled",
+    state: "lost",
     progress: 0.5,
     phase: null,
-    message: "Cancelled by user",
+    message: "the job process ended unexpectedly",
     pid: null,
     process_started: null,
     result: null,
     created_at: "2026-12-25T10:00:00",
     started_at: "2026-12-25T10:00:01",
     finished_at: "2026-12-25T10:00:10",
-  }, "saved 3 episodes\ncancelled\n");
+  }, "saved 3 episodes\n");
 
   agent.job({
     id: "bbbbbbbbbbbb",
@@ -33,7 +33,7 @@ test("activity: jobs, log, cancelled guidance, history, phone width, and E-STOP"
     message: null,
     pid: null,
     process_started: null,
-    result: { revision: "abcdef1234567890" },
+    result: { revision: "abcdef1234567890abcdef1234567890abcdef12" },
     created_at: "2026-12-25T10:05:00",
     started_at: "2026-12-25T10:05:01",
     finished_at: "2026-12-25T10:05:20",

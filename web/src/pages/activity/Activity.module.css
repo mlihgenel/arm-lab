@@ -13,9 +13,9 @@
 .list li { border-bottom: 1px solid var(--line); }
 .list li:last-child { border-bottom: 0; }
 .list li[data-open] { background: var(--accent-soft); }
-.rowLink { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; color: var(--ink); text-decoration: none; }
-.rowLink:hover { text-decoration: none; background: var(--inset); }
-.list li[data-open] .rowLink:hover { background: transparent; }
+.page .rowLink { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; color: var(--ink); text-decoration: none; }
+.page .rowLink:hover { text-decoration: none; background: var(--inset); }
+.page .list li[data-open] .rowLink:hover { background: transparent; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .panel h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
 .date { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -44,6 +44,7 @@
 .table th { color: var(--muted); font-size: 12px; font-weight: 600; }
 @media (max-width: 900px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
+  .grid[data-chosen] > .panel { order: -1; }
 }
 @media (max-width: 600px) {
   .page { padding: 0 12px 24px; }

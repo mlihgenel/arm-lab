@@ -6,6 +6,7 @@ import { text } from "../../text/en";
 import { Button, Dialog, Progress, StatusDot } from "../../ui";
 import css from "./Activity.module.css";
 import { datasetHref, jobFraction, jobTone, leftBehindFor, shortDate } from "./jobFormat";
+import { Log } from "./Log";
 
 const words = text.activity;
 const REC_STATES = ["RECORDING", "RESETTING", "SAVING"];
@@ -19,7 +20,8 @@ export function JobDetail({ job }: { job: JobRow }) {
   const href = datasetHref(job);
   const kindLabel = words.kinds[job.kind] ?? job.kind;
   const stateLabel = words.states[job.state] ?? job.state;
-  const leftBehind = job.state === "cancelled" || job.state === "lost" ? leftBehindFor(job.kind) : null;
+  const leftBehind = leftBehindFor(job);
+  const title = `${kindLabel}${job.dataset ? ` · ${job.dataset}` : ""}`;
 
   const [asking, setAsking] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -32,17 +34,17 @@ export function JobDetail({ job }: { job: JobRow }) {
     error: "",
   });
   const logAsk = useRef(0);
+  const logShown = useRef(0);
 
   const runLogFetch = useCallback((id: string) => {
     const mine = ++logAsk.current;
+    // An answer that is older than what is shown is dropped. A slow one is not: the list is read
+    // again and again, and a log that never answers in between would never be seen.
+    const newest = () => mine > logShown.current && Boolean(logShown.current = mine);
     void loadJobLog(id).then(
-      (output) => {
-        if (mine !== logAsk.current) return;
-        setLog({ busy: false, text: output || words.noOutput, error: "" });
-      },
+      (output) => { if (newest()) setLog({ busy: false, text: output || words.noOutput, error: "" }); },
       (error: unknown) => {
-        if (mine !== logAsk.current) return;
-        setLog({ busy: false, text: "", error: words.logFailed((error as Error).message) });
+        if (newest()) setLog((prev) => ({ ...prev, busy: false, error: words.logFailed((error as Error).message) }));
       },
     );
   }, []);
@@ -52,14 +54,9 @@ export function JobDetail({ job }: { job: JobRow }) {
     runLogFetch(job.id);
   };
 
-  const refreshKey = active ? `${job.progress ?? ""}:${job.phase ?? ""}:${job.state}` : "settled";
-  useEffect(() => {
-    runLogFetch(job.id);
-    return () => {
-      // Invalidate any in-flight log fetch when switching jobs, refreshing, or unmounting.
-      logAsk.current += 1;
-    };
-  }, [job.id, refreshKey, runLogFetch]);
+  // Each reading of the list makes a new object of the job: while it is active its log is read with it.
+  const news = active ? job : null;
+  useEffect(() => { runLogFetch(job.id); }, [job.id, news, runLogFetch]);
 
   const cancelWhy = link !== "open" ? text.why.link : !operator ? words.viewer : undefined;
 
@@ -90,10 +87,7 @@ export function JobDetail({ job }: { job: JobRow }) {
   return (
     <article className={css.panel}>
       <header className={css.line}>
-        <h2>
-          {kindLabel}
-          {job.dataset ? ` · ${job.dataset}` : ""}
-        </h2>
+        <h2>{title}</h2>
         <StatusDot tone={jobTone(job.state)} label={stateLabel} />
         {active && (
           <span className={css.end}>
@@ -193,15 +187,13 @@ export function JobDetail({ job }: { job: JobRow }) {
             {log.error}
           </p>
         )}
-        {!log.error && log.busy && !log.text && (
+        {log.busy && !log.text && (
           <p className={css.hint} role="status">
             {words.loadingLog}
           </p>
         )}
         {log.text && (
-          <pre className={css.log} tabIndex={0} aria-label={words.logTitle}>
-            {log.text}
-          </pre>
+          <Log>{log.text}</Log>
         )}
       </section>
 
@@ -222,7 +214,8 @@ export function JobDetail({ job }: { job: JobRow }) {
             </>
           }
         >
-          <p>{leftBehindFor(job.kind)}</p>
+          <p><b>{title}</b></p>
+          <p>{words.cancelWould[job.kind] ?? words.cancelWouldFallback}</p>
         </Dialog>
       )}
     </article>

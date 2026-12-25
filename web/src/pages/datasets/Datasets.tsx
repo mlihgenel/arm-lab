@@ -11,6 +11,7 @@ import {
 } from "../../state/datasets";
 import { every } from "../../state/every";
 import { JOB_ACTIVE, loadJobs, loadTargets, useJobs } from "../../state/jobs";
+import { useTellsItself } from "../../state/jobNews";
 import { notify, usePanel, useSession, useStatus } from "../../state/panel";
 import { loadDatasets, useRecording, type Dataset } from "../../state/recording";
 import { text } from "../../text/en";
@@ -63,6 +64,7 @@ export default function Datasets({ open, remove }: Props) {
   const summary = useDatasets((d) => d.summary);
   const selectedIds = useDatasets((d) => d.selectedIds);
   const mergeJobId = useDatasets((d) => d.mergeJobId);
+  useTellsItself(mergeJobId, "done");
   const mergeJobName = useDatasets((d) => d.mergeJobName);
   const jobs = useJobs((j) => j.jobs);
   const jobsLoaded = useJobs((j) => j.jobsLoaded);

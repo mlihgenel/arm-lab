@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { resetEvents, useEvents } from "../../state/events";
 import { text } from "../../text/en";
-import { Button, EmptyState, Segmented, StatusDot } from "../../ui";
+import { Button, Segmented, StatusDot } from "../../ui";
 import css from "./Activity.module.css";
 
 const words = text.activity.history;
@@ -35,10 +35,7 @@ export function HistoryView() {
         </span>
       </div>
       {shown.length === 0 ? (
-        <EmptyState
-          title={which === "all" ? words.emptyTitle : words.noProblems}
-          text={which === "all" ? words.empty : ""}
-        />
+        <p>{which === "all" ? words.empty : words.noProblems}</p>
       ) : (
         <div className={css.scroll}>
           <table className={css.table}>

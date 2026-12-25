@@ -67,6 +67,14 @@ export async function loadTraining(look = true): Promise<void> {
     if (mine === newest) set({ loaded: get().loaded || look || !known.look, failed: false, reads: get().reads + 1 });
   } catch { if (mine === newest) set({ failed: true, reads: get().reads + 1 }); }
 }
+/** Only what the agent knows itself: Hugging Face is not asked. A list that was asked for later wins. */
+export async function loadKnownTraining(): Promise<void> {
+  const mine = newest;
+  try {
+    const { runs } = await api<Listed>(URL, { timeout: READ_MS });
+    if (mine === newest) set({ runs });
+  } catch { /* the page shows its jobs all the same */ }
+}
 /** Reads the list while the page is open: often while a training runs, seldom after a failed check. */
 export function useWatchTraining(look = true) {
   const { link, operator } = useSession();

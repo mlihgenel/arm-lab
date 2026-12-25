@@ -12,6 +12,7 @@ import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
 import { useWatchDevice } from "./state/events";
+import { useWatchFinishedJobs } from "./state/jobNews";
 import { useWatchJobs } from "./state/jobs";
 import { useWatchModel } from "./state/models";
 import { usePanel, useStatus } from "./state/panel";
@@ -45,6 +46,7 @@ export function App() {
   useWatchDevice();
   useLeaveSetup();
   useWatchJobs(page === "activity");
+  useWatchFinishedJobs();
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);

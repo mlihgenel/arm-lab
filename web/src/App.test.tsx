@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { useJobs } from "./state/jobs";
 import { usePanel } from "./state/panel";
 import { setSetup, useSetup } from "./state/setup";
 import { ack, json, resetPanel, robot, screenWidth, status } from "./test/panel";
@@ -159,4 +160,13 @@ test("the setup has an address of its own, but no place among the pages", async 
   await open("#/setup");
   expect(await screen.findByRole("button", { name: "Run setup again" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Set up a device" })).toBeNull();
+});
+
+test("a job that ends while another page is open is told there", async () => {
+  await open("#/settings");
+  render(<App />);
+  const row = { id: "j1", kind: "merge_datasets", dataset: "both", progress: null, phase: null, message: null };
+  act(() => useJobs.setState({ jobsLoaded: true, jobs: [{ ...row, state: "running" }] }));
+  act(() => useJobs.setState({ jobsLoaded: true, jobs: [{ ...row, state: "done" }] }));
+  expect(await screen.findByText("Merge datasets finished: both")).toBeTruthy();
 });

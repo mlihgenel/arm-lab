@@ -1,9 +1,8 @@
-import { useEffect } from "react";
-import { api } from "../../api/http";
+import { useEffect, useState } from "react";
 import { go } from "../../routes";
 import { activeJobCount, loadJobs, useJobs, useWatchJobs } from "../../state/jobs";
 import { useSession } from "../../state/panel";
-import { isActive, useTraining, type Run } from "../../state/training";
+import { isActive, loadKnownTraining, useTraining } from "../../state/training";
 import { text } from "../../text/en";
 import { Button, EmptyState, Segmented } from "../../ui";
 import css from "./Activity.module.css";
@@ -23,18 +22,16 @@ export default function Activity({ parts: [first = ""] }: { parts: string[] }) {
   // Read cached local training list (no Hugging Face request) so active paid trainings link out.
   useEffect(() => {
     if (link !== "open") return;
-    let alive = true;
-    void api<{ runs?: Run[] }>("/api/training", { timeout: 10_000 })
-      .then((data) => {
-        if (alive && Array.isArray(data.runs)) useTraining.setState({ runs: data.runs });
-      })
-      .catch(() => { /* training strip stays hidden on error */ });
-    return () => { alive = false; };
+    void loadKnownTraining();
   }, [link]);
 
   const inHistory = first === "history";
   const selectedId = !inHistory && first ? first : null;
-  const selected = selectedId ? jobs.find((j) => j.id === selectedId) ?? null : jobs[0] ?? null;
+  // Without an address the newest job is shown, and stays: another one may begin while this one is read.
+  const [kept, setKept] = useState<string | null>(null);
+  const shown = jobs.find((j) => j.id === (selectedId ?? kept)) ?? null;
+  const selected = shown ?? (selectedId ? null : jobs[0] ?? null);
+  if (!selectedId && selected && selected.id !== kept) setKept(selected.id);
   const activeRuns = runs.filter(isActive);
   const runningJobs = activeJobCount(jobs);
 
@@ -96,7 +93,7 @@ export default function Activity({ parts: [first = ""] }: { parts: string[] }) {
             )
           )}
           {jobs.length > 0 && (
-            <div className={css.grid}>
+            <div className={css.grid} data-chosen={selectedId ? "" : undefined}>
               <JobList jobs={jobs} open={selected?.id ?? null} />
               {selected ? (
                 <JobDetail key={selected.id} job={selected} />

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { resetDatasetsState } from "../../state/datasets";
+import { resetDatasetsState, useDatasets } from "../../state/datasets";
+import { tellsItself } from "../../state/jobNews";
 import { resetJobs } from "../../state/jobs";
 import { resetRecording, useRecording, type Dataset } from "../../state/recording";
 import { json, resetPanel } from "../../test/panel";
@@ -208,6 +209,16 @@ describe("Datasets list and merge", () => {
     await screen.findByText(/Yes\. 91 episodes/);
     expect(screen.queryByText(/Yes\. 110 episodes/)).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("the page tells itself that a merge is done; nobody else says it again", async () => {
+    mockBaseApi();
+    useDatasets.setState({ mergeJobId: "m1", mergeJobName: "both" });
+    const { unmount } = renderDatasets();
+    await screen.findByLabelText("Select pencil to merge");
+    expect(tellsItself.get("m1")).toBe("done");
+    unmount();
+    expect(tellsItself.has("m1")).toBe(false);
   });
 
   test("jobs that ended before the page was opened do not load the list again", async () => {

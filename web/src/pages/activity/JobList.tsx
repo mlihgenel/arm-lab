@@ -32,12 +32,9 @@ export function JobList({ jobs, open }: { jobs: JobRow[]; open: string | null })
                     </div>
                     <div className={css.line}>
                       <StatusDot tone={jobTone(job.state)} label={stateLabel} />
-                      {job.phase && job.state === "running" && (
-                        <span className={css.hint}>{job.phase}</span>
-                      )}
                     </div>
                     {job.state === "running" && (
-                      <Progress value={fraction} label={`${kindLabel} ${job.dataset ?? ""}`.trim()} />
+                      <Progress value={fraction} label={job.phase || stateLabel} />
                     )}
                   </a>
                 </li>

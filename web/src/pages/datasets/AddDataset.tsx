@@ -14,6 +14,7 @@ import {
   type ImportPlan,
   type ImportSourceRequest,
 } from "../../state/jobs";
+import { useTellsItself } from "../../state/jobNews";
 import { useSession } from "../../state/panel";
 import type { Dataset } from "../../state/recording";
 import { text } from "../../text/en";
@@ -51,6 +52,7 @@ export function AddDataset({ datasets, onClose, onOpened }: Props) {
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
+  useTellsItself(jobId, "all");
   const [jobName, setJobName] = useState("");
   const [cancelling, setCancelling] = useState(false);
 

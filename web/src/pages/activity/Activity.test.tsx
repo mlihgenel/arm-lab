@@ -1,16 +1,17 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { parseRoute } from "../../routes";
 import { Rail } from "../../shell/Rail";
 import { recordEvent, resetEvents } from "../../state/events";
-import { resetJobs, useJobs, type JobRow } from "../../state/jobs";
+import { loadJobs, resetJobs, useJobs, type JobRow } from "../../state/jobs";
 import { usePanel } from "../../state/panel";
-import { resetTraining, type Run } from "../../state/training";
+import { loadTraining, resetTraining, useTraining, type Run } from "../../state/training";
 import { json, resetPanel } from "../../test/panel";
 import { run } from "../../test/training";
 import { DialogSafety } from "../../ui";
 import Activity from "./Activity";
+import { Log } from "./Log";
 
 let jobs: JobRow[];
 let runs: Run[];
@@ -84,8 +85,10 @@ test("a cancelled job says what it left behind", async () => {
   const { rerender } = await open("#/activity/c1");
   expect(await screen.findByText(/original data was not changed/i)).toBeTruthy();
 
+  // it closes its dataset when it is asked to stop: only one that crashed has to be repaired
   rerender(<DialogSafety value={<button type="button">E-STOP</button>}><Activity parts={["c2"]} /></DialogSafety>);
-  expect(await screen.findByText(/armlab dataset repair/i)).toBeTruthy();
+  expect(await screen.findByText(/saved before that are kept/i)).toBeTruthy();
+  expect(screen.queryByText(/armlab dataset repair/i)).toBeNull();
 
   rerender(<DialogSafety value={<button type="button">E-STOP</button>}><Activity parts={["c3"]} /></DialogSafety>);
   expect(await screen.findByText(/already uploaded to Hugging Face may remain/i)).toBeTruthy();
@@ -200,7 +203,7 @@ test("open the dataset links and active paid trainings link to Training", async 
   runs = [run({ id: "tr1", dataset: "pencil-act", state: "running" })];
   jobs = [
     job({ id: "done-merge", kind: "merge_datasets", dataset: "merged", state: "done", progress: 1, sources: ["a", "b"], dataset_id: null }),
-    job({ id: "done-push", kind: "hub_push", dataset: "pencil", state: "done", progress: 1, dataset_id: "d1", revision: "abcdef1234567890" }),
+    job({ id: "done-push", kind: "hub_push", dataset: "pencil", state: "done", progress: 1, dataset_id: "d1", revision: "abcdef1234567890abcdef1234567890abcdef12" }),
   ];
 
   const { rerender } = await open("#/activity/done-merge");
@@ -249,4 +252,77 @@ test("Rail shows active job count badge on Activity icon", () => {
   useJobs.setState({ jobs: [job({ id: "d1", state: "done" })], jobsLoaded: true, jobsError: false });
   rerender(<Rail page="operate" />);
   expect(screen.getByRole("link", { name: /Activity/i }).textContent).not.toContain("1");
+});
+
+test("the log of a running job is read again with every new list, also when its progress stays the same", async () => {
+  let line = "first line";
+  logs.j1 = async () => json({ ok: true, log: line });
+  await open("#/activity/j1");
+  expect(await screen.findByText("first line")).toBeTruthy();
+  line = "second line";
+  await act(async () => { await loadJobs(); });
+  expect(await screen.findByText("second line")).toBeTruthy();
+});
+
+test("a log that answers slower than the list is read is shown all the same", async () => {
+  const answers: ((r: Response) => void)[] = [];
+  logs.j1 = () => new Promise<Response>((resolve) => { answers.push(resolve); });
+  await open("#/activity/j1");
+  await waitFor(() => expect(answers.length).toBeGreaterThan(0));
+  await act(async () => { await loadJobs(); });
+  await act(async () => { answers[0]!(json({ ok: true, log: "slow but good" })); });
+  expect(screen.getByText("slow but good")).toBeTruthy();
+});
+
+test("a failed reading of the log keeps the text that is there", async () => {
+  await open("#/activity/j1");
+  expect(await screen.findByText("output for j1")).toBeTruthy();
+  logs.j1 = async () => json({ error: "boom" }, 500);
+  await act(async () => { await loadJobs(); });
+  expect(await screen.findByText(/Could not read the output/)).toBeTruthy();
+  expect(screen.getByText("output for j1")).toBeTruthy();
+});
+
+test("a new job does not take the place of the one that is looked at", async () => {
+  await open("#/activity");
+  expect(await screen.findByText("output for j1")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel job" }));
+  jobs = [job({ id: "j2", kind: "ssh_send", dataset: "cube" }), job()];
+  await act(async () => { await loadJobs(); });
+  expect(screen.getByRole("dialog").textContent).toContain("Upload to Hugging Face · pencil");
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel job" }));
+  await waitFor(() => expect(sent).toEqual(["/api/jobs/j1/cancel"]));
+});
+
+test("the question says what a cancel would do, not what one did", async () => {
+  jobs = [job({ kind: "import_hub" })];
+  await open("#/activity");
+  await userEvent.click(await screen.findByRole("button", { name: "Cancel job" }));
+  expect(within(screen.getByRole("dialog")).getByText(/will be removed/)).toBeTruthy();
+});
+
+test("a late list of the trainings does not replace a newer one", async () => {
+  let late!: (r: Response) => void;
+  const normal = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((path, options) => (path === "/api/training"
+    ? new Promise<Response>((resolve) => { late = resolve; }) : normal(path, options)));
+  await open("#/activity");
+  await waitFor(() => expect(late).toBeTypeOf("function"));
+  const old = late;
+  void loadTraining(false);
+  await act(async () => { late(json({ runs: [run({ id: "new", state: "done" })], look: false, unknown: 0 })); });
+  await act(async () => { old(json({ runs: [run({ id: "old", state: "running" })], look: false, unknown: 0 })); });
+  expect(useTraining.getState().runs.map(({ id }) => id)).toEqual(["new"]);
+});
+
+test("the end of the log stays in sight until somebody scrolls up", () => {
+  const { rerender } = render(<Log>one</Log>);
+  const box = screen.getByLabelText("Log");
+  Object.defineProperties(box, { scrollHeight: { value: 900, configurable: true }, clientHeight: { value: 300 } });
+  rerender(<Log>two</Log>);
+  expect(box.scrollTop).toBe(900);
+  box.scrollTop = 100;
+  fireEvent.scroll(box);
+  rerender(<Log>three</Log>);
+  expect(box.scrollTop).toBe(100);
 });
