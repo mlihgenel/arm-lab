@@ -375,7 +375,9 @@ def stop(args: argparse.Namespace) -> int:
             )
     end = time.monotonic() + getattr(args, "timeout", STOP_TIMEOUT_S)
     while time.monotonic() < end:
-        if not oscompat.pid_alive(pid):
+        # An ended agent keeps its pid while the `armlab open` that started it is still there.
+        ended = oscompat.same_process(pid, AGENT_COMMAND, info.get("identity")) is False
+        if ended or not oscompat.pid_alive(pid):
             pid_file().unlink(missing_ok=True)
             print("Stopped.")
             return 0

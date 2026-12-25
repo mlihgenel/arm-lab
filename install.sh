@@ -179,7 +179,7 @@ install_separate() {
 # macOS checks each new library when it is first loaded, for a minute and a half in all. Better now
 # than when the panel should open. Nothing is opened or changed by it, and arm-lab works without it.
 warm_up() {
-  load="import armlab.agent, armlab.web.app, mujoco"
+  load="import armlab.agent, armlab.web.app, cv2, mujoco"
   [ "$SIM" = 1 ] || load="$load; from armlab.recording import preload_lerobot; preload_lerobot()"
   if [ "$system" = Darwin ]; then say "Preparing the first start. This can take two minutes."
   else say "Preparing the first start ..."; fi

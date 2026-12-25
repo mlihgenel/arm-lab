@@ -6,6 +6,9 @@ import argparse
 import io
 import json
 import os
+import signal
+import subprocess
+import sys
 
 import pytest
 
@@ -746,3 +749,29 @@ def test_the_same_version_installed_again_is_another_copy(tmp_path, monkeypatch)
     assert daemon.this_copy() == before
     os.utime(init, (2_000, 2_000))
     assert daemon.this_copy() != before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX keeps an ended child for its parent")
+def test_stop_sees_that_the_agent_ended_while_armlab_open_is_still_there(cfg, monkeypatch, capsys):
+    """`armlab open` started the agent and stays in its terminal: the ended agent is kept for it."""
+    parent = subprocess.Popen(
+        [sys.executable, "-c",
+         "import subprocess, sys; c = subprocess.Popen(['sleep', '60']); print(c.pid, flush=True);"
+         "sys.stdin.read()"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        pid = int(parent.stdout.readline())
+        monkeypatch.setattr(daemon, "AGENT_COMMAND", " sleep ")
+        record = {"pid": pid, "port": 8123, "stop_token": "t"}
+        record["identity"] = oscompat.process_identity(pid, " sleep ")
+        daemon.pid_file().parent.mkdir(parents=True, exist_ok=True)
+        daemon.pid_file().write_text(json.dumps(record))
+        monkeypatch.setattr(daemon, "status_json", lambda *a, **k: None)
+        monkeypatch.setattr(
+            daemon, "request_shutdown", lambda *a: os.kill(pid, signal.SIGTERM) is None
+        )
+        assert daemon.stop(argparse.Namespace(timeout=5)) == 0
+        assert "Stopped." in capsys.readouterr().out and not daemon.pid_file().exists()
+    finally:
+        parent.communicate()

@@ -120,7 +120,7 @@ def test_the_libraries_are_loaded_once_so_that_the_first_opening_is_quick(comput
     assert code == 0, out
     warm = calls[calls.index("python -c") :]
     assert calls.index("uv tool install") < calls.index("python -c")
-    assert "import armlab.agent, armlab.web.app, mujoco" in warm
+    assert "import armlab.agent, armlab.web.app, cv2, mujoco" in warm
     assert ("preload_lerobot" in warm) is (not options)
     assert out.index("first start") < out.index("arm-lab is installed")
 
