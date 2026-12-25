@@ -309,6 +309,28 @@ test("an emergency stop during a recording shows no result", async () => {
   await become({ state: "ESTOP", job: {} });
   expect(screen.queryByRole("region", { name: "Recorded" })).toBeNull();
 });
+test("a recording that ends in ESTOP or ERROR refreshes the dataset list once from any page", async () => {
+  location.hash = "#/operate";
+  await show(recording);
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([path]) => path === "/api/datasets").length;
+  const before = reads();
+  datasets = [old, { ...old, name: "new-set", dataset_id: "id2", recording_status: "incomplete", episodes: 1 }];
+  await become({ state: "ESTOP", job: {} });
+  await become({ state: "ESTOP", job: {} });
+  await waitFor(() => expect(reads() - before).toBe(1));
+  expect(useRecording.getState().datasets.map((d) => d.name)).toContain("new-set");
+  expect(useRecording.getState().result).toBeNull();
+
+  // Finalization finishing after ERROR also refreshes once when job.dataset clears.
+  await become(recording);
+  const beforeErr = reads();
+  await become({ state: "ERROR", job: job("finalizing") });
+  expect(reads() - beforeErr).toBe(0);
+  await become({ state: "ERROR", job: {} });
+  await become({ state: "ERROR", job: {} });
+  await waitFor(() => expect(reads() - beforeErr).toBe(1));
+  expect(useRecording.getState().result).toBeNull();
+});
 test("the main button rests a moment after its meaning changed", async () => {
   await show(recording);
   await become({ state: "SAVING", job: job("saving") });

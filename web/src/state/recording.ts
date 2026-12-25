@@ -240,5 +240,6 @@ export function useWatchRecording() {
       if (takes[last.index]?.frames !== last.frames || takes[last.index]?.wall_s !== last.wall_s) useRecording.setState({ takes: { ...takes, [last.index]: last } });
     }
     if (was && !is && status.state === "IDLE") void finished(was);
+    else if (before?.job.dataset && !status.job.dataset) void loadDatasets();
   }), []);
 }
