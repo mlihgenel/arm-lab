@@ -180,6 +180,9 @@ class MockArm:
         self.goal.update(sent)
         return sent
 
+    def goal_positions(self) -> Positions:
+        return dict(self.goal)
+
     def read_health(self) -> Health:
         self._log("read_health")
         voltage = self.voltage_v

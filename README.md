@@ -57,7 +57,7 @@ The first time it downloads about 400 MB on a Mac, 900 MB on Linux, and 3.3 GB o
 long that takes depends on your internet. **You already have LeRobot 0.7?** Activate its environment first. The
 script then offers to use it, and adds only what is missing.
 
-The panel opens on a simulated arm, so you can look around at once.
+The panel opens on a simulated arm: connect it and move its joints with sliders, without any hardware.
 
 **With arms**, choose **Set up your arms** on the first page when you want to. The panel finds the ports and
 cameras and calibrates both arms, now or later. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the

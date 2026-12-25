@@ -119,3 +119,47 @@ test("a message covers neither the view buttons nor the panel, and the picture e
   const [box, panel] = [(await picture.boundingBox())!, (await page.getByRole("group", { name: "Details" }).boundingBox())!];
   expect(box.x + box.width).toBeLessThanOrEqual(panel.x + 1);
 });
+
+test("without a leader the simulated arm is moved with the sliders, and Stop holds it", async ({ page, agent }) => {
+  await page.goto(agent.link());
+  await expect(page.getByText("You have control")).toBeVisible();
+  await at(page, agent.port, "operate");
+  const dock = page.getByRole("group", { name: "Controls" });
+  const pan = page.getByRole("slider", { name: "Shoulder pan" });
+  const arm = async () => Number(await page.getByRole("row", { name: /Shoulder pan/ }).getByRole("cell").first().textContent());
+  await expect(pan).toHaveCount(0); // not connected
+  await dock.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(dock.getByText("Move the joints with the sliders under Joints.")).toBeVisible();
+  const box = (await pan.boundingBox())!, middle = box.y + box.height / 2;
+  // To the right quarter with the pointer, in small steps as a hand does.
+  await page.mouse.move(box.x + box.width / 2, middle);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.75, middle, { steps: 12 });
+  await expect(dock.getByText("Moving where you put it…")).toBeVisible();
+  const asked = Number(await pan.inputValue());
+  expect(asked).toBeGreaterThan(20);
+  await page.mouse.up();
+  await expect.poll(arm).toBeCloseTo(asked, 0);
+  await expect(dock.getByText("Holding its position")).toBeVisible();
+  // Far away, and stopped on the way: it stays where it is, also while the pointer still drags.
+  await page.mouse.move(box.x + box.width * 0.75, middle);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 2, middle, { steps: 3 });
+  await expect.poll(arm).toBeLessThan(asked - 5);
+  await page.evaluate(() => (document.querySelector("[aria-label=Controls]") ?? document).querySelectorAll("button").forEach((button) => { if (button.textContent === "Stop") button.click(); }));
+  await expect(dock.getByText("Holding its position")).toBeVisible();
+  await page.waitForTimeout(300); // the number on the page is a moment behind the arm
+  const stopped = await arm();
+  await page.mouse.move(box.x + box.width * 0.9, middle, { steps: 5 });
+  await page.waitForTimeout(400);
+  expect(await arm()).toBe(stopped);
+  await page.mouse.up();
+  await expect.poll(async () => Math.abs(Number(await pan.inputValue()) - (await arm()))).toBeLessThan(2);
+  // The keyboard moves it as well, and Space on a slider is the emergency stop.
+  await pan.focus();
+  await page.keyboard.press("End");
+  await expect(dock.getByText("Moving where you put it…")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(dock.getByText("Emergency stop")).toBeVisible();
+  await expect(pan).toHaveCount(0);
+});

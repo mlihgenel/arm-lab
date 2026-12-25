@@ -81,13 +81,14 @@ def test_m3_rest_and_park_referenced():
     assert re.search(r"""["']disconnect["']\s*,\s*\{\s*park\s*:\s*true\s*\}""", js)
 
 
-def test_allowed_mirror_parking_has_no_commands():
+def test_allowed_mirror_parking_has_no_command_but_the_one_by_hand():
+    """The agent takes it only while the simulated arm is moved by hand, never while it parks."""
     js = panel_js()
     block = re.search(r"const\s+ALLOWED\s*=\s*\{(.*?)\};", js, re.S)
     assert block, "ALLOWED table not found"
     parking = re.search(r"\bPARKING\s*:\s*\[([^\]]*)\]", block.group(1))
     assert parking, "PARKING missing from ALLOWED"
-    assert parking.group(1).strip() == ""
+    assert parking.group(1).strip() == '"sim_joints"'
 
 
 def test_allowed_mirror_matches_state_table():

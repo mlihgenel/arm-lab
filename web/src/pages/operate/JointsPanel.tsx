@@ -2,10 +2,12 @@ import { useEffect, useRef } from "react";
 import { live } from "../../api/live";
 import type { RobotJoint } from "../../api/types.gen";
 import { connected } from "../../state/arm";
+import { movableNow } from "../../state/byHand";
 import { usePanel, useStatus } from "../../state/panel";
 import { useRobot } from "../../state/robot";
 import { text } from "../../text/en";
 import { Panel } from "../../ui";
+import { JointSlider } from "./JointSlider";
 import css from "./Operate.module.css";
 
 const words = text.operate;
@@ -16,11 +18,15 @@ const share = (value: number, unit: RobotJoint["unit"]) => {
   return Math.min(100, Math.max(0, (100 * (value - low)) / (high - low)));
 };
 
-function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
+function JointRow({ joint }: { joint: RobotJoint }) {
+  const { name, title, unit } = joint;
   const row = useRef<HTMLDivElement>(null);
   const open = usePanel(({ link }) => link === "open");
   const on = useStatus((status) => connected(status.state), false) && open;
   const rest = useStatus((status) => (status.rest.valid ? status.rest.positions[name] : undefined), undefined);
+  const low = useStatus((status) => (movableNow(status) ? status.movable?.[name]?.[0] : undefined), undefined);
+  const high = useStatus((status) => (movableNow(status) ? status.movable?.[name]?.[1] : undefined), undefined);
+  const slides = low !== undefined && high !== undefined; // the leader is not asked then
   // Written past React: thirty times a second for each joint.
   useEffect(() => {
     const [fill, tick, arm, leader, apart] = ["fill", "tick", "arm", "leader", "apart"].map((part) => row.current!.querySelector<HTMLElement>(`[data-part=${part}]`)!);
@@ -38,15 +44,16 @@ function JointRow({ joint: { name, title, unit } }: { joint: RobotJoint }) {
       apart!.toggleAttribute("data-far", off !== undefined && Math.abs(off) >= FAR && (unit === "deg" || unit === "percent"));
     };
     write(undefined, undefined);
-    return on ? live.joints(({ follower, leader: asked }) => write(follower[name], asked[name])) : undefined;
-  }, [name, unit, on]);
+    return on ? live.joints(({ follower, leader: asked }) => write(follower[name], slides ? undefined : asked[name])) : undefined;
+  }, [name, unit, on, slides]);
   return (
     <div ref={row} role="row" className={css.joint}>
       <span role="rowheader">{title}</span>
       <span role="cell" className={css.number} data-part="arm" />
       <span role="cell" className={css.asked} data-part="leader" />
       <span role="cell" className={css.apart} data-part="apart" />
-      <span aria-hidden className={css.track}>
+      {slides && <JointSlider joint={joint} low={low} high={high} />}
+      <span aria-hidden hidden={slides} className={css.track}>
         <span className={css.fill} data-part="fill" />
         {rest !== undefined && <span className={css.restMark} title={words.rest0} style={{ left: `${share(rest, unit)}%` }} />}
         <span className={css.tick} data-part="tick" />

@@ -27,6 +27,7 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.PREVIEW_SET,
             C.SIM_GRIPPER,
             C.SIM_RESET,
+            C.SIM_JOINTS,
             C.CAMERA_RECONNECT,
         }
     ),
@@ -48,7 +49,7 @@ ALLOWED: dict[S, frozenset[C]] = {
     ),
     S.SAVING: frozenset({C.RECORD_NEXT, C.RECORD_STOP, C.PREVIEW_SET}),
     S.REPLAY: frozenset({C.PREVIEW_SET}),
-    S.PARKING: frozenset(),
+    S.PARKING: frozenset({C.SIM_JOINTS}),  # only a move by hand (the worker checks the phase)
     S.POLICY: frozenset({C.PREVIEW_SET}),
     S.ERROR: frozenset({C.CONNECT, C.DISCONNECT, C.CALIB_WRITE, C.PREVIEW_SET}),
     S.ESTOP: frozenset({C.ESTOP_RESET, C.DISCONNECT}),

@@ -198,6 +198,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `sim_gripper` | `turn`: 0, 90, 180 or 270 | turn the simulated gripper on its wrist; joint values stay the same. Refused with a real arm |
 | `sim_scene` | `scene`: `cube`, `pencil` or the name of a scene of the user | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
 | `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
+| `sim_joints` | `{"joints": {name: value}, "stops"?}` | move these joints of the simulated arm there, degrees or 0–100 for the gripper, no faster than 90 a second and only within `movable`; the others keep their goals. Sent again on the way, the arm goes on to the new place. The state is `PARKING` with `job.phase` `by_hand` until 0.7 s after it arrived. Simulated and mock arm only, a real arm answers `unsupported` |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors, then connect again: the follower lets go meanwhile, also with `"leader"` |
@@ -240,13 +241,13 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect`, `sim_scene` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `sim_joints`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready`, `countdown` or `review`); teleop runs, nothing is recorded | `record_next`, `record_rerecord`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
 | `SAVING` | An episode is written, or the dataset is closed, in the background; the follower keeps following | `record_next`, `record_stop`, `preview_set` |
 | `REPLAY` | A recorded episode is played (`job.phase` `placing` until the simulated cube is in its place, then `playing`) | `preview_set` |
-| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to where a model or an episode starts (`policy_home`, `replay_home`, `job.phase` `to_start`) | none |
+| `PARKING` | Moving to the rest pose (`rest_go`, `park`, `disconnect` with `park`) or to where a model or an episode starts (`policy_home`, `replay_home`, `job.phase` `to_start`), or where the simulated arm was sent by hand (`sim_joints`, `by_hand`; only then is that command accepted) | `sim_joints` |
 | `POLICY` | A trained model drives the follower (`job.phase` `thinking` until its first plan, then `running`) | `preview_set` |
 | `ERROR` | A fault, with `failure_hint` and `message` | `connect`, `disconnect`, `calib_write`, `preview_set` |
 | `ESTOP` | Emergency stop latched: no goal is written until `estop_reset` | `estop_reset`, `disconnect` |
@@ -343,9 +344,11 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   In a simulation `source` says which camera of the scene it is (a key of `cameras` in
   `/api/scene3d/{name}`) and `size` how wide and high its pictures are: the panel draws what it
   sees itself. Recordings and models always get the pictures of the simulation. Both are `null` for a real camera.
+- `movable` has the lowest and highest value of each joint that `sim_joints` takes; empty while
+  disconnected and with a real arm.
 - `mock` is true for the demo device, which has no hardware.
 - `stops` counts how often Stop or E-STOP was pressed, by any client. A client that sends the next
-  step by itself passes the number it knows as `stops` to `policy_home` and `policy_start`: after
+  step by itself passes the number it knows as `stops` to `policy_home`, `policy_start` and `sim_joints`: after
   another stop they answer `busy`, so nobody's stop is followed by a move that was on its way.
 - `sim_gripper_turn` is how far the simulated gripper is turned on its wrist, in degrees
   (`sim_gripper`); null with a real arm.

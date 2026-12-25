@@ -38,7 +38,16 @@ from armlab.hw.base import (
     CameraFrameError,
     Positions,
 )
-from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
+from armlab.motion import (
+    Move,
+    RestPose,
+    clip,
+    lerp,
+    limit_step,
+    load_rest,
+    move_duration,
+    save_rest,
+)
 from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS, PolicyRun, RunnableModel
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
 from armlab.preview import unavailable as preview_unavailable
@@ -130,6 +139,9 @@ FAST_STATES = frozenset(
 )
 MOTION_STATES = FAST_STATES  # states that keep a Move / phase
 SIM_ONLY = "Episodes are replayed on the simulated arm only."
+BY_HAND_ONLY = "Only a simulated arm is moved joint by joint."
+BY_HAND_SPEED = 90.0  # degrees (or percent of the gripper) per second
+BY_HAND_REST_S = 0.7  # it waits this long for the next place before it is still
 HOLD_FAILED = (
     "STOP: the arm could not be held, so the panel is locked like E-STOP (torque is still on)"
 )
@@ -188,6 +200,7 @@ MOTION_COMMANDS = frozenset(
         CommandType.REPLAY_START,
         CommandType.POLICY_HOME,
         CommandType.POLICY_START,
+        CommandType.SIM_JOINTS,
         CommandType.DISCONNECT,  # with park=true it is a move
     }
 )
@@ -1341,6 +1354,8 @@ class Worker:
             return self._sim_scene(cmd)
         if t == CommandType.SIM_RESET:
             return self._sim_reset(cmd)
+        if t == CommandType.SIM_JOINTS:
+            return self._sim_joints(cmd)
         if t == CommandType.CAMERA_RECONNECT:
             return self._camera_reconnect(cmd)
         if t == CommandType.RECORD_START:
@@ -2227,6 +2242,9 @@ class Worker:
         if mv is None or mv.target is None:
             self._set_state(State.IDLE)
             return None
+        if mv.kind == "by_hand":
+            self._by_hand_step(mv, now)
+            return None
         self._send(lerp(mv.start, mv.target, mv.alpha(now)))
         if not mv.done(now):
             return None
@@ -2308,6 +2326,54 @@ class Worker:
         self._move = Move("parking", start, target, time.perf_counter(), dur, then)
         self._phase = phase
         log.info("%s: moving over %.2f s (then=%s)", phase, dur, then)
+
+    # ------------------------------------------------------------------ joint by joint
+
+    def _movable(self) -> bool:
+        """The joints can be moved from the panel: nothing can break, and nobody is hit."""
+        return (self.device.is_sim or self.device.is_mock) and hasattr(
+            self.follower, "goal_positions"
+        )
+
+    def _sim_joints(self, cmd: Command) -> Result:
+        """Send joints of the simulated arm somewhere; asked again on the way, it goes on there."""
+        if not self._movable():
+            return self._err(cmd, ErrorCode.UNSUPPORTED, BY_HAND_ONLY)
+        move = self._move
+        if self._state == State.PARKING and (move is None or move.kind != "by_hand"):
+            return self._err(cmd, ErrorCode.BUSY, "the arm is moving")
+        if cmd.args.get("stops", self._stops) != self._stops:
+            return self._err(cmd, ErrorCode.BUSY, "stopped before this command came")
+        joints = cmd.args.get("joints")
+        if not isinstance(joints, dict) or not joints or not joints.keys() <= self._limits.keys():
+            return self._err(cmd, ErrorCode.RANGE, "joints must name joints of this arm")
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in joints.values()):
+            return self._err(cmd, ErrorCode.RANGE, "each joint needs a number")
+        wanted, _ = clip({j: float(v) for j, v in joints.items()}, self._limits)
+        now = time.perf_counter()
+        if self._state == State.PARKING and move is not None and move.target is not None:
+            move.target, move.t0 = {**move.target, **wanted}, now
+            return self._ack(cmd)
+        self.follower.torque(True)
+        if not self._torque:
+            self.follower.hold()  # it was limp: an old goal says nothing about it
+            self._torque = True
+        # From where it was sent, not from where it is: the gripper goes on holding what it holds.
+        start = self.follower.goal_positions()
+        self._set_state(State.PARKING)
+        self._move = Move("by_hand", start, wanted, now, 0.0, "idle")
+        self._phase = "by_hand"
+        return self._ack(cmd)
+
+    def _by_hand_step(self, move: Move, now: float) -> None:
+        assert move.target is not None
+        goal = limit_step(move.start, move.target, BY_HAND_SPEED * self._period())
+        self._send(goal)  # only what was asked for: the other joints keep their goals
+        move.start = {**move.start, **goal}
+        if goal != move.target:
+            move.t0 = now
+        elif now - move.t0 >= BY_HAND_REST_S:
+            self._set_state(State.IDLE)
 
     # ------------------------------------------------------------------ a trained model
 
@@ -3864,6 +3930,9 @@ class Worker:
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,
             joints={k: dict(v) for k, v in self._joints.items()},
+            movable={j: list(reach) for j, reach in self._limits.items()}
+            if self._hw_connected and self._movable()
+            else {},
             temp_c={k: dict(v) for k, v in self._temp.items()},
             voltage_v=dict(self._voltage),
             health_samples={

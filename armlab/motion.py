@@ -61,7 +61,7 @@ def move_duration(start: Positions, target: Positions, speed: float, max_s: floa
 class Move:
     """A timed interpolation. ``target is None`` means "track the leader" (teleop approach)."""
 
-    kind: str  # "approach" | "parking"
+    kind: str  # "approach" | "parking" | "by_hand" (``start``: where it was sent last)
     start: Positions
     target: Positions | None
     t0: float

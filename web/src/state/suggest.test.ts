@@ -93,7 +93,7 @@ test("the newest finished model that was never tried is tried", () => {
 test("otherwise: Operate", () => expect(next()).toMatchObject({ key: "operate", href: "#/operate" }));
 test("without arms the simulated one comes first, and the setup stands beside it", () => {
   const setup = { label: "Set up your arms", href: "#/setup" }, sim = status({ sim: true, state: "DISCONNECTED" });
-  expect(next({ status: sim, needsSetup: true, datasets: [] })).toMatchObject({ key: "first", title: "Look at the simulated arm", href: "#/operate", also: setup });
+  expect(next({ status: sim, needsSetup: true, datasets: [] })).toMatchObject({ key: "first", title: "Move the simulated arm", href: "#/operate", also: setup });
   expect(next({ status: sim, needsSetup: true, datasets: [] }).text).not.toMatch(/drive it with the leader/); // there is none
   expect(next({ status: sim, needsSetup: true })).toMatchObject({ key: "operate", also: setup });
   expect(next({ status: sim, datasets: [] }).also).toBeUndefined();

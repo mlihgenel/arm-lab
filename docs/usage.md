@@ -163,6 +163,11 @@ Models trained with recordings of the real arm can be tried in the simulation to
 An agent in the other mode must be stopped before a command opens the requested mode. Restarting a
 running simulation retains that mode. Hardware setup is not available in simulation.
 `armlab doctor --sim` checks the simulation profile. The `--sim` flag is for local agents.
+**Without a leader arm**, connect the simulated arm and move its joints with the sliders under
+**Joints**: drag one, or use the arrow keys. No joint goes faster than 90° a second, or past what the
+arm can reach. Stop, or Space for the emergency stop, holds it at once, also while you still drag. The
+sliders are there while nothing else moves the arm. A real arm has none: it is moved with the leader.
+
 The simulated arm follows its goals about 0.1 s late, as a real SO-101 does; Stop and the emergency
 stop are not late.
 

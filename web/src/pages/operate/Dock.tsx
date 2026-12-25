@@ -2,6 +2,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
 import { chooseScene, command, refusal, sceneRefusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
+import { movableNow } from "../../state/byHand";
 import { useNoLeader } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { endRunAll, useRounds } from "../../state/rounds";
@@ -50,6 +51,7 @@ export function MainButton({ action, settled }: { action: Action; settled: boole
 
 function doing(status: PanelStatus): string {
   if (status.state === "PARKING" && status.job.phase === "to_start") return words.toStart;
+  if (status.state === "PARKING" && status.job.phase === "by_hand") return words.byHand;
   if (status.state === "TELEOP" && status.job.phase === "approach") return words.approach;
   return words.states[status.state] ?? status.state;
 }
@@ -61,6 +63,7 @@ export function Actions({ settled }: { settled: boolean }) {
   const rested = useStatus((status) => status.rest.valid, false);
   const noRest = useRefusal("rest_go");
   const noLeader = useNoLeader();
+  const sliders = useStatus(movableNow, false);
   const stuck = useStuck();
   const noScene = usePanel(sceneRefusal);
   const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
@@ -70,7 +73,8 @@ export function Actions({ settled }: { settled: boolean }) {
     : state === "IDLE" ? { type: "teleop_start", label: words.teleop } : null;
   const note = state === "DISCONNECTED" ? (sim ? (noLeader ? words.noLeader : words.simNote) : words.connectNote)
     : stuck ? text.sim.stuck
-    : state === "TELEOP" && noLeader ? words.noLeader
+    : state === "TELEOP" && noLeader ? words.stillLeader
+    : state === "IDLE" && sliders ? words.sliders
     : state === "ESTOP" ? text.why.states.ESTOP : "";
   const recording = ["RECORDING", "RESETTING", "SAVING"].includes(state);
   return <>

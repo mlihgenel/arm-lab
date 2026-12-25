@@ -7,7 +7,7 @@ test("the panel opens on Home, with one next step that leads to its page", async
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(agent.link());
   const next = page.getByRole("region", { name: "Next step" });
-  await expect(next.getByRole("heading", { name: "Move the arm" })).toBeVisible();
+  await expect(next.getByRole("heading", { name: "Move the simulated arm" })).toBeVisible(); // no arms are set up
   await expect(page.getByText("Nothing recorded yet.")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);

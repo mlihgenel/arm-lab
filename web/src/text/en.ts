@@ -101,7 +101,9 @@ export const text = {
   },
   operate: {
     connect: "Connect", again: "Connect again", teleop: "Start teleop", rest: "Go to rest", saveRest: "Save rest pose",
-    connectNote: "The motors switch on and hold the arm where it is.", simNote: "The leader arm drives the simulated arm.", noLeader: "This device has no leader arm, so the simulated arm stays still.",
+    connectNote: "The motors switch on and hold the arm where it is.", simNote: "The leader arm drives the simulated arm.", noLeader: "Connect, then move its joints with the sliders. This device has no leader arm.",
+    stillLeader: "This device has no leader arm, so the simulated arm stays still. Press Stop, then use the sliders under Joints.",
+    sliders: "Move the joints with the sliders under Joints.", byHand: "Moving where you put it…",
     states: {
       DISCONNECTED: "Not connected", CONNECTING: "Connecting…", IDLE: "Holding its position", TELEOP: "Following the leader",
       PARKING: "Moving to the rest pose…", ERROR: "Stopped by a problem", ESTOP: "Emergency stop", REPLAY: "Replay running",

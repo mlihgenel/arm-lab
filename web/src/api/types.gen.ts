@@ -23,6 +23,7 @@ export type CommandType =
   | "sim_gripper"
   | "sim_scene"
   | "sim_reset"
+  | "sim_joints"
   | "camera_reconnect";
 export type ErrorCode =
   "schema" | "range" | "busy" | "version" | "internal" | "cancelled" | "stale_phase" | "unsupported";
@@ -121,6 +122,9 @@ export interface StatusSnapshot {
       [k: string]: number;
     };
   };
+  movable: {
+    [k: string]: number[];
+  };
   temp_c: {
     [k: string]: {
       [k: string]: number;
@@ -186,7 +190,7 @@ export interface CalibrationStatus {
 }
 /**
  * Current job. ``phase``:
- * teleop: "approach" | "follow"; rest/park: "parking";
+ * teleop: "approach" | "follow"; rest/park: "parking"; `sim_joints`: "by_hand" (PARKING);
  * a trained model: "to_start" (PARKING, on the way to its start pose), then "thinking" (POLICY,
  * waits for the first plan) and "running" (POLICY, ends by itself after ``duration_s``);
  * recording (user-paced, no reset timer):
@@ -364,6 +368,9 @@ export interface PanelStatus {
     [k: string]: {
       [k: string]: number;
     };
+  };
+  movable: {
+    [k: string]: number[];
   };
   temp_c: {
     [k: string]: {

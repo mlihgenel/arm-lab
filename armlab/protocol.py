@@ -58,6 +58,7 @@ class CommandType(str, Enum):
     SIM_GRIPPER = "sim_gripper"  # {"turn": 0|90|180|270}: only the simulated arm
     SIM_SCENE = "sim_scene"  # {"scene": <name>}: only the simulated arm, disconnected
     SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
+    SIM_JOINTS = "sim_joints"  # {"joints": {name: value}}: only the simulated arm goes there
     CAMERA_RECONNECT = "camera_reconnect"
 
 
@@ -144,7 +145,7 @@ class EpisodeStats(BaseModel):
 
 class JobStatus(BaseModel):
     """Current job. ``phase``:
-    teleop: "approach" | "follow"; rest/park: "parking";
+    teleop: "approach" | "follow"; rest/park: "parking"; `sim_joints`: "by_hand" (PARKING);
     a trained model: "to_start" (PARKING, on the way to its start pose), then "thinking" (POLICY,
     waits for the first plan) and "running" (POLICY, ends by itself after ``duration_s``);
     recording (user-paced, no reset timer):
@@ -321,6 +322,8 @@ class StatusSnapshot(BaseModel):
     message: str | None = None
     # {"follower": {joint: value}, "leader": {joint: value}}
     joints: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # {joint: [lowest, highest]} that `sim_joints` can ask for; empty with a real arm
+    movable: dict[str, list[float]] = Field(default_factory=dict)
     # {"follower": {joint: degC}, "leader": {...}}
     temp_c: dict[str, dict[str, float]] = Field(default_factory=dict)
     # {"follower": volts, "leader": volts}

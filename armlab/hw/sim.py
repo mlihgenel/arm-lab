@@ -379,6 +379,7 @@ class SimArm:
 
         with self._lock:
             self._connected = True
+            self._goal_rad = dict(self._last_qpos)  # it holds the pose that it starts in
             self._last_state_at = time.perf_counter()
             if self._overview_angle != scene.DEFAULT_OVERVIEW_ANGLE:
                 self._enqueue_ctrl(protocol.MSG_ANGLE, {"angle": self._overview_angle})
@@ -505,6 +506,12 @@ class SimArm:
             self._unacked.append((self._seq, time.perf_counter()))
             self._cond.notify_all()
         return sent
+
+    def goal_positions(self) -> Positions:
+        """Where the arm was sent last. It can be elsewhere: the gripper on what it holds."""
+        self._require_alive()
+        with self._lock:
+            return units.radians_to_positions(self._goal_rad, self._limits_rad)
 
     def _enqueue_ctrl(
         self, msg_type: str, extra: dict[str, Any] | None = None, *, replace: bool = True
