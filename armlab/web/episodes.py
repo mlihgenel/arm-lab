@@ -47,8 +47,12 @@ def add_routes(app: FastAPI, runtime: AgentRuntime) -> ClipMaker:
             return json({"error": "The dataset could not be read."}, 500)
 
     @app.get("/api/episodes")
-    async def list_episodes(dataset_id: str, offset: int = Query(0, ge=0)) -> Response:
-        return await answer(dataset_id, lambda root: json(episodes.list_episodes(root, offset)))
+    async def list_episodes(
+        dataset_id: str, offset: int = Query(0, ge=0), around: int | None = None
+    ) -> Response:
+        return await answer(
+            dataset_id, lambda root: json(episodes.list_episodes(root, offset, around=around))
+        )
 
     @app.get("/api/episodes/{index}")
     async def episode(index: int, dataset_id: str) -> Response:

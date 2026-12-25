@@ -248,11 +248,14 @@ class ClipMaker:
                     continue
                 total += stat.st_size
                 clips.append((stat.st_mtime, stat.st_size, path))
-        for used, size, path in sorted(clips):
+        for _, size, path in sorted(clips):
             if total <= self.max_bytes:
                 break
-            if path != keep and time.time() - used > KEPT_S:
-                with contextlib.suppress(OSError):
+            if path == keep:
+                continue
+            # Under the lock: ``ask`` may have given it out since its time was read above.
+            with self._changed, contextlib.suppress(OSError):
+                if time.time() - path.stat().st_mtime > KEPT_S:
                     path.unlink()
                     total -= size
 

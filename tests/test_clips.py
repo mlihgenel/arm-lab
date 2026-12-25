@@ -179,6 +179,23 @@ def test_a_clip_that_was_just_asked_for_is_not_pruned(root, new_maker):
     assert not first.exists()
 
 
+def test_a_clip_asked_for_while_old_ones_are_pruned_stays(root, new_maker, monkeypatch):
+    maker = new_maker(max_bytes=1)
+    segment = episodes.video_segment(root, 0, "front")
+    first = made(maker, segment)
+    second = made(maker, episodes.video_segment(root, 1, "front"))
+    os.utime(first, (time.time() - 120,) * 2)
+    files = list(maker.cache.iterdir())
+
+    def looked_through(_folder):
+        yield from files
+        assert maker.ask("id", segment) == first  # after its time was read
+
+    monkeypatch.setattr(type(maker.cache), "iterdir", looked_through)
+    maker._prune(keep=second)
+    assert first.is_file()
+
+
 def test_a_clip_runs_at_the_exact_rate_of_the_recording(root, new_maker):
     whole = episodes.video_segment(root, 1, "front")
     fps = 30000 / 1001

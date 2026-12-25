@@ -11,6 +11,7 @@ export interface EpisodeDetail extends EpisodeRow {
   fps: number; cameras: string[]; joints: string[]; source: string | null; gripper_turn: number; t: number[]; action: Values[]; state: Values[];
 }
 
+export const EPISODE_PAGE = 200; // PAGE in armlab/episodes.py
 const ASK_MS = 500; // the agent forgets a clip after 5 s without a question
 const READ_MS = 15_000;
 const of = (dataset: string, more: Record<string, string> = {}) => new URLSearchParams({ dataset_id: dataset, ...more }).toString();
@@ -25,8 +26,9 @@ async function binary(path: string, gone: AbortSignal, timeout: number): Promise
   throw new ApiError(typeof error === "string" && error ? error : `HTTP ${response.status}`, response.status);
 }
 
-export const episodePage = (dataset: string, offset: number) =>
-  api<EpisodePage>(`/api/episodes?${of(dataset, { offset: String(offset) })}`, { timeout: READ_MS });
+/** The page of the list that has the episode `around`, or the first one when it is not there. */
+export const episodePage = (dataset: string, around: number) =>
+  api<EpisodePage>(`/api/episodes?${of(dataset, { around: String(around) })}`, { timeout: READ_MS });
 export const episodeDetail = (dataset: string, index: number) =>
   api<EpisodeDetail>(`/api/episodes/${index}?${of(dataset)}`, { timeout: READ_MS });
 /** Every frame: its time, the command of each joint, the measured position of each joint. */

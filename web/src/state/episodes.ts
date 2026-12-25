@@ -1,29 +1,29 @@
 import { useEffect, useState } from "react";
-import { episodeClip, episodeDetail, episodeFrames, episodePage, type EpisodeDetail, type EpisodePage, type EpisodeRow } from "../api/episodes";
+import { episodeClip, episodeDetail, episodeFrames, episodePage, type EpisodeDetail, type EpisodeRow } from "../api/episodes";
 
-export interface EpisodeList { rows: EpisodeRow[]; total: number; fps: number; cameras: string[]; known: boolean; failed: string }
-const empty: EpisodeList = { rows: [], total: -1, fps: 30, cameras: [], known: true, failed: "" };
+/** One page of a dataset's episodes, which starts at `offset` of `total`. `ready`: it is the answer for what is asked now. */
+export interface EpisodeList { rows: EpisodeRow[]; offset: number; total: number; fps: number; cameras: string[]; known: boolean; ready: boolean; failed: string }
+const empty: EpisodeList = { rows: [], offset: 0, total: 0, fps: 30, cameras: [], known: true, ready: false, failed: "" };
 
-/** All episodes of a dataset, page after page. `total` is -1 until the first page is there. */
-export function useEpisodes(dataset: string): EpisodeList & { again: () => void } {
-  const [list, setList] = useState({ of: dataset, ...empty });
+/** The episodes around the one that is asked for: `asked` counts from 1, as in the address. */
+export function useEpisodes(dataset: string, asked: string): EpisodeList & { again: () => void } {
+  const [list, setList] = useState({ of: "", key: "", ...empty });
   const [tries, setTries] = useState(0);
+  const number = /^\d+$/.test(asked) && Number.isSafeInteger(Number(asked)) ? Number(asked) : 1;
+  const around = Math.max(0, number - 1);
+  const mine = list.of === dataset;
+  const key = mine && list.rows.some(({ index }) => index === around) ? list.key : `${dataset} ${around}`;
+  const here = mine && key === list.key;
   useEffect(() => {
+    if (here) return;
     let wanted = true;
-    const read = async () => {
-      const rows: EpisodeRow[] = [];
-      let page: EpisodePage;
-      do {
-        page = await episodePage(dataset, rows.length);
-        if (!wanted) return;
-        rows.push(...page.episodes);
-        setList({ of: dataset, rows: [...rows], total: page.total, fps: page.fps, cameras: page.cameras, known: page.quality_known, failed: "" });
-      } while (page.episodes.length && rows.length < page.total);
-    };
-    read().catch((error: Error) => { if (wanted) setList({ of: dataset, ...empty, failed: error.message }); });
+    episodePage(dataset, around).then((page) => {
+      if (wanted) setList({ of: dataset, key, rows: page.episodes, offset: page.offset, total: page.total, fps: page.fps, cameras: page.cameras, known: page.quality_known, ready: true, failed: "" });
+    }, (error: Error) => { if (wanted) setList({ of: dataset, key, ...empty, failed: error.message }); });
     return () => { wanted = false; };
-  }, [dataset, tries]);
-  return { ...(list.of === dataset ? list : empty), again: () => setTries((count) => count + 1) };
+  }, [dataset, around, key, here, tries]);
+  const again = () => { setList({ of: "", key: "", ...empty }); setTries((count) => count + 1); };
+  return { ...(mine ? list : empty), ready: here && list.ready, again };
 }
 
 /** The joint values of an episode: what the charts draw, and every single frame. */

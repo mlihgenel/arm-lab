@@ -11,6 +11,7 @@ export class Timeline {
   private at = 0; // seconds
   private last = 0;
   private drawn = 0;
+  private leader: HTMLVideoElement | undefined; // the video that gives the time
   private readonly videos: HTMLVideoElement[] = [];
   private readonly listeners = new Set<() => void>();
 
@@ -36,7 +37,6 @@ export class Timeline {
     return () => {
       this.videos.splice(this.videos.indexOf(video), 1);
       video.pause();
-      if (this.now.playing) for (const other of this.videos) other.currentTime = this.at; // one of them gives the time now
     };
   }
   private start(video: HTMLVideoElement) {
@@ -82,6 +82,9 @@ export class Timeline {
     const playing = this.videos.filter((video) => !video.paused && !video.ended && !video.error && video.readyState > 0);
     const first = playing.shift();
     if (first && first.playbackRate !== rate) first.playbackRate = rate; // it may have been catching up
+    // The one before it ended, failed or left: this one goes on from there, and never back.
+    if (first && first !== this.leader && first.currentTime < this.at - 0.5 / this.fps) first.currentTime = this.at;
+    this.leader = first;
     this.at = first ? first.currentTime : this.at + step * rate;
     for (const video of playing) {
       const behind = this.at - video.currentTime;

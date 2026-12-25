@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
+import { EPISODE_PAGE } from "../../api/episodes";
 import { live } from "../../api/live";
 import { loadRenderer } from "../../stage/loadRenderer";
 import { resetRecording } from "../../state/recording";
@@ -57,8 +58,9 @@ beforeEach(() => {
     if (route === "/api/robot") return json(robot);
     if (route === "/api/datasets") return json({ datasets: [{ name: "pencil", dataset_id: "a/b" }] });
     if (route === "/api/episodes") {
-      const offset = Number(new URLSearchParams(query).get("offset"));
-      return json({ total: rows.length, offset, fps: FPS, cameras, quality_known: true, episodes: rows.slice(offset, offset + 50) });
+      const around = rows.findIndex(({ index }) => index === Number(new URLSearchParams(query).get("around")));
+      const offset = Math.max(0, Math.floor(around / EPISODE_PAGE) * EPISODE_PAGE);
+      return json({ total: rows.length, offset, fps: FPS, cameras, quality_known: true, episodes: rows.slice(offset, offset + EPISODE_PAGE) });
     }
     if (route?.endsWith("/clip")) return new Response(new Blob(["mp4"], { type: "video/mp4" }));
     if (route?.endsWith("/frames")) return frames(number(path));
@@ -278,14 +280,6 @@ test("what is wrong with an episode stands in the list and beside it", async () 
   expect(screen.getByRole("note")).toHaveTextContent("Some frames came late or are missing.");
 });
 
-test("a dataset with many episodes is listed whole", async () => {
-  rows = Array.from({ length: 120 }, (_, index) => row(index));
-  await open(120);
-  expect(asked.filter((path) => path.startsWith("/api/episodes?")).map((path) => /offset=(\d+)/.exec(path)![1])).toEqual(["0", "50", "100"]);
-  expect(screen.getByRole("button", { name: /Episode 120/ })).toHaveAttribute("aria-current", "true");
-  expect(screen.getByText("pencil")).toBeVisible();
-});
-
 test("an episode is thrown away on the dataset's page, with its number", async () => {
   await open(2);
   expect(screen.getByRole("link", { name: "Delete episode…" })).toHaveAttribute("href", "#/datasets/a%2Fb/delete/2");
@@ -315,7 +309,9 @@ test("a recording without one of the arm's joints is not drawn as if it knew it"
 test("a value that is missing at first does not show the pose of the page before", async () => {
   answers["/api/episodes/0/frames"] = () => new Response(new Float32Array(60 * 5).fill(NaN).buffer);
   const page = await open();
-  expect(renderer.setJoints.mock.calls[0]![0]).toEqual({ follower: { pan: 0, jaw: 0 }, leader: {} });
+  // Both arms are put in the middle, the see-through one too, and then nothing is told of it.
+  expect(renderer.setJoints.mock.calls[0]![0]).toEqual({ follower: { pan: 0, jaw: 0 }, leader: { pan: 0, jaw: 0 } });
+  expect(renderer.setJoints.mock.calls[1]![0]).toEqual({ follower: { pan: 0, jaw: 0 }, leader: {} });
   page.unmount();
   expect(shown()).toEqual({ follower: { pan: 0, jaw: 0 }, leader: {} });
 });
@@ -335,4 +331,20 @@ test("in simulation the gripper is turned as it was", async () => {
   answers["/api/episodes/0?"] = () => json({ ...detail(0), source: "sim", gripper_turn: 90 });
   await open();
   expect(renderer.turnGripper).toHaveBeenLastCalledWith(90);
+});
+
+test("a large dataset is shown page by page", async () => {
+  rows = Array.from({ length: 450 }, (_, index) => row(index));
+  await open(200);
+  const list = within(screen.getByRole("navigation", { name: "Episodes" }));
+  expect(list.getAllByRole("button", { name: /^Episode/ })).toHaveLength(200);
+  expect(screen.queryByRole("button", { name: /^Before/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Next episode" })); // over the edge of the page
+  await screen.findByRole("heading", { name: "Episode 201" });
+  expect(screen.getByRole("button", { name: "Before: 1–200" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "After: 401–450" }));
+  await screen.findByRole("heading", { name: "Episode 401" });
+  expect(screen.queryByRole("button", { name: /^After:/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Previous episode" }));
+  await screen.findByRole("heading", { name: "Episode 400" });
 });

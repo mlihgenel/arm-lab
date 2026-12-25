@@ -305,9 +305,11 @@ def test_columns_that_are_not_needed_are_not_read(root, monkeypatch):
         root / "meta/episodes/chunk-000/file-000.parquet",
         lambda row: row | {"stats/x": [1.0], "blob": b"x" * 1000},
     )
-    asked, real = [], pq.read_table
+    asked, real = [], pq.ParquetFile.iter_batches
     monkeypatch.setattr(
-        pq, "read_table", lambda *a, **k: (asked.extend(k["columns"]), real(*a, **k))[1]
+        pq.ParquetFile,
+        "iter_batches",
+        lambda *a, **k: (asked.extend(k["columns"]), real(*a, **k))[1],
     )
     assert episodes.list_episodes(root)["total"] == 3
     assert "blob" not in asked and "stats/x" not in asked and "length" in asked
@@ -322,9 +324,11 @@ def test_a_table_that_is_too_large_is_refused_before_it_is_read(root, monkeypatc
     )
     episodes.list_episodes(root)
     monkeypatch.setattr(episodes, "MAX_TABLE_BYTES", 4000)
-    monkeypatch.setattr(pq, "read_table", lambda *_a, **_k: pytest.fail("it was read"))
+    read = []
+    monkeypatch.setattr(pq.ParquetFile, "iter_batches", lambda *_a, **_k: read.append(1) or [])
     with pytest.raises(episodes.EpisodeError, match="damaged"):
         episodes.list_episodes(root)
+    assert not read
 
 
 def test_joint_data_that_is_too_large_is_refused_before_it_is_read(root, monkeypatch):
@@ -341,3 +345,36 @@ def test_joint_data_that_is_too_large_is_refused_before_it_is_read(root, monkeyp
     )
     with pytest.raises(episodes.EpisodeError, match="damaged"):
         episodes.episode_frames(root, 0)
+
+
+def test_a_table_that_grows_when_it_is_read_is_refused(root, monkeypatch):
+    """The same long words in every row take little room in the file, but not in memory."""
+    edit_table(
+        root / "meta/episodes/chunk-000/file-000.parquet", lambda row: row | {"tasks": ["x" * 9000]}
+    )
+    episodes.list_episodes(root)
+    monkeypatch.setattr(episodes, "MAX_TABLE_BYTES", 15_000)  # one row fits, all three do not
+    with pytest.raises(episodes.EpisodeError, match="damaged"):
+        episodes.list_episodes(root)
+
+
+def test_the_limit_holds_for_all_episode_tables_together(root, monkeypatch):
+    import shutil
+
+    table = root / "meta/episodes/chunk-000/file-000.parquet"
+    edit_table(table, lambda row: row | {"tasks": [str(row["episode_index"]) * 5000]})
+    monkeypatch.setattr(episodes, "MAX_TABLE_BYTES", 25_000)
+    assert episodes.list_episodes(root)["total"] == 3
+    shutil.copy(table, table.with_name("file-001.parquet"))
+    with pytest.raises(episodes.EpisodeError, match="damaged"):
+        episodes.list_episodes(root)
+
+
+def test_the_list_opens_at_the_page_of_an_episode(root):
+    def around(index):
+        page = episodes.list_episodes(root, around=index, limit=2)
+        return page["offset"], [e["index"] for e in page["episodes"]]
+
+    assert around(0) == around(1) == (0, [0, 1])
+    assert around(2) == (2, [2])
+    assert around(99) == (0, [0, 1])  # not there: the list still opens

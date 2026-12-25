@@ -14,8 +14,12 @@ export function RecordedArm({ joints, measured, command, gripperTurn, label }: P
   const host = useRef<HTMLDivElement>(null);
   const [renderer, setRenderer] = useState<StageRenderer | null>(null);
   const state = useRendererState();
-  // The arm keeps the last value of a joint. Neither page begins with the pose of the other.
-  const toMiddle = useEffectEvent((made: StageRenderer) => made.setJoints({ follower: Object.fromEntries(joints.map((name) => [name, 0])), leader: {} }));
+  // Both arms keep the last value of a joint. Neither page begins with the pose of the other.
+  const toMiddle = useEffectEvent((made: StageRenderer) => {
+    const middle = Object.fromEntries(joints.map((name) => [name, 0]));
+    made.setJoints({ follower: middle, leader: middle });
+    made.setJoints({ follower: middle, leader: {} });
+  });
   useEffect(() => {
     const element = host.current!;
     let stop: (() => void) | undefined;

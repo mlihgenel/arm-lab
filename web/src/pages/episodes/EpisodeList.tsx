@@ -1,16 +1,22 @@
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef } from "react";
-import type { EpisodeRow } from "../../api/episodes";
+import { EPISODE_PAGE, type EpisodeRow } from "../../api/episodes";
 import { text } from "../../text/en";
 import css from "./Episodes.module.css";
 
 const words = text.episodes;
 
-export function EpisodeList({ rows, chosen, onChoose }: { rows: EpisodeRow[]; chosen: number; onChoose: (number: number) => void }) {
+interface Props { rows: EpisodeRow[]; offset: number; total: number; chosen: number; onChoose: (number: number) => void }
+
+/** One page of the episodes. The first and the last line lead to the pages beside it. */
+export function EpisodeList({ rows, offset, total, chosen, onChoose }: Props) {
   const current = useRef<HTMLButtonElement>(null);
   useEffect(() => { current.current?.scrollIntoView?.({ block: "nearest" }); }, [chosen, rows.length]);
+  const end = offset + rows.length;
+  const first = rows[0]?.index ?? 0;
   return (
     <nav aria-label={words.list} className={css.list}>
+      {offset > 0 && <button type="button" className={css.more} onClick={() => onChoose(first + 1 - EPISODE_PAGE)}>{words.earlier(offset + 1 - EPISODE_PAGE, offset)}</button>}
       {rows.map(({ index, duration_s, problems, success }) => {
         const mine = index + 1 === chosen;
         const marks = problems.map((problem) => words.short[problem]);
@@ -21,6 +27,7 @@ export function EpisodeList({ rows, chosen, onChoose }: { rows: EpisodeRow[]; ch
             {success !== null && <span className={css.result}>{success ? words.success : words.failure}</span>}
           </button>);
       })}
+      {end < total && <button type="button" className={css.more} onClick={() => onChoose(first + 1 + EPISODE_PAGE)}>{words.later(end + 1, Math.min(total, end + EPISODE_PAGE))}</button>}
     </nav>
   );
 }

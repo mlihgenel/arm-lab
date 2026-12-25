@@ -9,6 +9,7 @@ import {
   toggleMergeSelection,
   useDatasets,
 } from "../../state/datasets";
+import { every } from "../../state/every";
 import { JOB_ACTIVE, loadJobs, loadTargets, useJobs } from "../../state/jobs";
 import { notify, usePanel, useSession, useStatus } from "../../state/panel";
 import { loadDatasets, useRecording, type Dataset } from "../../state/recording";
@@ -85,12 +86,8 @@ export default function Datasets({ open, remove }: Props) {
   useEffect(() => {
     if (link !== "open") return;
     const wait = pendingSizes > 0 ? SUMMARY_PENDING_MS : SUMMARY_REFRESH_MS;
-    const timer = setInterval(() => {
-      if (document.hidden) return;
-      // Sizes are only in the summary. Later the table is read with it, so both show the same datasets.
-      void (pendingSizes > 0 ? loadSummary() : refreshDatasetsAndSummary());
-    }, wait);
-    return () => clearInterval(timer);
+    // Sizes are only in the summary. Later the table is read with it, so both show the same datasets.
+    return every(wait, pendingSizes > 0 ? loadSummary : refreshDatasetsAndSummary);
   }, [link, pendingSizes]);
 
   const trackedMergeJob = mergeJobId ? jobs.find((j) => j.id === mergeJobId) ?? null : null;
@@ -99,10 +96,7 @@ export default function Datasets({ open, remove }: Props) {
 
   useEffect(() => {
     if (link !== "open" || !hasActiveJobs) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) void loadJobs();
-    }, JOBS_POLL_MS);
-    return () => clearInterval(timer);
+    return every(JOBS_POLL_MS, loadJobs);
   }, [link, hasActiveJobs]);
 
   useEffect(() => {

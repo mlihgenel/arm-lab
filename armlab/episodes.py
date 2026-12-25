@@ -22,13 +22,16 @@ from armlab.recording import OLD_SIDECARS, SIDECAR, read_sidecar
 from armlab.replay import origin
 
 MAX_POINTS = 600  # per joint graph
-PAGE = 50
+PAGE = 200
 # More than any recording has, and little enough to be read beside the control loop.
 MAX_EPISODES = 100_000
 MAX_FRAMES = 200_000  # an hour at 50 Hz
 MAX_FILE_BYTES = 16 * 1024 * 1024  # of info.json
-MAX_TABLE_BYTES = 64 * 1024 * 1024  # of an episode table, and of one episode's joint values
+MAX_TABLE_BYTES = (
+    64 * 1024 * 1024
+)  # of all episode tables together, and of one episode's joint values
 MAX_DATA_BYTES = 512 * 1024 * 1024  # of the joint values in one file, which holds many episodes
+BATCH = 256  # rows of an episode table read at once
 VIDEO_PREFIX = "observation.images."
 OUTSIDE = "The dataset names a file that cannot be used."
 DAMAGED_TABLE = "The episode table is damaged. Run a dataset repair."
@@ -128,6 +131,7 @@ def _rows(root: Path) -> list[dict[str, Any]]:
     """The episode table, only the columns that are used here."""
     pq = _parquet()
     rows: list[dict] = []
+    left = MAX_TABLE_BYTES
     files = sorted(root.glob("meta/episodes/chunk-*/file-*.parquet"))
     for file in files:
         try:
@@ -136,9 +140,15 @@ def _rows(root: Path) -> list[dict[str, Any]]:
             if len(rows) + about.num_rows > MAX_EPISODES:
                 raise ValueError
             names = [n for n in about.schema.to_arrow_schema().names if COLUMN.fullmatch(n)]
-            if _bytes(about, names) > MAX_TABLE_BYTES:
+            if _bytes(about, names) > left:
                 raise ValueError
-            rows += pq.read_table(file, columns=names).to_pylist()
+            # A word that every row repeats is stored once: only what was read tells its size.
+            with pq.ParquetFile(file) as table:
+                for batch in table.iter_batches(BATCH, columns=names):
+                    left -= batch.nbytes
+                    if left < 0:
+                        raise ValueError
+                    rows += batch.to_pylist()
         except EpisodeError:
             raise
         except Exception as exc:  # pyarrow raises its own types for a damaged file
@@ -229,10 +239,16 @@ def _summary(root: Path, info: dict, row: dict, note: dict) -> dict[str, Any]:
     }
 
 
-def list_episodes(root: str | Path, offset: int = 0, limit: int = PAGE) -> dict[str, Any]:
+def list_episodes(
+    root: str | Path, offset: int = 0, limit: int = PAGE, around: int | None = None
+) -> dict[str, Any]:
+    """One page: from ``offset``, or the one with the episode ``around`` (the first without it)."""
     root = Path(root)
     info = _info(root)
     rows = _rows(root)
+    if around is not None:
+        at = next((i for i, row in enumerate(rows) if row["episode_index"] == around), 0)
+        offset = at // limit * limit
     notes = _notes(root)
     return {
         "total": len(rows),

@@ -53,6 +53,7 @@ def get(env, path, **params):
 def test_a_viewer_lists_opens_and_plays_an_episode(env):
     assert get(env, "/api/episodes").json()["total"] == 3
     assert get(env, "/api/episodes", offset=2).json()["episodes"][0]["index"] == 2
+    assert get(env, "/api/episodes", offset=1, around=2).json()["offset"] == 0  # its page
     assert get(env, "/api/episodes/1").json()["joints"]
     first = get(env, "/api/episodes/1/clip", camera="front")
     assert (first.status_code, first.json()) == (202, {"preparing": True})

@@ -9,7 +9,7 @@ class Video extends EventTarget {
   ended = false;
   seeking = false;
   readyState = 4;
-  error = null;
+  error: MediaError | null = null;
   constructor(readonly duration: number) { super(); }
   play = vi.fn(async () => { this.paused = false; });
   pause = vi.fn(() => { this.paused = true; });
@@ -149,6 +149,23 @@ test("when the first camera goes, the time goes on from the same moment", () => 
   expect(front.paused).toBe(true);
   pass(16, wrist);
   expect(line.now.frame).toBeGreaterThanOrEqual(150);
+});
+
+test("when the first camera ends or fails, the one behind it does not take the time back", () => {
+  for (const stops of [(video: Video) => { video.ended = true; }, (video: Video) => { video.error = {} as MediaError; }]) {
+    const line = new Timeline(300, 30);
+    const [front, wrist] = [new Video(10), new Video(10)];
+    line.follow(as(front));
+    line.follow(as(wrist));
+    line.play();
+    front.currentTime = 5.01;
+    wrist.currentTime = 4.9;
+    pass(0);
+    stops(front);
+    pass(0);
+    expect(line.now.frame).toBeGreaterThanOrEqual(150);
+    line.close();
+  }
 });
 
 test("over a minute the frame never leaves the video", () => {
