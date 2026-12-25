@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from armlab import oscompat
 from armlab.episodes import EpisodeError, Segment
 from armlab.hw.lerobot_compat import INSTALL_HINT
 
@@ -152,7 +153,7 @@ class ClipMaker:
 
     def _command(self, segment: Segment, part: Path) -> list[str]:
         values = (segment.file, part, segment.start, segment.end, segment.frames, segment.fps)
-        return [sys.executable, "-m", "armlab.clips", *map(str, values), str(WIDTH)]
+        return [*oscompat.module_command("armlab.clips"), *map(str, values), str(WIDTH)]
 
     def _run(self) -> None:
         while (found := self._next()) is not None:

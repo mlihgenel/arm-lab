@@ -363,7 +363,7 @@ def test_a_new_check_cancels_the_old(monkeypatch):
         "import json,sys,time; d=json.load(sys.stdin); time.sleep(d['s']); "
         "print(json.dumps({'report': d}))"
     )
-    monkeypatch.setattr(scenechecks.SceneCheck, "COMMAND", ("-c", sleep))
+    monkeypatch.setattr(scenechecks.SceneCheck, "COMMAND", (sys.executable, "-c", sleep))
     check, seen = scenechecks.SceneCheck(), []
 
     def slow():

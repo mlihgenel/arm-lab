@@ -1,6 +1,6 @@
 """Long tasks (upload, copy, dataset editing) that run outside the agent.
 
-Each job is a separate process (``python -m armlab.jobs.runner``), so it never shares the
+Each job is a separate process (``python armlab.jobs.runner``), so it never shares the
 interpreter with the control loop, and it keeps running if the agent restarts. Its state is one
 JSON file in ``<state>/jobs/``, with the output next to it.
 
@@ -153,7 +153,7 @@ def _file_lock(path: Path, *, blocking: bool = True) -> Iterator[bool]:
 
 
 def runner_identity(pid: int, job_id: str) -> str | None:
-    return oscompat.process_identity(pid, f" -m armlab.jobs.runner {job_id} ")
+    return oscompat.process_identity(pid, f" armlab.jobs.runner {job_id} ")
 
 
 def runner_state(record: dict[str, Any]) -> bool | None:
@@ -163,7 +163,7 @@ def runner_state(record: dict[str, Any]) -> bool | None:
     if not isinstance(pid, int):
         return False
     return oscompat.same_process(
-        pid, f" -m armlab.jobs.runner {record['id']} ", record.get("process_started")
+        pid, f" armlab.jobs.runner {record['id']} ", record.get("process_started")
     )
 
 

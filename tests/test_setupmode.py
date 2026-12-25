@@ -342,7 +342,7 @@ def _fake_run(monkeypatch, stdout="", stderr="", timeout=False):
     from armlab import setupmode
 
     def run(cmd, **kw):
-        assert cmd[1:4] == ["-m", "armlab.setupmode", "--probe"]
+        assert cmd[2:4] == ["armlab.setupmode", "--probe"]
         # the child must die before the wizard gives up
         assert kw["timeout"] < setupmode.PROBE_TIMEOUT_S
         if timeout:

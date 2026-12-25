@@ -6,9 +6,9 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
-import sys
 import threading
 
+from armlab import oscompat
 from armlab.jobs.manager import Refused
 
 log = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ class OneCheck:
         with self._lock:
             self._end()
             proc = self._proc = subprocess.Popen(
-                [sys.executable, *self.COMMAND],
+                self.COMMAND,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -73,7 +73,7 @@ class OneCheck:
 
 
 class MergeCheck(OneCheck):
-    COMMAND = ("-m", "armlab.jobs.merge_datasets")
+    COMMAND = tuple(oscompat.module_command("armlab.jobs.merge_datasets"))
     ANSWER = "plan"
     TIMEOUT_S = 300
     FAILED = "These datasets could not be compared. Check the agent log."

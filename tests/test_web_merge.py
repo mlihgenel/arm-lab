@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -215,7 +216,7 @@ def test_only_the_tab_with_control_may_check(worker, jobs, make):
 )
 def test_a_check_that_fails_says_why(api, make, monkeypatch, answer, status, text):
     script = f"print({json.dumps(json.dumps(answer))})" if answer else "raise SystemExit(3)"
-    monkeypatch.setattr("armlab.web.mergecheck.MergeCheck.COMMAND", ("-c", script))
+    monkeypatch.setattr("armlab.web.mergecheck.MergeCheck.COMMAND", (sys.executable, "-c", script))
     reply = api.post(CHECK, json={"datasets": [make("a"), make("b")]})
     assert reply.status_code == status and text in reply.json()["error"]
 

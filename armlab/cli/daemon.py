@@ -244,7 +244,7 @@ def _start(args: argparse.Namespace) -> int:
             return 0
         print(f"error: something else answers on port {port}; pass --port", file=sys.stderr)
         return 1
-    cmd = [sys.executable, "-m", "armlab.agent", "--port", str(port)]
+    cmd = [*oscompat.module_command("armlab.agent"), "--port", str(port)]
     if entry is not None:
         cmd += ["--device", str(entry.path)]
     if mock_setup:

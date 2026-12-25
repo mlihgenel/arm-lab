@@ -136,6 +136,12 @@ def _process_record(pid: int) -> tuple[str, str] | bool:
     return (" ".join(fields[1:6]), fields[6].strip())
 
 
+def module_command(name: str) -> list[str]:
+    """The command that runs module ``name`` with this Python and this arm-lab, whatever the
+    current folder holds (:mod:`armlab.run_module`). Its arguments come after it."""
+    return [sys.executable, str(Path(__file__).with_name("run_module.py")), name]
+
+
 def process_identity(pid: int, command_fragment: str) -> str | None:
     """Identify a live process. On POSIX also require the expected command and arguments."""
     record = _process_record(pid)

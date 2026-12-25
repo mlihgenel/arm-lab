@@ -6,7 +6,6 @@ import contextlib
 import logging
 import shutil
 import subprocess
-import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -273,7 +272,11 @@ class JobManager:
                 return
 
     def _spawn(self, record: dict[str, Any]) -> None:
-        command = [sys.executable, "-m", "armlab.jobs.runner", record["id"], str(self.store.folder)]
+        command = [
+            *oscompat.module_command("armlab.jobs.runner"),
+            record["id"],
+            str(self.store.folder),
+        ]
         proc = self._procs[record["id"]] = oscompat.detached_popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )

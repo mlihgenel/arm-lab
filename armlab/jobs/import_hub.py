@@ -15,7 +15,7 @@ from pathlib import Path
 
 from armlab import dataset_import as imp
 from armlab import dataset_revision as revision
-from armlab import hub, recording
+from armlab import hub, oscompat, recording
 from armlab.transfer_files import SIDECARS
 
 IDLE_SECONDS = 120
@@ -124,7 +124,7 @@ def snapshot(stage, repo, sha, names, repo_type="dataset"):
 
 def _download(ctx, stage, repo, sha, sizes, repo_type="dataset"):
     # Use a stoppable process. A timed-out thread could keep writing into a removed folder.
-    command = [sys.executable, "-m", "armlab.jobs.import_hub"]
+    command = [*oscompat.module_command("armlab.jobs.import_hub")]
     # Xet can cache chunks outside the monitored directory before assembling a file.
     env = dict(os.environ, HF_HUB_DISABLE_XET="1")
     with ctx.child(command, stdin=subprocess.PIPE, env=env) as child:

@@ -33,6 +33,7 @@ from armlab import (
     calibsession,
     cameradetect,
     camerasetup,
+    oscompat,
     paths,
     portsetup,
     serialports,
@@ -124,7 +125,7 @@ def probe_camera(draft: camerasetup.CameraDraft) -> tuple[bytes, dict[str, Any]]
     )
     try:
         done = subprocess.run(
-            [sys.executable, "-m", "armlab.setupmode", "--probe", request],
+            [*oscompat.module_command("armlab.setupmode"), "--probe", request],
             capture_output=True,
             text=True,
             timeout=PROBE_TIMEOUT_S - 1,

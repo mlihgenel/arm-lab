@@ -14,7 +14,6 @@ import math
 import os
 import random
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
@@ -24,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from armlab import oscompat
 from armlab.config import ArmConfig, CameraConfig
 from armlab.hw import lerobot_compat
 from armlab.hw.base import (
@@ -117,7 +117,7 @@ class SimArm:
         if command is not None:
             self._command = list(command)
         else:
-            self._command = [sys.executable, "-m", "armlab.sim.server"]
+            self._command = [*oscompat.module_command("armlab.sim.server")]
             for cam_name, cam_cfg in self._camera_cfgs.items():
                 self._command += [
                     "--camera",

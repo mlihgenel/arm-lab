@@ -10,7 +10,6 @@ import contextlib
 import logging
 import os
 import subprocess
-import sys
 import threading
 import time
 import uuid
@@ -21,7 +20,7 @@ from typing import Any, Literal
 
 import numpy as np
 
-from armlab import policy_server
+from armlab import oscompat, policy_server
 from armlab.hw.base import JOINTS, Positions
 from armlab.motion import limit_step, smoothstep
 
@@ -83,11 +82,11 @@ class ChunkPlayer:
 
 
 def model_command(folder: str | Path) -> list[str]:
-    return [sys.executable, "-m", "armlab.policy_server", "--model", str(folder)]
+    return [*oscompat.module_command("armlab.policy_server"), "--model", str(folder)]
 
 
 def fake_command(fault: str | None = None) -> list[str]:
-    command = [sys.executable, "-m", "armlab.policy_server", "--fake"]
+    command = [*oscompat.module_command("armlab.policy_server"), "--fake"]
     return command + (["--fault", fault] if fault else [])
 
 

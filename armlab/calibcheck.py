@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from armlab import oscompat
 from armlab.hw.base import JOINTS, TICKS_PER_TURN
 
 FIELDS = ("homing_offset", "range_min", "range_max")  # what LeRobot's is_calibrated compares
@@ -147,7 +148,7 @@ def read(role: str, port: str, usb_serial: str | None, timeout: float) -> Calibr
     request = json.dumps({"role": role, "port": port, "usb_serial": usb_serial})
     try:
         done = subprocess.run(
-            [sys.executable, "-m", "armlab.calibcheck", request],
+            [*oscompat.module_command("armlab.calibcheck"), request],
             capture_output=True,
             text=True,
             timeout=timeout,
