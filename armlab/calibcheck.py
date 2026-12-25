@@ -13,6 +13,7 @@ instead of blocking the setup page.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -167,9 +168,9 @@ def read(role: str, port: str, usb_serial: str | None, timeout: float) -> Calibr
     return reply["motors"]
 
 
-def load_file(path: Path) -> Calibration:
+def load_bytes(raw: bytes) -> Calibration:
     """A LeRobot calibration file: ``{joint: {"id", "drive_mode", "homing_offset", ...}}``."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict) or not data:
         raise ValueError("not a calibration file")
     out: Calibration = {}
@@ -183,6 +184,11 @@ def load_file(path: Path) -> Calibration:
                 raise ValueError(f"{joint}: {f} is missing or not a whole number")
             out[joint][f] = v
     return out
+
+
+def load_file(path: Path) -> Calibration:
+    """A LeRobot calibration file: ``{joint: {"id", "drive_mode", "homing_offset", ...}}``."""
+    return load_bytes(path.read_bytes())
 
 
 def compare(motors: Calibration, folder: Path, role: str) -> list[dict[str, Any]]:
@@ -205,13 +211,16 @@ def compare_files(
         entry: dict[str, Any] = {
             "id": path.stem,
             "path": str(path),
+            "sha256": None,
             "match": False,
             "differs": None,
             "error": None,
             **facts,
         }
         try:
-            data = load_file(path)
+            raw = path.read_bytes()
+            entry["sha256"] = hashlib.sha256(raw).hexdigest()
+            data = load_bytes(raw)
         except (OSError, UnicodeError, ValueError) as exc:
             entry["error"] = str(exc)
             results.append(entry)

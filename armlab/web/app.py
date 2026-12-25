@@ -741,11 +741,15 @@ def _add_setup_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             body = await body_of(request)
         except WizardError as exc:
             return _json({"ok": False, "error": str(exc)}, 400)
+        sha256 = body.get("sha256")
+        if sha256 is not None and not isinstance(sha256, str):
+            return _json({"ok": False, "error": "sha256 must be a string"}, 400)
         return await wizard_answer(
             "write_calibration_file",
             str(body.get("role", "")),
             str(body.get("id", "")),
             None if body.get("path") is None else str(body["path"]),
+            sha256,
         )
 
     @app.post("/api/setup/save")

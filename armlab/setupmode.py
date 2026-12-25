@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import hashlib
 import json
 import logging
 import platform
@@ -981,7 +982,11 @@ class Wizard:
         return known[0]
 
     def write_calibration_file(
-        self, role: str, calib_id: str, path: str | None = None
+        self,
+        role: str,
+        calib_id: str,
+        path: str | None = None,
+        sha256: str | None = None,
     ) -> dict[str, Any]:
         """K3a, "Write <id> to the motors": the file's values go to the motors and are read back.
         The follower goes limp while its torque is off."""
@@ -997,9 +1002,15 @@ class Wizard:
 
         port = self._arm(role)
         source = self._file_to_write(role, calib_id, path)
+        want_sha = sha256.strip().lower() if isinstance(sha256, str) and sha256.strip() else None
         try:
-            data = json.loads(Path(source).read_text(encoding="utf-8"))
-            calibcheck.load_file(Path(source))  # every joint has its fields
+            raw = Path(source).read_bytes()
+            if want_sha is not None and hashlib.sha256(raw).hexdigest() != want_sha:
+                raise WizardError(
+                    f"{source} changed after it was read: read the arm again before writing it."
+                )
+            data = json.loads(raw.decode("utf-8"))
+            calibcheck.load_bytes(raw)  # every joint has its fields
             calibration = {
                 j: {
                     k: int(v[k])
@@ -1007,7 +1018,9 @@ class Wizard:
                 }
                 for j, v in data.items()
             }
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except WizardError:
+            raise
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise WizardError(f"{source} is not a calibration file: {exc}") from exc
         go_on()
         if self._release_failed or (

@@ -972,6 +972,52 @@ def test_a_name_that_two_files_have_is_not_guessed(wizard, bench, dirs):
     assert wizard.write_calibration_file("follower", "same")["written"]
 
 
+def test_writing_a_file_that_changed_after_reading_is_refused(client, wizard, bench, dirs):
+    from tests.test_calibcheck import write
+
+    find_both(wizard)
+    stale = {j: {**v, "range_max": v["range_max"] - 50} for j, v in bench.MOTORS.items()}
+    write(dirs / "calib", "follower", "f1", stale)
+    listed = client.post("/api/setup/calibration/check", json={"role": "follower"}).json()["files"]
+    assert len(listed) == 1
+    entry = listed[0]
+    assert isinstance(entry.get("sha256"), str) and len(entry["sha256"]) == 64
+
+    # File changes on disk after the user saw it and opened the confirmation dialog.
+    tampered = {j: {**v, "range_max": v["range_max"] - 90} for j, v in bench.MOTORS.items()}
+    write(dirs / "calib", "follower", "f1", tampered)
+
+    refused = client.post(
+        "/api/setup/calibration/write",
+        json={"role": "follower", "id": "f1", "path": entry["path"], "sha256": entry["sha256"]},
+    )
+    assert refused.status_code == 400
+    assert "changed" in refused.json()["error"].lower()
+    assert "follower" not in bench.written
+
+    # Re-reading gets the new digest, and writing with it succeeds.
+    fresh = client.post("/api/setup/calibration/check", json={"role": "follower"}).json()["files"][
+        0
+    ]
+    assert fresh["sha256"] != entry["sha256"]
+    ok = client.post(
+        "/api/setup/calibration/write",
+        json={"role": "follower", "id": "f1", "path": fresh["path"], "sha256": fresh["sha256"]},
+    )
+    assert ok.status_code == 200 and ok.json()["written"]
+    assert (
+        bench.written["follower"]["shoulder_pan"]["range_max"]
+        == bench.MOTORS["shoulder_pan"]["range_max"] - 90
+    )
+
+    # An older panel that sends no sha256 still works.
+    old_panel = client.post(
+        "/api/setup/calibration/write",
+        json={"role": "follower", "id": "f1", "path": fresh["path"]},
+    )
+    assert old_panel.status_code == 200 and old_panel.json()["written"]
+
+
 @pytest.mark.parametrize("step", ["open", "prepare"])
 def test_an_emergency_stop_keeps_a_file_from_being_written(wizard, bench, dirs, monkeypatch, step):
     """The stop is answered only when nothing touches the arm any more, and nothing is written."""

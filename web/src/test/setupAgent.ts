@@ -5,7 +5,7 @@ import { json, robot } from "./panel";
 
 export const port = (name: string) => ({ device: `/dev/${name}`, serial: `S${name}`, description: "USB serial" });
 export const found = (name: string, width: number) => ({ name, path: `/dev/${name}`, width, height: 480, fps: 30, fourcc: "MJPG", label: "Webcam", image: "data:image/jpeg;base64,AA==", lerobot: { ok: true, error: null } });
-export const files = (...all: [string, boolean][]): CalibFile[] => all.map(([id, match]) => ({ id, match, path: `/calib/${id}.json`, error: null, differs: match ? 0 : 3, source: "lerobot", in_place: true }));
+export const files = (...all: [string, boolean][]): CalibFile[] => all.map(([id, match]) => ({ id, match, path: `/calib/${id}.json`, sha256: `sha-${id}`, error: null, differs: match ? 0 : 3, source: "lerobot", in_place: true }));
 export const profile = { name: "lab", robot: { id: "f7" }, teleop: { id: "l7" }, calibration_dir: "/data/calib", cameras: { front: { path: "/dev/video0", width: 640, height: 480, fps: 30 } } };
 
 export function setupAgent() {

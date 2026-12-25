@@ -18,7 +18,7 @@ export interface Camera {
   key: number; auto: boolean; name: string; path: string; width: number; height: number; fps: number; fourcc: string | null;
   label: string; lerobot: { ok: boolean | null; error: string | null } | null; image: string; facts: Facts | null; error: string; busy: boolean;
 }
-export interface CalibFile { id: string; path: string; match: boolean; error: string | null; differs: number; source?: string; legacy?: boolean; in_place?: boolean }
+export interface CalibFile { id: string; path: string; sha256?: string | null; match: boolean; error: string | null; differs: number; source?: string; legacy?: boolean; in_place?: boolean }
 export interface Check { files: CalibFile[]; matches: string[] }
 export interface Files { dir: string; extra: string[]; follower: string[]; leader: string[]; follower_in_use?: string[]; leader_in_use?: string[] }
 export interface Device { name: string; valid: boolean; same_arms: boolean; ids?: string[]; cameras?: string[] }

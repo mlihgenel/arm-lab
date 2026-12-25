@@ -200,12 +200,17 @@ export async function checkArm(role: Role) {
   if (check) await checkSpan();
 }
 /** The follower goes limp while values are written: the page asks first. */
-export async function writeFile(role: Role, { id, path }: Pick<CalibFile, "id" | "path">) {
+export async function writeFile(role: Role, { id, path, sha256 }: Pick<CalibFile, "id" | "path" | "sha256">) {
   if (get().writing[role]) return;
   const mine = session;
   arm("writing", role, true);
   arm("checkError", role, "");
-  const written = await send<object>("calibration/write", { role, id, path }, 60_000, (why) => arm("checkError", role, why));
+  const written = await send<object>(
+    "calibration/write",
+    { role, id, path, ...(sha256 ? { sha256 } : {}) },
+    60_000,
+    (why) => arm("checkError", role, why),
+  );
   if (mine !== session) return;
   arm("writing", role, false);
   if (written) await checkArm(role);
