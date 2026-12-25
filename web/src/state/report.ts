@@ -14,7 +14,8 @@ const KEYS: [string, string][] = [
   ["(?<![A-Za-z0-9_-])([A-Za-z0-9]+(?:Token|Key|Secret|Password|Passwd|Cookie|Authorization))", "g"],
 ];
 const GAP = "\\s{0,8}"; // bounded: a long empty stretch would be searched again from each of its places
-const QUOTED_END = "(?=$|[\\s,;}\\])&])";
+// A value may go over some lines, but not into the next part of the report. A quote before a word opens another value.
+const QUOTED_END = "(?!\\w)", NEXT_LINE = "\\n(?!## |- )";
 const QUOTED_PATHS: [RegExp, string][] = [
   // In quotes a folder can have spaces, UNC prefixes, or the other quote mark.
   [new RegExp(`"(?:~?/(?!${SYSTEM})|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\"\\n]+\\\\)[^"\\n]*"`, "g"), '"…"'],
@@ -22,10 +23,12 @@ const QUOTED_PATHS: [RegExp, string][] = [
 ];
 const SECRETS: [RegExp, string][] = [
   // Whole Cookie / Set-Cookie header line (may contain commas, spaces, or quoted values).
-  [/(?<![A-Za-z0-9_-])((?:set-)?cookie[ \t]*:[ \t]*)(?!…)[^\r\n]+/gi, "$1…"],
+  [/(?<![A-Za-z0-9_-])((?:set-)?cookie[ \t]*[:=][ \t]*)(?!…)[^\r\n]+/gi, "$1…"],
   ...KEYS.flatMap(([key, flags]): [RegExp, string][] => [
-    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})"(?:\\\\[^]|[^"\\\\\\n]|\\n(?!\\n|## |- ))*"${QUOTED_END}`, flags), "$1$2…"],
-    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})'(?:\\\\[^]|[^'\\\\\\n]|\\n(?!\\n|## |- ))*'${QUOTED_END}`, flags), "$1$2…"],
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})"(?:\\\\[^]|[^"\\\\\\n]|${NEXT_LINE})*"${QUOTED_END}`, flags), "$1$2…"],
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})'(?:\\\\[^]|[^'\\\\\\n]|${NEXT_LINE})*'${QUOTED_END}`, flags), "$1$2…"],
+    // No end of it is found: the rest of the line goes.
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})["'][^\\n]+`, flags), "$1$2…"],
   ]),
   [/\bhf_[A-Za-z0-9]+/g, "hf_…"],
   [/\b(Bearer|Basic)[ \t]+\S+/gi, "$1 …"],

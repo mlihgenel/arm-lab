@@ -132,3 +132,12 @@ test("four-part versions in the report's Versions section stay readable while IP
   expect(made).toContain("python 3.12.1.0");
   expect(made).not.toContain("10.20.30.40");
 });
+test.each([
+  'password="my SECRET".', '<a token="x SECRET">', 'token="x\nSECRET".', 'password="a SECRET', 'password="a "SECRET z"',
+  'key="-----BEGIN\nDEK: 1\n\nSECRET\n-----END"', `{'Cookie': 'a="1 SECRET"; c=SECRET'}`, "cookie=a=1; b=SECRET",
+])("whatever follows a quoted value, nothing of it stays: %j", (said) => {
+  expect(scrub(said)).not.toContain("SECRET");
+});
+test("what stands beside a quoted value stays", () => {
+  expect(scrub('{"token": "a b", "state": "IDLE"}')).toBe('{"token": …, "state": "IDLE"}');
+});
