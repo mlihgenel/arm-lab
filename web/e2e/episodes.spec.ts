@@ -1,0 +1,82 @@
+import type { Page } from "@playwright/test";
+import { expect, test, type Agent } from "./agent";
+
+const LENGTHS = [20, 30, 150];
+
+/** The frame of the shared file that a camera shows, by its grey (tests/episode_fixture.py). */
+const shown = (page: Page) => page.evaluate(() => [...document.querySelectorAll("video")].map((video) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 8, height: 8 });
+  const pen = canvas.getContext("2d")!;
+  pen.drawImage(video, 0, 0, 8, 8);
+  return pen.getImageData(4, 4, 1, 1).data[0]!;
+}));
+const grey = (frame: number, camera: number) => 16 + (frame * 7 + camera * 100) % 208;
+const slider = (page: Page) => page.getByRole("slider", { name: "Time" });
+async function bothShow(page: Page, frame: number, before: number) {
+  await expect(slider(page)).toHaveValue(String(frame));
+  await expect(async () => {
+    const greys = await shown(page);
+    expect(greys).toHaveLength(2);
+    greys.forEach((level, camera) => expect(Math.abs(level - grey(before + frame, camera))).toBeLessThan(4));
+  }).toPass({ timeout: 5000 });
+}
+
+async function open(page: Page, agent: Agent, episode: number) {
+  test.skip(!agent.dataset("pencil", LENGTHS), "LeRobot's packages are not installed");
+  const listed = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/datasets");
+  await page.goto(agent.link());
+  await page.getByText("You have control").waitFor();
+  await page.goto(`http://127.0.0.1:${agent.port}/next#/record`);
+  const { datasets } = await (await listed).json() as { datasets: { dataset_id: string }[] };
+  await page.goto(`http://127.0.0.1:${agent.port}/next#/datasets/${encodeURIComponent(datasets[0]!.dataset_id)}/episodes/${episode}`);
+  await expect(page.locator("video")).toHaveCount(2, { timeout: 30_000 });
+}
+
+test("both cameras, the time and the charts show the same frame of the right episode", async ({ page, agent }) => {
+  await open(page, agent, 2);
+  await bothShow(page, 0, 20);
+  await slider(page).press("End");
+  await bothShow(page, 29, 20);
+  for (const frame of [28, 27, 26]) {
+    await slider(page).press("ArrowLeft");
+    await bothShow(page, frame, 20);
+  }
+  await expect(page.getByRole("figure", { name: "Gripper" })).toContainText("26.0%"); // the command is the frame number
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("heading", { name: "Episode 3" })).toBeVisible();
+  await expect(page.locator("video")).toHaveCount(2, { timeout: 30_000 });
+  await bothShow(page, 0, 50);
+});
+
+test("an episode plays at its speed, stays together and stops at its end", async ({ page, agent }) => {
+  await open(page, agent, 3);
+  await page.locator("video").nth(1).evaluate((video: HTMLVideoElement) => new Promise((done) => {
+    if (video.readyState >= 4) done(0); else video.addEventListener("canplaythrough", done, { once: true });
+  }));
+  const began = Date.now();
+  await page.keyboard.press("k");
+  const apart: number[] = [];
+  while (await slider(page).inputValue() !== "149") {
+    apart.push(await page.evaluate(() => {
+      const [one, two] = document.querySelectorAll("video");
+      return Math.abs(one!.currentTime - two!.currentTime);
+    }));
+    expect(Date.now() - began).toBeLessThan(15_000);
+  }
+  const took = (Date.now() - began) / 1000;
+  expect(took).toBeGreaterThan(4.5);
+  expect(took).toBeLessThan(8); // 5 s
+  expect(apart.toSorted((a, b) => a - b)[Math.floor(apart.length * 0.9)]).toBeLessThan(0.1);
+  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+  await bothShow(page, 149, 50);
+});
+
+test("nothing is wider than a small window, and E-STOP stays in reach", async ({ page, agent }, info) => {
+  await open(page, agent, 2);
+  await page.setViewportSize({ width: 500, height: 850 });
+  await bothShow(page, 0, 20);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(500);
+  await page.screenshot({ path: info.outputPath("narrow.png"), fullPage: true });
+  await page.getByRole("figure", { name: "Gripper" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "E-STOP" })).toBeInViewport();
+});

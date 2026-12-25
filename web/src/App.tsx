@@ -19,6 +19,7 @@ import { DialogSafety } from "./ui";
 import css from "./App.module.css";
 
 const Editor = lazy(() => import("./pages/scenes/Editor"));
+const Episodes = lazy(() => import("./pages/episodes/Episodes"));
 const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/dev/Gallery")) : null;
 
 export function App() {
@@ -26,6 +27,7 @@ export function App() {
   const access = usePanel((panel) => panel.access);
   const edited = page === "scenes" && parts[0] === "edit" ? parts[1] : undefined;
   const floats = useWidth(900) && (STAGE_PAGES.includes(page) || edited !== undefined);
+  const watched = page === "datasets" && parts[0] && parts[1] === "episodes" ? parts : undefined;
   useSpaceIsEstop();
   useWatchRecording();
   useWatchModel();
@@ -52,7 +54,7 @@ export function App() {
           <TopBar page={page} floating={floats} />
           <RecordingSounds />
           <Banners floating={floats} />
-          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : <NotYet page={page} />}
+          {STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : <NotYet page={page} />}
         </main>
       </div>
     </DialogSafety>

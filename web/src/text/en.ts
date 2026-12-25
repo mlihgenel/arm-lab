@@ -1,5 +1,8 @@
+import { episodes } from "./episodes";
+
 // Every word of the panel. Components have no text of their own.
 export const text = {
+  episodes,
   title: "arm-lab",
   pages: {
     home: "Home", operate: "Operate", record: "Record", run: "Run", datasets: "Datasets",

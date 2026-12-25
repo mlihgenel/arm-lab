@@ -299,6 +299,21 @@ Every dataset is checked when its session closes: episode and frame counts, join
 not numbers, and the number of frames in every video. A video with more frames than its episodes
 is how datasets recorded before the re-record fix show that problem.
 
+### Watch the episodes
+
+The new panel (`/next`) plays the recorded episodes of a dataset: the video of every camera, the arm
+in 3D, and one chart for each joint with the command (`action`) and the measured position
+(`observation.state`). All of them show the same frame; drag in a chart or on the time line to go
+to another. `K` plays and pauses, `←` and `→` go one frame, with Shift one second, `↑` and `↓` to
+another episode. Space stays the emergency stop. The list marks episodes with a timing problem, a
+missing file, or an arm or gripper that never moved.
+
+Nothing in the dataset is changed. LeRobot keeps several episodes in one video file, so the agent
+first cuts the chosen one into a small clip (at most 640 px wide), which takes a few seconds the
+first time; the arm and the charts play meanwhile. Clips are kept in the state folder, at most
+500 MB. While a recording runs no new clip is made, and the dataset being recorded opens only
+afterwards. This needs LeRobot's dataset packages on the agent's computer.
+
 ### Continue a dataset, delete one
 
 Select a dataset on the Datasets page. If multiple rows have the same name, the list shows their

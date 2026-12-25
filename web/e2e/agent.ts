@@ -3,7 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test as base } from "@playwright/test";
 
 const bin = process.env.ARMLAB_BIN ?? join(import.meta.dirname, "../../.venv/bin/armlab");
@@ -58,6 +58,15 @@ export class Agent {
   link(path: "/next" | "/" = "/next") {
     const url = execFileSync(bin, ["panel", "--port", `${this.port}`, "--url"], { env: this.env, encoding: "utf8" }).trim();
     return url.replace(/\/(#pair=)/, `${path}$1`);
+  }
+  /** A dataset with two cameras, made as in the Python tests. False without LeRobot's packages. */
+  dataset(name: string, lengths: number[]): boolean {
+    const make = `import sys; from pathlib import Path; from tests.episode_fixture import make_dataset; make_dataset(Path(sys.argv[1]), (${lengths.join(", ")},))`;
+    const run = { cwd: join(import.meta.dirname, "../.."), stdio: "ignore" as const };
+    const python = join(dirname(bin), "python");
+    try { execFileSync(python, ["-c", "import av, pyarrow, pytest"], run); } catch { return false; }
+    execFileSync(python, ["-c", make, join(this.home, "data/datasets", name)], run);
+    return true;
   }
   clean() { rmSync(this.home, { recursive: true, force: true }); }
 }

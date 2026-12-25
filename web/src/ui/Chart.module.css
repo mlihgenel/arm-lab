@@ -1,0 +1,14 @@
+.chart { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; }
+.head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 16px; }
+.title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.values { display: flex; gap: 10px; color: var(--muted); font: 500 12px/16px var(--mono); font-variant-numeric: tabular-nums; }
+.values span { display: inline-flex; align-items: center; gap: 4px; }
+.key { width: 8px; height: 2px; border-radius: 1px; background: var(--ink); }
+.key[data-tone="accent"] { background: var(--chart-accent); }
+.body { display: flex; gap: 6px; height: 72px; }
+.plot { position: relative; flex: 1; min-width: 0; border-radius: 8px; background: var(--inset); cursor: crosshair; touch-action: pan-y; }
+.plot svg { position: absolute; inset: 6px 0; width: 100%; height: calc(100% - 12px); overflow: visible; }
+.plot path { fill: none; stroke: var(--ink); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.plot path[data-tone="accent"] { stroke: var(--chart-accent); }
+.scale { display: flex; flex: none; flex-direction: column; justify-content: space-between; width: 36px; color: var(--muted); font: 500 12px/14px var(--mono); text-align: right; }
+.cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent-text); pointer-events: none; }

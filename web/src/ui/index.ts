@@ -1,3 +1,4 @@
+export { Chart, type Series } from "./Chart";
 export { Button } from "./Button";
 export { CheckList, type CheckItem } from "./CheckList";
 export { Dialog, DialogSafety } from "./Dialog";
