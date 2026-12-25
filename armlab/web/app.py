@@ -64,7 +64,7 @@ from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import live, page
+from armlab.web import episodes, live, page
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -355,7 +355,7 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check"):
+        for name in ("merge_check", "scene_check", "clips"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
@@ -378,7 +378,12 @@ def content_security_policy(html: str) -> str:
 
 def next_security_policy() -> str:
     """The new panel (web/) is compiled: it needs neither inline scripts nor 'unsafe-eval'."""
-    return _policy("script-src 'self'")
+    return "; ".join(
+        [
+            _policy("script-src 'self'"),
+            "media-src 'self' blob:",  # episode clips, fetched with the tab's credential
+        ]
+    )
 
 
 def _policy(scripts: str) -> str:
@@ -1964,6 +1969,7 @@ def create_app(
         _add_training_routes(app, runtime, jobs)
         _add_model_routes(app, runtime, jobs)
         _add_evaluation_routes(app, runtime, jobs)
+    app.state.clips = episodes.add_routes(app, runtime)
     _add_replay_routes(app, runtime)
     _add_setup_routes(app, runtime)
     _add_settings_routes(app, runtime)

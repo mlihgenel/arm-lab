@@ -690,6 +690,18 @@ class Worker:
         ):
             raise DatasetConflict("select the writable dataset explicitly")
 
+    def dataset_path(self, dataset_id: str) -> Path:
+        """The folder of a listed dataset, to read it. FileNotFoundError when there is none;
+        DatasetConflict while it is being recorded (its files are half written). Any thread."""
+        for row in self.datasets():
+            if row["dataset_id"] != dataset_id or row["linked"]:
+                continue
+            active = (self.recording_dataset() or "").casefold()
+            if active and row["root_kind"] == "write" and row["name"].casefold() == active:
+                raise DatasetConflict("This dataset is being recorded. Open it afterwards.")
+            return Path(row["path"])
+        raise FileNotFoundError(dataset_id)
+
     def recording_dataset(self) -> str | None:
         """The dataset being recorded, or just being opened for recording. Any thread."""
         return self._opening or self.snapshot().job.dataset

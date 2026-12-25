@@ -1,0 +1,292 @@
+"""Read one recorded dataset's episodes (LeRobot v3.0). Nothing here writes to it.
+
+A video file holds several episodes one after the other, so an episode is a time range in a
+file, never a file of its own. Everything read here may have been edited by hand or damaged:
+a problem is reported as an :class:`EpisodeError` whose text is safe to show in the panel.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from armlab.episodechecks import GRIPPER
+from armlab.hw.lerobot_compat import INSTALL_HINT
+from armlab.recording import read_sidecar
+from armlab.replay import origin
+
+MAX_POINTS = 600  # per joint graph
+PAGE = 50
+VIDEO_PREFIX = "observation.images."
+DAMAGED_TABLE = "The episode table is damaged. Run a dataset repair."
+# What LeRobot's own templates use. A format width could ask for gigabytes.
+FIELD = re.compile(r"\{(chunk_index|file_index|video_key)(:0?\dd)?\}")
+
+
+class EpisodeError(Exception):
+    """Why this dataset or episode cannot be shown."""
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One episode's part of a shared video file, in seconds on that file's timeline."""
+
+    file: Path
+    start: float
+    end: float
+    frames: int
+    fps: float
+    episode: int = 0
+
+
+def _parquet():
+    try:
+        import pyarrow.parquet
+    except ImportError as exc:
+        raise EpisodeError(f"Viewing episodes needs LeRobot's packages: {INSTALL_HINT}") from exc
+    return pyarrow.parquet
+
+
+def _info(root: Path) -> dict[str, Any]:
+    try:
+        info = json.loads((root / "meta/info.json").read_text(encoding="utf-8"))
+        if info.get("robot_type") == "mock":
+            raise EpisodeError("Recorded with the mock arm: there is no video and no joint data.")
+        version, fps = str(info["codebase_version"]), info["fps"]
+        if isinstance(fps, bool) or not isinstance(fps, int | float):
+            raise ValueError
+        if not isinstance(info["features"], dict) or not 0 < fps < math.inf:
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EpisodeError("meta/info.json is missing or unreadable.") from exc
+    if not version.startswith("v3."):
+        raise EpisodeError(f"Dataset format {version} is not supported (only v3.0).")
+    return info
+
+
+def _cameras(info: dict[str, Any]) -> list[str]:
+    return [
+        key.removeprefix(VIDEO_PREFIX)
+        for key, value in info["features"].items()
+        if key.startswith(VIDEO_PREFIX)
+        and isinstance(value, dict)
+        and value.get("dtype") == "video"
+    ]
+
+
+def _joints(info: dict[str, Any]) -> list[str]:
+    names = _dict(info["features"].get("action")).get("names")
+    return [str(name) for name in names] if isinstance(names, list) else []
+
+
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _rows(root: Path) -> list[dict[str, Any]]:
+    """The episode table, without the per-episode statistics columns."""
+    pq = _parquet()
+    rows: list[dict] = []
+    files = sorted(root.glob("meta/episodes/chunk-*/file-*.parquet"))
+    for file in files:
+        try:
+            names = [n for n in pq.read_schema(file).names if not n.startswith("stats/")]
+            rows += pq.read_table(file, columns=names).to_pylist()
+        except Exception as exc:  # pyarrow raises its own types for a damaged file
+            raise EpisodeError(DAMAGED_TABLE) from exc
+    if not files:
+        raise EpisodeError("No episode has been saved yet.")
+    for row in rows:
+        if type(row.get("episode_index")) is not int or type(row.get("length")) is not int:
+            raise EpisodeError(DAMAGED_TABLE)
+        if row["episode_index"] < 0 or row["length"] < 1:
+            raise EpisodeError(DAMAGED_TABLE)
+    return sorted(rows, key=lambda r: r["episode_index"])
+
+
+def _row(root: Path, index: int) -> dict[str, Any]:
+    for row in _rows(root):
+        if row["episode_index"] == index:
+            return row
+    raise EpisodeError(f"There is no episode {index}.")
+
+
+def _file(root: Path, info: dict, template_key: str, row: dict, prefix: str, **extra) -> Path:
+    """A data or video file named by the dataset's own template, inside the dataset only."""
+    try:
+        template = str(info[template_key])
+        if re.search(r"[{}]", FIELD.sub("", template)):
+            raise ValueError
+        name = template.format(
+            chunk_index=row[f"{prefix}chunk_index"],
+            file_index=row[f"{prefix}file_index"],
+            **extra,
+        )
+        base = root.resolve()
+        path = (base / name).resolve()
+        if not path.is_relative_to(base):
+            raise ValueError
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError) as exc:
+        raise EpisodeError("The dataset names a file that cannot be used.") from exc
+    return path
+
+
+def _data_file(root: Path, info: dict, row: dict) -> Path:
+    return _file(root, info, "data_path", row, "data/")
+
+
+def _video_file(root: Path, info: dict, row: dict, camera: str) -> Path:
+    key = VIDEO_PREFIX + camera
+    return _file(root, info, "video_path", row, f"videos/{key}/", video_key=key)
+
+
+def _notes(root: Path) -> dict[int, dict]:
+    """What was noted about each episode while it was recorded."""
+    entries = read_sidecar(root).get("episodes")
+    return {
+        e["index"]: e
+        for e in (entries if isinstance(entries, list) else [])
+        if isinstance(e, dict) and type(e.get("index")) is int
+    }
+
+
+def _summary(root: Path, info: dict, row: dict, note: dict) -> dict[str, Any]:
+    index, length = row["episode_index"], row["length"]
+    problems = ["timing"] if note.get("timing_ok") is False else []
+    still, joints = note.get("still_joints"), _joints(info)
+    if isinstance(still, list):
+        body = [name for name in joints if name != GRIPPER]
+        if body and all(name in still for name in body):
+            problems.append("arm_still")
+        if GRIPPER in still:
+            problems.append("gripper_still")
+    try:
+        files = [_data_file(root, info, row)]
+        files += [_video_file(root, info, row, c) for c in _cameras(info)]
+        if not all(f.is_file() for f in files):
+            problems.append("missing_file")
+    except EpisodeError:
+        problems.append("missing_file")
+    tasks, success = row.get("tasks"), _dict(note.get("sim")).get("success")
+    return {
+        "index": index,
+        "length": length,
+        "duration_s": round(length / float(info["fps"]), 2),
+        "task": str(tasks[0]) if isinstance(tasks, list) and tasks else "",
+        "problems": problems,
+        "success": success if isinstance(success, bool) else None,
+    }
+
+
+def list_episodes(root: str | Path, offset: int = 0, limit: int = PAGE) -> dict[str, Any]:
+    root = Path(root)
+    info = _info(root)
+    rows = _rows(root)
+    notes = _notes(root)
+    return {
+        "total": len(rows),
+        "offset": offset,
+        "fps": float(info["fps"]),
+        "cameras": _cameras(info),
+        "quality_known": bool(notes),
+        "episodes": [
+            _summary(root, info, row, notes.get(row["episode_index"], {}))
+            for row in rows[offset : offset + limit]
+        ],
+    }
+
+
+def _thin(count: int) -> list[int]:
+    if count <= MAX_POINTS:
+        return list(range(count))
+    return [round(i * (count - 1) / (MAX_POINTS - 1)) for i in range(MAX_POINTS)]
+
+
+def _numbers(vector) -> list[float | None]:
+    return [round(float(v), 3) if math.isfinite(v) else None for v in vector]
+
+
+def _frames(root: Path, info: dict, row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Every frame of an episode: its times, and a row of joint values for each."""
+    pq = _parquet()
+    try:
+        table = pq.read_table(
+            _data_file(root, info, row),
+            columns=["timestamp", "action", "observation.state"],
+            filters=[("episode_index", "=", row["episode_index"])],
+        )
+        columns = [table.column(name).to_pylist() for name in table.column_names]
+        if not columns[0]:
+            raise EpisodeError("The joint data file has no frames for this episode.")
+        times = np.array(columns[0], dtype=float)
+    except EpisodeError:
+        raise
+    except Exception as exc:
+        raise EpisodeError("The joint data file is missing or damaged.") from exc
+    try:
+        action, state = (np.array(values, dtype=float) for values in columns[1:])
+        if action.ndim != 2 or action.shape != state.shape:
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise EpisodeError("Commands and measured positions are not of the same joints.") from exc
+    return times, action, state
+
+
+def episode_detail(root: str | Path, index: int) -> dict[str, Any]:
+    root = Path(root)
+    info = _info(root)
+    row = _row(root, index)
+    times, action, state = _frames(root, info, row)
+    picked = _thin(len(times))
+    names = _joints(info)
+    if len(names) != action.shape[1]:
+        names = [f"joint {i + 1}" for i in range(action.shape[1])]
+    note = _notes(root).get(index, {})
+    source, scene = origin(read_sidecar(root), note)
+    turn = scene.get("gripper_turn")
+    return {
+        **_summary(root, info, row, note),
+        "fps": float(info["fps"]),
+        "cameras": _cameras(info),
+        "joints": names,
+        "source": source,
+        "gripper_turn": turn if source == "sim" and type(turn) is int else 0,
+        "t": [round(float(t), 4) for t in times[picked]],
+        "action": [_numbers(row) for row in action[picked]],
+        "state": [_numbers(row) for row in state[picked]],
+    }
+
+
+def episode_frames(root: str | Path, index: int) -> bytes:
+    """Every frame as little-endian float32: the time, each joint's command, each joint's
+    measured position. A value that is missing is NaN."""
+    root = Path(root)
+    times, action, state = _frames(root, _info(root), _row(root, index))
+    return np.column_stack([times, action, state]).astype("<f4").tobytes()
+
+
+def video_segment(root: str | Path, index: int, camera: str) -> Segment:
+    root = Path(root)
+    info = _info(root)
+    if camera not in _cameras(info):
+        raise EpisodeError("This dataset has no video for that camera.")
+    row = _row(root, index)
+    file = _video_file(root, info, row, camera)
+    if not file.is_file():
+        raise EpisodeError("The video file is missing.")
+    prefix = f"videos/{VIDEO_PREFIX}{camera}/"
+    try:
+        start = float(row[prefix + "from_timestamp"])
+        end = float(row[prefix + "to_timestamp"])
+        frames = int(row["length"])
+        if not (0 <= start < end < float("inf")) or frames < 1:
+            raise ValueError
+    except (KeyError, ValueError, TypeError) as exc:
+        raise EpisodeError("The episode table has no usable video range.") from exc
+    return Segment(file, start, end, frames, float(info["fps"]), index)

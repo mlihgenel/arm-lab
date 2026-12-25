@@ -239,6 +239,9 @@ class SetupWorker:
     def delete_dataset(self, name: str, dataset_id: str | None = None) -> Path:
         raise FileNotFoundError(name)
 
+    def dataset_path(self, dataset_id: str) -> Path:
+        raise FileNotFoundError(dataset_id)
+
     def job_params(self, kind: str, dataset: str | None, params: dict) -> dict:
         raise ValueError("setup mode has no datasets")
 

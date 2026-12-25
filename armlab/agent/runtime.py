@@ -420,6 +420,10 @@ class AgentRuntime:
         with self.operation() as worker:
             return worker.delete_dataset(name, dataset_id)
 
+    def dataset_path(self, dataset_id: str) -> Path:
+        with self.operation() as worker:
+            return worker.dataset_path(dataset_id)
+
     def camera_jpeg(self) -> bytes | None:
         with self._lock:
             if self._wizard is not None or self._transitioning:
