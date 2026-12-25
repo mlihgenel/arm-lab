@@ -46,6 +46,7 @@ class AgentRuntime:
         on_mode_change: Callable[[paths.DeviceEntry | None, str, int], None] | None = None,
     ) -> None:
         self._lock = threading.Lock()
+        self._settings_lock = threading.Lock()
         self._worker = worker if worker is not None else SetupWorker(wizard)
         self._wizard = wizard
         self.entry = entry
@@ -625,14 +626,31 @@ class AgentRuntime:
             if not hasattr(worker, "device"):
                 raise RuntimeConflict("Device settings are unavailable.")
             result = settings.read(self.entry, worker.device, self.safety or worker.safety)
-            if self.sim:
-                result["device"].update(
-                    editable=False, reason="Simulation device settings are read-only."
-                )
+            file_reason = settings.refusal(self.entry)
+            if file_reason is not None:
+                live_reason = restart_reason = file_reason
             elif not self._managed:
-                result["device"].update(editable=False, reason="This agent cannot restart.")
-            elif reason := worker.setup_refusal():
-                result["device"].update(editable=False, reason=reason)
+                live_reason = restart_reason = "This agent cannot restart."
+            else:
+                live_reason = (
+                    worker.live_settings_refusal()
+                    if hasattr(worker, "live_settings_refusal")
+                    else worker.setup_refusal()
+                )
+                restart_reason = (
+                    "Simulation device settings are read-only."
+                    if self.sim
+                    else worker.setup_refusal()
+                )
+            if restart_reason is not None:
+                result["device"].update(editable=False, reason=restart_reason)
+            result["device"]["fields"] = {
+                key: {
+                    "needs": "live" if key in settings.LIVE else "reconnect",
+                    "locked": live_reason if key in settings.LIVE else restart_reason,
+                }
+                for key in sorted(settings.EDITABLE)
+            }
             result["storage"]["dataset_count"] = len(worker.datasets())
             return result
 
@@ -686,51 +704,104 @@ class AgentRuntime:
                 ) from exc
             return {"sim": self.sim}
 
+    def _save_live_settings(self, changes: dict, revision: str) -> dict:
+        self._require_managed()
+        with self._settings_lock:
+            with self.operation() as worker:
+                if self._switch.active and not self._switch.mine():
+                    raise RuntimeConflict("The arm is being switched. Wait a moment.")
+                entry = self.entry
+                if reason := settings.refusal(entry):
+                    raise RuntimeConflict(reason)
+                if hasattr(worker, "live_settings_refusal") and (
+                    reason := worker.live_settings_refusal()
+                ):
+                    raise RuntimeConflict(reason)
+                paused_jobs = False
+                if "datasets.write_root" in changes:
+                    if not self.jobs.pause_if_idle():
+                        raise RuntimeConflict(
+                            "Finish queued or running jobs before changing settings."
+                        )
+                    paused_jobs = True
+                try:
+                    backup, changed = settings.save_device(
+                        entry.path, changes, revision, before_write=None
+                    )
+                    if changed:
+                        new_device = config.load_device(entry.path)
+                        try:
+                            worker.apply_settings(new_device)
+                        except Exception as exc:
+                            if backup is not None:
+                                try:
+                                    settings.restore_backup(entry.path, backup)
+                                except Exception:
+                                    log.exception(
+                                        "could not restore device backup after failed live apply"
+                                    )
+                            raise RuntimeConflict(str(exc)) from exc
+                finally:
+                    if paused_jobs and not self._blocked and not self._closing:
+                        self.jobs.resume()
+                return {
+                    "backup": backup.name if backup else None,
+                    "changed": changed,
+                    "applied": "live",
+                }
+
     def save_settings(self, changes: dict, revision: str) -> dict:
+        if isinstance(changes, dict) and changes and not (changes.keys() - settings.LIVE):
+            return self._save_live_settings(changes, revision)
         if self.sim:
             raise RuntimeConflict("Simulation device settings are read-only.")
-        with self._settings_change():
-            entry = self.entry
-            if reason := settings.refusal(entry):
-                raise RuntimeConflict(reason)
-            stopped = False
+        with self._settings_lock:
+            with self._settings_change():
+                entry = self.entry
+                if reason := settings.refusal(entry):
+                    raise RuntimeConflict(reason)
+                stopped = False
 
-            def stop():
-                nonlocal stopped
-                if not self._stop_worker(self._worker):
-                    with self._lock:
-                        self._blocked = True
-                    raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
-                stopped = True
+                def stop():
+                    nonlocal stopped
+                    if not self._stop_worker(self._worker):
+                        with self._lock:
+                            self._blocked = True
+                        raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
+                    stopped = True
 
-            backup = None
-            try:
-                backup, changed = settings.save_device(
-                    entry.path, changes, revision, before_write=stop
-                )
-                if stopped:
-                    self._start_run(entry)
-            except Exception as exc:
-                if not stopped:
-                    raise
+                backup = None
                 try:
+                    backup, changed = settings.save_device(
+                        entry.path, changes, revision, before_write=stop
+                    )
+                    if stopped:
+                        self._start_run(entry)
+                except Exception as exc:
+                    if not stopped:
+                        raise
+                    try:
+                        if backup:
+                            settings.restore_backup(entry.path, backup)
+                        if self._blocked:
+                            raise RuntimeConflict("Worker shutdown failed.")
+                        self._start_run(entry)
+                    except Exception as recovery:
+                        with self._lock:
+                            self._blocked = True
+                        raise RuntimeConflict(
+                            "Recovery failed. Check the device file and restart the agent."
+                        ) from recovery
                     if backup:
-                        settings.restore_backup(entry.path, backup)
-                    if self._blocked:
-                        raise RuntimeConflict("Worker shutdown failed.")
-                    self._start_run(entry)
-                except Exception as recovery:
-                    with self._lock:
-                        self._blocked = True
-                    raise RuntimeConflict(
-                        "Recovery failed. Check the device file and restart the agent."
-                    ) from recovery
-                if backup:
-                    raise RuntimeConflict(
-                        "Could not start. The previous settings were restored."
-                    ) from exc
-                raise
-            return {"backup": backup.name if backup else None, "changed": changed}
+                        raise RuntimeConflict(
+                            "Could not start. The previous settings were restored."
+                        ) from exc
+                    raise
+                return {
+                    "backup": backup.name if backup else None,
+                    "changed": changed,
+                    "applied": "restart",
+                }
 
     def begin_setup(self) -> dict:
         if self.sim:

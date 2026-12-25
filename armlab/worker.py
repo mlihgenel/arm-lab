@@ -218,6 +218,13 @@ def _is_comm_error(exc: BaseException) -> bool:
     return exc.errno in COMM_ERRNOS or getattr(exc, "winerror", None) in COMM_WINERRORS
 
 
+@dataclass(frozen=True)
+class _ApplySettings:
+    """Internal request to apply LIVE settings on the control thread."""
+
+    device: DeviceConfig
+
+
 @dataclass
 class RecSession:
     """One recording run (record_start .. finalize)."""
@@ -372,6 +379,7 @@ class Worker:
         self._late_ms = 0.0  # how much later than planned the current tick started
         self._disk_gb: float | None = None
         self._disk_at = -DISK_CHECK_S
+        self._disk_job: threading.Thread | None = None
         self._next_health = 0.0
         self._last_publish = 0.0
         self._last_tick = time.perf_counter()
@@ -468,6 +476,69 @@ class Worker:
         if self._release_failed or self._camera_leaked is not None or self._camera_job is not None:
             return "Hardware release could not be confirmed. Restart the agent before setup."
         return None
+
+    def _live_state_refusal(self) -> str | None:
+        if self._rec is not None or self._opening is not None or self._state in REC_STATES:
+            return "Finish the recording first."
+        if self._policy is not None or self._state is State.POLICY:
+            return "Stop the model first."
+        if self._replay is not None or self._state is State.REPLAY:
+            return "Stop the replay first."
+        if self._state is State.ESTOP:
+            return "Unlock first."
+        if self._state not in (State.DISCONNECTED, State.IDLE, State.TELEOP):
+            return "Wait for the current move to finish."
+        return None
+
+    def live_settings_refusal(self) -> str | None:
+        if self.snapshot().worker_stale:
+            return "The control worker is unresponsive."
+        return self._live_state_refusal()
+
+    def apply_settings(self, device: DeviceConfig) -> None:
+        """Apply LIVE settings on the worker thread without disconnecting or restarting.
+
+        Raises RuntimeError when a recording, model, replay, E-STOP or move is active.
+        """
+        teleop_hz, record_hz = self.device.loop.teleop_hz, device.loop.record_hz
+        if record_hz <= 0 or record_hz > teleop_hz or teleop_hz % record_hz != 0:
+            raise ValueError(
+                f"loop.record_hz ({record_hz:g}) must divide loop.teleop_hz ({teleop_hz:g})"
+            )
+        if self._quit.is_set():
+            raise RuntimeError("The control worker is stopping.")
+        if self._thread is None or threading.current_thread() is self._thread:
+            self._apply_settings_now(device)
+            return
+        if self.snapshot().worker_stale:
+            raise RuntimeError("The control worker is unresponsive.")
+        fut: Future[None] = Future()
+        self._queue.put((_ApplySettings(device), fut))
+        self._wake.set()
+        fut.result(timeout=COMMAND_STALE_S)
+
+    def _apply_settings_now(self, device: DeviceConfig) -> None:
+        """Apply LIVE fields in memory on the control thread (zero disk I/O)."""
+        if reason := self._live_state_refusal():
+            raise RuntimeError(reason)
+        updated = self.device.model_copy(
+            update={
+                "preview": device.preview.model_copy(deep=True),
+                "datasets": device.datasets.model_copy(deep=True),
+                "loop": self.device.loop.model_copy(update={"record_hz": device.loop.record_hz}),
+            }
+        )
+        pv = updated.preview
+        pv_width = max(pv.width, 640) if updated.is_sim else pv.width
+        quality = max(pv.quality, SIM_PREVIEW_QUALITY) if updated.is_sim else pv.quality
+        self._preview_enc.configure(fps=pv.fps, width=pv_width, quality=quality)
+        self._extra_previews.configure(fps=pv.fps, width=pv_width, quality=quality)
+        old_root = self.device.datasets.write_root
+        self.device = updated
+        self._apply_preview()
+        if updated.datasets.write_root != old_root:
+            self._disk_at = -DISK_CHECK_S
+        self._publish(force=True)
 
     def submit(self, cmd: Command) -> Future[Result]:
         fut: Future[Result] = Future()
@@ -927,6 +998,10 @@ class Worker:
                 cmd, fut = self._queue.get_nowait()
             except queue.Empty:
                 return
+            if isinstance(cmd, _ApplySettings):
+                if not fut.done():
+                    fut.set_exception(RuntimeError("agent shutting down"))
+                continue
             _resolve(fut, self._shutting_down(cmd.id, cmd.type.value))
 
     @staticmethod
@@ -1052,7 +1127,18 @@ class Worker:
             except queue.Empty:
                 return
             if not fut.set_running_or_notify_cancel():
-                log.warning("command %s was cancelled by its caller; skipped", cmd.type.value)
+                name = "apply_settings" if isinstance(cmd, _ApplySettings) else cmd.type.value
+                log.warning("command %s was cancelled by its caller; skipped", name)
+                continue
+            if isinstance(cmd, _ApplySettings):
+                try:
+                    self._apply_settings_now(cmd.device)
+                except Exception as exc:  # noqa: BLE001
+                    if not fut.done():
+                        fut.set_exception(exc)
+                else:
+                    if not fut.done():
+                        fut.set_result(None)
                 continue
             t_cmd = time.perf_counter()
             if (
@@ -3469,13 +3555,24 @@ class Worker:
             log.warning("checking the USB adapters failed: %s", exc)
         return dict(self._ports)
 
+    def _refresh_disk(self, folder: Path) -> None:  # runs on a helper thread: disks can stall
+        try:
+            free = free_bytes(folder)
+            self._disk_gb = None if free is None else round(free / 1e9, 1)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("checking free disk space failed: %s", exc)
+
     def _host_status(self) -> HostStatus:
         agent, total, cores = self._cpu.read()
         now = time.perf_counter()
-        if now - self._disk_at >= DISK_CHECK_S:
+        job = self._disk_job
+        if (job is None or not job.is_alive()) and now - self._disk_at >= DISK_CHECK_S:
             self._disk_at = now
-            free = free_bytes(Path(self.device.datasets.write_root).expanduser())
-            self._disk_gb = None if free is None else round(free / 1e9, 1)
+            folder = Path(self.device.datasets.write_root).expanduser()
+            self._disk_job = threading.Thread(
+                target=self._refresh_disk, args=(folder,), name="armlab-disk", daemon=True
+            )
+            self._disk_job.start()
         return HostStatus(
             cpu_agent_pct=agent,
             cpu_total_pct=total,

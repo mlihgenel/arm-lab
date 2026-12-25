@@ -40,6 +40,49 @@ def runtime(tmp_path, monkeypatch):
         runtime.shutdown()
 
 
+def test_sim_runtime_allows_live_settings_on_user_device_and_blocks_restart_keys(
+    tmp_path, monkeypatch
+):
+    import sys
+    from types import SimpleNamespace
+
+    for area in ("config", "data", "state"):
+        monkeypatch.setenv(f"ARMLAB_{area.upper()}_DIR", str(tmp_path / area))
+    path = paths.devices_dir() / "bench.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(paths.resolve_device("mock").path.read_bytes())
+    new_root = tmp_path / "sim_datasets"
+    new_root.mkdir()
+    monkeypatch.setattr("armlab.dataset_import.allowed_roots", lambda device: [tmp_path.resolve()])
+
+    def fake_sim(robot, cameras):
+        follower = MockArm("follower", robot)
+        cam = MockCamera(next(iter(cameras.values())))
+        return follower, cam
+
+    monkeypatch.setitem(sys.modules, "armlab.hw.sim", SimpleNamespace(build_sim=fake_sim))
+    runtime = AgentRuntime.running(paths.resolve_device(path), SafetyConfig(), sim=True)
+    runtime.start()
+    try:
+        data = runtime.read_settings()
+        assert data["device"]["fields"]["datasets.write_root"] == {"needs": "live", "locked": None}
+        assert data["device"]["fields"]["record.streaming_encode"]["needs"] == "reconnect"
+        assert data["device"]["fields"]["record.streaming_encode"]["locked"] is not None
+
+        res = runtime.save_settings(
+            {"datasets.write_root": str(new_root)}, data["device"]["revision"]
+        )
+        assert res["applied"] == "live"
+        assert runtime._worker.device.is_sim is True
+        assert runtime._worker.device.datasets.write_root == str(new_root)
+
+        fresh_rev = runtime.read_settings()["device"]["revision"]
+        with pytest.raises(RuntimeConflict, match="Simulation"):
+            runtime.save_settings({"record.streaming_encode": True}, fresh_rev)
+    finally:
+        runtime.shutdown()
+
+
 def wait_mode(socket, mode):
     for _ in range(30):
         socket.send_text("ping")

@@ -21,7 +21,7 @@ Linux.
 | `<config>/remotes.yaml` | Per-host settings for `armlab connect` |
 | `<config>/targets.yaml` | Computers `armlab send --to` copies to over SSH |
 | `<config>/training.yaml` | `max_job_usd`: the most one paid training may cost, in US dollars and without storage (default 5; editable in **Settings → Training limit**) |
-| `<config>/devices/<name>.yaml` | One device file per arm pair (preview, recording rate and dataset folders are also editable in **Settings** while disconnected; a `.bak-*` backup is saved first) |
+| `<config>/devices/<name>.yaml` | One device file per arm pair (preview, recording rate and dataset folders are editable live in **Settings** while disconnected, idle or in teleop; `record.streaming_encode` applies after reconnecting; a `.bak-*` backup is saved first) |
 | `<config>/devices/<name>.rest.yaml` | The saved rest pose of that device |
 | `<data>/datasets/<name>/` | Recorded datasets (default `datasets.write_root`) |
 | `<data>/scenes/<name>.yaml` | [Scenes of your own](#scenes-of-your-own) for the simulation |

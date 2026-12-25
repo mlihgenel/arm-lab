@@ -22,15 +22,21 @@ class Conflict(RuntimeError):
     """A settings change needs a fresh view or explicit confirmation."""
 
 
+LIVE = frozenset(
+    {
+        "preview.fps",
+        "preview.width",
+        "preview.quality",
+        "preview.during_recording",
+        "datasets.write_root",
+        "datasets.read_roots",
+        "loop.record_hz",
+    }
+)
+
 EDITABLE = {
-    "preview.fps",
-    "preview.width",
-    "preview.quality",
-    "preview.during_recording",
-    "loop.record_hz",
+    *LIVE,
     "record.streaming_encode",
-    "datasets.write_root",
-    "datasets.read_roots",
 }
 
 
@@ -272,6 +278,10 @@ def read(entry: paths.DeviceEntry, device: DeviceConfig, safety: SafetyConfig) -
             "path": str(entry.path) if entry else None,
             "revision": revision(entry.path) if not reason else None,
             "values": {key: _value(device, key) for key in sorted(EDITABLE)},
+            "fields": {
+                key: {"needs": "live" if key in LIVE else "reconnect", "locked": reason}
+                for key in sorted(EDITABLE)
+            },
             "teleop_hz": device.loop.teleop_hz,
             "vcodec": device.record.vcodec,
         },

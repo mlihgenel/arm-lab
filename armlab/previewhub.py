@@ -50,11 +50,16 @@ class PreviewHub:
             for encoder in self._encoders.values():
                 encoder.set_mode(mode)
 
-    def configure(self, *, width: int, fps: float) -> None:
+    def configure(self, *, width: int, fps: float, quality: int | None = None) -> None:
         with self._lock:
             self._width, self._fps = width, fps
-            for key in self._encoders:
-                self._fit(key)
+            if quality is not None:
+                self._quality = quality
+            for key, encoder in self._encoders.items():
+                if self._viewers.get(key):
+                    self._fit(key)
+                elif quality is not None:
+                    encoder.configure(quality=self._quality)
 
     def subscribe(
         self, camera: str, *, width: int, fps: int, callback: Callable[[], None]
@@ -113,4 +118,5 @@ class PreviewHub:
             self._encoders[camera].configure(
                 width=min(self._width, max(v.width for v in viewers)),
                 fps=min(self._fps, max(v.fps for v in viewers)),
+                quality=self._quality,
             )

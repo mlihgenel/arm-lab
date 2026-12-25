@@ -126,10 +126,14 @@ class PreviewEncoder:
                 self._last_frame_ts = None
         self._wake.set()
 
-    def configure(self, *, fps: float | None = None, width: int | None = None) -> None:
-        """Change the normal-mode rate limit and/or the JPEG width while running."""
+    def configure(
+        self, *, fps: float | None = None, width: int | None = None, quality: int | None = None
+    ) -> None:
+        """Change the normal-mode rate limit, JPEG width and/or quality while running."""
         if fps is not None and fps <= 0:
             raise ValueError(f"preview fps must be > 0, got {fps!r}")
+        if quality is not None and not 1 <= quality <= 100:
+            raise ValueError(f"preview quality must be in [1, 100], got {quality!r}")
         with self._lock:
             changed = False
             if fps is not None and fps != self.normal_fps:
@@ -137,6 +141,9 @@ class PreviewEncoder:
                 changed = True
             if width is not None and width != self.width:
                 self.width = int(width)
+                changed = True
+            if quality is not None and quality != self.quality:
+                self.quality = int(quality)
                 changed = True
             if changed:
                 self._generation += 1  # take the next frame right away
@@ -274,8 +281,8 @@ class PreviewEncoder:
             return ts  # repeated buffer, no new camera frame to encode
         try:
             with self._lock:
-                width = self.width
-            jpeg = encode_jpeg(frame, width=width, quality=self.quality)
+                width, quality = self.width, self.quality
+            jpeg = encode_jpeg(frame, width=width, quality=quality)
         except Exception:  # noqa: BLE001 - one bad frame must not kill the preview thread
             self.errors += 1
             if self.errors % 50 == 1:

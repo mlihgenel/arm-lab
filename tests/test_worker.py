@@ -1350,3 +1350,35 @@ def test_a_failing_preload_does_not_stop_connect():
         assert rig.state == State.IDLE
     finally:
         rig.close()
+
+
+def test_apply_settings_updates_live_fields_and_refuses_estop(tmp_path):
+    rig = Rig(write_root=tmp_path / "old")
+    try:
+        assert isinstance(rig.cmd(C.CONNECT), Ack)
+        assert isinstance(rig.cmd(C.TELEOP_START), Ack)
+        new_root = tmp_path / "new"
+        new_root.mkdir()
+        updated = rig.device.model_copy(
+            update={
+                "preview": rig.device.preview.model_copy(
+                    update={"fps": 10.0, "width": 640, "quality": 55, "during_recording": "off"}
+                ),
+                "datasets": rig.device.datasets.model_copy(update={"write_root": str(new_root)}),
+                "loop": rig.device.loop.model_copy(update={"record_hz": 15}),
+            }
+        )
+        rig.worker.apply_settings(updated)
+        assert rig.state is State.TELEOP
+        assert rig.worker.device.datasets.write_root == str(new_root)
+        assert rig.worker.device.loop.record_hz == 15
+        assert rig.worker._preview_enc.normal_fps == 10.0
+        assert rig.worker._preview_enc.width == 640
+        assert rig.worker._preview_enc.quality == 55
+
+        assert isinstance(rig.worker.request_estop("e1").result(3), Ack)
+        assert rig.state is State.ESTOP
+        with pytest.raises(RuntimeError, match="[Uu]nlock"):
+            rig.worker.apply_settings(rig.device)
+    finally:
+        rig.close()

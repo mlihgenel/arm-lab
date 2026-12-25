@@ -49,8 +49,8 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/` | The panel |
 | GET | `/next` | The new panel, while it is being built; 503 when it is not compiled |
 | GET | `/api/robot` | The robot: `{kind, title, joints: [{name, title, group, unit}], model3d, can}` |
-| GET | `/api/settings` | Device values and revision, storage, training limit and revision, read-only targets and safety |
-| POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed}` |
+| GET | `/api/settings` | Device values, per-field `fields` (`needs`, `locked`) and revision, storage, training limit and revision, read-only targets and safety |
+| POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed, applied}` (`"live"` or `"restart"`) |
 | POST | `/api/settings/training` | Save `{max_job_usd, revision, confirm_increase?}` |
 | POST | `/api/sim` | Operator only. Switch between real arm and simulation (`{sim: true\|false}` -> `{sim}`) while disconnected and idle; 400 on non-boolean, 409 when busy, in setup, missing MuJoCo, or on built-in `sim` |
 | POST | `/api/target` | Operator only. Go to the other arm in one request, also while connected: `{to: "sim"\|"real", leave: "rest"\|"release"\|null}` -> 202 `{switch}`. It stops teleop, moves the real arm to its rest pose (`rest`) or lets it go where it is (`release`), changes, and connects the simulated arm; the real arm is never connected. Progress, and why it ended, is `switch` in the status. A stop, an E-STOP or a closed tab gives it up. With `scene` (a name; `to` is `sim`) a simulated arm gets another scene, or the same one anew: teleop stops, the arm disconnects, changes the scene and connects again. 409 with `code`: `needs_choice` (connected, `leave` missing), `needs_rest`, `busy`, `locked`, `unavailable`, `scene` (there is no such scene, or its file is broken: the arm stays connected) |
@@ -137,19 +137,28 @@ is a successful check. The cache is refreshed when the agent changes mode.
 
 ### Local settings and trash
 
-Paired viewers can read settings. All four POSTs require the operator. Saving either
-settings file requires a managed, disconnected agent with no recording or queued or
-running jobs. Send back the corresponding opaque file revision. Invalid input returns
-400. A changed file or busy agent returns 409.
+Paired viewers can read settings. All four POSTs require the operator. Live device
+settings (`preview.*`, `datasets.write_root`, `datasets.read_roots`, `loop.record_hz`)
+apply without disconnecting or restarting the worker while disconnected, idle or in
+teleop (including in `--sim` on a user device file), and are refused while recording,
+running a model, replaying, in E-STOP or during a move; changing `datasets.write_root`
+also requires no queued or running jobs. Non-live device settings
+(`record.streaming_encode`) and `training.yaml` require a managed, disconnected agent
+with no recording or queued or running jobs. Send back the corresponding opaque file
+revision. Invalid input returns 400. A changed file or busy agent returns 409.
 
-`device` includes `editable`, `reason`, `path`, `revision`, `teleop_hz`, `vcodec` and
-`values`. Both `values` and `changes` use dotted keys. Only `preview.fps`, `preview.width`,
-`preview.quality`, `preview.during_recording`, `loop.record_hz`, `record.streaming_encode`,
+`device` includes `editable`, `reason`, `path`, `revision`, `teleop_hz`, `vcodec`,
+`values` and `fields`. Both `values`, `fields` and `changes` use dotted keys. Each
+entry in `fields` gives `needs` (`"live"` or `"reconnect"`) and `locked` (the refusal
+reason or null). Only `preview.fps`, `preview.width`, `preview.quality`,
+`preview.during_recording`, `loop.record_hz`, `record.streaming_encode`,
 `datasets.write_root` and `datasets.read_roots` are editable. Choose existing folders
 within the folder browser's roots. Changing the write root keeps the previous root
 readable unless an explicit list replaces it. No datasets move. The agent backs up
-the file before restarting the worker. The response names the backup or returns null
-for an unchanged file. The built-in demo and files outside the devices folder are read-only.
+the file before writing; if a live apply or restart fails, the backup is restored and
+the worker stays unchanged. The response names the backup (or null for an unchanged
+file), the changed keys and `applied` (`"live"` or `"restart"`). The built-in demo and
+files outside the devices folder are read-only.
 
 `training` includes `max_job_usd` as a decimal string, `revision` and `error`. An increase
 returns 409 unless the operator separately confirms it with `confirm_increase: true`.
