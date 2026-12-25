@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api } from "../api/http";
 import { every } from "./every";
-import { usePanel } from "./panel";
+import { usePanel, useStatus } from "./panel";
 
 /** The Hugging Face login of the agent's computer. The token goes from Hugging Face to that computer. */
 export interface Account { state: string; user: string | null; orgs: string[]; token_source: string | null; computer: string | null; checked_at: string | null; reason: string | null }
@@ -41,7 +41,9 @@ export async function loadLogin() {
 export function useReadHub() {
   const link = usePanel((panel) => panel.link);
   const waits = useHub(({ login }) => signingIn(login));
-  useEffect(() => { if (link === "open") { void loadAccount(); void loadLogin(); } }, [link]);
+  const operator = useStatus((status) => status.operator, false);
+  useEffect(() => { if (link === "open") void loadAccount(); }, [link]);
+  useEffect(() => { if (link === "open") void loadLogin(); }, [link, operator]); // the code is only for who has control
   useEffect(() => (link === "open" && waits ? every(POLL_MS, loadLogin) : undefined), [link, waits]);
 }
 /** One change at a time. */

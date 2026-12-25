@@ -121,3 +121,35 @@ test("a second press while something is saved sends nothing", async () => {
   await Promise.all([saveSection("picture"), saveSection("picture")]);
   expect(posts).toHaveLength(1);
 });
+test("folders that two tabs added are both kept", async () => {
+  data = settings({ values: { "datasets.read_roots": ["/a", "/old"] } });
+  await loadSettings();
+  change("datasets.read_roots", ["/a", "/b"]); // added /b, took out /old
+  data = settings({ values: { "datasets.read_roots": ["/a", "/old", "/c"] }, device: { revision: "r2" } });
+  await loadSettings();
+  expect(get().draft["datasets.read_roots"]).toEqual(["/a", "/c", "/b"]);
+});
+test("a value that somebody else changed meanwhile is told before it is replaced", async () => {
+  change("preview.fps", 20); change("preview.quality", 50);
+  data = settings({ values: { "preview.fps": 10 }, device: { revision: "r2" } });
+  await loadSettings();
+  expect(get().draft).toEqual({ "preview.fps": 20, "preview.quality": 50 });
+  expect(get().moved).toEqual(["preview.fps"]);
+  await loadSettings(); // still so
+  expect(get().moved).toEqual(["preview.fps"]);
+  change("preview.fps", 25); // seen
+  expect(get().moved).toEqual([]);
+});
+test("both chose the same: nothing is left to save", async () => {
+  change("preview.fps", 20);
+  data = settings({ values: { "preview.fps": 20 } });
+  await loadSettings();
+  expect(get()).toMatchObject({ draft: {}, moved: [] });
+});
+test("saved, but the values cannot be read again: that is said", async () => {
+  change("preview.fps", 20);
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options?: RequestInit) => (options?.method === "POST" || path !== "/api/settings" ? answer(path, options) : json({}, 500))));
+  await saveSection("picture");
+  expect(get()).toMatchObject({ failed: true, said: { place: "picture", reload: true, text: expect.stringContaining("could not be read again") } });
+});

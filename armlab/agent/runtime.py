@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 TRANSITION_SHUTDOWN_TIMEOUT_S = 5.0
 
 
+EDITED = "The device file was edited meanwhile and was left as it is."
+
+
 class AgentRuntime:
     """One stable API dependency, with at most one owner of the hardware.
 
@@ -778,11 +781,13 @@ class AgentRuntime:
 
     @staticmethod
     def _still(path: Path, revision: str) -> bool:
-        """Whether the file is as it was written; one that cannot be read is put back too."""
+        """Whether the file is as it was written, and so may be put back. One that is gone may."""
         try:
             return settings.revision(path) == revision
-        except OSError:
+        except FileNotFoundError:
             return True
+        except OSError:
+            return False
 
     def _save_live_settings(self, changes: dict, revision: str) -> dict:
         self._require_managed()
@@ -838,7 +843,9 @@ class AgentRuntime:
                             new_device = config.parse_device(written, entry.path)
                             worker.apply_settings(new_device, keys=frozenset(changed))
                         except Exception as exc:
-                            if backup is not None and self._still(entry.path, new_rev):
+                            if not self._still(entry.path, new_rev):
+                                raise RuntimeConflict(f"{exc}. {EDITED}") from exc
+                            if backup is not None:
                                 try:
                                     settings.restore_backup(entry.path, backup)
                                 except Exception as restore_exc:
@@ -899,10 +906,15 @@ class AgentRuntime:
                         raise RuntimeConflict("Hardware release not confirmed. Restart the agent.")
                     stopped = True
 
-                backup = None
+                backup, written = None, ""
+
+                def keep(text: str) -> None:
+                    nonlocal written
+                    written = text
+
                 try:
                     backup, changed = settings.save_device(
-                        entry.path, changes, revision, before_write=stop
+                        entry.path, changes, revision, before_write=stop, after_write=keep
                     )
                     if not changed and self._edited(entry):
                         stop()  # nothing to write, but the file is not in use yet
@@ -911,8 +923,9 @@ class AgentRuntime:
                 except Exception as exc:
                     if not stopped:
                         raise
+                    ours = backup and self._still(entry.path, settings.text_revision(written))
                     try:
-                        if backup:
+                        if ours:
                             settings.restore_backup(entry.path, backup)
                         if self._blocked:
                             raise RuntimeConflict("Worker shutdown failed.")
@@ -923,6 +936,8 @@ class AgentRuntime:
                         raise RuntimeConflict(
                             "Recovery failed. Check the device file and restart the agent."
                         ) from recovery
+                    if backup and not ours:
+                        raise RuntimeConflict(f"Could not start. {EDITED}") from exc
                     if backup:
                         raise RuntimeConflict(
                             "Could not start. The previous settings were restored."

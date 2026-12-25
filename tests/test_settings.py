@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from armlab import oscompat, paths, recording, settings, training
@@ -213,6 +214,69 @@ def test_a_yes_for_one_folder_never_deletes_in_another(agent, client, path, tmp_
     assert first.exists() and twin.exists()
 
 
+@pytest.mark.parametrize("moved", ["link", "disk"])
+def test_a_yes_does_not_follow_a_link_or_a_changed_disk(agent, client, path, tmp_path, moved):
+    """The path is the same, and another folder is behind it."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    for folder in (first, second):
+        same_entry_in(folder, Path(".trash/lift-20261225-120000"))
+    root = tmp_path / "root"
+    try:
+        root.symlink_to(first, target_is_directory=True) if moved == "link" else None
+    except OSError:
+        pytest.skip("Links unavailable")
+    if moved == "disk":
+        first.rename(root)
+    device = agent._worker.device
+    device.datasets.write_root = str(root)
+    shown = client.get("/api/settings").json()["storage"]
+    assert [row["name"] for row in shown["trash"]] == ["lift"]
+    if moved == "link":
+        root.unlink()
+        root.symlink_to(second, target_is_directory=True)
+    else:
+        root.rename(first)
+        second.rename(root)
+    entry = "lift-20261225-120000"
+    assert empty(client, [entry], shown["root"]).status_code == 409
+    assert restore(client, entry, shown["root"]).status_code == 409
+    assert (root / ".trash" / entry).is_dir() and (first / ".trash" / entry).is_dir()
+    assert empty(client, [entry]).json()["deleted"] == 1  # what is seen now
+    assert (first / ".trash" / entry).is_dir()
+
+
+def test_an_edit_right_after_the_write_is_never_undone(path, monkeypatch):
+    write = oscompat.atomic_write_text
+
+    def then_edited(p, text, **more):
+        write(p, text, **more)
+        p.write_text("[unfinished", encoding="utf-8")
+
+    monkeypatch.setattr(oscompat, "atomic_write_text", then_edited)
+    backup, changed = save(path, {"preview.fps": 15})
+    assert changed == ["preview.fps"] and backup.exists()
+    assert path.read_text(encoding="utf-8") == "[unfinished"
+
+
+def test_a_failed_restart_leaves_an_edit_made_meanwhile(agent, path, monkeypatch):
+    start = agent._start_run
+    calls = []
+
+    def fails_once(entry):
+        calls.append(entry)
+        if len(calls) == 1:
+            edit(path, "preview", quality=67)
+            raise RuntimeError("no start")
+        return start(entry)
+
+    monkeypatch.setattr(agent, "_start_run", fails_once)
+    with pytest.raises(RuntimeConflict, match="edited meanwhile"):
+        change(agent)
+    assert load_device(path).preview.quality == 67
+    assert agent._worker.device.preview.quality == 67  # in use, as it is
+    assert agent.read_settings()["device"]["changed_on_disk"] is False
+
+
 def test_a_file_edited_by_hand_shows_the_trash_of_the_folder_in_use(agent, client, path, tmp_path):
     first = trash(agent, "lift")
     other = tmp_path / "other"
@@ -278,7 +342,7 @@ def test_a_failed_save_leaves_an_edit_made_meanwhile(agent, path, monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(agent._worker, "apply_settings", edited_then_fails)
-    with pytest.raises(RuntimeConflict, match="boom"):
+    with pytest.raises(RuntimeConflict, match="boom.*edited meanwhile"):
         agent.save_settings({"preview.quality": 69}, rev(path))
     assert load_device(path).preview.quality == 67  # the edit, not the backup from before it
     assert agent.read_settings()["device"]["changed_on_disk"] is True
@@ -1100,3 +1164,17 @@ def test_failed_apply_restores_backup_and_surfaces_restore_error(agent, path, mo
     )
     with pytest.raises(RuntimeConflict, match="restoring.*failed|disk gone"):
         agent.save_settings({"preview.quality": 69}, before_rev)
+
+
+def test_a_file_that_would_not_load_is_never_written(path, monkeypatch):
+    """Valid as values, and still not readable as a file."""
+    before, written = path.read_bytes(), []
+    raw = yaml.safe_load(before)
+
+    def refuse(text, path):
+        raise ValueError("no")
+
+    monkeypatch.setattr("armlab.config.parse_device", refuse)
+    with pytest.raises(ValueError, match="would not load"):
+        settings.write_device(path, raw, {**raw, "name": "other"}, after_write=written.append)
+    assert path.read_bytes() == before and written == []

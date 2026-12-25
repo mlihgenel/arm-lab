@@ -1,11 +1,11 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { resetHub } from "../../state/hub";
 import { usePanel } from "../../state/panel";
 import { usePrefs } from "../../state/prefs";
 import { resetRecording } from "../../state/recording";
-import { resetSettings, type SettingsData } from "../../state/settings";
+import { change, loadSettings, resetSettings, useSettings, type SettingsData } from "../../state/settings";
 import { json, resetPanel, status } from "../../test/panel";
 import { settings } from "../../test/settings";
 import { Settings } from "./Settings";
@@ -198,4 +198,28 @@ test("limits and computers are shown", async () => {
   expect(screen.getByText("The arm holds its place")).toBeTruthy();
   rerender(<Settings open="targets" />);
   expect(screen.getByText("me@gpu")).toBeTruthy();
+});
+test("what another tab changed meanwhile is told, and nothing is saved from old values", async () => {
+  render(<Settings open="picture" />);
+  await screen.findByLabelText("Pictures per second");
+  act(() => change("preview.fps", 20));
+  data = settings({ values: { "preview.fps": 10 } });
+  await act(async () => { await loadSettings(); });
+  expect(screen.getByText(/changed elsewhere meanwhile: Pictures per second/)).toBeTruthy();
+  act(() => useSettings.setState({ failed: true }));
+  expect(save().disabled).toBe(true);
+});
+test("without a connection the account cannot be changed, and with control again its sign-in is read", async () => {
+  account = { ...account, state: "no_login", user: null, orgs: [], token_source: null };
+  render(<Settings open="accounts" />);
+  const button = await screen.findByRole("button", { name: "Sign in" }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  act(() => usePanel.setState({ link: "lost" }));
+  expect((screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(true);
+  login = { ...login, state: "waiting", expires_in: 60 }; // the code is only for who has control
+  act(() => usePanel.setState({ link: "open", status: status({ operator: false }) }));
+  await screen.findByText("The tab in control is signing in.");
+  login = { ...login, user_code: "NEW-1", url: "https://huggingface.co/device" };
+  act(() => usePanel.setState({ status: status({ operator: true }) }));
+  expect(await screen.findByText("NEW-1")).toBeTruthy();
 });

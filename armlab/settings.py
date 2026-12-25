@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import math
@@ -91,14 +92,13 @@ def write_device(path, old, new, *, now=None, expected=None, before_write=None, 
     if expected is not None:
         header = f"# Updated by arm-lab settings. Previous version: {backup.name}.\n"
     text = header + yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
+    try:  # before it is written: afterwards somebody else may have edited the file
+        config.parse_device(text, path)
+    except Exception as exc:
+        raise ValueError(f"the updated file would not load: {exc}") from exc
     oscompat.atomic_write_text(path, text)
     if after_write:
         after_write(text)
-    try:
-        config.load_device(path)
-    except Exception as exc:  # never leave a device that does not load
-        restore_backup(path, backup)
-        raise ValueError(f"the updated file did not load ({exc}); the old one is back") from exc
     return backup, changed
 
 
@@ -253,6 +253,21 @@ def trash_entry(root: Path, entry: str):
     return source, match[1], stamp.isoformat()
 
 
+def folder_token(root: Path) -> str:
+    """Which folder this is, not only its path: a link can lead elsewhere later, and another disk
+    can be mounted in the same place. Opaque; "" for a folder that is not there."""
+    from armlab import recording
+
+    try:
+        parts = [root.stat()]
+        with contextlib.suppress(FileNotFoundError):
+            parts.append((root / recording.TRASH_DIR).lstat())
+    except OSError:
+        return ""
+    known = [str(root), *(f"{one.st_dev}:{one.st_ino}" for one in parts)]
+    return hashlib.sha256("\0".join(known).encode()).hexdigest()
+
+
 def _trash(root):
     from armlab import recording
 
@@ -284,7 +299,7 @@ def read(
     from armlab import recording, targets
 
     reason = refusal(entry)
-    root = Path((running or device).datasets.write_root).expanduser()
+    root = Path((running or device).datasets.write_root).expanduser().resolve()
     try:
         destinations = [{"name": name, "ssh": t.ssh} for name, t in targets.load_targets().items()]
     except (ValueError, OSError):
@@ -305,7 +320,7 @@ def read(
             "vcodec": device.record.vcodec,
         },
         "storage": {
-            "root": str(root),
+            "root": folder_token(root),
             "free_bytes": recording.free_bytes(root),
             "trash": _trash(root),
         },

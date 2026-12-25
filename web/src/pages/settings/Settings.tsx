@@ -33,7 +33,7 @@ export function Settings({ open = "" }: { open?: string }) {
         {NAMES.map((one) => <a key={one} href={`#/settings/${one}`} aria-current={one === name ? "page" : undefined}>{words.sections[one]}{changed(one) && <span className={css.unsaved}>{words.unsaved}</span>}</a>)}
       </nav>
       <div className={css.body}>
-        {name === "general" ? <General /> : name === "accounts" ? <Accounts operator={operator} /> : <>
+        {name === "general" ? <General /> : name === "accounts" ? <Accounts operator={operator && link === "open"} /> : <>
           {failed && <p role="alert" className={css.bad}>{words.failed} <Button size="s" onClick={() => void loadSettings()}>{words.tryAgain}</Button></p>}
           {data && Part ? <Part data={data} operator={operator && link === "open"} /> : !failed && <p role="status" className={css.hint}>{words.loading}</p>}
         </>}

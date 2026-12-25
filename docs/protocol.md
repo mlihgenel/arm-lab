@@ -155,7 +155,7 @@ arm-lab, `GET /api/settings` returns the disk values and revision with
 `changed_on_disk: true` and marks every field `needs: "reconnect"`; saving then follows
 the disconnected restart path so the full file is reloaded before live saves resume;
 empty `changes` do that alone. `storage` (`root`, `free_bytes`, `trash`, `dataset_count`)
-always tells of the folder in use. Restore and empty need that `root` back, and are refused
+always tells of the folder in use. `root` is opaque: it stands for the folder itself, not only for its path. Restore and empty need it back, and are refused
 with 409 when another folder is in use by then: it can hold entries of the same names.
 Only `preview.fps`, `preview.width`, `preview.quality`, `preview.during_recording`,
 `loop.record_hz`, `record.streaming_encode`, `datasets.write_root` and

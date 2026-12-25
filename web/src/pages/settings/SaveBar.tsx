@@ -22,19 +22,20 @@ export function sameNeeds(data: SettingsData, section: Section) {
 }
 /** Settings of the device that are saved together. */
 export function DeviceForm({ section, data, operator, hint, children }: { section: Section; data: SettingsData; operator: boolean; hint?: string; children: ReactNode }) {
-  const { draft, busy } = useSettings();
+  const { draft, moved, busy, failed } = useSettings();
   const [round, setRound] = useState(0); // a new one forgets what was typed
   const locks = Object.values(data.device.fields).map(({ locked }) => locked);
   const barred = locks.every(Boolean) ? locks[0]! : null;
   const changed = changedIn(draft, section), needs = sameNeeds(data, section);
   const why = changed.length > 0 ? saveWhy({ data, draft }, section, operator) : null;
-  const off = !changed.length || why !== null || busy !== null || changed.some((key) => draft[key] === null);
+  const off = !changed.length || failed || why !== null || busy !== null || changed.some((key) => draft[key] === null);
   return (
     <Panel title={words.sections[section]}>
       <p className={css.hint}>{[hint, words.device, needs && words[needs]].filter(Boolean).join(" ")}</p>
-      {data.device.changed_on_disk && <div className={css.note}><p>{words.changedOnDisk}</p><Button size="s" disabled={!operator || barred !== null || busy !== null} onClick={() => void saveFile(section)}>{words.useFile}</Button></div>}
+      {data.device.changed_on_disk && <div className={css.note}><p>{words.changedOnDisk}</p><Button size="s" disabled={!operator || failed || barred !== null || busy !== null} onClick={() => void saveFile(section)}>{words.useFile}</Button></div>}
       {(barred || !operator) && <p className={css.note}>{barred ?? text.why.control}</p>}
       <fieldset key={round} className={css.fields} disabled={!operator || barred !== null || busy !== null}>{children}</fieldset>
+      {moved.some((key) => changed.includes(key as never)) && <p role="status" className={css.note}>{words.moved(moved.filter((key) => changed.includes(key as never)).map((key) => words.keys[key]).join(", "))}</p>}
       <div className={css.save}>
         <Button variant={off ? "default" : "primary"} disabled={off} onClick={() => void saveSection(section)}>{busy === section ? words.saving : words.save}</Button>
         {changed.length > 0 && <Button variant="quiet" disabled={busy !== null} onClick={() => { discard(section); setRound(round + 1); }}>{words.discard}</Button>}

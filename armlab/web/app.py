@@ -498,10 +498,10 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     def seen_root(worker, seen) -> Path:
         """The folder in use, when it is the one whose trash was on the page: another folder can
         hold an entry of the same name."""
-        root = Path(worker.device.datasets.write_root).expanduser()
-        if not isinstance(seen, str):
+        root = Path(worker.device.datasets.write_root).expanduser().resolve()
+        if not isinstance(seen, str) or not seen:
             raise ValueError
-        if seen != str(root):
+        if seen != settings.folder_token(root):
             raise RuntimeConflict("The dataset folder changed. Look at its trash again.")
         return root
 

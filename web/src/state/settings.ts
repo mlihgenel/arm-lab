@@ -36,10 +36,12 @@ export type Draft = { [K in Key]?: Values[K] | null };
 interface Settings {
   data: SettingsData | null; failed: boolean;
   draft: Draft; limit: string | null;
+  base: Partial<Values>; // what the changed values were when they were changed
+  moved: Key[]; // changed here and, meanwhile, elsewhere too
   busy: Place | null;
   said: { place: Place; tone: "ok" | "stop"; text: string; reload?: boolean } | null;
 }
-const nothing: Settings = { data: null, failed: false, draft: {}, limit: null, busy: null, said: null };
+const nothing: Settings = { data: null, failed: false, draft: {}, base: {}, moved: [], limit: null, busy: null, said: null };
 export const useSettings = create<Settings>(() => nothing);
 const { setState: set, getState: get } = useSettings;
 export const resetSettings = () => { newest++; set(nothing, true); };
@@ -52,7 +54,7 @@ export async function loadSettings(): Promise<boolean> {
   const mine = ++newest;
   try {
     const data = await api<SettingsData>(URL, { timeout: READ_MS });
-    if (mine === newest) set({ data, failed: false, draft: changedOnly(get().draft, data.device.values) });
+    if (mine === newest) set({ data, failed: false, ...rebased(get(), data.device.values) });
     return true;
   } catch { if (mine === newest) set({ failed: true }); return false; }
 }
@@ -65,11 +67,19 @@ export function useReadSettings() {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const changedOnly = (draft: Draft, values: Values) => Object.fromEntries(Object.entries(draft).filter(([key, value]) => !same(value, values[key as Key]))) as Draft;
-export function change<K extends Key>(key: K, value: Values[K] | null) {
-  const { data, draft, said } = get();
-  if (data) set({ draft: changedOnly({ ...draft, [key]: value }, data.device.values), said: said?.place === "trash" ? said : null });
+/** New saved values under what was changed here. Lists take both changes; another value is only told. */
+function rebased({ draft, base, moved }: Settings, values: Values): Pick<Settings, "draft" | "base" | "moved"> {
+  const next: Draft = { ...draft }, elsewhere = Object.keys(draft).filter((key) => key in base && !same(base[key as Key], values[key as Key])) as Key[];
+  const [mine, old, now] = [draft, base, values].map((one) => one["datasets.read_roots"]);
+  if (mine && old && now && elsewhere.includes("datasets.read_roots")) next["datasets.read_roots"] = [...now.filter((path) => mine.includes(path) || !old.includes(path)), ...mine.filter((path) => !old.includes(path) && !now.includes(path))];
+  const left = changedOnly(next, values), keys = Object.keys(left) as Key[];
+  return { draft: left, base: Object.fromEntries(keys.map((key) => [key, values[key]])), moved: keys.filter((key) => key !== "datasets.read_roots" && (moved.includes(key) || elsewhere.includes(key))) };
 }
-export const discard = (section: Section) => set(({ draft }) => ({ draft: without(draft, section), said: null }));
+export function change<K extends Key>(key: K, value: Values[K] | null) {
+  const { data, draft, base, moved, said } = get();
+  if (data) set({ draft: changedOnly({ ...draft, [key]: value }, data.device.values), base: { ...base, [key]: data.device.values[key] }, moved: moved.filter((one) => one !== key), said: said?.place === "trash" ? said : null });
+}
+export const discard = (section: Section) => set(({ draft, moved }) => ({ draft: without(draft, section), moved: moved.filter((key) => sectionOf(key) !== section), said: null }));
 const without = (draft: Draft, section: Section) => Object.fromEntries(Object.entries(draft).filter(([key]) => !(SECTIONS[section] as readonly string[]).includes(key))) as Draft;
 export const changedIn = (draft: Draft, section: Section) => SECTIONS[section].filter((key) => key in draft);
 
@@ -86,8 +96,8 @@ async function saving(place: Place, ask: () => Promise<string>, after: () => voi
   try {
     const done = await ask();
     after();
-    await loadSettings();
-    set({ said: { place, tone: "ok", text: done } });
+    const read = await loadSettings();
+    set({ said: { place, tone: "ok", text: read ? done : `${done} ${text.settings.notRead}`, reload: !read } });
   } catch (error) {
     const { status, message } = error as ApiError;
     set({ said: { place, tone: "stop", text: message, reload: status === 409 && /changed/i.test(message) } });
