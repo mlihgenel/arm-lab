@@ -813,6 +813,22 @@ def test_an_empty_or_cut_log_does_not_close_the_history(data, cloud, monkeypatch
     assert not run["history_open"] and len(history(run)) == 40
 
 
+def test_extra_metrics_that_could_not_be_saved_are_read_again(data, cloud, monkeypatch):
+    run, now = begin(data), time.time()
+    cloud.inspect = lambda: remote("done")
+    cloud.log = "\n".join(printed(n) + " grdn:3.0" for n in range(50, 2001, 50))
+    with monkeypatch.context() as full:
+        full.setattr(
+            trainmetrics.MetricsStore, "add_more", lambda *_: (_ for _ in ()).throw(OSError("full"))
+        )
+        run = trainruns.refresh(run["id"])
+    assert len(history(run)) == 40 and run["state"] == "done"  # the paid job is followed as before
+    assert run["history_open"] and trainruns.needs_refresh(run)
+    monkeypatch.setattr(trainruns.time, "time", lambda: now + trainruns.WHOLE_LOG_GAP_S + 1)
+    run = trainruns.refresh(run["id"])
+    assert not run["history_open"] and trainruns.metrics(run["id"])["has"] == ["grad"]
+
+
 def test_the_last_lines_may_come_after_the_end(data, cloud, monkeypatch):
     run, now = begin(data), time.time()
     cloud.inspect = lambda: remote("done")

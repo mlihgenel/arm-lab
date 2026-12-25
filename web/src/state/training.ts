@@ -98,16 +98,17 @@ export function useReadMetrics(runs: Run[]) {
 /** What Hugging Face holds of the model of this training now: the list may be older. */
 export async function loadModelNow(id: string): Promise<void> {
   if (get().now?.id !== id) set({ now: null });
-  lookedAt = id;
+  const mine = ++looks;
   let now: ModelNow;
   try { now = { error: "", ...(await api<{ model: Omit<ModelNow, "error"> }>(`${of(id)}/model`, { timeout: HUB_MS })).model }; } catch (error) {
     now = { id, commit: null, finished: false, checkpoint_step: null, error: (error as Error).message };
   }
-  if (lookedAt === id) set({ now });
+  if (mine === looks) set({ now });
 }
-let lookedAt = "";
+let looks = 0;
 export function useModelNow(id: string | null) {
   const link = usePanel((panel) => panel.link);
+  useEffect(() => { set({ now: null }); }, [id]); // seen on an earlier page; a lost connection alone keeps it, and so an open form
   useEffect(() => { if (id && link === "open") void loadModelNow(id); }, [id, link]);
 }
 

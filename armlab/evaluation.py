@@ -236,9 +236,18 @@ def counted(round_: Round) -> dict[int, Try]:
     return {t.n: t for t in round_.tries if t.worked is not None}
 
 
+def _secret(round_: Round) -> bool:
+    return round_.blind and not round_.closed_at
+
+
+def hidden() -> set[str]:
+    """The runs of the blind rounds that go on: beside a model they would tell which one it is."""
+    return {t.attempt for round_ in rounds()[0] if _secret(round_) for t in round_.tries}
+
+
 def results(round_: Round) -> dict[str, dict[str, int]] | None:
     """How often each model worked; None while a blind round goes on: it would name them."""
-    if round_.blind and not round_.closed_at:
+    if _secret(round_):
         return None
     known = counted(round_)
     found = {model: {"worked": 0, "total": 0} for model in round_.models}

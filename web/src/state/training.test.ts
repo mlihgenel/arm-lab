@@ -80,6 +80,17 @@ test("a late answer about another model changes nothing", async () => {
   await first;
   expect(get().now!.id).toBe("b");
 });
+test("a late first answer about a model does not replace its newer one", async () => {
+  let late!: (answer: Response) => void;
+  const model = (step: number) => json({ ok: true, model: { id: "a", commit: "c", finished: false, checkpoint_step: step } });
+  answers["/api/training/a/model"] = () => new Promise((resolve) => { late = resolve; });
+  const first = loadModelNow("a");
+  answers["/api/training/a/model"] = () => model(20);
+  await loadModelNow("a");
+  late(model(10));
+  await first;
+  expect(get().now!.checkpoint_step).toBe(20);
+});
 
 const request = { dataset: "pencil", options: { steps: 1000 } };
 test("without an answer a paid start is not sent again, and says that it may have started", async () => {

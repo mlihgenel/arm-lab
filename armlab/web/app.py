@@ -1057,7 +1057,11 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
     def listed() -> dict:
         with runtime.operation() as worker:
             device = worker.device
-        rows, pulled = [], downloads()
+        rows, pulled, hidden = [], downloads(), evaluation.hidden()
+
+        def tries(run_id: str) -> list[dict]:
+            return [t for t in policymodels.tries(run_id) if t.get("id") not in hidden]
+
         for run_id, run in _trained_models().items():
             found, job = here(run), pulled.get(run_id)
             problems = policymodels.device_problems(found, device) if found else []
@@ -1075,7 +1079,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                         **{k: job.get(k) for k in ("id", "state", "progress")},
                         "message": mask_job(job.get("message") or "", job, jobs.store.folder),
                     },
-                    "tries": policymodels.tries(run_id),
+                    "tries": tries(run_id),
                 }
             )
         if policymodels.has_practice(device):
@@ -1089,7 +1093,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "problem": None,
                     "calibration_known": True,
                     "job": None,
-                    "tries": policymodels.tries(policymodels.PRACTICE),
+                    "tries": tries(policymodels.PRACTICE),
                 }
             )
         return {"models": rows}

@@ -153,9 +153,9 @@ function Form({ kind, id, name, done: now, batch: had, total, prices }: FormProp
       {kind === "finetune" && !uploaded.length && <p className={css.warn}>{words.noData}</p>}
       {kind !== "resume" && <Segmented<Length> label={words.length} value={length} disabled={busy} onChange={pick} options={LENGTHS.map((value) => ({ value, label: words.lengths[value] }))} />}
       {own ? <div className={css.fields}>
-        <NumberField label={kind === "resume" ? words.total : words.steps} value={steps} min={kind === "resume" ? done + 1 : 1} max={MOST_STEPS} whole onChange={(value) => { setSteps(value); setWhy(""); }} />
-        {kind !== "resume" && <NumberField label={words.batch} value={batch} min={1} max={256} whole onChange={(value) => { setBatch(value); setWhy(""); }} />}
-        <NumberField label={words.minutes} value={minutes} min={10} max={1440} whole onChange={(value) => { setMinutes(value); setWhy(""); }} />
+        <NumberField label={kind === "resume" ? words.total : words.steps} value={steps} min={kind === "resume" ? done + 1 : 1} max={MOST_STEPS} whole disabled={busy} onChange={(value) => { setSteps(value); setWhy(""); }} />
+        {kind !== "resume" && <NumberField label={words.batch} value={batch} min={1} max={256} whole disabled={busy} onChange={(value) => { setBatch(value); setWhy(""); }} />}
+        <NumberField label={words.minutes} value={minutes} min={10} max={1440} whole disabled={busy} onChange={(value) => { setMinutes(value); setWhy(""); }} />
       </div> : <p className={css.hint}>{words.lengthNote(steps!, minutes!)}</p>}
       <Field label={words.gpu}><select value={flavor} disabled={busy} onChange={({ target }) => { setFlavor(target.value); setWhy(""); }}>
         {hardware.map((one) => <option key={one.name} value={one.name}>{words.gpuOption(one.title, one.usd_per_hour, one.available)}</option>)}</select></Field>

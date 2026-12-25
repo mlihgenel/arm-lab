@@ -139,6 +139,19 @@ def test_a_run_is_noted_in_the_round_and_for_the_model(world):
     assert policymodels.tries(DEMO) == []
 
 
+def test_a_blind_round_tells_nothing_by_the_tries_of_its_models_until_it_ends(world):
+    def tries():
+        (row,) = [m for m in world.client.get("/api/models").json()["models"] if m["id"] == DEMO]
+        return [t["worked"] for t in row["tries"]]
+
+    round_ = make(world, blind=True)
+    attempt = run_one(world, f"{round_['id']}/0")
+    assert note(world, round_, 0, attempt, True).status_code == 200
+    assert tries() == []
+    assert world.client.post(f"/api/evaluations/{round_['id']}/close").status_code == 200
+    assert tries() == [True]
+
+
 def test_only_the_run_of_that_try_can_be_noted(world):
     round_ = make(world)
     attempt = run_one(world, None)  # a free try, not one of the round

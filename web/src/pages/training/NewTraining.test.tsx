@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { parseRoute } from "../../routes";
 import { usePanel } from "../../state/panel";
 import { useRecording } from "../../state/recording";
-import { resetTraining, type Run } from "../../state/training";
+import { resetTraining, useTraining, type Run } from "../../state/training";
 import { json, resetPanel, status } from "../../test/panel";
 import { run } from "../../test/training";
 import { DialogSafety } from "../../ui";
@@ -147,6 +147,33 @@ test("a continued training keeps its data and batch size and asks for the new to
   await review();
   await waitFor(() => expect(to("preview")).toHaveLength(1));
   expect(to("preview")[0]!.body).toEqual({ parent: "m1", options: { steps: 51_000, flavor: "t4-small", minutes: 300 } });
+});
+test("a continued training starts from the checkpoint of now, not from the one seen before", async () => {
+  useTraining.setState({ now: { id: "m1", commit: "old", finished: false, checkpoint_step: 500, error: "" } });
+  let answer!: (response: Response) => void;
+  others["/api/training/m1/model"] = () => new Promise((resolve) => { answer = resolve; });
+  await open("#/training/new/resume/m1");
+  await waitFor(() => expect(useTraining.getState().loaded).toBe(true));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(screen.queryByRole("button", { name: "Review cost" })).toBeNull();
+  await act(async () => { answer(json({ ok: true, model: { id: "m1", commit: "c", finished: true, checkpoint_step: 1000 } })); });
+  expect(await screen.findByText(/after step 1000/)).toBeTruthy();
+});
+test("a short break of the connection keeps what was typed", async () => {
+  await open("#/training/new/resume/m1");
+  const total = await screen.findByRole("textbox", { name: /Total steps/ });
+  await userEvent.clear(total); await userEvent.type(total, "77777");
+  act(() => usePanel.setState({ link: "lost" as never }));
+  others["/api/training/m1/model"] = () => new Promise(() => undefined);
+  act(() => usePanel.setState({ link: "open" }));
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: /Total steps/ }).value).toBe("77777");
+});
+test("nothing can be changed while the cost is worked out", async () => {
+  others["/api/training/preview"] = () => new Promise(() => undefined);
+  await open("#/training/new/dataset/id-pencil");
+  await userEvent.click(await screen.findByRole("radio", { name: "Custom" }));
+  await review();
+  for (const field of screen.getAllByRole<HTMLInputElement>("textbox")) expect(field.disabled).toBe(true);
 });
 test("training on other data needs a dataset", async () => {
   await open("#/training/new/finetune/m1");

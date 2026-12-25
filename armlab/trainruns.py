@@ -565,6 +565,7 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     known = trainmetrics.merge(known, losses(text))
     known_more = trainmetrics.merge_more(known_more, extras(text))
     complete = saved = False
+    saved_more = True
     if run["state"] in FINISHED or (hole() and _whole_log_due(run)):
         learned["whole_unix"] = time.time()
         with suppress(JobsError):  # the newest lines are known all the same
@@ -578,8 +579,10 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         known = _own(run, trainmetrics.MetricsStore().add(run["id"], known))
         saved = True
     if any(row[key] is not None for row in known_more for key in trainmetrics.MORE_KEYS):
-        with suppress(OSError):
+        try:
             trainmetrics.MetricsStore().add_more(run["id"], known_more)
+        except OSError:
+            saved_more = False  # then the whole log is read again
     if saved and known and (complete or not hole()):
         read_to = known[-1]["step"]
     learned["read_to"] = read_to
@@ -596,7 +599,7 @@ def _read_log(run: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             learned.update(seconds_left=left, measured_unix=time.time())
     if step:
         learned["step"] = step
-    return learned, complete and saved
+    return learned, complete and saved and saved_more
 
 
 def _close_history(store: RunStore, run: dict[str, Any]) -> dict[str, Any]:
