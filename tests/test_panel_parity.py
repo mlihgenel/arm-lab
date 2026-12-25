@@ -48,6 +48,6 @@ def test_each_place_in_the_new_panel_is_there():
     assert wrong == []
 
 
-def test_only_the_activity_page_is_still_missing():
+def test_nothing_from_the_old_panel_is_still_missing():
     """The switch to the new panel needs this list empty."""
-    assert {a for a, entry in PARITY.items() if "missing" in entry} == {"loadJobs", "toggleJobLog"}
+    assert {a for a, entry in PARITY.items() if "missing" in entry} == set()
