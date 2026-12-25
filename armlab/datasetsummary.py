@@ -8,6 +8,7 @@ import math
 import os
 import stat
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +19,7 @@ from armlab import oscompat, paths
 log = logging.getLogger(__name__)
 
 KNOWN_SOURCES = ("real", "sim", "mock")
+RECHECK_AFTER_S = 600.0
 _STAMP_ENTRIES = (
     "meta",
     "meta/info.json",
@@ -133,6 +135,8 @@ def _measure_dir(path: Path, stop: Callable[[], bool]) -> int | None:
     if stop():
         return None
     for dir_path, dev, ino, mtime_ns in dir_states:
+        if stop():
+            return None
         try:
             after = os.lstat(dir_path)
         except OSError:
@@ -171,13 +175,20 @@ class DatasetSummary:
         *,
         cache_path: Path | None = None,
         recording: Callable[[], str | None] | None = None,
+        recheck_after_s: float = RECHECK_AFTER_S,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._cache_path = cache_path or (paths.state_dir() / "dataset-sizes.json")
         self._recording = recording or (lambda: None)
+        self._recheck_after_s = max(0.0, float(recheck_after_s))
+        self._clock = clock
         self._cond = threading.Condition()
         self._save_lock = threading.Lock()
-        self._cache: dict[str, tuple[list[Any], int]] = _read_cache_file(self._cache_path)
-        self._unreadable: dict[str, list[Any]] = {}
+        now = self._clock()
+        self._cache: dict[str, tuple[list[Any], int, float]] = {
+            k: (stamp, size, now) for k, (stamp, size) in _read_cache_file(self._cache_path).items()
+        }
+        self._unreadable: dict[str, tuple[list[Any], float]] = {}
         self._queue: OrderedDict[str, tuple[Path, list[Any], list[Any]]] = OrderedDict()
         self._inflight: tuple[str, list[Any]] | None = None
         self._closed = False
@@ -264,16 +275,23 @@ class DatasetSummary:
                 continue
 
             key = str(folder)
+            now = self._clock()
+            can_scan = not recording_now and row.get("recording_status") != "in_progress"
             with self._cond:
                 cached = self._cache.get(key)
                 if cached is not None and cached[0] == stamp:
                     bytes_total += cached[1]
+                    if can_scan and now - cached[2] >= self._recheck_after_s:
+                        to_scan.append((key, folder, meta, stamp))
                     continue
-                if self._unreadable.get(key) == stamp:
+                unreadable = self._unreadable.get(key)
+                if unreadable is not None and unreadable[0] == stamp:
+                    if can_scan and now - unreadable[1] >= self._recheck_after_s:
+                        to_scan.append((key, folder, meta, stamp))
                     continue
 
             pending += 1
-            if not recording_now and row.get("recording_status") != "in_progress":
+            if can_scan:
                 to_scan.append((key, folder, meta, stamp))
 
         if to_scan:
@@ -318,45 +336,63 @@ class DatasetSummary:
                 self._cond.notify()
 
     def _run(self) -> None:
-        while True:
-            with self._cond:
-                while not self._closed and not self._queue:
-                    self._cond.wait()
-                if self._closed:
-                    return
-                if self._is_recording():
-                    self._queue.clear()
-                    continue
-                key, (folder, meta, stamp) = self._queue.popitem(last=False)
-                self._inflight = (key, stamp)
-
-            try:
-                size = _measure_dir(folder, self._should_stop)
-            except OSError:
+        try:
+            while True:
                 with self._cond:
-                    if not self._closed and not self._is_recording():
-                        self._unreadable[key] = stamp
-                    self._inflight = None
-                continue
-
-            if size is None or self._should_stop():
-                with self._cond:
+                    while not self._closed and not self._queue:
+                        self._cond.wait()
+                    if self._closed:
+                        return
                     if self._is_recording():
                         self._queue.clear()
-                    self._inflight = None
-                continue
+                        continue
+                    key, (folder, meta, stamp) = self._queue.popitem(last=False)
+                    self._inflight = (key, stamp)
 
-            stamp_after = _dataset_stamp(folder, meta)
-            if stamp_after != stamp or self._should_stop():
-                with self._cond:
-                    self._inflight = None
-                continue
-
+                self._scan_one(key, folder, meta, stamp)
+        finally:
             with self._cond:
-                self._cache[key] = (stamp, size)
-                self._unreadable.pop(key, None)
                 self._inflight = None
-            self._persist(key, stamp, size)
+                if self._thread is threading.current_thread():
+                    self._thread = None
+
+    def _scan_one(self, key: str, folder: Path, meta: list[Any], stamp: list[Any]) -> None:
+        try:
+            size = _measure_dir(folder, self._should_stop)
+        except OSError:
+            with self._cond:
+                if not self._closed and not self._is_recording():
+                    self._unreadable[key] = (stamp, self._clock())
+                    self._cache.pop(key, None)
+                self._inflight = None
+            return
+        except Exception:
+            log.exception("unexpected error measuring dataset size for %s", key)
+            with self._cond:
+                if not self._closed and not self._is_recording():
+                    self._unreadable[key] = (stamp, self._clock())
+                self._inflight = None
+            return
+
+        if size is None or self._should_stop():
+            with self._cond:
+                if self._is_recording():
+                    self._queue.clear()
+                self._inflight = None
+            return
+
+        stamp_after = _dataset_stamp(folder, meta)
+        if stamp_after != stamp or self._should_stop():
+            with self._cond:
+                self._inflight = None
+            return
+
+        checked_at = self._clock()
+        with self._cond:
+            self._cache[key] = (stamp, size, checked_at)
+            self._unreadable.pop(key, None)
+            self._inflight = None
+        self._persist(key, stamp, size)
 
     def _persist(self, key: str, stamp: list[Any], size: int) -> None:
         with self._save_lock:
@@ -375,17 +411,25 @@ class DatasetSummary:
 
 
 def _accumulate_sources(row: dict[str, Any], episodes: int, by_source: dict[str, int]) -> None:
+    if episodes <= 0:
+        return
     merged = row.get("merged")
     parts = merged.get("by_source") if isinstance(merged, dict) else None
     if isinstance(parts, dict) and parts:
+        local = {"real": 0, "sim": 0, "mock": 0, "unknown": 0}
         counted = 0
         for src, raw_count in parts.items():
             count = _nonneg_int(raw_count)
             if count <= 0:
                 continue
             bucket = src if src in KNOWN_SOURCES else "unknown"
-            by_source[bucket] += count
+            local[bucket] += count
             counted += count
+        if counted > episodes:
+            by_source["unknown"] += episodes
+            return
+        for bucket, count in local.items():
+            by_source[bucket] += count
         if episodes > counted:
             by_source["unknown"] += episodes - counted
         return

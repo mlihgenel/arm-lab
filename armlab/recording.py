@@ -516,10 +516,12 @@ def _merged(side: dict[str, Any], total: int | None) -> dict[str, Any] | None:
                 "episodes": 0,
             }
     by_source: dict[str, int] = {}
+    seen: set[int] = set()
     for row in map(_dict, _list(side.get("episodes"))):
         index = _number(row.get("index"), count=True)
-        if index is None or (total is not None and index >= total):
+        if index is None or (total is not None and index >= total) or index in seen:
             continue
+        seen.add(index)
         source = dataset_source(row) or "unknown"
         by_source[source] = by_source.get(source, 0) + 1
         digest = _dict(row.get("from")).get("digest")

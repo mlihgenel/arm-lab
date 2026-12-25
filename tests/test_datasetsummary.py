@@ -580,3 +580,166 @@ def test_summary_route_auth_and_no_local_paths(tmp_path, monkeypatch):
 def test_protocol_doc_lists_summary_endpoint():
     doc = (Path(__file__).resolve().parents[1] / "docs" / "protocol.md").read_text(encoding="utf-8")
     assert "`/api/datasets/summary`" in doc
+
+
+def test_nested_file_growth_is_detected_after_recheck_interval_without_pending(tmp_path):
+    write_root = tmp_path / "datasets"
+    ds = _make_dataset(write_root, "nested", payload_bytes=1000)
+    rows = list_datasets(write_root, [])
+    initial_size = _dir_size(ds)
+
+    now = 1000.0
+    summary = datasetsummary.DatasetSummary(
+        cache_path=tmp_path / "sizes.json",
+        recheck_after_s=600.0,
+        clock=lambda: now,
+    )
+    try:
+        settled = _wait_settled(summary, rows)
+        assert settled["pending"] == 0
+        assert settled["bytes"] == initial_size
+
+        # Grow a nested parquet file in place without changing top-level dirs or info.json.
+        parquet = ds / "data" / "chunk-000" / "episode_000000.parquet"
+        with parquet.open("ab") as fh:
+            fh.write(b"y" * 2500)
+        grown_size = _dir_size(ds)
+        assert grown_size == initial_size + 2500
+
+        # Before recheck interval: cached size is served without rescanning.
+        before_due = summary.summarize(rows)
+        assert before_due["pending"] == 0
+        assert before_due["bytes"] == initial_size
+
+        # After recheck interval: old size is still returned with pending=0 while background
+        # re-measurement runs and updates the cached size.
+        now += 601.0
+        at_due = summary.summarize(rows)
+        assert at_due["pending"] == 0
+        assert at_due["bytes"] == initial_size
+
+        deadline = time.monotonic() + 3.0
+        current = at_due
+        while current["bytes"] != grown_size and time.monotonic() < deadline:
+            time.sleep(0.01)
+            current = summary.summarize(rows)
+        assert current["pending"] == 0
+        assert current["bytes"] == grown_size
+    finally:
+        summary.close()
+
+
+def test_unreadable_folder_is_retried_after_recheck_interval(tmp_path, monkeypatch):
+    write_root = tmp_path / "datasets"
+    ds = _make_dataset(write_root, "flaky", payload_bytes=1200)
+    rows = list_datasets(write_root, [])
+    expected = _dir_size(ds)
+
+    now = 1000.0
+    fail_once = True
+    real_measure = datasetsummary._measure_dir
+
+    def flaky_measure(path: Path, stop):
+        nonlocal fail_once
+        if fail_once:
+            fail_once = False
+            raise PermissionError("temporarily unreadable")
+        return real_measure(path, stop)
+
+    monkeypatch.setattr(datasetsummary, "_measure_dir", flaky_measure)
+
+    summary = datasetsummary.DatasetSummary(
+        cache_path=tmp_path / "sizes.json",
+        recheck_after_s=600.0,
+        clock=lambda: now,
+    )
+    try:
+        # First attempt hits PermissionError and settles to pending=0, bytes=0.
+        first = _wait_settled(summary, rows)
+        assert first["pending"] == 0
+        assert first["bytes"] == 0
+
+        # Still before retry interval: stays 0 without spinning.
+        assert summary.summarize(rows)["bytes"] == 0
+
+        # After recheck interval: unreadable folder is retried and succeeds.
+        now += 601.0
+        summary.summarize(rows)
+        deadline = time.monotonic() + 3.0
+        current = summary.summarize(rows)
+        while current["bytes"] != expected and time.monotonic() < deadline:
+            time.sleep(0.01)
+            current = summary.summarize(rows)
+        assert current["pending"] == 0
+        assert current["bytes"] == expected
+    finally:
+        summary.close()
+
+
+def test_merged_duplicate_indices_and_excess_parts_do_not_exceed_episodes(tmp_path):
+    from armlab.recording import _merged
+
+    # Duplicate indices and out-of-range indices in sidecar must not be counted twice.
+    side = {
+        "merged": {"sources": [{"digest": "d1", "name": "a", "source": "real"}]},
+        "episodes": [
+            {"index": 0, "source": "real", "from": {"digest": "d1"}},
+            {"index": 0, "source": "real", "from": {"digest": "d1"}},
+            {"index": 0, "source": "real", "from": {"digest": "d1"}},
+            {"index": 5, "source": "real", "from": {"digest": "d1"}},
+            {"index": -1, "source": "sim", "from": {"digest": "d1"}},
+        ],
+    }
+    merged = _merged(side, 1)
+    assert merged is not None
+    assert merged["by_source"] == {"real": 1}
+    assert merged["sources"][0]["episodes"] == 1
+
+    # Corrupt row whose merged.by_source exceeds total episodes must never push sum above episodes.
+    rows = [
+        {
+            "dataset_id": "bad-merged",
+            "name": "corrupt",
+            "linked": False,
+            "path": None,
+            "episodes": 3,
+            "frames": 90,
+            "fps": 30,
+            "source": "mixed",
+            "merged": {"sources": [], "by_source": {"real": 7}},
+            "task": "Pick",
+            "recording_status": "complete",
+        }
+    ]
+    summary = datasetsummary.DatasetSummary(cache_path=tmp_path / "sizes.json")
+    try:
+        out = summary.summarize(rows)
+    finally:
+        summary.close()
+
+    assert sum(out["by_source"].values()) == out["episodes"] == 3
+    assert out["by_source"] == {"real": 0, "sim": 0, "mock": 0, "unknown": 3}
+
+
+def test_unexpected_error_in_scanner_does_not_kill_worker_or_stick_pending(tmp_path, monkeypatch):
+    write_root = tmp_path / "datasets"
+    ds1 = _make_dataset(write_root, "boom", payload_bytes=800)
+    ds2 = _make_dataset(write_root, "good", payload_bytes=1600)
+    rows = list_datasets(write_root, [])
+
+    real_measure = datasetsummary._measure_dir
+
+    def crash_on_boom(path: Path, stop):
+        if path == ds1:
+            raise RuntimeError("unexpected crash")
+        return real_measure(path, stop)
+
+    monkeypatch.setattr(datasetsummary, "_measure_dir", crash_on_boom)
+
+    summary = datasetsummary.DatasetSummary(cache_path=tmp_path / "sizes.json")
+    try:
+        out = _wait_settled(summary, rows)
+        assert out["pending"] == 0
+        assert out["bytes"] == _dir_size(ds2)
+    finally:
+        summary.close()
