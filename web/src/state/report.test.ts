@@ -83,3 +83,17 @@ test("scrub stays linear on long adversarial inputs", () => {
   expect(out).toContain("versions 1.2.3.4");
   expect(out).not.toContain("a=1;");
 });
+
+test("names written together, and values on the next lines, are taken out too", () => {
+  for (const said of ["accessToken=SECRETV", "apiKey: SECRETV", '{"clientSecret": "SECRET V"}', "refreshToken='SECRET'", "token:\n SECRETV", 'password = "multi\nSECRET"', "token = 'a\nSECRET'"]) {
+    expect(scrub(said), said).not.toContain("SECRET");
+  }
+  for (const said of ["monkey=5", "turkey: 5", "keyboard = 1", "the token was refused"]) expect(scrub(said)).toBe(said);
+});
+test("much empty space does not hold the page up", () => {
+  for (const word of ["serial", "s/n", "token", "Bearer", "cookie:", "version", "token:", 'key="', "accessToken"]) {
+    const began = performance.now();
+    scrub(word + " ".repeat(20_000)); scrub(word + "\n".repeat(20_000)); scrub(`${word} `.repeat(4000));
+    expect(performance.now() - began, word).toBeLessThan(300);
+  }
+});

@@ -116,6 +116,9 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | POST | `/api/setup/save` | Save the device and start run mode, disconnected |
 | POST | `/api/setup/cancel` | Return to the saved device from re-run setup |
 | GET/POST | `/api/setup/*` | Existing wizard operations, accepted in setup mode; 409 in run mode except begin |
+| POST | `/api/setup/calibrate/start`, `/cancel` | Optional `attempt`: a name the panel gives to one start. A start whose attempt was cancelled, or used before, is refused, also when it arrives late |
+| GET | `/api/setup/calibrate/status?attempt=…` | `attempt_done` is true when that start can no longer run. Until then an `idle` does not mean that no arm is limp |
+| POST | `/api/setup/calibration/write` | Optional `sha256`, from the list of files: a file that changed since is refused |
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |

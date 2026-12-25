@@ -8,18 +8,23 @@ const words = text.diagnostics;
 const SYSTEM = "(?:dev|usr|etc|proc|sys|bin|lib|api|static|next|ws|opt\\/(?:homebrew|ros|nvidia))\\b";
 const HOMES = /(?:(?:\b[A-Za-z]:)?\/Users\/|\/home\/|[A-Za-z]:\\+Users\\+)([^/\\\s"']+)(?:[/\\][^\s"',;:]*)?/g;
 const SECRET_KEY = "(?<![A-Za-z0-9_-])((?:[A-Za-z0-9_-]*[_-])?(?:pair|token|key|secret|password|passwd|cookie|authorization))";
+/** `access_token` in any case, and `accessToken`, where only the capital letter shows where the word begins. */
+const KEYS: [string, string][] = [[SECRET_KEY, "gi"], ["(?<![A-Za-z0-9_-])([A-Za-z0-9]*[a-z0-9](?:Token|Key|Secret|Password|Passwd|Cookie))", "g"]];
+const GAP = "\\s{0,8}"; // bounded: a long empty stretch would be searched again from each of its places
 const QUOTED_PATHS: [RegExp, string][] = [
   // In quotes a folder can have spaces, UNC prefixes, or the other quote mark.
   [new RegExp(`"(?:~?/(?!${SYSTEM})|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\"\\n]+\\\\)[^"\\n]*"`, "g"), '"…"'],
   [new RegExp(`'(?:~?/(?!${SYSTEM})|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\'\\n]+\\\\)[^'\\n]*'`, "g"), "'…'"],
 ];
 const SECRETS: [RegExp, string][] = [
-  [new RegExp(`${SECRET_KEY}(["']?[ \\t]*[=:][ \\t]*)"(?:\\\\.|[^"\\\\\\n])*"`, "gi"), "$1$2…"],
-  [new RegExp(`${SECRET_KEY}(["']?[ \\t]*[=:][ \\t]*)'(?:\\\\.|[^'\\\\\\n])*'`, "gi"), "$1$2…"],
+  ...KEYS.flatMap(([key, flags]): [RegExp, string][] => [
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})"(?:\\\\[^]|[^"\\\\])*"`, flags), "$1$2…"],
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})'(?:\\\\[^]|[^'\\\\])*'`, flags), "$1$2…"],
+  ]),
   [/(?<![A-Za-z0-9_-])((?:set-)?cookie[ \t]*:[ \t]*)(?!…)[^\s"',;]+(?:[ \t]*;[ \t]*[^\s"',;]+)*/gi, "$1…"],
   [/\bhf_[A-Za-z0-9]+/g, "hf_…"],
   [/\b(Bearer|Basic)[ \t]+\S+/gi, "$1 …"],
-  [new RegExp(`${SECRET_KEY}(["']?[ \\t]*[=:][ \\t]*["']?)[^\\s"'&,;]+`, "gi"), "$1$2…"],
+  ...KEYS.map(([key, flags]): [RegExp, string] => [new RegExp(`${key}(["']?${GAP}[=:]${GAP}["']?)[^\\s"'&,;]+`, flags), "$1$2…"]),
   [/(\w:\/\/)[^\s/@]+@/g, "$1…@"],
   [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g, "…@…"],
   [/(\/dev\/serial\/[\w-]+\/)[^\s"',;]+/g, "$1…"], // the name of the adapter holds its serial number
@@ -29,8 +34,8 @@ const SECRETS: [RegExp, string][] = [
   [/(?<![A-Za-z0-9\\])\\\\[^\s"',;\\]+\\[^\s"',;]+/g, "…"],
   [/(?<!\bv(?:ersions?)?[ \t:]{0,4})\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)\d{1,3}(?:\.\d{1,3}){3}\b/g, "…"],
   [/(?<![\w:])(?!::1(?![\w:]))(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]*::)(?=:*[0-9a-f])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?:%\w+)?(?![\w:])/gi, "…"],
-  [/\b(serial(?: number| no\.?)?|s\/n)([ \t]*[:=#][ \t]*)[\w-]{4,}/gi, "$1$2…"],
-  [/\b(serial(?: number| no\.?)?|s\/n)([ \t]*[:=#]?[ \t]*)(?=[\w-]*\d)[\w-]{4,}/gi, "$1$2…"],
+  [/\b(serial(?: number| no\.?)?|s\/n)([ \t]{0,8}[:=#][ \t]{0,8})[\w-]{4,}/gi, "$1$2…"],
+  [/\b(serial(?: number| no\.?)?|s\/n)([ \t]{0,8}[:=#]?[ \t]{0,8})(?=[\w-]*\d)[\w-]{4,}/gi, "$1$2…"],
   [/(usbmodem|usbserial-?|serial=)[\w.-]+/gi, "$1…"],
 ];
 /** Takes out what names a person or opens something. `names`: those of the computer and the account. */
