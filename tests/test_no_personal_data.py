@@ -36,7 +36,7 @@ def _tracked() -> list[Path]:
 def test_no_personal_details_in_tracked_files():
     hits = []
     for path in _tracked():
-        if path.suffix in {".png", ".jpg", ".ico", ".glb", ".woff2", ".wasm"} or not path.is_file():
+        if path.suffix in {".png", ".jpg", ".webp", ".ico", ".glb", ".woff2", ".wasm"} or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         for name, pattern in PATTERNS.items():
