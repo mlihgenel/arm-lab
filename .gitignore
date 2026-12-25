@@ -26,6 +26,7 @@ wandb/
 !tests/fixtures/**/*.mp4
 
 # Web panel
+!web/src/pages/datasets/
 web/node_modules/
 web/test-results/
 web/playwright-report/

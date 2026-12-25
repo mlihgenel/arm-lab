@@ -8,7 +8,12 @@ export const setTabToken = (token: string) => { tab = token; };
 
 /** A request that failed. `status` 0: no answer. `code`: what the agent named the problem. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string | null = null) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null = null,
+    readonly review: boolean = false,
+  ) {
     super(message);
   }
 }
@@ -41,5 +46,6 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   throw new ApiError(
     reason ?? `HTTP ${response.status}`, response.status,
     typeof answer?.code === "string" ? answer.code : null,
+    answer?.review === true,
   );
 }

@@ -1,0 +1,23 @@
+.body { display: flex; flex-direction: column; gap: 14px; font-size: 14px; line-height: 20px; }
+.steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.step { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.current { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.done { border-color: var(--ok); color: var(--ok); }
+.browser { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); }
+.shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
+.pathBar { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.folderList { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.folderBtn { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 34px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.folderBtn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.dsTag { padding: 2px 7px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-size: 12px; font-weight: 600; }
+.input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--strong); border-radius: var(--radius-control); background: var(--inset); color: var(--ink); font-family: var(--mono); font-size: 14px; }
+.input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); font-size: 13px; }
+.facts dt { color: var(--muted); font-size: 12px; }
+.facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.checks { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 0 0 18px; font-size: 13px; }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { margin: 0; color: var(--stop); font-size: 13px; }
+.hint { margin: 0; color: var(--muted); font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }

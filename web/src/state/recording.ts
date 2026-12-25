@@ -14,9 +14,56 @@ export interface RecordForm {
   dataset: string; task: string; episodes: number | null; episode_s: number | null; countdown_s: number | null;
   only_successes: boolean; review: boolean; append: boolean; dataset_id?: string;
 }
+export interface TimingEpisode {
+  index: number;
+  frames?: number | null;
+  dup_frames?: number | null;
+  missing?: number | null;
+  realtime_factor?: number | null;
+}
+export interface MergedSource {
+  name: string | null;
+  source: string | null;
+  episodes: number;
+}
+export interface DatasetHubState {
+  state: string;
+  checked_at: string;
+  detail?: string | null;
+}
+export interface DatasetImportInfo {
+  source?: string;
+  repo_id?: string | null;
+  revision?: string | null;
+  at?: string | null;
+}
 export interface Dataset {
-  name: string; dataset_id: string; root_kind?: string; recording_status?: string; source?: string; task?: string | null;
-  episodes?: number | null; sim_scene?: string | null; linked?: boolean; imported?: unknown; merged?: unknown;
+  name: string;
+  dataset_id: string;
+  root_kind?: string;
+  recording_status?: string | null;
+  source?: string | null;
+  task?: string | null;
+  episodes?: number | null;
+  frames?: number | null;
+  fps?: number | null;
+  cameras?: string[];
+  created_at?: string | null;
+  path?: string;
+  sim_scene?: string | null;
+  linked?: boolean;
+  imported?: DatasetImportInfo | null;
+  merged?: { sources: MergedSource[]; by_source: Record<string, number> } | null;
+  problems?: string[];
+  warnings?: string[];
+  timing_problems?: number;
+  timing_episodes?: TimingEpisode[];
+  successes?: { known: number; in_bin: number } | null;
+  hub?: string | null;
+  hub_revision?: string | null;
+  revision_status?: string | null;
+  hub_state?: DatasetHubState | null;
+  calibration_ok?: boolean | null;
 }
 
 const KEY = "armlab.recordForm"; // the panel at / keeps the same form there
@@ -45,12 +92,17 @@ export const useForm = create<RecordForm>(load);
 
 interface Recording {
   datasets: Dataset[];
+  datasetsLoaded: boolean;
+  datasetsError: boolean;
+  datasetsAt: string;
   refused: string; // why the agent did not start; gone when the form changes
   takes: Record<number, Take>; // episodes of the running recording, as far as this tab saw them
   result: { name: string; checked?: boolean } | null; // the recording that just ended; `checked`: the list was read since
 }
-const nothing: Recording = { datasets: [], refused: "", takes: {}, result: null };
+const nothing: Recording = { datasets: [], datasetsLoaded: false, datasetsError: false, datasetsAt: "", refused: "", takes: {}, result: null };
 export const useRecording = create<Recording>(() => nothing);
+let datasetsAsk = 0;
+let datasetsPending: Promise<boolean> | null = null;
 
 export function setForm(change: Partial<RecordForm>) {
   useForm.setState(change);
@@ -58,16 +110,34 @@ export function setForm(change: Partial<RecordForm>) {
   try { localStorage.setItem(KEY, JSON.stringify({ ...useForm.getState(), append: false, dataset_id: undefined })); } catch { /* unavailable */ }
 }
 export function resetRecording() {
+  datasetsAsk++;
+  datasetsPending = null;
   useForm.setState(load(), true);
   useRecording.setState(nothing, true);
 }
 
 /** Whether the list could be read. Without it the agent still checks the name when recording starts. */
 export async function loadDatasets(): Promise<boolean> {
-  try {
-    useRecording.setState({ datasets: (await api<{ datasets: Dataset[] }>("/api/datasets", { timeout: 15_000 })).datasets ?? [] });
-    return true;
-  } catch { return false; }
+  const mine = ++datasetsAsk;
+  const run: Promise<boolean> = (async (): Promise<boolean> => {
+    try {
+      const { datasets } = await api<{ datasets?: Dataset[] }>("/api/datasets", { timeout: 15_000 });
+      if (mine !== datasetsAsk) return datasetsPending ? await datasetsPending : true;
+      useRecording.setState({
+        datasets: Array.isArray(datasets) ? datasets : [],
+        datasetsLoaded: true,
+        datasetsError: false,
+        datasetsAt: new Date().toLocaleTimeString("en-GB").slice(0, 5),
+      });
+      return true;
+    } catch {
+      if (mine !== datasetsAsk) return datasetsPending ? await datasetsPending : false;
+      useRecording.setState({ datasetsError: true });
+      return false;
+    }
+  })();
+  datasetsPending = run;
+  return run;
 }
 
 const own = (row: Dataset) => row.root_kind === "write" && !row.linked && !row.name.includes("/");
