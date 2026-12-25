@@ -12,7 +12,7 @@ import css from "./Training.module.css";
 const words = text.training.start;
 const KINDS = ["dataset", "resume", "finetune"] as const;
 type Kind = (typeof KINDS)[number];
-const MOST_STEPS = 500_000, PILOT_STEPS = 20_000; // the recipe of the pencil pilot
+const MOST_STEPS = 500_000, PILOT_STEPS = 20_000; // 20 000 steps were enough for a first model of one simple task
 const LENGTHS = ["quick", "normal", "long", "custom"] as const;
 type Length = (typeof LENGTHS)[number];
 

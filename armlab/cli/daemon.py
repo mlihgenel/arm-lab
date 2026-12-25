@@ -26,7 +26,9 @@ from armlab import __version__, config, oscompat, paths
 from armlab.cli.panel import local_opener, local_request
 from armlab.config import DEFAULT_PORT, port_number
 
-START_TIMEOUT_S = 30.0
+# The first start in a new LeRobot environment took 23 s on a laptop, and only about 1 s later.
+START_TIMEOUT_S = 120.0
+START_NOTICE_S = 3.0  # after this long, say that it still works
 STOP_TIMEOUT_S = 330.0  # longer than the agent waits for a running save (worker.py)
 STOP_TOKEN_ENV = "ARMLAB_STOP_TOKEN"  # passed to the agent by `start`
 STOP_TOKEN_HEADER = "X-Armlab-Stop-Token"  # sent back by `stop` (see web/app.py)
@@ -275,8 +277,9 @@ def _start(args: argparse.Namespace) -> int:
         "identity": oscompat.process_identity(proc.pid, AGENT_COMMAND),
     }
     oscompat.atomic_write_text(pid_file(), json.dumps(info))
-    end = time.monotonic() + START_TIMEOUT_S
-    while time.monotonic() < end:
+    began = time.monotonic()
+    noticed = False
+    while time.monotonic() - began < START_TIMEOUT_S:
         if proc.poll() is not None:
             _forget(proc.pid)
             print("error: the agent exited while starting:", file=sys.stderr)
@@ -293,6 +296,9 @@ def _start(args: argparse.Namespace) -> int:
             )
             print(f"Open the panel with armlab panel --port {port}.")
             return 0
+        if not noticed and time.monotonic() - began >= START_NOTICE_S:
+            noticed = True
+            print("Still starting. The first time can take a minute.", flush=True)
         time.sleep(0.3)
     print(f"warning: no answer on port {port} after {START_TIMEOUT_S:.0f} s; see {log}")
     return 1

@@ -43,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- `armlab open` and `armlab start` say when a start takes long, and wait up to two minutes for it: the first start in a new LeRobot environment is slow.
 - The simulated arm follows its goals as late as a real SO-101 (about 0.1 s). This makes it a new version of the scene: recordings made in the earlier one cannot be continued.
 - The panel takes control by itself when it opens and no other tab has it. **Take control** is only needed when another tab had it.
 - Start recording while teleop runs: the arm holds still while the dataset opens, then follows the leader again. When **Start recording** cannot be pressed, the page says why.

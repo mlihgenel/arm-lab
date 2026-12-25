@@ -35,6 +35,7 @@ from pathlib import PurePosixPath
 import yaml
 
 from armlab import oscompat, paths
+from armlab.cli.daemon import START_TIMEOUT_S
 from armlab.cli.launch_common import LaunchError, startup_lock, tunnel_locks
 from armlab.cli.panel import local_opener
 from armlab.config import DEFAULT_PORT, port_number
@@ -42,6 +43,7 @@ from armlab.web.sessions import PAIR_TTL_S, PANEL_PROTOCOL
 
 # Every ssh call here: a host key must already be known and unchanged.
 SSH_OPTIONS = ("-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes")
+REMOTE_START_TIMEOUT_S = START_TIMEOUT_S + 15  # the remote start gives up first and says why
 SETUP_WAIT_S = 60  # a cold `armlab setup --web` imports OpenCV and uvicorn on a small computer
 
 
@@ -503,7 +505,7 @@ def open_connection(args: argparse.Namespace, *, web: bool = False) -> Iterator[
                 print(f"Starting the agent on {spec.target} ...", flush=True)
                 try:
                     if web:
-                        result = _capture(spec, *words, web=True, timeout=45)
+                        result = _capture(spec, *words, web=True, timeout=REMOTE_START_TIMEOUT_S)
                         _check_ssh_result(result)
                         code = result.returncode
                     else:
