@@ -37,6 +37,7 @@ from armlab import (
 )
 from armlab.cli import setup as cli_setup
 from armlab.config import DeviceConfig
+from armlab.hw.base import JOINTS
 from armlab.protocol import Ack, Command, ErrorCode, ErrorMsg, State, StatusSnapshot
 from armlab.serialports import SerialPort
 
@@ -1136,9 +1137,7 @@ class MockBench:
 
     MOTORS = {
         joint: {"homing_offset": 10 * i, "range_min": 800 + i, "range_max": 3200 + i}
-        for i, joint in enumerate(
-            ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
-        )
+        for i, joint in enumerate(JOINTS)
     }
 
     def read_motors(self, role: str, port: str, serial: str | None) -> calibcheck.Calibration:

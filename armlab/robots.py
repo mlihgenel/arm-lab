@@ -29,6 +29,11 @@ class RobotSpec:
     model3d: str | None  # served by the agent
     can: frozenset[str]  # "teleop_leader", "record", "policy", "sim", "calibrate", "rest"
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The joints in the order of the motors, of an action and of a recorded frame."""
+        return tuple(joint.name for joint in self.joints)
+
 
 SO101 = RobotSpec(
     kind="so101",

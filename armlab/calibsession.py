@@ -34,10 +34,10 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from armlab import calibcheck, calibfiles
+from armlab.hw.base import JOINTS
 
 log = logging.getLogger("armlab.calibration")
 
-JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
 FULL_TURN = ("wrist_roll",)  # LeRobot: range 0..resolution-1, not recorded
 RESOLUTION = 4096  # STS3215, 12 bit
 HALF_TURN = (RESOLUTION - 1) // 2  # 2047: where homing puts the middle pose

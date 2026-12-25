@@ -1,0 +1,31 @@
+import { act, render, screen, within } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { live, type Joints } from "../../api/live";
+import type { RobotJoint } from "../../api/types.gen";
+import { json, resetPanel, robot } from "../../test/panel";
+import { JointsPanel } from "./JointsPanel";
+
+const made = (name: string, title: string, group: RobotJoint["group"], unit: RobotJoint["unit"]): RobotJoint => ({ name, title, group, unit });
+const seven = [
+  made("a", "Base turn", "arm", "deg"), made("b", "Shoulder", "arm", "deg"), made("c", "Elbow", "arm", "deg"), made("d", "Forearm", "arm", "deg"),
+  made("e", "Wrist", "arm", "deg"), made("f", "Hand", "gripper", "percent"), made("g", "Drive", "base", "m_s"),
+];
+
+test("a robot with seven joints gets seven bars, each in its own unit", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ ...robot, joints: seven })));
+  const listeners = new Set<(joints: Joints) => void>();
+  vi.spyOn(live, "joints").mockImplementation((tell) => { listeners.add(tell); return () => { listeners.delete(tell); }; });
+  resetPanel({ state: "TELEOP", rest: { available: true, valid: true, positions: {} } });
+  render(<JointsPanel />);
+  expect((await screen.findAllByRole("rowheader")).map((cell) => cell.textContent)).toEqual(seven.map(({ title }) => title));
+  act(() => listeners.forEach((tell) => tell({ follower: { a: 90, f: 25, g: -0.5 }, leader: { g: 0.5 } } as unknown as Joints)));
+  const bar = (title: string) => {
+    const row = screen.getByRole("rowheader", { name: title }).parentElement!;
+    const { left, width } = row.querySelector<HTMLElement>("[data-part=fill]")!.style;
+    return [within(row).getAllByRole("cell")[0]!.textContent, left, width];
+  };
+  expect(bar("Base turn")).toEqual(["90.0", "50%", "25%"]);
+  expect(bar("Hand")).toEqual(["25.0", "0%", "25%"]);
+  expect(bar("Drive")).toEqual(["-0.5", "25%", "25%"]); // backwards: to the left of the middle
+  expect(bar("Elbow")[0]).toBe("–"); // nothing is known of it
+});
