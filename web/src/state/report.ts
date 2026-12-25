@@ -9,19 +9,24 @@ const SYSTEM = "(?:dev|usr|etc|proc|sys|bin|lib|api|static|next|ws|opt\\/(?:home
 const HOMES = /(?:(?:\b[A-Za-z]:)?\/Users\/|\/home\/|[A-Za-z]:\\+Users\\+)([^/\\\s"']+)(?:[/\\][^\s"',;:]*)?/g;
 const SECRET_KEY = "(?<![A-Za-z0-9_-])((?:[A-Za-z0-9_-]*[_-])?(?:pair|token|key|secret|password|passwd|cookie|authorization))";
 /** `access_token` in any case, and `accessToken`, where only the capital letter shows where the word begins. */
-const KEYS: [string, string][] = [[SECRET_KEY, "gi"], ["(?<![A-Za-z0-9_-])([A-Za-z0-9]*[a-z0-9](?:Token|Key|Secret|Password|Passwd|Cookie))", "g"]];
+const KEYS: [string, string][] = [
+  [SECRET_KEY, "gi"],
+  ["(?<![A-Za-z0-9_-])([A-Za-z0-9]+(?:Token|Key|Secret|Password|Passwd|Cookie|Authorization))", "g"],
+];
 const GAP = "\\s{0,8}"; // bounded: a long empty stretch would be searched again from each of its places
+const QUOTED_END = "(?=$|[\\s,;}\\])&])";
 const QUOTED_PATHS: [RegExp, string][] = [
   // In quotes a folder can have spaces, UNC prefixes, or the other quote mark.
   [new RegExp(`"(?:~?/(?!${SYSTEM})|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\"\\n]+\\\\)[^"\\n]*"`, "g"), '"…"'],
   [new RegExp(`'(?:~?/(?!${SYSTEM})|[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\'\\n]+\\\\)[^'\\n]*'`, "g"), "'…'"],
 ];
 const SECRETS: [RegExp, string][] = [
+  // Whole Cookie / Set-Cookie header line (may contain commas, spaces, or quoted values).
+  [/(?<![A-Za-z0-9_-])((?:set-)?cookie[ \t]*:[ \t]*)(?!…)[^\r\n]+/gi, "$1…"],
   ...KEYS.flatMap(([key, flags]): [RegExp, string][] => [
-    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})"(?:\\\\[^]|[^"\\\\])*"`, flags), "$1$2…"],
-    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})'(?:\\\\[^]|[^'\\\\])*'`, flags), "$1$2…"],
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})"(?:\\\\[^]|[^"\\\\\\n]|\\n(?!\\n|## |- ))*"${QUOTED_END}`, flags), "$1$2…"],
+    [new RegExp(`${key}(["']?${GAP}[=:]${GAP})'(?:\\\\[^]|[^'\\\\\\n]|\\n(?!\\n|## |- ))*'${QUOTED_END}`, flags), "$1$2…"],
   ]),
-  [/(?<![A-Za-z0-9_-])((?:set-)?cookie[ \t]*:[ \t]*)(?!…)[^\s"',;]+(?:[ \t]*;[ \t]*[^\s"',;]+)*/gi, "$1…"],
   [/\bhf_[A-Za-z0-9]+/g, "hf_…"],
   [/\b(Bearer|Basic)[ \t]+\S+/gi, "$1 …"],
   ...KEYS.map(([key, flags]): [RegExp, string] => [new RegExp(`${key}(["']?${GAP}[=:]${GAP}["']?)[^\\s"'&,;]+`, flags), "$1$2…"]),
@@ -29,6 +34,7 @@ const SECRETS: [RegExp, string][] = [
   [/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g, "…@…"],
   [/(\/dev\/serial\/[\w-]+\/)[^\s"',;]+/g, "$1…"], // the name of the adapter holds its serial number
   // Folders of the person; those of the system and of the agent's own addresses say nothing.
+  [/(?<![\w.~/:…])~\/(?!…)[^\s"',;]+/g, "~/…"],
   [new RegExp(`(?<![\\w.~/:…])/(?!${SYSTEM})[^\\s"',;:/]+(?:/[^\\s"',;:/]*)+`, "g"), "/…"],
   [/\b[A-Za-z]:[\\/](?!\/)[^\s"',;]+/g, "…"],
   [/(?<![A-Za-z0-9\\])\\\\[^\s"',;\\]+\\[^\s"',;]+/g, "…"],
@@ -59,10 +65,19 @@ const clock = (at: Date) => at.toTimeString().slice(0, 8);
 /** What a helper asks for, as text: versions, state, what is wrong, measurements and the last events. */
 export function report({ status, found, doctor, events, names }: { status: PanelStatus | null; found: Finding[]; doctor: Doctor | null; events: Event[]; names: string[] }): string {
   const bad = doctor?.checks.filter((check) => check.status !== "ok") ?? [];
-  const lines = [
-    "# arm-lab report", "",
+  const versions = status
+    ? part(
+        "Versions",
+        Object.entries(status.versions ?? {})
+          .filter(([, value]) => value !== null && value !== undefined)
+          .map(([key, value]) => {
+            const text = String(value);
+            return /^\d+(?:\.\d+){1,3}$/.test(text) ? `${key} ${text}` : scrub(`${key} ${text}`, names);
+          }),
+      )
+    : [];
+  const body = [
     ...(status ? [
-      ...part("Versions", facts(status.versions).map((line) => line.replace(": ", " "))),
       ...part("State", [text.states[status.state] ?? status.state, ...facts({ mode: status.mode, sim: status.sim, mock: status.mock, hz: status.hz, hint: status.failure_hint, message: status.message })]),
     ] : [words.report.noStatus, ""]),
     ...part("Findings", found.map(({ tone, text: said }) => `- [${tone}] ${said}`)),
@@ -74,5 +89,5 @@ export function report({ status, found, doctor, events, names }: { status: Panel
     ...part("Installation checks", bad.map(({ status: how, name, detail, fix }) => `- [${how}] ${[name, detail, fix].filter(Boolean).join(" · ")}`)),
     ...part("Last events", events.slice(0, 40).map(({ at, text: said, error, count }) => `- ${clock(at)}${error ? " !" : ""} ${said}${count > 1 ? ` ${words.log.times(count)}` : ""}`)),
   ];
-  return scrub(lines.join("\n"), names).trim();
+  return ["# arm-lab report", "", ...versions, scrub(body.join("\n"), names)].join("\n").trim();
 }

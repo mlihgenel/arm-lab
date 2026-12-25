@@ -97,3 +97,38 @@ test("much empty space does not hold the page up", () => {
     expect(performance.now() - began, word).toBeLessThan(300);
   }
 });
+test("unquoted tilde paths, acronym camelCase keys, full cookie lines and unclosed quotes behave safely", () => {
+  expect(scrub("open ~/private_dir/secret_dataset failed")).toBe("open ~/… failed");
+  const acronyms = scrub("APIKey=SECRET1; CSRFToken=SECRET2; SSHKey=SECRET3; proxyAuthorization=SECRET4");
+  for (const leak of ["SECRET1", "SECRET2", "SECRET3", "SECRET4"]) expect(acronyms).not.toContain(leak);
+
+  const cookies = scrub('Set-Cookie: sid=SECRET5; Expires=Wed, 21 Oct 2026 07:28:00 GMT; csrf=SECRET6\nCookie: a="1 2"; csrftoken=SECRET7\n{"Cookie": "a=1; b=2", "other": "ok"}');
+  for (const leak of ["SECRET5", "SECRET6", "SECRET7", "csrftoken", "Expires"]) expect(cookies).not.toContain(leak);
+  expect(cookies).toContain('"other": "ok"');
+
+  const unclosed = scrub('error: token="unclosed\nState: IDLE\nvolts: 12.1\n"ok"');
+  expect(unclosed).not.toContain("unclosed");
+  expect(unclosed).toContain("State: IDLE");
+  expect(unclosed).toContain("volts: 12.1");
+
+  const unclosedHeading = scrub('error: token="unclosed\n\n## Findings\n- [stop] motor hot"');
+  expect(unclosedHeading).not.toContain("unclosed");
+  expect(unclosedHeading).toContain("## Findings");
+  expect(unclosedHeading).toContain("motor hot");
+});
+test("four-part versions in the report's Versions section stay readable while IPs elsewhere are scrubbed", () => {
+  const made = report({
+    status: status({
+      state: "ERROR",
+      message: "connect 10.20.30.40 failed",
+      versions: { agent: "0.9", lerobot: "0.7.1.0", python: "3.12.1.0", lerobot_commit: null },
+    }),
+    found: [],
+    doctor: null,
+    events: [],
+    names: [],
+  });
+  expect(made).toContain("lerobot 0.7.1.0");
+  expect(made).toContain("python 3.12.1.0");
+  expect(made).not.toContain("10.20.30.40");
+});
