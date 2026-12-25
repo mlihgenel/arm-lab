@@ -18,6 +18,6 @@
 .checks { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 0 0 18px; font-size: 13px; }
 .ok { color: var(--ok); }
 .warn { color: var(--warn); }
-.bad { margin: 0; color: var(--stop); font-size: 13px; }
+.bad { margin: 0; color: var(--stop-text); font-size: 13px; }
 .hint { margin: 0; color: var(--muted); font-size: 13px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }

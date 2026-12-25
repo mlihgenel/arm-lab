@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { resetConfig } from "./state/config";
 import { useJobs } from "./state/jobs";
 import { usePanel } from "./state/panel";
 import { setSetup, useSetup } from "./state/setup";
@@ -58,7 +59,7 @@ test("an open Dialog contains an emergency stop button, and Space calls estop on
   render(<App />);
   await userEvent.click(screen.getByRole("button", { name: "Current panel" }));
   const dialog = screen.getByRole("dialog");
-  expect(dialog.textContent).toContain("This reloads the page and stops the arm.");
+  expect(dialog.textContent).toContain("This reloads the page. A running model stops.");
   expect(within(dialog).getByRole("button", { name: "E-STOP" })).toBeTruthy();
   await userEvent.keyboard(" ");
   expect(stops()).toBe(1);
@@ -169,4 +170,32 @@ test("a job that ends while another page is open is told there", async () => {
   act(() => useJobs.setState({ jobsLoaded: true, jobs: [{ ...row, state: "running" }] }));
   act(() => useJobs.setState({ jobsLoaded: true, jobs: [{ ...row, state: "done" }] }));
   expect(await screen.findByText("Merge datasets finished: both")).toBeTruthy();
+});
+
+test("the title of the tab names the device, and shows a recording from another tab", async () => {
+  fetch.mockImplementation(async (path: string) => json(path === "/api/robot" ? robot : path === "/api/config" ? { generation: 1, name: "bench", host: "orin" } : { ok: true, runs: [], models: [], datasets: [], rounds: [], broken: [] }));
+  resetConfig();
+  render(<App />);
+  await open("#/datasets");
+  await waitFor(() => expect(document.title).toBe("Datasets · bench @ orin · arm-lab"));
+  expect(within(screen.getByRole("navigation", { name: "Pages" })).getByText("bench").title).toBe("bench @ orin");
+  act(() => usePanel.setState({ status: status({ state: "RECORDING", job: { dataset: "x" } }) }));
+  expect(document.title).toBe("● REC · Datasets · bench @ orin · arm-lab");
+  act(() => usePanel.setState({ link: "lost" })); // nobody knows now
+  expect(document.title).toBe("Datasets · bench @ orin · arm-lab");
+});
+
+test("before a page is left for the current panel, it does not promise that teleop stops", async () => {
+  render(<App />);
+  await userEvent.click(screen.getByRole("button", { name: "Current panel" }));
+  expect(screen.getByRole("dialog").textContent).toMatch(/teleop goes on/i);
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/stops the arm/i);
+});
+
+test("the page that is open is in sight in the menu", async () => {
+  const seen = vi.fn();
+  Element.prototype.scrollIntoView = seen;
+  render(<App />);
+  await open("#/settings");
+  expect(seen.mock.contexts).toContain(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("link", { name: "Settings" }));
 });

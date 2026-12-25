@@ -37,3 +37,11 @@ test("an emergency stop that is on during setup is unlocked after it", () => {
   expect(screen.getByText("E-STOP is latched. It will carry into run mode; unlock after setup.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
 });
+
+test("an error says what was measured too, and leads to where it can be looked at", () => {
+  show({ state: "ERROR", failure_hint: "overtemp", message: "shoulder_pan temperature 72 °C (stop threshold 70 °C)" });
+  expect(screen.getByRole("alert").textContent).toMatch(/A servo is too hot.*shoulder_pan temperature 72 °C/);
+  expect(screen.getByRole("link", { name: "Open Diagnostics" }).getAttribute("href")).toBe("#/diagnostics");
+  show({ state: "ERROR", failure_hint: "overtemp", message: null });
+  expect(screen.getByRole("alert").textContent).toMatch(/A servo is too hot/);
+});

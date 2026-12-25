@@ -41,6 +41,7 @@ from armlab.hw.base import (
 from armlab.motion import Move, RestPose, clip, lerp, load_rest, move_duration, save_rest
 from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS, PolicyRun, RunnableModel
 from armlab.preview import MAX_FRAME_AGE_MS, PreviewEncoder
+from armlab.preview import unavailable as preview_unavailable
 from armlab.previewhub import PreviewHub
 from armlab.protocol import (
     Ack,
@@ -979,6 +980,7 @@ class Worker:
             "mock": d.is_mock,
             "sim": d.is_sim,
             "recording_unavailable": self._recording_unavailable(),
+            "preview_unavailable": preview_unavailable(),
             "robot": {"id": d.robot.id, "port": d.robot.port},
             "teleop": {"id": d.teleop.id, "port": d.teleop.port},
             "cameras": {

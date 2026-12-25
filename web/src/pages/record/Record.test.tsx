@@ -270,6 +270,7 @@ test("the result names the dataset, and Record more adds to it", async () => {
   await become({ state: "IDLE", job: {} });
   const result = within(screen.getByRole("region", { name: "Recorded" }));
   expect(await result.findByText(/7 episodes in this dataset/)).toBeTruthy();
+  expect(result.getByRole("link", { name: "Open the dataset" }).getAttribute("href")).toBe("#/datasets/id1");
   await userEvent.click(result.getByRole("button", { name: "Record more" }));
   expect(useForm.getState()).toMatchObject({ dataset: "old-set", append: true, dataset_id: "id1" });
   expect(screen.queryByRole("region", { name: "Recorded" })).toBeNull();
@@ -337,4 +338,20 @@ test("the main button rests a moment after its meaning changed", async () => {
   expect(button("Queue next").disabled).toBe(true);
   await settle();
   expect(button("Queue next").disabled).toBe(false);
+});
+test("the running time stands still while the agent does not answer", async () => {
+  await show({ ...recording, job: job("recording", { timer_running: true }) });
+  await waitFor(() => expect(screen.getByText(/^3\.[1-9] /)).toBeTruthy());
+  act(() => usePanel.setState({ link: "lost" }));
+  const shown = screen.getByText(/last known/).textContent;
+  await act(() => new Promise((done) => setTimeout(done, 350)));
+  expect(screen.getByText(/last known/).textContent).toBe(shown);
+  act(() => usePanel.setState({ link: "open" }));
+  await waitFor(() => expect(screen.queryByText(/last known/)).toBeNull());
+});
+test("without a picture nothing is recorded, and it says so before it is pressed", async () => {
+  await show({ camera: { ...status().camera, problem: "unplugged" } });
+  await type("Task", "Move it");
+  expect(button("Start recording")).toBeDisabled();
+  expect(dock().getAllByText("No camera gives a picture.").length).toBeGreaterThan(0);
 });

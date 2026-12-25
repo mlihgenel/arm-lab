@@ -4,7 +4,7 @@ export const trainingText = {
   empty: "No trainings yet", emptyText: "Start one with a dataset that is on Hugging Face.",
   noModels: "No models yet. A finished training shows up here, and one that was cut off after a checkpoint.",
   error: "Could not read the training list.", oldList: "This is the last list.", tryAgain: "Try again", loading: "Loading…",
-  gone: "There is no training with this address on this computer.", pick: "Choose a training to see how it goes.",
+  gone: "There is no training with this address on this computer.", pick: "Choose a training to see how it goes.", pickModel: "Choose a model to see how it was trained.",
   viewer: "News from Hugging Face comes to the tab that has control.", viewOnly: "Take control to change this.",
   unread: (n: number) => `${n} more ${n === 1 ? "training" : "trainings"} on Hugging Face could not be read, for example from a newer arm-lab.`,
   states: {

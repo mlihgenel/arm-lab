@@ -327,6 +327,11 @@ test("the 3D view does not mix with the arm of now", async () => {
   expect(renderer.detach).toHaveBeenCalled();
 });
 
+test("the arm of the recording is framed by its own place, not by the panels of the page before", async () => {
+  await open();
+  await waitFor(() => expect(renderer.setSafeArea).toHaveBeenLastCalledWith({ top: 0, right: 0, bottom: 0, left: 0 }));
+});
+
 test("in simulation the gripper is turned as it was", async () => {
   answers["/api/episodes/0?"] = () => json({ ...detail(0), source: "sim", gripper_turn: 90 });
   await open();

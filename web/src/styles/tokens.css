@@ -21,6 +21,7 @@
   --warn: light-dark(#7a4f00, #e0b341);
   --stop: #c62318;
   --on-stop: #ffffff;
+  --stop-text: light-dark(#c62318, #ff8a7d);
   --mat: #08090c;
   --on-mat: #c9ced6;
   --chart-accent: light-dark(#dd5a0c, #ff7a2f);

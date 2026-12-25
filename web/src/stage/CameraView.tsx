@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { live } from "../api/live";
 import type { PanelStatus } from "../api/types.gen";
+import { useNoPreview } from "../state/config";
 import { usePanel, useStatus } from "../state/panel";
 import type { SceneCamera } from "../state/scene3d";
 import { text } from "../text/en";
@@ -24,6 +25,7 @@ function missing(status: PanelStatus, name: string): string {
 function LivePicture({ name, large }: { name: string; large: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [seen, setSeen] = useState(false);
+  const never = useNoPreview();
   useEffect(() => {
     let next: Blob | null = null;
     let busy = false;
@@ -52,7 +54,7 @@ function LivePicture({ name, large }: { name: string; large: boolean }) {
   }, [name, large]);
   return <>
     <canvas ref={canvas} role="img" aria-label={text.ui.pictureOf(name)} className={css.picture} hidden={!seen} />
-    {!seen && <p className={css.empty}>{text.camera.waiting}</p>}
+    {!seen && <p className={css.empty}>{never || text.camera.waiting}</p>}
   </>;
 }
 

@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/7e48fa9b-b878-4497-a829-fc14e4d8bd66
 arm-lab ships with a mock SO-101 follower, leader, and camera — no arms and no LeRobot install needed:
 
 ```bash
-pip install "git+https://github.com/mlihgenel/arm-lab.git"
+pip install "arm-lab[sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 armlab open --demo
 ```
 

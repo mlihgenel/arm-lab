@@ -120,7 +120,7 @@ def test_missing_mujoco_sends_clear_error_message(monkeypatch):
     buf.seek(0)
     msg, _ = protocol.receive(buf)
     assert msg["type"] == "error"
-    assert 'Simulation needs MuJoCo: pip install "arm-lab[sim]"' in msg["message"]
+    assert 'Simulation needs MuJoCo: pip install "arm-lab[sim] @ git+https' in msg["message"]
 
 
 def test_pyproject_package_data_includes_sim_assets():

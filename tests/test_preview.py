@@ -141,3 +141,11 @@ def test_a_simulated_camera_is_sent_sharper_than_a_real_one():
         arms = MockArm("follower", device.teleop), MockArm("leader", device.teleop)
         worker = Worker(device, SafetyConfig(), *arms)
         assert worker._preview_enc.quality == worker._extra_previews._quality == wanted
+
+
+def test_a_computer_without_opencv_says_why_there_is_no_picture(monkeypatch):
+    from armlab import preview
+
+    assert preview.unavailable() is None
+    monkeypatch.setattr(preview.importlib.util, "find_spec", lambda name: None)
+    assert "opencv-python-headless" in preview.unavailable()

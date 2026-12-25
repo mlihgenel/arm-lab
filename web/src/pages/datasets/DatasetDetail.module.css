@@ -18,7 +18,7 @@
 .checkRow { display: flex; flex-direction: column; gap: 2px; }
 .hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; }
 .warn { margin: 0; color: var(--warn); font-size: 13px; line-height: 18px; }
-.bad { margin: 0; color: var(--stop); font-size: 13px; line-height: 18px; }
+.bad { margin: 0; color: var(--stop-text); font-size: 13px; line-height: 18px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 0; font-size: 13px; }
 .facts dt { color: var(--muted); font-size: 12px; }
 .facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
@@ -30,4 +30,4 @@
 .replayRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .select { height: 34px; padding: 0 10px; border: 1px solid var(--strong); border-radius: var(--radius-control); background: var(--inset); color: var(--ink); font: inherit; font-size: 13px; }
 .danger { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.danger h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--stop); }
+.danger h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--stop-text); }

@@ -81,6 +81,6 @@ function Free() {
   const sim = useStatus((status) => status.sim, false);
   if (failed && !rows) return <Panel title={words.title} tone="glass"><p role="status" className={css.refused}>{words.listFailed}</p><div><Button size="s" onClick={() => void loadModels()}>{words.again}</Button></div></Panel>;
   if (!rows) return <Panel title={words.title} tone="glass"><p className={css.fact}>{words.reading}</p></Panel>;
-  if (!rows.length) return <EmptyState title={words.title} text={words.none} action={<a href="/#/training">{words.train}</a>} />;
+  if (!rows.length) return <EmptyState title={words.title} text={words.none} action={<a href="#/training">{words.train}</a>} />;
   return <><Choice rows={rows} locked={locked} /><Settings locked={locked} /><RoundList models={rows} />{sim && <SceneControls />}</>;
 }

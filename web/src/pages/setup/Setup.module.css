@@ -2,7 +2,7 @@
 .page p { margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 .page h2, .page h3 { margin: 0; }
 .page .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
-.page .bad { color: var(--stop); }
+.page .bad { color: var(--stop-text); }
 .page .warn { color: var(--warn); }
 .start { align-self: flex-start; }
 .steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }

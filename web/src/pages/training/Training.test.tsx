@@ -126,6 +126,10 @@ test("a list that cannot be read keeps the last one", async () => {
   expect(screen.getByText(/Could not read the training list/).textContent).toContain("This is the last list.");
   expect(screen.getAllByRole("link", { name: /pencil/ }).length).toBe(1);
 });
+test("the list of models asks for a model", async () => {
+  await open("#/training/models");
+  expect(await screen.findByText("Choose a model to see how it was trained.")).toBeTruthy();
+});
 test("no trainings yet leads to a new one", async () => {
   runs = [];
   await open("#/training");

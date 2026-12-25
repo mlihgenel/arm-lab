@@ -131,7 +131,7 @@ export const setupText = {
   calibFound: "A calibration file with this name is here. Read the arm to compare them.",
   calibMissing: "Read the arm to see whether a calibration file here fits it.",
   saveTitle: "Save the device",
-  saveHelp: "This name appears in the device list and at the top of the panel.",
+  saveHelp: "This name appears in the device list, in the menu and in the title of the tab.",
   needName: "Give the device a name.",
   needId: (role: string) => `Choose or make a calibration for the ${role}.`,
   stillBusy: "Wait: something is still being read.",

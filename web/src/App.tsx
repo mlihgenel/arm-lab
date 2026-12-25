@@ -11,12 +11,13 @@ import { NoAccess } from "./shell/NoAccess";
 import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
+import { deviceOf, useConfig } from "./state/config";
 import { useWatchDevice } from "./state/events";
 import { useWatchFinishedJobs } from "./state/jobNews";
 import { useWatchJobs } from "./state/jobs";
 import { useWatchModel } from "./state/models";
 import { usePanel, useStatus } from "./state/panel";
-import { useWatchRecording } from "./state/recording";
+import { recordingNow, useWatchRecording } from "./state/recording";
 import { useLeaveSetup } from "./state/setupSession";
 import { RecordingSounds } from "./state/sounds";
 import { text } from "./text/en";
@@ -40,6 +41,9 @@ export function App() {
   const edited = page === "scenes" && parts[0] === "edit" ? parts[1] : undefined;
   const floats = useWidth(900) && (STAGE_PAGES.includes(page) || edited !== undefined);
   const watched = page === "datasets" && parts[0] && parts[1] === "episodes" ? parts : undefined;
+  const open = usePanel(({ link }) => link === "open");
+  const device = deviceOf(useConfig());
+  const recording = useStatus(recordingNow, false) && open;
   useSpaceIsEstop();
   useWatchRecording();
   useWatchModel();
@@ -52,8 +56,8 @@ export function App() {
       history.replaceState(null, "", moved);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-    document.title = `${text.pages[page]} · ${text.title}`;
-  }, [page, moved]);
+    document.title = [recording && text.recordingTitle, text.pages[page], device, text.title].filter(Boolean).join(" · ");
+  }, [page, moved, recording, device]);
   useEffect(() => {
     const gone = (event: Event) => { event.preventDefault(); usePanel.setState({ updated: true }); };
     window.addEventListener("vite:preloadError", gone);

@@ -48,7 +48,7 @@ export function Banners({ floating = false }: { floating?: boolean }) {
       {link === "open" && <>
         {stale && <Banner tone="stop">{text.banner.stale}</Banner>}
         {state === "ESTOP" && setup ? <Banner tone="stop">{text.setup.estopCarry}</Banner> : state === "ESTOP" && <Banner tone="stop" action={<Unlock />}>{text.banner.estop} {hint && text.hints[hint]}</Banner>}
-        {state === "ERROR" && <Banner tone="stop">{hint ? text.hints[hint] : message || text.banner.error}</Banner>}
+        {state === "ERROR" && <Banner tone="stop" action={<a href="#/diagnostics">{text.banner.look}</a>}>{[hint && text.hints[hint], message].filter(Boolean).join(" ") || text.banner.error}</Banner>}
         {unswitched && state !== "ESTOP" && <Banner tone="warn">{unswitched}</Banner>}
         {said && !stale && <Banner tone="warn" action={<Button size="s" onClick={() => setDismissed(said)}>{text.ui.dismiss}</Button>}>{said}</Banner>}
       </>}

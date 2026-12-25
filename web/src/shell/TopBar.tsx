@@ -28,7 +28,7 @@ function Control() {
   return <span className={css.other}>{wide ? text.control.other : text.control.otherShort}</span>;
 }
 
-/** Leads to `/` with a full page load: the socket closes and the agent stops the arm. */
+/** Leads to `/` with a full page load: the socket closes. A running model stops then, teleop goes on. */
 export function CurrentPanel({ page }: { page: Page }) {
   const [asking, ask] = useState(false);
   const wide = useWidth(1200);

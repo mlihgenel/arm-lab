@@ -210,6 +210,7 @@ test("without a model the page leads to Training", async () => {
   models = [];
   await show();
   expect(screen.getByText("There is no finished model yet. Train one first.")).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: /train/i }).map((link) => link.getAttribute("href"))).toEqual(["#/training", "#/training"]);
 });
 test("releasing a model keeps it chosen", async () => {
   models = [{ ...a, id: "bbb" }, a];

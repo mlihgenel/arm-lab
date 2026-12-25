@@ -12,7 +12,7 @@ export const text = {
   episodes,
   diagnostics: diagnosticsText,
   setup: setupText,
-  title: "arm-lab",
+  title: "arm-lab", recordingTitle: "● REC",
   pages: {
     home: "Home", operate: "Operate", record: "Record", run: "Run", datasets: "Datasets",
     training: "Training", scenes: "Scenes", activity: "Activity", diagnostics: "Diagnostics", settings: "Settings", setup: "Set up a device",
@@ -38,9 +38,9 @@ export const text = {
     estop: "Emergency stop is on. The arm does not move until you unlock it.",
     unlock: "Unlock", unlockWhy: "Take control to unlock.",
     stale: "The control worker does not answer. The arm cannot be moved. Restart the agent.",
-    error: "The arm reported a problem.",
+    error: "The arm reported a problem.", look: "Open Diagnostics",
     version: "The panel and the agent are different versions. Reload the page.",
-    updated: "The panel was updated. Reload the page to go on. If this tab has control, the arm stops.",
+    updated: "The panel was updated. Reload the page to go on. If this tab has control, a running model stops. Teleop goes on.",
     reload: "Reload",
   },
   hints: {
@@ -64,7 +64,7 @@ export const text = {
   },
   current: {
     open: "Current panel", ask: "Open the current panel?",
-    warning: "This reloads the page and stops the arm.", go: "Open current panel", stay: "Stay here",
+    warning: "This reloads the page. A running model stops. Teleop goes on: press Stop first if nobody holds the leader arm.", go: "Open current panel", stay: "Stay here",
   },
   stage: { hide: "Hide panel", show: "Show panel", cameras: "Cameras", dock: "Controls", side: "Details", aside: "Contents" },
   views: {
@@ -175,6 +175,7 @@ export const text = {
       keys: "Enter or → keeps it, ← redoes it, Esc finishes. Space is E-STOP.",
     },
     keys: "Enter or → goes on, ← redoes, Esc finishes. Space is E-STOP.",
+    lastKnown: "last known", noCamera: "No camera gives a picture.",
     recorded: "Recorded", nothing: "Nothing was saved.", inDataset: (count: number) => `${count} ${count === 1 ? "episode" : "episodes"} in this dataset`, look: "Open the dataset", more: "Record more", another: "New recording",
   },
   run: {

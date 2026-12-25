@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
+import { NOTHING_COVERED } from "../shell/safeArea";
 import { text } from "../text/en";
 import { Angles } from "./Angles";
 import { loadRenderer } from "./loadRenderer";
@@ -29,6 +30,7 @@ export function RecordedArm({ joints, measured, command, gripperTurn, label, mar
       made.setTable(null);
       toMiddle(made);
       made.setLive(true); // the command is drawn only then
+      made.setSafeArea(NOTHING_COVERED); // the page before had panels over its view
       made.attach(element);
       setRenderer(made);
       stop = () => { made.setLive(false); made.turnGripper(0); made.markJoint(null); toMiddle(made); made.detach(element); };

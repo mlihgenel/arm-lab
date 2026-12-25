@@ -31,11 +31,11 @@
 .name { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
 .page .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
 .page .warn { color: var(--warn); font-size: 13px; line-height: 18px; }
-.page .bad { color: var(--stop); font-size: 13px; line-height: 18px; }
+.page .bad { color: var(--stop-text); font-size: 13px; line-height: 18px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .commit { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); font-size: 12px; }
 .empty { padding: 28px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--muted); text-align: center; }
-.error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--stop); border-radius: var(--radius-control); background: var(--surface); color: var(--stop); }
+.error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--stop); border-radius: var(--radius-control); background: var(--surface); color: var(--stop-text); }
 .log { max-height: 360px; margin: 0; padding: 12px; overflow: auto; border-radius: var(--radius-control); background: var(--mat); color: var(--on-mat); font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 18px; }

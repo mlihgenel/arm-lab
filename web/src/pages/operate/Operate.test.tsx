@@ -278,3 +278,9 @@ test("the stage stays the same element from Operate to Record", async () => {
   expect(screen.getByRole("heading", { level: 1, name: "Record" })).toBeTruthy();
   expect(screen.getByRole("region", { name: "Main view" })).toBe(main);
 });
+
+test("where no picture can be made at all, the reason stands in its place", async () => {
+  config = { ...config, preview_unavailable: "Camera pictures need OpenCV." };
+  await show({ state: "IDLE", cameras: front });
+  expect((await screen.findAllByText("Camera pictures need OpenCV.")).length).toBeGreaterThan(0);
+});

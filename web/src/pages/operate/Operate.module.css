@@ -21,4 +21,6 @@
 .doing span { color: var(--muted); }
 .stop { margin-left: auto; }
 .stop:enabled { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* Two orange buttons side by side are mistaken for each other. */
+.main:enabled ~ .stop:enabled, :has(> .main:enabled) ~ .stop:enabled { background: var(--raised); border-color: var(--stop); color: var(--ink); }
 .doing a { color: var(--ink); font-size: 13px; font-weight: 600; }

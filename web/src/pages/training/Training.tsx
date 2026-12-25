@@ -50,7 +50,7 @@ export default function Training({ parts: [view = "", id, from] }: { parts: stri
             {unknown > 0 && <p className={css.hint}>{words.unread(unknown)}</p>}
           </div>
           {one ? view === "model" ? <ModelDetail key={one.id} run={one} /> : <RunDetail key={one.id} run={one} />
-            : <p className={css.empty}>{!id ? words.pick : loaded ? words.gone : words.loading}</p>}
+            : <p className={css.empty}>{!id ? models ? words.pickModel : words.pick : loaded ? words.gone : words.loading}</p>}
         </div>
       )}
       {!runs.length && loaded && id && <p className={css.hint}>{words.gone}</p>}

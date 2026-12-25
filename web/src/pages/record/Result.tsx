@@ -20,7 +20,7 @@ export function Result() {
       <h2>{words.recorded}</h2>
       <p role="status"><strong>{result.name}</strong>{row?.episodes != null ? <span>{words.inDataset(row.episodes)}</span> : !row && result.checked && <span>{words.nothing}</span>}</p>
       <div className={css.buttons}>
-        {row && <a href={`/#/datasets/id:${encodeURIComponent(row.dataset_id)}`}>{words.look}</a>}
+        {row && <a href={`#/datasets/${encodeURIComponent(row.dataset_id)}`}>{words.look}</a>}
         {more && <Button size="s" onClick={() => addTo(more)}>{words.more}</Button>}
         <Button size="s" onClick={startNew}>{words.another}</Button>
       </div>

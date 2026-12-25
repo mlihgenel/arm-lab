@@ -2,7 +2,7 @@
 .page p { margin: 0; font-size: 14px; line-height: 20px; }
 .page h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
 .page .hint { color: var(--muted); font-size: 13px; line-height: 18px; }
-.page .bad { color: var(--stop); }
+.page .bad { color: var(--stop-text); }
 .top { display: flex; grid-column: 1 / -1; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 .found { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; font-size: 14px; line-height: 20px; list-style: none; }
 .found li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 28px; }
@@ -12,14 +12,14 @@
 .nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: var(--radius-control); color: var(--ink); font-size: 14px; text-decoration: none; }
 .nav a:hover { background: var(--surface); }
 .nav a[aria-current] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
-.mark { color: var(--stop); font-weight: 700; }
+.mark { color: var(--stop-text); font-weight: 700; }
 .body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 20px; align-items: start; }
 .note { padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); }
 .trend { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .page .value { display: flex; align-items: baseline; gap: 8px; font-size: 22px; font-weight: 600; line-height: 28px; font-variant-numeric: tabular-nums; }
 .value[data-tone="warn"], .servos li[data-tone="warn"] b { color: var(--warn); }
-.value[data-tone="stop"], .servos li[data-tone="stop"] b { color: var(--stop); }
+.value[data-tone="stop"], .servos li[data-tone="stop"] b { color: var(--stop-text); }
 .level { font-size: 13px; line-height: 18px; }
 .servos { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .servos li { display: flex; flex-direction: column; padding: 8px 10px; border-radius: var(--radius-control); background: var(--inset); color: var(--muted); font-size: 12px; line-height: 16px; }
@@ -37,7 +37,7 @@
 .checks, .log { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .checks li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .log li { display: flex; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-.log li[data-error] { color: var(--stop); }
+.log li[data-error] { color: var(--stop-text); }
 .log time { flex: none; color: var(--muted); }
 .report { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--inset); color: var(--ink); font: 13px/18px var(--mono); resize: vertical; }
 @media (max-width: 900px) {

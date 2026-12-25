@@ -7,6 +7,7 @@ interface Limits { warn: number; stop: number }
 /** The parts of `GET /api/config` that the panel uses. */
 export interface Config {
   mode: string;
+  name?: string; // of the device
   host?: string; // the computer of the agent
   robot?: { id: string | null; port: string };
   teleop?: { id: string | null; port: string };
@@ -14,6 +15,7 @@ export interface Config {
   sim_switch_available?: boolean;
   sim_switch?: string | null; // why switching is not possible
   recording_unavailable?: string | null; // why nothing can be recorded here
+  preview_unavailable?: string | null; // why no camera can be shown here
   cameras?: Record<string, { width: number; height: number; fps?: number; path?: string | number }>;
   loop?: { record_hz: number; teleop_hz?: number };
   temperature_c?: Limits;
@@ -22,8 +24,13 @@ export interface Config {
   setup_id?: string | null; // another one for each setup, also after a restart
   setup_profile?: { name: string; robot?: { id: string | null }; teleop?: { id: string | null }; calibration_dir?: string | null; cameras?: Config["cameras"] } | null;
 }
+/** Its name and its computer: tells a demo here from a robot behind a tunnel. */
+export const deviceOf = (config: Config | null) => (config?.name ? [config.name, config.host].filter(Boolean).join(" @ ") : "");
 const useStore = create<{ config: Config | null }>(() => ({ config: null }));
 export const resetConfig = () => useStore.setState({ config: null });
+
+/** What `useConfig` read last (the page always does): asks nothing itself. */
+export const useNoPreview = () => useStore(({ config }) => config?.preview_unavailable ?? null);
 
 const RETRY_MS = 3000;
 /** The device's configuration, read again when the agent starts another worker. */

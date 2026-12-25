@@ -23,5 +23,10 @@
   .bar > :last-child { order: 1; }
   .bar::after { content: ""; order: 2; flex-basis: 100%; }
   .group, .target, .recording { order: 3; }
+  .group { flex-wrap: wrap; }
   .target:empty { display: none; }
+}
+@media (max-width: 599px) {
+  .group { gap: 0; }
+  .group button, .connection { padding-inline: 8px; }
 }

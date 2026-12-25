@@ -15,6 +15,7 @@ dependency (pip would fight the Orin's numpy pin).
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import threading
 import time
@@ -36,6 +37,13 @@ IDLE_WAIT_S = 0.5  # off / detached: sleep until woken
 POLL_S = 0.005  # how often an active preview looks for a new camera frame
 WATCH_GRACE_S = 2.0  # a new viewer may wait this long for its first JPEG
 CAP_TOLERANCE_S = 0.01  # a frame may be this early (capture timestamp jitter)
+
+
+def unavailable() -> str | None:
+    """Why no camera picture can be shown on this computer; None when it can."""
+    if importlib.util.find_spec("cv2") is not None:
+        return None
+    return "Camera pictures need OpenCV on this computer: pip install opencv-python-headless"
 
 
 def encode_jpeg(frame_rgb: np.ndarray, *, width: int | None = None, quality: int = 70) -> bytes:

@@ -5,7 +5,8 @@ const TICK_MS = 100;
 /** Seconds spent in the running phase, counted on between two messages of the agent. */
 export function usePhaseClock(): number {
   const [shown, setShown] = useState(0);
-  const running = useStatus((status) => Boolean(status.job.timer_running), false);
+  const open = usePanel(({ link }) => link === "open"); // without the agent nobody knows whether it goes on
+  const running = useStatus((status) => Boolean(status.job.timer_running), false) && open;
   useEffect(() => {
     let phase = "";
     let base = 0;

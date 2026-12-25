@@ -6,7 +6,7 @@
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .warn { margin: 0; color: var(--warn); font-size: 13px; }
-.bad { margin: 0; color: var(--stop); font-size: 13px; }
+.bad { margin: 0; color: var(--stop-text); font-size: 13px; }
 .hint { margin: 0; color: var(--muted); font-size: 13px; }
 .review { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--strong); border-radius: var(--radius-control); background: var(--inset); }
 .reviewHead { margin: 0; font-size: 14px; font-weight: 600; }
