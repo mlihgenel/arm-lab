@@ -202,7 +202,7 @@ test("a new computer starts on the simulated arm, and the setup is a choice", as
   config = { needs_setup: true }; datasets = [];
   resetPanel({ sim: true, state: "DISCONNECTED" });
   render(<Home />);
-  expect(await screen.findByRole("heading", { name: "Move the simulated arm" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Look at the simulated arm" })).toBeTruthy();
   expect(within(await next()).getByRole("link", { name: "Set up your arms" }).getAttribute("href")).toBe("#/setup");
   const now = within(screen.getByRole("heading", { name: "The arm now" }).closest("section")!);
   expect(now.getByText(/Your arms are not set up/)).toBeTruthy();

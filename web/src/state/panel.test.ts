@@ -23,6 +23,35 @@ test("control that becomes free later is not taken", () => {
   expect(taken()).toBe(0);
 });
 
+test("the time to take control begins with the first answer, however late it comes", () => {
+  vi.useFakeTimers();
+  vi.advanceTimersByTime(20_000); // a computer that starts arm-lab for the first time
+  receive(status({ operator: false, control_free: true, worker_stale: true }));
+  vi.advanceTimersByTime(5000);
+  receive(status({ operator: false, control_free: true }));
+  expect(taken()).toBe(1);
+  vi.useRealTimers();
+});
+test("control that is still held by the page before a reload is taken as it gets free, not later", () => {
+  vi.useFakeTimers();
+  receive(status({ operator: false, control_free: false }));
+  vi.advanceTimersByTime(2000);
+  receive(status({ operator: false, control_free: true }));
+  expect(taken()).toBe(1);
+  resetPanel(null); usePanel.setState({ mayTakeControl: true });
+  receive(status({ operator: false, control_free: false }));
+  vi.advanceTimersByTime(4000);
+  receive(status({ operator: false, control_free: true }));
+  expect(taken()).toBe(1);
+  vi.useRealTimers();
+});
+test("a refused try is made again while the page is new", async () => {
+  vi.mocked(fetch).mockImplementationOnce(async () => json({ error: "The control worker is unresponsive." }, 503));
+  receive(status({ operator: false, control_free: true }));
+  await vi.waitFor(() => expect(usePanel.getState().mayTakeControl).toBe(true));
+  receive(status({ operator: false, control_free: true }));
+  expect(taken()).toBe(2);
+});
 test("control is not taken from an agent that does not answer", () => {
   receive(status({ operator: false, control_free: true, worker_stale: true }));
   expect(taken()).toBe(0);
