@@ -58,7 +58,8 @@ NVIDIA card). It uses no `sudo` and leaves your other Python environments alone.
 calibrates both arms. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the
 arm where it is. `armlab doctor` checks the installation and says how to fix what it finds.
 
-**Without arms**, this smaller installation (no LeRobot) is enough to look around with a simulated arm:
+**Without arms**, this smaller installation (no LeRobot) is enough to look around with a simulated arm
+(again, open a new terminal in between if the last lines say so):
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh -s -- --sim

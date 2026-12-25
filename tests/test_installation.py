@@ -28,7 +28,16 @@ def test_the_environment_of_the_installer_has_no_pip(tmp_path, monkeypatch):
 def test_ssh_finds_an_armlab_that_the_installer_put_there():
     """A command over SSH reads no profile, so ~/.local/bin is often missing from its PATH."""
     command = remote.remote_command(None, "status")
-    assert command == 'PATH="$PATH:$HOME/.local/bin" armlab status'
+    assert command == 'env PATH="$PATH:$HOME/.local/bin" armlab status'
     assert (
         remote.remote_command("conda activate x", "status") == "conda activate x && armlab status"
     )
+
+
+def test_windows_gets_a_command_that_runs_there(tmp_path, monkeypatch):
+    (tmp_path / "uv-receipt.toml").touch()
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "win32")
+    command = installation.how_to_add("lerobot")
+    assert command.startswith("uv tool install --force ")
+    assert "arm-lab[lerobot,sim]" in command and "curl" not in command

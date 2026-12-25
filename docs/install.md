@@ -41,7 +41,7 @@ curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh |
 | `--sim` | without LeRobot and PyTorch: the demo, the simulated arm and `armlab connect` |
 | `--here` | into the active environment, without asking |
 | `--separate` | into an environment of its own, without asking |
-| `--uninstall` | remove arm-lab; settings, datasets and models stay |
+| `--uninstall` | remove arm-lab; settings, datasets and models stay. After `--here`: `--uninstall --here` |
 
 Run it again to update: disconnect the arm and run `armlab stop` first. To go from `--sim` to everything, run it
 without `--sim`. To read the script before it runs, download it, and start it with `sh install.sh`.
@@ -195,7 +195,7 @@ Windows 10 or 11, 64-bit. In PowerShell:
 
 ```powershell
 winget install --id astral-sh.uv       # then open a new PowerShell
-uv tool install --python 3.12 "arm-lab[lerobot,sim] @ https://github.com/mlihgenel/arm-lab/archive/refs/heads/main.zip"
+uv tool install --managed-python --python 3.12 "arm-lab[lerobot,sim] @ https://github.com/mlihgenel/arm-lab/archive/refs/heads/main.zip"
 uv tool update-shell                   # then open a new PowerShell
 armlab open
 ```

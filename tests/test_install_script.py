@@ -255,3 +255,50 @@ def test_an_unknown_option_installs_nothing(computer):
 
 def test_the_script_is_executable_and_short_enough_to_read():
     assert os.access(SCRIPT, os.X_OK)
+
+
+def test_here_takes_only_what_fits_beside_an_older_lerobot(computer):
+    """On Python 3.12 the lerobot extra means 0.7, which cannot stand beside a kept 0.4."""
+    computer.lerobot("0.4.4")
+    computer.program(
+        "uv", computer.uv + '\ncase "$*" in *"[lerobot,sim]"*) echo "No solution"; exit 1 ;; esac'
+    )
+    code, out, calls = computer.run("--here")
+    assert code == 0, out
+    assert "arm-lab[sim] @ /source.zip" in calls
+    assert "No solution" not in out and "armlab doctor" in out
+
+
+def test_here_says_why_when_nothing_fits(computer):
+    computer.lerobot("0.7.1")
+    computer.program(
+        "uv", computer.uv + '\ncase "$*" in "pip install"*) echo "No solution"; exit 1 ;; esac'
+    )
+    code, out, _calls = computer.run("--here")
+    assert code == 1 and "No solution" in out and "--separate" in out
+
+
+def test_a_venv_without_lerobot_does_not_hide_the_conda_environment(computer):
+    env = computer.lerobot("0.7.1")
+    computer.env["CONDA_PREFIX"] = computer.env["VIRTUAL_ENV"]
+    empty = computer.tmp / "empty"
+    (empty / "bin").mkdir(parents=True)
+    computer.program("python", "exit 1", empty / "bin")
+    computer.env["VIRTUAL_ENV"] = str(empty)
+    code, out, calls = computer.run("--here")
+    assert code == 0, out
+    assert f"--python {env}/bin/python" in calls
+
+
+def test_uninstall_here_takes_it_out_of_the_active_environment(computer):
+    env = computer.lerobot("0.7.1")
+    code, out, calls = computer.run("--uninstall", "--here")
+    assert code == 0, out
+    assert f"uv pip uninstall --python {env}/bin/python arm-lab" in calls
+    assert "tool uninstall" not in calls
+
+
+def test_a_disk_with_spaces_in_its_name_is_read_correctly(computer):
+    computer.program("df", 'printf "h\\n//nas/my share 1 1 99999999 1%% /my home\\n"')
+    code, out, _calls = computer.run()
+    assert code == 0, out

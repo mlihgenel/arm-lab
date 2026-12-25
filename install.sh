@@ -7,7 +7,7 @@
 #   --sim        without LeRobot and PyTorch: the demo, the simulated arm and `armlab connect`
 #   --here       into the active environment, which already has LeRobot; changes no version in it
 #   --separate   into an environment of its own, without asking
-#   --uninstall  remove arm-lab; your settings, datasets and models stay
+#   --uninstall  remove arm-lab; your settings, datasets and models stay (after --here: `--uninstall --here`)
 #
 # Run it again to update. It downloads uv (https://docs.astral.sh/uv/) if you do not have it, and
 # uv brings Python 3.12 and versions that work together.
@@ -39,7 +39,7 @@ get_uv() {
   find_uv && return
   command -v curl >/dev/null 2>&1 || stop "curl is needed to download uv."
   say "Getting uv, which installs Python and the packages ..."
-  curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" -o "$TMP/uv.sh" ||
+  curl --proto "=https" --tlsv1.2 -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" -o "$TMP/uv.sh" ||
     stop "uv could not be downloaded. Check the internet connection and run this again."
   UV_UNMANAGED_INSTALL="$OWN_UV" sh "$TMP/uv.sh" >"$TMP/uv.log" 2>&1 || {
     cat "$TMP/uv.log" >&2
@@ -53,7 +53,7 @@ check_computer() {
   case "$system" in
     Darwin)
       [ "$machine" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] ||
-        stop "arm-lab needs a Mac with Apple Silicon: PyTorch has nothing new for Intel Macs."
+        stop "arm-lab needs a Mac with Apple Silicon."
       major="$(sw_vers -productVersion | cut -d. -f1)"
       [ "$SIM" = 1 ] || [ "$major" -ge 14 ] ||
         stop "LeRobot needs macOS 14 or newer; this is macOS $major." "The simulation alone also runs here: add --sim."
@@ -86,12 +86,13 @@ EOF
 }
 
 choose_place() {
-  active=""
+  active="" lerobot=""
   for folder in "${VIRTUAL_ENV:-}" "${CONDA_PREFIX:-}"; do
-    if [ -n "$folder" ] && [ -x "$folder/bin/python" ]; then active="$folder"; break; fi
+    if [ -n "$folder" ] && [ -x "$folder/bin/python" ] && lerobot="$(usable_lerobot "$folder/bin/python")"; then
+      active="$folder"
+      break
+    fi
   done
-  lerobot=""
-  [ -z "$active" ] || lerobot="$(usable_lerobot "$active/bin/python")" || lerobot=""
   if [ "$HERE" = yes ]; then
     [ -n "$lerobot" ] || stop "No active environment with a LeRobot that arm-lab can use (0.7, or 0.4.4 and newer 0.4)." \
       "Activate it first, or leave out --here."
@@ -116,7 +117,10 @@ check_not_running() {
 }
 
 check_space() {
-  free="$(df -Pk "$HOME" | awk 'NR == 2 { print int($4 / 1048576) }')"
+  free="$(df -Pk "$HOME" | awk '
+    # The names of the disk and of its folder can have spaces: count from the percentage.
+    NR == 2 { for (i = 4; i <= NF; i++) if ($i ~ /%$/) { print int($(i - 1) / 1048576); exit } }')"
+  [ -n "$free" ] || return 0
   [ "$free" -ge "$1" ] || stop "About $1 GB of free space is needed; there are $free GB." "Nothing was installed."
 }
 
@@ -132,11 +136,20 @@ for name, version in sorted(seen.items()):
     if name.lower().replace("_", "-") != "arm-lab":
         print(f"{name}=={version}")
 EOF
-  "$UV" pip install --python "$active/bin/python" --constraints "$TMP/keep.txt" \
-    --reinstall-package arm-lab --refresh-package arm-lab "arm-lab[lerobot,sim] @ $SOURCE" ||
-    stop "arm-lab does not fit into this environment without changing it. Nothing was changed." \
-      "Run this again with --separate."
-  BIN="$active/bin"
+  # The extras may ask for another LeRobot or OpenCV than the ones here; arm-lab itself is light.
+  say "Adding arm-lab to $active ..."
+  for extras in "[lerobot,sim]" "[sim]" ""; do
+    if "$UV" pip install --python "$active/bin/python" --constraints "$TMP/keep.txt" \
+      --reinstall-package arm-lab --refresh-package arm-lab "arm-lab$extras @ $SOURCE" >"$TMP/pip.log" 2>&1; then
+      BIN="$active/bin"
+      [ "$extras" = "[lerobot,sim]" ] ||
+        say "Some optional packages do not fit here and were left out. 'armlab doctor' says if something is missing."
+      return
+    fi
+  done
+  cat "$TMP/pip.log" >&2
+  stop "arm-lab could not be added without changing this environment. Nothing was changed." \
+    "Run this again with --separate."
 }
 
 install_separate() {
@@ -194,6 +207,13 @@ finish() {
 }
 
 uninstall() {
+  if [ "$HERE" = yes ]; then
+    choose_place
+    check_not_running "$active/bin/armlab"
+    get_uv
+    "$UV" pip uninstall --python "$active/bin/python" arm-lab || stop "arm-lab could not be removed from $active."
+    return
+  fi
   find_uv || stop "This script has not installed arm-lab here."
   check_not_running "$("$UV" tool dir --bin)/armlab"
   "$UV" tool uninstall arm-lab || stop "This script has not installed arm-lab here."
@@ -214,11 +234,11 @@ main() {
       *) stop "Unknown option: $option. Known: --sim, --here, --separate, --uninstall." ;;
     esac
   done
-  if [ "$REMOVE" = 1 ]; then uninstall; return; fi
   [ "$SIM$HERE" != 1yes ] || stop "--sim and --here do not go together."
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
   trap 'exit 130' INT TERM
+  if [ "$REMOVE" = 1 ]; then uninstall; return; fi
   check_computer
   choose_place
   if [ "$HERE" = yes ]; then install_here; else install_separate; fi
