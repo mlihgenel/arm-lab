@@ -1,0 +1,107 @@
+"""Direct requests to the local agent. Never use proxies or follow redirects."""
+
+import asyncio
+import http.client
+import ipaddress
+import json
+import os
+import socket
+import threading
+from contextlib import suppress
+from urllib.parse import urlsplit
+
+ANSWER_TIMEOUT = 130
+INTERRUPTED = (
+    "arm-lab did not answer in time. The call may still have been carried out: "
+    "look before you repeat it."
+)
+OFFLINE = 'arm-lab is not running. Start it with "make start" or "armlab open".'
+INVALID = "Check that ARMLAB_URL points to an up-to-date arm-lab agent."
+
+
+class AgentError(Exception):
+    pass
+
+
+class Agent:
+    def __init__(self):
+        self._key = os.environ.get("ARMLAB_KEY", "").strip()
+        if not self._key or not self._key.isascii() or not self._key.isprintable():
+            raise SystemExit("Set ARMLAB_KEY to a key from Settings in arm-lab.")
+        try:
+            url = urlsplit(os.environ.get("ARMLAB_URL", "http://127.0.0.1:8000"))
+            host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
+            address = ipaddress.ip_address(host)
+            if (
+                not address.is_loopback
+                or "%" in host
+                or url.scheme != "http"
+                or url.username is not None
+                or url.path not in ("", "/")
+                or url.query
+                or url.fragment
+                or url.port == 0
+            ):
+                raise ValueError
+        except ValueError:
+            raise SystemExit("Set ARMLAB_URL to an HTTP loopback address.") from None
+        self.host = str(address)
+        self.port = url.port or 80
+        self.url = f"http://{url.netloc}"
+
+        self._lock = threading.Lock()
+        self._active = set()
+        self._closed = False
+
+    def close(self):
+        # Wake blocking reads before asyncio shuts down its thread pool.
+        with self._lock:
+            self._closed = True
+            for sock in self._active:
+                with suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+
+    def _request(self, body):
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=3)
+        headers = {"Authorization": f"Bearer {self._key}"}
+        sock = None
+        try:
+            conn.connect()
+            sock = conn.sock
+            with self._lock:
+                if self._closed:
+                    raise AgentError(INTERRUPTED)
+                self._active.add(sock)
+            sock.settimeout(ANSWER_TIMEOUT)
+            if body is None:
+                conn.request("GET", "/api/assistant/tools", headers=headers)
+            else:
+                headers["Content-Type"] = "application/json"
+                conn.request("POST", "/api/assistant/call", json.dumps(body), headers)
+            response = conn.getresponse()
+            if response.status not in (200, 401, 429):
+                raise AgentError(INVALID)
+            data = json.loads(response.read())
+            if not isinstance(data, dict) or self._key in json.dumps(data, ensure_ascii=False):
+                raise AgentError(INVALID)
+            if response.status != 200 or data.get("ok") is False:
+                error = data.get("error")
+                raise AgentError(error if isinstance(error, str) else INVALID)
+            return data
+        except (OSError, http.client.HTTPException):
+            raise AgentError(OFFLINE if sock is None else INTERRUPTED) from None
+        except (ValueError, RecursionError):
+            raise AgentError(INVALID) from None
+        finally:
+            with self._lock:
+                self._active.discard(sock)
+            conn.close()
+
+    async def tools(self):
+        data = await asyncio.to_thread(self._request, None)
+        if not isinstance(data.get("instructions"), str) or not isinstance(data.get("tools"), list):
+            raise AgentError(INVALID)
+        return data
+
+    async def call(self, name, arguments):
+        return await asyncio.to_thread(self._request, {"name": name, "arguments": arguments})
