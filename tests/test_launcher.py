@@ -215,6 +215,19 @@ def test_a_damaged_agent_record_is_reported_not_followed(cfg, monkeypatch, capsy
     assert "damaged" in capsys.readouterr().err
 
 
+def test_a_computer_without_a_browser_is_no_failure(cfg, monkeypatch, capsys):
+    """A Raspberry Pi over SSH, or the CI: the agent runs, which is all that can be done there."""
+    _fake_started_agent(monkeypatch)
+    monkeypatch.setattr(panel, "panel_url", lambda port, local_port=None: "http://127.0.0.1/#x")
+    monkeypatch.setattr("webbrowser.open", lambda url: False)
+    assert launcher.run(args(demo=True, port=8765)) == 0
+    said = capsys.readouterr()
+    assert "The agent runs" in said.out
+    assert "armlab panel --port 8765 --url" in said.out
+    assert "armlab connect" in said.out
+    assert "#x" not in said.out + said.err  # the one-time link is printed only when asked for
+
+
 def test_a_failed_panel_open_says_how_to_retry(cfg, monkeypatch, capsys):
     _fake_started_agent(monkeypatch)
     monkeypatch.setattr(panel, "run", lambda a: 1)

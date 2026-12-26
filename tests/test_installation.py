@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def test_a_clone_gets_its_make_command(clone):
 
 def test_a_clone_outside_the_home_folder_or_with_spaces_is_still_a_command(clone, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: clone / "nobody")
-    assert installation.how_to_add("sim") == f"cd {clone} && make start"
+    assert installation.how_to_add("sim") == f"cd {shlex.quote(str(clone))} && make start"
     spaces = clone.rename(clone.with_name("my arm lab"))
     monkeypatch.setattr(sys, "prefix", str(spaces / ".venv"))
     monkeypatch.setattr(Path, "home", lambda: spaces.parent)

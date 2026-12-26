@@ -14,6 +14,8 @@ from armlab import paths
 from armlab.config import port_number
 from armlab.web.sessions import PANEL_HEADER, PANEL_PROTOCOL
 
+NO_BROWSER = 3  # exit code: the agent answers, but this computer has no browser to open
+
 
 def key_file(port: int) -> Path:
     return paths.state_dir() / f"panel-{port}.key"
@@ -104,5 +106,5 @@ def run(args: argparse.Namespace) -> int:
                 "Could not open a browser. Run armlab panel --url for a fresh link.",
                 file=sys.stderr,
             )
-            return 1
+            return NO_BROWSER
     return 0

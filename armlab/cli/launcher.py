@@ -531,6 +531,12 @@ def _open_local(device: str | None, port: int | None, *, sim: bool = False) -> i
             if ready.reused:
                 print(f"Using the agent that already runs ({ready.entry.name}, port {ready.port}).")
             code = panel.run(argparse.Namespace(port=ready.port, local_port=None, url=False))
+            if code == panel.NO_BROWSER:  # over SSH, or no screen: all is done here
+                print(
+                    f"The agent runs. `armlab panel --port {ready.port} --url` prints a link for a "
+                    "browser on this computer. From another computer, use `armlab connect`."
+                )
+                return 0
             if code != 0:
                 print(
                     f"The agent runs. Open the panel again with `armlab panel --port {ready.port}`."
