@@ -27,10 +27,10 @@ export async function loadScenes() {
 }
 
 /** The simulated scenes. A person can put a file there at any time, so the list is read again when a
- *  scene can be chosen and when the person comes back to this window. `page`: the page of the scenes,
- *  with a real arm too, where one that an AI app saves shows up by itself. */
-export function useScenes(page = false): SceneRow[] {
-  const sim = useStatus((status) => status.sim, false) || page;
+ *  scene can be chosen, when the person comes back to this window, and every few seconds: an AI app may
+ *  save one. `always`: with a real arm too. */
+export function useScenes(always = false): SceneRow[] {
+  const sim = useStatus((status) => status.sim, false) || always;
   const choosing = useStatus((status) => status.state === "DISCONNECTED", false);
   const open = usePanel((panel) => panel.link === "open");
   useEffect(() => {
@@ -38,9 +38,9 @@ export function useScenes(page = false): SceneRow[] {
     const again = () => void loadScenes();
     again();
     addEventListener("focus", again);
-    const stop = page ? every(5000, loadScenes) : undefined;
-    return () => { removeEventListener("focus", again); stop?.(); };
-  }, [sim, open, choosing, page]);
+    const stop = every(5000, loadScenes);
+    return () => { removeEventListener("focus", again); stop(); };
+  }, [sim, open, choosing]);
   return useStore((store) => store.rows);
 }
 export const sceneNames = () => useStore.getState().rows.map(({ name }) => name);

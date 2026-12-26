@@ -7,6 +7,7 @@ import { fileName, find } from "./draft";
 
 export { draftKey };
 const STEPS = 50;
+const HELD = ["drag", "stretch"]; // something is in the hand
 
 interface State {
   name: string; scene: SceneFile | null; stored: SceneFile | null; revision: string;
@@ -14,17 +15,19 @@ interface State {
   selected: string | null; dirty: boolean; saving: boolean; failed: string;
   restored: boolean; // from before, not saved then
   conflict: boolean; // somebody else saved another version
+  by: string | null; // the AI app that saved that version, or the one that is shown
+  news: boolean; // a version of somebody else came while the page was open, and nothing was done since
 }
 const empty: State = {
   name: "", scene: null, stored: null, revision: "", past: [], future: [], tag: "", selected: null, dirty: false, saving: false, failed: "",
-  restored: false, conflict: false,
+  restored: false, conflict: false, by: null, news: false,
 };
 /** The scene that is edited, saved or not. */
 export const useDraft = create<State>(() => empty);
 const get = useDraft.getState;
 const set = useDraft.setState;
 const equal = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
-const load = (name: string) => api<{ scene: SceneFile; revision: string }>(`/api/scenes/${encodeURIComponent(name)}`);
+const load = (name: string) => api<{ scene: SceneFile; revision: string; made_by?: string | null }>(`/api/scenes/${encodeURIComponent(name)}`);
 const store = (name: string, scene: SceneFile, expected: string | null) =>
   api<{ revision: string }>(`/api/scenes/${encodeURIComponent(name)}/save`, { method: "POST", body: { scene, expected } });
 
@@ -41,7 +44,7 @@ function kept(name: string): { scene: SceneFile; revision: string } | null {
 function show(scene: SceneFile, more: Partial<State> = {}) {
   const { stored, revision, name, selected } = { ...get(), ...more };
   const dirty = !equal(scene, stored);
-  set({ ...more, scene, dirty, selected: find(scene, selected) ? selected : null });
+  set({ news: false, ...more, scene, dirty, selected: find(scene, selected) ? selected : null });
   if (!dirty) return forgetDraft(name);
   try { localStorage.setItem(draftKey(name), JSON.stringify({ scene, revision })); } catch { /* storage unavailable */ }
 }
@@ -50,14 +53,27 @@ export const edits = {
   async open(name: string) {
     set({ ...empty, name });
     try {
-      const { scene, revision } = await load(name);
+      const { scene, revision, made_by: by = null } = await load(name);
       if (get().name !== name) return;
       const draft = kept(name);
       const mine = draft && !equal(draft.scene, scene) ? draft : null;
-      show(mine?.scene ?? scene, { stored: scene, revision: mine?.revision ?? revision, restored: mine !== null, conflict: mine !== null && mine.revision !== revision });
+      show(mine?.scene ?? scene, { stored: scene, revision: mine?.revision ?? revision, restored: mine !== null, conflict: mine !== null && mine.revision !== revision, by });
     } catch (error) { if (get().name === name) set({ failed: (error as Error).message }); }
   },
   close() { set(empty); },
+  /** Show what somebody else saved meanwhile, such as an AI app. Unsaved work stays, and the page asks. */
+  async follow() {
+    const before = get();
+    if (!before.scene || before.saving) return;
+    let found: Awaited<ReturnType<typeof load>>;
+    try { found = await load(before.name); } catch { return; } // asked again; what is shown stays
+    const { name, scene, revision, saving, dirty, conflict, by: known, tag, past } = get();
+    if (!scene || name !== before.name || revision !== before.revision || saving || found.revision === revision || HELD.includes(tag)) return;
+    const by = found.made_by ?? null;
+    if (dirty && !equal(scene, found.scene)) {
+      if (!conflict || by !== known) set({ conflict: true, by });
+    } else show(found.scene, { stored: found.scene, revision: found.revision, by, news: true, restored: false, conflict: false, past: [...past, scene].slice(-STEPS), future: [], tag: "" });
+  },
   select(id: string | null) { set({ selected: id, tag: "" }); },
 
   /** `tag`: more changes with the same one are undone together, until `settle`. */
@@ -92,7 +108,7 @@ export const edits = {
       if (get().name === name) show(get().scene!, { stored: scene, revision: saved.revision, restored: false, conflict: false });
       return get().name === name && !get().dirty; // something may have changed meanwhile
     } catch (error) {
-      if (error instanceof ApiError && error.code === "changed") set({ conflict: true });
+      if (error instanceof ApiError && error.code === "changed") set({ conflict: true, by: null });
       else notify({ text: (error as Error).message, source: "scenes" });
       return false;
     } finally { if (get().name === name) set({ saving: false }); }

@@ -831,6 +831,11 @@ arm-lab needs no key of an AI company for this, and nothing happens unless you a
 3. Ask something. The scene that it saves is on the **Scenes** page with the name of the app, and you
    choose it on the **Operate** page.
 
+Ask for changes while the scene is open: the editor shows each version a moment after the app saves it,
+and **Undo** brings back the one before. If you have unsaved changes yourself, it asks which version to
+keep. On **Operate** a simulated arm that is connected keeps its scene until you press **Use the new
+version**.
+
 | It can | It cannot |
 |---|---|
 | Say how the arm is, and what is recorded, trained and running | Move or connect a real arm, clear an E-STOP |

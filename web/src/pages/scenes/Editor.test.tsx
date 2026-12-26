@@ -274,3 +274,18 @@ test("a new scene takes three steps and opens in the editor", async () => {
   expect(path).toBe("/api/scenes/kalemi-bardaga-koy/save");
   expect(body).toMatchObject({ expected: null, scene: { title: "Kalemi bardağa koy", table: { material: "felt" }, task: { put: "pencil", in: "cup" } } });
 });
+
+test("what an AI app changes is seen without loading the page again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await show();
+    replies["/api/scenes/desk"] = () => json({ name: "desk", builtin: false, revision: "r7", made_by: "Claude", scene: { ...desk, objects: desk.objects.filter(({ id }) => id !== "mug") } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(things().queryByRole("button", { name: "mug" })).toBeNull();
+    expect(screen.getByText("Claude changed this scene")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(button("Undo"));
+    expect(things().getByRole("button", { name: "mug" })).toBeTruthy();
+    expect(screen.queryByText("Claude changed this scene")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});

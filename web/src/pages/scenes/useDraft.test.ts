@@ -8,7 +8,7 @@ import { draftKey, edits, useDraft } from "./useDraft";
 
 const examples = JSON.parse(readFileSync("../tests/fixtures/scene3d.json", "utf8")) as { scene: SceneFile }[];
 const desk = () => structuredClone(examples.find(({ scene }) => scene.title === "Tidy desk")!.scene);
-let stored: { scene: SceneFile; revision: string } | null;
+let stored: { scene: SceneFile; revision: string; made_by?: string } | null;
 let sent: { path: string; body: { scene: SceneFile; expected: string | null } }[];
 
 beforeEach(() => {
@@ -170,4 +170,50 @@ test("an answer that comes after the page was left changes nothing", async () =>
   edits.close();
   await late;
   expect(now().scene).toBeNull();
+});
+
+test("a version that an AI app saves is shown at once, and Undo goes back", async () => {
+  await open();
+  stored = { scene: place(desk(), "mug", 0.22, 0.1), revision: "r9", made_by: "Claude" };
+  await act(() => edits.follow());
+  expect(mugAt()).toBe(0.22);
+  expect(now()).toMatchObject({ revision: "r9", dirty: false, conflict: false, by: "Claude", news: true });
+  edits.undo();
+  expect(mugAt()).toBe(desk().objects[1]!.start.x);
+  expect(now()).toMatchObject({ dirty: true, news: false });
+  expect(await edits.save()).toBe(true);
+  expect(sent.at(-1)!.body.expected).toBe("r9"); // over the version that was seen
+});
+
+test("a new version does not take the unsaved work, and is shown once that is undone", async () => {
+  await open();
+  edits.change((scene) => place(scene, "mug", 0.25, 0.1));
+  stored = { scene: { ...desk(), title: "Theirs" }, revision: "r9", made_by: "Claude" };
+  await act(() => edits.follow());
+  expect(now()).toMatchObject({ conflict: true, dirty: true, revision: "r1", by: "Claude" });
+  expect(mugAt()).toBe(0.25);
+  edits.undo();
+  await act(() => edits.follow());
+  expect(now()).toMatchObject({ conflict: false, dirty: false, revision: "r9" });
+  expect(now().scene!.title).toBe("Theirs");
+});
+
+test("nothing new is said while a thing is dragged, saved, or when the answer is an old one", async () => {
+  await open();
+  await act(() => edits.follow());
+  expect(now().news).toBe(false);
+  edits.change((scene) => place(scene, "mug", 0.25, 0.1), "drag");
+  const theirs = { scene: { ...desk(), title: "Theirs" }, revision: "r9" };
+  stored = theirs;
+  await act(() => edits.follow());
+  expect(now().conflict).toBe(false); // the question waits for the drop
+  stored = { scene: desk(), revision: "r1" };
+  const old = edits.follow(); // asked before the save, answered after it
+  expect(await edits.save()).toBe(true);
+  await act(() => old);
+  expect(mugAt()).toBe(0.25);
+  expect(now()).toMatchObject({ dirty: false, conflict: false, news: false });
+  stored = null;
+  await act(() => edits.follow());
+  expect(now().failed).toBe(""); // what is on the screen stays
 });

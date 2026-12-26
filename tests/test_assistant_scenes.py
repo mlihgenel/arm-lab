@@ -263,6 +263,8 @@ def test_the_maker_is_forgotten_when_a_person_changes_the_scene(lab, store):
             return {row["name"]: row["made_by"] for row in rows}
 
         assert made_by() == {"cube": None, "pencil": None, "desk": "Claude"}
+        assert client.get("/api/scenes/desk").json()["made_by"] == "Claude"
+        assert client.get("/api/scenes/cube").json()["made_by"] is None
         store.save("desk", scenefile.validate(changed(title="Mine")), revision)
         assert made_by()["desk"] is None
 

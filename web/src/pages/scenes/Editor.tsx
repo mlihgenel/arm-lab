@@ -4,6 +4,8 @@ import { go } from "../../routes";
 import { StageLayout } from "../../shell/StageLayout";
 import { SceneView, types } from "../../stage/SceneView";
 import { chooseScene } from "../../state/arm";
+import { every } from "../../state/every";
+import { usePanel } from "../../state/panel";
 import { checkScene, useSceneList, type Report } from "../../state/scenes";
 import { text } from "../../text/en";
 import { Button, Dialog, EmptyState, Panel, StatusDot } from "../../ui";
@@ -64,11 +66,12 @@ function useKeys() {
 function Conflict() {
   const [later, setLater] = useState(false);
   const noControl = useNoControl();
-  const { saving } = useDraft();
-  if (later) return <Panel title={words.conflict} tone="glass"><Button size="s" onClick={() => setLater(false)}>{words.keep}…</Button></Panel>;
+  const { saving, by } = useDraft();
+  const title = by ? words.changedBy(by) : words.conflict;
+  if (later) return <Panel title={title} tone="glass"><Button size="s" onClick={() => setLater(false)}>{words.keep}…</Button></Panel>;
   const copy = async () => { const name = await edits.saveCopy(); if (name) go(`scenes/edit/${name}`); };
   return (
-    <Dialog title={words.conflict} onClose={() => setLater(true)} actions={<>
+    <Dialog title={title} onClose={() => setLater(true)} actions={<>
       <Button disabled={saving} onClick={() => void edits.takeStored()}>{words.take}</Button>
       <Button variant="primary" tucked why={noControl ?? undefined} busy={saving} onClick={() => void copy()}>{words.keep}</Button></>}>
       <p>{words.conflictText}</p>
@@ -95,9 +98,11 @@ function Actions({ scene, check }: { scene: SceneFile; check: () => void }) {
 
 /** The user puts a scene together. `name` is the name of its file. */
 export default function Editor({ name }: { name: string }) {
-  const { scene, selected, failed, past, future, restored, conflict } = useDraft();
+  const { scene, selected, failed, past, future, restored, conflict, news, by } = useDraft();
+  const link = usePanel((panel) => panel.link);
   const [checked, setChecked] = useState<{ report: Report; scene: SceneFile } | null>(null);
   useEffect(() => { void edits.open(name); return edits.close; }, [name]);
+  useEffect(() => (link === "open" ? every(2000, edits.follow) : undefined), [link, name]);
   useKeys();
   const back = <Button size="s" icon={ArrowLeft} onClick={() => go("scenes")}>{words.back}</Button>;
   if (failed) return <div className={css.failed}><EmptyState title={text.scenes.failed} text={failed} action={back} /></div>;
@@ -109,6 +114,7 @@ export default function Editor({ name }: { name: string }) {
         <div className={css.top}>{back}
           <Button size="s" icon={Undo2} aria-label={words.undo} title={words.undo} disabled={!past.length} onClick={edits.undo} />
           <Button size="s" icon={Redo2} aria-label={words.redo} title={words.redo} disabled={!future.length} onClick={edits.redo} /></div>
+        {news && <Panel title={by ? words.changedBy(by) : words.conflict} tone="glass"><p role="status" className={css.note}>{words.news}</p></Panel>}
         <ObjectList scene={scene} />
         {restored && !conflict && <Panel title={words.unsaved} tone="glass"><p className={css.note}>{words.restored}</p><Button size="s" onClick={edits.discard}>{words.discard}</Button></Panel>}
       </>}

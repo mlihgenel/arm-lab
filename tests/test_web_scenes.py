@@ -58,6 +58,7 @@ def test_a_scene_is_made_opened_and_saved_again(client, store):
         "builtin": False,
         "scene": scenefile.content(DESK),
         "revision": made.json()["revision"],
+        "made_by": None,
     }
     body = {"scene": changed(title="Other"), "expected": opened["revision"]}
     again = client.post("/api/scenes/desk/save", json=body)

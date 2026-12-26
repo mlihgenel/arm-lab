@@ -144,7 +144,7 @@ at once and 60 a minute (429); `arm_stop` is not counted and never waits for oth
 | GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
 | POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed` and `picture` (JPEG, base64). A newer check ends the one before (409); 503 without MuJoCo |
-| GET | `/api/scenes/{name}` | `{name, builtin, scene, revision}`; 404 unknown, 422 a file that cannot be used |
+| GET | `/api/scenes/{name}` | `{name, builtin, scene, revision, made_by}`; 404 unknown, 422 a file that cannot be used |
 | POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
 | POST | `/api/scenes/{name}/copy` | A copy under a free name, also of a built-in scene: `{name, revision}` |
 | POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |

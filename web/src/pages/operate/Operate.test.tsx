@@ -359,3 +359,16 @@ test("the simulated arm needs no calibration", async () => {
   become({ state: "DISCONNECTED", sim: true });
   expect(button("Connect").disabled).toBe(false);
 });
+
+test("simulation: a newer version of the running scene is offered, and never started by itself", async () => {
+  scenes = [...known, own("desk", "Tidy desk", { revision: "d2", made_by: "Claude" })];
+  await show({ sim: true, sim_scene: "desk", sim_scene_revision: "d2", state: "TELEOP" });
+  expect(screen.queryByText(/changed this scene/)).toBeNull();
+  become({ sim: true, sim_scene: "desk", sim_scene_revision: "d1", state: "TELEOP" });
+  expect(screen.getByText(/Claude changed this scene/)).toBeTruthy();
+  expect(sent.filter(({ path }) => path === "/api/target")).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Use the new version" }));
+  expect(sent.at(-1)).toEqual({ path: "/api/target", body: { to: "sim", leave: null, scene: "desk" } });
+  become({ sim: true, sim_scene: "desk", sim_scene_revision: "d1", state: "DISCONNECTED" });
+  expect(screen.queryByText(/changed this scene/)).toBeNull(); // the next Connect takes the newest
+});

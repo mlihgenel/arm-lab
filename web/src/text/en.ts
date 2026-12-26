@@ -257,6 +257,7 @@ export const text = {
     title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
     note: "Reset puts the objects in a new place. “Put the arm back” starts the simulation again. Turn the gripper until it points like your leader.",
     sceneNote: "With another scene the simulated arm connects again.",
+    newer: (app: string | null) => `${app ? `${app} changed this scene` : "This scene was changed"}. The arm still has the version before.`, takeNewer: "Use the new version",
     broken: (name: string, why: string) => `The file of "${name}" cannot be used. ${why}`,
   },
   editor: {
@@ -281,6 +282,7 @@ export const text = {
     keys: "3D view of the scene. Arrow keys move what is selected, R turns it, Delete removes it.",
     hint: "Drag things to move them · Drag the table to turn the view",
     restored: "These changes were not saved last time.", discard: "Discard them",
+    changedBy: (app: string) => `${app} changed this scene`, news: "You see the new version. Undo brings back the one before.",
     conflict: "This scene was changed somewhere else", conflictText: "Your changes are still here, but they belong to an older version. Keep them as a scene of their own, or take the other version and lose them.",
     keep: "Save mine as a copy", take: "Take the other version", later: "Not now",
     create: "New scene", steps: ["Table", "Task", "Name"], next: "Next", backStep: "Back", make: "Create",

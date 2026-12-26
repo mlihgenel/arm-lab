@@ -1473,11 +1473,13 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     async def scene(name: str) -> JSONResponse:
         def read() -> dict[str, Any]:
             found = SceneStore().get(name)
+            revision, builtin = scenefile.revision(found), name in SCENES
             return {
                 "name": name,
-                "builtin": name in SCENES,
+                "builtin": builtin,
                 "scene": scenefile.content(found),
-                "revision": scenefile.revision(found),
+                "revision": revision,
+                "made_by": None if builtin else MadeBy().of(name, revision),
             }
 
         return await answer(read, unreadable=422)
