@@ -51,6 +51,7 @@ class Tool:
     run: Callable[[Any], Answer | Awaitable[Answer]]  # an ``async def`` runs in the event loop
     read_only: bool = True
     unlimited: bool = False  # not counted and never made to wait: only for Stop
+    moves: bool = False  # ends when the app that asked goes away
 
 
 @dataclass(frozen=True)

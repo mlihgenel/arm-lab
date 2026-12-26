@@ -25,7 +25,7 @@ export const settingsText = {
     look: "Look", act: "Look and act",
     reads: "The app can read arm status, lab counts and simulated scenes. Your AI provider may receive these results and scene previews.",
     stop: "Either key can stop the arm. Neither can move a real arm, clear E-STOP, change settings, delete data, upload or start paid work.",
-    acts: "This key can also save and replace simulated scenes.",
+    acts: "This key can also save and replace simulated scenes, and move the simulated arm while you allow it on the Operate page.",
     keys: "Keys", empty: "No keys yet.", never: "Never used", last: (at: string) => `Last used ${at}`,
     remove: "Delete", confirm: (name: string) => `Delete the key “${name}”?`,
     revoke: "Apps using this key will lose access immediately.",

@@ -154,6 +154,19 @@ moves arms.
   reads memory only, and `arm_stop` runs in the event loop: neither waits for the disk or a slow tool.
 - **Every answer is made field by field**, and every text in it passes `mask_paths`: no local paths and no
   credentials.
+- **Only the control thread decides whether an app may move the arm** (`armlab/assisted.py`), at the moment
+  when it carries out the command: the arm is simulated, a person allowed it in the tab that has control,
+  nothing else moves, and nobody pressed Stop since the app looked. A tool that is too late is refused.
+  Each step of a tool has an id. When the app goes away, the bridge closes its connection, the tool is
+  cancelled, and the control thread stops what that id moves, or refuses it when it still waits in line.
+- **`sim_pick_place` plays a plan and does not improvise.** A process of its own
+  (`armlab/sim/pickplace.py`) looks for grips and places to let go, plays each way in the physics of the
+  scene with the speed and limits of the agent, and repeats it 12 times with small differences. It takes
+  the first that always works, or else the best. The plan is played only if the arm and the objects are
+  still where they were.
+- **A suggestion is a note, not a command** (`armlab/assistant/proposals.py`). It holds what the form of the
+  panel would hold. Price and approval are made when a person asks for them there, and a suggestion is
+  compared with the dataset or the training again each time it is shown.
 - Checking a scene is a process of its own with low priority, as in the panel. The app has its own checker,
   so it does not end the check of a person.
 

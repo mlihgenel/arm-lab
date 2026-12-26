@@ -54,6 +54,7 @@ export function resetAgent() {
     if (path === "/api/config") return json({ generation: 1, mode: "run", cameras: {}, loop: { record_hz: 30 } });
     if (path === "/api/datasets") return json({ datasets: [] });
     if (path === "/api/jobs") return json({ jobs: [] });
+    if (path === "/api/assistant/keys") return json({ keys: [] });
     if (path.startsWith("/api/scene3d/")) return json({ scene: path.split("/").at(-1), statics: [], bodies: [] });
     if (path === "/api/models") return json({ ok: true, models: agent.models });
     if (path === "/api/evaluations" && init?.method !== "POST") return json({ ok: true, broken: ["bad.json"], rounds: [{ id: ID, title: agent.kept.title, target: agent.kept.target, created_at: agent.kept.created_at, closed_at: null, models: 2, done: agent.kept.tries.length, total: 4 }] });

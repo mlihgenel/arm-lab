@@ -48,8 +48,9 @@ class FakeWorker:
         self.submitted.append(cmd)
         return self._answer("submit", cmd.id, cmd.type.value)
 
-    def request_stop(self, cmd_id: str):
-        return self._answer("request_stop", cmd_id, "stop")
+    def request_stop(self, cmd_id: str, *, person: bool = True):
+        name = "request_stop" if person else "assistant_stop"
+        return self._answer(name, cmd_id, "stop")
 
     def request_estop(self, cmd_id: str):
         return self._answer("request_estop", cmd_id, "estop")
@@ -145,6 +146,15 @@ def test_invalid_body_schema(client):
 def test_unknown_type_schema(client):
     r = client.post("/api/cmd", json={"type": "explode"})
     assert r.json()["type"] == "error" and r.json()["code"] == ErrorCode.SCHEMA.value
+
+
+@pytest.mark.parametrize("kind", ["rest_go", "sim_reset", "sim_play"])
+def test_nobody_from_outside_can_ask_in_the_name_of_an_ai_app(client, worker, kind):
+    """No tool would wait for it, so nothing would stop the arm when the app goes away."""
+    args = {"assistant": {"name": "Claude", "call": "c1"}, "stops": 0}
+    reply = client.post("/api/cmd", json={"type": kind, "args": args, "v": 1}).json()
+    assert reply["code"] == "schema"
+    assert not worker.submitted
 
 
 def test_unknown_version(client):

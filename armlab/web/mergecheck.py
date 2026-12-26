@@ -7,6 +7,7 @@ import json
 import logging
 import subprocess
 import threading
+from collections.abc import Callable
 
 from armlab import oscompat
 from armlab.jobs.manager import Refused
@@ -27,10 +28,13 @@ class OneCheck:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
 
-    def run(self, params: dict) -> dict:
+    def run(self, params: dict, given_up: Callable[[], bool] = lambda: False) -> dict:
         """What the process answers to ``params``. ImportError when a package is missing;
-        ``Refused`` when there is no answer."""
+        ``Refused`` when there is no answer. ``given_up``: whoever asked is gone; who makes it true
+        calls ``close`` after that."""
         with self._lock:
+            if given_up():  # its thread came to it only now
+                raise Refused("Nobody waits for this any more.")
             self._end()
             proc = self._proc = subprocess.Popen(
                 self.COMMAND,

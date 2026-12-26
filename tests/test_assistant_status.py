@@ -4,9 +4,12 @@ import asyncio
 
 import pytest
 
+from armlab import paths
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import status
 from armlab.assistant.keys import Key
+from armlab.assistant.moves import PlanCheck
+from armlab.assistant.proposals import Proposals
 from armlab.assistant.registry import Registry
 from armlab.jobs.manager import JobManager
 from armlab.protocol import (
@@ -18,6 +21,7 @@ from armlab.protocol import (
     StatusSnapshot,
 )
 from armlab.web import assistant
+from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
 from tests.test_web_app import FakeWorker
 
@@ -152,7 +156,8 @@ def test_stop_says_what_became_of_it(lab):
 def test_the_tools_are_exactly_these():
     """A new tool is a decision: what it opens is written in SECURITY.md."""
     runtime = AgentRuntime(FakeWorker())
-    tools = assistant.make_tools(runtime, None, SceneCheck())
+    box = Proposals(paths.state_dir() / "proposals.json", runtime)
+    tools = assistant.make_tools(runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box)
     assert {(tool.name, tool.access) for tool in tools} == {
         ("arm_status", "look"),
         ("lab_overview", "look"),
@@ -162,9 +167,35 @@ def test_the_tools_are_exactly_these():
         ("scene_read", "look"),
         ("scene_check", "look"),
         ("scene_save", "act"),
+        ("sim_scene_now", "look"),
+        ("sim_reset", "act"),
+        ("sim_home", "act"),
+        ("sim_pick_place", "act"),
+        ("sim_replay", "act"),
+        ("sim_run_model", "act"),
+        ("dataset_list", "look"),
+        ("dataset_episodes", "look"),
+        ("dataset_compare", "look"),
+        ("training_list", "look"),
+        ("training_progress", "look"),
+        ("training_log", "look"),
+        ("model_results", "look"),
+        ("propose_training", "act"),
+        ("propose_episode_review", "act"),
     }
     assert [tool.name for tool in tools if tool.unlimited] == ["arm_stop"]
     assert [tool.name for tool in tools if not tool.read_only] == [
         "arm_stop",
         "scene_save",
+        "sim_reset",
+        "sim_home",
+        "sim_pick_place",
+        "sim_replay",
+        "sim_run_model",
+        "propose_training",
+        "propose_episode_review",
+    ]
+    # Each one that moves the arm ends when the app that asked goes away.
+    assert [tool.name for tool in tools if tool.moves] == [
+        tool.name for tool in tools if tool.name.startswith("sim_") and tool.access == "act"
     ]

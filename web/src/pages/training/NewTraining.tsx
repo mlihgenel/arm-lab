@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { go } from "../../routes";
+import { dismissProposal, useAssistantList, type Proposal } from "../../state/assistant";
 import { notify, usePanel, useSession } from "../../state/panel";
 import { loadDatasets, useRecording } from "../../state/recording";
 import { previewTraining, readPrices, startTraining, useModelNow, useTraining, type Plan, type Prices, type Request } from "../../state/training";
@@ -16,11 +17,12 @@ const MOST_STEPS = 500_000, PILOT_STEPS = 20_000; // 20 000 steps were enough fo
 const LENGTHS = ["quick", "normal", "long", "custom"] as const;
 type Length = (typeof LENGTHS)[number];
 
-export function NewTraining({ kind, id }: { kind?: string; id?: string }) {
+export function NewTraining({ kind, id, suggestion }: { kind?: string; id?: string; suggestion?: string }) {
   const link = usePanel((panel) => panel.link);
   useEffect(() => { if (link === "open") void loadDatasets(); }, [link]);
   const known = KINDS.find((one) => one === kind);
-  return known && id ? <From key={`${known}:${id}`} kind={known} id={id} /> : <Choose />;
+  if (!known || !id) return <Choose />;
+  return suggestion ? <Suggested key={suggestion} kind={known} id={id} suggestion={suggestion} /> : <From key={`${known}:${id}`} kind={known} id={id} />;
 }
 function Choose() {
   const datasets = useRecording((state) => state.datasets), loaded = useRecording((state) => state.datasetsLoaded);
@@ -43,6 +45,16 @@ function Choose() {
   );
 }
 
+/** The usual form with what an AI app suggested. As it was opened: a newer one does not change what is typed. */
+function Suggested({ kind, id, suggestion }: { kind: Kind; id: string; suggestion: string }) {
+  const { rows, failed } = useAssistantList("proposals");
+  const [first, setFirst] = useState<{ found: Proposal | null } | null>(null);
+  if (!first && (rows || failed)) setFirst({ found: rows?.find((row) => row.id === suggestion && !row.problem && row.kind === "training") ?? null });
+  if (!first) return <p className={css.hint} role="status">{text.training.loading}</p>;
+  const { found } = first;
+  return <><p className={found ? css.hint : css.warn} role="status">{found ? text.assistant.suggestions.filled(found.by, found.reason) : text.assistant.suggestions.gone}</p>
+    <From kind={kind} id={id} suggested={found ?? undefined} /></>;
+}
 /** What the training starts from. `why`: it cannot start from it now. */
 function useSource(kind: Kind, id: string) {
   const datasets = useRecording((state) => state.datasets), loaded = useRecording((state) => state.datasetsLoaded);
@@ -58,7 +70,7 @@ function useSource(kind: Kind, id: string) {
   const why = lacks(run, now, kind);
   return { name: run.output, href: `#/training/model/${encodeURIComponent(id)}`, run, done: now?.checkpoint_step ?? 0, why, waits: now?.id !== id };
 }
-function From({ kind, id }: { kind: Kind; id: string }) {
+function From({ kind, id, suggested }: { kind: Kind; id: string; suggested?: Proposal }) {
   const source = useSource(kind, id);
   const link = usePanel((panel) => panel.link);
   const [prices, setPrices] = useState<Prices | null>(null);
@@ -78,23 +90,24 @@ function From({ kind, id }: { kind: Kind; id: string }) {
       {source.why && <p className={source.waits ? css.hint : css.bad} role="status">{source.why}</p>}
       {!source.why && !prices && !failed && <p className={css.hint} role="status">{text.training.loading}</p>}
       {failed && !prices && <p className={css.bad} role="alert">{failed} <Button size="s" onClick={() => { setFailed(""); setAsked(asked + 1); }}>{text.training.tryAgain}</Button></p>}
-      {prices && !source.why && <Form kind={kind} id={id} name={source.name} done={source.done} batch={source.run?.batch_size ?? null} total={source.run?.steps ?? 0} prices={prices} />}
+      {prices && !source.why && <Form kind={kind} id={id} name={source.name} done={source.done} batch={source.run?.batch_size ?? null} total={source.run?.steps ?? 0} prices={prices} suggested={suggested} />}
     </section>
   );
 }
 
-interface FormProps { kind: Kind; id: string; name: string; done: number; batch: number | null; total: number; prices: Prices }
-function Form({ kind, id, name, done: now, batch: had, total, prices }: FormProps) {
+interface FormProps { kind: Kind; id: string; name: string; done: number; batch: number | null; total: number; prices: Prices; suggested?: Proposal }
+function Form({ kind, id, name, done: now, batch: had, total, prices, suggested }: FormProps) {
   const { defaults, hardware, max_job_usd } = prices;
   const { operator } = useSession();
   const uploaded = useRecording((state) => state.datasets).filter((row) => row.hub_revision);
   const [done] = useState(now); // as the form was opened: the agent looks again before it starts
-  const [length, setLength] = useState<Length>("normal");
-  const [steps, setSteps] = useState<number | null>(kind === "resume" ? Math.min(MOST_STEPS, total > done ? total : done + defaults.steps) : defaults.steps);
-  const [minutes, setMinutes] = useState<number | null>(defaults.minutes);
-  const [batch, setBatch] = useState<number | null>(defaults.batch_size);
+  const inRatio = (wanted: number) => Math.min(1440, Math.max(10, Math.round((defaults.minutes * wanted) / defaults.steps)));
+  const [length, setLength] = useState<Length>(suggested ? "custom" : "normal");
+  const [steps, setSteps] = useState<number | null>(suggested ? suggested.steps : kind === "resume" ? Math.min(MOST_STEPS, total > done ? total : done + defaults.steps) : defaults.steps);
+  const [minutes, setMinutes] = useState<number | null>(suggested?.steps ? inRatio(kind === "resume" ? Math.max(1, suggested.steps - done) : suggested.steps) : defaults.minutes);
+  const [batch, setBatch] = useState<number | null>(suggested?.batch_size ?? defaults.batch_size);
   const [flavor, setFlavor] = useState(defaults.flavor);
-  const [data, setData] = useState("");
+  const [data, setData] = useState((kind === "finetune" && suggested?.dataset_id) || "");
   const [review, setReview] = useState<{ request: Request; plan: Plan; note: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
@@ -103,7 +116,6 @@ function Form({ kind, id, name, done: now, batch: had, total, prices }: FormProp
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   if (review && !operator) setReview(null); // it is asked again by who has control then
 
-  const inRatio = (wanted: number) => Math.min(1440, Math.max(10, Math.round((defaults.minutes * wanted) / defaults.steps)));
   function pick(next: Length) {
     setLength(next);
     setWhy("");
@@ -136,6 +148,7 @@ function Form({ kind, id, name, done: now, batch: had, total, prices }: FormProp
     setReview(null); setBusy(true); setWhy("");
     const answer = await startTraining(wanted, plan.approval);
     sending.current = false;
+    if ("run" in answer && suggested) void dismissProposal(suggested.id).catch(() => { /* it is still there to dismiss */ });
     if (!here.current) { // paid: also told when the page was left meanwhile
       if ("why" in answer) notify({ text: answer.why, source: "training", sticky: true });
       return;

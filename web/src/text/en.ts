@@ -1,4 +1,5 @@
 import { activityText } from "./activity";
+import { assistantText } from "./assistant";
 import { datasetsText } from "./datasets";
 import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
@@ -11,6 +12,7 @@ import { episodes } from "./episodes";
 export const text = {
   episodes,
   diagnostics: diagnosticsText,
+  assistant: assistantText,
   setup: setupText,
   title: "arm-lab", recordingTitle: "● REC",
   pages: {

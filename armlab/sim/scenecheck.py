@@ -70,6 +70,8 @@ class Grip(NamedTuple):
 class Room:
     """The compiled scene, and an arm in it that can be put anywhere."""
 
+    leans: tuple[int, ...] = LEANS_DEG  # of the hand as it takes the target, the first that fits
+
     def __init__(self, file: SceneFile) -> None:
         import mujoco
         import numpy as np
@@ -312,7 +314,7 @@ class Room:
             at = x + c * grip.x - s * grip.y, y + s * grip.x + c * grip.y, grip.z
             for half in (0.0, math.pi):
                 yaw = turned + grip.turn + half
-                for lean in LEANS_DEG:
+                for lean in self.leans:
                     q = self._reach(np.array(at), yaw, lean, grasp, opened)
                     if q is not None:
                         yield q, (np.array(at), yaw, lean, grasp, opened)

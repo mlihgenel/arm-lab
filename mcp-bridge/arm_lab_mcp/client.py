@@ -23,6 +23,14 @@ class AgentError(Exception):
     pass
 
 
+class Waiting:
+    """One call, seen from both sides: the thread that waits and the task that may give up."""
+
+    def __init__(self):
+        self.sock = None
+        self.gone = False
+
+
 class Agent:
     def __init__(self):
         self._key = os.environ.get("ARMLAB_KEY", "").strip()
@@ -61,7 +69,8 @@ class Agent:
                 with suppress(OSError):
                     sock.shutdown(socket.SHUT_RDWR)
 
-    def _request(self, body):
+    def _request(self, body, waiting=None):
+        """``waiting`` gets the socket, so that whoever gives up can close it."""
         conn = http.client.HTTPConnection(self.host, self.port, timeout=3)
         headers = {"Authorization": f"Bearer {self._key}"}
         sock = None
@@ -72,6 +81,10 @@ class Agent:
                 if self._closed:
                     raise AgentError(INTERRUPTED)
                 self._active.add(sock)
+                if waiting is not None:
+                    if waiting.gone:
+                        raise AgentError(INTERRUPTED)
+                    waiting.sock = sock
             sock.settimeout(ANSWER_TIMEOUT)
             if body is None:
                 conn.request("GET", "/api/assistant/tools", headers=headers)
@@ -104,4 +117,15 @@ class Agent:
         return data
 
     async def call(self, name, arguments):
-        return await asyncio.to_thread(self._request, {"name": name, "arguments": arguments})
+        """When it is cancelled the connection is closed: the agent then stops what it moves."""
+        waiting = Waiting()
+        body = {"name": name, "arguments": arguments}
+        try:
+            return await asyncio.to_thread(self._request, body, waiting)
+        except asyncio.CancelledError:
+            with self._lock:
+                waiting.gone = True
+                if waiting.sock in self._active:
+                    with suppress(OSError):
+                        waiting.sock.shutdown(socket.SHUT_RDWR)
+            raise

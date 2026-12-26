@@ -3,8 +3,10 @@ own: an AI app, and nothing that runs in a browser. The others are for the panel
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from collections.abc import Coroutine
 from typing import Any
 
 import anyio
@@ -15,11 +17,12 @@ from starlette.background import BackgroundTask
 
 from armlab import paths
 from armlab.agent.runtime import AgentRuntime
-from armlab.assistant import instructions, scenes, status
+from armlab.assistant import data, instructions, moves, proposals, scenes, status
 from armlab.assistant.calls import CallLog, Limits
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool
 from armlab.jobs.manager import JobManager
+from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
 
 log = logging.getLogger(__name__)
@@ -27,6 +30,7 @@ log = logging.getLogger(__name__)
 TOOLS, CALL = "/api/assistant/tools", "/api/assistant/call"
 PATHS = frozenset({TOOLS, CALL})
 _NO_STORE = {"Cache-Control": "no-store"}
+GONE = "The app went away, so it was ended."
 NO_KEY = "This key does not work here. A person can make one in the panel, under Settings, AI apps."
 
 
@@ -48,8 +52,37 @@ async def _object(request: Request) -> dict[str, Any]:
     return body
 
 
-def make_tools(runtime: AgentRuntime, jobs: JobManager | None, checker: SceneCheck) -> list[Tool]:
-    return [*status.tools(runtime, jobs), *scenes.tools(checker, scenes.MadeBy())]
+def make_tools(
+    runtime: AgentRuntime,
+    jobs: JobManager | None,
+    checker: SceneCheck,
+    planner: moves.PlanCheck,
+    merger: MergeCheck,
+    box: proposals.Proposals,
+) -> list[Tool]:
+    return [
+        *status.tools(runtime, jobs),
+        *scenes.tools(checker, scenes.MadeBy()),
+        *moves.tools(runtime, jobs, planner),
+        *data.tools(runtime, jobs, merger),
+        *proposals.tools(box),
+    ]
+
+
+async def _while_there(request: Request, work: Coroutine[Any, Any, Outcome]) -> Outcome:
+    """Cancel ``work`` as soon as the program that asked closes the connection."""
+    task, gone = asyncio.ensure_future(work), asyncio.ensure_future(request.receive())
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+        if task.cancelled():
+            return Outcome({"ok": False, "error": GONE}, GONE)
+        return task.result()
+    finally:
+        task.cancel()
+        gone.cancel()
 
 
 class Assistant:
@@ -58,13 +91,19 @@ class Assistant:
         self.keys = KeyStore(folder / "keys.json")
         self.calls = CallLog(folder / "calls.jsonl")
         self.limits = Limits()
-        self._scene_check = SceneCheck()  # its own: it does not end the check of a person
-        self.registry = Registry(make_tools(runtime, jobs, self._scene_check))
+        self.proposals = proposals.Proposals(folder / "proposals.json", runtime)
+        # Its own ones: they do not end the check of a person.
+        scene_check, planner, merger = SceneCheck(), moves.PlanCheck(), MergeCheck()
+        self._checks = (scene_check, planner, merger)
+        self.registry = Registry(
+            make_tools(runtime, jobs, scene_check, planner, merger, self.proposals)
+        )
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._told: set[str] = set()  # keys whose too many calls are noted already
 
     def close(self) -> None:
-        self._scene_check.close()
+        for check in self._checks:
+            check.close()
 
     def refusal(self, request: Request) -> Response | None:
         """In front of ``PATHS``. Host and Origin were compared before; here no Origin is right."""
@@ -88,7 +127,8 @@ class Assistant:
         there = await anyio.to_thread.run_sync(self.keys.still_there, key, limiter=self._reader)
         return None if there else _refuse(NO_KEY, 401)
 
-    async def call(self, key: Key, name: str, arguments: Any) -> Response:
+    async def call(self, request: Request, name: str, arguments: Any) -> Response:
+        key: Key = request.state.assistant_key
         tool = self.registry.tools.get(name)
         if tool is not None and tool.unlimited:  # Stop waits for nothing, not even for the disk
             return self._answer(key, name, await self.registry.call(name, arguments, key))
@@ -102,7 +142,9 @@ class Assistant:
         try:
             if (refused := await self.deleted(key)) is not None:
                 return refused
-            outcome = await self.registry.call(name, arguments, key)
+            work = self.registry.call(name, arguments, key)
+            moving = tool is not None and tool.moves
+            outcome = await (_while_there(request, work) if moving else work)
         finally:
             self.limits.leave(key.id)
         return self._answer(key, _named(tool), outcome)
@@ -139,7 +181,7 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         name = body.get("name")
         if not isinstance(name, str):
             return _refuse("The name of a tool is missing.", 400)
-        return await here.call(request.state.assistant_key, name, body.get("arguments", {}))
+        return await here.call(request, name, body.get("arguments", {}))
 
     @app.get("/api/assistant/keys")
     async def assistant_keys() -> JSONResponse:
@@ -187,5 +229,22 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
     @app.get("/api/assistant/calls")
     async def assistant_calls() -> JSONResponse:
         return _reply({"calls": await anyio.to_thread.run_sync(here.calls.recent)})
+
+    @app.get("/api/assistant/proposals")
+    async def assistant_proposals() -> JSONResponse:
+        try:
+            return _reply({"proposals": await anyio.to_thread.run_sync(here.proposals.open)})
+        except OSError as exc:
+            why = f"The suggestions could not be read: {exc.strerror or 'disk error'}."
+            return _refuse(why, 500)
+
+    @app.post("/api/assistant/proposals/{proposal_id}/dismiss")
+    async def dismiss_proposal(proposal_id: str) -> JSONResponse:
+        try:
+            gone = await anyio.to_thread.run_sync(here.proposals.dismiss, proposal_id)
+        except OSError as exc:
+            why = f"The suggestion could not be removed: {exc.strerror or 'disk error'}."
+            return _refuse(why, 500)
+        return _reply({"ok": True}) if gone else _refuse("It is no longer there.", 404)
 
     return here

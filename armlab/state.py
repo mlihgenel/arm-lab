@@ -5,8 +5,9 @@ from __future__ import annotations
 from armlab.protocol import CommandType as C
 from armlab.protocol import State as S
 
-# stop / estop are accepted in every state (fast path, see docs/architecture.md).
-ALWAYS_ALLOWED: frozenset[C] = frozenset({C.STOP, C.ESTOP})
+# stop / estop are accepted in every state (fast path, see docs/architecture.md). What a person
+# allows AI apps can be taken back in every state too.
+ALWAYS_ALLOWED: frozenset[C] = frozenset({C.STOP, C.ESTOP, C.ASSISTANT_ALLOW})
 
 ALLOWED: dict[S, frozenset[C]] = {
     S.DISCONNECTED: frozenset({C.CONNECT, C.SIM_SCENE}),
@@ -29,6 +30,7 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.SIM_RESET,
             C.SIM_JOINTS,
             C.SIM_LEADER,
+            C.SIM_PLAY,
             C.CAMERA_RECONNECT,
         }
     ),

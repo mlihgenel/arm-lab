@@ -33,6 +33,8 @@ JOBS = {
 
 
 def _activity(snap: StatusSnapshot) -> str | None:
+    if snap.assistant.moving is not None:
+        return "an AI app moves the simulated arm"
     if snap.mode == "setup":
         return "the setup is open in the panel"
     if snap.state in (State.RECORDING, State.RESETTING, State.SAVING):
@@ -110,7 +112,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         return Answer(found, link="/#/home")
 
     async def arm_stop(args: NoArgs) -> Answer:
-        future = asyncio.wrap_future(runtime.request_stop(uuid.uuid4().hex))
+        future = asyncio.wrap_future(runtime.request_stop(uuid.uuid4().hex, person=False))
         # Not cancelled when it takes long: a stop that was asked for stays asked for.
         done, _ = await asyncio.wait({future}, timeout=STOP_S)
         if not done or future.cancelled() or future.exception() is not None:

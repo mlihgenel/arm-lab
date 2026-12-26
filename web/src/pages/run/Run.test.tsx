@@ -111,6 +111,11 @@ test("Stop is there while the model runs, with the time", async () => {
   await userEvent.click(button("Stop"));
   expect(sent).toEqual(["STOP"]);
 });
+test("a run that an AI app started is not asked about", async () => {
+  await show({ policy: { ...ended, attempt_by: "Claude" } });
+  expect(dock().getByText("The time was up after 25 s. The arm holds its position.")).toBeTruthy();
+  expect(dock().queryByRole("button", { name: "It worked" })).toBeNull();
+});
 test("after a run it asks whether it worked, and keeps the answer once", async () => {
   await show({ policy: ended });
   expect(dock().getByText("The time was up after 25 s. The arm holds its position.")).toBeTruthy();

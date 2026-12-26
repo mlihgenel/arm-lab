@@ -46,7 +46,7 @@ function FreeDock() {
   const attempt = still ? policy.attempt : null;
   const ended = still ? policy.message || (attempt && policy.attempt_end ? words.ended[policy.attempt_end]!(Math.round(policy.attempt_s ?? 0)) : "") : "";
   const round = still ? policy.attempt_trial?.split("/")[0] : null; // the last run was a try of a round: it is answered there
-  const ask = Boolean(attempt && !round && row && status?.operator && !row.tries.some((one) => one.id === attempt));
+  const ask = Boolean(attempt && !policy?.attempt_by && !round && row && status?.operator && !row.tries.some((one) => one.id === attempt));
   async function note(worked: boolean) {
     setNoting(true);
     await modelRequest(`${encodeURIComponent(id!)}/try`, { attempt, worked });

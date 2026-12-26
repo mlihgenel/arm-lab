@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -45,6 +45,12 @@ class Handler(BaseHTTPRequestHandler):
         self.server.started.set()
         if self.server.disconnect:
             return
+        if self.server.watch:
+            self.connection.settimeout(4)
+            with suppress(TimeoutError):
+                self.connection.recv(1)  # nothing more comes: this waits for the end
+                self.server.left.set()
+            return
         time.sleep(self.server.delay)
         self.respond(*self.server.reply)
 
@@ -58,7 +64,8 @@ def agent(online=True):
         server.requests = []
         server.delay = 0
         server.started = threading.Event()
-        server.disconnect = False
+        server.disconnect = server.watch = False
+        server.left = threading.Event()
         server.reply = (
             200,
             {
@@ -233,6 +240,44 @@ async def test_failed_progress_preserves_answer(monkeypatch):
         SimpleNamespace(session=None), SimpleNamespace(name="sample", arguments={})
     )
     assert reply.structured_content == {"done": True}
+
+
+@pytest.mark.parametrize("how", ["cancelled", "eof", "killed"])
+def test_the_agent_sees_that_nobody_waits(how):
+    """It then stops the arm. An AI app cancels a call when the person presses Escape."""
+    with agent() as server:
+        server.watch = True
+        with subprocess.Popen(
+            [sys.executable, "-m", "arm_lab_mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env=dict(os.environ, ARMLAB_KEY=KEY, ARMLAB_URL=server.url),
+        ) as process:
+            try:
+                about = {"clientInfo": {"name": "test", "version": "1"}, "capabilities": {}}
+                hello = {"protocolVersion": "2025-11-25", **about}
+                for method, params, more in (
+                    ("initialize", hello, {"id": 1}),
+                    ("notifications/initialized", {}, {}),
+                    ("tools/call", {"name": "sample", "arguments": {}}, {"id": 2}),
+                ):
+                    said = {"jsonrpc": "2.0", "method": method, "params": params, **more}
+                    print(json.dumps(said), file=process.stdin, flush=True)
+                assert server.started.wait(5)
+                assert not server.left.is_set()
+                if how == "cancelled":
+                    said = {"method": "notifications/cancelled", "params": {"requestId": 2}}
+                    print(json.dumps({"jsonrpc": "2.0", **said}), file=process.stdin, flush=True)
+                elif how == "eof":
+                    process.stdin.close()
+                else:
+                    process.kill()
+                assert server.left.wait(2)
+                assert how != "cancelled" or process.poll() is None  # the others go on
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
 
 def test_eof_during_call():

@@ -1,10 +1,14 @@
 """The two addresses that the key of an AI app opens, and that it opens nothing else."""
 
+import asyncio
+import http.client
+import json
 import re
 import threading
 import time
 
 import pytest
+import uvicorn
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -189,7 +193,7 @@ def test_stop_works_with_every_key(lab):
     panel, outside, worker = lab
     reply = call(outside, key(panel, access="look"), "arm_stop").json()
     assert reply["ok"] is True and reply["result"]["stopped"] is True
-    assert [method for method, _ in worker.calls] == ["request_stop"]
+    assert [method for method, _ in worker.calls] == ["assistant_stop"]
 
 
 def test_stop_answers_while_other_calls_hang(monkeypatch):
@@ -223,3 +227,85 @@ def test_stop_answers_while_other_calls_hang(monkeypatch):
             for thread in threads:
                 thread.join()
         assert call(client, with_key, "arm_status").status_code == 200
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_only_what_moves_the_arm_ends_when_the_app_goes_away(moves):
+    """Over a real connection: the test client of FastAPI cannot leave in the middle."""
+    began, ended = threading.Event(), threading.Event()
+
+    async def run(args):
+        began.set()
+        try:
+            await asyncio.sleep(1.5)
+        except asyncio.CancelledError:
+            ended.set()
+            raise
+        return Answer({})
+
+    app = create_app(FakeWorker(), sessions=PanelSessions(), jobs=JobManager())
+    here = app.state.assistant
+    here.registry.tools["slow"] = Tool("slow", "", NoArgs, "act", run, moves=moves)
+    _, secret = here.keys.make("Claude", "act")
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        while not server.started:
+            time.sleep(0.02)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
+        conn.request("POST", CALL, json.dumps({"name": "slow", "arguments": {}}), headers)
+        assert began.wait(5)
+        conn.close()
+        assert ended.wait(1.0) is moves
+        # The next one is answered as usual: the place of the first is free again.
+        began.clear()
+        conn.request("POST", CALL, json.dumps({"name": "slow", "arguments": {}}), headers)
+        assert json.loads(conn.getresponse().read())["ok"] is True
+    finally:
+        server.should_exit = True
+        thread.join(5)
+
+
+# ------------------------------------------------------------------ suggestions
+
+
+def suggested(lab):
+    panel, outside, worker = lab
+    row = {"name": "pens", "dataset_id": "d1", "episodes": 30, "frames": 900}
+    worker.datasets = lambda: [row]
+    with_key = key(panel, access="act")
+    arguments = {"dataset": "pens", "steps": 60_000, "reason": "The loss is flat."}
+    assert call(outside, with_key, "propose_training", arguments).json()["ok"] is True
+    (found,) = panel.get("/api/assistant/proposals").json()["proposals"]
+    return found, with_key
+
+
+def test_a_person_sees_a_suggestion_and_dismisses_it(lab):
+    panel, _, _ = lab
+    found, _ = suggested(lab)
+    assert (found["by"], found["dataset"], found["steps"]) == ("Claude", "pens", 60_000)
+    path = f"/api/assistant/proposals/{found['id']}/dismiss"
+    assert panel.post(path, headers=tab(panel), json={}).status_code == 403  # only watching
+    assert panel.post(path, json={}).status_code == 200
+    assert panel.get("/api/assistant/proposals").json() == {"proposals": []}
+    assert panel.post(path, json={}).status_code == 404
+
+
+def test_a_suggestion_does_not_open_the_way_to_a_training(lab, monkeypatch):
+    """Neither the app that left it nor a panel without the approval of the shown price."""
+    from armlab import trainruns
+
+    monkeypatch.setattr(trainruns, "start", lambda *a, **k: pytest.fail("it began"))
+    panel, outside, _ = lab
+    found, with_key = suggested(lab)
+    body = {"dataset": "pens", "dataset_id": "d1", "options": {"steps": found["steps"]}}
+    for path in ("/api/training/start", "/api/training/preview", "/api/assistant/proposals"):
+        for headers in (with_key, {}):
+            assert outside.post(path, headers=headers, json=body).status_code in (401, 403, 405)
+    assert panel.post("/api/training/start", json=body).status_code == 400
+    assert (
+        panel.post("/api/training/start", json={**body, "approval": found["id"]}).status_code == 400
+    )
