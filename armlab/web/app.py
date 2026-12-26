@@ -333,7 +333,7 @@ async def _await_future(
 ) -> Ack | ErrorMsg:
     try:
         return await asyncio.wait_for(asyncio.wrap_future(fut), timeout=CMD_TIMEOUT_S)
-    except (TimeoutError, asyncio.TimeoutError):
+    except TimeoutError:
         fut.cancel()
         return _error(cmd_id, cmd, ErrorCode.INTERNAL, "timeout")
     except Exception as exc:  # worker failed the future

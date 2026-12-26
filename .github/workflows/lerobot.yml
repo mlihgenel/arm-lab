@@ -1,7 +1,7 @@
 name: LeRobot
 
-# Real LeRobot (no hardware) on both supported lines (armlab/hw/lerobot_compat.py). Heavy
-# (PyTorch), so it runs weekly, on demand, and when code that talks to LeRobot changes.
+# Real LeRobot, without hardware (armlab/hw/lerobot_compat.py). Heavy (PyTorch), so it runs
+# weekly, on demand, and when code that talks to LeRobot changes.
 on:
   schedule:
     - cron: "0 4 * * 1"
@@ -82,8 +82,8 @@ jobs:
     strategy:
       fail-fast: false
       # Windows (double minutes) runs weekly and on demand only; CI covers it on every push.
-      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"include":[{"os":"ubuntu-latest","python":"3.10","line":"0.4"},{"os":"ubuntu-latest","python":"3.12","line":"0.7"},{"os":"windows-latest","python":"3.10","line":"0.4"},{"os":"windows-latest","python":"3.12","line":"0.7"}]}') || '{"include":[{"os":"ubuntu-latest","python":"3.10","line":"0.4"},{"os":"ubuntu-latest","python":"3.12","line":"0.7"}]}') }}
-    name: lerobot ${{ matrix.line }} (${{ matrix.os }}, ${{ matrix.python }})
+      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"os":["ubuntu-latest","windows-latest"],"python":["3.12","3.13"]}') || '{"os":["ubuntu-latest"],"python":["3.12"]}') }}
+    name: lerobot (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -91,12 +91,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --extra dev --extra lerobot
-      - name: The extra installed the expected line
+      - name: The extra installed a LeRobot that arm-lab accepts
         run: >
           uv run python -c "from armlab.hw import lerobot_compat as c;
-          v = c.installed_version(); line = c.line_for(v);
-          print('LeRobot', v, 'line', line and line.name);
-          assert line and line.name == '${{ matrix.line }}', v;
+          v = c.installed_version(); print('LeRobot', v);
           assert c.problem(v) is None, c.problem(v)"
       - run: uv run armlab doctor --device mock
       - run: >
@@ -105,9 +103,9 @@ jobs:
           tests/test_data_integrity.py tests/test_hub_revision.py tests/test_preload.py
           tests/test_lerobot_policy.py tests/test_policymodels.py tests/test_episodes.py
           tests/test_clips.py tests/test_episodes_api.py tests/test_episodes_lerobot.py
-      # Can the 0.7 line train on a dataset recorded with 0.4 (a Jetson on Python 3.10)?
+      # What arm-lab 0.2 recorded with LeRobot 0.4 must stay usable.
       - name: Train two steps on a 0.4 dataset
-        if: matrix.line == '0.7' && matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest'
         run: |
-          uv pip install "lerobot[training]>=0.7,<0.8"
+          uv pip install "lerobot[training]>=0.7.1,<0.8"
           uv run --no-sync pytest -q tests/test_lerobot_train.py

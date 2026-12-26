@@ -3,7 +3,7 @@
 No token passes through arm-lab: ``huggingface_hub`` asks for the code, receives the token from
 Hugging Face and saves it, as ``hf auth login`` does. The panel gets the code, the page to approve
 it on and what became of it. Error texts of the client may repeat a token, so only their type is
-logged. Clients without this sign-in (0.35, which LeRobot 0.4 uses) get the command to run instead.
+logged. With a client whose sign-in is missing or changed, the panel shows the command to run.
 """
 
 from __future__ import annotations

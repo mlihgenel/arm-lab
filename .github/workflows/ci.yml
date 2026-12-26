@@ -34,10 +34,9 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      # Private-repo minutes are limited (Windows counts double), so a push runs the two lines that
-      # matter most: Python 3.10 (the Jetson) and 3.12, plus one Windows job. The weekly run and
-      # "Run workflow" (Actions -> CI) run every version and both Windows jobs.
-      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"include":[{"os":"ubuntu-latest","python":"3.10"},{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"},{"os":"ubuntu-latest","python":"3.13"},{"os":"windows-latest","python":"3.10"},{"os":"windows-latest","python":"3.12"}]}') || '{"include":[{"os":"ubuntu-latest","python":"3.10"},{"os":"ubuntu-latest","python":"3.12"},{"os":"windows-latest","python":"3.12"}]}') }}
+      # Windows minutes count double, so a push runs one job on each system. The weekly run and
+      # "Run workflow" (Actions -> CI) run both Python versions on both.
+      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"os":["ubuntu-latest","windows-latest"],"python":["3.12","3.13"]}') || '{"os":["ubuntu-latest","windows-latest"],"python":["3.12"]}') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +47,26 @@ jobs:
       # Loop-rate (timing) tests run here: Linux is the main target, and on Windows the agent
       # asks for 1 ms timer resolution (armlab/oscompat.py).
       - run: uv run pytest -q
+
+  # The jobs above use the versions of uv.lock; a new user gets the newest ones allowed by
+  # pyproject.toml, and an older environment may have the oldest. Weekly: both must work.
+  versions:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.13", resolution: highest }
+          - { python: "3.12", resolution: lowest-direct }
+    name: versions (${{ matrix.resolution }}, ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python ${{ matrix.python }}
+      - run: uv pip install --resolution ${{ matrix.resolution }} -e ".[sim,dev]"
+      - run: uv pip list
+      - run: .venv/bin/python -m pytest -q
 
   # What the README says to type, in a fresh clone and with nothing prepared but uv: the panel starts
   # with the simulated arm. (LeRobot is left to .github/workflows/lerobot.yml; it is large.)

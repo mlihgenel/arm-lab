@@ -107,13 +107,13 @@ def test_without_uv_the_python_launcher_is_used(computer):
     (computer.bin / "uv").unlink()
     computer.program(
         "py",
-        f"""[ "$1" = -3.11 ] || exit 103
+        f"""[ "$1" = -3.13 ] || exit 103
 case "$*" in *"-m venv"*) echo "py $*" >> "{computer.calls}"
   for folder in "$@"; do :; done; {computer.make_venv} ;; esac""",
     )
     code, out, calls = computer.run()
     assert code == 0, out
-    assert calls.startswith("py -3.11 -m venv --clear ") and "pip -m pip install -e .[sim]" in calls
+    assert calls.startswith("py -3.13 -m venv --clear ") and "pip -m pip install -e .[sim]" in calls
 
 
 @needs_pwsh

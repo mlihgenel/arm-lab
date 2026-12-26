@@ -85,8 +85,8 @@ def _port_in_use(port: int) -> bool:
 
 def _python_check(py: tuple[int, int]) -> Check:
     detail = f"{platform.python_version()} ({sys.executable})"
-    if py < (3, 10):
-        return Check(FAIL, "Python", detail, "arm-lab needs Python 3.10 or newer")
+    if py < lerobot_compat.MIN_PYTHON:
+        return Check(FAIL, "Python", detail, "arm-lab needs Python 3.12 or newer")
     if py > lerobot_compat.MAX_PYTHON:
         return Check(
             WARN,
@@ -94,9 +94,6 @@ def _python_check(py: tuple[int, int]) -> Check:
             f"{detail}; LeRobot does not run on it yet (mock device and `armlab connect` do)",
             f"for real arms use Python {lerobot_compat.RECOMMENDED_PYTHON}",
         )
-    if py < (3, 12):
-        # Supported on purpose (JetPack 6 is tied to 3.10), but new installs should not start here.
-        detail += f"; LeRobot 0.4 line (Python {lerobot_compat.RECOMMENDED_PYTHON}+ gets 0.7)"
     return Check(OK, "Python", detail)
 
 
@@ -211,15 +208,14 @@ def _hardware_checks(device) -> list[Check]:
             fix = "docs/install.md: which Python and LeRobot go together, or use an existing env"
             out.append(Check(FAIL, "LeRobot", problem, fix))
         else:
-            line = lerobot_compat.line_for(version)
-            assert line is not None
-            out.append(Check(OK, "LeRobot", f"{version} ({line.name} line)"))
-            sdk = _has_module(line.motor_sdk_module)
+            out.append(Check(OK, "LeRobot", str(version)))
+            driver = lerobot_compat.MOTOR_DRIVER
+            sdk = _has_module(driver)
             out.append(
                 Check(
                     OK if sdk else FAIL,
                     "Motor driver",
-                    f"{line.motor_sdk_pip}: {'found' if sdk else 'missing'}",
+                    f"{driver}: {'found' if sdk else 'missing'}",
                     "" if sdk else command("pip install 'lerobot[feetech]'", "lerobot"),
                 )
             )

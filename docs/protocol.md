@@ -294,7 +294,7 @@ A command that the current state does not list is refused with `busy` (`camera_r
   "host": {"cpu_agent_pct": 22.0, "cpu_total_pct": 11.5, "cpu_cores": 6},
   "ports": {"follower": true, "leader": true},
   "clients": 1,
-  "versions": {"agent": "0.1.0", "lerobot": "0.4.4", "lerobot_commit": null}
+  "versions": {"agent": "0.3.0", "lerobot": "0.7.1", "lerobot_commit": null}
 }
 ```
 

@@ -73,7 +73,7 @@ def library(tmp_path_factory):
     pytest.importorskip("lerobot.datasets.aggregate")
     from armlab.hw import lerobot_compat
 
-    if lerobot_compat.merge_problem():
+    if lerobot_compat.problem(lerobot_compat.installed_version()):
         pytest.skip("merging needs LeRobot 0.7")
     root = tmp_path_factory.mktemp("library")
     record(root / "a", VALUES["a"])
@@ -839,12 +839,12 @@ def test_cli_holds_the_datasets_and_the_name(sets, cli):
         assert code == 2 and "working on" in err
 
 
-def test_the_older_lerobot_line_is_refused_before_anything_is_read(monkeypatch):
+def test_a_lerobot_that_does_not_fit_is_refused_before_anything_is_read(monkeypatch):
     from armlab.hw import lerobot_compat
 
     monkeypatch.setattr(lerobot_compat, "installed_version", lambda: "0.4.4")
-    assert lerobot_compat.merge_problem() == (
-        "Merging needs LeRobot 0.7. Do it on the computer you train from."
+    assert "LeRobot 0.4.4 is not supported" in lerobot_compat.problem(
+        lerobot_compat.installed_version()
     )
     monkeypatch.setattr(lerobot_compat, "installed_version", lambda: None)
-    assert "not installed" in lerobot_compat.merge_problem()
+    assert "not installed" in lerobot_compat.problem(lerobot_compat.installed_version())

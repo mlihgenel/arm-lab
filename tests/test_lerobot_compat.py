@@ -8,33 +8,32 @@ from armlab.hw import lerobot_compat as compat
 
 
 @pytest.mark.parametrize(
-    ("version", "line"),
+    ("version", "fits"),
     [
-        ("0.4.4", "0.4"),
-        ("0.4.9", "0.4"),
-        ("0.7.0", "0.7"),
-        ("0.7.3rc1", "0.7"),
-        ("0.4.3", None),  # SO arm modules were renamed in 0.4.3; 0.4.4 is the tested floor
-        ("0.5.1", None),
-        ("0.6.1", None),
-        ("0.8.0", None),
-        ("main", None),
-        (None, None),
+        ("0.7.1", True),
+        ("0.7.3rc1", True),
+        ("0.7.0", False),  # 0.7.1 is the oldest one tested
+        ("0.4.4", False),  # arm-lab 0.2 was the last one for it
+        ("0.5.1", False),
+        ("0.6.1", False),
+        ("0.8.0", False),
+        ("main", False),
     ],
 )
-def test_line_for(version, line):
-    found = compat.line_for(version)
-    assert (found.name if found else None) == line
+def test_which_releases_fit(version, fits):
+    assert compat.fits(version) is fits
 
 
 def test_problem_explains_each_case():
-    assert compat.problem("0.4.4", (3, 10)) is None
-    assert compat.problem("0.4.4", (3, 12)) is None  # an existing 0.4 env on 3.12 still works
-    assert compat.problem("0.7.0", (3, 13)) is None
+    assert compat.problem("0.7.1", (3, 12)) is None
+    assert compat.problem("0.7.3", (3, 13)) is None
+    for old in ("0.4.4", "0.7.0"):
+        text = compat.problem(old, (3, 12))
+        assert f"LeRobot {old} is not supported" in text and "0.7.1" in text
     assert "not installed" in compat.problem(None, (3, 12))
     assert "not supported" in compat.problem("0.6.1", (3, 12))
-    assert "needs Python 3.12" in compat.problem("0.7.0", (3, 10))
-    assert "does not run on Python 3.14" in compat.problem("0.7.0", (3, 14))
+    assert "needs Python 3.12" in compat.problem("0.7.1", (3, 10))
+    assert "does not run on Python 3.14" in compat.problem("0.7.1", (3, 14))
 
 
 def test_send_action_works_while_a_camera_is_closed():

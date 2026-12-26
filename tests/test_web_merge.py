@@ -221,7 +221,7 @@ def test_a_check_that_fails_says_why(api, make, monkeypatch, answer, status, tex
     assert reply.status_code == status and text in reply.json()["error"]
 
 
-def test_the_older_lerobot_line_is_named(monkeypatch, make, home):
+def test_a_lerobot_that_does_not_fit_is_named(monkeypatch, make, home):
     pytest.importorskip("av")
     from armlab.hw import lerobot_compat
     from armlab.jobs import merge_datasets
@@ -232,7 +232,7 @@ def test_the_older_lerobot_line_is_named(monkeypatch, make, home):
     plan = merge_datasets.check(
         {"paths": paths, "dataset_ids": ["1", "2"], "write_root": str(home), "given": [None] * 2}
     )
-    assert plan["problems"] == [lerobot_compat.MERGE_NEEDS] and not plan["ok"]
+    assert plan["problems"] == [lerobot_compat.problem("0.4.4")] and not plan["ok"]
 
 
 def test_a_newer_check_ends_the_older_one(monkeypatch):
@@ -647,7 +647,7 @@ def test_the_job_of_a_panel_request_runs(home, worker, make):
     from armlab.jobs import merge_datasets
     from tests.test_dataset_merge import Context
 
-    if lerobot_compat.merge_problem():
+    if lerobot_compat.problem(lerobot_compat.installed_version()):
         pytest.skip("merging needs LeRobot 0.7")
     a, b = make("a"), make("b", SIM, shift=1)
     params = worker.job_params("merge_datasets", "all", {"datasets": [a, b]})

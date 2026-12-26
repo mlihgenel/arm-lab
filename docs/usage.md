@@ -437,8 +437,7 @@ armlab dataset merge <name> <name> --output <new name>
 
 This makes a new dataset in the writable folder. It starts only when `compare` finds no reason
 against it; the originals are read, never changed, and compared with their earlier state at the end.
-Merging needs LeRobot 0.7: on a computer with LeRobot 0.4, copy the datasets to the one you train
-from. A merged dataset cannot be continued: record a new one and merge that.
+A merged dataset cannot be continued: record a new one and merge that.
 
 arm-lab's record of the new dataset (`meta/armlab.json`) names the originals and, for every episode,
 which original and which source (real, simulated or mock) it is from. This stays right when episodes
@@ -503,9 +502,8 @@ This login renews itself about a day before its 30 days are over. A training sen
 the login of its start, so arm-lab refuses one that might still run at the renewal: sign in again
 first, or choose a shorter time limit.
 
-The panel shows a command instead of the button with older clients, such as the one LeRobot 0.4
-uses: run `hf auth login` in the LeRobot environment of that computer (older versions:
-`huggingface-cli login`) and choose **Check again**. A fine-grained token with write access to your own
+If the panel shows a command instead of the button, its Hugging Face client has no such sign-in: run
+`hf auth login` in the LeRobot environment of that computer and choose **Check again**. A fine-grained token with write access to your own
 repositories is enough. A login from the `HF_TOKEN` variable is used before a saved one and can only
 be changed where the variable is set.
 
@@ -706,8 +704,7 @@ stops and tells you to approve the transfer in the panel.
 
 On the dataset's page, press **Delete episodes…** and click their numbers
 or type them, such as `2, 5-7` (from 1). It runs as a background job: LeRobot writes the remaining episodes to a new copy, the
-copy is checked, and only then is the original moved to the trash. Datasets whose episodes share
-video files (recorded by earlier versions) cannot be edited this way on the LeRobot 0.4 line.
+copy is checked, and only then is the original moved to the trash.
 
 ### Activity
 

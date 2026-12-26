@@ -1,10 +1,10 @@
 """Calibrate one SO-101 arm from the setup page: LeRobot's own steps, without its terminal prompts.
 
-LeRobot calibrates an arm in ``calibrate()`` (0.4.4) or ``record_calibration()`` (0.7.1): torque
-off, position mode, the arm put in the middle pose, ``set_half_turn_homings()``, then every joint
-moved through its range while the minimum and maximum are recorded; ``wrist_roll`` is a full-turn
-joint and gets 0..4095 without recording. Those functions wait for ``input()``, so a web page cannot
-call them; :class:`Session` runs the same bus steps one at a time instead (as LeLab does), with
+LeRobot calibrates an arm in ``record_calibration()``: torque off, position mode, the arm put in the
+middle pose, ``set_half_turn_homings()``, then every joint moved through its range while the
+minimum and maximum are recorded; ``wrist_roll`` is a full-turn joint and gets 0..4095 without
+recording. That function waits for ``input()``, so a web page cannot call it; :class:`Session` runs
+the same bus steps one at a time instead (as LeLab does), with
 LeLab's guards against bad readings and the checks LeLab lacks:
 
 - the old file is copied to ``<id>.json.bak-<time>`` before anything is replaced;
@@ -65,7 +65,7 @@ class CalibBus(Protocol):
 
 
 class LeRobotCalibBus:
-    """:class:`CalibBus` over LeRobot's bus for an SO-101 follower or leader (0.4.4 and 0.7)."""
+    """:class:`CalibBus` over LeRobot's bus for an SO-101 follower or leader."""
 
     def __init__(self, role: str, port: str, usb_serial: str | None) -> None:
         self.role, self.port, self.usb_serial = role, port, usb_serial
@@ -98,13 +98,7 @@ class LeRobotCalibBus:
 
     def prepare(self) -> None:
         self._bus.disable_torque()
-        if hasattr(self._bus, "set_operating_mode"):  # LeRobot 0.7
-            self._bus.set_operating_mode("position")
-        else:  # LeRobot 0.4.4
-            from lerobot.motors.feetech import OperatingMode
-
-            for motor in self._bus.motors:
-                self._bus.write("Operating_Mode", motor, OperatingMode.POSITION.value)
+        self._bus.set_operating_mode("position")
 
     def home(self) -> dict[str, int]:
         return {m: int(v) for m, v in self._bus.set_half_turn_homings().items()}
@@ -365,7 +359,7 @@ class Session:
                 low, high = self.mins[joint], self.maxes[joint]
             out[joint] = {
                 "id": motor_id,
-                "drive_mode": 0,  # SO-101 Feetech motors, LeRobot 0.4.4 and 0.7
+                "drive_mode": 0,  # SO-101 Feetech motors, as LeRobot writes it
                 "homing_offset": int(self.homing.get(joint, 0)),
                 "range_min": int(low),
                 "range_max": int(high),

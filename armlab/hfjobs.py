@@ -1,18 +1,14 @@
 """Hugging Face Jobs, as much of it as a training needs.
 
-Everything that differs between the two client versions arm-lab meets (0.35 beside LeRobot 0.4,
-2.x beside 0.7) is here. A submission costs money and cannot be taken back by trying again, so
+A submission costs money and cannot be taken back by trying again, so
 its outcomes are kept apart: a job, ``Rejected`` (certainly none) or ``NoAnswer`` (maybe one).
 Client errors can quote credentials and signed links: their text never leaves this module.
 """
 
 from __future__ import annotations
 
-import inspect as signatures
 import json
 import re
-import time
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,8 +25,6 @@ HUB = "https://huggingface.co"
 # Environment variables of a job: how a lost one is found again, and what it trains.
 RUN_ID, RECIPE = "ARMLAB_RUN_ID", "ARMLAB_RECIPE"
 SUBMIT_TIMEOUT_S = 60.0
-LOG_QUIET_S = 5.0  # an old client's log stream that is silent this long has no more for now
-LOG_TOTAL_S = 8.0  # and it is left after this, silent or not: a progress bar never is
 JOB_ID = re.compile(r"[0-9a-f]{24}")
 FLAVOR = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 STAGES = {
@@ -138,7 +132,7 @@ def _api() -> Any:
 
 
 def hardware() -> list[Flavor]:
-    """Machines with one GPU and their price now. Asked over HTTP: the 0.35 client cannot."""
+    """Machines with one GPU and their price now. Asked over HTTP, as the jobs are."""
     try:
         from huggingface_hub.utils import get_session
     except ImportError:
@@ -201,7 +195,8 @@ def _submitted(info: Any) -> RemoteJob:
 
 
 def _described(row: Any, namespace: str) -> RemoteJob:
-    """A job as the service describes it. Not through the client: 0.35 leaves the times out."""
+    """A job as the service describes it. Not through the client, which makes
+    objects of it: one odd field would fail the whole list."""
     job_id = row.get("id") if isinstance(row, dict) else None
     if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
         raise NoAnswer("Hugging Face answered without a job")
@@ -324,7 +319,7 @@ def _jobs(namespace: str) -> str:
 
 
 def _all_jobs(namespace: str) -> list[dict[str, Any]]:
-    """On every page: `list_jobs` of the 0.35 client reads only the first."""
+    """On every page, as the service describes them (see `_described`)."""
     _api()
     from huggingface_hub.utils import build_hf_headers
     from huggingface_hub.utils._pagination import paginate
@@ -350,55 +345,8 @@ def log_lines(job_id: str, namespace: str, lines: int | None = None) -> list[str
     """What a job printed so far (its last lines, or all), without waiting for more. As it was
     printed: with the overwritten progress bars, and with whatever secret is in it."""
     api = _api()
-    if _follows_only(api):
-        return _ask(lambda: _stream(job_id, namespace, lines))
     ask = {"job_id": job_id, "namespace": namespace, "follow": False, "tail": lines}
     return _ask(lambda: list(api.fetch_job_logs(**ask)))
-
-
-def _follows_only(api: Any) -> bool:
-    """The 0.35 client: its log never ends before the job."""
-    return "follow" not in signatures.signature(api.fetch_job_logs).parameters
-
-
-def _stream(job_id: str, namespace: str, lines: int | None) -> list[str]:
-    """The 0.35 client follows a log until the job ends, hours later: read the stream here, and
-    stop when it goes quiet."""
-    from huggingface_hub.utils import build_hf_headers, get_session
-
-    found: deque[str] = deque(maxlen=lines)
-    until = time.monotonic() + LOG_TOTAL_S
-    response = get_session().get(
-        f"{_jobs(namespace)}/{job_id}/logs",
-        params={} if lines is None else {"tail": lines},
-        headers=build_hf_headers(),
-        stream=True,
-        timeout=LOG_QUIET_S,
-    )
-    try:
-        response.raise_for_status()
-        try:
-            rest = b""
-            for piece in response.iter_content(1024):  # not by line: one may never end
-                *whole, rest = (rest + piece).split(b"\n")
-                found.extend(text for raw in whole if (text := _log_text(raw)) is not None)
-                if time.monotonic() > until:
-                    break
-        except Exception:  # noqa: BLE001 - quiet (a read timeout) or cut: what came is the answer
-            pass
-    finally:
-        response.close()
-    return list(found)
-
-
-def _log_text(raw: bytes) -> str | None:
-    if not raw.startswith(b"data: {"):
-        return None
-    try:
-        text = str(json.loads(raw[len(b"data: ") :]).get("data", ""))
-    except ValueError:
-        return None
-    return None if text.startswith("===== Job started") else text
 
 
 def dataset_info(repo_id: str, revision: str) -> dict[str, Any]:

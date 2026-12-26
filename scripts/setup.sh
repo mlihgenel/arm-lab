@@ -9,7 +9,7 @@
 #   sh scripts/setup.sh link     make `armlab` work in every folder
 #   sh scripts/setup.sh clean    remove .venv; settings, datasets and models stay
 #
-# It needs uv (https://docs.astral.sh/uv/) or Python 3.10 to 3.13.
+# It needs uv (https://docs.astral.sh/uv/) or Python 3.12 or 3.13.
 set -eu
 
 PYTHON=3.12
@@ -36,8 +36,8 @@ check_computer() {
     Linux)
       case "$machine" in x86_64 | aarch64 | arm64) ;; *) stop "This needs a 64-bit system; this one is $machine." ;; esac
       if [ "$1" != sim ] && [ -e "${ARMLAB_TEGRA_FILE:-/etc/nv_tegra_release}" ]; then
-        stop "This is a Jetson. Its PyTorch is built for the board and must stay as it is." \
-          "Use scripts/safe-install.sh, as described here: $GUIDE#jetson-and-other-edge-devices"
+        stop "This is a Jetson, whose GPU needs another PyTorch than other computers." \
+          "The commands for it are here: $GUIDE#jetson-and-other-edge-devices"
       fi
       ;;
     *) stop "This script is for macOS and Linux. On Windows use start.cmd: $GUIDE#windows" ;;
@@ -66,13 +66,13 @@ has_uv() { uv pip install --help 2>/dev/null | grep -q -- --torch-backend; }
 fits() {
   "$1" - <<'EOP' >/dev/null 2>&1
 import importlib.util, platform, sys
-ok = (3, 10) <= sys.version_info[:2] <= (3, 13) and importlib.util.find_spec("ensurepip")
+ok = (3, 12) <= sys.version_info[:2] <= (3, 13) and importlib.util.find_spec("ensurepip")
 sys.exit(not ok or (sys.platform == "darwin" and platform.machine() != "arm64"))
 EOP
 }
 
 find_python() {
-  for BASE in ${ARMLAB_PYTHONS:-python3.12 python3.13 python3.11 python3.10 python3 python}; do
+  for BASE in ${ARMLAB_PYTHONS:-python3.12 python3.13 python3 python}; do
     if command -v "$BASE" >/dev/null 2>&1 && fits "$BASE"; then return; fi
   done
   return 1
@@ -93,7 +93,7 @@ ready() {
 
 make_venv() {
   if [ -e "$VENV" ] && { [ -z "$place" ] || [ "$place" = "$ROOT" ]; } && "$VENV/bin/python" -c "" 2>/dev/null; then
-    fits "$VENV/bin/python" || stop "The Python in .venv does not fit arm-lab, which needs 3.10 to 3.13." \
+    fits "$VENV/bin/python" || stop "The Python in .venv does not fit arm-lab, which needs 3.12 or 3.13." \
       "Remove it with 'make clean', and do this again."
   elif [ "$with" = uv ]; then
     # A Python of uv's own: an update of the computer's Python cannot break it.
@@ -123,7 +123,7 @@ install() {
   if has_uv; then with=uv
   elif find_python; then with=pip
   else
-    stop "arm-lab needs uv or Python 3.10 to 3.13, and neither was found." \
+    stop "arm-lab needs uv or Python 3.12 or 3.13, and neither was found." \
       "Install one of them, and do this again:" \
       "  uv      https://docs.astral.sh/uv/  (it also brings Python)" \
       "  Python  https://www.python.org/downloads/  (Ubuntu, Debian: also the package python3-venv)"
@@ -189,10 +189,7 @@ import re, sys
 from importlib.metadata import version
 text = version("lerobot")
 found = tuple(int(n) for n in re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", text).groups("0"))
-python = sys.version_info[:2]
-old = (0, 4, 4) <= found < (0, 5) and python >= (3, 10)
-new = (0, 7) <= found < (0, 8) and python >= (3, 12)
-if not (old or new) or python > (3, 13):
+if not (0, 7, 1) <= found < (0, 8) or not (3, 12) <= sys.version_info[:2] <= (3, 13):
     sys.exit(1)
 print(text)
 EOP
@@ -207,7 +204,7 @@ here() {
       break
     fi
   done
-  [ -n "$active" ] || stop "No active environment with a LeRobot that arm-lab can use (0.7, or 0.4.4 and newer 0.4)." \
+  [ -n "$active" ] || stop "No active environment with a LeRobot that arm-lab can use (0.7.1 or a newer 0.7)." \
     "Activate it first, or let arm-lab have its own: make arms"
   check_not_running "$active/bin/armlab"
   check_space 1

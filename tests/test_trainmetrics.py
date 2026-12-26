@@ -2,7 +2,7 @@
 
 import json
 import multiprocessing
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
@@ -33,7 +33,7 @@ def test_the_real_log():
     assert [p["step"] for p in points] == list(range(25, 301, 25))
     assert points[0] == {
         "step": 25,
-        "time": datetime(2026, 12, 22, 10, 58, 55, tzinfo=timezone.utc).timestamp(),
+        "time": datetime(2026, 12, 22, 10, 58, 55, tzinfo=UTC).timestamp(),
         "loss": 22.250,
         "l1": 0.725,
         "lr": 1e-5,

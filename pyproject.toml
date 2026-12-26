@@ -14,7 +14,7 @@ license-files = [
     "armlab/web/static/assets/so101/LICENSE",
     "armlab/sim/assets/LICENSE",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 keywords = ["robotics", "lerobot", "so-101", "teleoperation", "dataset"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -23,8 +23,6 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
@@ -32,25 +30,24 @@ classifiers = [
 # Kept light on purpose: the agent must install into an existing LeRobot environment (for
 # example a Jetson with a hand-built PyTorch) without moving numpy, torch or OpenCV.
 dependencies = [
-    "fastapi>=0.110",
+    "fastapi>=0.128",
     "uvicorn>=0.29",
     "websockets>=12",
-    "pyyaml>=6",
-    "pydantic>=2.5",
-    "numpy>=1.26",
+    "pyyaml>=6.0.1",  # 6.0 does not build on Python 3.12
+    "pydantic>=2.11",
+    "numpy>=2",
     # Serial port discovery (`armlab setup`, port checks): the only way to list COM ports on
     # Windows. Pure Python, already part of every LeRobot environment.
     "pyserial>=3.5",
 ]
 
 [project.optional-dependencies]
-sim = ["mujoco>=3.17,<4", "opencv-python-headless"]
-# Real arms: LeRobot with the Feetech servo driver (brings PyTorch and OpenCV). Two supported
-# lines (armlab/hw/lerobot_compat.py): LeRobot 0.5+ needs Python 3.12, while JetPack 6 is tied
-# to Python 3.10. From 0.6 on, dataset recording and the serial tools are separate extras.
+sim = ["mujoco>=3.17,<4", "opencv-python-headless>=4.10"]
+# Real arms: LeRobot with the Feetech servo driver (brings PyTorch and OpenCV). It does not run on
+# Python 3.14 yet (armlab/hw/lerobot_compat.py).
 lerobot = [
-    "lerobot[feetech]>=0.4.4,<0.5; python_version < '3.12'",
-    "lerobot[feetech,dataset,hardware]>=0.7,<0.8; python_version >= '3.12' and python_version < '3.14'",
+    "lerobot[feetech,dataset,hardware]>=0.7.1,<0.8; python_version < '3.14'",
+    "torch>=2.10; python_version < '3.14'",  # LeRobot 0.7.1 allows 2.7, but stops at import below 2.10
 ]
 dev = [
     "pytest>=8",
@@ -58,7 +55,7 @@ dev = [
     "ruff>=0.5",
     # JPEG preview in tests. Not a base dependency: LeRobot environments already ship an OpenCV
     # build, and a second one would make pip fight over numpy.
-    "opencv-python-headless",
+    "opencv-python-headless>=4.10",
 ]
 
 [project.urls]
@@ -97,7 +94,8 @@ markers = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+ignore = ["UP042"]  # StrEnum prints another text than these enums do now

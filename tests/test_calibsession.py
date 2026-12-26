@@ -129,43 +129,19 @@ def test_status_shows_degrees_from_the_middle_pose():
     assert status["full_turn"] == list(FULL_TURN)
 
 
-def test_lerobot_bus_prepare_works_on_both_lerobot_lines(monkeypatch):
-    import sys
-    from types import ModuleType, SimpleNamespace
-
+def test_lerobot_bus_prepare_lets_go_and_sets_the_mode():
     from armlab.calibsession import LeRobotCalibBus
 
     calls = []
 
-    class New:  # LeRobot 0.7
+    class Bus:
         def disable_torque(self):
             calls.append("torque off")
 
         def set_operating_mode(self, mode):
             calls.append(("mode", mode))
 
-    class Old:  # LeRobot 0.4.4
-        motors = {"a": 1, "b": 2}
-
-        def disable_torque(self):
-            calls.append("torque off")
-
-        def write(self, reg, motor, value):
-            calls.append((reg, motor, value))
-
-    feetech = ModuleType("lerobot.motors.feetech")
-    feetech.OperatingMode = SimpleNamespace(POSITION=SimpleNamespace(value=0))
-    for name in ("lerobot", "lerobot.motors"):
-        monkeypatch.setitem(sys.modules, name, ModuleType(name))
-    monkeypatch.setitem(sys.modules, "lerobot.motors.feetech", feetech)
-    for bus in (New(), Old()):
-        b = LeRobotCalibBus("leader", "p", None)
-        b._bus = bus
-        b.prepare()
-    assert calls == [
-        "torque off",
-        ("mode", "position"),
-        "torque off",
-        ("Operating_Mode", "a", 0),
-        ("Operating_Mode", "b", 0),
-    ]
+    b = LeRobotCalibBus("leader", "p", None)
+    b._bus = Bus()
+    b.prepare()
+    assert calls == ["torque off", ("mode", "position")]

@@ -280,14 +280,13 @@ def test_validate_finds_surplus_video_frames(tmp_path):
 
 
 def test_a_frame_that_was_not_written_fails_the_save(tmp_path):
-    from armlab.hw import lerobot_compat
 
     path = tmp_path / "durable"
     backend = make_backend(path)
     record(backend, 0)
     backend.save_episode()
     record(backend, 1)
-    lerobot_compat.episode_writer(backend.ds)._wait_image_writer()
+    backend.ds.writer._wait_image_writer()
     next(path.glob("images/**/frame-*")).unlink()
     with pytest.raises(OSError, match="1 camera frame"):
         backend.save_episode()
@@ -524,7 +523,7 @@ def crash_streaming(path, when):
             encoder = backend._streaming.encoder
             encoder.prepare_finish = after(encoder.prepare_finish)
         if when == 'after-first-video':
-            writer = lerobot_compat.episode_writer(backend.ds)
+            writer = backend.ds.writer
             writer._save_episode_video = after(writer._save_episode_video)
         if when == 'before-footer':
             lerobot_compat.close_episode_files = die

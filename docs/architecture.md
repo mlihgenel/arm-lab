@@ -38,10 +38,9 @@ browser ──(SSH tunnel or local)──▶ agent: armlab serve          (one p
 6. **All LeRobot imports are lazy** and live in `armlab/hw/lerobot_backend.py`,
    `armlab/hw/lerobot_compat.py` and `armlab/recording.py`. The package imports and the mock
    device runs without LeRobot.
-7. **Differences between the supported LeRobot lines (0.4 and 0.7) live in
-   `armlab/hw/lerobot_compat.py`**: the motor bus port, the dataset feature helpers, the video
-   encoder settings and the episode writer. The backend and the recorder have no version
-   branches of their own.
+7. **What depends on LeRobot's inner parts is in `armlab/hw/lerobot_compat.py`**, with the versions
+   that fit: the motor bus port, the video encoder settings and the episode writer. Another LeRobot
+   release changes that file first.
 
 ## State machine
 
@@ -155,7 +154,7 @@ plan → speed limit → joint limits, max_relative_target → write_goal
   only hands over an observation and picks up a finished plan. `ChunkPlayer` plays a plan by the
   time its observation was taken, between the 30 Hz steps too, and blends into the next one.
   `PolicyRun` is one attempt and decides when it is over.
-- `armlab/hw/lerobot_policy.py` loads the model with LeRobot (0.4 and 0.7), without network access.
+- `armlab/hw/lerobot_policy.py` loads the model with LeRobot, without network access.
 - `armlab/jobs/pull_model.py` downloads a model at the commit of its training, and
   `armlab/policymodels.py` reads the start pose, the frame rate, the cameras and the calibration
   from its recordings. Models are in `<data>/models/`, the results of the tries in `<state>/tries/`.

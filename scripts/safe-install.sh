@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Install arm-lab into an EXISTING Python environment without letting pip move packages that
-# were built for the device (PyTorch, OpenCV, numpy on a Jetson, for example).
+# were built for the device (PyTorch, OpenCV, numpy).
 #
 #   bash scripts/safe-install.sh [-c CONSTRAINTS] [--pull] [--extras EXTRAS]
 #
-#   -c FILE        pip constraints file (example: examples/constraints/jetson-orin.txt)
+#   -c FILE        pip constraints file with the versions to keep
 #   --pull         git pull --ff-only first
 #   --extras LIST  install extras too, e.g. --extras dev
 #   PROTECT        packages that must not change

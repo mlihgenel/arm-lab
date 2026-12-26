@@ -586,8 +586,8 @@ def test_versions_are_reported():
     device = load_device(BUILTIN_DEVICES / "mock.yaml")
     leader = MockArm("leader", device.teleop)
     follower = MockArm("follower", device.robot, leader=leader)
-    w = Worker(device, SafetyConfig(), follower, leader, versions={"lerobot": "0.4.4"})
-    assert w.snapshot().versions["lerobot"] == "0.4.4"
+    w = Worker(device, SafetyConfig(), follower, leader, versions={"lerobot": "0.7.1"})
+    assert w.snapshot().versions["lerobot"] == "0.7.1"
 
 
 def test_missing_calibration_file_is_reported_as_missing():

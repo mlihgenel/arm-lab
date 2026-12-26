@@ -6,14 +6,14 @@
 #   .\start.cmd update    get the newest arm-lab
 #   .\start.cmd clean     remove .venv; settings, datasets and models stay
 #
-# It needs uv (https://docs.astral.sh/uv/) or Python 3.10 to 3.13. Works in Windows PowerShell 5.1.
+# It needs uv (https://docs.astral.sh/uv/) or Python 3.12 or 3.13. Works in Windows PowerShell 5.1.
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $Root ".venv"
 $Mark = Join-Path $Venv ".arm-lab"
 $Python = Join-Path (Join-Path $Venv "Scripts") "python.exe"
 $Armlab = Join-Path (Join-Path $Venv "Scripts") "armlab.exe"
-$Fits = "import importlib.util, sys; sys.exit(not ((3, 10) <= sys.version_info[:2] <= (3, 13) and sys.maxsize > 2**32 and importlib.util.find_spec('ensurepip')))"
+$Fits = "import importlib.util, sys; sys.exit(not ((3, 12) <= sys.version_info[:2] <= (3, 13) and sys.maxsize > 2**32 and importlib.util.find_spec('ensurepip')))"
 
 function Stop-Setup([string[]]$Lines) {
     [Console]::Error.WriteLine("`nerror: " + ($Lines -join "`n"))
@@ -57,12 +57,12 @@ function Install-ArmLab([string]$Extras) {
     $uv = Test-Command "uv" @("--version")
     $base = $null
     if (-not $uv) {
-        foreach ($try in @("py", "-3.12"), @("py", "-3.13"), @("py", "-3.11"), @("py", "-3.10"), @("python")) {
+        foreach ($try in @("py", "-3.12"), @("py", "-3.13"), @("python")) {
             $first = @($try | Select-Object -Skip 1)
             if (Test-Command $try[0] ($first + @("-c", $Fits))) { $base = $try; break }
         }
         if (-not $base) {
-            Stop-Setup @("arm-lab needs uv or Python 3.10 to 3.13 (64-bit), and neither was found.",
+            Stop-Setup @("arm-lab needs uv or Python 3.12 or 3.13 (64-bit), and neither was found.",
                 "Install one of them, open a new terminal, and do this again:",
                 "  winget install --id astral-sh.uv        (it also brings Python)",
                 "  winget install --id Python.Python.3.12")
@@ -71,7 +71,7 @@ function Install-ArmLab([string]$Extras) {
     $moved = $was[2] -and ($was[2] -ne $Root)
     if ((-not $moved) -and (Test-Command $Python @("-c", "pass"))) {
         if (-not (Test-Command $Python @("-c", $Fits))) {
-            Stop-Setup @("The Python in .venv does not fit arm-lab, which needs 3.10 to 3.13.",
+            Stop-Setup @("The Python in .venv does not fit arm-lab, which needs 3.12 or 3.13.",
                 "Remove it with '.\start.cmd clean', and do this again.")
         }
     } else {
