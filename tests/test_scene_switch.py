@@ -121,10 +121,11 @@ def test_the_simulated_arm_is_not_made_real_by_a_scene(table):
 
 
 def test_a_device_without_a_real_arm_changes_its_scene_too(table, monkeypatch):
-    monkeypatch.setattr(table.runtime, "_inherent_sim", True)
-    monkeypatch.setattr(table.runtime, "_managed", False)
-    table.runtime.switch_target("sim", None, "pencil")
-    assert table.end().step == "done"
+    with monkeypatch.context() as patch:  # the shutdown stops only what it manages
+        patch.setattr(table.runtime, "_inherent_sim", True)
+        patch.setattr(table.runtime, "_managed", False)
+        table.runtime.switch_target("sim", None, "pencil")
+        assert table.end().step == "done"
 
 
 @pytest.mark.parametrize("state", [State.RECORDING, State.POLICY, State.REPLAY, State.ESTOP])

@@ -252,10 +252,11 @@ def test_set_sim_recovery_blocked_and_estop_during_transition(env_dirs, monkeypa
             built_after_block = True
             return orig_build(ent)
 
-        monkeypatch.setattr(runtime, "_stop_worker", lambda w, timeout=None: False)
-        monkeypatch.setattr(runtime, "_build_worker", fail_if_called)
-        with pytest.raises(Exception, match="Hardware release"):
-            runtime.set_sim(False)
+        with monkeypatch.context() as patch:  # the shutdown below really stops the worker
+            patch.setattr(runtime, "_stop_worker", lambda w, timeout=None: False)
+            patch.setattr(runtime, "_build_worker", fail_if_called)
+            with pytest.raises(Exception, match="Hardware release"):
+                runtime.set_sim(False)
         assert runtime._blocked is True
         assert not built_after_block
     finally:

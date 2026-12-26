@@ -457,3 +457,4 @@ def test_a_connected_simulation_gets_the_saved_version_of_a_scene(store, tmp_pat
         assert runtime.snapshot().state is State.IDLE
     finally:
         runtime.shutdown()
+        worker.shutdown()  # made here, so the runtime leaves it alone
