@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **arm-lab is installed from a clone:** `git clone`, `cd arm-lab`, `make start`. Everything goes into `.venv` in that folder, and the first start needs no LeRobot and no PyTorch; `make arms` adds them for real arms. `make here` uses an environment that already has LeRobot and changes no version in it, `make update` gets the newest version, and `make link` makes `armlab` work in every folder. On Windows, `start.cmd` does the same. The `curl` command of 0.2 no longer installs: it says how to do it now, and can still remove what it installed. See [docs/install.md](docs/install.md#from-the-old-installer).
 - When something is missing, the message names the command for the way arm-lab was installed.
+- The oldest package versions that arm-lab accepts are now ones it is tested with: FastAPI 0.128, pydantic 2.11, PyYAML 6.0.1 and OpenCV 4.10. An installation with older ones gets newer ones with the next update.
 - `armlab connect` finds arm-lab in `~/arm-lab` on the other computer without an activation command.
 - On a computer without a browser, such as a Raspberry Pi over SSH, `make start` and `armlab open` no longer end with an error once the agent runs. They say how to open the panel.
 

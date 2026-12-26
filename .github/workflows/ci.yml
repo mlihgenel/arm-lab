@@ -49,6 +49,26 @@ jobs:
       # asks for 1 ms timer resolution (armlab/oscompat.py).
       - run: uv run pytest -q
 
+  # The jobs above use the versions of uv.lock; a new user gets the newest ones allowed by
+  # pyproject.toml, and an older environment may have the oldest. Weekly: both must work.
+  versions:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.13", resolution: highest }
+          - { python: "3.12", resolution: lowest-direct }
+    name: versions (${{ matrix.resolution }}, ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python ${{ matrix.python }}
+      - run: uv pip install --resolution ${{ matrix.resolution }} -e ".[sim,dev]"
+      - run: uv pip list
+      - run: .venv/bin/python -m pytest -q
+
   # What the README says to type, in a fresh clone and with nothing prepared but uv: the panel starts
   # with the simulated arm. (LeRobot is left to .github/workflows/lerobot.yml; it is large.)
   clone:

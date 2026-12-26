@@ -1005,6 +1005,7 @@ def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, caps
             subprotocols=[SUBPROTOCOL, tab_token],
             additional_headers={"Cookie": cookie},
             open_timeout=5,
+            max_queue=None,  # with a full queue it does not see the answer to its close for 10 s
         ) as ws:
             assert json.loads(ws.recv(timeout=5))["mode"] == "run"
             assert post("/api/session/take", {}, tab_token)["ok"]
