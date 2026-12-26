@@ -24,11 +24,12 @@ export type CommandType =
   | "sim_scene"
   | "sim_reset"
   | "sim_joints"
+  | "sim_leader"
   | "camera_reconnect";
 export type ErrorCode =
   "schema" | "range" | "busy" | "version" | "internal" | "cancelled" | "stale_phase" | "unsupported";
 export type FailureHint =
-  "link_lost" | "sim_lost" | "overtemp" | "undervolt" | "calib_mismatch" | "port_swap" | "save_failed";
+  "arm_missing" | "link_lost" | "sim_lost" | "overtemp" | "undervolt" | "calib_mismatch" | "port_swap" | "save_failed";
 
 export interface Protocol {
   Command: Command;
@@ -122,6 +123,7 @@ export interface StatusSnapshot {
       [k: string]: number;
     };
   };
+  leader_missing: boolean;
   movable: {
     [k: string]: number[];
   };
@@ -369,6 +371,7 @@ export interface PanelStatus {
       [k: string]: number;
     };
   };
+  leader_missing: boolean;
   movable: {
     [k: string]: number[];
   };

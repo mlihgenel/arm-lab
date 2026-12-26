@@ -167,16 +167,17 @@ def collect(
     return out
 
 
-def _port_check(role: str, arm, listed: list[serialports.SerialPort]) -> Check:
+def _port_check(
+    role: str, arm, listed: list[serialports.SerialPort], *, sim: bool = False
+) -> Check:
     name = f"{role} port"
     if not serialports.present(arm.port, listed):
         plugged = ", ".join(p.device for p in listed) or "none"
-        return Check(
-            FAIL,
-            name,
-            f"{arm.port} not found (USB serial ports now: {plugged})",
-            "plug in the arm's USB cable; if it moved, re-run `armlab setup --force`",
-        )
+        fix = "plug in the arm's USB cable; if it moved, re-run `armlab setup --force`"
+        if sim:
+            fix = "move the simulated arm with the sliders in the panel, or " + fix
+        found = f"{arm.port} not found (USB serial ports now: {plugged})"
+        return Check(WARN if sim else FAIL, name, found, fix)
     if arm.port.startswith("/dev/") and not os.access(arm.port, os.R_OK | os.W_OK):
         fix = "give your user read/write access to the port"
         if sys.platform.startswith("linux"):
@@ -238,7 +239,7 @@ def _hardware_checks(device) -> list[Check]:
         arms = [(role, arm) for role, arm in arms if role == "leader" and arm.type != "mock"]
     listed = serialports.list_ports() if arms else []
     for role, arm in arms:
-        out.append(_port_check(role, arm, listed))
+        out.append(_port_check(role, arm, listed, sim=device.is_sim))
 
     calib = Path(device.calibration_dir) if device.calibration_dir else None
     if calib is None:

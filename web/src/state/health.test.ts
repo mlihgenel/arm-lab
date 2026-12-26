@@ -65,3 +65,12 @@ test("readings that are old, cannot be right, or never came are not called fine"
 test("a camera of the device that the agent says nothing about is a problem", () => {
   expect(found({}, { config: { ...config, cameras: { front: { width: 1, height: 1 } } } })).toMatchObject([{ key: "camera.front", tone: "warn", tab: "cameras" }]);
 });
+test("an arm that was not found is named, under Connection", () => {
+  const message = "The leader arm was not found. Plug in its USB cable, then press Connect again.";
+  expect(found({ state: "ERROR", failure_hint: "arm_missing", message })).toMatchObject([{ key: "failure", tab: "connection", text: message }]);
+});
+test("a simulated arm without its leader has nothing left to measure", () => {
+  const both = { ...config, teleop: { port: "/dev/x" } } as Config;
+  expect(found({}, { config: both })).toMatchObject([{ key: "unmeasured" }]);
+  expect(found({ sim: true, leader_missing: true }, { config: both })).toMatchObject([{ key: "fine", tone: "ok" }]);
+});

@@ -1,5 +1,5 @@
 import type { PanelStatus, RobotDescription } from "../../api/types.gen";
-import { command, connected, refusal } from "../../state/arm";
+import { command, connected, leaderAway, refusal } from "../../state/arm";
 import { useConfig, type Config } from "../../state/config";
 import { cameraProblem, usePanel, useStatus } from "../../state/panel";
 import { useRobot } from "../../state/robot";
@@ -18,6 +18,7 @@ export function readiness(status: PanelStatus, config: Config | null, robot: Rob
   const items: CheckItem[] = [];
   if (!on) {
     for (const [arm, there] of Object.entries(status.ports)) {
+      if (arm === "leader" && leaderAway(status)) continue; // nothing is wrong: the dock says how to go on
       items.push({ key: `port.${arm}`, ok: there, label: checks.usb(arm), hint: checks.cable(arm) });
     }
     const bare = status.sim ? [] : config?.uncalibrated ?? [];

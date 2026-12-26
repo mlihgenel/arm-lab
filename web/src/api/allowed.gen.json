@@ -19,6 +19,7 @@
     "rest_save",
     "sim_gripper",
     "sim_joints",
+    "sim_leader",
     "sim_reset",
     "teleop_start"
   ],

@@ -17,6 +17,9 @@ export const switching = (status: PanelStatus) => Boolean(status.switch && !["do
 export const switchable = (state: string) => ["DISCONNECTED", "IDLE", "TELEOP", "ERROR"].includes(state);
 export const connected = (state: State | "") => !["", "DISCONNECTED", "CONNECTING", "ERROR"].includes(state);
 
+/** A simulated arm whose real leader is not plugged in. It needs none: the sliders move it. */
+export const leaderAway = ({ sim, ports }: PanelStatus) => sim && ports.leader === false;
+
 interface Known { link: "connecting" | "open" | "lost"; status: PanelStatus | null }
 
 /** Why this tab may not tell the agent anything now. */
@@ -37,6 +40,8 @@ export function refusal(command: CommandType, known: Known): string | null {
   if (shut || !status) return shut;
   const bare = command === "connect" && !status.sim ? uncalibratedNow()[0] : undefined;
   if (bare) return why.calibrate(bare);
+  if (status.leader_missing && ["teleop_start", "record_start"].includes(command)) return leaderAway(status) ? why.leaderAway : why.noLeader;
+  if (command === "sim_leader" && leaderAway(status)) return why.leaderAway;
   if ((allowed[status.state] as string[]).includes(command)) return null;
   return (status.state === "DISCONNECTED" || !allowed.DISCONNECTED.includes(command) ? why.states[status.state] : null)
     ?? why.disconnect;

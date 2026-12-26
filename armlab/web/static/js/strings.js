@@ -987,6 +987,7 @@ const T = {
     calib_mismatch: "The calibration file does not match the motors; see the differences on the Diagnostics page.",
     undervolt: "Supply voltage is low: check the power adapter.",
     overtemp: "A servo overheated. Let the arm cool down before moving it again.",
+    arm_missing: "An arm is not plugged in.",
     link_lost: "Hardware/worker not responding.",
     sim_lost: "The simulation stopped.",
     save_failed: "Writing the dataset failed. Check the free disk space and the data folder; the message shows what was saved.",

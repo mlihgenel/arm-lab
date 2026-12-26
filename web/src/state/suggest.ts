@@ -1,5 +1,6 @@
 import type { PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
+import { leaderAway } from "./arm";
 import { datasetNeedsAttention } from "./datasetRules";
 import type { Model } from "./models";
 import { appendable, LIMITS, recordingNow, type Dataset, type Goal } from "./recording";
@@ -50,7 +51,7 @@ export function suggest({ status, problem, datasets, models, runs, goal, needsSe
 
   const cut = datasets?.find((row) => row.recording_status === "incomplete" && row.root_kind === "write" && !row.linked);
   if (cut) return { key: "repair", title: words.repair.title(cut.name), text: words.repair.text, go: words.repair.go, href: at("datasets", cut.dataset_id) };
-  if (datasets && !datasets.length) return { key: "first", title: status.sim ? words.first.simTitle : words.first.title, text: words.first.text, ...(needsSetup && words.first.alone), go: words.first.go, href: at("operate"), ...also };
+  if (datasets && !datasets.length) return { key: "first", title: status.sim ? words.first.simTitle : words.first.title, text: words.first.text, ...((needsSetup || leaderAway(status)) && words.first.alone), go: words.first.go, href: at("operate"), ...also };
 
   const open = appendable(datasets ?? [], status);
   const begun = open.find((row) => row.name === goal?.dataset), have = begun?.episodes ?? 0;

@@ -59,6 +59,7 @@ class CommandType(str, Enum):
     SIM_SCENE = "sim_scene"  # {"scene": <name>}: only the simulated arm, disconnected
     SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
     SIM_JOINTS = "sim_joints"  # {"joints": {name: value}}: only the simulated arm goes there
+    SIM_LEADER = "sim_leader"  # the simulated arm gets the leader that was missing at `connect`
     CAMERA_RECONNECT = "camera_reconnect"
 
 
@@ -74,6 +75,7 @@ class ErrorCode(str, Enum):
 
 
 class FailureHint(str, Enum):
+    ARM_MISSING = "arm_missing"  # the message says which arm is not plugged in
     LINK_LOST = "link_lost"
     SIM_LOST = "sim_lost"
     OVERTEMP = "overtemp"
@@ -322,6 +324,9 @@ class StatusSnapshot(BaseModel):
     message: str | None = None
     # {"follower": {joint: value}, "leader": {joint: value}}
     joints: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # The simulated arm is connected without the leader arm of its device, which was not plugged
+    # in: the panel moves it, and `sim_leader` connects the leader later. Never with a real arm.
+    leader_missing: bool = False
     # {joint: [lowest, highest]} that `sim_joints` can ask for; empty with a real arm
     movable: dict[str, list[float]] = Field(default_factory=dict)
     # {"follower": {joint: degC}, "leader": {...}}

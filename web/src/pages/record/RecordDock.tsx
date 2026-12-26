@@ -6,7 +6,7 @@ import { formProblems, mayGoOn, recordCommand, recordingNow, setForm, startRecor
 import { useSceneFailure } from "../../state/scenes";
 import { text } from "../../text/en";
 import { Button, Dialog } from "../../ui";
-import { Actions, MainButton } from "../operate/Dock";
+import { Actions, LeaderButton, MainButton } from "../operate/Dock";
 import css from "../operate/Operate.module.css";
 import { useRecordKeys } from "./useRecordKeys";
 
@@ -115,6 +115,7 @@ function Before({ settled }: { settled: boolean }) {
       <strong>{length === null || !following ? text.operate.states[status.state] : done ? words.enough(length) : words.rehearsal(shown, length)}</strong>
       {why ? <span>{why}</span> : noLeader ? <span>{text.operate.noLeader}</span> : status.state === "TELEOP" && length === null ? <span>{words.fromTeleop}</span> : status.state === "TELEOP" && length !== null && (placed !== null ? <span>{words.placed(placed)}</span> : !done && <span>{words.rehearsalNote}</span>)}
     </div>
+    <LeaderButton />
     {status.state === "IDLE" && !noTeleop && <Button size="l" onClick={() => void rehearse()}>{words.rehearse}</Button>}
     {done && following && <>
       <Button size="l" onClick={() => { setForm({ episode_s: longer(length) }); rehearsal.end(); }}>{words.make(longer(length))}</Button>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import type { CommandType, PanelStatus } from "../../api/types.gen";
-import { chooseScene, command, refusal, sceneRefusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
+import { chooseScene, command, leaderAway, refusal, sceneRefusal, stop, stoppable, switching, useRefusal } from "../../state/arm";
 import type { Page } from "../../routes";
 import { movableNow } from "../../state/byHand";
 import { useNoLeader } from "../../state/config";
@@ -49,6 +49,19 @@ export function MainButton({ action, settled }: { action: Action; settled: boole
   return <Button variant="primary" size="l" className={action.off || refused ? undefined : css.main} busy={busy} disabled={!settled || action.off} tucked={action.tucked} why={refused ?? undefined} onClick={(event) => void press(event)}>{action.label}</Button>;
 }
 
+/** For a simulated arm that was connected while its leader was not plugged in. */
+export function LeaderButton() {
+  const missing = useStatus((status) => status.leader_missing && status.state === "IDLE", false);
+  const refused = useRefusal("sim_leader");
+  const [busy, setBusy] = useState(false);
+  async function connect() {
+    setBusy(true);
+    await command("sim_leader");
+    setBusy(false);
+  }
+  return missing && <Button size="l" busy={busy} why={refused ?? undefined} tucked onClick={() => void connect()}>{words.useLeader}</Button>;
+}
+
 function doing(status: PanelStatus): string {
   if (status.state === "PARKING" && status.job.phase === "to_start") return words.toStart;
   if (status.state === "PARKING" && status.job.phase === "by_hand") return words.byHand;
@@ -64,16 +77,19 @@ export function Actions({ settled }: { settled: boolean }) {
   const noRest = useRefusal("rest_go");
   const noLeader = useNoLeader();
   const sliders = useStatus(movableNow, false);
+  const away = useStatus(leaderAway, false);
+  const alone = useStatus((status) => status.leader_missing, false);
   const stuck = useStuck();
   const noScene = usePanel(sceneRefusal);
   const scene = useStatus((status) => status.sim_scene, null) ?? "cube";
   const [saving, setSaving] = useState(false);
   const main: Action | null = state === "DISCONNECTED" ? { type: "connect", label: words.connect }
     : state === "ERROR" ? { type: "connect", label: words.again }
-    : state === "IDLE" ? { type: "teleop_start", label: words.teleop } : null;
-  const note = state === "DISCONNECTED" ? (sim ? (noLeader ? words.noLeader : words.simNote) : words.connectNote)
+    : state === "IDLE" && !alone ? { type: "teleop_start", label: words.teleop } : null;
+  const note = state === "DISCONNECTED" ? (sim ? (noLeader ? words.noLeader : away ? words.leaderAway : words.simNote) : words.connectNote)
     : stuck ? text.sim.stuck
     : state === "TELEOP" && noLeader ? words.stillLeader
+    : state === "IDLE" && alone ? (away ? words.alone : words.leaderBack)
     : state === "IDLE" && sliders ? words.sliders
     : state === "ESTOP" ? text.why.states.ESTOP : "";
   const recording = ["RECORDING", "RESETTING", "SAVING"].includes(state);
@@ -82,6 +98,7 @@ export function Actions({ settled }: { settled: boolean }) {
     {state === "IDLE" && !noRest && (rested
       ? <Button size="l" onClick={() => void command("rest_go")}>{words.rest}</Button>
       : <Button size="l" onClick={() => setSaving(true)}>{words.saveRest}</Button>)}
+    <LeaderButton />
     {stuck && <Button size="l" why={noScene ?? undefined} tucked onClick={() => void chooseScene(scene)}>{text.sim.restart}</Button>}
     {main && <MainButton action={main} settled={settled} />}
     {saving && <SaveRest onClose={() => setSaving(false)} />}
