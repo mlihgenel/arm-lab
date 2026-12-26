@@ -6,7 +6,7 @@ Security and safety fixes are applied to `main` and the latest minor release lin
 
 | Version | Supported |
 |---|---|
-| `0.1.x` | Yes |
+| `0.2.x` | Yes |
 | `main` | Yes |
 
 ## Reporting a Vulnerability
