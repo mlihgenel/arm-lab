@@ -37,7 +37,7 @@ body:
     attributes:
       label: What worked?
       options:
-        - label: Installation (`pip install` / `uv` / `safe-install.sh`)
+        - label: Installation (`make start` and `make arms`, `start.cmd`, `make here`, pip or `safe-install.sh`)
         - label: Setup wizard (ports, cameras, calibration)
         - label: Live teleoperation & 3D view
         - label: Emergency stop (`Space`) & park

@@ -220,7 +220,7 @@ def _hardware_checks(device) -> list[Check]:
                     OK if sdk else FAIL,
                     "Motor driver",
                     f"{line.motor_sdk_pip}: {'found' if sdk else 'missing'}",
-                    "" if sdk else command("pip install 'lerobot[feetech]'"),
+                    "" if sdk else command("pip install 'lerobot[feetech]'", "lerobot"),
                 )
             )
     if device.cameras:
@@ -230,7 +230,7 @@ def _hardware_checks(device) -> list[Check]:
                 OK if cv2 else FAIL,
                 "OpenCV",
                 "found" if cv2 else "missing",
-                "" if cv2 else command("pip install opencv-python-headless"),
+                "" if cv2 else command("pip install opencv-python-headless", "sim"),
             )
         )
 

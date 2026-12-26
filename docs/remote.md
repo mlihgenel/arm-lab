@@ -65,8 +65,9 @@ A one-time pairing link grants access to the browser on the forwarded port.
 
 ## Set up the device once
 
-On the device, install arm-lab with LeRobot ([install.md](install.md); use the guarded
-installer on a Jetson). You can set up the arms from your laptop: the first
+On the device, install arm-lab with LeRobot ([install.md](install.md): `make arms`, or the guarded
+installer on a Jetson). Clone it into the home folder: `armlab connect` finds it in `~/arm-lab` by itself, and
+anywhere after `make link`. You can set up the arms from your laptop: the first
 `armlab connect` to a device without a device file opens the setup in the panel, and the
 ports and cameras it finds are the ones on the device. In a terminal on the device, `armlab setup`
 does the same; `armlab doctor` checks the result.
@@ -83,7 +84,7 @@ Host my-jetson
 
 ## Connect from your laptop
 
-The laptop does not need LeRobot: the small installation (`--sim`, [install.md](install.md#one-command)) is enough. It can run Linux, macOS or Windows
+The laptop does not need LeRobot: `make start` ([install.md](install.md#in-a-folder-of-its-own)) is enough. It can run Linux, macOS or Windows
 (Windows 10 and 11 include the OpenSSH client). The device runs Linux or macOS: `armlab connect`
 starts the agent with POSIX shell commands, so it cannot start one on a Windows computer. With
 the arms plugged into a Windows computer, run `armlab serve` there instead.

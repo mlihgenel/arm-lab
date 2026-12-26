@@ -144,8 +144,9 @@ def test_a_simulated_camera_is_sent_sharper_than_a_real_one():
 
 
 def test_a_computer_without_opencv_says_why_there_is_no_picture(monkeypatch):
-    from armlab import preview
+    from armlab import installation, preview
 
+    how = installation.command("pip install opencv-python-headless", "sim")
     assert preview.unavailable() is None
     monkeypatch.setattr(preview.importlib.util, "find_spec", lambda name: None)
-    assert "opencv-python-headless" in preview.unavailable()
+    assert "need OpenCV" in preview.unavailable() and preview.unavailable().endswith(how)

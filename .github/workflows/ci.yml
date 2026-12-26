@@ -49,6 +49,42 @@ jobs:
       # asks for 1 ms timer resolution (armlab/oscompat.py).
       - run: uv run pytest -q
 
+  # What the README says to type, in a fresh clone and with nothing prepared but uv: the panel starts
+  # with the simulated arm. (LeRobot is left to .github/workflows/lerobot.yml; it is large.)
+  clone:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: make start
+        if: runner.os == 'Linux'
+        run: |
+          make start PORT=8123 ARGS=--local
+          make start PORT=8123 ARGS=--local # opens the same one again
+          . .venv/bin/activate
+          armlab status
+          curl -fsS -o /dev/null http://127.0.0.1:8123/
+          if make clean; then echo "it removed .venv under a running agent"; exit 1; fi
+          armlab stop
+          make link && ~/.local/bin/armlab --version
+          make clean && test ! -e .venv && test ! -L ~/.local/bin/armlab
+      - name: start.cmd
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call start.cmd start --local --port 8123 || exit /b 1
+          call start.cmd start --local --port 8123 || exit /b 1
+          .venv\Scripts\armlab status || exit /b 1
+          curl -fsS -o NUL http://127.0.0.1:8123/ || exit /b 1
+          call start.cmd clean && exit /b 1
+          .venv\Scripts\armlab stop || exit /b 1
+          call start.cmd clean || exit /b 1
+          if exist .venv exit /b 1
+
   # The new panel (web/): types, unit tests, build and a few end-to-end tests in Chromium against
   # agents with the mock device. The compiled files in armlab/web/static/app are renewed only
   # before a merge, so drafts are not compared with their source.

@@ -7,6 +7,9 @@ git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
 uv sync --extra dev          # Python 3.12, dependencies and dev tools into .venv
 ```
 
+`make start` and `make arms` use the same `.venv` and add to it. `uv sync` removes again what they added, unless you
+name it too: `uv sync --extra dev --extra sim`.
+
 LeRobot is not needed for development. Add it only to test real hardware or the real dataset
 writer: `uv sync --extra dev --extra lerobot`. That installs the LeRobot 0.7 line on Python 3.12;
 to test the 0.4 line as well, use a second environment on Python 3.10:
