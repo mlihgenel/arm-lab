@@ -28,6 +28,7 @@ ALLOWED: dict[S, frozenset[C]] = {
             C.SIM_GRIPPER,
             C.SIM_RESET,
             C.SIM_JOINTS,
+            C.SIM_LEADER,
             C.CAMERA_RECONNECT,
         }
     ),

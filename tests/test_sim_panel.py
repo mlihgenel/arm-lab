@@ -22,6 +22,8 @@ from armlab.worker import Worker
 from tests.test_panel_sessions import ORIGIN, issue, socket_for, tab, wait_role
 from tests.test_web_static import _run_panel_script
 
+LEADER_USB = serialports.SerialPort(device="COM2", description="", serial_number="fake-leader")
+
 
 class MarkedCamera(MockCamera):
     def __init__(self, config, marker):
@@ -165,7 +167,7 @@ def test_sim_process_loss_and_unlock_connect_new_process(monkeypatch, real_leade
         device.teleop.type = "so101_leader"
         device.teleop.port = "COM2"
         device.teleop.usb_serial = "fake-leader"
-    monkeypatch.setattr(serialports, "list_ports", lambda: [])
+    monkeypatch.setattr(serialports, "list_ports", lambda: [LEADER_USB])
     arm = SimArm(
         device.robot, command=[sys.executable, "-m", "tests.fake_sim"], state_timeout_s=0.5
     )
@@ -226,7 +228,7 @@ def test_sim_with_real_leader_loss_keeps_cable_message(monkeypatch):
     device.teleop.type = "so101_leader"
     device.teleop.port = "COM2"
     device.teleop.usb_serial = "fake-leader"
-    monkeypatch.setattr(serialports, "list_ports", lambda: [])
+    monkeypatch.setattr(serialports, "list_ports", lambda: [LEADER_USB])
     leader = MockArm("leader", device.teleop)
     follower = MockArm("follower", device.robot, leader=leader)
     worker = Worker(device, SafetyConfig(), follower, leader)

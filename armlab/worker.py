@@ -225,6 +225,14 @@ def _resolve(fut: Future, result) -> None:
         fut.set_result(result)
 
 
+def _missing_msg(roles: list[str]) -> str:
+    one = len(roles) == 1
+    return (
+        f"The {' and the '.join(roles)} arm {'was' if one else 'were'} not found. "
+        f"Plug in {'its USB cable' if one else 'their USB cables'}, then press Connect again."
+    )
+
+
 def _is_comm_error(exc: BaseException) -> bool:
     """A lost bus (cable pulled, power cut), as opposed to e.g. a full disk or a bad path."""
     if isinstance(exc, ConnectionError) or type(exc).__name__ == "SerialException":
@@ -343,6 +351,7 @@ class Worker:
         self._thread: threading.Thread | None = None
 
         self._hw_connected = False
+        self._leader_missing = False  # the simulated arm was connected without its leader
         self._release_failed = False
         self._camera_ok = False
         self._camera_problem: str | None = None  # why the camera is not open
@@ -1164,7 +1173,7 @@ class Worker:
         self._watch_camera(now)
         self._watch_extra_cameras(now)
         if self._hw_connected and self._state in MONITORED:
-            lead = self.leader.read_positions()
+            lead = {} if self._leader_missing else self.leader.read_positions()
             self._trip_control_timeout(time.perf_counter())
             foll: Positions | None = None
             if self._state == State.TELEOP:
@@ -1189,7 +1198,7 @@ class Worker:
                     foll = self.follower.read_positions()
                 else:
                     foll = prev_foll
-            self._joints = {"follower": foll, "leader": lead}
+            self._joints = {"follower": foll, **({"leader": lead} if lead else {})}
             defer_health = observed and self._rec is not None and self._rec.every > 1
             if self._hw_connected and now >= self._next_health and not defer_health:
                 arms = self._arms()
@@ -1288,6 +1297,8 @@ class Worker:
             ):
                 return self._err(cmd, ErrorCode.STALE_PHASE, "Recording phase changed.")
 
+        if self._leader_missing and t in (CommandType.TELEOP_START, CommandType.RECORD_START):
+            return self._err(cmd, ErrorCode.BUSY, "The leader arm is not connected.")
         if t == CommandType.CONNECT:
             if self._do_connect() is False:
                 return self._err(cmd, ErrorCode.CANCELLED, "Connect was stopped.")
@@ -1356,6 +1367,8 @@ class Worker:
             return self._sim_reset(cmd)
         if t == CommandType.SIM_JOINTS:
             return self._sim_joints(cmd)
+        if t == CommandType.SIM_LEADER:
+            return self._sim_leader(cmd)
         if t == CommandType.CAMERA_RECONNECT:
             return self._camera_reconnect(cmd)
         if t == CommandType.RECORD_START:
@@ -1404,10 +1417,21 @@ class Worker:
             self._set_state(State.ERROR)
 
     def _arms(self) -> tuple[tuple[str, ArmBackend, ArmConfig], ...]:
-        return (
-            ("follower", self.follower, self.device.robot),
-            ("leader", self.leader, self.device.teleop),
-        )
+        """The arms in use. A simulated arm may do without its leader (``_leader_missing``)."""
+        follower = ("follower", self.follower, self.device.robot)
+        if self._leader_missing:
+            return (follower,)
+        return (follower, ("leader", self.leader, self.device.teleop))
+
+    def _not_plugged_in(self) -> list[str]:
+        """The arms of the device whose USB adapter is not there (never opens a port)."""
+        arms = {"follower": self.device.robot, "leader": self.device.teleop}
+        real = {role: cfg.port for role, cfg in arms.items() if cfg.type not in ("mock", "sim")}
+        try:
+            return [role for role, port in real.items() if not serialports.present(port)]
+        except Exception as exc:  # noqa: BLE001 - the caller goes on with what it knows
+            log.warning("checking the USB adapters failed: %s", exc)
+            return []
 
     def _loading(self) -> bool:
         """The recording libraries are being imported and no arm is open: the loop may be held
@@ -1434,6 +1458,7 @@ class Worker:
         """False if a STOP or E-STOP gave the connect up before any hardware was opened."""
         if self._hw_connected:  # reconnect after ERROR(calib_mismatch)
             self._cleanup_hw()
+        self._leader_missing = False
         self._set_state(State.CONNECTING)
         self._health_filter.reset()
         self._health_at.clear()
@@ -1449,11 +1474,15 @@ class Worker:
         if not self._wait_for_recorder():
             self._set_state(State.DISCONNECTED)
             return False
+        # Nothing can fall or break in the simulation, and the panel can move its arm.
+        self._leader_missing = self.device.is_sim and "leader" in self._not_plugged_in()
+        if self._leader_missing:
+            log.info("the leader arm is not plugged in: the simulated arm connects without it")
         try:
             # The leader first: configuring the follower releases its torque for a moment, so an
             # arm in the air sags a little. With the leader missing that must not happen, or each
             # press of Connect would lower a holding follower another step.
-            for _, arm, _ in reversed(self._arms()):
+            for role, arm, _ in reversed(self._arms()):  # noqa: B007 - named when it fails
                 arm.connect()
             self._hw_connected = True
         except Exception as exc:  # noqa: BLE001
@@ -1464,6 +1493,8 @@ class Worker:
                 self._set_state(State.DISCONNECTED)
             elif self.device.is_sim and (arm is self.follower or self.device.teleop.type == "mock"):
                 self._to_error(FailureHint.SIM_LOST, self._simulation_stopped(exc))
+            elif role in (missing := self._not_plugged_in()):
+                self._to_error(FailureHint.ARM_MISSING, _missing_msg(missing))
             else:
                 self._to_error(FailureHint.LINK_LOST, f"Could not connect: {exc}")
             return True
@@ -1502,6 +1533,30 @@ class Worker:
         self._torque = True  # a matching follower is configured with torque on, holding in place
         self._set_state(State.IDLE)
         return True
+
+    def _sim_leader(self, cmd: Command) -> Result:
+        """Connect the leader that was missing. The simulation goes on, with everything in it."""
+        if not self._leader_missing:
+            why = "Only a simulated arm that was connected without its leader arm can get it later."
+            return self._err(cmd, ErrorCode.UNSUPPORTED, why)
+        if "leader" in self._not_plugged_in():
+            return self._err(
+                cmd, ErrorCode.BUSY, "The leader arm was not found. Plug in its USB cable."
+            )
+        try:
+            self.leader.connect()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("connecting the leader later failed: %s", exc)
+            try:
+                self.leader.disconnect(torque_off=True)
+            except Exception as closing:  # noqa: BLE001
+                log.warning("closing the leader failed: %s", closing)
+            why = " ".join(str(exc).split())
+            return self._err(cmd, ErrorCode.INTERNAL, f"Could not connect the leader arm: {why}")
+        self._leader_missing = False
+        if self._check_voltages():  # the same checks as at `connect`; they say what is wrong
+            self._check_calibration()
+        return self._ack(cmd)
 
     def _check_voltages(self) -> bool:
         """Sanity-check supply voltages: catches swapped ports (follower 12 V vs leader 5 V)."""
@@ -3684,15 +3739,14 @@ class Worker:
             return dict(self._ports)
         self._ports_at = now
         try:
-            ports = [cfg.port for _, _, cfg in self._arms()]
+            # Of the device, not of `_arms`: the panel offers a missing leader once it is there.
+            named = {"follower": self.device.robot.port, "leader": self.device.teleop.port}
             # /dev paths are checked on the filesystem; COM ports need the port list for both arms
-            on_fs = all(p.startswith("/dev/") or serialports.is_mock(p) for p in ports)
+            on_fs = all(p.startswith("/dev/") or serialports.is_mock(p) for p in named.values())
             listed = None if on_fs else self._cached_port_list()
             if not on_fs and listed is None:
                 return dict(self._ports)  # first listing not ready yet
-            self._ports = {
-                role: serialports.present(cfg.port, listed) for role, _, cfg in self._arms()
-            }
+            self._ports = {role: serialports.present(port, listed) for role, port in named.items()}
         except Exception as exc:  # noqa: BLE001
             log.warning("checking the USB adapters failed: %s", exc)
         return dict(self._ports)
@@ -3930,6 +3984,7 @@ class Worker:
             failure_hint=self._failure_hint,
             message=self._error_msg or self._warning,
             joints={k: dict(v) for k, v in self._joints.items()},
+            leader_missing=self._hw_connected and self._leader_missing,
             movable={j: list(reach) for j, reach in self._limits.items()}
             if self._hw_connected and self._movable()
             else {},

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from armlab import sysload
 
 
@@ -65,7 +67,8 @@ def test_none_when_empty_or_missing(tmp_path):
 def test_cache_is_respected(monkeypatch, tmp_path):
     _zone(tmp_path, 0, "40000")
     clock = iter([100.0, 102.0, 106.0])
-    monkeypatch.setattr(sysload.time, "monotonic", lambda: next(clock))
+    # Only the sampler reads this clock: a thread of another test would use up its values.
+    monkeypatch.setattr(sysload, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     s = sysload.TempSampler(tmp_path)
     assert s.read() == 40.0
     (tmp_path / "class/thermal/thermal_zone0/temp").write_text("50000")

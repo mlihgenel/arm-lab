@@ -156,6 +156,11 @@ connects. **Real arm** leads back; the real arm never connects by itself. You ca
 `armlab start --sim`, `armlab serve --sim` or `armlab open --local --sim`. The follower is then
 virtual and the configured leader stays. A new `armlab start` uses the real arm again.
 
+The leader does not have to be plugged in. Without it the simulated arm connects all the same, and you
+move its joints with the sliders, try models and replay episodes; teleop and recording need the leader.
+Plug it in at any time and press **Connect the leader**: the objects on the table stay where they are.
+A real arm never connects without its leader.
+
 For a mock leader, use `--device sim` with `serve` or `start`,
 or `armlab open --local sim`; that device has no real arm to switch to, and its leader stays still.
 Models trained with recordings of the real arm can be tried in the simulation too.

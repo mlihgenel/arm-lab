@@ -128,6 +128,7 @@ def test_failure_hints_are_only_the_ones_the_worker_can_send():
     from armlab.protocol import FailureHint
 
     assert {h.value for h in FailureHint} == {
+        "arm_missing",
         "link_lost",
         "sim_lost",
         "overtemp",

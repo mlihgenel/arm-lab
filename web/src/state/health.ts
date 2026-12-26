@@ -18,7 +18,7 @@ export const heat = (value: number | undefined, limits?: { warn: number; stop: n
   (value === undefined || !limits ? null : value >= limits.stop ? "stop" : value >= limits.warn ? "warn" : null);
 export const titleOf = (robot: RobotDescription | null, joint: string) => robot?.joints.find(({ name }) => name === joint)?.title ?? joint;
 
-const PLACES: Record<string, Tab> = { save_failed: "computer", link_lost: "connection", sim_lost: "connection" };
+const PLACES: Record<string, Tab> = { save_failed: "computer", arm_missing: "connection", link_lost: "connection", sim_lost: "connection" };
 /** What the agent said about its failure; the simulation explains some of them better itself. */
 export function failureText({ failure_hint: hint, message, state, sim }: PanelStatus): string {
   if (hint && message && (hint === "sim_lost" || (sim && hint === "port_swap"))) return message;
@@ -62,6 +62,6 @@ export function findings({ link, status, config, robot, doctor }: Known): Findin
   if (list.length) return [...list.filter(({ tone }) => tone === "stop"), ...list.filter(({ tone }) => tone !== "stop")];
   if (!on) return one("connect", words.connect, { fix: "operate" });
   if (Object.values(status.health_samples ?? {}).some(({ live }) => live === false)) return one("old", words.old, { tab: "arms" });
-  if (config && ["follower", ...(config.teleop ? ["leader"] : [])].some((arm) => !status.health_samples?.[arm])) return one("unmeasured", words.unmeasured, { tab: "arms" });
+  if (config && ["follower", ...(config.teleop && !status.leader_missing ? ["leader"] : [])].some((arm) => !status.health_samples?.[arm])) return one("unmeasured", words.unmeasured, { tab: "arms" });
   return config ? one("fine", words.fine, { tone: "ok" }) : one("unknown", words.unknown, { tab: "connection" });
 }

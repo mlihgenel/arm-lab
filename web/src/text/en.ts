@@ -103,6 +103,9 @@ export const text = {
     connect: "Connect", again: "Connect again", teleop: "Start teleop", rest: "Go to rest", saveRest: "Save rest pose",
     connectNote: "The motors switch on and hold the arm where it is.", simNote: "The leader arm drives the simulated arm.", noLeader: "Connect, then move its joints with the sliders. This device has no leader arm.",
     stillLeader: "This device has no leader arm, so the simulated arm stays still. Press Stop, then use the sliders under Joints.",
+    leaderAway: "The leader arm is not plugged in. Connect, then move the joints with the sliders.",
+    alone: "The leader arm is not plugged in. Move the joints with the sliders under Joints.",
+    leaderBack: "The leader arm is plugged in now. Connect it to drive the simulated arm with it.", useLeader: "Connect the leader",
     sliders: "Move the joints with the sliders under Joints.", byHand: "Moving where you put it…",
     states: {
       DISCONNECTED: "Not connected", CONNECTING: "Connecting…", IDLE: "Holding its position", TELEOP: "Following the leader",
@@ -126,6 +129,7 @@ export const text = {
   },
   record: {
     frames: (count: number) => `${count} ${count === 1 ? "frame" : "frames"}`,
+    leader: "Leader arm", leaderNeeded: "Episodes are recorded with the leader arm.",
     setup: "New recording", where: "Dataset to record into", fresh: "New dataset", append: "Add to one", dataset: "Dataset", name: "Name", task: "Task",
     row: (name: string, episodes: number) => `${name} · ${episodes} ${episodes === 1 ? "episode" : "episodes"}`,
     taskHint: "What the arm does, in one sentence. A model reads it.", useTask: (task: string) => `Use “${task}”`,
@@ -319,6 +323,7 @@ export const text = {
   },
   why: {
     calibrate: (arm: string) => `Calibrate the ${arm} first.`,
+    noLeader: "Connect the leader arm first.", leaderAway: "Plug in the leader arm first.",
     link: "Waiting for the connection to the agent.",
     setup: "Setup is running.",
     stale: "The control worker does not answer. Restart the agent.",

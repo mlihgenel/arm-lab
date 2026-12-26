@@ -178,7 +178,9 @@ def test_factory_only_builds_real_leader(source, fake_backends, mock_leader):
     assert fake_backends == ([] if mock_leader else ["leader"])
 
 
-def test_runtime_keeps_sim_and_blocks_profile_mutation(source, fake_backends):
+def test_runtime_keeps_sim_and_blocks_profile_mutation(source, fake_backends, monkeypatch):
+    plugged = serialports.SerialPort(device="COM2", description="", serial_number="L")
+    monkeypatch.setattr(serialports, "list_ports", lambda: [plugged])
     entry = paths.resolve_device(str(source))
     before = source.read_bytes()
     runtime = AgentRuntime.running(entry, SafetyConfig(), sim=True)

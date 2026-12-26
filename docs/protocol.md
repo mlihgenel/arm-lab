@@ -199,6 +199,7 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `sim_scene` | `scene`: `cube`, `pencil` or the name of a scene of the user | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
 | `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `sim_joints` | `{"joints": {name: value}, "stops"?}` | move these joints of the simulated arm there, degrees or 0–100 for the gripper, no faster than 90 a second and only within `movable`; the others keep their goals. Sent again on the way, the arm goes on to the new place. The state is `PARKING` with `job.phase` `by_hand` until 0.7 s after it arrived. Simulated and mock arm only, a real arm answers `unsupported` |
+| `sim_leader` | — | connect the leader arm that was not plugged in when the simulated arm connected (`leader_missing`). The simulation goes on, with the objects where they are; the leader gets the same checks as at `connect`. `busy` while it is still not plugged in; if it cannot be connected the simulated arm goes on without it. `unsupported` with a real arm and when no leader is missing |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
 | `calib_write` | `{"arm": "follower"\|"leader"\|"both"}` (default `"both"`; the panel sends it) | write the calibration file to the motors, then connect again: the follower lets go meanwhile, also with `"leader"` |
@@ -241,7 +242,7 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect`, `sim_scene` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `sim_joints`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `sim_joints`, `sim_leader`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready`, `countdown` or `review`); teleop runs, nothing is recorded | `record_next`, `record_rerecord`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
@@ -346,6 +347,10 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   sees itself. Recordings and models always get the pictures of the simulation. Both are `null` for a real camera.
 - `movable` has the lowest and highest value of each joint that `sim_joints` takes; empty while
   disconnected and with a real arm.
+- `leader_missing` is true while the simulated arm is connected without the leader arm of its device,
+  because that was not plugged in. Then `joints`, `voltage_v`, `temp_c` and `calibration` have no
+  `leader`, `teleop_start` and `record_start` answer `busy`, and `sim_leader` connects the leader
+  later (`ports.leader` says when it is plugged in). A real arm never connects without its leader.
 - `mock` is true for the demo device, which has no hardware.
 - `stops` counts how often Stop or E-STOP was pressed, by any client. A client that sends the next
   step by itself passes the number it knows as `stops` to `policy_home`, `policy_start` and `sim_joints`: after
@@ -455,7 +460,9 @@ field.
 
 ## `failure_hint`
 
-`link_lost`, `sim_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
+`arm_missing`, `link_lost`, `sim_lost`, `overtemp`, `undervolt`, `calib_mismatch`, `port_swap`, `save_failed`.
+
+`arm_missing` is a `connect` that did not find the USB adapter of an arm; `message` names the arm.
 
 A lost camera is not a failure: it is reported in `camera.problem` and the arm keeps working.
 

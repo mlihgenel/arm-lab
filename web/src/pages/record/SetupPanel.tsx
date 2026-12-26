@@ -1,7 +1,7 @@
 import { Volume2, VolumeX } from "lucide-react";
 import { useEffect } from "react";
 import type { PanelStatus } from "../../api/types.gen";
-import { connected } from "../../state/arm";
+import { connected, leaderAway } from "../../state/arm";
 import { useConfig, type Config } from "../../state/config";
 import { usePanel, useStatus } from "../../state/panel";
 import { addTo, appendable, diskNeed, formProblems, LIMITS, loadDatasets, setForm, startNew, TASK_LENGTH, useForm, useRecording } from "../../state/recording";
@@ -32,6 +32,10 @@ function diskCheck(status: PanelStatus, config: Config | null, seconds: number |
 const sceneCheck = (failure: ReturnType<typeof useSceneFailure>): CheckItem[] => (failure
   ? [{ key: "scene", ok: false, label: text.scenes.gate, hint: failure.why, fix: { label: text.scenes.gateOpen, run: () => go(`scenes/${failure.name}`) } }] : []);
 
+/** Elsewhere a simulated arm does without its leader. */
+const leaderCheck = (status: PanelStatus): CheckItem[] => (status.leader_missing || (leaderAway(status) && !connected(status.state))
+  ? [{ key: "leader", ok: false, label: words.leader, hint: words.leaderNeeded }] : []);
+
 function Checks() {
   const status = usePanel((panel) => panel.status);
   const config = useConfig();
@@ -40,7 +44,7 @@ function Checks() {
   const failure = useSceneFailure();
   useCheckedScene();
   if (!status) return null;
-  const wrong = [...withReopen(readiness(status, config, robot), status), ...diskCheck(status, config, seconds), ...sceneCheck(failure)].filter(({ ok }) => !ok);
+  const wrong = [...leaderCheck(status), ...withReopen(readiness(status, config, robot), status), ...diskCheck(status, config, seconds), ...sceneCheck(failure)].filter(({ ok }) => !ok);
   if (wrong.length) return <CheckList items={wrong} />;
   return connected(status.state) && status.state !== "ESTOP" ? <CheckList items={[{ key: "all", ok: true, label: text.operate.allReady }]} /> : null;
 }
