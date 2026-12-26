@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## Unreleased
 
+### Changed
+
+- **arm-lab is installed from a clone:** `git clone`, `cd arm-lab`, `make start`. Everything goes into `.venv` in that folder, and the first start needs no LeRobot and no PyTorch; `make arms` adds them for real arms. `make here` uses an environment that already has LeRobot and changes no version in it, `make update` gets the newest version, and `make link` makes `armlab` work in every folder. On Windows, `start.cmd` does the same. The `curl` command of 0.2 no longer installs: it says how to do it now, and can still remove what it installed. See [docs/install.md](docs/install.md#from-the-old-installer).
+- When something is missing, the message names the command for the way arm-lab was installed.
+- `armlab connect` finds arm-lab in `~/arm-lab` on the other computer without an activation command.
+
 ## 0.2.0 (2026-12-26)
 
 ### Added

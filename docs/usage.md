@@ -148,7 +148,7 @@ that is too hot, a lost link.
 
 ## Simulation
 
-The simulation needs the `sim` extra ([install.md](install.md#one-command)).
+`make start` brings the simulation; with pip it is the `sim` extra ([install.md](install.md#with-pip)).
 
 Choose **Simulation** in the top bar of Operate, Record or Run. A connected real arm is asked for first:
 it stops teleop, goes to its rest pose and lets go (or lets go where it is), and then the simulated arm

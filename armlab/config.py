@@ -175,7 +175,7 @@ class DeviceConfig(_Strict):
 SIM_CAMERAS = ("sim://gripper", "sim://scene")
 
 
-SIM_INSTALL = f"Install simulation support with {installation.how_to_add('sim')}"
+SIM_INSTALL = f"Install simulation support: {installation.how_to_add('sim')}"
 
 
 def sim_available() -> bool:

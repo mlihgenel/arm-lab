@@ -250,7 +250,7 @@ def test_missing_mujoco_refuses_before_spawning(source, monkeypatch, capsys):
     monkeypatch.setattr(daemon, "status_json", lambda *a, **k: None)
     monkeypatch.setattr("armlab.oscompat.detached_popen", lambda *a, **k: pytest.fail("spawned"))
     assert main(["start", "--device", str(source), "--sim"]) != 0
-    assert "arm-lab[sim]" in capsys.readouterr().err
+    assert config.SIM_INSTALL in capsys.readouterr().err
 
 
 def test_sim_doctor_checks_only_real_leader(source, monkeypatch):

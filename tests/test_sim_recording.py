@@ -16,6 +16,7 @@ from armlab.config import ArmConfig, CameraConfig, SafetyConfig
 from armlab.hw import lerobot_compat
 from armlab.hw.base import JOINTS
 from armlab.hw.factory import backend_versions, build_dataset_factory
+from armlab.hw.lerobot_compat import INSTALL_HINT
 from armlab.hw.mock import MockArm
 from armlab.hw.sim import SimArm
 from armlab.protocol import Ack, Command, ErrorCode, State
@@ -208,7 +209,7 @@ def test_without_lerobot_teleop_works_and_recording_says_why(monkeypatch):
     worker.start()
     try:
         reason = worker.public_config()["recording_unavailable"]
-        assert "LeRobot is not installed" in reason and "arm-lab[lerobot]" in reason
+        assert "LeRobot is not installed" in reason and INSTALL_HINT in reason
         assert isinstance(worker.submit(Command(type=C.CONNECT)).result(5), Ack)
         refused = worker.submit(Command(type=C.RECORD_START)).result(5)
         assert refused.code is ErrorCode.UNSUPPORTED and refused.message == reason
