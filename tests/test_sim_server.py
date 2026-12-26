@@ -18,6 +18,7 @@ from armlab.config import ArmConfig, CameraConfig
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
 from armlab.hw.sim import SimArm, build_sim
+from armlab.installation import how_to_add
 from armlab.sim import protocol, scene, server, units
 
 
@@ -120,7 +121,7 @@ def test_missing_mujoco_sends_clear_error_message(monkeypatch):
     buf.seek(0)
     msg, _ = protocol.receive(buf)
     assert msg["type"] == "error"
-    assert 'Simulation needs MuJoCo: pip install "arm-lab[sim] @ git+https' in msg["message"]
+    assert msg["message"] == f"Simulation needs MuJoCo: {how_to_add('sim')}"
 
 
 def test_pyproject_package_data_includes_sim_assets():

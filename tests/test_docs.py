@@ -231,3 +231,60 @@ def test_every_command_in_the_guides_exists(name):
             if option and option[1] not in parser._option_string_actions:
                 wrong.append(" ".join(words))
     assert not wrong, f"{name}: not a command or option of armlab: {wrong}"
+
+
+def test_every_make_and_start_cmd_task_in_the_guides_exists():
+    """And the other way round: README or install.md names each one."""
+    tasks = set(re.findall(r'"make ([a-z]+) ', (ROOT / "Makefile").read_text()))
+    windows = set(re.findall(r'^    "([a-z]+)" \{', (ROOT / "scripts/setup.ps1").read_text(), re.M))
+    named, named_windows = set(), set()
+    for name in GUIDES:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        named |= set(re.findall(r"(?:^|`|&& )make ([a-z]+)", text, re.M))
+        named_windows |= set(re.findall(r"start\.cmd ([a-z]+)", text))
+    assert named == tasks == {"start", "arms", "here", "update", "link", "clean"}
+    assert named_windows == {"arms", "update", "clean"} <= windows
+
+
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+PICTURES = re.findall(r"<picture>.*?</picture>", README, re.DOTALL)
+MB = 1024 * 1024
+
+
+def shown(text: str) -> set[str]:
+    """The files of this repository that ``text`` shows as pictures."""
+    return set(re.findall(r'(?:src|srcset)="(docs/[^"]+)"', text))
+
+
+def is_film(path: str) -> bool:
+    return b"ANIM" in (ROOT / path).read_bytes()[:64]
+
+
+def test_every_picture_of_the_readme_is_there_and_is_described():
+    assert shown(README)
+    assert not [path for path in sorted(shown(README)) if not (ROOT / path).is_file()]
+    for tag in re.findall(r"<img [^>]+>", README):
+        assert re.search(r'alt="[^"]+"', tag), f"no alt text: {tag}"
+
+
+def test_no_picture_is_kept_that_nothing_shows():
+    kept = {
+        f"docs/{p.parent.name}/{p.name}"
+        for d in ("img", "media")
+        for p in (ROOT / "docs" / d).iterdir()
+    }
+    pages = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
+    assert not {p for p in kept - shown(README) if p.removeprefix("docs/") not in pages}
+
+
+def test_films_are_small_and_stand_still_for_who_wants_that():
+    films = {path for path in shown(README) if path.endswith(".webp") and is_film(path)}
+    assert films, "the README has no film"
+    sizes = {path: (ROOT / path).stat().st_size for path in films}
+    assert max(sizes.values()) < 4 * MB, sizes
+    assert sum(sizes.values()) < 10 * MB, sizes  # everyone who clones gets them
+    for film in films:
+        (around,) = [p for p in PICTURES if f'src="{film}"' in p]
+        still = re.search(r'media="\(prefers-reduced-motion: reduce\)" srcset="([^"]+)"', around)
+        assert still, f"{film} has no still picture"
+        assert not is_film(still[1])
