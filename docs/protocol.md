@@ -148,7 +148,7 @@ at once and 60 a minute (429); `arm_stop` is not counted and never waits for oth
 | POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
 | POST | `/api/scenes/{name}/copy` | A copy under a free name, also of a built-in scene: `{name, revision}` |
 | POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |
-| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, what its `cameras` see and, unless it is plain `studio`, its `light` (`sources`, `ambient`, `sky`), for drawing it in the browser |
+| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, what its `cameras` see and, unless it is plain `studio`, its `light` (`sources`, `ambient`, `background`), for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape

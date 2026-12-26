@@ -197,8 +197,8 @@ large button to start it again.
 
 **Scenes** lists the scenes with **Use**, **Edit**, **Check**, **Duplicate** and **Move to trash**. **New
 scene** makes one in three steps and opens it in the editor, where things are placed with the mouse or
-the keyboard. **Stays in its place** makes a thing an obstacle, and **Light** has the brightness and up to
-four lights with their direction, height, colour and shadow. **Check** tries whether the task can be done; nothing is recorded in a scene whose check
+the keyboard. **Stays in its place** makes a thing an obstacle, and **Lights** has up to four
+lamps: switch them on and off, and drag them in the view. **Check** tries whether the task can be done; nothing is recorded in a scene whose check
 says that it cannot. A scene is a file, described in
 [configuration.md](configuration.md#scenes-of-your-own).
 
@@ -823,7 +823,7 @@ yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then e
 Your own Claude Code, Claude Desktop or Codex can look at arm-lab and build simulated scenes for you:
 *"Is anything running?"*, *"Put a red cube and two obstacles on the table, the cube goes into the tray."*
 It builds things that have no ready-made shape out of parts, such as a hammer or a key, and changes the
-table and the light: *"Make it evening, with one warm lamp from the left."*
+table and the light: *"Make it dim, with one warm lamp from the left."*
 arm-lab needs no key of an AI company for this, and nothing happens unless you ask your app.
 
 1. In **Settings → AI apps** give the app a name, choose what it may do and press **Make a key**.

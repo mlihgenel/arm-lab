@@ -131,10 +131,11 @@ def test_a_scene_tells_its_light_unless_it_is_the_plain_one():
     data = scenefile.content(file)
     dusk = describe("desk", scenefile.validate({**data, "look": "dusk"}))["light"]
     assert [one["shadow"] for one in dusk["sources"]] == [True, False]
-    lamp = {"kind": "lamp", "from": [0.2, 0.3, 0.5], "to": [0.2, 0, 0], "color": "#ff0000"}
-    light = {"level": 0.5, "sky": ["#102030", "#405060"], "sources": [lamp]}
+    lamp = {"from": [0.2, 0.3, 0.5], "to": [0.2, 0, 0], "color": "#ff0000"}
+    off = {**lamp, "enabled": False}  # it is in the file, and gives no light
+    light = {"level": 0.5, "background": ["#102030", "#405060"], "sources": [off, lamp]}
     told = describe("desk", scenefile.validate({**data, "light": light}))["light"]
-    assert told["sky"] == ["#102030", "#405060"]
+    assert told["background"] == ["#102030", "#405060"]
     (source,) = told["sources"]
     assert source["pos"] == [0.2, 0.3, 0.5] and source["to"] == [0.2, 0, 0]
     assert source["width"] == 60 and source["color"][0] > 0.3 and source["color"][1] == 0

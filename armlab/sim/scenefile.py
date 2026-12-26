@@ -360,36 +360,23 @@ class Cameras(_Part):
 # Where a light shines if nothing else is said: the middle of what the arm works on.
 LIT = (0.22, 0.0, 0.0)
 LAMP_WIDTH = 60.0
-LIGHT_COLORS = {"daylight": "#fff8ee", "lamp": "#ffd9a6"}
+LAMP_COLOR = "#fff1dc"
+_OnOff = Annotated[bool, BeforeValidator(lambda value: bool(_yes(value)))]
 
 
 class LightSource(_Part):
-    """Daylight comes from the direction of ``start`` and is the same everywhere; a lamp hangs
-    there and lights a circle: ``width`` is its angle."""
+    """A lamp hangs at ``start``, shines at ``to`` and lights a circle, ``width`` degrees wide."""
 
-    kind: Literal["daylight", "lamp"]
     start: tuple[_number(-3, 3), _number(-3, 3), _number(0.05, 3)] = Field(alias="from")
     to: tuple[Position, Position, _number(0, 1)] = LIT
     level: _number(0, 2) = 1.0
-    color: Color
-    width: _number(5, 120) | None = None
-    shadow: Annotated[bool, BeforeValidator(lambda value: bool(_yes(value)))] = True
-
-    @model_validator(mode="before")
-    @classmethod
-    def _defaults(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        lamp = data.get("kind") == "lamp"
-        color = LIGHT_COLORS["lamp" if lamp else "daylight"]
-        return {"color": color, **({"width": LAMP_WIDTH} if lamp else {}), **data}
+    color: Color = LAMP_COLOR
+    width: _number(5, 120) = LAMP_WIDTH
+    shadow: _OnOff = True
+    enabled: _OnOff = True  # "on" would be true for YAML
 
     @model_validator(mode="after")
-    def _fits_its_kind(self) -> LightSource:
-        if self.kind != "lamp" and self.width is not None:
-            raise _wrong("only a lamp has a width", "width")
-        if self.kind == "lamp" and self.width is None:
-            self.width = LAMP_WIDTH
+    def _is_somewhere(self) -> LightSource:
         if sum((a - b) ** 2 for a, b in zip(self.start, self.to, strict=True)) < 0.05**2:
             raise _wrong("must be at least 0.05 away from from", "to")
         return self
@@ -400,7 +387,7 @@ class Light(_Part):
 
     level: _number(0.1, 2) = 1.0  # of everything
     around: _number(0, 2) | None = None  # light from all sides
-    sky: tuple[Color, Color] | None = None  # behind the table: above and below
+    background: tuple[Color, Color] | None = None  # behind the table: above and below
     sources: list[LightSource] | None = Field(default=None, max_length=MAX_LIGHTS)
 
 

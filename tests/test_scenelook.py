@@ -47,8 +47,8 @@ def drawn(file, camera="top"):
         return renderer.render().astype(int)
 
 
-SUN = {"kind": "daylight", "from": [0.22, 1.0, 1.0]}
-LAMP = {"kind": "lamp", "from": [0.22, 0.0, 0.6], "width": 30}
+SIDE = {"from": [0.22, 1.0, 1.0], "width": 90}  # far away, on the left
+LAMP = {"from": [0.22, 0.0, 0.6], "width": 30}
 
 
 def test_there_is_a_light_for_every_look_and_a_surface_for_every_material():
@@ -156,11 +156,11 @@ def test_the_surfaces_are_the_ones_that_the_tool_makes(tmp_path):
 
 
 def test_a_light_of_its_own_takes_the_place_of_that_of_the_look():
-    model = loaded(desk("dusk", light={"sources": [SUN, {**LAMP, "shadow": False}]}))
+    model = loaded(desk("dusk", light={"sources": [SIDE, {**LAMP, "shadow": False}]}))
     assert model.nlight == 2
     assert list(model.light_castshadow) == [1, 0]
-    sun, lamp = model.light_dir
-    assert sun == pytest.approx([0, -(2**-0.5), -(2**-0.5)], abs=1e-6)
+    side, lamp = model.light_dir
+    assert side == pytest.approx([0, -(2**-0.5), -(2**-0.5)], abs=1e-6)
     assert lamp == pytest.approx([0, 0, -1], abs=1e-6)
     assert model.light_cutoff[1] == 15  # half of its width
     assert model.light_pos[1] == pytest.approx(LAMP["from"])
@@ -180,7 +180,7 @@ def test_only_a_level_makes_the_look_darker():
 
 def test_one_is_about_as_bright_as_the_studio():
     studio = drawn(desk()).mean()
-    own = drawn(desk(light={"sources": [{"kind": "daylight", "from": [0.9, 0.5, 1.5]}]})).mean()
+    own = drawn(desk(light={"sources": [{"from": [0.9, 0.5, 1.5], "width": 120}]})).mean()
     assert own == pytest.approx(studio, rel=0.15)
 
 
@@ -189,10 +189,10 @@ def test_the_light_comes_from_where_it_is_said():
     np = pytest.importorskip("numpy")
     middle = {}
     for name, side in (("left", 1.0), ("right", -1.0)):
-        sun = {"kind": "daylight", "from": [0.3, side, 0.8]}
-        light = {"around": 0.3, "sources": [sun]}
+        lamp = {"from": [0.3, side, 0.8], "width": 90}
+        light = {"around": 0.3, "sources": [lamp]}
         with_shadow = drawn(desk(light=light, material="white"))
-        light = {"around": 0.3, "sources": [{**sun, "shadow": False}]}
+        light = {"around": 0.3, "sources": [{**lamp, "shadow": False}]}
         darker = drawn(desk(light=light, material="white")) - with_shadow
         middle[name] = np.argwhere(darker.sum(axis=2) > 60).mean(axis=0)
     assert abs(middle["left"] - middle["right"]).max() > 10
@@ -223,10 +223,10 @@ def test_the_light_of_a_lamp_is_round():
     assert np.std(edge) / np.mean(edge) < 0.12
 
 
-def test_the_colour_of_a_light_and_of_the_sky_is_seen():
-    red = drawn(desk(light={"sources": [{**SUN, "color": "#ff3020"}]}, material="white"))
+def test_the_colour_of_a_light_and_of_the_background_is_seen():
+    red = drawn(desk(light={"sources": [{**SIDE, "color": "#ff3020"}]}, material="white"))
     assert red[..., 0].mean() > 1.3 * red[..., 2].mean()
-    sky = drawn(desk(light={"sky": ["#00ff00", "#00ff00"]}), "behind")
+    sky = drawn(desk(light={"background": ["#00ff00", "#00ff00"]}), "behind")
     assert (sky[..., 1] - sky[..., 0] > 200).mean() > 0.03
 
 
@@ -248,7 +248,7 @@ def test_the_scene_id_follows_the_light_and_the_colour():
         desk(),
         desk(color="#203040"),
         desk(light={"level": 0.9}),
-        desk(light={"sources": [SUN]}),
+        desk(light={"sources": [SIDE]}),
     ]
     assert len({scenebuild.UserTable(file).scene_id() for file in files}) == len(files)
 
@@ -265,6 +265,13 @@ def test_what_is_told_of_a_look_is_what_its_model_has(look):
 
 
 def test_a_light_that_is_off_does_not_shine_on_anything():
-    off = {"kind": "lamp", "from": [0.22, -0.4, 0.6], "level": 0}
-    model = loaded(desk(light={"sources": [off, SUN]}))
+    off = {"from": [0.22, -0.4, 0.6], "level": 0}
+    model = loaded(desk(light={"sources": [off, SIDE]}))
     assert model.light_specular[0].max() == 0 and model.light_specular[1].max() > 0.1
+
+
+def test_a_lamp_that_is_switched_off_is_not_there():
+    lamps = [SIDE, {**LAMP, "enabled": False}]
+    model = loaded(desk(light={"sources": lamps}))
+    assert model.nlight == 1 and model.light_pos[0] == pytest.approx(SIDE["from"])
+    assert loaded(desk(light={"sources": [{**one, "enabled": False} for one in lamps]})).nlight == 0

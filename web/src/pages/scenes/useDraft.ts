@@ -4,22 +4,24 @@ import { notify } from "../../state/panel";
 import { forgetDraft, loadScenes, draftKey, sceneNames } from "../../state/scenes";
 import type { SceneFile } from "./catalog";
 import { fileName, find } from "./draft";
+import { lampsOf } from "./light";
 
 export { draftKey };
 const STEPS = 50;
-const HELD = ["drag", "stretch"]; // something is in the hand
+const HELD = ["drag", "stretch", "hang", "aim"]; // something is in the hand
 
 interface State {
   name: string; scene: SceneFile | null; stored: SceneFile | null; revision: string;
   past: SceneFile[]; future: SceneFile[]; tag: string; // what the last step was: more of the same is one step
-  selected: string | null; dirty: boolean; saving: boolean; failed: string;
+  selected: string | null; lamp: number | null; // a thing or a lamp, never both
+  dirty: boolean; saving: boolean; failed: string;
   restored: boolean; // from before, not saved then
   conflict: boolean; // somebody else saved another version
   by: string | null; // the AI app that saved that version, or the one that is shown
   news: boolean; // a version of somebody else came while the page was open, and nothing was done since
 }
 const empty: State = {
-  name: "", scene: null, stored: null, revision: "", past: [], future: [], tag: "", selected: null, dirty: false, saving: false, failed: "",
+  name: "", scene: null, stored: null, revision: "", past: [], future: [], tag: "", selected: null, lamp: null, dirty: false, saving: false, failed: "",
   restored: false, conflict: false, by: null, news: false,
 };
 /** The scene that is edited, saved or not. */
@@ -42,9 +44,9 @@ function kept(name: string): { scene: SceneFile; revision: string } | null {
 }
 /** Shows this scene, and keeps it in the browser while it is not saved. */
 function show(scene: SceneFile, more: Partial<State> = {}) {
-  const { stored, revision, name, selected } = { ...get(), ...more };
+  const { stored, revision, name, selected, lamp } = { ...get(), ...more };
   const dirty = !equal(scene, stored);
-  set({ news: false, ...more, scene, dirty, selected: find(scene, selected) ? selected : null });
+  set({ news: false, ...more, scene, dirty, selected: find(scene, selected) ? selected : null, lamp: lamp !== null && lampsOf(scene)[lamp] ? lamp : null });
   if (!dirty) return forgetDraft(name);
   try { localStorage.setItem(draftKey(name), JSON.stringify({ scene, revision })); } catch { /* storage unavailable */ }
 }
@@ -74,7 +76,8 @@ export const edits = {
       if (!conflict || by !== known) set({ conflict: true, by });
     } else show(found.scene, { stored: found.scene, revision: found.revision, by, news: true, restored: false, conflict: false, past: [...past, scene].slice(-STEPS), future: [], tag: "" });
   },
-  select(id: string | null) { set({ selected: id, tag: "" }); },
+  select(id: string | null) { set({ selected: id, lamp: null, tag: "" }); },
+  selectLamp(lamp: number | null) { set({ selected: null, lamp, tag: "" }); },
 
   /** `tag`: more changes with the same one are undone together, until `settle`. */
   change(step: (scene: SceneFile) => SceneFile, tag = "") {

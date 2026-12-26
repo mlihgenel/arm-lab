@@ -100,7 +100,7 @@ def test_what_can_be_made_freely_is_told(lab):
     assert set(parts["shapes"]) == set(solids.SHAPES)
     assert str(scenefile.MAX_SOLIDS) in parts["limits"]
     assert str(scenefile.MAX_SOLIDS_IN_ALL) in parts["limits"]
-    assert set(told["light"]["kinds"]) == {"daylight", "lamp"}
+    assert "enabled" in told["light"]["sources"] and "daylight" not in json.dumps(told).lower()
     assert str(scenefile.MAX_LIGHTS) in told["light"]["sources"]
     assert "fixed" in told and "color" in told["table"]
     # What stands there as an example is one.

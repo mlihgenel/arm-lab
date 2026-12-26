@@ -342,13 +342,11 @@ def test_the_table_can_have_a_colour():
     assert "color" in problems(changed("table/color", "navy"))["table.color"]
 
 
-def test_a_light_has_defaults_that_suit_its_kind():
-    light = {
-        "sources": [{"kind": "daylight", "from": [1, 1, 1]}, {"kind": "lamp", "from": [0, 1, 1]}]
-    }
-    sun, lamp = parse(changed("light", light)).light.sources
-    assert sun.level == lamp.level == 1 and sun.shadow and sun.width is None
-    assert lamp.width == 60 and lamp.color != sun.color and lamp.to == (0.22, 0, 0)
+def test_a_lamp_needs_only_a_place_and_can_be_off():
+    light = {"sources": [{"from": [0, 1, 1]}, {"from": [1, 1, 1], "enabled": False}]}
+    lamp, off = parse(changed("light", light)).light.sources
+    assert lamp.level == 1 and lamp.shadow and lamp.enabled and not off.enabled
+    assert lamp.width == 60 and lamp.to == (0.22, 0, 0)
     file = parse(changed("light", light))
     assert parse(scenefile.dump(file)) == file
 
@@ -358,21 +356,21 @@ def test_a_light_has_defaults_that_suit_its_kind():
     [
         ({"level": 3}, "level", "0.1 to 2"),
         ({"around": -1}, "around", "0 to 2"),
-        ({"sky": ["#ffffff"]}, "sky.1", "is missing"),
-        ({"sources": [{"kind": "lamp"}]}, "sources.0.from", "is missing"),
-        ({"sources": [{"kind": "laser", "from": [1, 1, 1]}]}, "sources.0.kind", "must be"),
-        ({"sources": [{"kind": "lamp", "from": [1, 1, -1]}]}, "sources.0.from.2", "0.05 to 3"),
+        ({"background": ["#ffffff"]}, "background.1", "is missing"),
+        ({"sources": [{"level": 1}]}, "sources.0.from", "is missing"),
+        ({"sources": [{"kind": "daylight", "from": [1, 1, 1]}]}, "sources.0.kind", "not known"),
+        ({"sources": [{"from": [1, 1, -1]}]}, "sources.0.from.2", "0.05 to 3"),
         (
-            {"sources": [{"kind": "daylight", "from": [1, 1, 1], "width": 30}]},
-            "sources.0.width",
-            "lamp",
+            {"sources": [{"from": [1, 1, 1], "enabled": "perhaps"}]},
+            "sources.0.enabled",
+            "true or false",
         ),
         (
-            {"sources": [{"kind": "lamp", "from": [0.2, 0, 0.05], "to": [0.2, 0, 0.04]}]},
+            {"sources": [{"from": [0.2, 0, 0.05], "to": [0.2, 0, 0.04]}]},
             "sources.0.to",
             "0.05 away",
         ),
-        ({"sources": [{"kind": "lamp", "from": [1, 1, 1]}] * 5}, "sources", "too many"),
+        ({"sources": [{"from": [1, 1, 1]}] * 5}, "sources", "too many"),
     ],
 )
 def test_wrong_light_is_named(light, where, why):

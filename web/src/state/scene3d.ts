@@ -11,9 +11,9 @@ export type Geom = Shape & ({ shape: "box"; size: Three } | { shape: "cylinder";
   | { shape: "mesh"; vertices: number[]; faces: number[] });
 /** What a camera of the simulation sees. `on` the gripper it is in the frame of that link; `right` and `up` are those of its picture. */
 export interface SceneCamera { on: "gripper" | null; pos: Three; right: Three; up: Three; fovy: number; aspect: number | null }
-/** Where light comes from and what it shines on. `width` is the angle of a lamp; without it is daylight, from one direction. Colours are parts of 1. */
+/** Where light comes from and what it shines on. `width` is the angle of a lamp; without it, as in a ready light, it comes from one direction. Colours are parts of 1. */
 export interface LightSource { pos: Three; to: Three; color: Three; shadow: boolean; width: number | null }
-export interface SceneLight { sources: LightSource[]; ambient: Three; sky: [above: string, below: string] }
+export interface SceneLight { sources: LightSource[]; ambient: Three; background: [above: string, below: string] }
 /** `GET /api/scene3d/{name}`: what stays where it is, and what can move. */
 export interface Scene3d {
   scene: string;

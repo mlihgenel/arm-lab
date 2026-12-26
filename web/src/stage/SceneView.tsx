@@ -24,6 +24,9 @@ export function SceneView({ draft, hands, push, label, hint }: Props) {
   const drag = useEffectEvent((...args: Parameters<Hands["drag"]>) => hands.drag(...args));
   const stretch = useEffectEvent((...args: Parameters<Hands["stretch"]>) => hands.stretch(...args));
   const drop = useEffectEvent(() => hands.drop());
+  const lamp = useEffectEvent((...args: Parameters<Hands["lamp"]>) => hands.lamp(...args));
+  const hang = useEffectEvent((...args: Parameters<Hands["hang"]>) => hands.hang(...args));
+  const aim = useEffectEvent((...args: Parameters<Hands["aim"]>) => hands.aim(...args));
 
   useEffect(() => {
     const element = host.current!;
@@ -32,7 +35,7 @@ export function SceneView({ draft, hands, push, label, hint }: Props) {
     void loadRenderer().then((made) => {
       if (!wanted || !made) return;
       made.attach(element);
-      made.edit({ pick: (id) => pick(id), drag: (...to) => drag(...to), stretch: (...to) => stretch(...to), drop: () => drop() });
+      made.edit({ pick: (id) => pick(id), drag: (...to) => drag(...to), stretch: (...to) => stretch(...to), drop: () => drop(), lamp: (index) => lamp(index), hang: (...to) => hang(...to), aim: (...to) => aim(...to) });
       setRenderer(made);
       stop = () => { made.edit(null); made.detach(element); };
     });
@@ -43,7 +46,7 @@ export function SceneView({ draft, hands, push, label, hint }: Props) {
 
   const press = useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey || types(event.target)) return;
-    const way = draft.selected && !event.shiftKey ? renderer?.push(event.key) : null;
+    const way = (draft.selected || draft.lamp !== null) && !event.shiftKey ? renderer?.push(event.key) : null;
     if (way) push(...way);
     else if (event.target !== host.current || !renderer?.key(event.key, event.shiftKey)) return;
     event.preventDefault();

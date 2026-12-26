@@ -1,10 +1,10 @@
-import { DirectionalLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, Scene, SpotLight, type Light, type WebGLRenderer } from "three";
+import { DirectionalLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, Scene, SpotLight, type Fog, type Light, type WebGLRenderer } from "three";
 import { expect, test } from "vitest";
 import type { SceneLight } from "../../state/scene3d";
 import { Look, LOOKS } from "./look";
 
 const light: SceneLight = {
-  ambient: [0.2, 0.2, 0.2], sky: ["#ffffff", "#000000"],
+  ambient: [0.2, 0.2, 0.2], background: ["#ffffff", "#000000"],
   sources: [
     { pos: [0.2, 1, 1], to: [0.2, 0, 0], color: [0.6, 0.6, 0.6], shadow: true, width: null },
     { pos: [0.3, 0, 0.5], to: [0.3, 0.1, 0], color: [0.4, 0.2, 0.1], shadow: false, width: 60 },
@@ -65,6 +65,27 @@ test("it stays when the panel gets dark, and shadows end with the graphics", () 
   expect(on().some(({ castShadow }) => castShadow)).toBe(false);
   look.shadows(1024);
   expect(on()[0]!.castShadow).toBe(true);
+});
+
+test("a lamp that is pulled keeps its light and its shadow, it only moves", () => {
+  const { look, on } = stage();
+  look.setLight(light);
+  const before = on();
+  look.setLight({ ...light, sources: light.sources.map((one) => ({ ...one, pos: [0.1, 0.2, 0.7] })) });
+  expect(on()).toEqual(before); // making new ones for every step of the hand would be slow
+  expect(on()[1]).toBe(before[1]);
+  expect(on()[1]!.position.toArray()).toEqual([0.1, 0.7, -0.2]);
+});
+
+test("from far away the table is not in the mist, and near it all is as before", () => {
+  const { scene, look } = stage();
+  const { near, far } = scene.fog as Fog;
+  look.clear(2.5);
+  expect((scene.fog as Fog).near).toBeGreaterThan(3); // the far edge of a table
+  look.set("dark");
+  expect((scene.fog as Fog).near).toBeGreaterThan(3);
+  look.clear(0);
+  expect(scene.fog).toMatchObject({ near, far });
 });
 
 test("more light is brighter", () => {

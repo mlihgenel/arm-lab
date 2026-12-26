@@ -90,10 +90,10 @@ CUSTOM_EXAMPLES = [
 LIGHT_EXAMPLE = {
     "level": 1,
     "around": 0.6,
-    "sky": ["#dfe8f5", "#8f9bb0"],
+    "background": ["#dfe3e8", "#8f949c"],
     "sources": [
-        {"kind": "daylight", "from": [0.9, 0.9, 0.8], "level": 0.8, "color": "#ffe2bd"},
-        {"kind": "lamp", "from": [0.3, -0.4, 0.6], "to": [0.2, 0, 0], "width": 50, "level": 0.6},
+        {"from": [0.5, 0.6, 0.9], "width": 90, "level": 0.8, "color": "#ffe2bd"},
+        {"from": [0.3, -0.4, 0.6], "to": [0.2, 0, 0], "width": 50, "level": 0.6},
     ],
 }
 
@@ -232,13 +232,11 @@ def _shapes() -> dict[str, Any]:
             "Every level is 1 as in the studio, 0 is none and 2 is a lot.",
             "level": "0.1 to 2, everything together",
             "around": "0 to 2, light from all sides: little of it makes dark shadows",
-            "sky": "the colours behind the table: [above, below]",
-            "sources": f"At most {scenefile.MAX_LIGHTS}. from is where the light comes from, to is "
-            "what it shines on, both [x, y, z]. Also level, color and shadow (true or false).",
-            "kinds": {
-                "daylight": "from one direction, the same everywhere; low is evening or morning",
-                "lamp": "hangs at from and lights a circle; width is its angle, 5 to 120 degrees",
-            },
+            "background": "the colours behind the table: [above, below]",
+            "sources": f"Lamps, at most {scenefile.MAX_LIGHTS}. A lamp hangs at from and shines at "
+            "to, both [x, y, z], and lights a circle: width is its angle, 5 to 120 degrees, or 60. "
+            "Also level, color, shadow and enabled: false switches it off and keeps it. There is "
+            "only artificial light: the arm works in a room.",
             "example": LIGHT_EXAMPLE,
         },
         "camera_from": ["behind", "side", "top"],

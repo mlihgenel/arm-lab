@@ -20,7 +20,7 @@ Building a simulated scene
 A scene is one table with objects, containers and one task: put this object in that container. \
 An object need not be a ready-made shape: build a key, a tool, a letter or a toy from parts, as \
 simple as they can be to still look like it. What is in the way is an object with fixed. The \
-colour of the table and the light are yours too: daylight or lamps, from where, how strong.
+colour of the table and the light are yours too: lamps, where they hang, how strong, on or off.
 
 What cannot be built is anything that moves in itself, such as a drawer, a door or scissors that \
 open, and anything soft or liquid. When somebody wants that, say it first, offer at most one scene \

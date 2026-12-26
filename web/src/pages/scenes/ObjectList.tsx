@@ -12,6 +12,7 @@ const ICONS: Record<string, LucideIcon> = { box: Box, cylinder: Cylinder, sphere
 
 export function ObjectList({ scene }: { scene: SceneFile }) {
   const selected = useDraft((draft) => draft.selected);
+  const lamp = useDraft((draft) => draft.lamp);
   const [adding, setAdding] = useState(false);
   const put = (shape: (typeof SHAPES)[number]) => {
     const made = add(scene, shape);
@@ -23,7 +24,7 @@ export function ObjectList({ scene }: { scene: SceneFile }) {
   return (
     <Panel title={words.objects} tone="glass" collapsible>
       <div className={css.list}>
-        <button type="button" aria-pressed={selected === null} className={css.row} onClick={() => edits.select(null)}>{words.scene}</button>
+        <button type="button" aria-pressed={selected === null && lamp === null} className={css.row} onClick={() => edits.select(null)}>{words.scene}</button>
         {[...scene.objects, ...scene.containers].map(({ id, shape }) => {
           const Icon = ICONS[shape]!;
           const role = scene.task.put === id ? words.moved : scene.task.in === id ? words.target : null;

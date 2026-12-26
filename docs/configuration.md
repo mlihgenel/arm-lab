@@ -141,17 +141,17 @@ parts are one stiff object, up to 32 in an object and 160 in a scene.
 light:
   level: 0.8
   around: 0.4
-  sky: ["#dfe8f5", "#8f9bb0"]
+  background: ["#dfe3e8", "#8f949c"]
   sources:
-    - {kind: daylight, from: [0.9, 0.9, 0.9], level: 0.7, color: "#fff1dc"}
-    - {kind: lamp, from: [0.25, -0.5, 0.7], to: [0.2, 0, 0], width: 60, level: 1, shadow: false}
+    - {from: [0.25, -0.5, 0.7], to: [0.2, 0, 0], width: 60, level: 1, color: "#fff1dc"}
+    - {from: [0.5, 0.6, 0.9], width: 90, level: 0.6, shadow: false, enabled: false}
 ```
 
 - `level` (0.1 to 2) is for everything, `around` (0 to 2) for the light from all sides; 1 is as in
-  `studio`. `sky` is what is behind the table, above and below.
-- `sources` are up to four lights. `daylight` comes from the direction of `from` and is the same
-  everywhere; a `lamp` hangs at `from`, shines at `to` and lights a circle, `width` degrees wide. `level`
-  (0 to 2), `color` and `shadow` are its own.
+  `studio`. `background` is what is behind the table, above and below.
+- `sources` are up to four lamps. A lamp hangs at `from`, shines at `to` and lights a circle, `width`
+  degrees wide (5 to 120). `level` (0 to 2), `color` and `shadow` are its own. `enabled: false` switches it
+  off and keeps it in the file.
 
 The **Scenes** page makes a scene in three steps, lists the scenes, copies them and moves them to the trash
 (`scenes/.trash`). **Edit** opens a scene in the

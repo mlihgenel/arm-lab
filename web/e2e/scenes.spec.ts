@@ -62,6 +62,23 @@ test("the light and what is made of parts are changed and saved, also on a phone
   await page.getByText("You have control").waitFor();
   await page.goto(`http://127.0.0.1:${agent.port}/#/scenes/edit/workbench`);
   const canvas = page.locator("canvas");
+  /** Where the mark of the chosen lamp is on the page: the highest orange in the picture. */
+  const lampHead = async () => {
+    const { x, y, width, height } = (await canvas.boundingBox())!;
+    const clip = { x: x + width * 0.3, y: y + 100, width: width * 0.4, height: height - 200 };
+    const at = await page.evaluate(async (data) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (one) => one.charCodeAt(0))]));
+      const paint = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+      paint.drawImage(image, 0, 0);
+      const { data: pixels } = paint.getImageData(0, 0, image.width, image.height);
+      for (let n = 0; n < pixels.length; n += 4) {
+        const row = [0, 4, 8, 12, 16, 20].every((next) => pixels[n + next]! > 220 && pixels[n + next + 1]! > 110 && pixels[n + next + 1]! < 175 && pixels[n + next + 2]! < 95);
+        if (row) return [(n / 4) % image.width, Math.floor(n / 4 / image.width)] as const;
+      }
+      return null;
+    }, (await page.screenshot({ clip, scale: "css" })).toString("base64"));
+    return at && { x: clip.x + at[0] + 3, y: clip.y + at[1] + 12 };
+  };
   const bright = async () => {
     const shot = (await canvas.screenshot()).toString("base64");
     return page.evaluate(async (data) => {
@@ -80,8 +97,18 @@ test("the light and what is made of parts are changed and saved, also on a phone
   await level.fill("30");
   await expect.poll(bright).toBeLessThan(before * 0.7);
   await page.getByRole("button", { name: "Add a lamp" }).click();
-  await page.getByLabel("Comes from").fill("90");
-  await expect(page.getByText("left, 90°")).toBeVisible();
+  // It is pulled in the view: the mouse takes it by its head, which the view brought into the picture.
+  const height = page.getByLabel("Above the table");
+  await expect(height).toHaveValue("50");
+  await expect.poll(lampHead).not.toBeNull();
+  const head = await lampHead();
+  await page.mouse.move(head!.x, head!.y);
+  await page.mouse.down();
+  await page.mouse.move(head!.x, head!.y + 60, { steps: 4 });
+  await page.mouse.up();
+  await expect(height).not.toHaveValue("50");
+  await page.getByRole("switch", { name: "Lamp 4 is on" }).uncheck();
+  await expect(page.getByRole("checkbox", { name: "On", exact: true })).not.toBeChecked();
   await page.getByRole("group", { name: "Contents" }).getByRole("button", { name: /^hammer/ }).click();
   await expect(page.getByText(/^Made of 3 parts/)).toBeVisible();
   await page.getByLabel("Longest side").fill("15");
@@ -92,6 +119,6 @@ test("the light and what is made of parts are changed and saved, also on a phone
   await expect(level).toHaveValue("30");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await level.scrollIntoViewIfNeeded();
-  await page.getByRole("button", { name: "Add a lamp" }).click(); // the fourth
+  await expect(page.getByRole("switch", { name: "Lamp 4 is on" })).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Add a lamp" })).toBeDisabled();
 });

@@ -5,21 +5,13 @@ import { Button, Field, NumberField, Panel, Segmented } from "../../ui";
 import { CONTAINERS, LARGEST, MATERIALS, OBJECTS, SMALLEST, TABLE, type ContainerPart, type Material, type SceneFile, type Size, type ThingPart, type View } from "./catalog";
 import { areaSize, change, farAway, find, isArea, mid, nameProblem, remove, rename, scaled, typed, unfinished, where, withArea, withFixed, withTable, withTask } from "./draft";
 import css from "./Editor.module.css";
+import { Length } from "./Length";
 import { LightPanel } from "./LightPanel";
 import { sizeOf } from "./solids";
 import { edits } from "./useDraft";
 
 const words = text.editor;
-const cm = (metres: number) => Math.round(metres * 1e4) / 100;
-const metres = (centimetres: number) => Math.round(centimetres * 100) / 1e4;
 const options = (labels: Record<string, string>) => Object.entries(labels).map(([value, label]) => ({ value, label }));
-
-interface LengthProps { label: string; value: number; from: number; to: number; tag: string; set: (scene: SceneFile, metres: number) => SceneFile }
-/** A length in centimetres. What is out of range is not taken over. */
-const Length = ({ label, value, from, to, tag, set }: LengthProps) => (
-  <NumberField label={label} unit="cm" step={0.1} value={cm(value)} min={cm(from)} max={cm(to)}
-    onChange={(next) => { if (next !== null && next !== cm(value)) edits.change((scene) => set(scene, metres(next)), tag); }} />
-);
 
 function Name({ scene, id }: { scene: SceneFile; id: string }) {
   const [name, setName] = useState(id);

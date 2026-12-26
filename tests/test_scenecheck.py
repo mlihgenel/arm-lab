@@ -382,14 +382,14 @@ def test_a_light_that_shows_nothing_warns(light, word):
 
 
 @pytest.mark.parametrize("level, dark", [(0.7, False), (0.2, True)])
-def test_a_dark_table_in_the_evening_is_not_too_dark_while_its_things_are_seen(level, dark):
-    lamp = {"kind": "lamp", "from": [0.25, 0.55, 0.5], "level": 1.2, "color": "#ffb469"}
+def test_a_dark_table_under_one_lamp_is_not_too_dark_while_its_things_are_seen(level, dark):
+    lamp = {"from": [0.25, 0.55, 0.5], "level": 1.2, "color": "#ffb469"}
 
-    def evening(data):
+    def one_lamp(data):
         data["table"] = {"size": [0.9, 0.9], "material": "felt", "color": "#101812"}
         data["light"] = {"level": level, "around": 0.35, "sources": [lamp]}
 
-    assert (("light", None) in problems(evening)) is dark
+    assert (("light", None) in problems(one_lamp)) is dark
 
 
 def test_what_was_built_is_shown_from_near():

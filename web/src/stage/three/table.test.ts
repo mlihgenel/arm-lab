@@ -121,7 +121,7 @@ test("a built-in table asks for no picture", () => {
 });
 
 test("the table of a scene with its own light keeps its colour in the dark look", () => {
-  const light = { sources: [], ambient: [1, 1, 1] as [number, number, number], sky: ["#ffffff", "#ffffff"] as [string, string] };
+  const light = { sources: [], ambient: [1, 1, 1] as [number, number, number], background: ["#ffffff", "#ffffff"] as [string, string] };
   const table = new Table({ ...scene, light });
   const color = () => ((table.root.getObjectByName("table")!.children[0] as Mesh).material as MeshStandardMaterial[])[4]!.color.getHexString();
   table.setLook("dark");

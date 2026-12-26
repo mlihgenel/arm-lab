@@ -101,7 +101,7 @@ def shapes() -> dict[str, Any]:
             "most": scenefile.MAX_LIGHTS,
             "to": scenefile.LIT,
             "width": scenefile.LAMP_WIDTH,
-            "colors": scenefile.LIGHT_COLORS,
+            "color": scenefile.LAMP_COLOR,
             "source": scenelook.SOURCE,
             "around": scenelook.AROUND,
         },

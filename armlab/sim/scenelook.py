@@ -26,7 +26,9 @@ MATERIALS = {"oak": "#c8a47a", "white": "#e6e6e4", "felt": "#4f6f64", "steel": "
 _SHINE = {"oak": (0.12, 0.3), "white": (0.25, 0.5), "felt": (0, 0), "steel": (0.5, 0.6)}
 _SHADOW_PIXELS, _SHADOW_HALF_M = 4096, 0.6
 _EDGE_SAMPLES = 8  # for each pixel: smooth edges
-_SUN_M = 1.8  # daylight has only a direction; the picture of its shadow is taken from here
+_KEY_M = (
+    1.8  # the light of a look has only a direction; the picture of its shadow is taken from here
+)
 SOURCE, AROUND = 0.7, 0.33  # what level 1 means, about as in the studio
 _HEADLIGHT = 0.06  # moves with the camera
 _SPECULAR = 0.25
@@ -85,14 +87,14 @@ class Source:
     to: tuple[float, float, float]
     color: tuple[float, float, float]
     shadow: bool
-    width: float | None = None  # of a lamp, in degrees; None: daylight
+    width: float | None = None  # of a lamp, in degrees; None: that of a look, the same everywhere
 
 
 @dataclass(frozen=True)
 class Shown:
     sources: tuple[Source, ...]
     ambient: tuple[float, float, float]
-    sky: tuple[str, str]  # above, below
+    background: tuple[str, str]  # above, below
 
 
 def _three(text: str) -> tuple[float, float, float]:
@@ -126,12 +128,15 @@ def shown(name: str, light: Light | None) -> Shown:
         sources = [
             Source(one.start, one.to, color, one.shadow, one.width)
             for one in light.sources
+            if one.enabled
             for color in [_by(_parts(one.color), SOURCE * one.level)]
         ]
     ambient = _three(look.ambient) if light.around is None else (AROUND * light.around,) * 3
-    dim = min(1.0, light.level)  # nothing is brighter than a white sky
+    dim = min(1.0, light.level)  # nothing is brighter than white
     # From the written colour, as the panel does: both round the same number.
-    above, below = light.sky or (_hex(_by(_parts(_hex(_three(part))), dim)) for part in look.sky)
+    above, below = light.background or (
+        _hex(_by(_parts(_hex(_three(part))), dim)) for part in look.sky
+    )
     lit = tuple(replace(one, color=_by(one.color, light.level)) for one in sources)
     return Shown(lit, _by(ambient, light.level), (above, below))
 
@@ -160,7 +165,7 @@ def _add_source(world: ET.Element, source: Source, level: float) -> None:
     far = math.hypot(*way)
     pos, kind = source.pos, {"directional": "true"}
     if source.width is None:
-        x, y, z = (b - _SUN_M * part / far for part, b in zip(way, source.to, strict=True))
+        x, y, z = (b - _KEY_M * part / far for part, b in zip(way, source.to, strict=True))
         pos = (x, y, z)
     else:
         half = source.width / 2
@@ -198,7 +203,7 @@ def add_light_and_sky(root: ET.Element, name: str, light: Light | None = None) -
         _add_light(world, look.fill, look.fill_color, shadow=False)
     else:
         found, moving = _add_own_light(world, name, light)
-        above, below = (_text(_parts(part)) for part in found.sky)
+        above, below = (_text(_parts(part)) for part in found.background)
         ambient = _text(found.ambient)
     sky = {"type": "skybox", "builtin": "gradient", "rgb1": above, "rgb2": below}
     ET.SubElement(asset, "texture", **sky, width="256", height="256")

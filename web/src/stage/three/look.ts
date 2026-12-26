@@ -19,22 +19,25 @@ const WITHOUT_STUDIO = 1.5; // more light from the sky then
 const FULL = Math.PI; // so bright shows a colour as it is
 const CURVE = 1.6;
 const AROUND = { hemi: 2.4, env: 0.5 }; // for what comes from all sides
-const DAY_M = 1.4;
+const [MIST_M, MIST_DEEP_M] = [1.3, 1.9]; // where the floor begins to fade
+const READY_M = 1.4; // that of a look comes from one direction, not from a place
 
-/** One light of a scene; the arm has z up and the stage y. */
-function lit({ pos, to, color, width }: LightSource): DirectionalLight | SpotLight {
-  const most = Math.max(...color, 1e-6);
-  const tint = new Color().setRGB(color[0] / most, color[1] / most, color[2] / most, SRGBColorSpace);
-  const strong = FULL * most ** CURVE;
-  const light = width === null ? new DirectionalLight(tint, strong) : new SpotLight(tint, strong, 0, (width * Math.PI) / 360, 0.7, 0);
-  light.target.position.set(to[0], to[2], -to[1]);
-  light.position.set(pos[0], pos[2], -pos[1]);
-  if (light instanceof DirectionalLight) {
-    light.position.sub(light.target.position).setLength(DAY_M).add(light.target.position);
-    Object.assign(light.shadow.camera, { left: -0.7, right: 0.7, top: 0.7, bottom: -0.7, near: 0.1, far: 3 });
-  } else Object.assign(light.shadow.camera, { near: 0.03, far: 5 });
+/** One light of a scene. */
+function lit({ width }: LightSource): DirectionalLight | SpotLight {
+  const light = width === null ? new DirectionalLight() : new SpotLight(0xffffff, 1, 0, 1, 0.7, 0);
+  Object.assign(light.shadow.camera, width === null ? { left: -0.7, right: 0.7, top: 0.7, bottom: -0.7, near: 0.1, far: 3 } : { near: 0.03, far: 5 });
   Object.assign(light.shadow, { radius: 3, bias: -0.0004, normalBias: 0.002 });
   return light;
+}
+/** It is as the scene says; the arm has z up and the stage y. */
+function set(light: DirectionalLight | SpotLight, { pos, to, color, width }: LightSource) {
+  const most = Math.max(...color, 1e-6);
+  light.color.setRGB(color[0] / most, color[1] / most, color[2] / most, SRGBColorSpace);
+  light.intensity = FULL * most ** CURVE;
+  if (light instanceof SpotLight) light.angle = (width! * Math.PI) / 360;
+  light.target.position.set(to[0], to[2], -to[1]);
+  light.position.set(pos[0], pos[2], -pos[1]);
+  if (light instanceof DirectionalLight) light.position.sub(light.target.position).setLength(READY_M).add(light.target.position);
 }
 
 /** Soft light from all around, made of a few bright walls: no picture file is needed. */
@@ -74,6 +77,7 @@ export class Look {
   private own: { light: SceneLight; lamps: (DirectionalLight | SpotLight)[] } | null = null;
   private sharp = 0; // pixels of a shadow
   private theme: Theme = "light";
+  private readonly fog = new Fog(0, MIST_M, MIST_M + MIST_DEEP_M);
   private grid: GridHelper | null = null;
   private readonly plane: Mesh;
   private table = false;
@@ -99,10 +103,16 @@ export class Look {
   setLight(light: SceneLight | null) {
     if (light === (this.own?.light ?? null)) return;
     const { own, scene } = this;
-    const lamps = (light?.sources ?? []).map(lit);
+    const sources = light?.sources ?? [];
+    // While one is pulled they stay: new ones would need new shadows for every step.
+    const same = own?.lamps.length === sources.length && own.lamps.every((lamp, n) => lamp instanceof SpotLight === (sources[n]!.width !== null));
+    const lamps = same ? own.lamps : sources.map(lit);
     this.own = light && { light, lamps };
-    for (const lamp of own?.lamps ?? []) { scene.remove(lamp, lamp.target); lamp.dispose(); }
-    for (const lamp of lamps) scene.add(lamp, lamp.target);
+    if (!same) {
+      for (const lamp of own?.lamps ?? []) { scene.remove(lamp, lamp.target); lamp.dispose(); }
+      for (const lamp of lamps) scene.add(lamp, lamp.target);
+    }
+    lamps.forEach((lamp, n) => set(lamp, sources[n]!));
     this.shine();
     this.shadows(this.sharp);
   }
@@ -137,7 +147,8 @@ export class Look {
     this.unlit.color.setHex(look.bg);
     this.gl.toneMappingExposure = look.exposure;
     scene.background = new Color(look.bg);
-    scene.fog = new Fog(look.bg, 1.3, 3.2);
+    scene.fog = this.fog;
+    this.fog.color.setHex(look.bg);
     scene.environment?.dispose();
     scene.environment = this.rich ? this.studio(theme) : null;
     this.shine();
@@ -149,6 +160,12 @@ export class Look {
   }
 
   private studio(theme: Theme) { return studioLight(this.gl, theme); }
+
+  /** From so far away one still sees the table: the edge of the floor fades behind it. */
+  clear(distance: number) {
+    this.fog.near = Math.max(MIST_M, distance + 0.8);
+    this.fog.far = this.fog.near + MIST_DEEP_M;
+  }
 
   /** The solid arm, see-through or not. */
   thin(yes: boolean) {
