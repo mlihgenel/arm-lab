@@ -15,7 +15,7 @@ from armlab.assistant import instructions, scenes
 from armlab.assistant.keys import Key
 from armlab.assistant.registry import Registry
 from armlab.jobs.manager import Refused
-from armlab.sim import scenefile
+from armlab.sim import scenefile, solids
 from armlab.sim.scenestore import SceneStore
 from armlab.web.app import create_app
 from tests.test_web_app import FakeWorker
@@ -94,6 +94,36 @@ def test_the_example_can_be_done(lab):
     assert scenecheck.check(example)["problems"] == []
 
 
+def test_what_can_be_made_freely_is_told(lab):
+    told = lab[0]("scene_shapes", access="look")["result"]
+    parts = told["parts_of_a_custom_object"]
+    assert set(parts["shapes"]) == set(solids.SHAPES)
+    assert str(scenefile.MAX_SOLIDS) in parts["limits"]
+    assert str(scenefile.MAX_SOLIDS_IN_ALL) in parts["limits"]
+    assert set(told["light"]["kinds"]) == {"daylight", "lamp"}
+    assert str(scenefile.MAX_LIGHTS) in told["light"]["sources"]
+    assert "fixed" in told and "color" in told["table"]
+    # What stands there as an example is one.
+    data = {**DESK, "light": told["light"]["example"], "objects": told["custom_examples"]}
+    data["task"] = {**DESK["task"], "put": told["custom_examples"][0]["id"]}
+    made = scenefile.validate(data)
+    assert made.light.sources and all(part.parts for part in made.objects)
+
+
+def test_the_examples_of_custom_objects_can_be_held(lab):
+    pytest.importorskip("mujoco")
+    from armlab.sim import scenecheck
+
+    told = lab[0]("scene_shapes")["result"]
+    for thing in told["custom_examples"]:
+        data = json.loads(json.dumps(told["example"]))
+        data["containers"][0]["inner"] = [0.16, 0.14]
+        data["objects"] = [{**thing, "start": {"x": 0.22, "y": -0.08}}]
+        data["task"]["put"] = thing["id"]
+        found = scenecheck.check(scenefile.validate(data))
+        assert found["problems"] == [], thing["id"]
+
+
 def test_the_list_tells_whose_scene_it_is_and_whether_it_can_be_used(lab, store):
     ask, _ = lab
     ask("scene_save", name="desk", scene=DESK)
@@ -135,6 +165,12 @@ def test_the_check_is_short_and_shows_a_picture(lab, store):
     assert reply["image"] == {"mime": "image/jpeg", "data": "QUJD"}
     assert reply["link"] == "/#/scenes" and checker.asked == [{"scene": DESK}]
     assert not list(store.folder.glob("*.yaml"))  # it saves nothing
+
+
+def test_what_was_built_of_parts_is_shown_from_near(lab):
+    ask, checker = lab
+    checker.report = {**REPORT, "closer": "TkVBUg=="}
+    assert ask("scene_check", scene=DESK)["image"]["data"] == "TkVBUg=="
 
 
 def test_a_check_without_a_place_or_a_picture(lab):

@@ -9,6 +9,7 @@ Adapted from hashtag-robotics-app (fcb8e7c), with permission of its author.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections import defaultdict
@@ -214,8 +215,15 @@ def _look(sim: Any) -> str | None:
     file = sim["file"] if isinstance(sim["file"], dict) else {}
     table = file.get("table") if isinstance(file.get("table"), dict) else {}
     look, material = file.get("look"), table.get("material")
-    known = all(isinstance(word, str) and word for word in (look, material))
-    return f"{look} light on {material}" if known else None
+    if not all(isinstance(word, str) and word for word in (look, material)):
+        return None
+    color = table.get("color")
+    on = color if isinstance(color, str) and color else material
+    if (own := file.get("light")) is None:
+        return f"{look} light on {on}"
+    # It has no name: a few letters tell two apart.
+    text = json.dumps([look, own], sort_keys=True, default=str)
+    return f"own light {hashlib.sha256(text.encode()).hexdigest()[:4]} on {on}"
 
 
 def _looks(side: dict[str, Any]) -> str | None:

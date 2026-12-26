@@ -143,12 +143,12 @@ at once and 60 a minute (429); `arm_stop` is not counted and never waits for oth
 | POST | `/api/assistant/keys/{id}/delete` | Delete a key; 404 when it is no longer there |
 | GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
-| POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed` and `picture` (JPEG, base64). A newer check ends the one before (409); 503 without MuJoCo |
+| POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed`, `picture` (JPEG, base64) and `closer` (the same with near views of objects made of parts, or null). A newer check ends the one before (409); 503 without MuJoCo |
 | GET | `/api/scenes/{name}` | `{name, builtin, scene, revision, made_by}`; 404 unknown, 422 a file that cannot be used |
 | POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
 | POST | `/api/scenes/{name}/copy` | A copy under a free name, also of a built-in scene: `{name, revision}` |
 | POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |
-| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, and what its `cameras` see, for drawing it in the browser |
+| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, what its `cameras` see and, unless it is plain `studio`, its `light` (`sources`, `ambient`, `sky`), for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape

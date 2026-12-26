@@ -1,0 +1,38 @@
+# Everything that is not a ready-made shape: objects of parts, one in the way, colour and light.
+version: 1
+title: Workbench
+look: workshop
+light:
+  level: 1.1
+  around: 0.7
+  sky: ["#dfe8f5", "#8f9bb0"]
+  sources:
+    - {kind: daylight, from: [0.9, 0.9, 0.9], level: 0.7}
+    - {kind: lamp, from: [0.25, -0.5, 0.7], to: [0.2, -0.05, 0], width: 70, level: 0.6, shadow: false}
+table: {size: [0.9, 0.9], material: steel, color: "#41566b"}
+objects:
+  - id: hammer
+    shape: custom
+    parts:
+      - {shape: box, size: [0.10, 0.016, 0.018], at: [0, 0, 0.01], color: "#a5713f"}
+      - {shape: cylinder, size: [0.022, 0.022, 0.05], at: [0.058, 0, 0.011], turn: [90, 0, 0]}
+      - {shape: wedge, size: [0.02, 0.02, 0.02], at: [0.058, -0.034, 0.011], turn: [0, 0, -90]}
+    mass: 0.06
+    color: "#6b7480"
+    start: {x: [0.18, 0.25], y: [-0.10, -0.02], turn: [-20, 20]}
+  - id: key
+    shape: custom
+    parts:
+      - {shape: ring, size: [0.03, 0.03, 0.012], wall: 0.006}
+      - {shape: box, size: [0.045, 0.008, 0.012], at: [0.036, 0, 0]}
+      - {shape: box, size: [0.006, 0.012, 0.012], at: [0.052, 0.008, 0]}
+    mass: 0.02
+    color: "#c9a227"
+    start: {x: 0.31, y: 0.05, turn: 40}
+  - {id: cone, shape: cone, start: {x: 0.12, y: -0.22, turn: 0}}
+  - {id: ramp, shape: wedge, start: {x: 0.22, y: -0.24, turn: 60}}
+  - {id: sign, shape: triangle, start: {x: 0.34, y: -0.18, turn: 15}}
+  - {id: wall, shape: box, size: [0.02, 0.14, 0.05], color: "#b5483a", fixed: true, start: {x: 0.40, y: 0.05, turn: 10}}
+containers:
+  - {id: box, shape: bin, inner: [0.16, 0.14], height: 0.04, at: [0.20, 0.19]}
+task: {put: hammer, in: box, text: "Put the hammer in the box"}

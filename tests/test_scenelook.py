@@ -17,10 +17,38 @@ MATERIALS = typing.get_args(scenefile.Table.model_fields["material"].annotation)
 LOOKS = [name for name in scenelook.LOOKS]
 
 
-def desk(look="studio", material="oak"):
+def desk(look="studio", material="oak", light=None, color=None):
     data = scenefile.content(DESK)
     data["look"], data["table"]["material"] = look, material
+    if light is not None:
+        data["light"] = light
+    if color is not None:
+        data["table"]["color"] = color
     return scenefile.validate(data)
+
+
+def loaded(file):
+    mujoco = pytest.importorskip("mujoco")
+    return mujoco.MjModel.from_xml_string(scenebuild.build_user_scene_xml(file))
+
+
+def drawn(file, camera="top"):
+    """What a camera sees."""
+    mujoco = pytest.importorskip("mujoco")
+    model = loaded(file)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    try:
+        renderer = mujoco.Renderer(model, 240, 320)
+    except Exception as exc:  # no screen, as on a server
+        pytest.skip(f"nothing can be drawn here: {exc}")
+    with renderer:
+        renderer.update_scene(data, camera=camera)
+        return renderer.render().astype(int)
+
+
+SUN = {"kind": "daylight", "from": [0.22, 1.0, 1.0]}
+LAMP = {"kind": "lamp", "from": [0.22, 0.0, 0.6], "width": 30}
 
 
 def test_there_is_a_light_for_every_look_and_a_surface_for_every_material():
@@ -60,21 +88,10 @@ def test_the_built_in_scenes_keep_their_arm():
 
 
 def test_every_look_and_material_gives_another_picture():
-    mujoco = pytest.importorskip("mujoco")
     np = pytest.importorskip("numpy")
     pictures = {}
     for look, material in [*((n, "oak") for n in LOOKS), *(("studio", n) for n in MATERIALS)]:
-        file = desk(look, material)
-        model = mujoco.MjModel.from_xml_string(scenebuild.build_user_scene_xml(file))
-        data = mujoco.MjData(model)
-        mujoco.mj_forward(model, data)
-        try:
-            renderer = mujoco.Renderer(model, 240, 320)
-        except Exception as exc:  # no screen, as on a server
-            pytest.skip(f"nothing can be drawn here: {exc}")
-        with renderer:
-            renderer.update_scene(data, camera="top")
-            pictures[look, material] = renderer.render().astype(int)
+        pictures[look, material] = drawn(desk(look, material))
     for (one, a), (other, b) in itertools.combinations(pictures.items(), 2):
         assert np.abs(a - b).mean() > 5, (one, other)
     for name, picture in pictures.items():
@@ -133,3 +150,121 @@ def test_the_surfaces_are_the_ones_that_the_tool_makes(tmp_path):
             cv2.imread(str(folder / file.name)).astype(int) for folder in (file.parent, tmp_path)
         )
         assert np.abs(a - b).max() <= 1, file.name  # rounding may differ between computers
+
+
+# ---------------------------------------------------------------- a light of its own
+
+
+def test_a_light_of_its_own_takes_the_place_of_that_of_the_look():
+    model = loaded(desk("dusk", light={"sources": [SUN, {**LAMP, "shadow": False}]}))
+    assert model.nlight == 2
+    assert list(model.light_castshadow) == [1, 0]
+    sun, lamp = model.light_dir
+    assert sun == pytest.approx([0, -(2**-0.5), -(2**-0.5)], abs=1e-6)
+    assert lamp == pytest.approx([0, 0, -1], abs=1e-6)
+    assert model.light_cutoff[1] == 15  # half of its width
+    assert model.light_pos[1] == pytest.approx(LAMP["from"])
+    dusk = [float(part) for part in scenelook.LOOKS["dusk"].ambient.split()]
+    assert list(model.vis.headlight.ambient) == pytest.approx(dusk)
+
+
+def test_only_a_level_makes_the_look_darker():
+    full, half = loaded(desk("workshop")), loaded(desk("workshop", light={"level": 0.5}))
+    assert half.nlight == full.nlight == 2
+    assert half.light_diffuse == pytest.approx(full.light_diffuse / 2, abs=1e-6)
+    assert list(half.vis.headlight.ambient) == pytest.approx(
+        [part / 2 for part in full.vis.headlight.ambient], abs=1e-6
+    )
+    assert half.light_dir == pytest.approx(full.light_dir)
+
+
+def test_one_is_about_as_bright_as_the_studio():
+    studio = drawn(desk()).mean()
+    own = drawn(desk(light={"sources": [{"kind": "daylight", "from": [0.9, 0.5, 1.5]}]})).mean()
+    assert own == pytest.approx(studio, rel=0.15)
+
+
+def test_the_light_comes_from_where_it_is_said():
+    """The mug throws its shadow away from the light."""
+    np = pytest.importorskip("numpy")
+    middle = {}
+    for name, side in (("left", 1.0), ("right", -1.0)):
+        sun = {"kind": "daylight", "from": [0.3, side, 0.8]}
+        light = {"around": 0.3, "sources": [sun]}
+        with_shadow = drawn(desk(light=light, material="white"))
+        light = {"around": 0.3, "sources": [{**sun, "shadow": False}]}
+        darker = drawn(desk(light=light, material="white")) - with_shadow
+        middle[name] = np.argwhere(darker.sum(axis=2) > 60).mean(axis=0)
+    assert abs(middle["left"] - middle["right"]).max() > 10
+
+
+def test_a_lamp_lights_a_circle_and_a_level_makes_it_brighter():
+    np = pytest.importorskip("numpy")
+    off = drawn(desk(light={"around": 0.5, "sources": []}))
+    narrow = drawn(desk(light={"around": 0.5, "sources": [LAMP]}))
+    wide = drawn(desk(light={"around": 0.5, "sources": [{**LAMP, "width": 80}]}))
+    bright = drawn(desk(light={"around": 0.5, "sources": [{**LAMP, "level": 2}]}))
+    lit = [(np.abs(one - off).sum(axis=2) > 30).mean() for one in (narrow, wide)]
+    assert 0 < 2 * lit[0] < lit[1]
+    assert off.mean() < narrow.mean() < bright.mean()
+
+
+def test_the_light_of_a_lamp_is_round():
+    """Light is worked out at the corners of a surface: with few of them it would be a star."""
+    np = pytest.importorskip("numpy")
+    lamp = {**LAMP, "from": [0.28, -0.3, 0.5], "to": [0.28, -0.3, 0], "width": 40}
+    off = drawn(desk(material="white", light={"around": 0.4, "sources": []}))
+    lit = drawn(desk(material="white", light={"around": 0.4, "sources": [lamp]}))
+    more = (lit - off).sum(axis=2)
+    y, x = np.nonzero(more > 0.4 * np.percentile(more, 99))
+    far = np.hypot(x - np.median(x), y - np.median(y))
+    ways = np.arctan2(y - np.median(y), x - np.median(x))
+    edge = [far[(ways >= a) & (ways < a + 0.4)].max() for a in np.arange(-3.1, 2.8, 0.4)]
+    assert np.std(edge) / np.mean(edge) < 0.12
+
+
+def test_the_colour_of_a_light_and_of_the_sky_is_seen():
+    red = drawn(desk(light={"sources": [{**SUN, "color": "#ff3020"}]}, material="white"))
+    assert red[..., 0].mean() > 1.3 * red[..., 2].mean()
+    sky = drawn(desk(light={"sky": ["#00ff00", "#00ff00"]}), "behind")
+    assert (sky[..., 1] - sky[..., 0] > 200).mean() > 0.03
+
+
+def test_the_table_has_a_colour_of_its_own():
+    file = desk(color="#2040c0")
+    root = ET.fromstring(scenebuild.build_user_scene_xml(file))
+    assert scenelook.surface(root) is None and root.find("asset/texture[@name='table']") is None
+    model = loaded(file)
+    assert list(model.geom("table").rgba) == pytest.approx(
+        [32 / 255, 64 / 255, 192 / 255, 1], abs=1e-3
+    )
+    assert model.mat_shininess[int(model.geom("table").matid[0])] == pytest.approx(0.3)
+    picture = drawn(file)
+    assert picture[..., 2].mean() > picture[..., 0].mean() + 40
+
+
+def test_the_scene_id_follows_the_light_and_the_colour():
+    files = [
+        desk(),
+        desk(color="#203040"),
+        desk(light={"level": 0.9}),
+        desk(light={"sources": [SUN]}),
+    ]
+    assert len({scenebuild.UserTable(file).scene_id() for file in files}) == len(files)
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_what_is_told_of_a_look_is_what_its_model_has(look):
+    shown = scenelook.shown(look, None)
+    model = loaded(desk(look))
+    assert len(shown.sources) == model.nlight
+    for n, source in enumerate(shown.sources):
+        assert model.light_diffuse[n] == pytest.approx(source.color)
+        assert model.light_castshadow[n] == source.shadow
+    assert list(model.vis.headlight.ambient) == pytest.approx(shown.ambient)
+
+
+def test_a_light_that_is_off_does_not_shine_on_anything():
+    off = {"kind": "lamp", "from": [0.22, -0.4, 0.6], "level": 0}
+    model = loaded(desk(light={"sources": [off, SUN]}))
+    assert model.light_specular[0].max() == 0 and model.light_specular[1].max() > 0.1

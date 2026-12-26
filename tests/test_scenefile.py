@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,7 @@ def changed(path: str, value) -> str:
     if value is ...:
         del place[last]
     else:
-        place[last] = value
+        place[last] = json.loads(json.dumps(value))  # YAML would link what is there twice
     return yaml.safe_dump(data)
 
 
@@ -47,6 +48,15 @@ def test_the_example_of_the_documentation_works():
     text = (Path(__file__).parents[1] / "docs/configuration.md").read_text(encoding="utf-8")
     part = text.split("### Scenes of your own")[1].split("```yaml\n")[1].split("```")[0]
     assert parse(part) == parse(EXAMPLE)
+
+
+def test_the_parts_and_the_light_of_the_documentation_work():
+    text = (Path(__file__).parents[1] / "docs/configuration.md").read_text(encoding="utf-8")
+    after = text.split("### Scenes of your own")[1].split("```yaml\n")
+    key, light = (yaml.safe_load(part.split("```")[0]) for part in after[2:4])
+    read = yaml.safe_load(EXAMPLE)
+    made = scenefile.validate({**read, "objects": [*read["objects"], *key], **light})
+    assert len(made.objects[-1].parts) == 3 and len(made.light.sources) == 2
 
 
 def test_what_is_left_out_gets_the_default_of_its_shape():
@@ -205,6 +215,169 @@ def test_the_revision_follows_every_value(path, value):
 def test_the_revision_of_a_known_file_stays_the_same():
     """Datasets and open editors hold it: a change here makes every saved scene look edited."""
     assert revision(parse(EXAMPLE)) == "e917bb4a2e39"
+
+
+# ---------------------------------------------------------------- built from parts
+
+HAMMER = {
+    "id": "hammer",
+    "shape": "custom",
+    "parts": [
+        {"shape": "box", "size": [0.10, 0.015, 0.015], "at": [0, 0, 0.01], "color": "#A5713F"},
+        {
+            "shape": "cylinder",
+            "size": [0.02, 0.02, 0.05],
+            "at": [0.055, 0, 0.01],
+            "turn": [90, 0, 0],
+        },
+    ],
+    "start": {"x": 0.2, "y": -0.1},
+}
+
+
+def with_hammer(**values) -> str:
+    data = yaml.safe_load(EXAMPLE)
+    hammer = {key: value for key, value in {**HAMMER, **values}.items() if value is not ...}
+    data["objects"].append(json.loads(json.dumps(hammer)))
+    return yaml.safe_dump(data)
+
+
+def test_an_object_can_be_put_together_from_parts():
+    file = parse(with_hammer())
+    hammer = file.objects[-1]
+    assert hammer.size is None and hammer.mass > 0
+    assert hammer.extent == pytest.approx((0.115, 0.05, 0.02))
+    pieces = hammer.solids()
+    assert [color for _, color in pieces] == ["#a5713f", hammer.color]
+    # Wherever the parts were measured from, the middle of the whole is the middle of the object.
+    assert pieces[0][0].pos == pytest.approx((-0.0075, 0, 0))
+    assert pieces[1][0].pos == pytest.approx((0.0475, 0, 0))
+    written = scenefile.content(file)["objects"][-1]
+    assert "size" not in written and parse(scenefile.dump(file)) == file
+
+
+@pytest.mark.parametrize(
+    "values, where, why",
+    [
+        ({"size": [0.1, 0.1, 0.1]}, "size", "its parts"),
+        ({"parts": ...}, "parts", "is missing"),
+        ({"parts": []}, "parts", "needs at least one"),
+        ({"shape": "box"}, "parts", "custom"),
+        ({"parts": [{"shape": "box"}]}, "parts.0.size", "is missing"),
+        ({"parts": [{"shape": "star", "size": [0.1] * 3}]}, "parts.0.shape", "must be"),
+        ({"parts": [{"shape": "box", "size": [0.1, 0.1, 0]}]}, "parts.0.size.2", "0.001 to 0.3"),
+        ({"parts": [{"shape": "cone", "size": [0.1, 0.2, 0.1]}]}, "parts.0.size", "first two"),
+        ({"parts": [{"shape": "box", "size": [0.1] * 3, "wall": 0.01}]}, "parts.0.wall", "ring"),
+        (
+            {"parts": [{"shape": "ring", "size": [0.02, 0.02, 0.01], "wall": 0.012}]},
+            "parts.0.wall",
+            "half",
+        ),
+        ({"parts": [{"shape": "ring", "size": [0.02, 0.02, 0.01]}] * 3}, "parts", "at most 32"),
+        (
+            {
+                "parts": [
+                    {"shape": "box", "size": [0.2, 0.01, 0.01], "at": [x, 0, 0]} for x in (0, 0.2)
+                ]
+            },
+            "parts",
+            "0.4",
+        ),
+        ({"parts": [{"shape": "box", "size": [0.1, 0.1, 0.001]}]}, "parts", "0.003"),
+    ],
+)
+def test_wrong_parts_are_named(values, where, why):
+    found = problems(with_hammer(**values))
+    assert why in found[f"objects.2.{where}"], found
+
+
+def test_a_scene_has_a_limit_of_parts():
+    data = yaml.safe_load(with_hammer())
+    box = {"shape": "box", "size": [0.02, 0.02, 0.02]}
+    many = [{**HAMMER, "id": f"o{n}", "parts": [box] * 32} for n in range(5)]
+    data["objects"] += json.loads(json.dumps(many))
+    assert "160" in problems(yaml.safe_dump(data))["objects"]
+
+
+@pytest.mark.parametrize("shape", ["cone", "wedge", "triangle"])
+def test_a_shape_can_be_an_object_of_its_own(shape):
+    thing = {"id": "thing", "shape": shape, "start": {"x": 0.3, "y": 0.1}}
+    made = parse(changed("objects/1", thing)).objects[1]
+    assert made.size == scenefile.OBJECTS[shape].size == made.extent
+    assert (
+        "first two"
+        in problems(changed("objects/1", {**thing, "shape": "cone", "size": [0.03, 0.04, 0.04]}))[
+            "objects.1.size"
+        ]
+    )
+
+
+def test_an_object_can_stay_in_its_place():
+    assert parse(changed("objects/1/fixed", True)).objects[1].fixed
+    assert parse(changed("objects/1/fixed", False)) == parse(EXAMPLE)
+    assert "true or false" in problems(changed("objects/1/fixed", "yes please"))["objects.1.fixed"]
+    data = yaml.safe_load(changed("objects/1/fixed", True))
+    data["objects"][1]["start"]["x"] = [0.2, 0.3]
+    assert "one place" in problems(yaml.safe_dump(data))["objects.1.start"]
+    assert (
+        "cannot be moved"
+        in problems(
+            changed(
+                "objects/0",
+                {
+                    **yaml.safe_load(EXAMPLE)["objects"][0],
+                    "fixed": True,
+                    "start": {"x": 0.2, "y": 0},
+                },
+            )
+        )["task.put"]
+    )
+
+
+# ---------------------------------------------------------------- the table and the light
+
+
+def test_the_table_can_have_a_colour():
+    assert parse(changed("table/color", "#203040")).table.color == "#203040"
+    assert "color" in problems(changed("table/color", "navy"))["table.color"]
+
+
+def test_a_light_has_defaults_that_suit_its_kind():
+    light = {
+        "sources": [{"kind": "daylight", "from": [1, 1, 1]}, {"kind": "lamp", "from": [0, 1, 1]}]
+    }
+    sun, lamp = parse(changed("light", light)).light.sources
+    assert sun.level == lamp.level == 1 and sun.shadow and sun.width is None
+    assert lamp.width == 60 and lamp.color != sun.color and lamp.to == (0.22, 0, 0)
+    file = parse(changed("light", light))
+    assert parse(scenefile.dump(file)) == file
+
+
+@pytest.mark.parametrize(
+    "light, where, why",
+    [
+        ({"level": 3}, "level", "0.1 to 2"),
+        ({"around": -1}, "around", "0 to 2"),
+        ({"sky": ["#ffffff"]}, "sky.1", "is missing"),
+        ({"sources": [{"kind": "lamp"}]}, "sources.0.from", "is missing"),
+        ({"sources": [{"kind": "laser", "from": [1, 1, 1]}]}, "sources.0.kind", "must be"),
+        ({"sources": [{"kind": "lamp", "from": [1, 1, -1]}]}, "sources.0.from.2", "0.05 to 3"),
+        (
+            {"sources": [{"kind": "daylight", "from": [1, 1, 1], "width": 30}]},
+            "sources.0.width",
+            "lamp",
+        ),
+        (
+            {"sources": [{"kind": "lamp", "from": [0.2, 0, 0.05], "to": [0.2, 0, 0.04]}]},
+            "sources.0.to",
+            "0.05 away",
+        ),
+        ({"sources": [{"kind": "lamp", "from": [1, 1, 1]}] * 5}, "sources", "too many"),
+    ],
+)
+def test_wrong_light_is_named(light, where, why):
+    found = problems(changed("light", light))
+    assert why in found[f"light.{where}"], found
 
 
 @pytest.mark.parametrize("name", ["tidy-desk", "2", "a" * 40, "com", "con-1", "nul-desk"])

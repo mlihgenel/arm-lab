@@ -94,9 +94,12 @@ cameras:
 
 - Lengths are in metres, turns in degrees and masses in kilograms. The arm stands at `x: 0, y: 0`, `x`
   points away from it and `y` to its left; the top of the table is at height 0.
-- `objects` can move. `shape` is `box`, `cylinder` (standing), `sphere` or `pencil`; `size` is the
+- `objects` can move. `shape` is `box`, `cylinder` (standing), `sphere`, `cone`, `wedge` (a ramp, high at
+  the end away from +x), `triangle` (lying, its tip at +x), `pencil` or `custom` (see below); `size` is the
   whole length along x, y and z. `start` is where the middle lies when an episode begins: a number, or
   `[from, to]` for a new place in every episode. Things never begin touching each other or a container.
+- An object with `fixed: true` is in the way: it stays where it is, needs one place and cannot be the one
+  in `task`. Fixed objects may touch each other and the containers, so a fence can be put together.
 - `containers` stay where they are. `shape` is `bin`, `tray` (low) or `cup` (round); `inner` is the
   room inside.
 - `task` names one object and the container it belongs in. The episode is a success when the object lies
@@ -106,9 +109,49 @@ cameras:
 - `size`, `mass`, `color`, `table`, `look`, `cameras` and `turn` can be left out. A scene has at
   most 20 objects and 20 containers.
 - `look` is the light: `studio` (bright and even), `workshop` (a lamp on one side) or `dusk` (low and
-  warm). The `material` of the table is `oak`, `white`, `felt` or `steel`. Both are in the recorded
-  pictures, so a model sees them: datasets with different looks can be merged, with a warning. The 3D
-  view of the panel has the same table, in its own light.
+  warm). The `material` of the table is `oak`, `white`, `felt` or `steel`; `color: "#41566b"` in `table`
+  gives it a plain colour instead. All of it is in the recorded pictures, so a model sees it: datasets with
+  different looks can be merged, with a warning. The 3D view of the panel shows a scene in its light, but a
+  plain `studio` scene in the light of the panel.
+
+**Objects made of parts.** `shape: custom` has `parts` instead of `size`: a hammer, a key, a letter. The
+parts are one stiff object, up to 32 in an object and 160 in a scene.
+
+```yaml
+  - id: key
+    shape: custom
+    parts:
+      - {shape: ring, size: [0.03, 0.03, 0.012], wall: 0.006}
+      - {shape: box, size: [0.045, 0.008, 0.012], at: [0.036, 0, 0]}
+      - {shape: box, size: [0.006, 0.012, 0.012], at: [0.052, 0.008, 0]}
+    mass: 0.02
+    color: "#c9a227"
+    start: {x: 0.31, y: 0.05, turn: 40}
+```
+
+- The shape of a part is `box`, `cylinder`, `sphere`, `cone`, `wedge`, `triangle` or `ring` (with `wall`,
+  how thick it is). `at` is the middle of the part, measured from any point that is the same for all;
+  `turn` is in degrees about x, then y, then z. A part can have a `color` of its own.
+- The whole object is 3 mm to 30 cm along each side. The simulated gripper does not get hold of things that
+  lie lower than about 8 mm.
+
+**Light of your own.** `light` changes the light of the look; what is left out stays as in the look.
+
+```yaml
+light:
+  level: 0.8
+  around: 0.4
+  sky: ["#dfe8f5", "#8f9bb0"]
+  sources:
+    - {kind: daylight, from: [0.9, 0.9, 0.9], level: 0.7, color: "#fff1dc"}
+    - {kind: lamp, from: [0.25, -0.5, 0.7], to: [0.2, 0, 0], width: 60, level: 1, shadow: false}
+```
+
+- `level` (0.1 to 2) is for everything, `around` (0 to 2) for the light from all sides; 1 is as in
+  `studio`. `sky` is what is behind the table, above and below.
+- `sources` are up to four lights. `daylight` comes from the direction of `from` and is the same
+  everywhere; a `lamp` hangs at `from`, shines at `to` and lights a circle, `width` degrees wide. `level`
+  (0 to 2), `color` and `shadow` are its own.
 
 The **Scenes** page makes a scene in three steps, lists the scenes, copies them and moves them to the trash
 (`scenes/.trash`). **Edit** opens a scene in the

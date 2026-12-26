@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -536,6 +537,25 @@ def test_merging_two_looks_warns(tmp_path):
         "The simulated scenes look different: studio light on oak (a), dusk light on oak (b), "
         "built-in (c). A model sees the difference."
     ]
+
+
+def test_a_light_and_a_table_colour_of_their_own_are_other_looks(tmp_path):
+    def side(light=None, color=None):
+        made = in_look("studio", "oak")
+        made["sim"]["file"] |= {"light": light} if light else {}
+        made["sim"]["file"]["table"] |= {"color": color} if color else {}
+        return made
+
+    a = make(tmp_path, "a", side=side())
+    b = make(tmp_path, "b", seed=100, side=side({"level": 0.5}))
+    c = make(tmp_path, "c", seed=200, side=side({"level": 0.6}))
+    d = make(tmp_path, "d", seed=300, side=side(color="#203040"))
+    (said,) = messages(compare(a, b, c, d).warnings, "look")
+    assert "studio light on oak (a)" in said and "studio light on #203040 (d)" in said
+    lights = re.findall(r"own light (\w{4}) on oak", said)
+    assert len(set(lights)) == 2
+    same = make(tmp_path, "e", seed=400, side=side({"level": 0.5}))
+    assert "look" not in codes(compare(b, same).warnings)
 
 
 def test_one_look_is_nothing_to_warn_about(tmp_path):

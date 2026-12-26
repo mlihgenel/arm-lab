@@ -17,7 +17,7 @@ from armlab import oscompat
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError, caller
 from armlab.jobs import _file_lock
 from armlab.jobs.manager import Refused
-from armlab.sim import scene, scenefile
+from armlab.sim import scene, scenefile, solids
 from armlab.sim.scenefile import SceneError, SceneFile
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneRow, SceneStore
 
@@ -53,6 +53,48 @@ EXAMPLE = {
     ],
     "task": {"put": "cube", "in": "tray", "text": "Put the red cube in the tray"},
     "cameras": {"scene": {"from": "behind"}},
+}
+
+
+# Objects that no ready-made shape has. The gripper holds both.
+CUSTOM_EXAMPLES = [
+    {
+        "id": "hammer",
+        "shape": "custom",
+        "parts": [
+            {"shape": "box", "size": [0.10, 0.016, 0.018], "at": [0, 0, 0], "color": "#a5713f"},
+            {
+                "shape": "cylinder",
+                "size": [0.022, 0.022, 0.07],
+                "at": [0.055, 0, 0],
+                "turn": [90, 0, 0],
+                "color": "#6b7480",
+            },
+        ],
+        "mass": 0.05,
+        "start": {"x": 0.22, "y": -0.08, "turn": 20},
+    },
+    {
+        "id": "key",
+        "shape": "custom",
+        "parts": [
+            {"shape": "ring", "size": [0.03, 0.03, 0.012], "wall": 0.006},
+            {"shape": "box", "size": [0.045, 0.008, 0.012], "at": [0.036, 0, 0]},
+            {"shape": "box", "size": [0.006, 0.012, 0.012], "at": [0.052, 0.008, 0]},
+        ],
+        "mass": 0.02,
+        "color": "#c9a227",
+        "start": {"x": 0.30, "y": -0.02, "turn": 0},
+    },
+]
+LIGHT_EXAMPLE = {
+    "level": 1,
+    "around": 0.6,
+    "sky": ["#dfe8f5", "#8f9bb0"],
+    "sources": [
+        {"kind": "daylight", "from": [0.9, 0.9, 0.8], "level": 0.8, "color": "#ffe2bd"},
+        {"kind": "lamp", "from": [0.3, -0.4, 0.6], "to": [0.2, 0, 0], "width": 50, "level": 0.6},
+    ],
 }
 
 
@@ -147,6 +189,27 @@ def _shapes() -> dict[str, Any]:
             }
             for name, shape in scenefile.OBJECTS.items()
         },
+        "fixed": "An object with fixed: true stays where it is, as something in the way. It has "
+        "one place, and it may touch containers and other fixed objects.",
+        "parts_of_a_custom_object": {
+            "how": "shape: custom with a list of parts makes any object: they are joined into one. "
+            "Leave size out. at is the middle of a part, measured from any point, the same one for "
+            "all parts; z goes up and the whole stands on its lowest point. turn is in degrees "
+            "about x, then y, then z. color is that of the object if it is left out.",
+            "shapes": {
+                "box": "size along x, y and z",
+                "cylinder": "stands along z",
+                "sphere": "three equal sizes",
+                "cone": "stands along z, with its tip up",
+                "wedge": "a ramp: as high as z at -x, down to nothing at +x",
+                "triangle": "a flat plate of the height z: one side at -x, the tip at +x",
+                "ring": "a tube along z, open in the middle; wall is how thick it is",
+            },
+            "limits": f"A side is 0.001 to 0.3, the whole {scenefile.CUSTOM_SMALLEST:g} to "
+            f"{scenefile.CUSTOM_LARGEST:g}. At most {scenefile.MAX_SOLIDS} parts in an object and "
+            f"{scenefile.MAX_SOLIDS_IN_ALL} in all; a ring counts as {solids.RING_SIDES}.",
+        },
+        "custom_examples": CUSTOM_EXAMPLES,
         "containers": {
             name: {
                 "inner": shape.inner,
@@ -161,8 +224,23 @@ def _shapes() -> dict[str, Any]:
             "middle": [middle_x, middle_y],
             "size": "0.4 to 2 along x and y",
             "materials": ["oak", "white", "felt", "steel"],
+            "color": "any, in place of the picture of the material",
         },
         "looks": ["studio", "workshop", "dusk"],
+        "light": {
+            "how": "Beside look, for a light of its own. What is left out is as in the look. "
+            "Every level is 1 as in the studio, 0 is none and 2 is a lot.",
+            "level": "0.1 to 2, everything together",
+            "around": "0 to 2, light from all sides: little of it makes dark shadows",
+            "sky": "the colours behind the table: [above, below]",
+            "sources": f"At most {scenefile.MAX_LIGHTS}. from is where the light comes from, to is "
+            "what it shines on, both [x, y, z]. Also level, color and shadow (true or false).",
+            "kinds": {
+                "daylight": "from one direction, the same everywhere; low is evening or morning",
+                "lamp": "hangs at from and lights a circle; width is its angle, 5 to 120 degrees",
+            },
+            "example": LIGHT_EXAMPLE,
+        },
         "camera_from": ["behind", "side", "top"],
         "start": "x, y and turn are one number, or [from, to]: then every episode draws a new "
         "place from there.",
@@ -274,7 +352,7 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
         except OSError as exc:
             log.warning("the check of a scene could not be kept: %s", exc)
         found = {**_told(report), "revision": revision}
-        picture = report["picture"]
+        picture = report.get("closer") or report["picture"]
         blocking = sum(problem["blocking"] for problem in report["problems"])
         note = "no problems" if report["ok"] else f"{blocking} to solve"
         return Answer(found, LINK, picture and ("image/jpeg", picture), f"{draft.title}: {note}")
