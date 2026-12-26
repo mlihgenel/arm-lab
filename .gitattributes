@@ -4,3 +4,5 @@
 web/** text=auto eol=lf
 # Made by `npm run build` in web/: never merged by hand, built again
 armlab/web/static/app/** -text -diff linguist-generated
+# cmd.exe reads these only with the line ends of Windows
+*.cmd text eol=crlf

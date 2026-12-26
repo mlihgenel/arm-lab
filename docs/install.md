@@ -3,7 +3,9 @@
 ## Requirements
 
 - Linux, macOS or Windows (64-bit). See [Notes per operating system](#notes-per-operating-system).
-- Python 3.10 to 3.13, unless you use the [one command](#one-command), which brings it; see
+- Git, and Make (macOS: `xcode-select --install` brings both; Ubuntu, Debian: `sudo apt install git make`).
+  Windows needs only Git.
+- [uv](https://docs.astral.sh/uv/) **or** Python 3.10 to 3.13. uv also brings a Python; see
   [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
@@ -14,39 +16,67 @@
 
 | You have | Go to |
 |---|---|
-| A Mac or a Linux computer | [One command](#one-command) |
+| A Mac or a Linux computer | [In a folder of its own](#in-a-folder-of-its-own) |
 | Windows | [Windows](#windows) |
-| An environment where LeRobot already works | [One command](#one-command), or [by hand](#into-an-existing-lerobot-environment) |
+| An environment where LeRobot already works | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
 | A Jetson or another edge device with its own PyTorch | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+| arm-lab 0.2 from the old `curl` command | [From the old installer](#from-the-old-installer) |
 
-## One command
+## In a folder of its own
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh
+git clone https://github.com/mlihgenel/arm-lab.git
+cd arm-lab
+make start      # the panel, with a simulated arm
+make arms       # only for real arms: adds LeRobot and PyTorch
 ```
 
-[install.sh](../install.sh) installs for your user alone, without `sudo`:
+`make start` makes a Python environment in the folder (`.venv`), installs the panel and the simulation there and
+opens the panel. Nothing goes into your other Python environments, nothing needs `sudo`, and no PyTorch comes
+with it. Type `make start` again whenever you want to open the panel.
 
-1. It looks at the computer, the free space and whether arm-lab runs, and stops with the reason if something
-   does not fit. Nothing is downloaded before that.
-2. If an environment is active that has a LeRobot which arm-lab can use, it asks whether to use it. Then it adds
-   only what is missing and changes no version there. Otherwise it makes an environment of its own, and leaves
-   yours alone.
-3. It downloads [uv](https://docs.astral.sh/uv/) if you do not have it. uv brings Python 3.12, LeRobot, PyTorch and
-   the simulation. On Linux without an NVIDIA card it takes the PyTorch for the processor, which saves about 2.5 GB.
-4. It puts `armlab` into `~/.local/bin`, and that folder on your `PATH` if it is missing there.
-5. It loads the libraries once. macOS checks each of them the first time, which takes a minute or two; without
-   this step you would wait for it when the panel opens.
+`make arms` adds LeRobot and PyTorch to the same `.venv`. On Linux without an NVIDIA card it takes the PyTorch for
+the processor, which saves about 2.5 GB.
 
-| Added to the end: `sh -s -- ...` | |
+For every other command, activate the environment once in each new terminal:
+
+```bash
+source .venv/bin/activate
+armlab doctor                 # or stop, connect, dataset, ...
+```
+
+If you would rather not do that, run `make link` once: it puts a link to `armlab` into `~/.local/bin`, and the
+command works in every folder. It never replaces another `armlab` there.
+
+| Command | What it does |
 |---|---|
-| `--sim` | without LeRobot and PyTorch: the demo, the simulated arm and `armlab connect` |
-| `--here` | into the active environment, without asking |
-| `--separate` | into an environment of its own, without asking |
-| `--uninstall` | remove arm-lab; settings, datasets and models stay. After `--here`: `--uninstall --here` |
+| `make start` | set up what is missing, and open the panel. `PORT=8001` chooses another port |
+| `make arms` | add LeRobot and PyTorch, for real arms |
+| `make here` | [use the active environment](#into-an-existing-lerobot-environment) instead of `.venv` |
+| `make update` | get the newest arm-lab, and what it needs |
+| `make link` | make `armlab` work in every folder |
+| `make clean` | remove `.venv` and the link |
 
-Run it again to update: disconnect the arm and run `armlab stop` first. To go from `--sim` to everything, run it
-without `--sim`. To read the script before it runs, download it, and start it with `sh install.sh`.
+`arms`, `update` and `clean` stop when arm-lab runs: disconnect the arm and run `armlab stop` first. Without Make,
+`sh scripts/setup.sh start` does the same as `make start`, and so on.
+
+The first start takes a little longer, because macOS checks each new library once. uv and pip keep what they
+download in their own cache folders (`~/.cache/uv`, `~/.cache/pip` or `~/Library/Caches/pip`), and uv its Python in
+`~/.local/share/uv`; that is all that is written outside the folder, apart from
+[your settings and datasets](configuration.md#files-and-folders).
+
+### From the old installer
+
+arm-lab 0.2 came with a `curl` command, into a place of uv's own. Clone as above, and remove the old one so that
+`armlab` means the new one:
+
+```bash
+armlab stop
+uv tool uninstall arm-lab
+```
+
+If there is no `uv` command, the old line removes it too, with `| sh -s -- --uninstall` at its end. Your settings,
+datasets and models stay, and the new one finds them.
 
 ## Which Python?
 
@@ -98,25 +128,21 @@ pip install --force-reinstall --no-deps "arm-lab @ git+https://github.com/mlihge
 pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 ```
 
-To work from a copy of the source instead:
-
-```bash
-git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
-pip install -e ".[lerobot,sim]"
-```
-
 ## Into an existing LeRobot environment
 
 If you already have an environment where LeRobot works (a conda environment, a venv), activate it
-and install arm-lab there, without the extra:
+and add arm-lab there:
 
 ```bash
 conda activate lerobot        # or: source ~/venvs/lerobot/bin/activate
-git clone https://github.com/mlihgenel/arm-lab.git && cd arm-lab
-pip install -e .
+git clone https://github.com/mlihgenel/arm-lab.git
+cd arm-lab
+make here
+armlab open
 ```
 
-Check that pip did not change PyTorch or NumPy: `pip list | grep -iE "torch|numpy"`. On a device
+It adds only what is missing and changes no version in the environment. If that is not possible, it says so and
+changes nothing. It needs LeRobot 0.7, or 0.4.4 and newer 0.4. Update with `git pull` and `make here`. On a device
 with a hand-built PyTorch, use the guarded installer below.
 
 ## Jetson and other edge devices
@@ -196,19 +222,19 @@ while the arms and recording run on the CPU either way.
 Windows 10 or 11, 64-bit. In PowerShell:
 
 ```powershell
-winget install --id astral-sh.uv       # then open a new PowerShell
-uv tool install --managed-python --python 3.12 "arm-lab[lerobot,sim] @ https://github.com/mlihgenel/arm-lab/archive/refs/heads/main.zip"
-uv tool update-shell                   # then open a new PowerShell
-armlab open
+winget install --id Git.Git            # if you do not have it
+winget install --id astral-sh.uv       # or Python 3.12; then open a new PowerShell
+git clone https://github.com/mlihgenel/arm-lab.git
+cd arm-lab
+.\start.cmd                            # the panel, with a simulated arm
+.\start.cmd arms                       # only for real arms: adds LeRobot and PyTorch
 ```
 
-uv brings Python and an environment of its own. To update, run `armlab stop`, and then the second line with
-`--force --reinstall-package arm-lab --refresh-package arm-lab` after `install`. With pip instead:
+`.\start.cmd` again opens the panel, `.\start.cmd update` gets the newest arm-lab, and `.\start.cmd clean` removes
+`.venv`. For every other command, such as `armlab stop`, activate the environment once in each new terminal:
 
 ```powershell
-py -3.12 -m venv arm-lab-env
-arm-lab-env\Scripts\activate       # refused? run first: Set-ExecutionPolicy -Scope Process RemoteSigned
-pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
+.venv\Scripts\activate       # refused? run first: Set-ExecutionPolicy -Scope Process RemoteSigned
 ```
 
 - The arms appear as COM ports (`COM3`, `COM4`, ...). Windows normally installs a driver for the
@@ -298,8 +324,10 @@ their own codes (for example 130 after Ctrl-C).
 ```bash
 armlab stop                      # if a background agent runs
 armlab service uninstall         # if you installed the systemd service
-pip uninstall arm-lab
+make clean                       # and then delete the folder
 ```
+
+If you installed it with pip, use `pip uninstall arm-lab` instead of the last line.
 
 Your files stay where they are: settings in `~/.config/armlab`, datasets in
 `~/.local/share/armlab/datasets`, logs in `~/.local/state/armlab` (Windows: settings in

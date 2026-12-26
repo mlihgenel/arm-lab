@@ -38,43 +38,43 @@ The project is young (alpha): commands and files may still change between versio
 
 ## Install
 
-On macOS or Linux, paste this into a terminal:
-
 ```bash
-curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh
+git clone https://github.com/mlihgenel/arm-lab.git
+cd arm-lab
+make start
 ```
 
-Then open the panel. If the last lines ask for it, do this in a new terminal:
+This sets up the panel in the folder and opens it with a simulated arm: connect it and move its joints with
+sliders, without any hardware. Everything goes into `.venv` in that folder. There is no `sudo`, your other Python
+environments stay as they are, and deleting the folder removes arm-lab.
+
+You need Git, Make, and either [uv](https://docs.astral.sh/uv/) or Python 3.10 to 3.13. The first start downloads
+about 80 MB.
+
+**With real arms**, add LeRobot and PyTorch to the same folder, and open the panel again. In all that is a download of
+about 400 MB on a Mac, 900 MB on Linux, and 3.3 GB on Linux with an NVIDIA card:
 
 ```bash
-armlab open
+make arms
+make start
 ```
 
-You need nothing else first: the [script](install.sh) brings Python, LeRobot and versions that work together, in
-an environment of its own. It uses no `sudo` and leaves your other Python environments alone.
+Choose **Set up your arms** on the first page. The panel finds the ports and cameras and calibrates both arms, now
+or later. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the arm where it is.
 
-The first time it downloads about 400 MB on a Mac, 900 MB on Linux, and 3.3 GB on Linux with an NVIDIA card; how
-long that takes depends on your internet. **You already have LeRobot 0.7?** Activate its environment first. The
-script then offers to use it, and adds only what is missing.
-
-The panel opens on a simulated arm: connect it and move its joints with sliders, without any hardware.
-
-**With arms**, choose **Set up your arms** on the first page when you want to. The panel finds the ports and
-cameras and calibrates both arms, now or later. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the
-arm where it is. `armlab doctor` checks the installation and says how to fix what it finds.
-
-**Without arms**, this smaller installation (no LeRobot) is enough to look around with a simulated arm
-(again, open a new terminal in between if the last lines say so):
+For all other commands, activate the environment once in each new terminal, or run `make link` once and never again:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/mlihgenel/arm-lab/main/install.sh | sh -s -- --sim
-armlab open
+source .venv/bin/activate
+armlab doctor         # checks the installation and says how to fix what it finds
+armlab stop           # stops the program that runs in the background
 ```
 
-- **To update**, run the same line again. **To remove** arm-lab, end it with `| sh -s -- --uninstall`; your
-  settings, datasets and models stay.
-- **Windows:** two commands, in [docs/install.md](docs/install.md#windows).
+- **To update**, run `make update`.
+- **You already have LeRobot 0.7?** Activate its environment and run `make here` instead: it adds only what is missing.
+- **Windows:** `.\start.cmd` instead of `make start`, see [docs/install.md](docs/install.md#windows).
 - **Jetson, or you prefer pip:** follow [docs/install.md](docs/install.md).
+- **You installed arm-lab with the old `curl` command?** [Remove that one first](docs/install.md#from-the-old-installer).
 - **The arms are on another computer**, such as a Raspberry Pi: install arm-lab on both, then run
   `armlab connect HOST` on your laptop ([docs/remote.md](docs/remote.md)).
 

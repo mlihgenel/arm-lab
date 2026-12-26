@@ -44,7 +44,7 @@ def unavailable() -> str | None:
     """Why no camera picture can be shown on this computer; None when it can."""
     if importlib.util.find_spec("cv2") is not None:
         return None
-    how = command("pip install opencv-python-headless")
+    how = command("pip install opencv-python-headless", "sim")
     return f"Camera pictures need OpenCV on this computer: {how}"
 
 

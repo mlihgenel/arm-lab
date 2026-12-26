@@ -231,3 +231,16 @@ def test_every_command_in_the_guides_exists(name):
             if option and option[1] not in parser._option_string_actions:
                 wrong.append(" ".join(words))
     assert not wrong, f"{name}: not a command or option of armlab: {wrong}"
+
+
+def test_every_make_and_start_cmd_task_in_the_guides_exists():
+    """And the other way round: README or install.md names each one."""
+    tasks = set(re.findall(r'"make ([a-z]+) ', (ROOT / "Makefile").read_text()))
+    windows = set(re.findall(r'^    "([a-z]+)" \{', (ROOT / "scripts/setup.ps1").read_text(), re.M))
+    named, named_windows = set(), set()
+    for name in GUIDES:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        named |= set(re.findall(r"(?:^|`|&& )make ([a-z]+)", text, re.M))
+        named_windows |= set(re.findall(r"start\.cmd ([a-z]+)", text))
+    assert named == tasks == {"start", "arms", "here", "update", "link", "clean"}
+    assert named_windows == {"arms", "update", "clean"} <= windows

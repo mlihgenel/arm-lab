@@ -397,6 +397,8 @@ def home(tmp_path, monkeypatch):
 
     status = SimpleNamespace(now=None)
     monkeypatch.setattr(daemon, "status_json", lambda port, timeout=2.0: status.now)
+    # The job has a stand-in here: whether LeRobot is in this environment does not matter.
+    monkeypatch.setattr("armlab.hw.lerobot_compat.installed_version", lambda: "0.7.1")
     return status
 
 
@@ -440,7 +442,7 @@ def test_the_command_says_what_is_missing(home, monkeypatch, capsys):
 
     monkeypatch.setattr(config, "sim_available", lambda: False)
     assert main(command()) == 2
-    assert "arm-lab[sim]" in capsys.readouterr().err
+    assert config.SIM_INSTALL in capsys.readouterr().err
 
 
 def test_the_command_runs_the_job_and_shows_how_it_ended(home, monkeypatch, capsys):
