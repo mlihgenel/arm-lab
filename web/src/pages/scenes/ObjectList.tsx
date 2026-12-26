@@ -1,4 +1,4 @@
-import { Box, Circle, Coffee, Cylinder, Inbox, PenLine, Plus, RectangleHorizontal, Star, Target, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Blocks, Box, Circle, Cone, Coffee, Cylinder, Inbox, PenLine, Plus, RectangleHorizontal, Star, Target, Triangle, TriangleAlert, TriangleRight, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { text } from "../../text/en";
 import { Button, Panel } from "../../ui";
@@ -8,7 +8,7 @@ import css from "./Editor.module.css";
 import { edits, useDraft } from "./useDraft";
 
 const words = text.editor;
-const ICONS: Record<string, LucideIcon> = { box: Box, cylinder: Cylinder, sphere: Circle, pencil: PenLine, bin: Inbox, tray: RectangleHorizontal, cup: Coffee };
+const ICONS: Record<string, LucideIcon> = { box: Box, cylinder: Cylinder, sphere: Circle, pencil: PenLine, cone: Cone, wedge: TriangleRight, triangle: Triangle, custom: Blocks, bin: Inbox, tray: RectangleHorizontal, cup: Coffee };
 
 export function ObjectList({ scene }: { scene: SceneFile }) {
   const selected = useDraft((draft) => draft.selected);

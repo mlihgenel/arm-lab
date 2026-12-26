@@ -1,7 +1,8 @@
 import {
   BoxGeometry, Color, DirectionalLight, Fog, GridHelper, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  PlaneGeometry, PMREMGenerator, Scene, type Texture, type WebGLRenderer,
+  PlaneGeometry, PMREMGenerator, Scene, SpotLight, SRGBColorSpace, type Texture, type WebGLRenderer,
 } from "three";
+import type { LightSource, SceneLight } from "../../state/scene3d";
 
 // WebGL cannot read the CSS variables of tokens.css; `bg` is its --bg in light, --surface in dark.
 export const LOOKS = {
@@ -13,6 +14,28 @@ const GHOST = 0xff7a2f;
 const TABLE_FLOOR = -0.6;
 
 const WITHOUT_STUDIO = 1.5; // more light from the sky then
+
+// The recorded pictures add light up as it is written, this view as light does: with these both look about the same.
+const FULL = Math.PI; // so bright shows a colour as it is
+const CURVE = 1.6;
+const AROUND = { hemi: 2.4, env: 0.5 }; // for what comes from all sides
+const DAY_M = 1.4;
+
+/** One light of a scene; the arm has z up and the stage y. */
+function lit({ pos, to, color, width }: LightSource): DirectionalLight | SpotLight {
+  const most = Math.max(...color, 1e-6);
+  const tint = new Color().setRGB(color[0] / most, color[1] / most, color[2] / most, SRGBColorSpace);
+  const strong = FULL * most ** CURVE;
+  const light = width === null ? new DirectionalLight(tint, strong) : new SpotLight(tint, strong, 0, (width * Math.PI) / 360, 0.7, 0);
+  light.target.position.set(to[0], to[2], -to[1]);
+  light.position.set(pos[0], pos[2], -pos[1]);
+  if (light instanceof DirectionalLight) {
+    light.position.sub(light.target.position).setLength(DAY_M).add(light.target.position);
+    Object.assign(light.shadow.camera, { left: -0.7, right: 0.7, top: 0.7, bottom: -0.7, near: 0.1, far: 3 });
+  } else Object.assign(light.shadow.camera, { near: 0.03, far: 5 });
+  Object.assign(light.shadow, { radius: 3, bias: -0.0004, normalBias: 0.002 });
+  return light;
+}
 
 /** Soft light from all around, made of a few bright walls: no picture file is needed. */
 function studioLight(gl: WebGLRenderer, theme: Theme): Texture {
@@ -45,8 +68,12 @@ export class Look {
     polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 60,
   });
   private readonly floor = new MeshStandardMaterial({ roughness: 1 });
+  private readonly unlit = new MeshBasicMaterial(); // the floor belongs to the panel, not to the scene
   private readonly sky = new HemisphereLight(0xffffff);
   private readonly sun = new DirectionalLight(0xfff4e6);
+  private own: { light: SceneLight; lamps: (DirectionalLight | SpotLight)[] } | null = null;
+  private sharp = 0; // pixels of a shadow
+  private theme: Theme = "light";
   private grid: GridHelper | null = null;
   private readonly plane: Mesh;
   private table = false;
@@ -68,21 +95,52 @@ export class Look {
     scene.add(plane, this.sky, this.sun, this.sun.target);
   }
 
+  /** The light of a scene in place of this one; null: this one again. */
+  setLight(light: SceneLight | null) {
+    if (light === (this.own?.light ?? null)) return;
+    const { own, scene } = this;
+    const lamps = (light?.sources ?? []).map(lit);
+    this.own = light && { light, lamps };
+    for (const lamp of own?.lamps ?? []) { scene.remove(lamp, lamp.target); lamp.dispose(); }
+    for (const lamp of lamps) scene.add(lamp, lamp.target);
+    this.shine();
+    this.shadows(this.sharp);
+  }
+  private shine() {
+    const { scene, own } = this;
+    const look = LOOKS[this.theme];
+    this.sun.visible = own === null;
+    this.plane.material = own ? this.unlit : this.floor;
+    this.sun.intensity = look.sun;
+    if (!own) {
+      this.sky.color.setHex(0xffffff);
+      this.sky.groundColor.setHex(this.rich ? look.ground : look.bg);
+      this.sky.intensity = look.hemi + (this.rich ? 0 : WITHOUT_STUDIO);
+      scene.environmentIntensity = look.env;
+      return;
+    }
+    const [red, green, blue] = own.light.ambient;
+    const most = Math.max(red, green, blue, 1e-6);
+    this.sky.color.setRGB(red / most, green / most, blue / most, SRGBColorSpace);
+    this.sky.groundColor.copy(this.sky.color).multiplyScalar(0.7);
+    this.sky.intensity = AROUND.hemi * most ** CURVE * FULL * (this.rich ? 0.5 : 1);
+    scene.environmentIntensity = AROUND.env * most;
+  }
+
   set(theme: Theme) {
+    this.theme = theme;
     const { scene } = this;
     const look = LOOKS[theme];
     this.print.color.setHex(look.print);
     this.motor.color.setHex(look.motor);
     this.floor.color.setHex(look.bg);
-    this.sky.groundColor.setHex(this.rich ? look.ground : look.bg);
-    this.sky.intensity = look.hemi + (this.rich ? 0 : WITHOUT_STUDIO);
-    this.sun.intensity = look.sun;
+    this.unlit.color.setHex(look.bg);
     this.gl.toneMappingExposure = look.exposure;
     scene.background = new Color(look.bg);
     scene.fog = new Fog(look.bg, 1.3, 3.2);
     scene.environment?.dispose();
     scene.environment = this.rich ? this.studio(theme) : null;
-    scene.environmentIntensity = look.env;
+    this.shine();
     if (this.grid) { scene.remove(this.grid); this.grid.dispose(); }
     this.grid = new GridHelper(1.2, 24, look.grid, look.grid);
     this.grid.position.y = 0.0008;
@@ -108,11 +166,14 @@ export class Look {
   setPlain(plain: boolean) { this.plain = plain; this.setTable(this.table); }
 
   shadows(size: number) {
-    const { shadow } = this.sun;
+    this.sharp = size;
     this.sun.castShadow = size > 0;
-    if (!size || shadow.mapSize.x === size) return;
-    shadow.mapSize.set(size, size);
-    shadow.map?.dispose();
-    shadow.map = null;
+    this.own?.lamps.forEach((lamp, n) => { lamp.castShadow = size > 0 && this.own!.light.sources[n]!.shadow; });
+    for (const { shadow } of [this.sun, ...(this.own?.lamps ?? [])]) {
+      if (!size || shadow.mapSize.x === size) continue;
+      shadow.mapSize.set(size, size);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
   }
 }

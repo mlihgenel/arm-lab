@@ -171,6 +171,7 @@ export class StageRenderer {
     this.table = scene && new Table(scene, () => this.draw());
     if (this.table) { this.table.setLook(this.theme); this.world.add(this.table.root); }
     this.look.setTable(scene !== null);
+    this.look.setLight(scene?.light ?? null);
     this.placeObjects(true);
     this.draw();
   }
@@ -212,6 +213,7 @@ export class StageRenderer {
       for (const other of others) other.visible = false;
       this.world.add(table.root);
       this.look.setTable(true);
+      this.look.setLight(drawn.light ?? null);
       const camera = new PerspectiveCamera(30, PICTURE.width / PICTURE.height, 0.01, 20);
       camera.position.fromArray(PICTURE.from);
       camera.lookAt(...PICTURE.at);
@@ -223,12 +225,14 @@ export class StageRenderer {
       table.dispose();
       for (const other of others) other.visible = true;
       this.look.setTable(this.table !== null);
+      this.look.setLight(this.table?.scene.light ?? null);
       this.applyQuality();
     }
   }
   showDraft(draft: Draft3d) {
     if (!this.editing) return;
     if (this.table) this.table.update(draft.drawn); else this.setTable(draft.drawn);
+    this.look.setLight(draft.drawn.light ?? null);
     this.table!.move(draft.places);
     this.editing.show(draft, this.table!);
     this.draw();

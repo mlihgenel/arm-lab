@@ -1,6 +1,8 @@
 import type { Geom, Scene3d } from "../../state/scene3d";
 import { BOTTOM, CUP_SIDES, MATERIALS, PENCIL, TABLE, WALL, type ContainerPart, type SceneFile, type ThingPart } from "./catalog";
 import { mid } from "./draft";
+import { isPlain, shown } from "./light";
+import { assembled, HULLS, sizeOf, type PartShape, type Piece } from "./solids";
 
 type Turn = Geom["quat"];
 type Point = Geom["pos"];
@@ -12,13 +14,19 @@ export const drawnAs = (id: string) => `item-${id}`;
 export const idOf = (drawn: string) => drawn.slice("item-".length);
 const turned = (degrees: number) => around((degrees * Math.PI) / 180);
 
-function thing({ shape, size, color }: ThingPart): Geom {
-  const at = { pos: [0, 0, 0] as Point, quat: UPRIGHT, color };
-  if (shape === "box") return { shape, size, ...at };
-  if (shape === "cylinder") return { shape, width: size[0], height: size[2], ...at };
-  if (shape === "sphere") return { shape, width: size[0], ...at };
-  return { shape: "mesh", vertices: PENCIL.vertices, faces: PENCIL.faces, ...at };
+function thing(part: ThingPart): Geom[] {
+  const { shape, color } = part;
+  if (shape === "pencil") return [{ shape: "mesh", vertices: PENCIL.vertices, faces: PENCIL.faces, pos: [0, 0, 0], quat: UPRIGHT, color }];
+  const pieces: Piece[] = part.parts ?? [{ shape: shape as PartShape, size: sizeOf(part), at: [0, 0, 0], turn: [0, 0, 0] }];
+  return assembled(pieces, color).map(({ kind, size, ...at }): Geom => {
+    if (kind === "box") return { shape: kind, size, ...at };
+    if (kind === "cylinder") return { shape: kind, width: size[0], height: size[2], ...at };
+    if (kind === "sphere") return { shape: kind, width: size[0], ...at };
+    const { vertices, faces } = HULLS[kind];
+    return { shape: "mesh", vertices: vertices.flatMap((point) => point.map((value, axis) => value * size[axis]!)), faces: faces.flat(), ...at };
+  });
 }
+const stands = (part: ThingPart) => ({ pos: [mid(part.start.x), mid(part.start.y), sizeOf(part)[2] / 2 + LIFT] as Point, quat: turned(mid(part.start.turn)) });
 
 function container({ shape, inner, height, color }: ContainerPart): Geom[] {
   const [length, width] = inner;
@@ -42,26 +50,28 @@ function container({ shape, inner, height, color }: ContainerPart): Geom[] {
 
 /** What `armlab.sim.scene3d.describe` says about the same file: a draft is drawn without asking. */
 export function describe(name: string, file: SceneFile): Scene3d {
-  const { size, material } = file.table;
-  const top: Geom = { shape: "box", size: [...size, TABLE.thick], pos: TABLE.middle as Point, quat: UPRIGHT, color: MATERIALS[material], surface: material };
+  const { size, material, color } = file.table;
+  const top: Geom = { shape: "box", size: [...size, TABLE.thick], pos: TABLE.middle as Point, quat: UPRIGHT, ...(color ? { color } : { color: MATERIALS[material], surface: material }) };
   return {
     scene: name,
     statics: [
       { id: "table", pos: [0, 0, 0], quat: UPRIGHT, geoms: [top] },
       ...file.containers.map((part) => ({ id: drawnAs(part.id), pos: [...part.at, 0] as Point, quat: turned(part.turn), geoms: container(part) })),
+      ...file.objects.filter(({ fixed }) => fixed).map((part) => ({ id: drawnAs(part.id), ...stands(part), geoms: thing(part) })),
     ],
-    bodies: file.objects.map((part) => ({ id: drawnAs(part.id), geoms: [thing(part)] })),
+    bodies: file.objects.filter(({ fixed }) => !fixed).map((part) => ({ id: drawnAs(part.id), geoms: thing(part) })),
+    ...(isPlain(file) ? {} : { light: shown(file.look, file.light) }),
   };
 }
 
-/** The same for the editor: the containers can be moved too, and everything has a place. An object with an area stands in its middle. */
+/** The same for the editor: what stays in its place can be moved too, and everything has a place. An object with an area stands in its middle. */
 export function arranged(file: SceneFile): { drawn: Scene3d; places: Record<string, number[]> } {
-  const { statics, bodies } = describe("draft", file);
+  const { statics, bodies, light } = describe("draft", file);
   const places: Record<string, number[]> = {};
   for (const { id, at, turn } of file.containers) places[drawnAs(id)] = [...at, 0, ...turned(turn)];
-  for (const { id, size, start } of file.objects) places[drawnAs(id)] = [mid(start.x), mid(start.y), size[2] / 2 + LIFT, ...turned(mid(start.turn))];
+  for (const part of file.objects) { const { pos, quat } = stands(part); places[drawnAs(part.id)] = [...pos, ...quat]; }
   return {
-    drawn: { scene: "draft", statics: statics.slice(0, 1), bodies: [...statics.slice(1).map(({ id, geoms }) => ({ id, geoms })), ...bodies] },
+    drawn: { scene: "draft", statics: statics.slice(0, 1), bodies: [...statics.slice(1).map(({ id, geoms }) => ({ id, geoms })), ...bodies], light },
     places,
   };
 }

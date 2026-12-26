@@ -119,3 +119,15 @@ test("a built-in table asks for no picture", () => {
   new Table(scene);
   expect(load).not.toHaveBeenCalled();
 });
+
+test("the table of a scene with its own light keeps its colour in the dark look", () => {
+  const light = { sources: [], ambient: [1, 1, 1] as [number, number, number], sky: ["#ffffff", "#ffffff"] as [string, string] };
+  const table = new Table({ ...scene, light });
+  const color = () => ((table.root.getObjectByName("table")!.children[0] as Mesh).material as MeshStandardMaterial[])[4]!.color.getHexString();
+  table.setLook("dark");
+  expect(color()).toBe("f5f5f5");
+  table.update(scene);
+  expect(color()).not.toBe("f5f5f5");
+  table.update({ ...scene, light });
+  expect(color()).toBe("f5f5f5");
+});

@@ -122,7 +122,7 @@ test("values are typed in centimetres, and a wrong one changes nothing", async (
   expect(mug().start.x).toBe(0.217); // as it was typed
   await userEvent.clear(field("Height"));
   await userEvent.type(field("Height"), "99");
-  expect(mug().size[2]).toBe(0.09);
+  expect(mug().size![2]).toBe(0.09);
   expect(details().getByText(text.ui.range(1, 30))).toBeTruthy();
   expect(details().getByText("The simulated gripper lifts more than the real one.")).toBeTruthy();
 });
@@ -288,4 +288,82 @@ test("what an AI app changes is seen without loading the page again", async () =
     expect(things().getByRole("button", { name: "mug" })).toBeTruthy();
     expect(screen.queryByText("Claude changed this scene")).toBeNull();
   } finally { vi.useRealTimers(); }
+});
+
+const bench = examples.find(({ scene: one }) => one.title === "Workbench")!.scene;
+const slide = (label: string, value: number) => fireEvent.change(details().getByLabelText(label), { target: { value: String(value) } });
+
+test("something made of parts can be made larger, and says that it has parts", async () => {
+  replies["/api/scenes/desk"] = () => json({ name: "desk", builtin: false, revision: "r1", scene: bench });
+  await show();
+  await userEvent.click(things().getByRole("button", { name: /^hammer/ }));
+  expect(details().getByText(/Made of 3 parts/)).toBeTruthy();
+  expect(details().queryByLabelText("Height")).toBeNull();
+  await userEvent.clear(details().getByLabelText("Longest side"));
+  await userEvent.type(details().getByLabelText("Longest side"), "15");
+  expect(view.drawn!.drawn.bodies.find(({ id }) => id === "item-hammer")!.geoms).toHaveLength(3);
+  expect(scene().objects[0]!.parts![0]!.size[0]).toBeGreaterThan(0.12);
+});
+
+test("something can be made to stay in its place, but not what the arm moves", async () => {
+  await show();
+  await userEvent.click(things().getByRole("button", { name: "mug" }));
+  await userEvent.click(details().getByRole("checkbox", { name: "Stays in its place" }));
+  expect(mug().fixed).toBe(true);
+  expect(details().queryByRole("radiogroup", { name: "Starts" })).toBeNull();
+  expect(details().queryByRole("button", { name: "Move this one" })).toBeNull();
+  await userEvent.click(details().getByRole("checkbox", { name: "Stays in its place" }));
+  expect(mug().fixed).toBeUndefined();
+  await userEvent.click(things().getByRole("button", { name: /^block/ }));
+  expect((details().getByRole("checkbox", { name: "Stays in its place" }) as HTMLInputElement).disabled).toBe(true);
+});
+
+test("the table gets a colour of its own and loses it again", async () => {
+  await show();
+  await userEvent.click(details().getByRole("checkbox", { name: "Own colour" }));
+  fireEvent.change(details().getByLabelText("Colour of the table"), { target: { value: "#203040" } });
+  expect(scene().table.color).toBe("#203040");
+  expect(view.drawn!.drawn.statics[0]!.geoms[0]).toMatchObject({ color: "#203040" });
+  await userEvent.click(details().getByRole("checkbox", { name: "Own colour" }));
+  expect(scene().table).toEqual(desk.table);
+});
+
+test("the light is chosen, dimmed, and changed lamp by lamp", async () => {
+  await show();
+  const look = (name: string) => userEvent.selectOptions(details().getByRole("combobox", { name: "Light" }), name);
+  await look("Dusk");
+  expect(view.drawn!.drawn.light!.sources).toHaveLength(2);
+  slide("Brightness", 50);
+  expect(scene().light).toEqual({ level: 0.5 });
+  await look("Own");
+  expect(scene().light!.sources).toHaveLength(2);
+  expect(scene().light!.level).toBe(0.5);
+  await userEvent.click(details().getByRole("button", { name: "Add a lamp" }));
+  expect(scene().light!.sources![2]!.kind).toBe("lamp");
+  slide("Comes from", 90);
+  const { from, to } = scene().light!.sources![2]!;
+  expect(from[1]).toBeGreaterThan(0.2);
+  expect(from[0]).toBeCloseTo(to[0], 3);
+  expect(details().getByText("left, 90°")).toBeTruthy();
+  slide("Width of the light", 40);
+  expect(scene().light!.sources![2]!.width).toBe(40);
+  await userEvent.click(details().getByRole("checkbox", { name: "Casts shadows" }));
+  expect(scene().light!.sources![2]!.shadow).toBe(false);
+  await userEvent.click(within(details().getByRole("radiogroup", { name: "Kind of light" })).getByRole("radio", { name: "Daylight" }));
+  expect(details().queryByLabelText("Width of the light")).toBeNull();
+  await userEvent.click(details().getByRole("button", { name: "Remove this light" }));
+  expect(scene().light!.sources).toHaveLength(2);
+  await look("Studio");
+  expect(scene()).toEqual(desk);
+});
+
+test("many small steps of a slider are one step back", async () => {
+  await show();
+  for (const value of [90, 80, 70]) slide("Brightness", value);
+  fireEvent.blur(details().getByLabelText("Brightness"));
+  slide("Brightness", 60);
+  await userEvent.click(button("Undo"));
+  expect(scene().light!.level).toBe(0.7);
+  await userEvent.click(button("Undo"));
+  expect(scene()).toEqual(desk);
 });

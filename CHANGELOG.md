@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - **Connect your own AI app.** Claude Code, Claude Desktop or Codex can say how the arm is and what the lab has, and build simulated scenes from a description: it checks a scene, corrects what the arm cannot reach or lift, shows a picture and saves it. Make a key in **Settings → AI apps** and run the command shown there. An app cannot move or connect a real arm, delete, upload, change settings or spend money, and **Activity → AI calls** lists what it asked for. See [docs/usage.md](docs/usage.md#connect-an-ai-app).
+- **More freedom in simulated scenes.** Things can be made of parts, such as a hammer or a key, and there are cones, ramps and triangles. A thing can stay in its place as an obstacle, the table can have any colour, and the light can be set: how bright, from where, daylight or a lamp, its colour and its shadow. All of it works in the scene editor, in the scene file and for a connected AI app. See [docs/configuration.md](docs/configuration.md#scenes-of-your-own).
 
 ### Changed
 

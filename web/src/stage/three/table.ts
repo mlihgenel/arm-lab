@@ -67,7 +67,9 @@ export class Table {
 
   /** Another version of the scene. What looks the same stays, with its picture. */
   update(scene: Scene3d) {
+    const relit = !scene.light !== !this.scene.light;
     this.scene = scene;
+    if (relit) this.setLook(this.theme);
     const ids = new Set([...scene.statics, ...scene.bodies].map(({ id }) => id));
     for (const id of this.made.keys()) if (!ids.has(id)) this.remove(id);
     for (const { id, pos, quat, geoms } of scene.statics) place(this.add(id, geoms, false), pos, quat);
@@ -163,12 +165,13 @@ export class Table {
     this.drop.scale.y = Math.max(height, 0.001);
   }
 
+  /** In the dark look the table gets darker too, unless the scene brings its own light. */
   setLook(theme: Theme) {
     this.theme = theme;
     this.side.color.setHex(LOOKS[theme].bg);
     for (const { material, color } of this.surfaces) {
       material.color = new Color(color);
-      if (theme === "dark") material.color.convertLinearToSRGB().multiply(DARK_TABLE).convertSRGBToLinear();
+      if (theme === "dark" && !this.scene.light) material.color.convertLinearToSRGB().multiply(DARK_TABLE).convertSRGBToLinear();
     }
   }
 
