@@ -1,6 +1,6 @@
 const sets = (n: number) => `${n} ${n === 1 ? "dataset" : "datasets"}`;
 export const settingsText = {
-  sections: { general: "General", storage: "Storage", recording: "Recording", picture: "Picture", accounts: "Accounts", training: "Training", computers: "Computers", device: "Arms", safety: "Safety" },
+  sections: { general: "General", storage: "Storage", recording: "Recording", picture: "Picture", accounts: "Accounts", assistant: "AI apps", training: "Training", computers: "Computers", device: "Arms", safety: "Safety" },
   nav: "Sections of the settings", unsaved: "not saved",
   graphics: "3D graphics", graphicsLevels: { auto: "Automatic", high: "High", low: "Low" }, appearance: "Appearance", theme: "Theme", themes: { auto: "System", light: "Light", dark: "Dark" },
   sounds: "Sounds while recording", soundsOn: "On", soundsOff: "Off", start: "The panel opens on", starts: { home: "Home", operate: "Operate" },
@@ -20,6 +20,22 @@ export const settingsText = {
   pictureHint: "Only what you see in the panel. Recorded pictures do not change.",
   trash: "Trash", trashHint: "Deleted datasets stay here until you delete them for good.", trashEmpty: "The trash is empty.", deleted: (day: string, size: string) => `Deleted ${day}, ${size}`, restore: "Put back", restored: (name: string) => `"${name}" is back in the list.`,
   empty: "Delete all for good…", emptyTitle: (n: number) => `Delete ${sets(n)} for good?`, emptyText: (size: string) => `This frees ${size}. The recordings cannot be brought back.`, emptyYes: "Delete for good", emptied: (n: number) => `${sets(n)} deleted for good.`,
+  assistant: {
+    title: "Connect an AI app", name: "Key name", access: "Access", make: "Make a key",
+    look: "Look", act: "Look and act",
+    reads: "The app can read arm status, lab counts and simulated scenes. Your AI provider may receive these results and scene previews.",
+    stop: "Either key can stop the arm. Neither can move a real arm, clear E-STOP, change settings, delete data, upload or start paid work.",
+    acts: "This key can also save and replace simulated scenes.",
+    keys: "Keys", empty: "No keys yet.", never: "Never used", last: (at: string) => `Last used ${at}`,
+    remove: "Delete", confirm: (name: string) => `Delete the key “${name}”?`,
+    revoke: "Apps using this key will lose access immediately.",
+    app: "AI app", claude: "Claude Code", codex: "Codex", desktop: "Claude Desktop",
+    once: "Copy this now. The key disappears when you leave this page. Keep it private.",
+    terminal: "Run in a terminal with uv installed. The command contains your key and may stay in shell history.",
+    config: "Add the arm-lab entry to mcpServers in claude_desktop_config.json, then restart Claude Desktop.",
+    copy: "Copy", copied: "Copied", manual: "Select the text and copy it manually.", done: "Hide key",
+    calls: "View AI calls", failed: "Could not read keys. Check the connection and try again.",
+  },
   hub: {
     title: "Hugging Face", check: "Check again", checking: "Checking…", orgs: "Organizations",
     states: { signed_in: "Signed in", no_login: "Not signed in", denied: "Hugging Face does not accept this login any more. Sign in again.", unreachable: "Hugging Face could not be reached.", not_installed: "huggingface_hub is not installed on this computer." } as Record<string, string>,

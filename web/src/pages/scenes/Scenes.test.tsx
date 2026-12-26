@@ -13,7 +13,7 @@ import { ack, json, resetPanel, robot, screenWidth, status } from "../../test/pa
 vi.mock("../../stage/loadRenderer", () => ({ loadRenderer: async () => null }));
 const far = { code: "reach", object: "block", message: "The arm does not get to it.", blocking: true };
 const slow = { code: "speed", object: null, message: "This computer is too slow.", blocking: false };
-const cube: SceneRow = { name: "cube", title: "Cube in the bin", task: "Put the cube in the bin", builtin: true, revision: "c", problem: null, modified: null, check: null };
+const cube: SceneRow = { name: "cube", title: "Cube in the bin", task: "Put the cube in the bin", builtin: true, revision: "c", problem: null, modified: null, made_by: null, check: null };
 const desk: SceneRow = { ...cube, name: "desk", title: "Tidy desk", task: "Clear the desk", builtin: false, revision: "d1", modified: 1_766_570_000 };
 const broken: SceneRow = { ...desk, name: "broken", title: "", task: "", revision: null, problem: "line 3: objects is missing" };
 let rows: SceneRow[];
@@ -266,4 +266,16 @@ test("nothing is thrown away after control went to another tab", async () => {
   const dialog = within(screen.getByRole("dialog"));
   expect((dialog.getByRole("button", { name: "Move to trash" }) as HTMLButtonElement).disabled).toBe(true);
   expect(dialog.getByText(/Take control/)).toBeTruthy();
+});
+
+test("a scene that an AI app made says so, and comes without loading the page again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await show();
+    expect(screen.queryByText(/Made by/)).toBeNull();
+    rows = [cube, desk, { ...desk, name: "tray", title: "Cube to the tray", made_by: "Claude" }];
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(card("Cube to the tray").getByText(/Made by Claude/)).toBeTruthy();
+    expect(card("Tidy desk").queryByText(/Made by/)).toBeNull();
+  } finally { vi.useRealTimers(); }
 });

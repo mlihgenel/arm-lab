@@ -3,6 +3,7 @@ import { usePanel, useStatus } from "../../state/panel";
 import { changedIn, loadSettings, SECTIONS, useReadSettings, useSettings, type Section } from "../../state/settings";
 import { text } from "../../text/en";
 import { Button } from "../../ui";
+import { Assistant } from "./Assistant";
 import { Accounts } from "./Accounts";
 import { Picture, Recording, Storage } from "./DeviceSections";
 import { Computers, Device, Safety } from "./Facts";
@@ -23,9 +24,10 @@ export function Settings({ open = "" }: { open?: string }) {
   const { data, failed, draft, limit } = useSettings();
   const link = usePanel((panel) => panel.link);
   const operator = useStatus((status) => status.operator, false);
+  const control = operator && link === "open";
   const name = MOVED[open] ?? NAMES.find((one) => one === open) ?? "general";
   const changed = (one: Name) => (one in SECTIONS ? changedIn(draft, one as Section).length > 0 : one === "training" && limit !== null);
-  const Part = name === "general" || name === "accounts" ? null : PARTS[name];
+  const Part = name === "general" || name === "accounts" || name === "assistant" ? null : PARTS[name];
   useEffect(() => { document.querySelector(`.${css.nav} [aria-current]`)?.scrollIntoView?.({ block: "nearest" }); }, [name]);
   return (
     <div className={css.page}>
@@ -33,9 +35,11 @@ export function Settings({ open = "" }: { open?: string }) {
         {NAMES.map((one) => <a key={one} href={`#/settings/${one}`} aria-current={one === name ? "page" : undefined}>{words.sections[one]}{changed(one) && <span className={css.unsaved}>{words.unsaved}</span>}</a>)}
       </nav>
       <div className={css.body}>
-        {name === "general" ? <General /> : name === "accounts" ? <Accounts operator={operator && link === "open"} /> : <>
+        {name === "general" ? <General /> :
+          name === "assistant" ? <Assistant key={String(control)} operator={control} /> :
+          name === "accounts" ? <Accounts operator={control} /> : <>
           {failed && <p role="alert" className={css.bad}>{words.failed} <Button size="s" onClick={() => void loadSettings()}>{words.tryAgain}</Button></p>}
-          {data && Part ? <Part data={data} operator={operator && link === "open"} /> : !failed && <p role="status" className={css.hint}>{words.loading}</p>}
+          {data && Part ? <Part data={data} operator={control} /> : !failed && <p role="status" className={css.hint}>{words.loading}</p>}
         </>}
       </div>
     </div>

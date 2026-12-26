@@ -63,7 +63,9 @@ def test_no_cdn_references():
     for path in own_files(".html", ".js", ".mjs", ".css", ".json"):
         text = path.read_text(encoding="utf-8")
         # react.dev/errors/ is text in React's own error messages, nothing is loaded from there
-        allowed = r"127\.0\.0\.1|localhost|www\.w3\.org/|react\.dev/errors/"
+        # and the bridge is in the command that a person copies to connect an AI app
+        bridge = r"github\.com/mlihgenel/arm-lab#subdirectory=mcp-bridge"
+        allowed = rf"127\.0\.0\.1|localhost|www\.w3\.org/|react\.dev/errors/|{bridge}"
         assert not re.search(rf"https?://(?!{allowed})", text), path.name
 
 

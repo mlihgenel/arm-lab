@@ -290,7 +290,7 @@ export const text = {
     note: "What the simulated arm works on.", realArm: "Scenes are for the simulated arm. Switch to it on Operate.",
     used: "In use", draft: "Unsaved changes", edit: "Edit", use: "Use", open: "Operate", openLong: "Open in Operate", check: "Check", copy: "Duplicate", trash: "Move to trash", cancel: "Cancel",
     checking: "Checking…", unchecked: "Not checked", passes: "Passes its check", fails: "Does not pass its check",
-    builtin: "Built in", changed: (when: Date) => `Changed ${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`,
+    builtin: "Built in", madeBy: (app: string) => `Made by ${app}`, changed: (when: Date) => `Changed ${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`,
     datasets: (count: number) => (count === 0 ? "No datasets" : count === 1 ? "1 dataset" : `${count} datasets`),
     broken: (why: string) => `This file cannot be used. ${why}`,
     trashTitle: (title: string) => `Move "${title}" to the trash?`,

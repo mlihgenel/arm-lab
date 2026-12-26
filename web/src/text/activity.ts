@@ -1,6 +1,8 @@
 export const activityText = {
   view: "Activity view",
-  views: { jobs: "Jobs", history: "History" },
+  views: { jobs: "Jobs", history: "History", assistant: "AI calls" },
+  assistant: { note: "The last 200 calls from AI apps, newest first.", empty: "No AI calls yet.", keys: "Manage keys",
+    failed: "Could not read AI calls. Check the connection and try again.", call: "Tool and key" },
   loading: "Reading background work…",
   emptyTitle: "No background work yet",
   empty: "Uploads, copies and other background work show up here.",

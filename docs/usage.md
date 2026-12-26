@@ -117,6 +117,7 @@ Each section is saved by itself, and says before you save whether the arm must b
 | Recording | Recorded frames per second, and making the video while recording |
 | Picture | Rate, width and quality of the live view, also while recording |
 | Accounts | The Hugging Face login of the agent's computer |
+| AI apps | Keys for Claude, Codex and others: see [Connect an AI app](#connect-an-ai-app) |
 | Training | The most that one training may cost |
 | Computers | The SSH computers of `targets.yaml` (read-only) |
 | Arms | The port and calibration of each arm, **Calibrate**, **Change ports or cameras** and **Change device** |
@@ -815,6 +816,34 @@ running save may take minutes; `armlab stop` waits up to 330 s) and
 parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. `armlab stop`
 asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
 yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.
+
+## Connect an AI app
+
+Your own Claude Code, Claude Desktop or Codex can look at arm-lab and build simulated scenes for you:
+*"Is anything running?"*, *"Put a red cube and two obstacles on the table, the cube goes into the tray."*
+arm-lab needs no key of an AI company for this, and nothing happens unless you ask your app.
+
+1. In **Settings → AI apps** give the app a name, choose what it may do and press **Make a key**.
+   **Look** reads and checks scenes. **Look and act** also saves scenes.
+2. Copy the command for your app and run it on the computer where the app is. It needs
+   [uv](https://docs.astral.sh/uv/). With an arm on another computer, `armlab connect` has to stay open,
+   and the command names the address of its tunnel.
+3. Ask something. The scene that it saves is on the **Scenes** page with the name of the app, and you
+   choose it on the **Operate** page.
+
+| It can | It cannot |
+|---|---|
+| Say how the arm is, and what is recorded, trained and running | Move or connect a real arm, clear an E-STOP |
+| Check a scene, with a picture, and save it under a new name | Change settings, delete, upload |
+| Change a scene of yours, only from its newest version | Start or cancel a training or spend money |
+| Stop the arm (**Stop**, not the E-STOP) | |
+
+What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
+numbers, and pictures of the simulation. Camera pictures, local paths, tokens and serial numbers do not.
+**Activity → AI calls** lists every call. Delete a key to end its access at once.
+
+New scenes are recorded with the leader arm. [Making episodes without a person](#make-episodes-without-a-person)
+works only in the built-in scenes.
 
 ## Measuring control-loop timing (`armlab benchmark`)
 

@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## Unreleased
 
+### Added
+
+- **Connect your own AI app.** Claude Code, Claude Desktop or Codex can say how the arm is and what the lab has, and build simulated scenes from a description: it checks a scene, corrects what the arm cannot reach or lift, shows a picture and saves it. Make a key in **Settings → AI apps** and run the command shown there. An app cannot move or connect a real arm, delete, upload, change settings or spend money, and **Activity → AI calls** lists what it asked for. See [docs/usage.md](docs/usage.md#connect-an-ai-app).
+
 ### Changed
 
 - **arm-lab needs Python 3.12 or 3.13 and LeRobot 0.7.1 or a newer 0.7.** LeRobot 0.4, Python 3.10 and 3.11 are no longer supported; 0.2.0 is the last version for them. After an update in such an environment `armlab` says what to do. Datasets, models, settings and calibration made with 0.2 stay usable. A Jetson with JetPack 6 can use the new versions, with its GPU: see [docs/install.md](docs/install.md#jetson-orin-with-jetpack-6).

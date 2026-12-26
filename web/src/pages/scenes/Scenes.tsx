@@ -48,7 +48,7 @@ function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
   const title = problem ? name : sceneTitle(name);
   useEffect(() => { if (asked) { card.current?.focus(); card.current?.scrollIntoView?.({ block: "nearest" }); } }, [asked]);
   const choose = async () => { if (used || await chooseScene(name)) go("operate"); };
-  const facts = [builtin ? words.builtin : row.modified !== null && words.changed(new Date(row.modified * 1000)), words.datasets(count)].filter(Boolean).join(" · ");
+  const facts = [builtin ? words.builtin : row.modified !== null && words.changed(new Date(row.modified * 1000)), row.made_by && words.madeBy(row.made_by), words.datasets(count)].filter(Boolean).join(" · ");
   const state = checking === name ? <StatusDot tone="off" label={words.checking} /> : !check ? <StatusDot tone="off" label={words.unchecked} />
     : check.ok ? <StatusDot tone={check.problems.length ? "warn" : "ok"} label={words.passes} /> : <StatusDot tone="stop" label={words.fails} />;
   const why = used ? undefined : noChoice ?? undefined;
