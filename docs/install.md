@@ -5,11 +5,11 @@
 - Linux, macOS or Windows (64-bit). See [Notes per operating system](#notes-per-operating-system).
 - Git, and Make (macOS: `xcode-select --install` brings both; Ubuntu, Debian: `sudo apt install git make`).
   Windows needs only Git.
-- [uv](https://docs.astral.sh/uv/) **or** Python 3.10 to 3.13. uv also brings a Python; see
+- [uv](https://docs.astral.sh/uv/) **or** Python 3.12 or 3.13. uv also brings a Python; see
   [Which Python?](#which-python) below.
 - For real arms: an SO-101 follower and leader, each with its own power supply and USB cable
   (the follower is normally 12 V, the leader 5 V). A USB camera is optional.
-- For real arms: LeRobot. The `lerobot` extra of arm-lab installs the right release for your Python.
+- For real arms: LeRobot. The `lerobot` extra of arm-lab installs it.
   The demo, and a laptop that only connects to another computer, do not need it.
 
 ## Pick a route
@@ -19,7 +19,7 @@
 | A Mac or a Linux computer | [In a folder of its own](#in-a-folder-of-its-own) |
 | Windows | [Windows](#windows) |
 | An environment where LeRobot already works | [Into an existing LeRobot environment](#into-an-existing-lerobot-environment) |
-| A Jetson or another edge device with its own PyTorch | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
+| A Jetson, or another device with its own PyTorch | [Jetson and other edge devices](#jetson-and-other-edge-devices) |
 | arm-lab 0.2 from the old `curl` command | [From the old installer](#from-the-old-installer) |
 
 ## In a folder of its own
@@ -80,18 +80,19 @@ datasets and models stay, and the new one finds them.
 
 ## Which Python?
 
-arm-lab supports two LeRobot release lines, because LeRobot 0.5 and newer need Python 3.12
-while some edge devices are tied to an older Python:
+3.12 or 3.13. LeRobot needs 3.12 or newer and does not run on 3.14 yet; there only the mock device and
+`armlab connect` work. If your system has another Python, install [uv](https://docs.astral.sh/uv/): it gets 3.12
+by itself, beside the one of the system.
 
-| Your Python | LeRobot installed by the `lerobot` extra | Typical use |
-|---|---|---|
-| 3.12 or 3.13 | 0.7.x | new installs on a laptop, desktop or Raspberry Pi OS Trixie |
-| 3.10 or 3.11 | 0.4.x (0.4.4 or newer) | Jetson with JetPack 6 (Python 3.10), Raspberry Pi OS Bookworm (3.11) |
-| 3.14 or newer | none: LeRobot does not run there yet | the mock device and `armlab connect` only |
+arm-lab works with LeRobot 0.7, from 0.7.1 on. `armlab doctor` says which one you have and what to change when it
+does not fit.
 
-If LeRobot is already installed, arm-lab uses that release when it is one of the two lines
-(an existing 0.4 environment on Python 3.12 is fine). `armlab doctor` shows which line you have
-and what to change when the combination does not work.
+### From Python 3.10 or LeRobot 0.4
+
+arm-lab 0.2 was the last version for Python 3.10, Python 3.11 and LeRobot 0.4. Datasets and models made with it stay
+usable, and so do your settings and the calibration. After `git pull` in such an environment, `armlab` says so and
+does nothing else. Then either make a new environment (`make arms`, or the steps for a
+[Jetson](#jetson-and-other-edge-devices)), or stay with the old version: `git checkout v0.2.0`.
 
 ## With pip
 
@@ -99,7 +100,7 @@ arm-lab is not on PyPI, so `pip install arm-lab` does not work: the commands nam
 git. Make an environment of its own first. Many systems refuse `pip install` outside of one.
 
 ```bash
-python3.12 -m venv arm-lab-env         # python3.13, 3.11 or 3.10 work too
+python3.12 -m venv arm-lab-env         # python3.13 works too
 source arm-lab-env/bin/activate        # do this again in every new terminal
 pip install "arm-lab[lerobot,sim] @ git+https://github.com/mlihgenel/arm-lab.git"
 ```
@@ -142,23 +143,60 @@ armlab open
 ```
 
 It adds only what is missing and changes no version in the environment. If that is not possible, it says so and
-changes nothing. It needs LeRobot 0.7, or 0.4.4 and newer 0.4. Update with `git pull` and `make here`. On a device
+changes nothing. It needs LeRobot 0.7.1 or a newer 0.7. Update with `git pull` and `make here`. On a device
 with a hand-built PyTorch, use the guarded installer below.
 
 ## Jetson and other edge devices
 
-Which LeRobot line a device gets depends on its Python ([Which Python?](#which-python)):
+A small PC, or a Raspberry Pi with a 64-bit system, is set up like any other computer: `make arms`. (Not tried on a
+Raspberry Pi yet.)
 
-| Device | System Python | LeRobot line |
-|---|---|---|
-| Jetson Orin with JetPack 6 | 3.10 | 0.4 |
-| Jetson with JetPack 7 (Ubuntu 24.04) | 3.12 | 0.7 |
-| Raspberry Pi OS Bookworm | 3.11 | 0.4 |
-| Raspberry Pi OS Trixie | 3.13 | 0.7 |
+### Jetson Orin with JetPack 6
 
-On a Jetson (for example an Orin) PyTorch is usually built for the board. A normal
-`pip install` can replace it with a wheel that does not work. `scripts/safe-install.sh` (a bash
-script for Linux edge devices; a laptop does not need it) installs arm-lab and stops before
+Its system has Python 3.10, so uv brings Python 3.12, and its GPU needs a PyTorch of its own. Install
+[uv](https://docs.astral.sh/uv/) first. The download is about 3 GB.
+
+If `~/arm-lab` is there already, do `cd ~/arm-lab && git pull` instead of the first line. An older environment that
+runs arm-lab from this folder can then no longer do that; nothing else in it changes.
+
+```bash
+git clone https://github.com/mlihgenel/arm-lab.git ~/arm-lab && cd ~/arm-lab
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install torch==2.15.0+cu132 torchvision==0.29.2+cu132 --index-url https://download.pytorch.org/whl/cu132
+uv pip install -e ".[lerobot,sim]" -c examples/constraints/jetson-orin.txt
+```
+
+That is enough for the arms, the cameras and recording: go on with [First start](#first-start).
+
+To run models on the GPU as well, add NVIDIA's library that lets the driver of JetPack 6 run CUDA 13 programs. It is
+only unpacked into your home folder; the system does not change:
+
+```bash
+cd ~
+curl -fO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/sbsa/cuda-compat-orin-13-2_13.2.44429113-1_arm64.deb
+echo "bec8a8981b18e118f99fb2fca0eaab759e1f59e5833132e71f43656af544976d  cuda-compat-orin-13-2_13.2.44429113-1_arm64.deb" | sha256sum -c
+dpkg-deb -x cuda-compat-orin-13-2_13.2.44429113-1_arm64.deb ~/cuda-compat-orin
+echo 'export LD_LIBRARY_PATH=$HOME/cuda-compat-orin/usr/local/cuda-13.2/compat_orin' >> ~/arm-lab/.venv/bin/activate
+```
+
+Then activate the environment again and look:
+
+```bash
+source ~/arm-lab/.venv/bin/activate
+python -c "import torch; print(torch.ones(2).cuda() * 2)"     # tensor([2., 2.], device='cuda:0')
+```
+
+- arm-lab finds the GPU only when it is started from the activated environment. For `armlab connect`, name the
+  command in [`remotes.yaml`](configuration.md): `activate: source ~/arm-lab/.venv/bin/activate`.
+- To update: `git pull`, the last `uv pip install` line again, and `armlab restart`.
+- Tried on an Orin Nano with JetPack 6 (L4T 36.4), without arms. JetPack 7 has not been tried.
+
+### Into an environment with its own PyTorch
+
+If PyTorch in your environment was built for the device, a normal `pip install` can replace it with one
+that does not work there. `scripts/safe-install.sh` (a bash script for Linux edge devices; a laptop does
+not need it) installs arm-lab and stops before
 changing anything important:
 
 1. It runs `pip install --dry-run` and reads what pip would install or remove.
@@ -168,12 +206,12 @@ changing anything important:
 Run it from the repository root inside the activated environment:
 
 ```bash
-bash scripts/safe-install.sh -c examples/constraints/jetson-orin.txt
+pip list --format=freeze | grep -iE "^(numpy|torch|torchvision|pydantic|opencv)" > keep.txt
+bash scripts/safe-install.sh -c keep.txt
 ```
 
 Protected packages default to numpy, torch, torchvision, pydantic and opencv. Change the list
-with the `PROTECT` environment variable. Copy `examples/constraints/jetson-orin.txt` and edit it
-to pin the versions that are already installed on your device (`pip freeze | grep -iE "numpy|torch"`).
+with the `PROTECT` environment variable.
 
 Notes for edge devices:
 
@@ -202,13 +240,13 @@ The device file uses the `/dev/serial/by-id/...` paths. `/dev/ttyACM0` and `/dev
 when cables are replugged (the two arms can swap), so arm-lab accepts them only together with
 `usb_serial` (for example in a container without the by-id links).
 
-Cameras are listed under `/dev/v4l/by-id/` (or `/dev/v4l/by-path/`). On Python 3.12+, LeRobot
-0.7 installs a CUDA 13 build of PyTorch on Linux; using the GPU needs NVIDIA driver 580 or newer,
+Cameras are listed under `/dev/v4l/by-id/` (or `/dev/v4l/by-path/`). With pip, or
+with an NVIDIA card, Linux gets a CUDA 13 build of PyTorch; using the GPU needs NVIDIA driver 580 or newer,
 while the arms and recording run on the CPU either way.
 
 ### macOS
 
-- Apple Silicon. LeRobot 0.7 (Python 3.12+) needs macOS 14 or newer.
+- Apple Silicon. LeRobot needs macOS 14 or newer.
 - The arms appear as `/dev/tty.usbmodem...` (or `/dev/tty.usbserial...` /
   `/dev/tty.wchusbserial...`). Recent macOS versions drive the SO-101 adapters without an extra
   driver. Bluetooth ports are ignored.

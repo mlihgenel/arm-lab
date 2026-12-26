@@ -13,8 +13,8 @@
 <p align="center">
   <a href="https://github.com/mlihgenel/arm-lab/releases"><img src="https://img.shields.io/github/v/release/mlihgenel/arm-lab?include_prereleases&label=release" alt="GitHub Release"></a>
   <a href="https://github.com/mlihgenel/arm-lab/actions/workflows/ci.yml"><img src="https://github.com/mlihgenel/arm-lab/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/python-3.10--3.13-blue" alt="Python 3.10-3.13">
-  <img src="https://img.shields.io/badge/lerobot-0.4%20%7C%200.7-orange" alt="LeRobot 0.4 | 0.7">
+  <img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-blue" alt="Python 3.12 | 3.13">
+  <img src="https://img.shields.io/badge/lerobot-0.7-orange" alt="LeRobot 0.7">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="License: Apache-2.0"></a>
 </p>
 
@@ -46,7 +46,7 @@ No arm needed: this opens the panel with a simulated arm. Open **Operate**, pres
 with the sliders. Everything goes into `.venv` in that folder. There is no `sudo`, your other Python
 environments stay as they are, and deleting the folder removes arm-lab.
 
-You need Git, Make, and either [uv](https://docs.astral.sh/uv/) or Python 3.10 to 3.13. The first start downloads
+You need Git, Make, and either [uv](https://docs.astral.sh/uv/) or Python 3.12 or 3.13. The first start downloads
 about 80 MB.
 
 ## From the first move to a trained model
@@ -131,7 +131,7 @@ armlab stop           # stops the program that runs in the background
 | Arms | SO-101 follower and leader |
 | Cameras | USB cameras that OpenCV can open; one, several or none |
 | Computer | Linux, macOS (Apple Silicon) or Windows 10/11, 64-bit |
-| LeRobot | 0.7 on Python 3.12 and 3.13, 0.4 on Python 3.10 and 3.11; the installation chooses the right one |
+| LeRobot | 0.7, on Python 3.12 or 3.13; `make arms` installs it. [Older ones](docs/install.md#from-python-310-or-lerobot-04) need arm-lab 0.2 |
 | Models | ACT |
 
 arm-lab has been used with real arms on macOS and on a Jetson Orin. On Windows only the automated tests have

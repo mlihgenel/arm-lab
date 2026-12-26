@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **arm-lab needs Python 3.12 or 3.13 and LeRobot 0.7.1 or a newer 0.7.** LeRobot 0.4, Python 3.10 and 3.11 are no longer supported; 0.2.0 is the last version for them. After an update in such an environment `armlab` says what to do. Datasets, models, settings and calibration made with 0.2 stay usable. A Jetson with JetPack 6 can use the new versions, with its GPU: see [docs/install.md](docs/install.md#jetson-orin-with-jetpack-6).
+- LeRobot is installed with PyTorch 2.10 or newer: with an older one it does not start.
 - **arm-lab is installed from a clone:** `git clone`, `cd arm-lab`, `make start`. Everything goes into `.venv` in that folder, and the first start needs no LeRobot and no PyTorch; `make arms` adds them for real arms. `make here` uses an environment that already has LeRobot and changes no version in it, `make update` gets the newest version, and `make link` makes `armlab` work in every folder. On Windows, `start.cmd` does the same. The `curl` command of 0.2 no longer installs: it says how to do it now, and can still remove what it installed. See [docs/install.md](docs/install.md#from-the-old-installer).
 - When something is missing, the message names the command for the way arm-lab was installed.
 - The oldest package versions that arm-lab accepts are now ones it is tested with: FastAPI 0.128, pydantic 2.11, PyYAML 6.0.1 and OpenCV 4.10. An installation with older ones gets newer ones with the next update.
