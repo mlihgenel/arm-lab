@@ -151,7 +151,21 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+OLD_PYTHON = """\
+error: this version of arm-lab needs Python 3.12 or 3.13, and this environment has {}.{}.
+
+In the arm-lab folder, one of these:
+  make arms               an environment of its own for arm-lab, with a Python that fits
+                          (Windows: .\\start.cmd arms)
+  git checkout v0.2.0     the last version for Python 3.10, 3.11 and LeRobot 0.4\
+"""
+
+
 def main(argv: list[str] | None = None) -> int:
+    # pip looks at the Python only when it installs: after a `git pull` nothing else would say this.
+    if sys.version_info < (3, 12):  # noqa: UP036
+        print(OLD_PYTHON.format(*sys.version_info[:2]), file=sys.stderr)
+        return 1
     p = _parser()
     args = p.parse_args(argv)
     cmd = args.command

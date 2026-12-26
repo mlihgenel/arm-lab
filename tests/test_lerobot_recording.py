@@ -37,7 +37,7 @@ def test_lerobot_h264_dataset_round_trip(tmp_path, batch_size):
         batch_encoding_size=batch_size,
         image_writer_threads_per_camera=1,
     )
-    writer = lerobot_compat.episode_writer(backend.ds)  # the dataset in 0.4, its writer in 0.7
+    writer = backend.ds.writer
     assert getattr(writer, "batch_encoding_size", getattr(writer, "_batch_encoding_size", 1)) == 1
     for episode, brightness in enumerate((40, 220)):
         for frame_index in range(4):
@@ -64,10 +64,8 @@ def test_lerobot_h264_dataset_round_trip(tmp_path, batch_size):
             count += sum(1 for _ in container.decode(stream))
     assert count == 8
 
-    # LeRobot 0.7 records the encoder settings; 0.4 gets them through the patched encoder.
     info = json.loads((path / "meta/info.json").read_text())["features"]["observation.images.front"]
-    if "video.preset" in info.get("info", {}):
-        assert info["info"]["video.preset"] == X264_OPTIONS["preset"]
+    assert info["info"]["video.preset"] == X264_OPTIONS["preset"]
 
 
 def test_discarded_take_leaves_no_frames_in_the_retake(tmp_path):
@@ -200,7 +198,7 @@ def test_streaming_backend_uses_native_or_legacy_writer_without_png(tmp_path, mo
     monkeypatch.setattr(lerobot_compat, "missing_frames", unexpected)
     backend = streaming_backend(tmp_path / "stream")
     try:
-        writer = lerobot_compat.episode_writer(backend.ds)
+        writer = backend.ds.writer
         assert writer.image_writer is None
         monkeypatch.setattr(writer, "_save_image", unexpected)
         for i in range(4):
@@ -290,7 +288,7 @@ def test_streaming_opt_in_keeps_the_png_path_for_default_and_other_codecs(
     pytest.importorskip("lerobot")
     backend = streaming_backend(tmp_path / "png", streaming=streaming, vcodec=vcodec)
     try:
-        writer = lerobot_compat.episode_writer(backend.ds)
+        writer = backend.ds.writer
         assert writer.image_writer is not None
         assert getattr(writer, "_streaming_encoder", None) is None
         streaming_frame(backend, 120, 0)

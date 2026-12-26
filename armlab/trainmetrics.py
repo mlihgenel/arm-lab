@@ -6,7 +6,7 @@ import json
 import math
 import re
 from collections.abc import Iterable, Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
@@ -108,7 +108,7 @@ def _iter_rows(
             if step > steps or label != _label(step) or "loss" not in fields:
                 continue
             try:
-                when = datetime.fromisoformat(stamp[1]).replace(tzinfo=timezone.utc)
+                when = datetime.fromisoformat(stamp[1]).replace(tzinfo=UTC)
                 timestamp = when.timestamp()
             except (ValueError, OverflowError, OSError):
                 continue

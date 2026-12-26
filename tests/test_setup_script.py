@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 # The one that `arm-lab` can use with the Python of these tests.
-FITS = "0.7.1" if sys.version_info >= (3, 12) else "0.4.4"
+FITS = "0.7.1"
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="a shell script for macOS and Linux"
@@ -213,7 +213,7 @@ def test_without_uv_and_python_it_says_what_to_install(computer):
     computer.without_uv()
     code, out, calls = computer.run("start")
     assert code != 0 and calls == "" and not computer.venv.exists()
-    assert "Python 3.10 to 3.13" in out and "https://docs.astral.sh/uv/" in out
+    assert "Python 3.12 or 3.13" in out and "https://docs.astral.sh/uv/" in out
 
 
 def test_a_python_that_does_not_fit_is_passed_over(computer):
@@ -342,7 +342,7 @@ def test_a_jetson_is_sent_to_its_guide(computer, target):
     (computer.tmp / "tegra").touch()
     computer.lerobot(FITS)
     code, out, calls = computer.run(target)
-    assert code != 0 and "scripts/safe-install.sh" in out
+    assert code != 0 and "This is a Jetson" in out
     assert "#jetson-and-other-edge-devices" in out and calls == ""
 
 
@@ -418,16 +418,15 @@ def test_here_without_uv_uses_the_pip_of_the_environment(computer):
     assert "pip -m pip install --constraint" in calls
 
 
-@pytest.mark.parametrize("version", ["0.5.1", "0.4.3", "0.8.0"])
+@pytest.mark.parametrize("version", ["0.4.4", "0.6.1", "0.7.0", "0.8.0"])
 def test_here_refuses_a_lerobot_that_does_not_fit(computer, version):
     computer.lerobot(version)
     code, out, calls = computer.run("here")
     assert code != 0 and "No active environment with a LeRobot" in out and calls == ""
 
 
-def test_here_takes_only_what_fits_beside_an_older_lerobot(computer):
-    """On Python 3.12 the lerobot extra means 0.7, which cannot stand beside a kept 0.4."""
-    computer.lerobot("0.4.4")
+def test_here_takes_only_what_fits_beside_the_lerobot_there(computer):
+    computer.lerobot(FITS)
     computer.program(
         "uv", computer.uv + '\ncase "$*" in *"[lerobot,sim]"*) echo "No solution"; exit 1 ;; esac'
     )

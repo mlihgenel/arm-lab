@@ -53,8 +53,7 @@ def _transient_bus_error(exc: Exception) -> bool:
         return False
     message = str(exc).lower()
     if "could not connect on port" in message:
-        # Both versions wrap port-open errors. 0.4 also wraps ConnectionError
-        # from its subsequent handshake with exactly the same port-open message.
+        # A port that does not open (missing, busy, not allowed) will not open a moment later.
         return isinstance(exc.__cause__, ConnectionError)
     return (
         isinstance(exc, ConnectionError) or "txrxresult" in message or "no status packet" in message

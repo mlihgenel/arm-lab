@@ -138,10 +138,11 @@ def test_doctor_points_to_a_calibration_left_in_lerobot_0_3s_folder(cfg, tmp_pat
     [
         (None, False, doctor.FAIL, "not installed"),
         ("0.6.1", False, doctor.FAIL, "not supported"),
-        ("0.7.0", True, doctor.OK, "0.7 line"),
+        ("0.4.4", False, doctor.FAIL, "not supported"),
+        ("0.7.1", True, doctor.OK, "0.7.1"),
     ],
 )
-def test_doctor_checks_the_lerobot_line(cfg, monkeypatch, installed, sdk_found, status, text):
+def test_doctor_checks_the_lerobot_version(cfg, monkeypatch, installed, sdk_found, status, text):
     monkeypatch.setattr(doctor, "_version", lambda dist: installed if dist == "lerobot" else None)
     monkeypatch.setattr(doctor, "_has_module", lambda name: sdk_found)
     monkeypatch.setattr(sys, "version_info", (3, 12, 0))
@@ -170,10 +171,35 @@ def test_doctor_reports_swapped_arms(cfg, monkeypatch, tmp_path):
 
 
 def test_doctor_python_check():
-    assert doctor._python_check((3, 9)).status == doctor.FAIL
-    assert "0.4 line" in doctor._python_check((3, 10)).detail
+    assert doctor._python_check((3, 11)).status == doctor.FAIL
     assert doctor._python_check((3, 12)).status == doctor.OK
     assert doctor._python_check((3, 14)).status == doctor.WARN
+
+
+def test_an_older_python_is_told_what_to_do(monkeypatch, capsys):
+    """After `git pull` in an environment of arm-lab 0.2: pip checks the Python only when it
+    installs, so the command itself must say it, whatever it was asked to do."""
+    monkeypatch.setattr(sys, "version_info", (3, 10, 12))
+    for words in (["restart"], ["--help"], []):
+        assert main(words) == 1
+        text = capsys.readouterr().err
+        assert "needs Python 3.12" in text and "3.10" in text
+        assert "make arms" in text and "git checkout v0.2.0" in text
+
+
+def test_an_older_python_can_read_the_file_that_says_so():
+    import ast
+
+    import armlab
+    import armlab.cli
+
+    for module in (armlab, armlab.cli):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        ast.parse(source, feature_version=(3, 10))
+        outside = [n for n in ast.parse(source).body if isinstance(n, ast.Import | ast.ImportFrom)]
+        names = {a.name for n in outside if isinstance(n, ast.Import) for a in n.names}
+        names |= {n.module for n in outside if isinstance(n, ast.ImportFrom)}
+        assert names <= {"__future__", "argparse", "sys", "armlab", "importlib.metadata"}
 
 
 def test_devices_lists_builtin_mock(cfg, capsys):

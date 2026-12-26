@@ -216,7 +216,6 @@ def test_span_differences_skips_missing_joints_and_passes_reference_values():
 
 
 def test_doctor_warns_on_calibration_span_without_failing(tmp_path, monkeypatch):
-    import sys
     from types import SimpleNamespace
 
     from armlab.cli import doctor
@@ -248,8 +247,7 @@ def test_doctor_warns_on_calibration_span_without_failing(tmp_path, monkeypatch)
     monkeypatch.setattr(doctor.serialports, "list_ports", lambda: [])
     monkeypatch.setattr(doctor.serialports, "present", lambda port, listed: True)
     monkeypatch.setattr(doctor.os, "access", lambda p, mode: True)
-    ver = "0.7.1" if sys.version_info >= (3, 12) else "0.4.4"
-    monkeypatch.setattr(doctor, "_version", lambda dist: ver)
+    monkeypatch.setattr(doctor, "_version", lambda dist: "0.7.1")
     monkeypatch.setattr(doctor, "_has_module", lambda mod: True)
 
     f_vals = _cal_for_spans({"shoulder_pan": 120.0, "elbow_flex": 120.0, "gripper": 120.0})

@@ -1,11 +1,4 @@
-# Example constraints for installing arm-lab into an existing LeRobot environment whose
-# PyTorch/OpenCV were built for the device (here: a Jetson Orin, JetPack 6, Python 3.10, so the
-# LeRobot 0.4 line; on Python 3.12+ arm-lab[lerobot] would pull LeRobot 0.7 and its own torch).
-# Replace the versions with the ones in YOUR environment:
-#   python -c "import numpy, torch, torchvision, cv2, pydantic; print(numpy.__version__, ...)"
-# Used by: bash scripts/safe-install.sh -c examples/constraints/jetson-orin.txt
-numpy==1.26.4
-torch==2.8.0
-torchvision==0.23.0
-pydantic==2.12.5
-opencv-python-headless==4.12.0.88
+# The PyTorch for a Jetson Orin with JetPack 6: a later installation must not replace it by another.
+# Used in docs/install.md, "Jetson Orin with JetPack 6".
+torch==2.15.0+cu132
+torchvision==0.29.2+cu132

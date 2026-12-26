@@ -16,7 +16,6 @@ import math
 import os
 import re
 import shutil
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -388,7 +387,7 @@ def append_problem(
 
 TRASH_DIR = ".trash"  # inside the write root; hidden from the dataset list
 # Can a folder be kept open, and deleted from, wherever its path leads meanwhile?
-HELD_TRASH = sys.version_info >= (3, 11) and shutil.rmtree.avoids_symlink_attacks
+HELD_TRASH = shutil.rmtree.avoids_symlink_attacks
 
 
 def _trash_folder(root: Path) -> Path:
@@ -828,89 +827,15 @@ def mock_dataset_factory(
 # ---------------------------------------------------------------- LeRobot backend
 
 
-# libx264 settings for episode encoding on a Jetson Orin. LeRobot 0.4's encode_video_frames only
-# passes g/crf (preset is libsvtav1-only), so x264 ran its "medium" preset on all 6 cores while
-# the arm was being tele-operated. Same output format (h264, yuv420p, g=2, crf=30), cheaper preset.
-# LeRobot 0.7 takes these as encoder settings; 0.4 needs the patched encoder below.
+# libx264 settings for episode encoding. With x264's own ("medium", every core) a Jetson Orin
+# encoded on all 6 cores while the arm was being tele-operated. Same output format, cheaper preset.
 X264_OPTIONS = {"preset": "veryfast", "threads": "2"}
 PNG_COMPRESS_LEVEL = 0  # temporary frames, deleted after encoding: favour CPU over size
 
 
-def _encode_video_frames(
-    imgs_dir,
-    video_path,
-    fps,
-    vcodec="libsvtav1",
-    pix_fmt="yuv420p",
-    g=2,
-    crf=30,
-    fast_decode=0,
-    log_level=None,
-    overwrite=False,
-    preset=None,
-    **newer,
-):
-    """Drop-in for lerobot.datasets.video_utils.encode_video_frames (LeRobot 0.4) that adds
-    X264_OPTIONS for h264; every other codec goes to the original function unchanged.
-
-    ``newer`` takes arguments added within the 0.4 line: the 0.4.4 release passes
-    ``encoder_threads``, a February 2026 source checkout (on a Jetson Orin) does not. For h264 the
-    thread count comes from X264_OPTIONS."""
-    import glob
-
-    import av
-    from lerobot.datasets import video_utils
-    from PIL import Image
-
-    if vcodec != "h264":
-        return video_utils.encode_video_frames(
-            imgs_dir, video_path, fps, vcodec, pix_fmt, g, crf, fast_decode, log_level, overwrite,
-            preset, **newer,
-        )  # fmt: skip
-    video_path, imgs_dir = Path(video_path), Path(imgs_dir)
-    if video_path.exists() and not overwrite:
-        log.warning("video already exists, skipping: %s", video_path)
-        return None
-    video_path.parent.mkdir(parents=True, exist_ok=True)
-    frames = sorted(
-        glob.glob(str(imgs_dir / ("frame-" + "[0-9]" * 6 + ".png"))),
-        key=lambda x: int(x.split("-")[-1].split(".")[0]),
-    )
-    if not frames:
-        raise FileNotFoundError(f"No images found in {imgs_dir}.")
-    with Image.open(frames[0]) as first:
-        width, height = first.size
-    options = dict(X264_OPTIONS)
-    if g is not None:
-        options["g"] = str(g)
-    if crf is not None:
-        options["crf"] = str(crf)
-    if fast_decode:
-        options["tune"] = "fastdecode"
-    with av.open(str(video_path), "w") as out:
-        stream = out.add_stream(vcodec, fps, options=options)
-        stream.pix_fmt, stream.width, stream.height = pix_fmt, width, height
-        for path in frames:
-            with Image.open(path) as img:
-                for packet in stream.encode(av.VideoFrame.from_image(img.convert("RGB"))):
-                    out.mux(packet)
-        for packet in stream.encode():
-            out.mux(packet)
-    if not video_path.exists():
-        raise OSError(f"Video encoding did not work. File not found: {video_path}.")
-    return None
-
-
-def _configure_lerobot_writer(dataset: Any, patch_encoder: bool) -> None:
-    """Keep the LeRobot encoding hooks in one place (lerobot_compat has the line differences)."""
-    if patch_encoder:  # 0.4: x264 settings by replacing LeRobot's encoder function
-        from lerobot.datasets import lerobot_dataset
-
-        if not getattr(lerobot_dataset, "_armlab_patched", False):
-            lerobot_dataset.encode_video_frames = _encode_video_frames
-            lerobot_dataset._armlab_patched = True
-
-    writer = lerobot_compat.episode_writer(dataset)
+def _configure_lerobot_writer(dataset: Any) -> None:
+    """The frames of an episode wait on the disk uncompressed: that costs no processor time."""
+    writer = dataset.writer
     original_save_image = writer._save_image
 
     def save_image(image, fpath, compress_level=1):  # LeRobot's signature; its level is ignored
@@ -960,8 +885,7 @@ class LeRobotDatasetBackend:
         )
         from lerobot.processor import make_default_processors
         from lerobot.utils.constants import ACTION, OBS_STR
-
-        build_dataset_frame, combine_feature_dicts = lerobot_compat.feature_helpers()
+        from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
 
         self._build = build_dataset_frame
         self._ACTION, self._OBS = ACTION, OBS_STR
@@ -1010,9 +934,7 @@ class LeRobotDatasetBackend:
             log.info("Streaming encoding requires H.264 RGB video; using the episode encoder")
         threads = 0 if use_streaming else image_writer_threads_per_camera * n_cams
         if append:
-            self.ds = lerobot_compat.open_for_append(
-                path, repo_id, threads, video, streaming=use_streaming
-            )
+            self.ds = lerobot_compat.open_for_append(path, repo_id, threads, video)
             mismatch = _feature_mismatch(robot.name, features, self.ds.meta)
             if mismatch:
                 self.ds.finalize()
@@ -1036,7 +958,7 @@ class LeRobotDatasetBackend:
                     self.ds, video_shapes, X264_OPTIONS
                 )
             else:
-                _configure_lerobot_writer(self.ds, lerobot_compat.needs_encoder_patch(video))
+                _configure_lerobot_writer(self.ds)
         except BaseException:
             with contextlib.suppress(Exception):
                 self.ds.finalize()
@@ -1059,7 +981,7 @@ class LeRobotDatasetBackend:
             self.ds.add_frame(frame)
 
     def frames_in_buffer(self) -> int:
-        writer = lerobot_compat.episode_writer(self.ds)
+        writer = self.ds.writer  # None once the dataset is finalized
         buf = writer.episode_buffer if writer is not None else None
         return int(buf.get("size", 0)) if buf else 0
 
@@ -1067,7 +989,7 @@ class LeRobotDatasetBackend:
         if self._streaming is not None:
             self._streaming.discard_episode()
         else:
-            lerobot_compat.discard_episode_buffer(self.ds)
+            self.ds.clear_episode_buffer()
 
     def save_episode(self) -> None:
         started = time.time()
@@ -1109,7 +1031,7 @@ class LeRobotDatasetBackend:
 
 
 class _TorchcodecNoise(logging.Filter):
-    """LeRobot 0.7 warns with torchcodec's whole traceback each time a dataset is opened on a
+    """LeRobot warns with torchcodec's whole traceback each time a dataset is opened on a
     computer whose FFmpeg torchcodec cannot load. Nothing is wrong: say it in one line, once."""
 
     def __init__(self) -> None:
@@ -1150,9 +1072,9 @@ def preload_lerobot() -> None:
         video_utils,
     )
     from lerobot.processor import make_default_processors  # noqa: F401
+    from lerobot.utils import feature_utils  # noqa: F401
     from lerobot.utils.constants import ACTION  # noqa: F401
 
-    lerobot_compat.feature_helpers()
     lerobot_compat.encoder_kwargs("h264", X264_OPTIONS)
     # Or every later full collection walks PyTorch's objects and pauses all threads.
     freeze_startup_objects()

@@ -18,7 +18,7 @@ from contextlib import nullcontext, suppress
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from pydantic import Field, ValidationError
 
@@ -496,10 +496,9 @@ def refresh(run_id: str, starting: bool = False) -> dict[str, Any]:
     return run
 
 
-_Row = TypeVar("_Row", trainmetrics.Point, trainmetrics.More)
-
-
-def _own(run: dict[str, Any], points: list[_Row]) -> list[_Row]:
+def _own[Row: (trainmetrics.Point, trainmetrics.More)](
+    run: dict[str, Any], points: list[Row]
+) -> list[Row]:
     """Without points that this training cannot have printed, from a damaged file."""
     spec = run["spec"]
     first, last, every = spec["base_step"], spec["steps"], spec["log_freq"]

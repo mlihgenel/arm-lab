@@ -42,44 +42,9 @@ def test_worker_releases_hardware_when_the_bus_dies_and_can_reconnect():
         r.close()
 
 
-class _FakePort:
-    def __init__(self):
-        self.is_open = False
-        self.is_using = False
-        self.ser = None
-
-
-class _FakeBus04:
-    """LeRobot 0.4: FeetechMotorsBus/PortHandler behaviour after the USB device disappeared."""
-
-    def __init__(self):
-        self.port_handler = _FakePort()
-        self.dead = False
-
-    @property
-    def is_connected(self):
-        return self.port_handler.is_open
-
-    def connect(self):
-        if self.port_handler.is_open:
-            raise RuntimeError("FeetechMotorsBus is already connected.")
-        self.port_handler.is_open = True
-        self.port_handler.ser = SimpleNamespace(close=self._close)
-
-    def _close(self):
-        if self.dead:
-            raise OSError(5, "Input/output error")
-
-    def disconnect(self, disable_torque=True):
-        self.port_handler.is_using = True  # stuck mid-transaction
-        raise OSError(5, "Input/output error")
-
-    def port_open(self):
-        return self.port_handler.is_open or self.port_handler.is_using
-
-
-class _FakeBus07:
-    """LeRobot 0.7: SerialMotorsBus on rustypot; ``_bus`` stays set when closing fails."""
+class _FakeBus:
+    """LeRobot's SerialMotorsBus after the USB device disappeared: ``_bus`` stays set when closing
+    fails."""
 
     def __init__(self):
         self._bus = None
@@ -109,9 +74,9 @@ class _FakeBus07:
         return self._bus is not None
 
 
-@pytest.fixture(params=[_FakeBus04, _FakeBus07], ids=["lerobot-0.4", "lerobot-0.7"])
-def bus(request):
-    return request.param()
+@pytest.fixture
+def bus():
+    return _FakeBus()
 
 
 def _arm(bus):
@@ -197,22 +162,21 @@ def test_building_the_backends_loads_no_library():
 
 
 def test_failed_motor_write_with_confirmed_port_close_does_not_block_setup():
-    class Serial:
+    class Port:
         is_open = True
 
         def close(self):
             self.is_open = False
 
-    bus = _FakeBus04()
-    bus.port_handler.ser = Serial()
-    bus.port_handler.is_open = True
+    bus, port = _FakeBus(), Port()
+    bus._bus = port
     arm = _arm(bus)
     r = make()
     try:
         # Use the actual LeRobot disconnect path without opening a real serial port.
         r.follower.disconnect = arm.disconnect
         r.worker._cleanup_hw()
-        assert not bus.port_handler.ser.is_open
+        assert not port.is_open and bus._bus is None
         assert r.worker.setup_refusal() is None
     finally:
         r.close()

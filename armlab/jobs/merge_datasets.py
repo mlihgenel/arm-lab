@@ -192,7 +192,7 @@ def plan(
         _read_rows(part, result.problems)
     _check_sources(result)
     _check_calibration(result)
-    if problem := lerobot_compat.merge_problem():
+    if problem := lerobot_compat.problem(lerobot_compat.installed_version()):
         result.problems.append({"code": "lerobot", "message": problem, "datasets": []})
     if comparison.ok:
         result.bytes = sum(sum(dataset_files(Path(p)).values()) for p in paths)

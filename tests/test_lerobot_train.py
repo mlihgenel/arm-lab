@@ -1,5 +1,5 @@
 """A dataset recorded with LeRobot 0.4 (tests/fixtures/lr044_tiny, made by
-scripts/make-lr044-fixture.py) trains with the 0.7 line.
+arm-lab 0.2.0) still trains.
 
 Needs LeRobot's training packages (``lerobot[training]``): skipped without them.
 """
@@ -36,9 +36,8 @@ def test_the_fixture_is_a_complete_0_4_dataset():
 
 @pytest.fixture
 def root(tmp_path):
-    line = lerobot_compat.line_for(lerobot_compat.installed_version())
-    if line is None or line.name != "0.7":
-        pytest.skip("needs LeRobot 0.7")
+    if problem := lerobot_compat.problem(lerobot_compat.installed_version()):
+        pytest.skip(problem)
     pytest.importorskip("accelerate")
     root = tmp_path / "dataset"
     shutil.copytree(FIXTURE, root)

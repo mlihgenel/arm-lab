@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -63,7 +63,7 @@ def remote(stage="scheduling", message=None, started=None, finished=None):
 
 def printed(step, loss="1.500", total=2000, first=1_797_937_000):
     """A line of the log as LeRobot prints it; four steps a second."""
-    clock = datetime.fromtimestamp(first + step / 4, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    clock = datetime.fromtimestamp(first + step / 4, UTC).strftime("%Y-%m-%d %H:%M:%S")
     shown = str(step) if step < 1000 else f"{step / 1000:.0f}K"
     bar = f"Training:  9%|#  | {step - 3}/{total} [00:51<00:42,  4.00step/s]"
     return f"\r{bar}INFO {clock} ot_train.py:887 step:{shown} loss:{loss} lr:1.0e-05 l1_loss:0.4"

@@ -6,13 +6,13 @@ are not the same everywhere:
 - the root is ``HF_LEROBOT_CALIBRATION``, else ``HF_LEROBOT_HOME/calibration``, else
   ``HF_HOME/lerobot/calibration``; without ``HF_HOME`` huggingface_hub uses
   ``XDG_CACHE_HOME/huggingface``, else ``~/.cache/huggingface`` (the same rules in LeRobot 0.3.3,
-  0.4.4 and 0.7.1, Windows included);
+  0.4 and 0.7, Windows included);
 - LeRobot 0.4 and later use ``robots/so_follower`` and ``teleoperators/so_leader``; up to 0.3 the
   SO-101 folders were ``robots/so101_follower`` and ``teleoperators/so101_leader``;
 - a device file (ours or LeRobot's) may name its own ``calibration_dir``.
 
-The supported LeRobot lines (0.4.4 and 0.7) only read the new sub-folders, so a file found anywhere
-else is *copied* there before a device uses it; the original is never moved or deleted.
+LeRobot 0.7 only reads the new sub-folders, so a file found anywhere else is *copied* there before a
+device uses it; the original is never moved or deleted.
 """
 
 from __future__ import annotations
