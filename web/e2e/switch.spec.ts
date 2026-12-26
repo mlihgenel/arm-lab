@@ -18,7 +18,7 @@ test("from the connected arm to the simulation and back, in one step each", asyn
   const question = page.getByRole("dialog");
   await expect(question.getByText(/Teleop stops first/)).toBeVisible();
   await question.getByRole("button", { name: "Move to rest and switch" }).click();
-  const missing = page.getByText(/arm-lab\[sim\]/);
+  const missing = page.getByText("Install simulation support");
   await expect(dock.getByText("Switching to simulation").or(missing).first()).toBeVisible();
   if (await missing.isVisible()) {
     await expect(dock.getByText("Switching to simulation")).toBeHidden();
