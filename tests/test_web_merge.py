@@ -242,6 +242,7 @@ def test_a_newer_check_ends_the_older_one(monkeypatch):
     monkeypatch.setattr(
         "armlab.web.mergecheck.MergeCheck.COMMAND",
         (
+            sys.executable,
             "-c",
             "import json,sys,time; d=json.load(sys.stdin); time.sleep(d['s']); "
             "print(json.dumps({'plan': d}))",
