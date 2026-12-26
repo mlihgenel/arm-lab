@@ -6,7 +6,8 @@
 </h1>
 
 <p align="center">
-  Drive, record, train and run a LeRobot SO-101 arm from your browser.
+  <b>Teach a robot arm from your browser.</b><br>
+  Drive, record, train and run a LeRobot SO-101 arm. No arm yet? Start with the simulated one.
 </p>
 
 <p align="center">
@@ -19,24 +20,21 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/operate-dark.webp">
-    <img src="docs/img/operate-light.webp" alt="The Operate page: a large 3D view of the arm, camera pictures, joint values and the emergency stop">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/hero-still.webp">
+    <img src="docs/media/hero.webp" alt="Left: a person moves the leader arm by hand and the follower arm does the same. Right: the arm-lab panel shows the same motion in 3D, with the camera picture and the joint values" width="100%">
   </picture>
 </p>
 
+<p align="center"><sub>Real arms. The panel replays the motion recorded in that session.</sub></p>
+
 arm-lab is a small program for the computer that your [SO-101](https://github.com/TheRobotStudio/SO-ARM100)
 arms are plugged into. It opens a panel in your browser, on the same computer or on your laptop over SSH.
-There you can:
-
-- set up the arms: find the USB ports and cameras, and calibrate;
-- drive the follower arm with the leader arm, with an emergency stop on every page;
-- record datasets in the [LeRobot](https://github.com/huggingface/lerobot) format, and watch, clean up and merge them;
-- train a model on a rented Hugging Face GPU, run it on the arm, and count how often it works;
-- do most of this with a simulated arm too.
+You show the arm a task, it records what you do as a [LeRobot](https://github.com/huggingface/lerobot) dataset,
+a model learns from it, and the model drives the arm.
 
 The project is young (alpha): commands and files may still change between versions.
 
-## Install
+## Try it now
 
 ```bash
 git clone https://github.com/mlihgenel/arm-lab.git
@@ -44,14 +42,60 @@ cd arm-lab
 make start
 ```
 
-This sets up the panel in the folder and opens it with a simulated arm: connect it and move its joints with
-sliders, without any hardware. Everything goes into `.venv` in that folder. There is no `sudo`, your other Python
+No arm needed: this opens the panel with a simulated arm. Open **Operate**, press **Connect** and move its joints
+with the sliders. Everything goes into `.venv` in that folder. There is no `sudo`, your other Python
 environments stay as they are, and deleting the folder removes arm-lab.
 
 You need Git, Make, and either [uv](https://docs.astral.sh/uv/) or Python 3.10 to 3.13. The first start downloads
 about 80 MB.
 
-**With real arms**, add LeRobot and PyTorch to the same folder, and open the panel again. In all that is a download of
+## From the first move to a trained model
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/tour-still.webp">
+    <img src="docs/media/tour.webp" alt="The panel in use: the simulated arm puts a cube in a bin, two episodes are recorded, one is watched again with its cameras and joint curves, and a training runs to its end" width="100%">
+  </picture>
+</p>
+
+<p align="center"><sub>Simulated arm, sped up. The training at the end is a real one of 1 h 32 min, played back.</sub></p>
+
+1. **Operate:** move the leader arm by hand, and the follower does the same.
+2. **Record:** show the task again and again, episode by episode, at your pace. Every saved episode is safe on disk.
+3. **Datasets:** watch each episode with its cameras, the arm and every joint on one timeline. Delete the bad
+   ones, and merge datasets.
+4. **Training:** train a model on a rented Hugging Face GPU and watch how it goes. **This costs money.** The panel
+   shows the most it can cost and starts nothing before you agree.
+5. **Run:** let the model drive the arm, and count how often it works. Compare up to four models fairly.
+
+## Drive it
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/drive-still.webp">
+    <img src="docs/media/drive.webp" alt="The Operate page: the simulated arm takes a red cube and drops it in a blue bin while the 3D view is turned with the mouse" width="100%">
+  </picture>
+</p>
+
+<p align="center"><sub>Simulated arm, real speed.</sub></p>
+
+See the arm in 3D from every side, with the pictures of its cameras and the values of its joints. The emergency stop
+is on every page, and the Space key presses it.
+
+## More pages
+
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/scenes-dark.webp"><img src="docs/img/scenes-light.webp" alt="The Scenes page with two simulated tables: a cube and a bin, a pencil and a holder"></picture><br><b>Scenes</b>: put together the table that the simulated arm works on, and check that the arm can do the task.</td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/home-dark.webp"><img src="docs/img/home-light.webp" alt="The Home page with a large 3D arm and the next step"></picture><br><b>Home</b>: what is connected, how far you are, and what to do next.</td>
+  </tr>
+</table>
+
+[docs/usage.md](docs/usage.md) describes every page. Much of it works in the terminal too: `armlab --help`.
+
+## With real arms
+
+Add LeRobot and PyTorch to the same folder, and open the panel again. In all that is a download of
 about 400 MB on a Mac, 900 MB on Linux, and 3.3 GB on Linux with an NVIDIA card:
 
 ```bash
@@ -61,6 +105,8 @@ make start
 
 Choose **Set up your arms** on the first page. The panel finds the ports and cameras and calibrates both arms, now
 or later. Afterwards, open **Operate** and press **Connect**: the motors switch on and hold the arm where it is.
+
+## Good to know
 
 For all other commands, activate the environment once in each new terminal, or run `make link` once and never again:
 
@@ -77,26 +123,6 @@ armlab stop           # stops the program that runs in the background
 - **You installed arm-lab with the old `curl` command?** [Remove that one first](docs/install.md#from-the-old-installer).
 - **The arms are on another computer**, such as a Raspberry Pi: install arm-lab on both, then run
   `armlab connect HOST` on your laptop ([docs/remote.md](docs/remote.md)).
-
-## The pages
-
-<table>
-  <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/record-dark.webp"><img src="docs/img/record-light.webp" alt="The Record page"></picture><br><b>Record</b>: episode by episode, at your pace. Every saved episode is safe on disk.</td>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/episodes-dark.webp"><img src="docs/img/episodes-light.webp" alt="The episode viewer"></picture><br><b>Datasets</b>: watch an episode with its cameras, the arm and every joint on one timeline.</td>
-  </tr>
-  <tr>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/home-dark.webp"><img src="docs/img/home-light.webp" alt="The Home page"></picture><br><b>Home</b>: what is connected, and what to do next.</td>
-    <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/scenes-dark.webp"><img src="docs/img/scenes-light.webp" alt="The Scenes page"></picture><br><b>Scenes</b>: put together the table that the simulated arm works on.</td>
-  </tr>
-</table>
-
-There are also **Operate** (above), **Training**, **Run** (let a trained model drive the arm, and compare
-models), **Activity**, **Diagnostics** and **Settings**. [docs/usage.md](docs/usage.md) describes them all. Much of it works in the terminal too:
-`armlab --help`.
-
-Training on Hugging Face costs money. The panel shows the most it can cost and starts nothing before you
-agree.
 
 ## What it works with
 
