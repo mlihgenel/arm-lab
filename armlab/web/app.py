@@ -50,6 +50,7 @@ from armlab import (
     trainruns,
 )
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.scenes import MadeBy
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
@@ -82,7 +83,7 @@ from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import episodes, live, page
+from armlab.web import assistant, episodes, live, page
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -375,7 +376,7 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary", "assistant"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
@@ -1434,8 +1435,12 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
     @app.get("/api/scenes")
     async def scenes() -> JSONResponse:
-        rows = await run_in_threadpool(lambda: SceneStore().list())
-        return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
+        def read() -> list[dict[str, Any]]:
+            rows = SceneStore().list()
+            makers = MadeBy().all(rows)
+            return [{**dataclasses.asdict(row), "made_by": makers.get(row.name)} for row in rows]
+
+        return _json({"scenes": await run_in_threadpool(read)})
 
     scene_check = app.state.scene_check = SceneCheck()
 
@@ -1822,6 +1827,7 @@ def create_app(
         )
 
     _add_scene_routes(app, runtime)
+    app.state.assistant = assistant.add_routes(app, runtime, jobs)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -2360,6 +2366,8 @@ def create_app(
             log.warning("refused %s %s: %s", request.method, request.url.path, problem)
             return JSONResponse({"ok": False, "error": f"forbidden: {problem}"}, status_code=403)
         path = request.url.path
+        if path in assistant.PATHS:  # for a program with a key of its own, never for a browser
+            return app.state.assistant.refusal(request)
         if (
             sessions is None
             or not path.startswith("/api/")

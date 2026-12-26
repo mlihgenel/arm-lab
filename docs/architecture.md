@@ -139,6 +139,24 @@ and stays for one version.
 Colour carries meaning only (green ok, amber warning, red danger); the emergency stop is always
 visible and bound to the Space key.
 
+## AI apps
+
+`armlab/assistant/` holds the tools that an AI app may use, their guidance and their limits. Claude and
+Codex reach them through `mcp-bridge/`, a small program of its own that turns the two addresses of
+[protocol.md](protocol.md#keys-of-ai-apps) into MCP. It has no tools itself: it asks the agent for the
+list, so it needs no update when a tool is added, and its packages stay out of the environment that
+moves arms.
+
+- **What an app must not do is not among the tools.** Moving or connecting a real arm, clearing an
+  E-STOP, settings, deleting, uploading, and starting or cancelling a training have no tool. The
+  guidance for the model is no protection.
+- **Tools work in four threads of their own**, so an app cannot take those of the panel. Checking a key
+  reads memory only, and `arm_stop` runs in the event loop: neither waits for the disk or a slow tool.
+- **Every answer is made field by field**, and every text in it passes `mask_paths`: no local paths and no
+  credentials.
+- Checking a scene is a process of its own with low priority, as in the panel. The app has its own checker,
+  so it does not end the check of a person.
+
 ## Trained models
 
 A model runs in a process of its own (`armlab/policy_server.py`), so PyTorch never shares the

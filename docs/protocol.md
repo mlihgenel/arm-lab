@@ -42,6 +42,18 @@ The shutdown key has a separate purpose. The system assumes a trusted local OS a
 verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html).
 
+### Keys of AI apps
+
+An AI app is a program outside the browser (see [usage.md](usage.md#connect-an-ai-app)). It sends
+`Authorization: Bearer armlab_...`, and that key opens `/api/assistant/tools` and
+`/api/assistant/call`, nothing else. A request there with an `Origin` or `Sec-Fetch-Site` header is
+refused with 403: browsers send them, and a page must not use a key. Only the tab with control makes
+and deletes keys. The key is shown once; the agent keeps its SHA-256 digest in
+`<state>/assistant/keys.json`. A deleted key is refused with 401 from the next request on; a call that
+is already running ends. If another agent of the same computer deleted it, `arm_stop` can still work
+until this agent reads the file again, because a stop never waits for the disk. One key may have 4 calls
+at once and 60 a minute (429); `arm_stop` is not counted and never waits for other calls.
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -124,7 +136,13 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
-| GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
+| GET | `/api/assistant/tools` | For the key of an AI app: `{instructions, tools: [{name, description, input_schema, access, read_only}]}`, only the tools this key may use. `access`: `look` or `act` |
+| POST | `/api/assistant/call` | For the key of an AI app: `{name, arguments}` -> `{ok: true, result, link, image}`. `link` is a place in the panel, `image` is `{mime, data}` in base64; both can be null. What a tool refuses is also 200: `{ok: false, error}`, one sentence that says what to do |
+| GET | `/api/assistant/keys` | `{keys: [{id, name, access, created_at, last_used}]}`, times in seconds since 1970 |
+| POST | `/api/assistant/keys` | `{name, access}` -> `{id, key}`. The only answer that has the key |
+| POST | `/api/assistant/keys/{id}/delete` | Delete a key; 404 when it is no longer there |
+| GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
+| GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
 | POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed` and `picture` (JPEG, base64). A newer check ends the one before (409); 503 without MuJoCo |
 | GET | `/api/scenes/{name}` | `{name, builtin, scene, revision}`; 404 unknown, 422 a file that cannot be used |
 | POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
