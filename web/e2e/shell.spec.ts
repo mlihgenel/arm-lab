@@ -52,8 +52,16 @@ test("six tabs open, E-STOP is confirmed on the first try", async ({ context, ag
   const last = tabs.at(-1)!;
   const tries: number[] = [];
   last.on("response", (response) => { if (response.url().endsWith("/api/estop")) tries.push(response.status()); });
+  // "Stopped" is shown for four seconds. Six 3D views without a graphics card can keep the page from
+  // answering for longer, so the page itself writes down what the button said.
+  await last.evaluate(() => {
+    const label = document.querySelector("button[data-state] [aria-live=assertive]")!, said: string[] = [];
+    new MutationObserver(() => said.push(label.textContent!)).observe(label, { childList: true, characterData: true, subtree: true });
+    Object.assign(window, { said });
+  });
   await last.keyboard.press("Space");
-  await expect(last.getByText("Stopped")).toBeVisible();
+  const said = () => last.evaluate(() => (window as unknown as { said: string[] }).said.slice(0, 2));
+  await expect.poll(said, { timeout: test.info().timeout / 2 }).toEqual(["Sending…", "Stopped"]);
   expect(tries).toEqual([200]);
 });
 

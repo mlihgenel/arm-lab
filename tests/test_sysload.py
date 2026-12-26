@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from armlab import sysload
+
+
+def _use(monkeypatch, clock):
+    """Only the sampler reads this clock: a thread of another test would use up its values."""
+    monkeypatch.setattr(sysload, "time", SimpleNamespace(monotonic=lambda: next(clock)))
 
 
 def test_device_and_agent_percentages(monkeypatch, tmp_path):
@@ -10,7 +17,7 @@ def test_device_and_agent_percentages(monkeypatch, tmp_path):
     monkeypatch.setattr(sysload, "PROC_STAT", stat)
     clock = iter([100.0, 102.0])  # 2 s between the samples
     cpu = iter([10.0, 10.5])  # agent used 0.5 s of CPU -> 25 % of one core
-    monkeypatch.setattr(sysload.time, "monotonic", lambda: next(clock))
+    _use(monkeypatch, clock)
     monkeypatch.setattr(sysload, "_proc_cpu_s", lambda: next(cpu))
     #  user nice system idle iowait irq softirq steal
     stat.write_text("cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 1 1 1\n")
@@ -23,6 +30,6 @@ def test_device_and_agent_percentages(monkeypatch, tmp_path):
 def test_no_proc_stat_gives_device_none(monkeypatch, tmp_path):
     monkeypatch.setattr(sysload, "PROC_STAT", tmp_path / "missing")
     clock = iter([0.0, 5.0])
-    monkeypatch.setattr(sysload.time, "monotonic", lambda: next(clock))
+    _use(monkeypatch, clock)
     agent, total, _ = sysload.CpuSampler().read()
     assert agent is not None and total is None
