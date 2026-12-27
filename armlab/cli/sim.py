@@ -1,4 +1,4 @@
-"""``armlab sim generate``: simulated episodes of the scripted expert, made as a background job."""
+"""``armlab sim generate``: simulated episodes, made by a job in the background."""
 
 from __future__ import annotations
 
@@ -25,19 +25,21 @@ def _whole(low: int, high: int):
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
     sub = p.add_subparsers(dest="action", metavar="<action>", required=True)
-    s = sub.add_parser("generate", help="make a new dataset with the scripted expert")
+    s = sub.add_parser("generate", help="make a new dataset of simulated episodes")
     s.add_argument("--device", help="device whose camera, rates and dataset folder are used")
     s.add_argument("--name", required=True, help="the new dataset")
     s.add_argument("--episodes", type=_whole(1, MAX_EPISODES), required=True, help="how many")
     s.add_argument(
-        "--seed", type=_whole(0, 2**31 - 1), default=0, help="the same seed makes the same episodes"
+        "--seed",
+        type=_whole(0, 2_000_000_000 - 1),  # the ones above are for testing models
+        default=0,
+        help="the same seed makes the same episodes",
     )
     # written out here: the simulator's modules are imported only when they are needed
     s.add_argument(
         "--scene",
-        choices=("pencil", "cube"),
         default="pencil",
-        help="what is on the table (default: pencil)",
+        help="what is on the table: pencil, cube or a scene of yours (default: pencil)",
     )
     s.add_argument(
         "--variation",
@@ -52,7 +54,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         choices=(0, 90, 180, 270),
         help="degrees; default: as saved on the Operate page",
     )
-    s.add_argument("--task", help="the task text of the episodes")
+    s.add_argument("--task", help="the task text of the episodes; a scene of yours has its own")
 
 
 def _agent_problem(port: int) -> str | None:
@@ -73,76 +75,51 @@ def _agent_problem(port: int) -> str | None:
 def run(args: argparse.Namespace) -> int:
     from pydantic import ValidationError
 
-    from armlab import config, dataset_import, paths, recording
+    from armlab import config, paths
     from armlab.cli import daemon
-    from armlab.hw import lerobot_compat
-    from armlab.jobs import DatasetBusy, Store, lock_dataset, sim_generate
+    from armlab.jobs import DatasetBusy, Store, sim_generate
     from armlab.jobs.manager import JobManager, Refused
 
-    if not config.sim_available():
-        return _error(config.SIM_INSTALL)
-    if problem := lerobot_compat.problem(lerobot_compat.installed_version()):
+    if problem := sim_generate.unavailable():
         return _error(problem)
     from armlab.sim import settings
+    from armlab.sim.scene import SCENES
+    from armlab.sim.scenestore import SceneStore
 
     try:
-        if not recording.NAME_RE.fullmatch(args.name):
-            raise ValueError("Invalid dataset name.")
         entry = paths.resolve_device(args.device)
         device = config.selected_device(entry.path, sim=True)
-        if not device.cameras:
-            raise ValueError("the device has no camera")
-        if not any(c.path == "sim://gripper" for c in device.cameras.values()):
-            raise ValueError("generating needs the camera on the gripper (path sim://gripper)")
-        if device.loop.record_hz != 30 or device.loop.teleop_hz != 60:
-            raise ValueError("generating needs loop.teleop_hz 60 and loop.record_hz 30")
         info = daemon._read_pid()
         port = int(info["port"]) if info else device.server.port
         if problem := _agent_problem(port):
             raise ValueError(problem)
-        root = Path(device.datasets.write_root).expanduser().resolve()
-        sizes = [(camera.width, camera.height) for camera in device.cameras.values()]
-        total = args.episodes * sim_generate.EPISODE_BYTES * len(sizes)
-        need = recording.episode_bytes(sizes, 30, sim_generate.LONGEST_S)
-        free = recording.free_bytes(root)
-        text = f"about {total / 1e6:.0f} MB for {args.episodes} episodes"
-        if free is not None and free < total:
-            raise ValueError(f"not enough disk space: {text}, {free / 1e6:.0f} MB free")
-        if short := recording.disk_shortfall(root, need):
-            raise ValueError(short)
-        with lock_dataset(root / args.name):
-            sim_generate.clear_leftover(root / args.name)
-            dataset_import.check_target(root, args.name)
+        turn, saved = args.gripper_turn, paths.sim_settings_file(entry)
+        if turn is None:
+            turn = settings.load(saved)["gripper_turn"]
+        params = sim_generate.request(
+            device,
+            name=args.name,
+            scene=args.scene,
+            file=None if args.scene in SCENES else SceneStore().get(args.scene),
+            episodes=args.episodes,
+            variation=args.variation,
+            seed=args.seed,
+            gripper_turn=turn,
+            port=port,
+            task=args.task,
+        )
     except (DatasetBusy, LookupError, OSError, ValidationError, ValueError) as exc:
         return _error(exc)
 
-    turn, saved = args.gripper_turn, paths.sim_settings_file(entry)
-    if turn is not None:
+    if args.gripper_turn is not None:
         print(f"gripper turn: {turn} degrees")
+    elif saved.is_file():
+        print(f"gripper turn: {turn} degrees (saved on the Operate page)")
     else:
-        turn = settings.load(saved)["gripper_turn"]
-        if saved.is_file():
-            print(f"gripper turn: {turn} degrees (saved on the Operate page)")
-        else:
-            print(f"no saved gripper turn: using {turn} degrees (--gripper-turn changes it)")
-    print(f"{root / args.name}: {text}")
-    params = {
-        "name": args.name,
-        "write_root": str(root),
-        "device": device.name,
-        "scene": args.scene,
-        "variation": args.variation,
-        "gripper_turn": turn,
-        "episodes": args.episodes,
-        "seed": args.seed,
-        "task": args.task or sim_generate.TASKS[args.scene],
-        "fps": 30,
-        "robot": device.robot.model_dump(mode="json"),
-        "cameras": {n: c.model_dump(mode="json") for n, c in device.cameras.items()},
-        "record": device.record.model_dump(mode="json"),
-        "joint_margin_deg": config.SafetyConfig().joint_margin_deg,
-        "port": port,
-    }
+        print(f"no saved gripper turn: using {turn} degrees (--gripper-turn changes it)")
+    total = sim_generate.room_for(args.episodes, len(device.cameras))
+    target = Path(params["write_root"]) / args.name
+    print(f"{target}: about {total / 1e6:.0f} MB for {args.episodes} episodes")
 
     def busy(states: tuple[str, ...]) -> bool:
         status = daemon.status_json(port, timeout=1.0) or {}

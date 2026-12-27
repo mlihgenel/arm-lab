@@ -14,7 +14,7 @@ import math
 import random
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, NamedTuple
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -24,6 +24,7 @@ from armlab.hw.base import JOINTS, Positions
 from armlab.motion import clip
 from armlab.sim import expert, pickplace, scenebuild, scenelook, units
 from armlab.sim import scene as _scene
+from armlab.sim.scenebuild import VARIATIONS, Area
 from armlab.sim.scenefile import SceneFile
 
 __all__ = [
@@ -69,7 +70,6 @@ SETTLE_S = 0.5  # before the first frame
 REST_S = 0.5  # after the last motion, for the arm to arrive
 END_S = 2.0  # at most, until the target lies still too
 
-VARIATIONS = ("place", "look", "all")  # each adds to the one before
 MAX_PLACES = 50
 MAX_PLACES_IN_AREA = 400  # a part of the start area can be a small one
 
@@ -104,14 +104,7 @@ class Take:
     states: np.ndarray
     actions: np.ndarray
     poses: np.ndarray  # MuJoCo qpos of every frame, for the pictures
-    start_at: tuple[float, float] | None = None  # where the target lay, in metres on the table
-
-
-class Area(NamedTuple):
-    """A part of where the object of the task may begin, in metres on the table."""
-
-    x: tuple[float, float]
-    y: tuple[float, float]
+    start_at: tuple[float, float]  # where the target lay, in metres on the table
 
 
 def _colour(rng: random.Random, low: float, high: float, tint: float) -> list[float]:
@@ -233,18 +226,6 @@ class PictureCheck:
             raise Rejected("picture", "the picture stood still while the arm moved")
 
 
-def _check_area(area: Area, file: SceneFile | None) -> None:
-    if file is None:
-        raise ValueError("only a scene of the user has an area to choose a part of")
-    start = next(part for part in file.objects if part.id == file.task.put).start
-    for axis, (low, high), whole in zip("xy", area, (start.x, start.y), strict=True):
-        least, most = whole if isinstance(whole, tuple) else (whole, whole)
-        if not least <= low <= high <= most:
-            raise ValueError(
-                f"the area must be inside the start area: {axis} from {least:g} to {most:g}"
-            )
-
-
 class Generator:
     """Makes episodes of one scene: a built-in one, or that of ``file``. ``between`` is called all
     the time: it may wait or raise."""
@@ -284,7 +265,7 @@ class Generator:
         self.file, self.area = file, area
         self.gripper_turn, self._margin = gripper_turn, joint_margin_deg
         if area is not None:
-            _check_area(area, file)
+            scenebuild.check_area(area, file)
         self.setup = scenebuild.setup(scene, file)
         self.size = size
         self._max_step = max_relative_target
