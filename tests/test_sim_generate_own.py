@@ -236,7 +236,10 @@ def test_each_episode_begins_as_if_none_was_before():
 @pytest.fixture(scope="module")
 def taken():
     maker = own(CROWDED, variation="all")
-    return maker, maker.take(5)
+    try:
+        yield maker, maker.take(5)
+    finally:
+        maker.close()
 
 
 def test_an_episode_ends_with_the_object_in_its_container(taken):
@@ -263,9 +266,12 @@ def test_the_arm_keeps_up_with_what_is_sent(step):
 
 def test_its_pictures_can_be_drawn_from_every_camera(taken):
     maker, take = taken
-    assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
-    for view in maker.setup.cameras.values():
-        assert maker.draw(take.poses[0], camera=view).std() > generate.MIN_CONTRAST
+    try:
+        assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
+        for view in maker.setup.cameras.values():
+            assert maker.draw(take.poses[0], camera=view).std() > generate.MIN_CONTRAST
+    finally:
+        maker.close()
 
 
 def test_the_way_is_looked_for_with_the_weight_and_friction_that_are_recorded(monkeypatch):
@@ -328,6 +334,112 @@ def test_an_episode_that_pushes_something_else_away_is_not_kept(monkeypatch):
     assert refused.value.gate == "task"
 
 
+def _replay_steps(
+    actions: np.ndarray, ramp_to: dict[str, float] | None = None, ramp_ticks: int = 180
+):
+    from armlab.hw.base import JOINTS
+
+    rows = np.repeat(actions, 2, axis=0)
+    goals = [dict(zip(JOINTS, row.tolist(), strict=True)) for row in rows]
+    if ramp_to is not None:
+        end = np.array([ramp_to[j] for j in JOINTS], dtype=float)
+        ramp = np.linspace(rows[-1], end, ramp_ticks)[1:]
+        goals.extend(dict(zip(JOINTS, row.tolist(), strict=True)) for row in ramp)
+    it = iter(goals)
+    return lambda: next(it, None)
+
+
+def test_a_way_where_the_arm_touches_itself_is_not_kept(taken, monkeypatch):
+    _, base = taken
+    maker = own(CROWDED, variation="all")
+    # Smoothly fold the arm into itself after the cube is safely in the tray.
+    curled = {
+        "shoulder_pan": 0.0,
+        "shoulder_lift": -100.0,
+        "elbow_flex": 100.0,
+        "wrist_flex": 100.0,
+        "wrist_roll": 0.0,
+        "gripper": 0.0,
+    }
+    monkeypatch.setattr(maker, "_planned", lambda _f: _replay_steps(base.actions, curled, 180))
+    with pytest.raises(generate.Rejected, match="itself") as refused:
+        maker.take(5)
+    assert refused.value.gate == "task"
+
+
+def test_a_way_that_touches_a_fixed_object_is_not_kept(taken, monkeypatch):
+    _, base = taken
+    maker = own(CROWDED, variation="all")
+    # After the cube is safely in the tray, smoothly move the arm into the fixed block (0.34, 0.04).
+    toward_block = {
+        "shoulder_pan": -15.0,
+        "shoulder_lift": 40.0,
+        "elbow_flex": -40.0,
+        "wrist_flex": 70.0,
+        "wrist_roll": 0.0,
+        "gripper": 0.0,
+    }
+    monkeypatch.setattr(
+        maker, "_planned", lambda _f: _replay_steps(base.actions, toward_block, 180)
+    )
+    with pytest.raises(generate.Rejected, match="block|fixed") as refused:
+        maker.take(5)
+    assert refused.value.gate == "task"
+
+
+def test_a_way_that_moves_another_object_mid_episode_is_not_kept(taken, monkeypatch):
+    _, base = taken
+    maker = own(CROWDED, variation="all")
+    ball_qpos = int(maker.model.joint(scenebuild.item("ball")).qposadr[0])
+    send = maker._send
+    ticks = [0]
+    saved_ball = []
+
+    def nudge_and_return(goal, here):
+        ticks[0] += 1
+        if ticks[0] == 20:
+            saved_ball.append(maker.data.qpos[ball_qpos : ball_qpos + 3].copy())
+            maker.data.qpos[ball_qpos] += pickplace.OTHERS_M + 0.01
+        elif ticks[0] == 25 and saved_ball:
+            maker.data.qpos[ball_qpos : ball_qpos + 3] = saved_ball[0]
+        return send(goal, here)
+
+    monkeypatch.setattr(maker, "_planned", lambda _f: _replay_steps(base.actions))
+    monkeypatch.setattr(maker, "_send", nudge_and_return)
+    with pytest.raises(generate.Rejected, match="ball") as refused:
+        maker.take(5)
+    assert refused.value.gate == "task"
+
+
+def test_a_way_that_drags_the_object_without_lifting_is_not_kept(taken, monkeypatch):
+    _, base = taken
+    maker = own(CROWDED, variation="all")
+    tray = CROWDED.containers[0]
+    send = maker._send
+    ticks = [0]
+
+    def slide_low(goal, here):
+        ticks[0] += 1
+        # Keep the cube on the table surface and slide it directly into the tray without lifting.
+        if ticks[0] == 10:
+            maker.data.qpos[maker.target_qpos : maker.target_qpos + 3] = [
+                tray.at[0],
+                tray.at[1],
+                0.022,
+            ]
+            maker.data.qvel[maker.target_qvel : maker.target_qvel + 6] = 0.0
+        # Clamp cube z below LIFTED_M above start throughout the replay.
+        if maker.data.qpos[maker.target_qpos + 2] > 0.03:
+            maker.data.qpos[maker.target_qpos + 2] = 0.022
+        return send(goal, here)
+
+    monkeypatch.setattr(maker, "_planned", lambda _f: _replay_steps(base.actions[:60]))
+    monkeypatch.setattr(maker, "_send", slide_low)
+    with pytest.raises(generate.Rejected, match="lift") as refused:
+        maker.take(5)
+    assert refused.value.gate == "task"
+
+
 def test_the_caller_can_stop_while_a_way_is_looked_for():
     """The longest wait between two calls is what a cancelled job or a connected arm waits for."""
     calls = []
@@ -371,6 +483,49 @@ def test_an_area_works_where_one_side_is_a_single_number():
     maker = own(made(objects=[line]), area=generate.Area((0.22, 0.22), (-0.12, -0.08)))
     maker.prepare(1)
     assert scenebuild.places(maker.file, maker.place)["cube"][1] <= -0.08
+
+
+@pytest.mark.parametrize(
+    "area",
+    [
+        ((0.22, 0.22), (-0.12, 0.02)),  # single point on moving x
+        ((0.16, 0.26), (-0.05, -0.05)),  # single point on moving y
+        ((0.16, 0.17), (-0.12, -0.106)),  # 10% * 10% = 1% < 2%
+    ],
+    ids=["point x", "point y", "under 2 percent"],
+)
+def test_a_too_small_area_is_refused(area):
+    with pytest.raises(ValueError, match="2%"):
+        own(area=generate.Area(*area))
+
+
+def test_an_area_of_exactly_two_percent_is_accepted_and_finds_a_place():
+    # CUBE_TRAY start is x=[0.16, 0.26] (span 0.10), y=[-0.12, 0.02] (span 0.14).
+    # 20% of x * 10% of y = exact 2%.
+    area = generate.Area((0.16, 0.18), (-0.12, -0.106))
+    maker = own(area=area)
+    maker.prepare(1)
+    x, y, _ = scenebuild.places(CUBE_TRAY, maker.place)["cube"]
+    assert 0.16 <= x <= 0.18 and -0.12 <= y <= -0.106
+
+
+def test_prepare_stops_immediately_when_between_raises():
+    class StopNow(Exception):
+        pass
+
+    calls = 0
+
+    def stop_soon():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise StopNow()
+
+    # Narrow 2% area guarantees multiple search loop iterations before a matching place is found.
+    maker = own(area=generate.Area((0.16, 0.18), (-0.12, -0.106)), between=stop_soon)
+    with pytest.raises(StopNow):
+        maker.prepare(1)
+    assert calls == 2
 
 
 def test_a_built_in_scene_has_no_area():

@@ -3,6 +3,7 @@ job of the background. It does not move the arm on Operate."""
 
 from __future__ import annotations
 
+import threading
 from contextvars import ContextVar
 from typing import Any, Literal
 
@@ -10,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.assistant.registry import Answer, Tool, ToolError
-from armlab.jobs import DatasetBusy
+from armlab.jobs import ACTIVE, DatasetBusy, mask_job
 from armlab.jobs.manager import JobManager, Refused
 from armlab.sim.scenebuild import Area
 from armlab.web import simepisodes
@@ -25,7 +26,7 @@ NOTE = (
 )
 # What may be told of the result of each kind. Others only say how far they are: in them stand
 # folders, destinations and approvals.
-RESULTS = {"sim_generate": ("name", "episodes", "tries", "refused", "message")}
+RESULTS = {"sim_generate": ("name", "episodes", "tries", "refused")}
 
 
 class _Args(BaseModel):
@@ -58,25 +59,41 @@ class Job(_Args):
 
 
 def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
+    making = threading.Lock()
+
     def make(args: Make) -> Answer:
         if jobs is None:
             raise ToolError(NO_JOBS)
         area = None if args.area is None else Area(args.area.x, args.area.y)
-        try:
-            record = simepisodes.start(
-                runtime,
-                jobs,
-                port.get(),
-                name=args.name,
-                scene=args.scene,
-                episodes=args.episodes,
-                variation=args.variation,
-                area=area,
+        with making:
+            active = next(
+                (
+                    r
+                    for r in jobs.store.list()
+                    if r["kind"] == "sim_generate" and r["state"] in ACTIVE
+                ),
+                None,
             )
-        except (
-            simepisodes.Missing, ValueError, OSError, Refused, DatasetBusy, RuntimeConflict
-        ) as exc:  # fmt: skip
-            raise ToolError(str(exc)) from None
+            if active is not None:
+                raise ToolError(
+                    f'Episode generation job "{active["id"]}" is already {active["state"]}. '
+                    "Wait for it with job_read before starting another."
+                )
+            try:
+                record = simepisodes.start(
+                    runtime,
+                    jobs,
+                    port.get(),
+                    name=args.name,
+                    scene=args.scene,
+                    episodes=args.episodes,
+                    variation=args.variation,
+                    area=area,
+                )
+            except (
+                simepisodes.Missing, ValueError, OSError, Refused, DatasetBusy, RuntimeConflict
+            ) as exc:  # fmt: skip
+                raise ToolError(str(exc)) from None
         return Answer(
             {"job": record["id"], "episodes": args.episodes, "note": NOTE},
             link=f"/#/activity/{record['id']}",
@@ -100,9 +117,12 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         }
         if (fields := RESULTS.get(kind)) is not None:
             result = record["result"] if isinstance(record["result"], dict) else {}
+            message = record["message"]
+            if isinstance(message, str):
+                message = mask_job(message, record, jobs.store.folder)
             told |= {
                 "dataset": record["dataset"],
-                "message": record["message"],
+                "message": message,
                 "result": {key: result[key] for key in fields if key in result} or None,
             }
         return Answer(told, link=f"/#/activity/{record['id']}")
@@ -111,8 +131,8 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         Tool(
             "episodes_generate",
             "Have the simulated arm do the task of a scene by itself, again and again, and record "
-            "it as a new dataset. Only episodes that work are kept. Check the scene first. It "
-            "answers at once with a job.",
+            "it as a new dataset. Only episodes that work are kept, and only one generation job "
+            "can run at a time. Check the scene first. It answers at once with a job.",
             Make,
             "act",
             make,

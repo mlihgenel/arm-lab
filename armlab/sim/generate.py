@@ -300,6 +300,14 @@ class Generator:
         self._box = self.setup.success(m)
         self._is_target = m.geom_bodyid == self._target
         self._is_arm = np.array(self._box._arm)
+        fixed_ids = (
+            []
+            if file is None
+            else [int(m.body(scenebuild.item(p.id)).id) for p in file.objects if p.fixed]
+        )
+        self._is_fixed = np.isin(m.geom_bodyid, fixed_ids)
+        self._has_fixed = bool(self._is_fixed.any())
+        self._arm_or_target = self._is_arm | self._is_target
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self._kept: set[str] = set()
         self.place = 0
@@ -372,6 +380,7 @@ class Generator:
         rng = random.Random(f"{seed}/again")
         self.place = seed
         for _ in range(MAX_PLACES if self.area is None else MAX_PLACES_IN_AREA):
+            self.between()
             if self._in_area():
                 used = self.setup.reset(m, d, self._probe, self.place)
                 if used == self.place:
@@ -404,8 +413,11 @@ class Generator:
         self.prepare(seed)
         m, d = self.model, self.data
         step = self._scripted() if self.file is None else self._planned(self.file)
-        x, y = d.qpos[self.target_qpos : self.target_qpos + 2].tolist()
+        x, y, start_z = d.qpos[self.target_qpos : self.target_qpos + 3].tolist()
+        highest_z = start_z
         others = d.qpos[self._others].copy()
+        others_sq = pickplace.OTHERS_M**2
+        allowed_arm = self._initial_arm_contacts() if self.file is not None else None
         states, actions, poses = [], [], []
         self._box.reset()
         dt, steps = m.opt.timestep, 0
@@ -431,12 +443,16 @@ class Generator:
                 steps += 1
                 mujoco.mj_step(m, d)
                 done = self._box.update(d)
+                if allowed_arm is not None:
+                    self._check_own_step(allowed_arm, others, others_sq)
+                    z = float(d.qpos[self.target_qpos + 2])
+                    if z > highest_z:
+                        highest_z = z
             self.check_physics()
         if not done:
             raise Rejected("task", f"the {self.name} did not end up in its container")
-        moved = np.linalg.norm(d.qpos[self._others] - others, axis=1)
-        if (moved > pickplace.OTHERS_M).any():
-            raise Rejected("task", f"the {self._loose[moved.argmax()]} was pushed away")
+        if allowed_arm is not None and highest_z - start_z < pickplace.LIFTED_M:
+            raise Rejected("task", f"the {self.name} was not lifted")
         take = Take(
             seed,
             self.place,
@@ -491,6 +507,42 @@ class Generator:
     def keep(self, take: Take) -> None:
         """Remember a saved episode, to refuse the same motion later."""
         self._kept.add(episodechecks.fingerprint(take.actions, take.states))
+
+    def _initial_arm_contacts(self) -> np.ndarray:
+        """Body pairs of the arm already touching at the start of ``take``."""
+        m, d = self.model, self.data
+        allowed = np.zeros((m.nbody, m.nbody), dtype=bool)
+        if d.ncon:
+            a, b = d.contact.geom.T
+            arm_arm = self._is_arm[a] & self._is_arm[b]
+            if arm_arm.any():
+                ba, bb = m.geom_bodyid[a[arm_arm]], m.geom_bodyid[b[arm_arm]]
+                allowed[ba, bb] = True
+                allowed[bb, ba] = True
+        return allowed
+
+    def _check_own_step(
+        self, allowed_arm: np.ndarray, others: np.ndarray, others_sq: float
+    ) -> None:
+        """Per-step collision and disturbance gates for the slowed motion of a user's scene."""
+        m, d = self.model, self.data
+        if d.ncon:
+            a, b = d.contact.geom.T
+            arm_arm = self._is_arm[a] & self._is_arm[b]
+            if arm_arm.any():
+                ba, bb = m.geom_bodyid[a[arm_arm]], m.geom_bodyid[b[arm_arm]]
+                if not allowed_arm[ba, bb].all():
+                    raise Rejected("task", "the arm touched itself")
+            if self._has_fixed:
+                hit = (self._arm_or_target[a] & self._is_fixed[b]) | (
+                    self._arm_or_target[b] & self._is_fixed[a]
+                )
+                if hit.any():
+                    raise Rejected("task", "touched a fixed object")
+        if self._loose:
+            moved_sq = ((d.qpos[self._others] - others) ** 2).sum(axis=1)
+            if (moved_sq > others_sq).any():
+                raise Rejected("task", f"the {self._loose[int(moved_sq.argmax())]} was pushed away")
 
     def check_physics(self) -> None:
         """The target must not be inside the gripper, nor shot away, nor the numbers broken."""

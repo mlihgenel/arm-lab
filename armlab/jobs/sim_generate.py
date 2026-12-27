@@ -185,6 +185,7 @@ class _Dataset:
         self._params, self.path, self.sidecar = params, path, sidecar
         self._ds: recording.DatasetBackend | None = None
         self._broken = False
+        self._pending: dict[str, Any] | None = None
         self.saved = 0
 
     def _write(self, status: str) -> None:
@@ -206,10 +207,12 @@ class _Dataset:
 
     def save(self, row: dict[str, Any]) -> None:
         assert self._ds is not None
+        self._pending = {"index": self.saved, **row}
         self._broken = True  # until it is certain that the episode is there
         self._ds.save_episode()
         self._broken = False
-        self.sidecar["episodes"].append({"index": self.saved, **row})
+        self.sidecar["episodes"].append(self._pending)
+        self._pending = None
         self.saved += 1
         self._write("in_progress")
 
@@ -235,6 +238,9 @@ class _Dataset:
                 return None
             status = "incomplete" if kept is None else "repaired"
             if kept is not None:
+                if self._pending is not None and kept == self.saved + 1:
+                    self.sidecar["episodes"].append(self._pending)
+                self._pending = None
                 self.saved = kept
                 self.sidecar["episodes"] = self.sidecar["episodes"][:kept]
         self._write(status)

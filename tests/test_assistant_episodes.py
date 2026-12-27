@@ -130,12 +130,13 @@ def test_how_a_job_goes(call, jobs):
     record.update(state="done", progress=1.0, result={**result, "secret": "x"}, message="5 of 5")
     jobs.store.write(record)
     told = call("job_read", job=id)["result"]
-    assert told["state"] == "done" and told["result"] == result
+    assert told["state"] == "done" and told["message"] == "5 of 5"
+    assert told["result"] == {k: v for k, v in result.items() if k != "message"}
 
 
 @pytest.mark.parametrize("kind", ["hub_push", "ssh_send", "pull_model"])
 def test_of_other_jobs_it_only_says_how_far_they_are(call, jobs, kind):
-    secrets = {"approval": "CODE", "target": "me@host", "path": "/Users/me/x", "repo_id": "me/x"}
+    secrets = {"approval": "CODE", "target": "me@host", "path": "/opt/lab/x", "repo_id": "me/x"}
     record = jobs.store.new(kind, "pick", secrets)
     record.update(state="failed", message="CODE me@host", phase="downloading", result=secrets)
     jobs.store.write(record)
@@ -156,3 +157,133 @@ def test_the_app_is_told_when_to_make_episodes():
     assert "episodes_generate" not in instructions.text("look")
     for access in ("act", "look"):
         assert len(instructions.text(access)) < 4096
+
+
+def test_only_one_generation_job_at_a_time(call, jobs):
+    first = make(call, name="first")
+    assert first["ok"], first
+    job_id = first["result"]["job"]
+
+    second = make(call, name="second")
+    assert not second["ok"]
+    assert job_id in second["error"] and "job_read" in second["error"]
+    assert len(jobs.store.list()) == 1
+
+    record = jobs.store.get(job_id)
+    record.update(state="done")
+    jobs.store.write(record)
+
+    again = make(call, name="second")
+    assert again["ok"], again
+    assert len(jobs.store.list()) == 2
+
+    [gen_tool] = [
+        t for t in episodes.tools(AgentRuntime(FakeWorker()), jobs) if t.name == "episodes_generate"
+    ]
+    assert "one" in gen_tool.description.lower() and "at a time" in gen_tool.description.lower()
+
+
+def test_concurrent_generation_calls_only_start_one(jobs, monkeypatch):
+    import threading
+    import time
+
+    worker = FakeWorker()
+    entry = paths.resolve_device("sim")
+    worker.device = config.selected_device(entry.path, sim=True)
+    registry = Registry(episodes.tools(AgentRuntime(worker, entry=entry), jobs))
+
+    submit = jobs.submit
+    entered = threading.Event()
+
+    def slow_submit(*args, **kwargs):
+        entered.set()
+        time.sleep(0.05)
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "submit", slow_submit)
+
+    replies: list[dict] = []
+    barrier = threading.Barrier(2)
+
+    def invoke(name: str) -> None:
+        episodes.port.set(8123)
+        barrier.wait()
+        reply = anyio.run(
+            registry.call,
+            "episodes_generate",
+            {"scene": "desk", "name": name, "episodes": 5},
+            key("act"),
+        ).reply
+        replies.append(reply)
+
+    threads = [
+        threading.Thread(target=invoke, args=("first",)),
+        threading.Thread(target=invoke, args=("second",)),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+
+    assert len(replies) == 2
+    assert sum(1 for r in replies if r["ok"]) == 1
+    assert len(jobs.store.list()) == 1
+
+
+def test_job_read_masks_custom_write_root_and_hides_raw_result_message(
+    call, jobs, tmp_path, monkeypatch
+):
+    from armlab.jobs import Stopped, runner
+
+    custom_root = tmp_path / "custom-vault" / "sets"
+    custom_root.mkdir(parents=True)
+    record = jobs.store.new(
+        "sim_generate",
+        "made",
+        {"write_root": str(custom_root), "name": "made"},
+    )
+    raw_error = f"Could not write the dataset at {custom_root}/made"
+
+    def fail_run(params, ctx):
+        raise Stopped(
+            "failed",
+            raw_error,
+            {
+                "name": "made",
+                "episodes": 0,
+                "tries": 1,
+                "refused": {"plan": 1},
+                "message": raw_error,
+            },
+        )
+
+    monkeypatch.setattr(sim_generate, "run", fail_run)
+    assert runner.run_job(jobs.store, record["id"]) == 1
+
+    reply = call("job_read", job=record["id"])
+    assert reply["ok"], reply
+    assert str(custom_root) not in str(reply)
+    assert "[local path]" in reply["result"]["message"]
+    assert "message" not in (reply["result"]["result"] or {})
+
+
+def test_job_read_masks_legacy_unmasked_message_on_read(call, jobs, tmp_path):
+    custom_root = tmp_path / "legacy-vault" / "sets"
+    record = jobs.store.new(
+        "sim_generate",
+        "made",
+        {"write_root": str(custom_root), "name": "made"},
+    )
+    record.update(
+        state="failed",
+        message=f"Could not write the dataset at {custom_root}/made",
+    )
+    jobs.store.write(record)
+
+    reply = call("job_read", access="look", job=record["id"])
+    assert reply["ok"], reply
+    assert str(custom_root) not in str(reply)
+    assert "[local path]" in reply["result"]["message"]
+
+    empty = jobs.store.new("sim_generate", "other", {"write_root": str(custom_root)})
+    assert call("job_read", access="look", job=empty["id"])["result"]["message"] is None

@@ -347,6 +347,53 @@ def test_a_full_disk_keeps_the_saved_episodes(fake, ctx, tmp_path):
     assert len(side["episodes"]) == 2
 
 
+def test_recovered_episode_keeps_its_metadata_row(fake, ctx, tmp_path, monkeypatch):
+    class PersistFailsAfterWrite(MockDataset):
+        save_delay_s = 0
+
+        def save_episode(self):
+            super().save_episode()
+            if len(self.episode_lengths) == 2:
+                raise OSError("persist failed after episode was written")
+
+    def open_dataset(params, path):
+        fake.ds = PersistFailsAfterWrite(path, "local/x", params["task"], params["fps"])
+        return fake.ds
+
+    monkeypatch.setattr(sim_generate, "open_dataset", open_dataset)
+    end = stopped(request(tmp_path, episodes=3), ctx)
+    assert end.state == "failed" and end.result["episodes"] == 2
+    side = read_sidecar(tmp_path / "made")
+    assert side["recording_status"] == "repaired" and side["episodes_saved"] == 2
+    assert [r["index"] for r in side["episodes"]] == [0, 1]
+    assert [r["sim"]["episode_seed"] for r in side["episodes"]] == [1000, 1001]
+    assert side["episodes"][1]["sim"]["start_at"] == [0.2, -0.05]
+
+
+def test_failed_save_without_recovered_episode_adds_no_metadata_row(
+    fake, ctx, tmp_path, monkeypatch
+):
+    class FailsBeforeWrite(MockDataset):
+        save_delay_s = 0
+
+        def save_episode(self):
+            if len(self.episode_lengths) == 1:
+                raise OSError("disk error before episode was written")
+            super().save_episode()
+
+    def open_dataset(params, path):
+        fake.ds = FailsBeforeWrite(path, "local/x", params["task"], params["fps"])
+        return fake.ds
+
+    monkeypatch.setattr(sim_generate, "open_dataset", open_dataset)
+    end = stopped(request(tmp_path, episodes=3), ctx)
+    assert end.state == "failed" and end.result["episodes"] == 1
+    side = read_sidecar(tmp_path / "made")
+    assert side["recording_status"] == "repaired" and side["episodes_saved"] == 1
+    assert [r["index"] for r in side["episodes"]] == [0]
+    assert [r["sim"]["episode_seed"] for r in side["episodes"]] == [1000]
+
+
 def test_it_stops_before_the_disk_is_full(fake, ctx, tmp_path, monkeypatch):
     monkeypatch.setattr(recording, "free_bytes", lambda folder: 10_000)
     end = stopped(request(tmp_path), ctx)
@@ -652,3 +699,11 @@ def test_the_command_says_which_gripper_turn_it_uses(home, monkeypatch, capsys):
     monkeypatch.setattr(JobManager, "_spawn", spawn)
     assert main(command()) == 0
     assert "no saved gripper turn: using 0 degrees" in capsys.readouterr().out
+
+
+def test_seed_help_distinguishes_built_in_scenes(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["sim", "generate", "--help"])
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out.lower()
+    assert "built-in" in help_text

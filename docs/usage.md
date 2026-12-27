@@ -244,7 +244,9 @@ says why the last one did.
 
 - Each episode has another place and speed. `--variation all` (the default) also changes the camera's
   position a little, light, colours, friction and weight; `look` leaves out friction and weight, and
-  `place` changes only place and speed. The same options and seed make the same movements.
+  `place` changes only place and speed. In built-in scenes the same options and seed make the same
+  movements; in a scene of yours the path is planned anew within a time limit, so another computer
+  may choose a different way.
 - An episode is kept only if the object ends in its container, the movement and the physics are
   plausible, and the object is in the first picture. After three tries per wanted episode the job
   stops as failed, and the dataset keeps what there is.

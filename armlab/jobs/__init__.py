@@ -119,7 +119,11 @@ def mask_job(text: str, record: dict[str, Any], folder: Path) -> str:
     more = params.get("paths")
     private: list[str | Path] = [folder]
     # A job record may come from the other OS family (a Windows panel on a Linux robot).
-    for source in (params.get("path"), *(more if isinstance(more, list) else [])):
+    for source in (
+        params.get("path"),
+        params.get("write_root"),
+        *(more if isinstance(more, list) else []),
+    ):
         if isinstance(source, str) and (
             PurePosixPath(source).is_absolute() or PureWindowsPath(source).is_absolute()
         ):

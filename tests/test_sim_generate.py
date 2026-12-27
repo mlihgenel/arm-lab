@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import numpy as np
 import pytest
 
@@ -22,7 +24,10 @@ def make(**changes) -> generate.Generator:
 @pytest.fixture(scope="module")
 def taken():
     maker = make()
-    return maker, maker.take(SEED)
+    try:
+        yield maker, maker.take(SEED)
+    finally:
+        maker.close()
 
 
 # ---------------------------------------------------------------- one episode
@@ -183,10 +188,13 @@ def test_black_and_frozen_pictures_are_refused():
 
 def test_the_target_must_be_in_the_first_picture(taken):
     maker, take = taken
-    assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
-    hidden = generate.replace(take, poses=take.poses.copy())
-    hidden.poses[:, maker.target_qpos] = -2.0
-    assert refused(lambda: next(iter(maker.pictures(hidden)))) == "picture"
+    try:
+        assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
+        hidden = generate.replace(take, poses=take.poses.copy())
+        hidden.poses[:, maker.target_qpos] = -2.0
+        assert refused(lambda: next(iter(maker.pictures(hidden)))) == "picture"
+    finally:
+        maker.close()
 
 
 def test_the_same_motion_is_kept_once(taken):
@@ -200,32 +208,32 @@ def test_the_same_motion_is_kept_once(taken):
 
 def test_the_pencil_is_in_nearly_every_first_picture():
     """As in the recordings: it does not lie so far to the side that the camera misses it."""
-    maker = make()
-    hidden = 0
-    for seed in range(1000, 1040):
-        maker.prepare(seed)
-        hidden += maker._target_share(maker.data.qpos) < generate.MIN_TARGET_SHARE
-    assert hidden <= 3
+    with contextlib.closing(make()) as maker:
+        hidden = 0
+        for seed in range(1000, 1040):
+            maker.prepare(seed)
+            hidden += maker._target_share(maker.data.qpos) < generate.MIN_TARGET_SHARE
+        assert hidden <= 3
 
 
 def test_the_look_changes_the_picture_and_not_the_motion(taken):
     _, take = taken
-    maker = make(variation="look")
-    dressed = maker.take(SEED)
-    assert np.array_equal(dressed.actions, take.actions)
-    plain = next(iter(make().pictures(take)))
-    other = next(iter(maker.pictures(dressed)))
+    with contextlib.closing(make()) as base, contextlib.closing(make(variation="look")) as maker:
+        dressed = maker.take(SEED)
+        assert np.array_equal(dressed.actions, take.actions)
+        plain = next(iter(base.pictures(take)))
+        other = next(iter(maker.pictures(dressed)))
     assert plain.shape == other.shape == (48, 64, 3) and plain.dtype == np.uint8
     assert np.abs(plain.astype(int) - other.astype(int)).mean() > 3
 
 
 def test_the_background_colour_is_drawn():
-    maker = make(variation="look", size=(64, 48))
-    pictures = []
-    for colour in ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]):
-        values = {**generate.vary(SEED, "look", "pencil"), "background": colour}
-        maker.dress(values)
-        pictures.append(maker.draw(maker.data.qpos, camera="side"))
+    with contextlib.closing(make(variation="look", size=(64, 48))) as maker:
+        pictures = []
+        for colour in ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]):
+            values = {**generate.vary(SEED, "look", "pencil"), "background": colour}
+            maker.dress(values)
+            pictures.append(maker.draw(maker.data.qpos, camera="side"))
     red, blue = pictures[0][0, 0], pictures[1][0, 0]
     assert red[0] > red[2] and blue[2] > blue[0]
 

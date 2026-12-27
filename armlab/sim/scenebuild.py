@@ -93,16 +93,25 @@ class Area(NamedTuple):
     y: tuple[float, float]
 
 
+MIN_AREA_SHARE = 0.02
+
+
 def check_area(area: Area, file: SceneFile | None) -> None:
     if file is None:
         raise ValueError("only a scene of the user has an area to choose a part of")
     start = next(part for part in file.objects if part.id == file.task.put).start
+    share = 1.0
     for axis, (low, high), whole in zip("xy", area, (start.x, start.y), strict=True):
         least, most = whole if isinstance(whole, tuple) else (whole, whole)
         if not least <= low <= high <= most:
             raise ValueError(
                 f"the area must be inside the start area: {axis} from {least:g} to {most:g}"
             )
+        span = most - least
+        if span > 0:
+            share *= (high - low) / span
+    if share < MIN_AREA_SHARE - 1e-9:
+        raise ValueError("the area is too small: it must cover at least 2% of the start area")
 
 
 def item(name: str) -> str:

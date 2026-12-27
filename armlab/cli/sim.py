@@ -33,7 +33,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         "--seed",
         type=_whole(0, 2_000_000_000 - 1),  # the ones above are for testing models
         default=0,
-        help="the same seed makes the same episodes",
+        help="the same seed makes the same episodes in built-in scenes (your own scenes plan anew)",
     )
     # written out here: the simulator's modules are imported only when they are needed
     s.add_argument(
