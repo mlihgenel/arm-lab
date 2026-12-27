@@ -535,6 +535,17 @@ def test_by_area_boundaries_missing_start_at_and_fixed_start():
     # Fixed start place (zero span on both axes): no area table.
     assert ev.by_area(round_, x=(0.2, 0.2), y=(0.0, 0.0)) == {}
 
+    # Only x fixed -> split along y only (left / right), never front/back.
+    assert ev.by_area(round_, x=(0.2, 0.2), y=(-0.2, 0.2)) == {
+        "left": {"worked": 2, "total": 2},
+        "right": {"worked": 0, "total": 2},
+    }
+    # Only y fixed -> split along x only (back / front), never left/right.
+    assert ev.by_area(round_, x=(0.1, 0.3), y=(0.0, 0.0)) == {
+        "back": {"worked": 1, "total": 2},
+        "front": {"worked": 1, "total": 2},
+    }
+
 
 def test_orphaned_exam_round_is_closed_on_read_and_list(tmp_path):
     from armlab.jobs import Store

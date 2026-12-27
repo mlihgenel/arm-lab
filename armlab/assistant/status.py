@@ -29,6 +29,7 @@ JOBS = {
     "hub_push": "Sending {} to Hugging Face",
     "ssh_send": "Copying {} to another computer",
     "sim_generate": "Generating simulated episodes for {}",
+    "sim_exam": "Testing a model in simulation",
 }
 
 
@@ -134,7 +135,8 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         Tool(
             "lab_overview",
             "What this lab has: how many datasets, recorded episodes, trained models that are "
-            "ready and simulated scenes, what is running now, and the free disk space.",
+            "ready and simulated scenes, what is running now, and the free disk space. Background "
+            "episode generation and simulation exams do not move the arm on Operate.",
             NoArgs,
             "look",
             lab_overview,

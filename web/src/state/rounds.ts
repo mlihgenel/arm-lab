@@ -5,6 +5,7 @@ import type { PanelStatus } from "../api/types.gen";
 import { go, useRoute } from "../routes";
 import { text } from "../text/en";
 import { nextStep, type Step } from "./models";
+import { loadJobs } from "./jobs";
 import { dismiss, notify, usePanel } from "./panel";
 import { sceneTitle } from "./scenes";
 
@@ -14,22 +15,25 @@ export interface Item { n: number; model: string; place: number; seed: number | 
 /** One run. `worked` null: it does not count, the same try comes again. */
 export interface Try {
   n: number; attempt: string; worked: boolean | null; why: Why | null; note: string | null; seconds: number | null;
-  end: "time" | "stop" | "estop" | "problem" | null; seed: number | null; auto: boolean; at: string;
+  end: "time" | "stop" | "estop" | "problem" | null; seed: number | null; start_at?: [number, number] | null; auto: boolean; at: string;
 }
 export type Target = "real" | "sim" | "mock";
 export interface Round {
-  id: string; title: string; target: Target; created_at: string; closed_at: string | null; seconds: number; look_every_s: number;
+  id: string; title: string; target: Target; by?: "person" | "exam"; created_at: string; closed_at: string | null; seconds: number; look_every_s: number;
   blind: boolean; scene: { name: string; scene_id: string; gripper_turn: number } | null;
+  answer_ms?: number | null; job?: string | null; final?: boolean;
   models: string[]; names: Record<string, string>; places: number[]; plan: Item[]; tries: Try[];
 }
 export interface Report {
   models: { model: string; worked: number; total: number; low: number; high: number; median_s: number | null; why: Partial<Record<Why, number>> }[];
   compare: { better: number[]; worse: number[]; same: number; other_place: number; p: number } | null;
   few: boolean; left: number;
+  areas?: Record<string, { worked: number; total: number }> | null;
+  fixed_start?: boolean;
 }
 /** `results`: per model; null while a blind round goes on. */
 export interface RoundRow {
-  id: string; title: string; target: Target; created_at: string; closed_at: string | null; models: number; done: number; total: number;
+  id: string; title: string; target: Target; by?: "person" | "exam"; final?: boolean; created_at: string; closed_at: string | null; models: number; done: number; total: number;
   results?: Record<string, { worked: number; total: number }> | null;
 }
 
@@ -99,6 +103,18 @@ export async function makeRound(spec: NewRound): Promise<string> {
   try {
     const { round } = await api<Answer>("/api/evaluations", { method: "POST", body: spec, timeout: 15_000 });
     go(`run/round/${round.id}`);
+    return "";
+  } catch (error) { return (error as Error).message; }
+}
+
+export interface NewExam { models: string[]; scene: string; places: number; seconds?: number; look_every_s?: number; final?: boolean }
+/** Queues an automatic simulated exam and opens its Activity page. Returns an error string, or "". */
+export async function startExam(spec: NewExam): Promise<string> {
+  try {
+    const { id } = await api<{ id: string }>("/api/evaluations/exam", { method: "POST", body: spec, timeout: 30_000 });
+    void loadJobs();
+    notify({ tone: "ok", text: text.exam.started, source: "round" });
+    go(`activity/${encodeURIComponent(id)}`);
     return "";
   } catch (error) { return (error as Error).message; }
 }

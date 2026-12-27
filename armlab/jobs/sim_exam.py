@@ -29,7 +29,6 @@ log = logging.getLogger(__name__)
 MAX_MODELS = 2
 MAX_PLACES = 50
 DEFAULT_LOOK_S = 2.8  # same default as the Run page
-ANSWER_S = 0.1
 LOAD_S = 180.0
 LOAD_POLL_S = 0.05
 LOOK_S = sim_generate.LOOK_S

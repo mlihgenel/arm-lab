@@ -235,3 +235,155 @@ def test_the_panel_cannot_change_an_exam(lab, path):  # noqa: F811
     answer = lab.client.post(f"/api/evaluations/{exam_round.id}/{path}", json=payload)
     assert answer.status_code == 409 and answer.json()["error"]
     assert evaluation.round_file(exam_round.id).read_bytes() == before
+
+
+def _install_trained(
+    run_id: str,
+    *,
+    dataset: str = "cube",
+    steps: int = 10000,
+    revision: str = "rev111111111",
+    downloaded: bool = True,
+) -> None:
+    from armlab import training
+    from armlab.hw.base import JOINTS
+
+    spec = training.TrainSpec(
+        dataset=f"me/{dataset}",
+        revision="a" * 40,
+        output=f"me/model-{run_id}",
+        steps=steps,
+    )
+    training.RunStore().new(
+        spec=spec,
+        dataset=dataset,
+        account="me",
+        flavor="t4-small",
+        minutes=60,
+        run_id=run_id,
+        state="done",
+        output_state="verified",
+        output_revision=revision,
+    )
+    if downloaded:
+        weights_dir = policymodels.weights(run_id)
+        weights_dir.mkdir(parents=True, exist_ok=True)
+        (weights_dir / "config.json").write_text("{}", encoding="utf-8")
+        policymodels.write(
+            run_id,
+            {
+                "fps": 30,
+                "cameras": {},
+                "start": {j: 0.0 for j in JOINTS},
+                "calibration": None,
+                "revision": revision,
+                "files": ["config.json"],
+            },
+        )
+
+
+def test_post_evaluations_exam_queues_job_and_validates_inputs(lab, monkeypatch):  # noqa: F811
+    from armlab.jobs import sim_exam
+
+    monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
+    monkeypatch.setattr(lab.jobs, "_spawn", lambda *_: None)
+    m1, m2, m3 = "111111111111", "222222222222", "333333333333"
+    _install_trained(m1, downloaded=True)
+    _install_trained(m2, downloaded=False)
+    _install_trained(m3, downloaded=True)
+
+    # Undownloaded model -> 409 "Download this model first."
+    r = lab.client.post("/api/evaluations/exam", json={"models": [m2], "scene": "cube"})
+    assert r.status_code == 409 and "Download this model first." in r.json()["error"]
+
+    # Three models -> 400
+    r = lab.client.post("/api/evaluations/exam", json={"models": [m1, m2, m3], "scene": "cube"})
+    assert r.status_code == 400
+
+    # Endpoint refuses seed parameter -> 400
+    r = lab.client.post(
+        "/api/evaluations/exam", json={"models": [m1], "scene": "cube", "seed": 123}
+    )
+    assert r.status_code == 400
+
+    # Valid request queues sim_exam -> 202 {"ok": True, "id": ...} without connecting the arm
+    r = lab.client.post(
+        "/api/evaluations/exam", json={"models": [m1, m3], "scene": "cube", "places": 10}
+    )
+    assert r.status_code == 202, r.text
+    job_id = r.json()["id"]
+    record = lab.jobs.store.get(job_id)
+    assert record["kind"] == "sim_exam"
+    assert record["params"]["places"] == 10
+    assert record["params"]["look_every_s"] == sim_exam.DEFAULT_LOOK_S
+    assert 1.0 <= record["params"]["seconds"] <= 60.0
+
+
+def test_exam_default_seconds_and_get_returns_areas(lab, tmp_path, monkeypatch):  # noqa: F811
+    import json
+
+    from armlab.jobs import sim_exam
+    from armlab.sim.scene import EXAM_FROM
+
+    monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
+    monkeypatch.setattr(lab.jobs, "_spawn", lambda *_: None)
+    m1 = "444444444444"
+    _install_trained(m1, dataset="long-cube", downloaded=True)
+
+    # Create a local dataset with a 12 s episode -> 1.5 * 12 = 18.0 s
+    ds_root = tmp_path / "ds" / "long-cube"
+    (ds_root / "meta").mkdir(parents=True)
+    sidecar = {
+        "fps": 30,
+        "episodes": [{"index": 0, "wall_s": 8.0}, {"index": 1, "wall_s": 12.0}],
+    }
+    (ds_root / "meta" / "armlab.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    monkeypatch.setattr(
+        lab.rig.worker,
+        "datasets",
+        lambda: [{"name": "long-cube", "dataset_id": "ds-1"}],
+    )
+    monkeypatch.setattr(lab.rig.worker, "dataset_path", lambda did: ds_root)
+
+    r = lab.client.post("/api/evaluations/exam", json={"models": [m1], "scene": "cube"})
+    assert r.status_code == 202, r.text
+    job_id = r.json()["id"]
+    assert lab.jobs.store.get(job_id)["params"]["seconds"] == 18.0
+
+    # Verify GET /api/evaluations/{id} returns areas + fixed_start and GET /api/jobs returns round.
+    spec = evaluation.RoundSpec(
+        title="cube · exam",
+        target="sim",
+        by="exam",
+        seconds=18.0,
+        look_every_s=2.8,
+        scene={"name": "cube", "scene_id": "s1", "gripper_turn": 0},
+        models=[m1],
+        names={m1: "long-cube · 10000 steps"},
+        places=[1],
+    )
+    exam_round = evaluation.create(spec, seeds=[EXAM_FROM + 10], answer_ms=100.0, job=job_id)
+    evaluation.note(
+        exam_round.id,
+        0,
+        evaluation.TryResult(
+            attempt="d" * 12,
+            worked=True,
+            seconds=6.5,
+            end="time",
+            seed=EXAM_FROM + 10,
+            start_at=(0.24, 0.05),
+            auto=True,
+        ),
+        by="exam",
+    )
+    got = lab.client.get(f"/api/evaluations/{exam_round.id}").json()
+    assert got["report"]["fixed_start"] is False
+    assert got["report"]["areas"]["back left"] == {"worked": 1, "total": 1}
+
+    rec = lab.jobs.store.get(job_id)
+    rec["result"] = {"round": exam_round.id, "done": 1, "total": 1}
+    lab.jobs.store.write(rec)
+    listed_jobs = lab.client.get("/api/jobs").json()["jobs"]
+    [job_row] = [j for j in listed_jobs if j["id"] == job_id]
+    assert job_row["round"] == exam_round.id

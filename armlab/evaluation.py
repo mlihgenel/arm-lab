@@ -453,10 +453,34 @@ def _compare(round_: Round, known: dict[int, Try]) -> dict[str, Any]:
     }
 
 
+def start_bounds(scene_name: str) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    """Target start area ``((x_min, x_max), (y_min, y_max))`` for a scene without MuJoCo."""
+    from armlab.sim.scene import _SCENE_SPECS
+    from armlab.sim.scenefile import SceneError
+    from armlab.sim.scenestore import SceneNotFound, SceneStore
+
+    if scene_name in _SCENE_SPECS:
+        spec = _SCENE_SPECS[scene_name]
+        return spec.reach_x, spec.reach_y
+    try:
+        scene = SceneStore().get(scene_name)
+    except (SceneNotFound, SceneError, ValueError, OSError):
+        return None
+    target = next((obj for obj in scene.objects if obj.id == scene.task.put), None)
+    if target is None:
+        return None
+
+    def span(value: float | tuple[float, float]) -> tuple[float, float]:
+        return value if isinstance(value, tuple) else (value, value)
+
+    return span(target.start.x), span(target.start.y)
+
+
 def by_area(
     round_: Round, x: tuple[float, float], y: tuple[float, float]
 ) -> dict[str, dict[str, int]]:
-    """Counted tries split into four quarters of the start area.
+    """Counted tries split across the start area (four quarters, or two halves if one axis is
+    fixed).
 
     Coordinates follow the scene frame (arm at x=0, y=0; +x away from the arm, +y to its left):
     ``x >= mid_x`` is ``back`` (else ``front``), and ``y >= mid_y`` is ``left`` (else ``right``).
@@ -464,17 +488,29 @@ def by_area(
     """
     if x[0] > x[1] or y[0] > y[1]:
         raise ValueError("start area bounds must be ordered")
-    if x[0] == x[1] and y[0] == y[1]:
+    x_fixed, y_fixed = x[0] == x[1], y[0] == y[1]
+    if x_fixed and y_fixed:
         return {}
     mid_x, mid_y = (x[0] + x[1]) / 2, (y[0] + y[1]) / 2
-    found = {name: {"worked": 0, "total": 0} for name in QUARTERS}
+    if x_fixed:
+        keys: tuple[str, ...] = ("left", "right")
+    elif y_fixed:
+        keys = ("back", "front")
+    else:
+        keys = QUARTERS
+    found = {name: {"worked": 0, "total": 0} for name in keys}
     for row in counted(round_).values():
         if row.start_at is None:
             continue
         px, py = row.start_at
-        quarter = f"{'back' if px >= mid_x else 'front'} {'left' if py >= mid_y else 'right'}"
-        found[quarter]["total"] += 1
-        found[quarter]["worked"] += bool(row.worked)
+        if x_fixed:
+            area = "left" if py >= mid_y else "right"
+        elif y_fixed:
+            area = "back" if px >= mid_x else "front"
+        else:
+            area = f"{'back' if px >= mid_x else 'front'} {'left' if py >= mid_y else 'right'}"
+        found[area]["total"] += 1
+        found[area]["worked"] += bool(row.worked)
     return found
 
 

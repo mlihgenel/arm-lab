@@ -21,6 +21,7 @@ import numpy as np
 from armlab.config import CameraConfig
 from armlab.evaluation import TryResult, Why
 from armlab.hw.base import JOINTS, Positions
+from armlab.jobs.sim_exam import LOAD_S
 from armlab.motion import clip
 from armlab.policy import Plan, PolicyClient, PolicyRun, PolicyStatus, RunnableModel
 from armlab.sim import scene as _scene
@@ -41,7 +42,6 @@ __all__ = [
 ]
 
 ANSWER_S = 0.1  # simulated answer delay
-LOAD_S = 180.0  # real: a model that is not ready by then is given up
 REST_S = 1.0  # simulated, after the time is over; then the scene says whether it worked
 CONTROL_HZ = 60
 SETTLE_S = 0.5  # simulated settling after placing arm and objects

@@ -18,7 +18,17 @@ from starlette.background import BackgroundTask
 
 from armlab import paths
 from armlab.agent.runtime import AgentRuntime
-from armlab.assistant import data, episodes, instructions, looks, moves, proposals, scenes, status
+from armlab.assistant import (
+    data,
+    episodes,
+    exams,
+    instructions,
+    looks,
+    moves,
+    proposals,
+    scenes,
+    status,
+)
 from armlab.assistant.calls import CallLog, Limits
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool
@@ -71,6 +81,7 @@ def make_tools(
         *data.tools(runtime, jobs, merger),
         *looks.tools(runtime, stills),
         *episodes.tools(runtime, jobs),
+        *exams.tools(runtime, jobs),
         *proposals.tools(box),
     ]
 

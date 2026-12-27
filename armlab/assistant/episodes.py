@@ -26,7 +26,10 @@ NOTE = (
 )
 # What may be told of the result of each kind. Others only say how far they are: in them stand
 # folders, destinations and approvals.
-RESULTS = {"sim_generate": ("name", "episodes", "tries", "refused")}
+RESULTS = {
+    "sim_generate": ("name", "episodes", "tries", "refused"),
+    "sim_exam": ("round", "done", "total"),
+}
 
 
 class _Args(BaseModel):
@@ -141,7 +144,8 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         Tool(
             "job_read",
             "How far a job is: queued, running, done, failed, cancelled or lost. For made episodes "
-            "also how many tries were kept and why others were not.",
+            "also how many tries were kept and why others were not; for a simulation exam also its "
+            "round id and how many tries are done.",
             Job,
             "look",
             read,

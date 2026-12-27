@@ -18,6 +18,18 @@ export function RoundDock() {
   useReadModels();
   useWatchRound();
   if (!round) return <p className={css.doing} role="status" />;
+  if (round.by === "exam") {
+    if (round.closed_at) return <p className={css.doing} role="status"><strong>{words.ended}</strong></p>;
+    return (
+      <>
+        <div className={css.doing} role="status">
+          <strong>{text.exam.auto}</strong>
+          <span>{text.exam.runningNote}</span>
+        </div>
+        {round.job && <a href={`#/activity/${encodeURIComponent(round.job)}`}>{text.exam.openJob}</a>}
+      </>
+    );
+  }
   if (round.closed_at) return <p className={css.doing} role="status"><strong>{words.ended}</strong></p>;
   return <Tries round={round} />;
 }

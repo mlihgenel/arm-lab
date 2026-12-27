@@ -694,6 +694,23 @@ only a hint. **Export CSV** and **Export JSON** save the round; the original is 
 `evaluations` in the state folder. A simulated round belongs to its scene: after a change of the
 scene or of the gripper's turn it cannot go on until that is changed back.
 
+#### Test models automatically in simulation
+
+Press **Test in simulation** on the **Run** page or on a finished model's page to test one or two
+downloaded models automatically in the background:
+
+- Choose a built-in or user scene, one or two downloaded models, and how many starting places each
+  model gets (default 20, up to 50).
+- The exam runs as a background job under **Activity**, without connecting to or moving the arm on
+  **Operate**. While any arm is connected, the job waits and resumes once it is disconnected.
+- Both models get the same random places from a dedicated exam range, on a steady virtual clock with
+  a fixed 100 ms simulated answer delay so slower and faster computers are comparable.
+- The finished round is marked **Tested automatically** and cannot be edited or driven from the
+  live dock. When the scene varies the starting position, the report breaks results down by starting
+  area; if a job is cancelled or stops early, completed tries are kept and marked **Not finished**.
+- Automatic exam tries are kept separate from a person's tries on the arm, and success in simulation
+  does not tell whether a model works on a real arm.
+
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
@@ -862,6 +879,7 @@ version**.
 | Move the simulated arm while you allow it | |
 | Suggest a training or episodes to look at, for you to decide | |
 | Make new datasets of simulated episodes | |
+| Test downloaded models automatically in simulation | |
 
 What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
 numbers, the notes of your tries, the log of a training when it asks for it, and pictures of the simulation.
@@ -939,6 +957,16 @@ it calls completed too. You decide. **Dismiss** removes the suggestions and thei
 An app with **Look and act** can start [making episodes](#make-episodes-without-a-person) as a new dataset,
 at most 100 at a time, in the whole start area of a scene or in a part of it. It never adds to a dataset that
 is there. The job is under **Activity**, where you can cancel it, and waits while an arm is connected.
+
+### Have it test models in simulation
+
+*"Test my last two models on the cube scene."* *"Run a 20-place exam on my desk scene."*
+
+An app with **Look and act** can start an [automatic simulated exam](#test-models-automatically-in-simulation)
+for one or two downloaded models (`model_exam`), one exam job at a time. It does not move the arm on
+**Operate**, waits while an arm is connected, and cannot choose exam seeds or start a final exam. The
+app follows progress with `job_read` and reads the finished round (without raw seeds) through
+`model_results`. Simulated results say nothing about the real arm.
 
 ## Measuring control-loop timing (`armlab benchmark`)
 
