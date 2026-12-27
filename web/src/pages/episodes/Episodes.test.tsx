@@ -57,6 +57,7 @@ beforeEach(() => {
     if (own) return answers[own]!(path);
     if (route === "/api/robot") return json(robot);
     if (route === "/api/datasets") return json({ datasets: [{ name: "pencil", dataset_id: "a/b" }] });
+    if (route === "/api/assistant/proposals") return json({ proposals: [] });
     if (route === "/api/episodes") {
       const around = rows.findIndex(({ index }) => index === Number(new URLSearchParams(query).get("around")));
       const offset = Math.max(0, Math.floor(around / EPISODE_PAGE) * EPISODE_PAGE);

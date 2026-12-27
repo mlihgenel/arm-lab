@@ -8,7 +8,9 @@
 .what .why { font-size: 13px; line-height: 18px; }
 .what .by { color: var(--muted); font-size: 13px; line-height: 18px; }
 .what .problem { color: var(--warn); font-size: 13px; line-height: 18px; }
-.episodes { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.what .counts { color: var(--muted); font-size: 13px; line-height: 18px; }
+.episodes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.more { color: var(--muted); font-size: 13px; line-height: 18px; }
 .do { display: flex; align-items: center; gap: 16px; }
 .list a { color: var(--accent-text); font-size: 13px; font-weight: 600; text-decoration: none; }
 .list a:hover { text-decoration: underline; }
