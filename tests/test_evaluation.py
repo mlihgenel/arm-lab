@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import random
 from collections import Counter
 
 import pytest
 
 from armlab import evaluation as ev
+from armlab.sim.scene import EXAM_FROM
 
 A, B = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
 
@@ -93,6 +95,17 @@ def test_a_round_that_ends_early_is_still_fair():
 def test_every_model_sees_the_same_seed_at_a_place():
     items = ev.plan([A, B], [1, 2, 3], [70, 80, 90], 7)
     assert {(i.place, i.seed) for i in items} == {(1, 70), (2, 80), (3, 90)}
+
+
+def test_a_round_of_a_person_never_uses_the_seed_of_an_exam(monkeypatch):
+    class Highest(random.Random):
+        def randint(self, low, high):
+            return high
+
+    monkeypatch.setattr(ev.random, "SystemRandom", Highest)
+    scene = {"name": "cube", "scene_id": "x", "gripper_turn": 0}
+    round_ = ev.create(spec(target="sim", scene=scene))
+    assert max(item.seed for item in round_.plan) < EXAM_FROM
 
 
 def test_the_number_of_a_hidden_model_does_not_tell_who_it_is():

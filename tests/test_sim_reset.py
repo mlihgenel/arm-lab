@@ -21,6 +21,7 @@ from armlab.jobs.manager import JobManager
 from armlab.policy import RunnableModel
 from armlab.protocol import Ack, Command, CommandType, ErrorCode, State
 from armlab.sim import scene, units
+from armlab.sim.scene import EXAM_FROM
 from armlab.web import app as webapp
 from armlab.worker import Worker
 from tests.test_sim_server import _sim_arm_with_cameras, _wait_until
@@ -201,7 +202,7 @@ def test_the_client_reports_seed_and_count():
         assert arm.reset_scene(5) == 5
         _wait_until(lambda: (arm.scene_seed, arm.scene_resets) == (5, 1))
         drawn = {arm.reset_scene() for _ in range(5)}
-        assert len(drawn) == 5 and all(0 <= s <= LAST_SEED for s in drawn)
+        assert len(drawn) == 5 and all(0 <= s < EXAM_FROM for s in drawn)
         _wait_until(lambda: arm.scene_resets == 6)
         assert arm.scene_seed in drawn
         for wrong in (-1, LAST_SEED + 1, True, 1.5, "7"):

@@ -1,0 +1,298 @@
+"""Making episodes in a scene that the user built: what varies there, and what must not."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import random
+
+import numpy as np
+import pytest
+
+pytest.importorskip("mujoco")
+
+from armlab.assistant.scenes import EXAMPLE  # noqa: E402
+from armlab.sim import generate, scene, scenebuild, scenefile  # noqa: E402
+
+SMALL = (64, 48)
+CUP = {"id": "cup", "shape": "cup", "at": [0.33, -0.14], "inner": [0.07, 0.07], "height": 0.08}
+BLOCK = {
+    "id": "block",
+    "shape": "box",
+    "size": [0.03, 0.08, 0.05],
+    "fixed": True,
+    "start": {"x": 0.34, "y": 0.04, "turn": 0},
+}
+BALL = {"id": "ball", "shape": "sphere", "start": {"x": 0.33, "y": [0.1, 0.2]}}
+LAMPS = [
+    {"from": [0.5, 0.6, 0.9], "level": 0.8, "color": "#ffe2bd"},
+    {"from": [0.3, -0.4, 0.6], "level": 0.6, "shadow": False},
+    {"from": [0.0, 0.5, 0.7], "level": 1.0, "enabled": False},
+]
+
+
+def made(**changes) -> scenefile.SceneFile:
+    content = {**copy.deepcopy(EXAMPLE), **changes}
+    return scenefile.validate(content)
+
+
+CUBE_TRAY = made()
+CROWDED = made(
+    objects=[*EXAMPLE["objects"], BLOCK, BALL],
+    containers=[*EXAMPLE["containers"], CUP],
+    light={"sources": LAMPS},
+)
+
+
+def own(file: scenefile.SceneFile = CUBE_TRAY, **changes) -> generate.Generator:
+    options = {"scene": "mine", "file": file, "variation": "place", "size": SMALL}
+    return generate.Generator(**{**options, **changes})
+
+
+def snapshot(model) -> dict[str, bytes]:
+    names = (
+        *generate.Generator.CHANGED,
+        "light_specular",
+        "light_castshadow",
+        "geom_size",
+        "geom_pos",
+        "body_pos",
+    )
+    return {name: getattr(model, name).tobytes() for name in names}
+
+
+def colours(maker, name: str) -> np.ndarray:
+    body = maker.model.body(scenebuild.item(name)).id
+    return maker.model.geom_rgba[maker.model.geom_bodyid == body].copy()
+
+
+# ---------------------------------------------------------------- the built-in scenes
+
+
+# Worked out before scenes of the user could be used here. 1004, 1008, 1009, 1016: the arm covers
+# the first place, and another one is drawn.
+BEFORE = {
+    ("pencil", "place"): {
+        7: (7, "97357a898e2c"),
+        1000: (1000, "89950f33d636"),
+        1004: (805726719, "0dfc4ca16c4b"),
+        1008: (968014265, "857c5dd0b540"),
+    },
+    ("pencil", "all"): {
+        7: (7, "60dec4712157"),
+        1000: (1000, "4860cb6855e4"),
+        1004: (805726719, "d3453782e7a5"),
+        1008: (968014265, "ec6411120648"),
+    },
+    ("cube", "place"): {
+        7: (7, "97357a898e2c"),
+        1000: (1000, "89950f33d636"),
+        1009: (530244297, "2c18c0b01088"),
+        1016: (1121206796, "301ab7c6748b"),
+    },
+    ("cube", "all"): {
+        7: (7, "3f605ba11913"),
+        1000: (1000, "99b1742fe3b2"),
+        1009: (530244297, "805b2822f1bc"),
+        1016: (1121206796, "0fdefe705dc9"),
+    },
+}
+
+
+@pytest.mark.parametrize(("name", "variation"), BEFORE)
+def test_the_built_in_scenes_are_as_before(name, variation):
+    turn = 270 if name == "pencil" else 0
+    maker = generate.Generator(scene=name, variation=variation, gripper_turn=turn, size=SMALL)
+    for seed, (place, digest) in BEFORE[name, variation].items():
+        maker.prepare(seed)
+        values = json.dumps(maker.values, sort_keys=True).encode()
+        assert (maker.place, hashlib.sha256(values).hexdigest()[:12]) == (place, digest), seed
+
+
+# ---------------------------------------------------------------- what is on the table
+
+
+def test_other_things_on_the_table_are_not_the_arm():
+    maker = own(CROWDED)
+    arm = {maker.model.body(b).name for b in maker.model.geom_bodyid[maker._is_arm]}
+    assert "gripper" in arm and "world" not in arm
+    assert not any(name.startswith(scenebuild.item("")) for name in arm)
+    target = {maker.model.body(b).name for b in maker.model.geom_bodyid[maker._is_target]}
+    assert target == {scenebuild.item("cube")}
+
+
+def test_everything_begins_where_the_scene_puts_it():
+    maker = own(CROWDED)
+    maker.prepare(12)
+    for name, (x, y, _) in scenebuild.places(CROWDED, maker.place).items():
+        at = maker.data.body(scenebuild.item(name)).xpos
+        assert at[:2] == pytest.approx((x, y), abs=0.003), name
+
+
+def test_a_scene_without_room_is_refused_and_says_so():
+    # The arm begins folded above this place, whatever the seed is.
+    under = {**EXAMPLE["objects"][0], "start": {"x": 0.13, "y": 0.0, "turn": 0}}
+    tall = {**under, "size": [0.04, 0.04, 0.1]}
+    with pytest.raises(generate.Rejected, match="no free place") as refused:
+        own(made(objects=[tall])).prepare(3)
+    assert refused.value.gate == "plan"
+
+
+# ---------------------------------------------------------------- what varies
+
+
+def test_each_kind_of_variation_adds_to_the_one_before():
+    place, look, everything = (
+        generate.vary_own(5, level, CROWDED) for level in generate.VARIATIONS
+    )
+    assert set(place) == {"start", "slower"}
+    assert set(look) - set(place) == {"camera_mm", "camera_deg", "lamps", "colours"}
+    assert set(everything) - set(look) == {"friction", "mass"}
+    assert all(everything[key] == value for key, value in look.items())
+    assert json.loads(json.dumps(everything)) == everything  # it goes into the dataset
+    with pytest.raises(ValueError, match="variation"):
+        generate.vary_own(5, "some", CROWDED)
+
+
+def test_the_ranges_hold():
+    for seed in range(200):
+        v = generate.vary_own(seed, "all", CROWDED)
+        assert 1.0 <= v["slower"] <= 1.6
+        assert max(map(abs, v["camera_mm"])) <= 5 and max(map(abs, v["camera_deg"])) <= 2
+        assert all(0.6 <= lamp["level"] <= 1.2 for lamp in v["lamps"])
+        assert all(max(map(abs, lamp["mm"])) <= 50 for lamp in v["lamps"])
+        assert max(abs(c) for shift in v["colours"].values() for c in shift) <= 0.08
+        assert 0.8 <= v["friction"] <= 1.2 and 0.8 <= v["mass"] <= 1.2
+
+
+def test_a_table_keeps_its_picture():
+    """In a built-in scene the sky is the only texture, and all of it is painted over."""
+    for material in ("oak", "white", "felt", "steel"):
+        maker = own(made(table={"material": material}), variation="look")
+        before = maker.model.tex_data.copy()
+        maker.prepare(7)
+        assert np.array_equal(maker.model.tex_data, before), material
+
+
+def test_lamps_that_are_off_stay_off_and_shadows_stay():
+    maker = own(CROWDED, variation="look")
+    assert maker.model.nlight == 2 and maker.model.light_castshadow.tolist() == [True, False]
+    level, at = maker.model.light_diffuse.copy(), maker.model.light_pos.copy()
+    maker.prepare(3)
+    assert len(maker.values["lamps"]) == 2
+    assert maker.model.light_castshadow.tolist() == [True, False]
+    for n, lamp in enumerate(maker.values["lamps"]):
+        assert maker.model.light_diffuse[n] == pytest.approx(level[n] * lamp["level"])
+        moved = 1000 * (maker.model.light_pos[n] - at[n])
+        assert moved == pytest.approx(lamp["mm"], abs=1e-6)
+
+
+def test_the_two_lights_of_a_look_vary_too():
+    assert len(generate.vary_own(1, "look", CUBE_TRAY)["lamps"]) == own().model.nlight == 2
+
+
+def test_colours_stay_near_the_ones_of_the_user():
+    maker = own(CROWDED, variation="look")
+    names = ("cube", "ball", "block", "tray", "cup")
+    before = {name: colours(maker, name) for name in names}
+    maker.prepare(3)
+    for name in names:
+        change = colours(maker, name) - before[name]
+        assert 0 < np.abs(change[:, :3]).max() <= 0.0801, name
+        assert np.all(change[:, 3] == 0)  # as solid as before
+    assert maker.model.geom_rgba.min() >= 0 and maker.model.geom_rgba.max() <= 1
+
+
+def test_weight_and_friction_are_those_of_the_object():
+    maker = own(CROWDED, variation="all")
+    body = maker.model.body(scenebuild.item("cube")).id
+    mass, friction = maker.model.body_mass.copy(), maker.model.geom_friction.copy()
+    maker.prepare(3)
+    change = maker.model.body_mass / np.where(mass, mass, 1)
+    assert change[body] == pytest.approx(maker.values["mass"])
+    assert np.array_equal(np.delete(maker.model.body_mass, body), np.delete(mass, body))
+    assert maker.model.geom_friction[:, 0] == pytest.approx(
+        friction[:, 0] * maker.values["friction"]
+    )
+
+
+def test_each_episode_begins_as_if_none_was_before():
+    maker = own(CROWDED, variation="all")
+    maker.prepare(1)
+    first, at = snapshot(maker.model), maker.data.qpos.copy()
+    maker.prepare(2)
+    assert snapshot(maker.model) != first
+    maker.prepare(1)
+    assert snapshot(maker.model) == first
+    assert np.array_equal(maker.data.qpos, at)
+
+
+# ---------------------------------------------------------------- only a part of the start area
+
+
+def test_an_area_holds_every_place():
+    area = generate.Area((0.21, 0.26), (-0.12, -0.05))
+    maker = own(area=area)
+    for seed in range(20):
+        maker.prepare(seed)
+        x, y, _ = scenebuild.places(CUBE_TRAY, maker.place)["cube"]
+        assert 0.21 <= x <= 0.26 and -0.12 <= y <= -0.05
+
+
+@pytest.mark.parametrize(
+    "area",
+    [((0.9, 1.0), (0.0, 0.01)), ((0.2, 0.3), (0.0, 0.01)), ((0.2, 0.18), (0.0, 0.01))],
+    ids=["elsewhere", "too far", "the wrong way round"],
+)
+def test_an_area_outside_the_start_area_is_refused(area):
+    with pytest.raises(ValueError, match="start area"):
+        own(area=generate.Area(*area))
+
+
+def test_an_area_works_where_one_side_is_a_single_number():
+    line = {**EXAMPLE["objects"][0], "start": {"x": 0.22, "y": [-0.12, 0.0], "turn": 0}}
+    maker = own(made(objects=[line]), area=generate.Area((0.22, 0.22), (-0.12, -0.08)))
+    maker.prepare(1)
+    assert scenebuild.places(maker.file, maker.place)["cube"][1] <= -0.08
+
+
+def test_a_built_in_scene_has_no_area():
+    with pytest.raises(ValueError, match="area"):
+        generate.Generator(
+            scene="cube", variation="place", area=generate.Area((0.2, 0.21), (0.0, 0.01))
+        )
+
+
+# ---------------------------------------------------------------- the seeds of exams
+
+
+def test_no_episode_is_made_with_the_seed_of_an_exam():
+    for maker in (own(), generate.Generator(scene="cube", variation="place", size=SMALL)):
+        maker.prepare(scene.EXAM_FROM - 1)
+        with pytest.raises(ValueError, match="exam"):
+            maker.prepare(scene.EXAM_FROM)
+
+
+def test_a_place_that_is_drawn_again_is_never_one_of_an_exam(monkeypatch):
+    """1004: the arm covers its place. The first number that is drawn then would be an exam's."""
+    maker = generate.Generator(scene="pencil", variation="place", gripper_turn=270, size=SMALL)
+    drawn = []
+
+    class High(random.Random):
+        def randint(self, low, high):
+            drawn.append(scene.EXAM_FROM + 5 if len(drawn) < 2 else 7)
+            return drawn[-1]
+
+    monkeypatch.setattr(generate.random, "Random", High)
+    maker.prepare(1004)
+    assert drawn == [scene.EXAM_FROM + 5, scene.EXAM_FROM + 5, 7] and maker.place == 7
+
+
+def test_a_random_seed_and_the_ones_tried_after_it_are_below_the_exams():
+    class Highest(random.Random):
+        def randint(self, low, high):
+            return high
+
+    assert scene.any_seed(Highest()) + scene.MAX_RESET_ATTEMPTS - 1 < scene.EXAM_FROM
+    assert 0 <= scene.any_seed(random.Random(1)) < scene.EXAM_FROM < scene.MAX_SEED

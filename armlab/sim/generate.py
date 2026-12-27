@@ -14,7 +14,7 @@ import math
 import random
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 import mujoco
 import numpy as np
@@ -22,10 +22,21 @@ import numpy as np
 from armlab import episodechecks
 from armlab.hw.base import JOINTS, Positions
 from armlab.motion import clip
-from armlab.sim import expert, units
+from armlab.sim import expert, scenebuild, scenelook, units
 from armlab.sim import scene as _scene
+from armlab.sim.scenefile import SceneFile
 
-__all__ = ["Generator", "PictureCheck", "Rejected", "Take", "check_motion", "replace", "vary"]
+__all__ = [
+    "Area",
+    "Generator",
+    "PictureCheck",
+    "Rejected",
+    "Take",
+    "check_motion",
+    "replace",
+    "vary",
+    "vary_own",
+]
 
 CONTROL_HZ = 60
 RECORD_HZ = 30
@@ -51,6 +62,7 @@ START_SPREAD: Positions = {
     "gripper": 4.5,
 }
 STRETCH = (1.3, 2.3)  # how much slower than it could the arm does each phase
+SLOWER = (1.0, 1.6)  # and in a scene of the user the whole way
 PHASES = ("approach", "descend", "close", "lift", "carry", "lower", "release", "retract")
 SETTLE_S = 0.5  # before the first frame
 REST_S = 0.5  # after the last motion, for the arm to arrive
@@ -58,6 +70,7 @@ END_S = 2.0  # at most, until the target lies still too
 
 VARIATIONS = ("place", "look", "all")  # each adds to the one before
 MAX_PLACES = 50
+MAX_PLACES_IN_AREA = 400  # a part of the start area can be a small one
 
 MAX_SPEED = 140.0  # units per second, the fastest joint of the recorded episodes
 # Good grasps press the gripper up to 1.5 mm into the target (a soft contact), and a dropped one
@@ -87,6 +100,13 @@ class Take:
     states: np.ndarray
     actions: np.ndarray
     poses: np.ndarray  # MuJoCo qpos of every frame, for the pictures
+
+
+class Area(NamedTuple):
+    """A part of where the object of the task may begin, in metres on the table."""
+
+    x: tuple[float, float]
+    y: tuple[float, float]
 
 
 def _colour(rng: random.Random, low: float, high: float, tint: float) -> list[float]:
@@ -133,6 +153,45 @@ def vary(seed: int, variation: str, scene_name: str) -> dict[str, Any]:
     return values
 
 
+def vary_own(seed: int, variation: str, file: SceneFile) -> dict[str, Any]:
+    """The same for a scene of the user. How it looks was their choice: its lamps and colours only
+    change a little, and there is no light that they did not put there."""
+    if variation not in VARIATIONS:
+        raise ValueError(f"unknown variation {variation!r}; expected one of {VARIATIONS}")
+    rng = random.Random(f"{seed}/place")
+    values: dict[str, Any] = {
+        "start": {
+            j: round(START[j] + rng.uniform(-START_SPREAD[j], START_SPREAD[j]), 3) for j in JOINTS
+        },
+        "slower": round(rng.uniform(*SLOWER), 3),
+    }
+    if variation == "place":
+        return values
+    rng = random.Random(f"{seed}/look")
+    values |= {
+        "camera_mm": [round(rng.uniform(-5, 5), 3) for _ in range(3)],
+        "camera_deg": [round(rng.uniform(-2, 2), 3) for _ in range(3)],
+        "lamps": [
+            {
+                "level": round(rng.uniform(0.6, 1.2), 4),
+                "mm": [round(rng.uniform(-50, 50), 2) for _ in range(3)],
+            }
+            for _ in scenelook.shown(file.look, file.light).sources
+        ],
+        "colours": {  # what is added to each of red, green and blue
+            part.id: [round(rng.uniform(-0.08, 0.08), 4) for _ in range(3)]
+            for part in (*file.objects, *file.containers)
+        },
+    }
+    if variation == "all":
+        rng = random.Random(f"{seed}/physics")
+        values |= {
+            "friction": round(rng.uniform(0.8, 1.2), 4),
+            "mass": round(rng.uniform(0.8, 1.2), 4),
+        }
+    return values
+
+
 def check_motion(actions: np.ndarray, states: np.ndarray) -> None:
     """The checks every recorded dataset gets, and the speed of the recorded episodes."""
     names = [f"{joint}.pos" for joint in JOINTS]
@@ -161,10 +220,23 @@ class PictureCheck:
             raise Rejected("picture", "the picture stood still while the arm moved")
 
 
-class Generator:
-    """Makes episodes of one scene. ``between`` is called all the time: it may wait or raise."""
+def _check_area(area: Area, file: SceneFile | None) -> None:
+    if file is None:
+        raise ValueError("only a scene of the user has an area to choose a part of")
+    start = next(part for part in file.objects if part.id == file.task.put).start
+    for axis, (low, high), whole in zip("xy", area, (start.x, start.y), strict=True):
+        least, most = whole if isinstance(whole, tuple) else (whole, whole)
+        if not least <= low <= high <= most:
+            raise ValueError(
+                f"the area must be inside the start area: {axis} from {least:g} to {most:g}"
+            )
 
-    # Everything ``vary`` changes in the model, set back before each episode.
+
+class Generator:
+    """Makes episodes of one scene: a built-in one, or that of ``file``. ``between`` is called all
+    the time: it may wait or raise."""
+
+    # Everything ``vary`` and ``vary_own`` change in the model, set back before each episode.
     CHANGED = (
         "body_mass",
         "body_inertia",
@@ -175,6 +247,7 @@ class Generator:
         "light_pos",
         "light_dir",
         "light_diffuse",
+        "light_specular",
         "tex_data",
     )
 
@@ -183,6 +256,8 @@ class Generator:
         *,
         scene: str,
         variation: str,
+        file: SceneFile | None = None,
+        area: Area | None = None,
         gripper_turn: int = 0,
         size: tuple[int, int] = SIZE,
         other_sizes: Sequence[tuple[int, int]] = (),  # of pictures that ``draw`` is asked for
@@ -193,14 +268,19 @@ class Generator:
         if variation not in VARIATIONS:
             raise ValueError(f"unknown variation {variation!r}; expected one of {VARIATIONS}")
         self.scene, self.variation, self.between = scene, variation, between
+        self.file, self.area = file, area
+        if area is not None:
+            _check_area(area, file)
+        self.setup = scenebuild.setup(scene, file)
         self.size = size
         self._max_step = max_relative_target
         width, height = (max(sides) for sides in zip(size, *other_sizes, strict=True))
-        xml = _scene.build_scene_xml(0, scene=scene, offwidth=width, offheight=height)
+        xml = self.setup.xml(0, width, height)
         self.model = m = mujoco.MjModel.from_xml_string(xml)
         gripper = m.body("gripper").id
         m.body_quat[gripper] = _scene.turned(m.body_quat[gripper].copy(), gripper_turn)
-        m.light_castshadow[:] = 1  # recordings have shadows, and here nobody waits for them
+        if file is None:  # recordings have shadows, and here nobody waits for them
+            m.light_castshadow[:] = 1
         self.base = {name: getattr(m, name).copy() for name in self.CHANGED}
         self._ambient = np.array(m.vis.headlight.ambient)
         self.data, self._probe, self._drawn = (mujoco.MjData(m) for _ in range(3))
@@ -210,14 +290,16 @@ class Generator:
         self._hard = units.limits_to_arm_units(self._radians, 0.0)
         self._qpos = np.array([m.joint(j).qposadr[0] for j in JOINTS])
         self._motor = np.array([m.actuator(j).id for j in JOINTS])
-        spec = _scene._scene_spec(scene)
-        joint = m.joint(spec.joint_name)
+        if file is None:
+            spec = _scene._scene_spec(scene)
+            joint, body = m.joint(spec.joint_name), m.body(spec.body_name)
+        else:
+            joint, body = (find(scenebuild.item(file.task.put)) for find in (m.joint, m.body))
         self.target_qpos, self.target_qvel = int(joint.qposadr[0]), int(joint.dofadr[0])
-        self._target = m.body(spec.body_name).id
-        still = [m.body(name).id for name in ("world", spec.container_name, spec.body_name)]
+        self._target = int(body.id)
+        self._box = self.setup.success(m)
         self._is_target = m.geom_bodyid == self._target
-        self._is_arm = ~np.isin(m.geom_bodyid, still)
-        self._box = _scene.InBin(m, scene=scene)
+        self._is_arm = np.array(self._box._arm)
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self._kept: set[str] = set()
         self.place = 0
@@ -246,6 +328,14 @@ class Generator:
                 extra = np.zeros(4)
                 mujoco.mju_axisAngle2Quat(extra, turn / angle, math.radians(angle))
                 mujoco.mju_mulQuat(m.cam_quat[camera], m.cam_quat[camera].copy(), extra)
+        for n, lamp in enumerate(values.get("lamps", ())):
+            m.light_diffuse[n] *= lamp["level"]
+            m.light_specular[n] *= lamp["level"]
+            m.light_pos[n] += np.array(lamp["mm"]) / 1000
+        for name, change in values.get("colours", {}).items():
+            its = m.geom_bodyid == m.body(scenebuild.item(name)).id
+            m.geom_rgba[its, :3] = np.clip(m.geom_rgba[its, :3] + change, 0, 1)
+        if "light" in values:
             tilt, side = (math.radians(values[k]) for k in ("light_tilt_deg", "light_from_deg"))
             up = np.array(
                 [math.sin(tilt) * math.cos(side), math.sin(tilt) * math.sin(side), math.cos(tilt)]
@@ -259,14 +349,20 @@ class Generator:
             colour = np.round(255 * np.array(values["background"])).astype(np.uint8)
             m.tex_data[:] = np.resize(colour, m.tex_data.shape)  # the sky is the only texture
         if "friction" in values:
-            m.geom_friction[:, 0] *= values["friction"]
-            m.body_mass[self._target] *= values["mass"]
-            m.body_inertia[self._target] *= values["mass"]
+            _scene.change_physics(m, self._target, values["friction"], values["mass"])
 
     def prepare(self, seed: int) -> None:
         """Arm and target at rest where the episode of ``seed`` begins."""
+        if not 0 <= seed < _scene.EXAM_FROM:
+            raise ValueError(
+                f"the seed of an episode is from 0 to {_scene.EXAM_FROM - 1}: the ones above are "
+                "for the exams of models"
+            )
         m, d = self.model, self.data
-        self.values = vary(seed, self.variation, self.scene)
+        if self.file is None:
+            self.values = vary(seed, self.variation, self.scene)
+        else:
+            self.values = vary_own(seed, self.variation, self.file)
         self.dress(self.values)
         mujoco.mj_resetData(m, d)
         start, _ = clip(self.values["start"], self.limits)
@@ -274,17 +370,32 @@ class Generator:
         # The folded arm may be in the way. The scene would go on with the next seed, and so would
         # the next attempt: two episodes with one place. Other seeds are drawn here instead.
         rng = random.Random(f"{seed}/again")
-        self.place = seed % (_scene.MAX_SEED + 1)
-        for _ in range(MAX_PLACES):
-            used = _scene.reset_object(m, d, self._probe, self.place, scene=self.scene)
-            if used == self.place:
-                break
+        self.place = seed
+        for _ in range(MAX_PLACES if self.area is None else MAX_PLACES_IN_AREA):
+            if self._in_area():
+                used = self.setup.reset(m, d, self._probe, self.place)
+                if used == self.place:
+                    break
+                if used is None:  # nor do the next ones have one
+                    raise Rejected("plan", "no free place for what is on the table")
             self.place = rng.randint(0, _scene.MAX_SEED)
+            while self.place >= _scene.EXAM_FROM:
+                self.place = rng.randint(0, _scene.MAX_SEED)
         else:
             raise Rejected("plan", "no free place for the target")
         _scene.hold(m, d)
         mujoco.mj_forward(m, d)
         mujoco.mj_step(m, d, nstep=round(SETTLE_S / m.opt.timestep))
+
+    def _in_area(self) -> bool:
+        if self.area is None:
+            return True
+        assert self.file is not None
+        try:
+            x, y, _ = scenebuild.places(self.file, self.place)[self.file.task.put]
+        except scenebuild.NoPlace:
+            return False
+        return all(low <= at <= high for at, (low, high) in zip((x, y), self.area, strict=True))
 
     # ------------------------------------------------------------ one attempt
 

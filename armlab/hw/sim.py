@@ -582,7 +582,7 @@ class SimArm:
         """Put the cube in the place of ``seed`` (random without one); the arm does not move.
         Returns the seed asked for: ``scene_seed`` is a later one if the arm was in the way."""
         if seed is None:
-            seed = random.SystemRandom().randint(0, scene.MAX_SEED)
+            seed = scene.any_seed(random.SystemRandom())
         elif type(seed) is not int or not 0 <= seed <= scene.MAX_SEED:
             raise ValueError(f"seed must be an integer from 0 to {scene.MAX_SEED}, got {seed!r}")
         self._require_alive()

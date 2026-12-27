@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from armlab import oscompat, paths
 from armlab.jobs import _file_lock, now
 from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS
-from armlab.sim.scene import MAX_SEED
+from armlab.sim.scene import any_seed
 
 log = logging.getLogger(__name__)
 
@@ -168,7 +168,7 @@ def create(spec: RoundSpec) -> Round:
         chance.shuffle(models)
     seeds = None
     if spec.target == "sim":
-        seeds = [chance.randint(0, MAX_SEED) for _ in spec.places]
+        seeds = [any_seed(chance) for _ in spec.places]
     round_ = Round(
         **{**spec.model_dump(), "models": models},
         id=uuid.uuid4().hex[:12],

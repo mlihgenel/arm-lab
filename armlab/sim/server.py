@@ -244,7 +244,7 @@ def run_server(
     max_w = max(t[2] for t in render_targets)
     max_h = max(t[3] for t in render_targets)
 
-    seed = args.seed if args.seed is not None else random.SystemRandom().randint(0, scene.MAX_SEED)
+    seed = args.seed if args.seed is not None else scene.any_seed(random.SystemRandom())
     log.info("sim server starting (seed=%d)", seed)
 
     try:

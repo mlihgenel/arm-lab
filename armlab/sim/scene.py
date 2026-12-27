@@ -36,6 +36,21 @@ CUBE_JOINT = "cube_free"
 CUBE_START_Z = CUBE_HALF + 0.0005
 MAX_SEED = 2**31 - 1
 MAX_RESET_ATTEMPTS = 50
+# The seeds from here on are for testing models: no episode may begin in one of their places.
+EXAM_FROM = 2_000_000_000
+
+
+def any_seed(rng: random.Random) -> int:
+    """Not one for testing models, and neither are the next ones, which ``reset_object`` tries."""
+    return rng.randint(0, EXAM_FROM - MAX_RESET_ATTEMPTS)
+
+
+def change_physics(model: Any, body: int, friction: float, mass: float) -> None:
+    """``friction`` times as much between all things, and ``body`` that much heavier."""
+    model.geom_friction[:, 0] *= friction
+    model.body_mass[body] *= mass
+    model.body_inertia[body] *= mass
+
 
 # How late a goal reaches the motors, so that the arm follows as late as a real SO-101 does
 # (measured with tools/measure_sim_response.py). A hold is not late: see ``hold``.
