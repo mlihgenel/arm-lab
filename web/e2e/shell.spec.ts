@@ -50,8 +50,8 @@ test("six tabs open, E-STOP is confirmed on the first try", async ({ context, ag
     tabs.push(page);
   }
   const last = tabs.at(-1)!;
-  const tries: number[] = [];
-  last.on("response", (response) => { if (response.url().endsWith("/api/estop")) tries.push(response.status()); });
+  const answers: number[] = [];
+  last.on("response", (response) => { if (response.url().endsWith("/api/estop")) answers.push(response.status()); });
   // "Stopped" is shown for four seconds. Six 3D views without a graphics card can keep the page from
   // answering for longer, so the page itself writes down what the button said.
   await last.evaluate(() => {
@@ -62,7 +62,14 @@ test("six tabs open, E-STOP is confirmed on the first try", async ({ context, ag
   await last.keyboard.press("Space");
   const said = () => last.evaluate(() => (window as unknown as { said: string[] }).said.slice(0, 2));
   await expect.poll(said, { timeout: test.info().timeout / 2 }).toEqual(["Sending…", "Stopped"]);
-  expect(tries).toEqual([200]);
+  expect(answers[0]).toBe(200);
+  // The first request must not wait for a free connection, nor for the agent. How often it was sent says
+  // nothing about that: a page that is busy drawing for three seconds reads the answer late and asks again.
+  const first = await last.evaluate(() => {
+    const sent = (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).find((entry) => entry.name.endsWith("/api/estop"))!;
+    return sent.responseEnd - sent.startTime;
+  });
+  expect(first).toBeLessThan(1000);
 });
 
 test("a stopped agent is reported and found again", async ({ page, agent }) => {
