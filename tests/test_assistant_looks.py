@@ -85,7 +85,7 @@ def test_picture_guidance_belongs_with_data_and_describes_arguments():
 
     wanted = (
         "- How did an episode go? episode_look shows pictures of it when the key may see them. "
-        "Say completed, failed or unsure, and what in the pictures tells you. "
+        "Say completed, failed, cut_short or unsure, and what in the pictures tells you. "
         "When the end cannot be seen, it is unsure. A person decides."
     )
     for access in ("look", "act"):

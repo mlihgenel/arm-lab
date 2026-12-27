@@ -913,6 +913,15 @@ It starts no training. When one makes sense it leaves a **suggestion** with a re
 **Training**. **Review it** opens the usual form with its numbers: you see the price and approve it as
 always. **Dismiss** removes it. When the dataset has changed since, the suggestion says so and cannot be used.
 
+#### Review episode outcomes
+
+Ask an app with **Look and act** and permission to see recorded pictures to look at your episodes
+and suggest how each went. It can suggest completed, failed, cut short or unsure, with what it
+saw. Find the suggestions on **Home**, under **Training**, and on the episodes themselves. Use
+**Next** on the episode page to step through takes that need a look. The suggestions do not change
+the dataset, delete takes or start training. The app can be wrong, so check some of the episodes
+it calls completed too. You decide. **Dismiss** removes the suggestions and their episode marks.
+
 New scenes are recorded with the leader arm. [Making episodes without a person](#make-episodes-without-a-person)
 works only in the built-in scenes.
 

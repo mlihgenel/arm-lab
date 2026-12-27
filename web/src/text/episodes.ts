@@ -23,4 +23,9 @@ export const episodes = {
     gripper_still: "The gripper never moved.", missing_file: "A data or video file of this episode is missing.",
   },
   success: "In the bin", failure: "Not in the bin",
+  aiShort: { completed: "AI: completed", failed: "AI: failed", cut_short: "AI: cut short", unsure: "AI: unsure" },
+  aiVerdict: { completed: "completed", failed: "failed", cut_short: "cut short", unsure: "unsure" },
+  aiCaveat: "It can be wrong. You decide.",
+  toLookAt: (count: number) => `${count} to look at`,
+  nextFlagged: "Next",
 };

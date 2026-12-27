@@ -58,6 +58,14 @@ One key may have 4 calls at once and 60 a minute (429); `arm_stop` is not counte
 for other calls. A call that moves the simulated arm ends, and the arm stops, when its connection
 is closed.
 
+`propose_labels` requires both act and pictures permission. Each call accepts 1–50 labels
+and a suggestion can hold 1000. Episodes count from 1, verdicts are `completed`, `failed`,
+`cut_short` or `unsure`, and `why` is null unless failed (one of reach, grip, drop, miss,
+help, other or null). `seen` is one line of 1–200 characters. Labels merge for the same app,
+dataset id and size, with the newest verdict for each episode winning. When size changes the
+next suggestion replaces the old labels; a different dataset id leaves a stale suggestion for
+the person to dismiss, and stale labels remain in the API with `problem` set so the panel hides them.
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -146,7 +154,7 @@ is closed.
 | POST | `/api/assistant/keys` | `{name, access, pictures?}` -> `{id, key}`. `pictures` must be boolean, defaults to false. The only answer that has the key |
 | POST | `/api/assistant/keys/{id}/delete` | Delete a key; 404 when it is no longer there |
 | GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
-| GET | `/api/assistant/proposals` | `{proposals: [{id, kind, by, created_at, reason, dataset, dataset_id, steps, batch_size, continue_from, episodes, problem}]}`: what AI apps suggest, newest first, at most 20. `kind` is `training` or `episode_review`; `episodes` count from 1; `problem` says why it cannot be used, or not now |
+| GET | `/api/assistant/proposals` | `{proposals: [{id, kind, by, created_at, reason, dataset, dataset_id, steps, batch_size, continue_from, episodes, labels, problem}]}`: what AI apps suggest, newest first, at most 20. `kind` is `training`, `episode_review` or `episode_labels`; `episodes` count from 1; `labels` is null for other kinds, or a sorted list of `{episode, verdict, why, seen}`; `problem` says why it cannot be used, or not now |
 | POST | `/api/assistant/proposals/{id}/dismiss` | Remove a suggestion; 404 when it is no longer there |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
 | POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed`, `picture` (JPEG, base64) and `closer` (the same with near views of objects made of parts, or null). A newer check ends the one before (409); 503 without MuJoCo |

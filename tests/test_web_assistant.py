@@ -236,6 +236,8 @@ def test_the_instructions_arrive_whole(lab):
     panel, outside, _ = lab
     for number, access in enumerate(("look", "act")):
         listed = outside.get(TOOLS, headers=key(panel, f"app {number}", access)).json()
+        assert "cut_short" in listed["instructions"]
+        assert ("propose_labels" in listed["instructions"]) == (access == "act")
         first = listed["tools"][0]["description"]
         assert len(first) + 2 + len(listed["instructions"]) <= 4096
         assert all(len(tool["description"]) <= 1024 for tool in listed["tools"])
@@ -422,3 +424,30 @@ def test_picture_key_permission(lab):
         "one": True,
         "two": False,
     }
+
+
+def test_panel_receives_labels_and_their_stale_state(lab):
+    panel, outside, worker = lab
+    row = {"name": "pens", "dataset_id": "d1", "episodes": 30, "frames": 900}
+    worker.datasets = lambda: [row]
+    created = panel.post(
+        "/api/assistant/keys", json={"name": "Pictures", "access": "act", "pictures": True}
+    ).json()
+    headers = {"Authorization": f"Bearer {created['key']}"}
+    wanted = [
+        {"episode": 3, "verdict": "failed", "why": "drop", "seen": "The pen is on the table."}
+    ]
+    reply = call(
+        outside,
+        headers,
+        "propose_labels",
+        {"dataset": "pens", "labels": wanted, "reason": "Check this."},
+    ).json()
+    assert reply["ok"], reply
+    (found,) = panel.get("/api/assistant/proposals").json()["proposals"]
+    assert (
+        found["kind"] == "episode_labels" and found["labels"] == wanted and found["problem"] is None
+    )
+    row["frames"] = 901
+    (stale,) = panel.get("/api/assistant/proposals").json()["proposals"]
+    assert stale["labels"] == wanted and stale["problem"]

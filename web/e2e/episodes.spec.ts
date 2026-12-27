@@ -105,3 +105,17 @@ test("an episode far down the list is shown in it, and the page stays where it i
     await page.keyboard.press("ArrowDown");
   }
 });
+
+test("Next goes back up to an episode and shows the whole line of it", async ({ page, agent }) => {
+  const labels = [4, 38].map((episode) => ({ episode, verdict: "failed", why: null, seen: "The pencil is on the table." }));
+  await page.route("**/api/assistant/proposals", (route) => {
+    const dataset_id = decodeURIComponent(/datasets\/([^/]+)\/episodes/.exec(page.url())?.[1] ?? "");
+    return route.fulfill({ json: { proposals: [{ id: "one", kind: "episode_labels", by: "Claude", created_at: 1, reason: "Looked.", dataset: "pencil", dataset_id, labels, episodes: null, problem: null }] } });
+  });
+  await open(page, agent, 38, Array.from({ length: 40 }, () => 6));
+  await expect(page.getByText("2 to look at")).toBeInViewport();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Episode 4" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Episode 4 / })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("The pencil is on the table.")).toBeVisible();
+});

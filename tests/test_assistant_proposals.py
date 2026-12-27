@@ -35,8 +35,8 @@ def lab(tmp_path, monkeypatch):
     box = proposals.Proposals(tmp_path / "state/assistant/proposals.json", runtime)
     registry = Registry(proposals.tools(box))
 
-    def reply(name, by="Claude", access="act", **arguments):
-        key = Key("k1", by, access, 1.0)
+    def reply(name, by="Claude", access="act", pictures=False, **arguments):
+        key = Key("k1", by, access, 1.0, pictures)
         return asyncio.run(registry.call(name, arguments, key)).reply
 
     return SimpleNamespace(reply=reply, box=box, rows=rows, runtime=runtime, registry=registry)
@@ -60,6 +60,7 @@ def test_a_suggested_training_waits_for_a_person(lab, monkeypatch):
         "batch_size": None,
         "continue_from": None,
         "episodes": None,
+        "labels": None,
         "problem": None,
     }
     assert reply["link"] == f"/#/training/new/dataset/id-pens/{found['id']}"
@@ -78,6 +79,7 @@ def test_episodes_to_look_at_are_named_as_in_the_panel(lab):
     assert reply["ok"], reply
     (found,) = lab.box.open()
     assert (found["kind"], found["episodes"]) == ("episode_review", [4, 9])
+    assert found["labels"] is None
     assert reply["link"] == "/#/datasets/id-pens/episodes/4"  # the address counts from 1 too
     assert "deletes nothing" in lab.registry.tools["propose_episode_review"].description
 
@@ -195,3 +197,154 @@ def test_a_damaged_file_is_put_aside(lab, text):
 def test_a_key_that_may_only_look_suggests_nothing(lab):
     reply = lab.reply("propose_training", access="look", dataset="pens", steps=1000, reason=WHY)
     assert not reply["ok"] and lab.box.open() == []
+
+
+def label(episode, verdict="completed", why=None, seen="The pencil is in the holder."):
+    return {"episode": episode, "verdict": verdict, "why": why, "seen": seen}
+
+
+def labels(lab, *values, **options):
+    return lab.reply(
+        "propose_labels",
+        dataset="pens",
+        labels=list(values),
+        **({"pictures": True, "reason": WHY} | options),
+    )
+
+
+@pytest.mark.parametrize(
+    ("access", "pictures", "part"), [("act", False, "Pictures"), ("look", True, "only look")]
+)
+def test_labels_need_both_permissions(lab, access, pictures, part):
+    answer = labels(lab, label(1), access=access, pictures=pictures)
+    assert not answer["ok"] and part in answer["error"]
+    assert lab.box.open() == []
+
+
+def test_labels_merge_replace_and_link_to_first_question(lab):
+    first = labels(lab, label(4, "failed", "drop"), label(1))
+    assert first["ok"], first
+    assert first["link"].endswith("/episodes/4")
+    old = lab.box.open()[0]["id"]
+    second = labels(lab, label(4), label(7, "cut_short"), label(3, "unsure"))
+    assert second["ok"], second
+    assert second["result"]["labelled_in_all"] == 4
+    assert second["result"]["episodes_in_dataset"] == 30
+    assert "episodes" in second["result"]["next"].lower()
+    assert second["link"].endswith("/episodes/3")
+    (found,) = lab.box.open()
+    assert found["id"] != old
+    assert found["kind"] == "episode_labels" and found["episodes"] is None
+    assert found["labels"] == [label(1), label(3, "unsure"), label(4), label(7, "cut_short")]
+    assert found["problem"] is None
+
+
+def test_completed_labels_use_first_episode_link_and_apps_are_separate(lab):
+    assert labels(lab, label(7), label(2))["link"].endswith("/episodes/2")
+    assert labels(lab, label(1), by="Codex")["ok"]
+    assert [p["by"] for p in lab.box.open()] == ["Codex", "Claude"]
+
+
+def test_changed_size_drops_previous_labels_and_keeps_stale_labels_in_api(lab):
+    assert labels(lab, label(1))["ok"]
+    lab.rows[0].update(episodes=31, frames=930)
+    (stale,) = lab.box.open()
+    assert stale["problem"] == proposals.CHANGED and stale["labels"] == [label(1)]
+    assert labels(lab, label(31))["ok"]
+    (fresh,) = lab.box.open()
+    assert fresh["labels"] == [label(31)] and fresh["problem"] is None
+
+
+def test_new_dataset_id_leaves_previous_proposal_to_dismiss(lab):
+    assert labels(lab, label(1))["ok"]
+    lab.rows[0]["dataset_id"] = "new-pens"
+    assert labels(lab, label(3))["ok"]
+    fresh, old = lab.box.open()
+    assert fresh["dataset_id"] == "new-pens" and fresh["labels"] == [label(3)]
+    assert old["problem"] == proposals.CHANGED and old["labels"] == [label(1)]
+    assert lab.box.dismiss(old["id"])
+    assert len(lab.box.open()) == 1
+
+
+def test_parallel_labels_are_not_lost(lab, monkeypatch):
+    import threading
+
+    together = threading.Barrier(2)
+    original = lab.box.add
+
+    def add(*args, **kwargs):
+        together.wait(timeout=5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(lab.box, "add", add)
+
+    async def both():
+        key = Key("k1", "Claude", "act", 1.0, True)
+        return await asyncio.gather(
+            *(
+                lab.registry.call(
+                    "propose_labels", {"dataset": "pens", "labels": [label(i)], "reason": WHY}, key
+                )
+                for i in (1, 2)
+            )
+        )
+
+    replies = asyncio.run(both())
+    assert all(reply.reply["ok"] for reply in replies)
+    assert lab.box.open()[0]["labels"] == [label(1), label(2)]
+
+
+@pytest.mark.parametrize(
+    ("values", "part"),
+    [
+        ([], "labels"),
+        ([label(31)], "30 episodes"),
+        ([label(0)], "episode"),
+        ([label(1), label(1)], "twice"),
+        ([label(1, "completed", "drop")], "failed"),
+        ([label(1, "failed", "wrong")], "why"),
+        ([label(1, "unknown")], "verdict"),
+        ([label(1, seen="")], "seen"),
+        ([label(1, seen=" \n\x07")], "seen"),
+        ([label(1, seen="x" * 201)], "seen"),
+        ([label(i) for i in range(1, 52)], "labels"),
+    ],
+)
+def test_invalid_labels_are_refused(lab, values, part):
+    answer = labels(lab, *values)
+    assert not answer["ok"] and part in answer["error"], answer
+    assert answer.get("code") != "unknown_tool"
+    assert lab.box.open() == []
+
+
+def test_label_limit_preserves_previous_batch(lab):
+    lab.rows[0].update(episodes=1001, frames=30030)
+    for start in range(1, 1001, 50):
+        assert labels(lab, *(label(i) for i in range(start, start + 50)))["ok"]
+    old = lab.box.open()
+    answer = labels(lab, label(1001))
+    assert not answer["ok"] and "1000" in answer["error"]
+    assert lab.box.open() == old
+
+
+def test_label_text_uses_plain_and_credentials_are_hidden(lab):
+    token = "hf_" + "Q" * 34
+    answer = labels(
+        lab, label(1, "failed", seen=f"Object\n fell \x07{token}"), reason=f"Why\n {token}"
+    )
+    assert answer["ok"]
+    found = lab.box.open()[0]
+    assert found["labels"][0]["seen"] == "Object fell hf_***"
+    assert found["reason"] == "Why hf_***"
+
+
+def test_old_proposal_file_without_labels_still_reads(lab):
+    assert lab.reply("propose_training", dataset="pens", steps=1000, reason=WHY)["ok"]
+    assert lab.reply("propose_episode_review", dataset="pens", episodes=[1], reason=WHY)["ok"]
+    payload = json.loads(lab.box.file.read_text())
+    for proposal in payload["proposals"]:
+        proposal.pop("labels", None)
+    lab.box.file.write_text(json.dumps(payload))
+    assert [p["labels"] for p in lab.box.open()] == [None, None]
+    assert labels(lab, label(1))["ok"]
+    assert len(lab.box.open()) == 3

@@ -17,7 +17,7 @@ import Training from "./Training";
 // What an AI app suggests: it is shown, and only a person makes something of it.
 const suggested = (over: Partial<Proposal> = {}): Proposal => ({
   id: "p1", kind: "training", by: "Claude", created_at: 1_766_000_000, reason: "The loss has been flat since step 48,000.", dataset: "pencil", dataset_id: "id-pencil",
-  steps: 60_000, batch_size: 16, continue_from: null, episodes: null, problem: null, ...over,
+  steps: 60_000, batch_size: 16, continue_from: null, episodes: null, labels: null, problem: null, ...over,
 });
 const review = suggested({ id: "p2", kind: "episode_review", steps: null, batch_size: null, episodes: [4, 9], reason: "The gripper never moved." });
 const defaults = { steps: 50_000, batch_size: 8, flavor: "t4-small", minutes: 300 };
@@ -113,4 +113,42 @@ test("a suggestion that is gone opens the usual form and says so", async () => {
   await open("#/training/new/dataset/id-pencil/p1");
   expect(await screen.findByText("This suggestion is no longer there. The form has the usual values.")).toBeTruthy();
   expect(await screen.findByText(/^50000 steps/)).toBeTruthy();
+});
+
+test("episode_labels shows counts, up to 12 links with overflow, and hides labels when invalid", async () => {
+  const labels = [
+    ...Array.from({ length: 12 }, (_, i) => ({ episode: i + 1, verdict: "completed" as const, why: null, seen: "In." })),
+    ...Array.from({ length: 10 }, (_, i) => ({ episode: i + 13, verdict: "failed" as const, why: "drop" as const, seen: "Dropped." })),
+    { episode: 23, verdict: "cut_short" as const, why: null, seen: "Cut." },
+    { episode: 24, verdict: "cut_short" as const, why: null, seen: "Cut." },
+    { episode: 25, verdict: "unsure" as const, why: null, seen: "Blocked." },
+    { episode: 26, verdict: "unsure" as const, why: null, seen: "Blocked." },
+  ];
+  proposals = [suggested({
+    id: "p3", kind: "episode_labels", dataset: "pens", dataset_id: "id-pens",
+    steps: null, batch_size: null, reason: "Looked at 26 episodes.", labels,
+  })];
+  const view = await open("#/training");
+  const inside = within(await card());
+  expect(inside.getByText("How the episodes of pens went")).toBeTruthy();
+  expect(inside.getByText("12 completed, 10 failed, 2 cut short, 2 unsure")).toBeTruthy();
+  const links = inside.getAllByRole("link", { name: /^Episode \d+$/ });
+  expect(links).toHaveLength(12);
+  expect(links[0]!.getAttribute("href")).toBe("#/datasets/id-pens/episodes/13");
+  expect(inside.getByText("and 2 more")).toBeTruthy();
+  await userEvent.click(inside.getByRole("button", { name: "Dismiss" }));
+  expect(posts.map(({ path }) => path)).toEqual(["/api/assistant/proposals/p3/dismiss"]);
+  await waitFor(() => expect(screen.queryByRole("heading", heading)).toBeNull());
+  view.unmount();
+
+  // With problem set, no counts and no links are shown
+  proposals = [suggested({
+    id: "p4", kind: "episode_labels", dataset: "pens", dataset_id: "id-pens",
+    steps: null, batch_size: null, reason: "Stale.", labels, problem: "Dataset changed.",
+  })];
+  await open("#/training");
+  const invalid = within(await card());
+  expect(invalid.getByText("Dataset changed.")).toBeTruthy();
+  expect(invalid.queryByText(/completed/)).toBeNull();
+  expect(invalid.queryByRole("link", { name: /^Episode/ })).toBeNull();
 });

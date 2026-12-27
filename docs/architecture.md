@@ -180,7 +180,8 @@ moves arms.
   still where they were.
 - **A suggestion is a note, not a command** (`armlab/assistant/proposals.py`). It holds what the form of the
   panel would hold. Price and approval are made when a person asks for them there, and a suggestion is
-  compared with the dataset or the training again each time it is shown.
+  compared with the dataset or the training again each time it is shown. Episode label suggestions
+  are kept here too, separate from the dataset, and merged under the same file lock.
 - Checking a scene is a process of its own with low priority, as in the panel. The app has its own checker,
   so it does not end the check of a person.
 

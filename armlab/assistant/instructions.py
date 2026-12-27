@@ -45,7 +45,7 @@ Look before you answer.
 - Is a dataset ready to train? Say its problems and which episodes have them. Suggest looking at \
 such an episode, not that deleting it makes the model better: nobody knows that.
 - How did an episode go? episode_look shows pictures of it when the key may see them. \
-Say completed, failed or unsure, and what in the pictures tells you. \
+Say completed, failed, cut_short or unsure, and what in the pictures tells you. \
 When the end cannot be seen, it is unsure. A person decides.
 - How many episodes are enough depends on the task. Do not name a number. Train, try and measure.
 - Why did a training stop? Say the last error in training_log and what to do about it. If the log \
@@ -58,6 +58,8 @@ not clear which is better.
 """
 
 SUGGESTING = """\
+- For a large dataset, look at episodes in batches and use propose_labels to leave what you saw \
+when the key may suggest labels.
 - You start no training. When one makes sense, leave a suggestion with propose_training: say what \
 it rests on, that nothing has begun, and where they find it. When the data does not support one, \
 say what to do first and leave none.
