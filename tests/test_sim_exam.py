@@ -377,11 +377,20 @@ def test_begun_keeps_physics_clock_for_actuator_delay() -> None:
 
     with contextlib.closing(make_exam()) as ex:
         ex.begun(FOLDED, EXAM_FROM)
-        assert ex.data.time == pytest.approx(exam_module.SETTLE_S, abs=1e-6)
+        # Construct reference independently, with an uninterrupted clock and actuator history.
+        from armlab.motion import clip
+        from armlab.sim import scene
 
-        # Compare post-settle step response against a fresh uninterrupted settle.
         ref = mujoco.MjData(ex.model)
-        mujoco.mj_copyData(ref, ex.model, ex.data)
+        probe = mujoco.MjData(ex.model)
+        start, _ = clip(FOLDED, ex.limits)
+        ref.qpos[ex._qpos] = ex._to_radians(start)
+        scene.hold(ex.model, ref)
+        mujoco.mj_forward(ex.model, ref)
+        assert ex.setup.reset(ex.model, ref, probe, EXAM_FROM) == EXAM_FROM
+        scene.hold(ex.model, ref)
+        mujoco.mj_forward(ex.model, ref)
+        mujoco.mj_step(ex.model, ref, nstep=round(exam_module.SETTLE_S / ex.model.opt.timestep))
         # Re-step both identically: 0.1 s hold then +0.2 rad step on shoulder_pan.
         pan_joint = int(ex.model.joint("shoulder_pan").qposadr[0])
         pan_act = int(ex.model.actuator("shoulder_pan").id)
@@ -392,6 +401,7 @@ def test_begun_keeps_physics_clock_for_actuator_delay() -> None:
             mujoco.mj_step(ex.model, ex.data)
             mujoco.mj_step(ex.model, ref)
             assert ex.data.qpos[pan_joint] == pytest.approx(ref.qpos[pan_joint], abs=1e-12)
+        assert ex.data.time == pytest.approx(ref.time, abs=1e-12)
 
 
 def test_begun_error_does_not_leak_seed() -> None:

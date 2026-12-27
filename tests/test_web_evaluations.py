@@ -349,6 +349,13 @@ def test_exam_default_seconds_and_get_returns_areas(lab, tmp_path, monkeypatch):
         ],
     }
     (ds_root / "meta" / "armlab.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    # A matching upload must have locally verifiable content, not only a revision label.
+    from armlab.dataset_revision import cached_manifest, content_digest
+
+    (ds_root / "meta" / "info.json").write_text(json.dumps({"total_episodes": 3, "fps": 30}))
+    entries = cached_manifest(ds_root)
+    sidecar["hub"].update(digest=content_digest(entries), files=len(entries))
+    (ds_root / "meta" / "armlab.json").write_text(json.dumps(sidecar), encoding="utf-8")
 
     # Wrong-revision dataset with matching name must NOT be matched!
     ds_wrong = tmp_path / "ds" / "wrong-rev"
@@ -450,3 +457,51 @@ def test_exam_default_seconds_and_get_returns_areas(lab, tmp_path, monkeypatch):
     listed_jobs = lab.client.get("/api/jobs").json()["jobs"]
     [job_row] = [j for j in listed_jobs if j["id"] == job_id]
     assert job_row["round"] == exam_round.id
+
+
+@pytest.mark.parametrize(
+    "side, expected",
+    [
+        ({"source": "sim", "episodes": [{"sim": {"seed": 5}}, {"sim": {}}]}, None),
+        ({"source": "sim", "episodes": [{"sim": {"seed": 5}}, {"sim": {"seed": True}}]}, None),
+        ({"source": "sim", "episodes": [], "episodes_saved": 2}, None),
+        (
+            {
+                "source": "mixed",
+                "episodes": [{"source": "real"}, {"source": "sim", "sim": {"seed": 7}}],
+            },
+            0,
+        ),
+        ({"source": "mixed", "episodes": [{"source": "real"}, {"source": "sim"}]}, None),
+        ({"source": "real", "episodes": [{"index": 0}]}, 0),
+        ({"source": "sim", "episodes": [{"sim": {"seed": 2000000000}}]}, 1),
+    ],
+)
+def test_training_seed_check_distinguishes_unknown_from_zero(tmp_path, side, expected):
+    from armlab.web.simexam import _training_exam_seeds
+
+    assert _training_exam_seeds(["model"], {"model": (tmp_path, side)}) == {"model": expected}
+
+
+def test_training_match_rejects_unverified_local_content(tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    from armlab.web.simexam import _match_training_datasets
+
+    model = "666666666666"
+    _install_trained(model, dataset="unknown-revision", downloaded=True)
+    root = tmp_path / "set"
+    (root / "meta").mkdir(parents=True)
+    (root / "meta" / "armlab.json").write_text(
+        json.dumps(
+            {
+                "source": "sim",
+                "recording_status": "in_progress",
+                "hub": {"repo_id": "me/unknown-revision", "revision": "a" * 40, "verified": True},
+                "episodes": [{"sim": {"seed": 5}}],
+            }
+        )
+    )
+    runtime = SimpleNamespace(datasets=lambda: [{"dataset_id": "one"}], dataset_path=lambda _: root)
+    assert _match_training_datasets(runtime, [model]) == {}

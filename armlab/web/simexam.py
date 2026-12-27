@@ -15,9 +15,9 @@ from armlab.dataset_revision import commit_id, quick_status, transfer_history
 from armlab.jobs import sim_exam
 from armlab.jobs.manager import JobManager, Refused
 from armlab.policy import POLICY_SECONDS
-from armlab.recording import read_sidecar
+from armlab.recording import episodes_in, read_sidecar
 from armlab.sim import scenefile, settings
-from armlab.sim.scene import EXAM_FROM, SCENES
+from armlab.sim.scene import EXAM_FROM, MAX_SEED, SCENES
 from armlab.sim.scenestore import SceneNotFound, SceneStore
 
 DEFAULT_SECONDS = 25.0
@@ -70,7 +70,7 @@ def _match_training_datasets(
 ) -> dict[str, tuple[Path, dict[str, Any]]]:
     """Match each model's training dataset (repo_id + commit revision) against local folders.
 
-    Never contacts Hugging Face. Folders with local changes after upload are skipped."""
+    Never contacts Hugging Face. Only locally verified, unchanged uploads are matched."""
     known = modelload.trained()
     wanted: dict[str, tuple[str, str]] = {}
     for mid in models:
@@ -105,7 +105,7 @@ def _match_training_datasets(
         repo, rev = hub_rec.get("repo_id"), commit_id(hub_rec.get("revision"))
         if not isinstance(repo, str) or rev is None or (repo, rev) not in needed:
             continue
-        if quick_status(root, side=side, hub=hub_rec) == "local_changes":
+        if quick_status(root, side=side, hub=hub_rec) != "uploaded":
             continue
         by_key.setdefault((repo, rev), (root, side))
     return {mid: by_key[key] for mid, key in wanted.items() if key in by_key}
@@ -136,20 +136,34 @@ def _training_exam_seeds(
         if found is None:
             counts[mid] = None
             continue
-        _, side = found
+        root, side = found
+        source = side.get("source")
+        if source in ("real", "mock"):
+            counts[mid] = 0
+            continue
         episodes = side.get("episodes")
-        if not isinstance(episodes, list):
-            counts[mid] = 0 if side.get("source") in ("real", "mock") else None
+        expected = episodes_in(root)
+        if expected is None:
+            expected = side.get("episodes_saved")
+        if not isinstance(episodes, list) or (type(expected) is int and expected != len(episodes)):
+            counts[mid] = None
             continue
         overlap = 0
+        checked = bool(episodes)
         for row in episodes:
             if not isinstance(row, dict):
+                checked = False
+                continue
+            if row.get("source", source) in ("real", "mock"):
                 continue
             sim_info = row.get("sim")
             seed = sim_info.get("seed") if isinstance(sim_info, dict) else None
-            if type(seed) is int and seed >= EXAM_FROM:
+            if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+                checked = False
+            elif seed >= EXAM_FROM:
                 overlap += 1
-        counts[mid] = overlap
+        # A known overlap must still be reported, even if other episodes could not be checked.
+        counts[mid] = overlap if checked or overlap else None
     return counts
 
 
@@ -192,7 +206,7 @@ def start(
         device = device if device.is_sim else sim_variant(device)
         safety = getattr(worker, "safety", None)
         if not isinstance(safety, SafetyConfig):
-            safety = SafetyConfig()
+            raise RuntimeConflict("The live safety settings are unavailable.")
         entry = runtime.entry
         turn = settings.load(None if entry is None else paths.sim_settings_file(entry))
         params = sim_exam.request(

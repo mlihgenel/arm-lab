@@ -90,6 +90,7 @@ def env(tmp_path, monkeypatch):
     jobs = JobManager(Store(), recording=lambda: state.recording, model_running=lambda: False)
     monkeypatch.setattr(jobs, "_spawn", lambda *_: None)
     worker = FakeWorker()
+    worker.safety = config.SafetyConfig()
     entry = paths.resolve_device("sim")
     worker.device = config.selected_device(entry.path, sim=True)
     runtime = AgentRuntime(worker, entry=entry)
@@ -303,3 +304,14 @@ def test_instructions_mention_model_exam_and_stay_under_limit():
     assert "model_exam" not in instructions.text("look")
     for access in ("act", "look"):
         assert len(instructions.text(access)) < 4096
+
+
+def test_exam_refuses_when_live_safety_is_unavailable(env, monkeypatch):
+    from armlab.agent.runtime import RuntimeConflict
+    from armlab.web import simexam
+
+    with env.runtime.operation() as worker:
+        monkeypatch.delattr(worker, "safety")
+    with pytest.raises(RuntimeConflict, match="safety"):
+        simexam.start(env.runtime, env.jobs, 8799, models=[M1], scene="desk")
+    assert env.jobs.store.list() == []
