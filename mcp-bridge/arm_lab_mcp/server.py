@@ -1,13 +1,14 @@
 """Expose the agent's live catalog over a single stdio session."""
 
 import asyncio
+import importlib.metadata
 import json
 from contextlib import suppress
 
-from mcp import stdio_server, types
+from mcp import MCPError, stdio_server, types
 from mcp.server import NotificationOptions, Server
 
-from .client import INVALID, Agent, AgentError
+from .client import INVALID, Agent, AgentError, UnknownTool
 
 
 def catalog(data):
@@ -19,7 +20,11 @@ def catalog(data):
                     description=t["description"],
                     inputSchema=t["input_schema"],
                     annotations=types.ToolAnnotations(
-                        readOnlyHint=t["read_only"], destructiveHint=False
+                        readOnlyHint=t["read_only"],
+                        # An agent from before these were there says nothing about them.
+                        destructiveHint=t.get("destructive"),
+                        idempotentHint=t.get("idempotent"),
+                        openWorldHint=t.get("open_world"),
                     ),
                 )
                 for t in data["tools"]
@@ -104,6 +109,8 @@ class Bridge:
                 with suppress(asyncio.CancelledError, Exception):
                     await ticker
             return result(data, self.agent.url)
+        except UnknownTool as exc:  # the specification wants an error of the protocol here
+            raise MCPError(types.INVALID_PARAMS, str(exc)) from None
         except AgentError as exc:
             return types.CallToolResult(isError=True, content=[types.TextContent(text=str(exc))])
 
@@ -114,6 +121,7 @@ class Bridge:
             pass
         server = Server(
             "arm-lab",
+            version=importlib.metadata.version("arm-lab-mcp"),
             instructions=self.instructions,
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,

@@ -21,7 +21,11 @@ concurrency:
 
 jobs:
   mcp-bridge:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      # On Windows with the weekly run and "Run workflow".
+      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"os":["ubuntu-latest","windows-latest"]}') || '{"os":["ubuntu-latest"]}') }}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: mcp-bridge
@@ -30,7 +34,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python 3.11
       - run: uv pip install . pytest
-      - run: .venv/bin/python -m pytest -q
+      - run: uv run --no-sync python -m pytest -q
 
   lint:
     runs-on: ubuntu-latest

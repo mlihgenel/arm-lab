@@ -10,16 +10,24 @@ import threading
 from contextlib import suppress
 from urllib.parse import urlsplit
 
-ANSWER_TIMEOUT = 130
+# Longer than every tool of the agent takes; dataset_compare has 300 seconds. An app that wants to
+# wait less cancels the call.
+ANSWER_TIMEOUT = 330
+CATALOG_TIMEOUT = 10  # an app gives a server some seconds to begin
 INTERRUPTED = (
     "arm-lab did not answer in time. The call may still have been carried out: "
     "look before you repeat it."
 )
 OFFLINE = 'arm-lab is not running. Start it with "make start" or "armlab open".'
+SILENT = "arm-lab does not answer. Look at its window, or start it again."
 INVALID = "Check that ARMLAB_URL points to an up-to-date arm-lab agent."
 
 
 class AgentError(Exception):
+    pass
+
+
+class UnknownTool(AgentError):
     pass
 
 
@@ -85,24 +93,28 @@ class Agent:
                     if waiting.gone:
                         raise AgentError(INTERRUPTED)
                     waiting.sock = sock
-            sock.settimeout(ANSWER_TIMEOUT)
+            sock.settimeout(CATALOG_TIMEOUT if body is None else ANSWER_TIMEOUT)
             if body is None:
                 conn.request("GET", "/api/assistant/tools", headers=headers)
             else:
                 headers["Content-Type"] = "application/json"
-                conn.request("POST", "/api/assistant/call", json.dumps(body), headers)
+                # What is too large is refused before all of it is sent: the answer is there.
+                with suppress(BrokenPipeError, ConnectionResetError):
+                    conn.request("POST", "/api/assistant/call", json.dumps(body), headers)
             response = conn.getresponse()
-            if response.status not in (200, 401, 429):
+            if response.status not in (200, 400, 401, 403, 413, 429):
                 raise AgentError(INVALID)
             data = json.loads(response.read())
             if not isinstance(data, dict) or self._key in json.dumps(data, ensure_ascii=False):
                 raise AgentError(INVALID)
             if response.status != 200 or data.get("ok") is False:
                 error = data.get("error")
-                raise AgentError(error if isinstance(error, str) else INVALID)
+                known = UnknownTool if data.get("code") == "unknown_tool" else AgentError
+                raise known(error if isinstance(error, str) else INVALID)
             return data
         except (OSError, http.client.HTTPException):
-            raise AgentError(OFFLINE if sock is None else INTERRUPTED) from None
+            late = SILENT if body is None else INTERRUPTED
+            raise AgentError(OFFLINE if sock is None else late) from None
         except (ValueError, RecursionError):
             raise AgentError(INVALID) from None
         finally:

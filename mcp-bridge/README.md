@@ -19,7 +19,17 @@ The bridge connects directly, ignores proxy settings and refuses redirects.
 
 If arm-lab is offline, the client sees only `arm_lab_check`. Start arm-lab
 and the bridge will notify the client when the tools are ready. Refresh the
-tool list manually if the client ignores notifications.
+tool list manually if the client ignores notifications. After an update of
+arm-lab, connect the server again in your client: it reads the tools and the
+guidance only when it connects.
+
+A tool may take up to five minutes (comparing large datasets), and the bridge
+waits for it. A client may give up earlier: Codex does after 60 seconds, unless
+`~/.codex/config.toml` says `tool_timeout_sec = 330` under
+`[mcp_servers.arm-lab]`.
+
+The bridge sends its key to whatever answers at `ARMLAB_URL` on this computer.
+Delete the key in **Settings → AI apps** if you do not trust what ran there.
 
 ## Test locally
 

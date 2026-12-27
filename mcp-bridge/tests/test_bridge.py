@@ -1,7 +1,9 @@
 import asyncio
+import importlib.metadata
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -10,7 +12,7 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from mcp import ClientSession, StdioServerParameters, stdio_client, types
+from mcp import ClientSession, MCPError, StdioServerParameters, stdio_client, types
 
 KEY = "armlab_test_private"
 OFFLINE = 'arm-lab is not running. Start it with "make start" or "armlab open".'
@@ -36,6 +38,7 @@ class Handler(BaseHTTPRequestHandler):
             input_schema=SCHEMA,
             read_only=False,
             access="act",
+            **self.server.effects,
         )
         self.respond(200, {"instructions": "Follow the agent", "tools": [tool]})
 
@@ -62,6 +65,7 @@ def agent(online=True):
         server.url = f"http://127.0.0.1:{server.server_port}"
         server.name = "sample"
         server.requests = []
+        server.effects = {}
         server.delay = 0
         server.started = threading.Event()
         server.disconnect = server.watch = False
@@ -93,7 +97,8 @@ def agent(online=True):
 
 
 @asynccontextmanager
-async def bridge(server, handler=None, **extra):
+async def bridge(server, handler=None, modern=False, **extra):
+    """``modern``: as an app of the specification of 2026-07-28 begins, without a handshake."""
     params = StdioServerParameters(
         command=shutil.which("arm-lab-mcp", path=os.path.dirname(sys.executable)),
         args=[],
@@ -103,8 +108,8 @@ async def bridge(server, handler=None, **extra):
         stdio_client(params) as streams,
         ClientSession(*streams, message_handler=handler, read_timeout_seconds=12) as session,
     ):
-        info = await session.initialize()
-        assert info.capabilities.tools.list_changed
+        info = await (session.discover() if modern else session.initialize())
+        assert modern or info.capabilities.tools.list_changed
         yield session, info
 
 
@@ -114,16 +119,27 @@ def anyio_backend():
 
 
 @pytest.mark.anyio
-async def test_live_catalog_call_and_proxy():
+@pytest.mark.parametrize("modern", [False, True])
+async def test_live_catalog_call_and_proxy(modern):
     with agent() as server, agent() as proxy:
         async with bridge(
-            server, HTTP_PROXY=proxy.url, http_proxy=proxy.url, NO_PROXY="", no_proxy=""
+            server,
+            modern=modern,
+            HTTP_PROXY=proxy.url,
+            http_proxy=proxy.url,
+            NO_PROXY="",
+            no_proxy="",
         ) as (client, info):
             assert info.instructions == "Follow the agent"
+            assert modern or info.server_info.version == importlib.metadata.version("arm-lab-mcp")
             (tool,) = (await client.list_tools()).tools
             assert (tool.name, tool.description, tool.input_schema) == ("sample", "Try it", SCHEMA)
             assert tool.annotations.read_only_hint is False
-            assert tool.annotations.destructive_hint is False
+            assert tool.annotations.destructive_hint is None  # an older agent does not say it
+            server.effects = {"destructive": True, "idempotent": False, "open_world": False}
+            hints = (await client.list_tools()).tools[0].annotations
+            assert (hints.destructive_hint, hints.idempotent_hint) == (True, False)
+            assert hints.open_world_hint is False
             server.name = "changed"
             assert (await client.list_tools()).tools[0].name == "changed"
             result = await client.call_tool("changed", {"x": 3})
@@ -137,7 +153,7 @@ async def test_live_catalog_call_and_proxy():
                 assert path == "/api/assistant/" + ("call" if body else "tools")
             assert server.requests[-1][2] == {"name": "changed", "arguments": {"x": 3}}
             server.redirect = proxy.url
-            for code in (200, 401, 429, 307):
+            for code in (200, 401, 413, 429, 307):
                 server.reply = (code, {"ok": False, "error": "Try again."})
                 error = await client.call_tool("changed", {})
                 assert error.is_error
@@ -327,3 +343,55 @@ def test_package_metadata():
     assert project["description"]
     assert project["readme"] == "README.md"
     assert project["license"] == "Apache-2.0"
+
+
+@pytest.mark.anyio
+async def test_a_tool_that_is_not_there_is_an_error_of_the_protocol():
+    """As the specification wants it. What a tool refuses stays an answer for the model."""
+    with agent() as server:
+        why = 'There is no tool "x". Ask for the list of tools again.'
+        server.reply = (200, {"ok": False, "error": why, "code": "unknown_tool"})
+        async with bridge(server) as (client, _):
+            with pytest.raises(MCPError, match="Ask for the list") as caught:
+                await client.call_tool("x", {})
+            assert caught.value.error.code == types.INVALID_PARAMS
+
+
+@pytest.mark.anyio
+async def test_a_request_that_is_too_large_says_so(monkeypatch):
+    """The agent answers and closes before it has read everything."""
+    from arm_lab_mcp import client
+
+    def refuse(listener):
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(1024)
+            body = b'{"ok": false, "error": "request body too large"}'
+            head = b"HTTP/1.1 413 Too Large\r\nConnection: close\r\nContent-Length: %d\r\n\r\n"
+            conn.sendall(head % len(body) + body)
+            conn.shutdown(socket.SHUT_WR)
+            time.sleep(0.3)
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        monkeypatch.setenv("ARMLAB_URL", f"http://127.0.0.1:{listener.getsockname()[1]}")
+        monkeypatch.setenv("ARMLAB_KEY", KEY)
+        thread = threading.Thread(target=refuse, args=(listener,))
+        thread.start()
+        with pytest.raises(client.AgentError, match="too large"):
+            await client.Agent().call("scene_check", {"scene": "x" * 8_000_000})
+        thread.join()
+
+
+@pytest.mark.anyio
+async def test_an_agent_that_hangs_does_not_hold_up_the_start(monkeypatch):
+    """The port is open and nobody answers. An app gives a server some seconds to begin."""
+    from arm_lab_mcp import client
+
+    monkeypatch.setattr(client, "CATALOG_TIMEOUT", 0.2)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        monkeypatch.setenv("ARMLAB_URL", f"http://127.0.0.1:{listener.getsockname()[1]}")
+        monkeypatch.setenv("ARMLAB_KEY", KEY)
+        begun = time.monotonic()
+        with pytest.raises(client.AgentError, match="does not answer"):
+            await client.Agent().tools()
+        assert time.monotonic() - begun < 2
