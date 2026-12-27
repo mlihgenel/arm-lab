@@ -68,8 +68,17 @@ def begins(content, seed):
     return {p.id: scenebuild.pose(p, *places[p.id]) for p in file.objects if not p.fixed}
 
 
-def carried_out(content, objects, found, into=None, joints=REST_POSE, turn=0):
+def carried_out(content, objects, found, **more):
     """Whether the goals do it in a scene that the planner did not make, one goal each 1/60 s."""
+    return after(content, objects, found, **more)[0]
+
+
+def left_by(content, objects, found):
+    """How everything lies then."""
+    return after(content, objects, found)[1]
+
+
+def after(content, objects, found, into=None, joints=REST_POSE, turn=0):
     file = scenefile.validate(content)
     if into is not None:
         file = file.model_copy(update={"task": file.task.model_copy(update={"into": into})})
@@ -90,7 +99,7 @@ def carried_out(content, objects, found, into=None, joints=REST_POSE, turn=0):
         while data.time < (n + 1) / found["fps"]:
             mujoco.mj_step(model, data)
             inside = done.update(data)
-    return inside
+    return inside, {name: data.joint(scenebuild.item(name)).qpos.tolist() for name in objects}
 
 
 # ------------------------------------------------------------------ it works
@@ -174,6 +183,48 @@ def test_from_one_container_to_another():
     for degrees in (0, 20, 45):
         objects = {"cube": cube_at(0.2, 0.17, 0.0215, turned(2, degrees))}
         assert carried_out(content, objects, plan(content, objects, into="cup"), into="cup")
+
+
+@pytest.mark.parametrize("shape", ["tray", "bin"])
+def test_several_things_go_into_one_container_one_after_another(shape):
+    """The first lies in the middle, so the next ones need another place in there."""
+    into = {"id": "box", "shape": shape, "at": [0.22, 0.18], "inner": [0.14, 0.12]}
+    into["height"] = 0.02 if shape == "tray" else 0.045
+    content = made({"id": "a", "shape": "box", "size": [0.03] * 3, "start": HERE}, into)
+    places = {"a": (0.28, -0.1), "b": (0.33, 0.0), "c": (0.22, -0.02)}
+    content["objects"] = [
+        {**content["objects"][0], "id": name, "start": {"x": x, "y": y, "turn": 0}}
+        for name, (x, y) in places.items()
+    ]
+    file = scenefile.validate(content)
+    objects = {name: cube_at(*place) for name, place in places.items()}
+    for name in places:
+        content["task"]["put"] = name
+        found = plan(content, objects)
+        assert carried_out(content, objects, found), name
+        objects = left_by(content, objects, found)
+    area = file.containers[0]
+    for x, y, *_ in objects.values():
+        assert abs(x - area.at[0]) < area.inner[0] / 2 and abs(y - area.at[1]) < area.inner[1] / 2
+
+
+def test_a_ball_needs_no_more_room_than_it_is_wide():
+    into = {"id": "box", "shape": "tray", "at": [0.22, 0.2], "inner": [0.125, 0.08], "height": 0.02}
+    ball = {"id": "a", "shape": "sphere", "size": [0.06] * 3, "start": HERE}
+    content = made(ball, into)
+    content["objects"].append({"id": "b", "shape": "box", "size": [0.03] * 3, "start": HERE})
+    content["objects"][1]["start"] = {"x": 0.3, "y": -0.1, "turn": 0}
+    objects = {"a": cube_at(z=0.03), "b": cube_at(0.175, 0.2, 0.021)}
+    assert carried_out(content, objects, plan(content, objects))
+
+
+def test_a_container_without_room_is_said_to_be_full():
+    into = {"id": "box", "shape": "tray", "at": [0.22, 0.18], "inner": [0.06, 0.06], "height": 0.02}
+    content = made({"id": "a", "shape": "box", "size": [0.03] * 3, "start": HERE}, into)
+    content["objects"].append({**content["objects"][0], "id": "b", "start": {"x": 0.3, "y": -0.1}})
+    objects = {"a": cube_at(), "b": cube_at(0.22, 0.18, 0.021)}
+    with pytest.raises(pickplace.NoWay, match='no room left for "a" in "box"'):
+        plan(content, objects)
 
 
 def test_what_stands_close_by_stays_there():

@@ -7,6 +7,7 @@ worked there is answered, as the joint goals of every tick."""
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import logging
 import math
@@ -39,6 +40,8 @@ OVER_RIM_M = (0.05, 0.025)  # what it holds, on its way over the container
 SHUT, OPEN = 0.3, 1.0  # rad of the gripper, for where it fits
 PUT_LEANS = (*LEANS_DEG, 60, -15, -30)
 WAYS_DOWN = 4  # tried for each grip that held
+SPOTS, BETWEEN_M = 6, 0.02  # places in a container that something lies in already
+SPOT_M, APART_M = 0.01, 0.004  # between the places that are looked at, and from what lies there
 # The arm is never exactly on time, nor does an object slip in the fingers the same way twice. A
 # way that only just works, such as a pencil that falls off the open jaw to the right side, does
 # not work every time. So the one is taken that works most often with small differences.
@@ -50,6 +53,7 @@ IN_IT = '"{}" is in "{}" already.'
 HELD = '"{}" is in the gripper. Put the objects in new places first.'
 FALLEN = '"{}" leans on something or has fallen over. Put the objects back in their places first.'
 AWAY = '"{}" is not on the table.'
+NO_ROOM = 'There is no room left for "{}" in "{}".'
 NO_REACH = 'The arm does not reach "{}" where it lies now.'
 NO_LIFT = 'The gripper reaches "{}" but could not lift it when this was tried in the simulation.'
 NO_DROP = 'The arm lifted "{}" but found no way to put it in "{}" when this was tried.'
@@ -100,6 +104,14 @@ def _lying(part: Object, place: list[float]) -> Lying:
         part = part.model_copy(update={"shape": "box", "size": size})
         return Lying(part, _degrees(turn[:, along]), z - size[2] / 2)
     return Lying(part, _degrees(turn[:, 0]), z - size[2] / 2)
+
+
+def _radius(part: Object) -> float:
+    """Of the circle around it, seen from above, however it is turned."""
+    length, width, _ = part.extent
+    return (
+        length if part.shape in ("sphere", "cylinder", "cone") else math.hypot(length, width)
+    ) / 2
 
 
 def _degrees(axis: Any) -> float:
@@ -264,11 +276,9 @@ class Hand(Room):
                     ends.insert(0, scenebuild.BOTTOM + 0.02)
                 ways += [(flat, lean, turn, end + up, rim + up) for end in ends]
         ways.sort(key=lambda way: (not way[0], abs(way[1]) if way[0] else abs(way[1] - 50)))
-        for _, lean, turn, z, clear in ways:
+        for (_, lean, turn, z, clear), (x, y) in itertools.product(ways, self.spots):
             c, s = math.cos(turn), math.sin(turn)
-            point = np.array(
-                [into.at[0] + c * grip.x - s * grip.y, into.at[1] + s * grip.x + c * grip.y, z]
-            )
+            point = np.array([x + c * grip.x - s * grip.y, y + s * grip.x + c * grip.y, z])
             low = self._reach(point, turn + relative, lean, grasp, SHUT)
             if low is None:
                 continue
@@ -278,6 +288,35 @@ class Hand(Room):
                 if high is not None:
                     yield high, low
                     break
+
+    def _spots(self) -> list[tuple[float, float]]:
+        """Where in the container it can go: the middle, or beside what lies in there, the place
+        with the most room first."""
+        into = self.into
+        c, s = math.cos(math.radians(into.turn)), math.sin(math.radians(into.turn))
+        taken = []
+        for part in self.free:
+            dx, dy = (self.now[part.id][n] - into.at[n] for n in (0, 1))
+            x, y = c * dx + s * dy, c * dy - s * dx
+            if part.id != self.name and all(
+                abs(v) < inner / 2 for v, inner in zip((x, y), into.inner, strict=True)
+            ):
+                taken.append((x, y, _radius(part)))
+        if not taken or into.shape == "cup":
+            return [into.at]
+        mine = _radius(self.target)
+        most = [max(0.0, inner / 2 - mine) for inner in into.inner]
+        steps = [np.linspace(-m, m, 2 * round(m / SPOT_M) + 1) for m in most]
+        found = []
+        for x, y in itertools.product(*steps):
+            room = min(math.hypot(x - a, y - b) - size - mine for a, b, size in taken)
+            if room > APART_M:
+                found.append((-room, into.at[0] + c * x - s * y, into.at[1] + s * x + c * y))
+        spots: list[tuple[float, float]] = []
+        for _, x, y in sorted(found):
+            if all(math.dist((x, y), other) > BETWEEN_M for other in spots):
+                spots.append((x, y))
+        return spots[:SPOTS]
 
     def _turns(
         self, into: Container, length: float, width: float, ahead: float
@@ -300,6 +339,9 @@ class Hand(Room):
             yield from ((heading + along + half, False) for half in (0.0, math.pi))
 
     def find(self) -> list[Any]:
+        self.spots = self._spots()
+        if not self.spots:
+            raise NoWay(NO_ROOM.format(self.name, self.into.id))
         until = time.monotonic() + LONGEST_S
         begin, start = self.units(self.data.qpos[self.qpos]), self._joints(self.data)
         reached = held_it = pushed = False
@@ -332,7 +374,7 @@ class Hand(Room):
                     continue
                 held_it = True
                 for tried, (over, down) in enumerate(self._down(held, grip)):
-                    if tried == WAYS_DOWN or time.monotonic() > until:
+                    if tried == WAYS_DOWN * min(2, len(self.spots)) or time.monotonic() > until:
                         break
                     if (rest := self._let_go(state, up, over, down, sent)) is None:
                         continue
