@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from armlab import oscompat, paths
 from armlab.jobs import _file_lock, now
 from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS
-from armlab.sim.scene import any_seed
+from armlab.sim.scene import EXAM_FROM, MAX_SEED, any_seed
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +31,13 @@ SCHEMA = 1
 FEW = 20  # with fewer tries of a model the panel makes no firm statement
 WHY = ("reach", "grip", "drop", "miss", "help", "other")
 Why = Literal["reach", "grip", "drop", "miss", "help", "other"]
+By = Literal["person", "exam"]
 ID = r"^[0-9a-f]{12}$"
 ModelId = Annotated[str, Field(pattern=ID)]
 Place = Annotated[int, Field(ge=1, le=999)]
+FINAL_EXAM_OFFSET = 1_000_000
+FINAL_EXAM_FROM = EXAM_FROM + FINAL_EXAM_OFFSET
+QUARTERS = ("back left", "back right", "front left", "front right")
 
 
 class _Strict(BaseModel):
@@ -51,6 +55,7 @@ class Scene(_Strict):
 class RoundSpec(_Strict):
     title: str = Field(max_length=80)
     target: Literal["real", "sim", "mock"]
+    by: By = "person"
     seconds: float = Field(ge=POLICY_SECONDS[0], le=POLICY_SECONDS[1])
     look_every_s: float = Field(ge=POLICY_LOOK_S[0], le=POLICY_LOOK_S[1])
     blind: bool = False  # the panel shows "Model 1" until the round is over
@@ -73,6 +78,10 @@ class RoundSpec(_Strict):
                 raise ValueError(f"{name} must be different from each other")
         if (self.target == "sim") != (self.scene is not None):
             raise ValueError("a simulated round, and only that, belongs to a scene")
+        if self.by == "exam" and self.target != "sim":
+            raise ValueError("an automatic exam only runs in simulation")
+        if self.by == "exam" and self.blind:
+            raise ValueError("only a person's round can be blind")
         if set(self.names) != set(self.models):
             raise ValueError("every model needs a name")
         return self
@@ -93,6 +102,7 @@ class TryResult(_Strict):
     seconds: float | None = None
     end: Literal["time", "stop", "estop", "problem"] | None = None
     seed: int | None = None  # where the simulated object really was
+    start_at: tuple[float, float] | None = None  # metres on the table
     auto: bool = False  # the simulation said whether it worked
 
     @field_validator("note")
@@ -117,6 +127,9 @@ class Round(RoundSpec):
     id: str = Field(pattern=ID)
     created_at: str
     closed_at: str | None = None
+    answer_ms: float | None = Field(default=None, ge=0)
+    job: str | None = None
+    final: bool = False
     plan: list[PlanItem]
     tries: list[Try] = Field(default_factory=list)
 
@@ -161,19 +174,54 @@ def plan(
     return items
 
 
-def create(spec: RoundSpec) -> Round:
+def exam_seeds(count: int, final: bool, used: set[int]) -> list[int]:
+    """Seeds for an automatic exam: fixed sequence for development, fresh random ones for final."""
+    if count < 0:
+        raise ValueError("count must not be negative")
+    if not final:
+        if count > FINAL_EXAM_OFFSET:
+            raise ValueError("too many development exam seeds")
+        return [EXAM_FROM + i for i in range(count)]
+    available = MAX_SEED - FINAL_EXAM_FROM + 1
+    blocked = sum(1 for seed in used if FINAL_EXAM_FROM <= seed <= MAX_SEED)
+    if count > available - blocked:
+        raise ValueError("not enough unused final exam seeds left")
+    rng = random.SystemRandom()
+    chosen: list[int] = []
+    seen = set(used)
+    while len(chosen) < count:
+        seed = rng.randint(FINAL_EXAM_FROM, MAX_SEED)
+        if seed not in seen:
+            seen.add(seed)
+            chosen.append(seed)
+    return chosen
+
+
+def create(spec: RoundSpec, seeds: list[int] | None = None, **exam: Any) -> Round:
     chance = random.SystemRandom()
     models = list(spec.models)
     if spec.blind:  # else "Model 1" would be the one that was chosen first
         chance.shuffle(models)
-    seeds = None
-    if spec.target == "sim":
-        seeds = [any_seed(chance) for _ in spec.places]
+    if spec.by != "exam" and exam:
+        raise ValueError("only an exam round takes exam details")
+    if seeds is not None:
+        if spec.target != "sim":
+            raise ValueError("only a simulated round has seeds")
+        if len(seeds) != len(spec.places):
+            raise ValueError("one seed per place is needed")
+        chosen: list[int] | None = list(seeds)
+    elif spec.target == "sim":
+        if spec.by == "exam":
+            chosen = exam_seeds(len(spec.places), final=bool(exam.get("final", False)), used=set())
+        else:
+            chosen = [any_seed(chance) for _ in spec.places]
+    else:
+        chosen = None
     round_ = Round(
-        **{**spec.model_dump(), "models": models},
+        **{**spec.model_dump(), "models": models, **exam},
         id=uuid.uuid4().hex[:12],
         created_at=now(),
-        plan=plan(models, spec.places, seeds, chance.getrandbits(32)),
+        plan=plan(models, spec.places, chosen, chance.getrandbits(32)),
     )
     with _lock():
         _write(round_)
@@ -265,10 +313,20 @@ def next_item(round_: Round) -> PlanItem | None:
     return next((item for item in round_.plan if item.n not in known), None)
 
 
-def note(round_id: str, n: int, result: TryResult) -> Round:
+def _check_writer(round_: Round, by: str) -> None:
+    if by not in ("person", "exam"):
+        raise ValueError("by must be 'person' or 'exam'")
+    if round_.by != by:
+        if round_.by == "exam":
+            raise ValueError("This round is tested by itself and cannot be changed.")
+        raise ValueError("Only a person can write into this round.")
+
+
+def note(round_id: str, n: int, result: TryResult, by: str = "person") -> Round:
     """Keep the result of a try. A second answer for the same run corrects the first."""
     with _lock():
         round_ = read(round_id)
+        _check_writer(round_, by)
         if not 0 <= n < len(round_.plan):
             raise ValueError("The round has no such try.")
         before = next((t for t in round_.tries if t.attempt == result.attempt), None)
@@ -289,10 +347,11 @@ def note(round_id: str, n: int, result: TryResult) -> Round:
         return round_
 
 
-def close(round_id: str) -> Round:
+def close(round_id: str, by: str = "person") -> Round:
     """No more tries. The results stay."""
     with _lock():
         round_ = read(round_id)
+        _check_writer(round_, by)
         if not round_.closed_at:
             round_.closed_at = now()
             _write(round_)
@@ -326,6 +385,31 @@ def _compare(round_: Round, known: dict[int, Try]) -> dict[str, Any]:
         "other_place": other,
         "p": mcnemar(len(better), len(worse)),
     }
+
+
+def by_area(
+    round_: Round, x: tuple[float, float], y: tuple[float, float]
+) -> dict[str, dict[str, int]]:
+    """Counted tries split into four quarters of the start area.
+
+    Coordinates follow the scene frame (arm at x=0, y=0; +x away from the arm, +y to its left):
+    ``x >= mid_x`` is ``back`` (else ``front``), and ``y >= mid_y`` is ``left`` (else ``right``).
+    Tries without ``start_at`` are skipped. A fixed start place returns an empty dict.
+    """
+    if x[0] > x[1] or y[0] > y[1]:
+        raise ValueError("start area bounds must be ordered")
+    if x[0] == x[1] and y[0] == y[1]:
+        return {}
+    mid_x, mid_y = (x[0] + x[1]) / 2, (y[0] + y[1]) / 2
+    found = {name: {"worked": 0, "total": 0} for name in QUARTERS}
+    for row in counted(round_).values():
+        if row.start_at is None:
+            continue
+        px, py = row.start_at
+        quarter = f"{'back' if px >= mid_x else 'front'} {'left' if py >= mid_y else 'right'}"
+        found[quarter]["total"] += 1
+        found[quarter]["worked"] += bool(row.worked)
+    return found
 
 
 def report(round_: Round) -> dict[str, Any]:

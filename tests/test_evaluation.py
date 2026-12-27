@@ -9,7 +9,7 @@ from collections import Counter
 import pytest
 
 from armlab import evaluation as ev
-from armlab.sim.scene import EXAM_FROM
+from armlab.sim.scene import EXAM_FROM, MAX_SEED
 
 A, B = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
 
@@ -321,3 +321,214 @@ def test_a_copied_round_gives_the_same_report(tmp_path, monkeypatch):
     path.parent.mkdir(parents=True)
     path.write_text(text, encoding="utf-8")
     assert ev.report(ev.read(round_.id)) == ev.report(round_)
+
+
+# ------------------------------------------------------------------ automatic exams
+
+
+def exam_spec(**changes):
+    scene = {"name": "cube", "scene_id": "scene-1", "gripper_turn": 0}
+    defaults = {
+        "target": "sim",
+        "scene": scene,
+        "by": "exam",
+        "models": [A],
+        "names": {A: "cube · 100 steps"},
+        "places": [1, 2],
+    }
+    return spec(**{**defaults, **changes})
+
+
+def test_a_round_written_by_an_older_version_is_read():
+    round_id = "0123456789ab"
+    old_payload = {
+        "v": 1,
+        "id": round_id,
+        "title": "Before exams",
+        "target": "real",
+        "seconds": 25.0,
+        "look_every_s": 2.8,
+        "blind": False,
+        "scene": None,
+        "models": [A],
+        "names": {A: "pencil · 100 steps"},
+        "places": [1, 2],
+        "created_at": "2026-12-20T10:00:00",
+        "closed_at": "2026-12-20T10:05:00",
+        "plan": [
+            {"n": 0, "model": A, "place": 1, "seed": None},
+            {"n": 1, "model": A, "place": 2, "seed": None},
+        ],
+        "tries": [
+            {
+                "n": 0,
+                "at": "2026-12-20T10:01:00",
+                "attempt": "111111111111",
+                "worked": True,
+                "why": None,
+                "note": None,
+                "seconds": 8.0,
+                "end": "time",
+                "seed": None,
+                "auto": False,
+            },
+            {
+                "n": 1,
+                "at": "2026-12-20T10:02:00",
+                "attempt": "222222222222",
+                "worked": False,
+                "why": "grip",
+                "note": "slipped",
+                "seconds": 12.0,
+                "end": "time",
+                "seed": None,
+                "auto": False,
+            },
+        ],
+    }
+    path = ev.round_file(round_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(old_payload), encoding="utf-8")
+
+    round_ = ev.read(round_id)
+    assert round_.by == "person"
+    assert round_.answer_ms is None and round_.job is None and round_.final is False
+    assert all(t.start_at is None for t in round_.tries)
+    low, high = ev.wilson(1, 2)
+    assert ev.report(round_) == {
+        "models": [
+            {
+                "model": A,
+                "worked": 1,
+                "total": 2,
+                "low": low,
+                "high": high,
+                "median_s": 10.0,
+                "why": {"grip": 1},
+            }
+        ],
+        "compare": None,
+        "few": True,
+        "left": 0,
+    }
+
+
+def test_an_exam_round_keeps_its_fields_and_seeds():
+    round_ = ev.create(
+        exam_spec(),
+        seeds=[EXAM_FROM, EXAM_FROM + 1],
+        answer_ms=100.0,
+        job="abcdef012345",
+        final=True,
+    )
+    loaded = ev.read(round_.id)
+    assert loaded.by == "exam"
+    assert loaded.answer_ms == 100.0
+    assert loaded.job == "abcdef012345"
+    assert loaded.final is True
+    assert {item.seed for item in loaded.plan} == {EXAM_FROM, EXAM_FROM + 1}
+
+    with pytest.raises(ValueError):
+        spec(by="exam")  # not simulated
+    with pytest.raises(ValueError):
+        exam_spec(blind=True)  # blind rounds are for people only
+    with pytest.raises(ValueError):
+        ev.create(exam_spec(), seeds=[EXAM_FROM])  # wrong count
+
+
+def test_only_the_exam_writes_into_its_round():
+    exam_round = ev.create(exam_spec(), seeds=[EXAM_FROM, EXAM_FROM + 1], answer_ms=100.0)
+    res = result(exam_round.plan[0], True, auto=True, start_at=(0.22, -0.05))
+
+    with pytest.raises(ValueError, match="by itself"):
+        ev.note(exam_round.id, 0, res)
+    with pytest.raises(ValueError, match="by itself"):
+        ev.close(exam_round.id)
+
+    saved = ev.note(exam_round.id, 0, res, by="exam")
+    assert len(saved.tries) == 1 and saved.tries[0].start_at == (0.22, -0.05)
+
+    closed = ev.close(exam_round.id, by="exam")
+    assert closed.closed_at is not None
+
+    person_round = ev.create(spec())
+    with pytest.raises(ValueError):
+        ev.note(person_round.id, 0, result(person_round.plan[0]), by="exam")
+
+
+def test_final_places_are_new_every_time():
+    first = ev.exam_seeds(50, final=True, used=set())
+    again = ev.exam_seeds(50, final=True, used=set(first))
+    assert len(first) == len(set(first)) == 50
+    assert len(again) == len(set(again)) == 50
+    assert not set(first) & set(again)
+    assert min(first) >= EXAM_FROM + 1_000_000 and max(first) <= MAX_SEED
+    assert min(again) >= EXAM_FROM + 1_000_000 and max(again) <= MAX_SEED
+
+    dev_a = ev.exam_seeds(20, final=False, used=set())
+    dev_b = ev.exam_seeds(20, final=False, used=set(first))
+    assert dev_a == dev_b == [EXAM_FROM + i for i in range(20)]
+
+
+def test_places_are_counted_by_quarter_of_the_start_area():
+    # Scene coordinates (arm at x=0, y=0; looking from behind the arm toward +x):
+    # +x is away from the arm -> "back" (x >= mid_x), "front" (x < mid_x).
+    # +y is to the arm's left -> "left" (y >= mid_y), "right" (y < mid_y).
+    places = list(range(1, 21))
+    round_ = ev.create(
+        exam_spec(places=places),
+        seeds=[EXAM_FROM + i for i in range(20)],
+    )
+    # 5 tries per quarter for x=(0.1, 0.3) [mid 0.2], y=(-0.2, 0.2) [mid 0.0]:
+    # back left: 1/5, back right: 5/5, front left: 4/5, front right: 4/5.
+    samples = [
+        *((True, (0.25, 0.10)) for _ in range(1)),
+        *((False, (0.25, 0.10)) for _ in range(4)),
+        *((True, (0.25, -0.10)) for _ in range(5)),
+        *((True, (0.15, 0.10)) for _ in range(4)),
+        *((False, (0.15, 0.10)) for _ in range(1)),
+        *((True, (0.15, -0.10)) for _ in range(4)),
+        *((False, (0.15, -0.10)) for _ in range(1)),
+    ]
+    for item, (worked, start_at) in zip(round_.plan, samples, strict=True):
+        round_ = ev.note(round_.id, item.n, result(item, worked, start_at=start_at), by="exam")
+
+    assert ev.by_area(round_, x=(0.1, 0.3), y=(-0.2, 0.2)) == {
+        "back left": {"worked": 1, "total": 5},
+        "back right": {"worked": 5, "total": 5},
+        "front left": {"worked": 4, "total": 5},
+        "front right": {"worked": 4, "total": 5},
+    }
+
+
+def test_by_area_boundaries_missing_start_at_and_fixed_start():
+    # Exact midpoint (mid_x=0.2, mid_y=0.0): >= goes to back/left, < goes to front/right.
+    round_ = ev.create(
+        exam_spec(places=[1, 2, 3, 4, 5]),
+        seeds=[EXAM_FROM + i for i in range(5)],
+    )
+    entries = [
+        (True, (0.2, 0.0)),  # exact (mid_x, mid_y) -> back left
+        (False, (0.2, -0.01)),  # exact mid_x, y < mid_y -> back right
+        (True, (0.19, 0.0)),  # x < mid_x, exact mid_y -> front left
+        (False, (0.19, -0.01)),  # x < mid_x, y < mid_y -> front right
+        (True, None),  # no start_at -> skipped
+    ]
+    # Also add an uncounted try (worked=None) with a start_at on try 0 before its counted result.
+    round_ = ev.note(
+        round_.id,
+        0,
+        result(round_.plan[0], None, attempt="f" * 12, start_at=(0.19, -0.01)),
+        by="exam",
+    )
+    for item, (worked, start_at) in zip(round_.plan, entries, strict=True):
+        round_ = ev.note(round_.id, item.n, result(item, worked, start_at=start_at), by="exam")
+
+    assert ev.by_area(round_, x=(0.1, 0.3), y=(-0.2, 0.2)) == {
+        "back left": {"worked": 1, "total": 1},
+        "back right": {"worked": 0, "total": 1},
+        "front left": {"worked": 1, "total": 1},
+        "front right": {"worked": 0, "total": 1},
+    }
+    # Fixed start place (zero span on both axes): no area table.
+    assert ev.by_area(round_, x=(0.2, 0.2), y=(0.0, 0.0)) == {}

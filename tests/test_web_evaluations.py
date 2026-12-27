@@ -210,3 +210,28 @@ def test_a_free_try_keeps_which_arm_it_was(world):
     answer = world.client.post(f"/api/models/{DEMO}/try", json={"attempt": attempt, "worked": True})
     assert answer.status_code == 200
     assert [t["target"] for t in policymodels.tries(DEMO)] == ["mock"]
+
+
+@pytest.mark.parametrize("path", ["try", "close"])
+def test_the_panel_cannot_change_an_exam(lab, path):  # noqa: F811
+    from armlab.sim.scene import EXAM_FROM
+
+    spec = evaluation.RoundSpec(
+        title="Exam",
+        target="sim",
+        by="exam",
+        seconds=15,
+        look_every_s=2.8,
+        blind=False,
+        scene={"name": "cube", "scene_id": "scene-1", "gripper_turn": 0},
+        models=[DEMO],
+        names={DEMO: "Practice model"},
+        places=[1, 2],
+    )
+    exam_round = evaluation.create(spec, seeds=[EXAM_FROM, EXAM_FROM + 1], answer_ms=100.0)
+    before = evaluation.round_file(exam_round.id).read_bytes()
+
+    payload = {"n": 0, "attempt": "a" * 12, "worked": True} if path == "try" else None
+    answer = lab.client.post(f"/api/evaluations/{exam_round.id}/{path}", json=payload)
+    assert answer.status_code == 409 and answer.json()["error"]
+    assert evaluation.round_file(exam_round.id).read_bytes() == before

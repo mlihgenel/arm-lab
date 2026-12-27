@@ -1344,8 +1344,11 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         return shown(evaluation.create(spec))
 
     def note(round_id: str, body: Any) -> dict:
+        round_ = evaluation.read(round_id)
+        if round_.by == "exam":
+            raise Refused("This round is tested by itself and cannot be changed.")
         values = dict(fields(body, {"n", "attempt", "worked", "why", "note", "auto"}))
-        round_, n = evaluation.read(round_id), values.pop("n", None)
+        n = values.pop("n", None)
         if type(n) is not int or not 0 <= n < len(round_.plan):
             raise ValueError("The round has no such try.")
         for name, fits in (("worked", (bool, type(None))), ("auto", (bool,))):
@@ -1382,6 +1385,12 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         )
         return shown(round_)
 
+    def close(round_id: str) -> dict:
+        round_ = evaluation.read(round_id)
+        if round_.by == "exam":
+            raise Refused("This round is tested by itself and cannot be closed here.")
+        return shown(evaluation.close(round_id))
+
     @app.get("/api/evaluations")
     async def list_evaluations() -> JSONResponse:
         return await answer(listed)
@@ -1402,7 +1411,7 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
 
     @app.post("/api/evaluations/{round_id}/close")
     async def close_evaluation(round_id: str) -> JSONResponse:
-        return await answer(lambda: shown(evaluation.close(round_id)))
+        return await answer(lambda: close(round_id))
 
 
 def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
