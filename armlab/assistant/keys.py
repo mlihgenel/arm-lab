@@ -30,6 +30,7 @@ class Key:
     name: str
     access: Access
     created_at: float  # seconds since 1970
+    pictures: bool = False
 
 
 def _digest(secret: str) -> str:
@@ -43,10 +44,12 @@ def is_time(value: Any) -> bool:
 
 def _key(row: Any) -> tuple[str, Key]:
     digest = row["sha256"]
-    key = Key(row["id"], row["name"], row["access"], row["created_at"])
+    key = Key(row["id"], row["name"], row["access"], row["created_at"], row.get("pictures", False))
     texts = (digest, key.id, key.name)
     if not all(isinstance(text, str) for text in texts) or key.access not in get_args(Access):
         raise ValueError("not a key")
+    if not isinstance(key.pictures, bool):
+        raise ValueError("not a picture permission")
     if not is_time(key.created_at):
         raise ValueError("not a time")
     return digest, key
@@ -83,15 +86,17 @@ class KeyStore:
             log.warning("the keys of AI apps could not be read: %s", exc)
             return False
 
-    def make(self, name: str, access: str) -> tuple[Key, str]:
+    def make(self, name: str, access: str, pictures: bool = False) -> tuple[Key, str]:
         """A new key and its secret, which cannot be read again."""
         name = name.strip()
         if not 1 <= len(name) <= 40 or not name.isprintable():
             raise ValueError("The name must have 1 to 40 characters on one line.")
         if access not in get_args(Access):
             raise ValueError("The permission must be look or act.")
+        if not isinstance(pictures, bool):
+            raise ValueError("The pictures permission must be true or false.")
         secret = PREFIX + secrets.token_urlsafe(32)
-        key = Key(secrets.token_hex(6), name, access, time.time())
+        key = Key(secrets.token_hex(6), name, access, time.time(), pictures)
         with self._changing, _file_lock(self.file.with_suffix(".lock")):
             damaged, keys = self._read(), self._keys
             if any(name.casefold() == other.name.casefold() for other in keys.values()):

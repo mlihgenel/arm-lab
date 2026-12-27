@@ -39,6 +39,7 @@ def test_an_answer_carries_the_result_the_link_and_the_picture():
         "result": {"seen": 1},
         "link": "/#/scenes",
         "image": {"mime": "image/jpeg", "data": "AAAA"},
+        "images": [],
     }
 
 
@@ -206,3 +207,28 @@ def test_a_tool_that_is_not_there_can_be_told_from_a_refusal():
     assert missing["ok"] is False and missing["code"] == "unknown_tool"
     wrong = asyncio.run(registry.call("look_at", {"x": 1}, key)).reply
     assert wrong["ok"] is False and "code" not in wrong
+
+
+def test_pictures_require_permission_before_arguments():
+    from armlab.assistant.registry import Picture
+
+    ran = []
+
+    def run(args):
+        ran.append(True)
+        return Answer({}, images=(Picture("image/jpeg", "AAAA", "0.0 s"),))
+
+    registry = Registry([tool(run=run, pictures=True)])
+    assert registry.listed("look")[0]["name"] == "look_around"
+    denied = call(registry, arguments=[])
+    assert (
+        denied["error"]
+        == "Pictures of recordings are switched off for this key. A person can make a key that "
+        "may see them, under Settings, AI apps."
+    )
+    assert not ran
+    allowed = asyncio.run(
+        registry.call("look_around", {}, Key("k", "app", "look", 1.0, True))
+    ).reply
+    assert ran == [True]
+    assert allowed["images"] == [{"mime": "image/jpeg", "data": "AAAA", "label": "0.0 s"}]

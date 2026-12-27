@@ -49,12 +49,14 @@ An AI app is a program outside the browser (see [usage.md](usage.md#connect-an-a
 `/api/assistant/call`, nothing else. A request there with an `Origin` or `Sec-Fetch-Site` header is
 refused with 403: browsers send them, and a page must not use a key. Only the tab with control makes
 and deletes keys. The key is shown once; the agent keeps its SHA-256 digest in
-`<state>/assistant/keys.json`. A deleted key is refused with 401 from the next request on. A
-movement of the simulated arm that its app began ends and the arm stops; any other call that is running is
-finished. If another agent of the same computer deleted it, `arm_stop` can still work
-until this agent reads the file again, because a stop never waits for the disk. One key may have 4 calls
-at once and 60 a minute (429); `arm_stop` is not counted and never waits for other calls. A call that
-moves the simulated arm ends, and the arm stops, when its connection is closed.
+`<state>/assistant/keys.json`. The optional pictures permission allows `episode_look` to return
+pictures of recordings. Old keys have it off. A deleted key is refused with 401 from the next
+request on. A movement of the simulated arm that its app began ends and the arm stops; any other
+call that is running is finished. If another agent of the same computer deleted it, `arm_stop`
+can still work until this agent reads the file again, because a stop never waits for the disk.
+One key may have 4 calls at once and 60 a minute (429); `arm_stop` is not counted and never waits
+for other calls. A call that moves the simulated arm ends, and the arm stops, when its connection
+is closed.
 
 ## Endpoints
 
@@ -138,10 +140,10 @@ moves the simulated arm ends, and the arm stops, when its connection is closed.
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
-| GET | `/api/assistant/tools` | For the key of an AI app: `{instructions, tools: [{name, description, input_schema, access, read_only, destructive, idempotent, open_world}]}`, only the tools this key may use, and guidance for these. `access`: `look` or `act`. The last three are hints with the meaning they have in MCP |
-| POST | `/api/assistant/call` | For the key of an AI app: `{name, arguments}` -> `{ok: true, result, link, image}`. `link` is a place in the panel, `image` is `{mime, data}` in base64; both can be null. What a tool refuses is also 200: `{ok: false, error}`, one sentence that says what to do, with `code: "unknown_tool"` when there is no such tool |
-| GET | `/api/assistant/keys` | `{keys: [{id, name, access, created_at, last_used}]}`, times in seconds since 1970 |
-| POST | `/api/assistant/keys` | `{name, access}` -> `{id, key}`. The only answer that has the key |
+| GET | `/api/assistant/tools` | For the key of an AI app: `{instructions, tools: [{name, description, input_schema, access, read_only, destructive, idempotent, open_world}]}`, only the tools this key may use, and guidance for these. `episode_look` is always there: without the permission it says where a person can give it. `access`: `look` or `act`. The last three are hints with the meaning they have in MCP |
+| POST | `/api/assistant/call` | For the key of an AI app: `{name, arguments}` -> `{ok: true, result, link, image, images}`. `link` is a place in the panel, `image` is `{mime, data}` in base64; both can be null. `images` is a list of `{mime, data, label}` with base64 data, empty when none. What a tool refuses is also 200: `{ok: false, error}`, one sentence that says what to do, with `code: "unknown_tool"` when there is no such tool |
+| GET | `/api/assistant/keys` | `{keys: [{id, name, access, pictures, created_at, last_used}]}`, times in seconds since 1970 |
+| POST | `/api/assistant/keys` | `{name, access, pictures?}` -> `{id, key}`. `pictures` must be boolean, defaults to false. The only answer that has the key |
 | POST | `/api/assistant/keys/{id}/delete` | Delete a key; 404 when it is no longer there |
 | GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
 | GET | `/api/assistant/proposals` | `{proposals: [{id, kind, by, created_at, reason, dataset, dataset_id, steps, batch_size, continue_from, episodes, problem}]}`: what AI apps suggest, newest first, at most 20. `kind` is `training` or `episode_review`; `episodes` count from 1; `problem` says why it cannot be used, or not now |

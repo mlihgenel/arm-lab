@@ -395,3 +395,23 @@ async def test_an_agent_that_hangs_does_not_hold_up_the_start(monkeypatch):
         with pytest.raises(client.AgentError, match="does not answer"):
             await client.Agent().tools()
         assert time.monotonic() - begun < 2
+
+
+def test_recording_pictures_follow_their_labels():
+    from arm_lab_mcp.server import result
+
+    data = {
+        "result": {"episode": 1},
+        "images": [
+            {"mime": "image/jpeg", "data": "AAAA", "label": "0.0 s"},
+            {"mime": "image/jpeg", "data": "BBBB", "label": "1.0 s"},
+        ],
+    }
+    found = result(data, "http://127.0.0.1:8791")
+    assert found.content[1:] == [
+        types.TextContent(text="0.0 s"),
+        types.ImageContent(data="AAAA", mimeType="image/jpeg"),
+        types.TextContent(text="1.0 s"),
+        types.ImageContent(data="BBBB", mimeType="image/jpeg"),
+    ]
+    assert len(result({"result": {}}, "").content) == 1

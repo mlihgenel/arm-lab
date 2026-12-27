@@ -158,6 +158,9 @@ moves arms.
   button does: nothing may stand between somebody who says stop and the arm.
 - **Tools work in four threads of their own**, so an app cannot take those of the panel. Checking a key
   reads memory only, and `arm_stop` runs in the event loop: neither waits for the disk or a slow tool.
+- **Recorded pictures require a separate key permission.** `armlab/stills.py` selects up to eight
+  frames inside one episode in a low-priority child process. It stops when recording starts,
+  and keeps the JPEGs in memory.
 - **Every answer is made field by field**, and every text in it passes `mask_paths`, which takes out the
   folders of arm-lab, the home folder and known kinds of credentials. It cannot know a secret that somebody
   wrote into a name or a note.

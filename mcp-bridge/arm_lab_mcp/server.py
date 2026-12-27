@@ -42,6 +42,9 @@ def result(data, url):
             content.append(types.TextContent(text=url + link))
         if image := data.get("image"):
             content.append(types.ImageContent(data=image["data"], mimeType=image["mime"]))
+        for picture in data.get("images", []):
+            content.append(types.TextContent(text=picture["label"]))
+            content.append(types.ImageContent(data=picture["data"], mimeType=picture["mime"]))
         return types.CallToolResult(content=content, structuredContent=value)
     except (KeyError, TypeError, ValueError):
         raise AgentError(INVALID) from None

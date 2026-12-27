@@ -397,3 +397,28 @@ def test_a_suggestion_does_not_open_the_way_to_a_training(lab, monkeypatch):
     assert (
         panel.post("/api/training/start", json={**body, "approval": found["id"]}).status_code == 400
     )
+
+
+def test_picture_key_permission(lab):
+    panel, _, _ = lab
+    for value in (1, "yes"):
+        assert (
+            panel.post(
+                "/api/assistant/keys", json={"name": "bad", "access": "look", "pictures": value}
+            ).status_code
+            == 400
+        )
+    assert panel.get("/api/assistant/keys").json()["keys"] == []
+    assert (
+        panel.post(
+            "/api/assistant/keys", json={"name": "one", "access": "look", "pictures": True}
+        ).status_code
+        == 200
+    )
+    assert (
+        panel.post("/api/assistant/keys", json={"name": "two", "access": "act"}).status_code == 200
+    )
+    assert {r["name"]: r["pictures"] for r in panel.get("/api/assistant/keys").json()["keys"]} == {
+        "one": True,
+        "two": False,
+    }

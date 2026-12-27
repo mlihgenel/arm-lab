@@ -6,7 +6,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import anyio
@@ -40,12 +40,26 @@ class NoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+ONLY_PICTURES = (
+    "Pictures of recordings are switched off for this key. A person can make a key that "
+    "may see them, under Settings, AI apps."
+)
+
+
+@dataclass(frozen=True)
+class Picture:
+    mime: str
+    data: str
+    label: str
+
+
 @dataclass(frozen=True)
 class Answer:
     result: dict[str, Any]
     link: str | None = None  # where the panel shows it, for example "/#/scenes"
     image: tuple[str, str] | None = None  # its MIME type, and the picture in base64
     note: str = ""  # for the list of calls
+    images: tuple[Picture, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,6 +76,7 @@ class Tool:
     destructive: bool = False  # something that was there before can be lost
     idempotent: bool = False  # the same again changes nothing more
     open_world: bool = False  # it also asks a service on the internet
+    pictures: bool = False  # sends pictures of recordings
 
 
 @dataclass(frozen=True)
@@ -127,7 +142,7 @@ class Registry:
         places = tuple(map(str, (paths.config_dir(), paths.data_dir(), paths.state_dir())))
         try:
             caller.set(key.name)
-            answer = await self._run(name, arguments, key.access)
+            answer = await self._run(name, arguments, key)
         except ToolError as exc:
             why = _hide(str(exc), places)
             note = why if name in self.tools else "There is no such tool."
@@ -141,15 +156,18 @@ class Registry:
             "result": _hide(answer.result, places),
             "link": answer.link,
             "image": answer.image and {"mime": answer.image[0], "data": answer.image[1]},
+            "images": [asdict(picture) for picture in answer.images],
         }
         return Outcome(reply, _hide(answer.note, places))
 
-    async def _run(self, name: str, arguments: Any, access: Access) -> Answer:
+    async def _run(self, name: str, arguments: Any, key: Key) -> Answer:
         tool = self.tools.get(name)
         if tool is None:
             raise UnknownTool(f'There is no tool "{name[:80]}". Ask for the list of tools again.')
-        if tool.access == "act" and access != "act":
+        if tool.access == "act" and key.access != "act":
             raise ToolError(ONLY_LOOK)
+        if tool.pictures and not key.pictures:
+            raise ToolError(ONLY_PICTURES)
         if not isinstance(arguments, dict):
             raise ToolError("The arguments must be an object.")
         try:
