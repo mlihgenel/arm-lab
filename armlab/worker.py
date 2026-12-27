@@ -2770,7 +2770,7 @@ class Worker:
             return self._err(cmd, ErrorCode.UNSUPPORTED, assisted.ONLY_SIM)
         if self._state is State.ESTOP:
             return self._err(cmd, ErrorCode.BUSY, "unlock the arm first")
-        self._assisted.allowed = True
+        self._assisted.allow()
         # Asked last: the tab can close at this very moment, or did while this waited in line.
         if self._clients == 0 or cmd.args.get("panel") != self._assisted.panel:
             self._assisted.allowed = False

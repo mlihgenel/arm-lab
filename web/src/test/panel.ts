@@ -9,7 +9,7 @@ export function status(over: { [K in keyof PanelStatus]?: Partial<PanelStatus[K]
     failure_hint: null, message: null, temp_c: {}, voltage_v: {}, movable: {}, ports: {}, calibration: {}, cameras: {}, job: {},
     camera: { preview: "normal", preview_view: "recorded", preview_stale: false, fps: 30, problem: null },
     rest: { available: true, valid: true, positions: {} }, replay: { id: null },
-    assistant: { allowed: false, moving: null, call: null, ended: null, message: null }, ...over,
+    assistant: { allowed: false, grant: null, moving: null, call: null, ended: null, message: null }, ...over,
   } as PanelStatus;
 }
 export const front = { front: { primary: true, age_ms: 10, problem: null, ready: true, preview_fps: null, source: null, size: null } };

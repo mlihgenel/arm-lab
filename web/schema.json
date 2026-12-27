@@ -167,6 +167,17 @@
           "default": false,
           "type": "boolean"
         },
+        "grant": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "moving": {
           "anyOf": [
             {
@@ -221,6 +232,7 @@
       "type": "object",
       "required": [
         "allowed",
+        "grant",
         "moving",
         "call",
         "ended",

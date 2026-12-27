@@ -150,13 +150,24 @@ moves arms.
 - **What an app must not do is not among the tools.** Moving or connecting a real arm, clearing an
   E-STOP, settings, deleting, uploading, and starting or cancelling a training have no tool. The
   guidance for the model is no protection.
+- **The guidance is short** (`armlab/assistant/instructions.py`): Claude Code cuts it after 4096 characters
+  and does not say so. What only one tool needs stands with that tool; how to build a scene comes with
+  `scene_shapes`. A key that may only look is not told about tools that it does not have.
+- **Hints say what a tool can lose** (`destructive` for replacing a scene and for new places of the objects),
+  and an app may ask you first because of them. `arm_stop` has no such hint although it ends a take, as the
+  button does: nothing may stand between somebody who says stop and the arm.
 - **Tools work in four threads of their own**, so an app cannot take those of the panel. Checking a key
   reads memory only, and `arm_stop` runs in the event loop: neither waits for the disk or a slow tool.
-- **Every answer is made field by field**, and every text in it passes `mask_paths`: no local paths and no
-  credentials.
+- **Every answer is made field by field**, and every text in it passes `mask_paths`, which takes out the
+  folders of arm-lab, the home folder and known kinds of credentials. It cannot know a secret that somebody
+  wrote into a name or a note.
+- **The bridge knows the agent only by its address** on this computer. A program of the same computer that
+  takes this port while arm-lab is off would get the key: it can do no more than the key allows, and the key is
+  deleted in Settings.
 - **Only the control thread decides whether an app may move the arm** (`armlab/assisted.py`), at the moment
   when it carries out the command: the arm is simulated, a person allowed it in the tab that has control,
-  nothing else moves, and nobody pressed Stop since the app looked. A tool that is too late is refused.
+  nothing else moves, nobody pressed Stop since the app looked, and the permission is still the one under
+  which the tool began (`grant`: each time a person switches it on, it gets a new number). A tool that is too late is refused.
   Each step of a tool has an id. When the app goes away, the bridge closes its connection, the tool is
   cancelled, and the control thread stops what that id moves, or refuses it when it still waits in line.
 - **`sim_pick_place` plays a plan and does not improvise.** A process of its own

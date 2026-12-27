@@ -14,6 +14,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+import anyio
 import anyio.to_thread
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from armlab.jobs.manager import JobManager
 
 LINK = "/#/operate"
+THREADS = 4  # of their own, as in registry.py: the panel keeps all of its threads
 ACCEPT_S = 5.0  # for the control thread to take a command
 RESET_S = 5.0
 LOAD_S = 40.0  # a model, until it answers
@@ -101,6 +103,7 @@ class Try:
         if snap.state is not State.IDLE:
             raise ToolError(assisted.BUSY)
         self._runtime, self._stops, self._arm = runtime, snap.stops, snap.generation
+        self._grant = snap.assistant.grant
 
     async def until(
         self, ready: Callable[[StatusSnapshot], bool], seconds: float, late: str
@@ -120,7 +123,8 @@ class Try:
 
     async def ask(self, cmd: C, call: str, /, **args: Any) -> None:
         who = {"name": caller.get(), "call": call}
-        command = Command(type=cmd, args={**args, "assistant": who, "stops": self._stops})
+        known = {"assistant": who, "stops": self._stops, "grant": self._grant}
+        command = Command(type=cmd, args={**args, **known})
         future = asyncio.wrap_future(self._runtime.submit(command))
         try:
             reply = await asyncio.wait_for(future, ACCEPT_S)
@@ -196,6 +200,7 @@ class Moves:
     def __init__(self, runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> None:
         self._runtime, self._jobs, self._planner = runtime, jobs, planner
         self._one = False  # used in the event loop only
+        self._threads = anyio.CapacityLimiter(THREADS)
 
     @contextlib.asynccontextmanager
     async def _begin(self) -> AsyncIterator[Try]:
@@ -210,7 +215,9 @@ class Moves:
     async def _off(self, call: Callable, *args: Any) -> Any:
         """Slow work off the event loop. Whoever goes away does not wait for it."""
         try:
-            return await anyio.to_thread.run_sync(call, *args, abandon_on_cancel=True)
+            return await anyio.to_thread.run_sync(
+                call, *args, abandon_on_cancel=True, limiter=self._threads
+            )
         except ImportError as exc:
             raise ToolError(f"This arm-lab cannot do it: {exc} is not installed.") from None
         except KeyError:
@@ -423,8 +430,8 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
     """``planner``: a ``PlanCheck`` of its own, or what answers in its place."""
     moves = Moves(runtime, jobs, planner)
 
-    def moving(tool: str, description: str, args: type[BaseModel], run: Any) -> Tool:
-        return Tool(tool, description, args, "act", run, read_only=False, moves=True)
+    def moving(tool: str, about: str, args: type[BaseModel], run: Any, **effects: bool) -> Tool:
+        return Tool(tool, about, args, "act", run, read_only=False, moves=True, **effects)
 
     return [
         Tool(
@@ -439,24 +446,32 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
         moving(
             "sim_reset",
             "Put the simulated objects in new places, as at the start of an episode. The arm "
-            "does not move.",
+            "does not move. How they lie now is lost.",
             NoArgs,
             moves.reset,
+            destructive=True,
         ),
-        moving("sim_home", "Move the simulated arm to its rest pose.", NoArgs, moves.home),
+        moving(
+            "sim_home",
+            "Move the simulated arm to its rest pose.",
+            NoArgs,
+            moves.home,
+            idempotent=True,
+        ),
         moving(
             "sim_pick_place",
             "Let the simulated arm take an object and put it in a container. The movement is "
             "worked out and tried in the physics first; when none works, it says why and the arm "
             "stays still. This is no trained model. Answers when the arm is still again, after "
-            "10 to 40 seconds.",
+            "10 to 40 seconds. ended: done only says that the movement is over; object_in_place "
+            "says whether it worked.",
             PickPlace,
             moves.pick_place,
         ),
         moving(
             "sim_replay",
             "Play a recorded episode on the simulated arm, also one of a real arm. In another "
-            "scene only the arm moves. Answers when it is over.",
+            "scene only the arm moves. At most 90 seconds long. Answers when it is over.",
             Replay,
             moves.replay,
         ),

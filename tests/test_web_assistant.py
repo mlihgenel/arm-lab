@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -13,7 +14,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from armlab.assistant.keys import KeyStore
-from armlab.assistant.registry import Answer, NoArgs, Tool
+from armlab.assistant.registry import Answer, NoArgs, Tool, caller
 from armlab.jobs.manager import JobManager
 from armlab.web import assistant
 from armlab.web.app import create_app
@@ -229,6 +230,35 @@ def test_stop_answers_while_other_calls_hang(monkeypatch):
         assert call(client, with_key, "arm_status").status_code == 200
 
 
+def test_the_instructions_arrive_whole(lab):
+    """Claude Code cuts what is longer than 4096 characters, without a word. After a cold start the
+    bridge puts them behind the description of the first tool, where the same limit holds."""
+    panel, outside, _ = lab
+    for number, access in enumerate(("look", "act")):
+        listed = outside.get(TOOLS, headers=key(panel, f"app {number}", access)).json()
+        first = listed["tools"][0]["description"]
+        assert len(first) + 2 + len(listed["instructions"]) <= 4096
+        assert all(len(tool["description"]) <= 1024 for tool in listed["tools"])
+        names = {tool["name"] for tool in listed["tools"]}
+        told = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", listed["instructions"]))
+        every = set(outside.app.state.assistant.registry.tools)
+        assert (told & every) <= names  # nothing about a tool that this key does not have
+
+
+def test_the_bridge_waits_longer_than_every_tool_takes():
+    """Otherwise it gives up while the agent still works, and the app asks again."""
+    from armlab.assistant import moves
+    from armlab.web.mergecheck import MergeCheck
+    from armlab.web.scenechecks import SceneCheck
+
+    source = Path(__file__).parents[1] / "mcp-bridge" / "arm_lab_mcp" / "client.py"
+    waits = int(re.search(r"^ANSWER_TIMEOUT = (\d+)", source.read_text("utf-8"), re.M)[1])
+    model = moves.LOAD_S + moves.HOME_S + moves.LONGEST_RUN_S + moves.MORE_S
+    episode = moves.HOME_S + moves.LONGEST_EPISODE_S + moves.MORE_S
+    checks = (MergeCheck.TIMEOUT_S, SceneCheck.TIMEOUT_S, moves.PlanCheck.TIMEOUT_S + episode)
+    assert waits >= max(model, *checks) + 15
+
+
 @pytest.mark.parametrize("moves", [True, False])
 def test_only_what_moves_the_arm_ends_when_the_app_goes_away(moves):
     """Over a real connection: the test client of FastAPI cannot leave in the middle."""
@@ -267,6 +297,64 @@ def test_only_what_moves_the_arm_ends_when_the_app_goes_away(moves):
     finally:
         server.should_exit = True
         thread.join(5)
+
+
+def test_deleting_a_key_ends_what_its_app_moves(lab):
+    """And nothing of another app."""
+    panel, outside, _ = lab
+    began, ended = threading.Semaphore(0), []
+
+    async def run(args):
+        began.release()
+        try:
+            await asyncio.sleep(1.5)
+        except asyncio.CancelledError:
+            ended.append(caller.get())
+            raise
+        return Answer({})
+
+    here = outside.app.state.assistant
+    here.registry.tools["slow"] = Tool("slow", "", NoArgs, "act", run, moves=True)
+    keys = [key(panel, name, "act") for name in ("Claude", "Codex")]
+    replies = [None, None]
+
+    def ask(i):
+        replies[i] = call(outside, keys[i], "slow")
+
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(2)]
+    for thread in threads:
+        thread.start()
+        assert began.acquire(timeout=5)
+    row = next(row for row in here.keys.list() if row.name == "Claude")
+    assert panel.post(f"/api/assistant/keys/{row.id}/delete").status_code == 200
+    for thread in threads:
+        thread.join(5)
+    assert ended == ["Claude"]
+    assert replies[0].json()["ok"] is False and replies[1].json()["ok"] is True
+
+
+def test_a_key_deleted_right_after_it_was_checked_moves_nothing(lab, monkeypatch):
+    panel, outside, _ = lab
+    moved = []
+
+    async def run(args):
+        await asyncio.sleep(0.5)
+        moved.append(True)
+        return Answer({})
+
+    here = outside.app.state.assistant
+    here.registry.tools["slow"] = Tool("slow", "", NoArgs, "act", run, moves=True)
+    secret = key(panel, "Claude", "act")
+    still_there = here.keys.still_there
+
+    def deleted_meanwhile(found):
+        there = still_there(found)
+        assert panel.post(f"/api/assistant/keys/{found.id}/delete").status_code == 200
+        return there
+
+    monkeypatch.setattr(here.keys, "still_there", deleted_meanwhile)
+    assert call(outside, secret, "slow").json()["ok"] is False
+    assert moved == []
 
 
 # ------------------------------------------------------------------ suggestions

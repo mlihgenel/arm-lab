@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import defaultdict
 from collections.abc import Coroutine
 from typing import Any
 
@@ -31,6 +32,7 @@ TOOLS, CALL = "/api/assistant/tools", "/api/assistant/call"
 PATHS = frozenset({TOOLS, CALL})
 _NO_STORE = {"Cache-Control": "no-store"}
 GONE = "The app went away, so it was ended."
+DELETED = "Its key was deleted, so it was ended."
 NO_KEY = "This key does not work here. A person can make one in the panel, under Settings, AI apps."
 
 
@@ -69,20 +71,25 @@ def make_tools(
     ]
 
 
-async def _while_there(request: Request, work: Coroutine[Any, Any, Outcome]) -> Outcome:
-    """Cancel ``work`` as soon as the program that asked closes the connection."""
+async def _while_there(
+    request: Request, work: Coroutine[Any, Any, Outcome], deleted: asyncio.Event
+) -> Outcome:
+    """Cancel ``work`` as soon as the program that asked closes the connection or loses its key."""
     task, gone = asyncio.ensure_future(work), asyncio.ensure_future(request.receive())
+    lost = asyncio.ensure_future(deleted.wait())
     try:
-        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({task, gone, lost}, return_when=asyncio.FIRST_COMPLETED)
         if not task.done():
             task.cancel()
             await asyncio.wait({task})
         if task.cancelled():
-            return Outcome({"ok": False, "error": GONE}, GONE)
+            why = DELETED if deleted.is_set() else GONE
+            return Outcome({"ok": False, "error": why}, why)
         return task.result()
     finally:
         task.cancel()
         gone.cancel()
+        lost.cancel()
 
 
 class Assistant:
@@ -99,6 +106,7 @@ class Assistant:
             make_tools(runtime, jobs, scene_check, planner, merger, self.proposals)
         )
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
+        self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
         self._told: set[str] = set()  # keys whose too many calls are noted already
 
     def close(self) -> None:
@@ -139,15 +147,27 @@ class Assistant:
                 reply.background = BackgroundTask(self.calls.add, key, _named(tool), False, why)
             return reply
         self._told.discard(key.id)
+        deleted = asyncio.Event()
+        self._running[key.id].add(deleted)  # before the check: a deletion after it is noticed
         try:
             if (refused := await self.deleted(key)) is not None:
                 return refused
+            if deleted.is_set():
+                return _refuse(NO_KEY, 401)
             work = self.registry.call(name, arguments, key)
             moving = tool is not None and tool.moves
-            outcome = await (_while_there(request, work) if moving else work)
+            outcome = await (_while_there(request, work, deleted) if moving else work)
         finally:
+            self._running[key.id].discard(deleted)
+            if not self._running[key.id]:
+                del self._running[key.id]
             self.limits.leave(key.id)
         return self._answer(key, _named(tool), outcome)
+
+    def end(self, key_id: str) -> None:
+        """What an app moves ends with its key. In the event loop."""
+        for deleted in self._running.get(key_id, ()):
+            deleted.set()
 
     def _answer(self, key: Key, tool: str, outcome: Outcome) -> Response:
         ok = outcome.reply["ok"]
@@ -169,7 +189,10 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         if (refused := await here.deleted(key)) is not None:
             return refused
         return _reply(
-            {"instructions": instructions.TEXT, "tools": here.registry.listed(key.access)}
+            {
+                "instructions": instructions.text(key.access),
+                "tools": here.registry.listed(key.access),
+            }
         )
 
     @app.post(CALL)
@@ -224,6 +247,7 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         except OSError as exc:
             why = f"The key could not be deleted: {exc.strerror or 'disk error'}. It still works."
             return _refuse(why, 500)
+        here.end(key_id)
         return _reply({"ok": True}) if gone else _refuse("This key is no longer there.", 404)
 
     @app.get("/api/assistant/calls")

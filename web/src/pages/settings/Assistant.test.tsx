@@ -41,6 +41,27 @@ test("only the open page holds the key and the three connection recipes", async 
   expect(document.body.textContent).not.toContain(key);
 });
 
+test("what the provider may receive stands there before a key is made", async () => {
+  const user = userEvent.setup();
+  render(<Settings open="assistant" />);
+  await screen.findByLabelText("Key name");
+  for (const word of [/names and tasks of datasets/, /training logs/, /costs/, /notes of tries/, /pictures of simulated scenes/])
+    expect(document.body.textContent).toMatch(word);
+  await user.click(screen.getByRole("radio", { name: "Look and act" }));
+  expect(document.body.textContent).toMatch(/leave suggestions/);
+});
+
+test("a released agent gets the bridge of its own version", async () => {
+  resetPanel({ versions: { agent: "0.3.0" } });
+  const user = userEvent.setup();
+  render(<Settings open="assistant" />);
+  await user.type(await screen.findByLabelText("Key name"), "Office");
+  await user.click(screen.getByRole("button", { name: "Make a key" }));
+  expect(await screen.findByText(/arm-lab@v0\.3\.0#subdirectory=mcp-bridge/)).toBeTruthy();
+  await user.click(screen.getByRole("radio", { name: "Codex" }));
+  expect(screen.getByText(/tool_timeout_sec = 330/)).toBeTruthy();
+});
+
 test("a viewer cannot change keys, an operator must confirm deletion", async () => {
   resetPanel({ operator: false });
   const user = userEvent.setup();

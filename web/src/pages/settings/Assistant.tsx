@@ -1,16 +1,20 @@
 import { useState } from "react";
 import { deleteKey, makeKey, useAssistantList, type Access, type AppKey } from "../../state/assistant";
+import { useStatus } from "../../state/panel";
 import { text } from "../../text/en";
 import { Button, Dialog, Field, Panel, Segmented } from "../../ui";
 import css from "./Settings.module.css";
 
 const words = text.settings.assistant;
-const source = "git+https://github.com/mlihgenel/arm-lab#subdirectory=mcp-bridge";
-const launch = `uvx --from "${source}" arm-lab-mcp`;
+/** The bridge of this version. What is between two versions has no tag: then the newest. */
+const from = (version: string) =>
+  `git+https://github.com/mlihgenel/arm-lab${/^\d+\.\d+\.\d+$/.test(version) ? `@v${version}` : ""}#subdirectory=mcp-bridge`;
 
 function Connection({ secret, hide }: { secret: string; hide: () => void }) {
   const [app, choose] = useState<"claude" | "codex" | "desktop">("claude");
   const [feedback, setFeedback] = useState("");
+  const source = from(useStatus((status) => status.versions?.agent ?? "", ""));
+  const launch = `uvx --from "${source}" arm-lab-mcp`;
   const env = { ARMLAB_KEY: secret, ARMLAB_URL: location.origin };
   const recipe = {
     claude: `claude mcp add arm-lab --scope user -e ARMLAB_KEY=${secret} -e ARMLAB_URL=${location.origin} -- ${launch}`,
@@ -27,6 +31,7 @@ function Connection({ secret, hide }: { secret: string; hide: () => void }) {
       options={[{ value: "claude", label: words.claude }, { value: "codex", label: words.codex }, { value: "desktop", label: words.desktop }]} />
     <p className={css.hint}>{app === "desktop" ? words.config : words.terminal}</p>
     <div className={css.note}><code className={css.path} style={{ whiteSpace: "pre-wrap" }}>{recipe}</code></div>
+    {app === "codex" && <p className={css.hint}>{words.patience}</p>}
     <div className={css.row}>
       <Button variant="primary" onClick={() => void copy()}>{words.copy}</Button>
       <Button onClick={hide}>{words.done}</Button>

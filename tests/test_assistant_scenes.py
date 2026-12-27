@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from armlab.assistant import instructions, scenes
+from armlab.assistant import scenes
 from armlab.assistant.keys import Key
 from armlab.assistant.registry import Registry
 from armlab.jobs.manager import Refused
@@ -359,8 +359,10 @@ def test_a_damaged_list_of_makers_does_not_matter(lab, store, text):
     assert json.loads((store.folder / scenes.MADE).read_text(encoding="utf-8"))["two"]
 
 
-def test_the_guidance_knows_every_kind_of_problem():
+def test_the_guidance_knows_every_kind_of_problem(lab):
+    """It comes with scene_shapes: apps cut long instructions, and never cut an answer this size."""
     source = (Path(scenefile.__file__).parent / "scenecheck.py").read_text(encoding="utf-8")
     codes = set(re.findall(r'_problem\(\s*"([a-z]+)"', source))
     assert len(codes) >= 8
-    assert {code for code in codes if f"- {code}:" not in instructions.TEXT} == set()
+    guide = lab[0]("scene_shapes")["result"]["what_a_check_says"]
+    assert codes - guide.keys() == set()

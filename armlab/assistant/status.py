@@ -142,11 +142,14 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         Tool(
             "arm_stop",
             "Stop every movement now, also a recording or a trained model. The arm holds still "
-            "where it is. Always allowed. This is not the emergency stop.",
+            "where it is. Always allowed. This is not the emergency stop. A take that a person is "
+            "recording is discarded: only call this when somebody wants a stop or for what you "
+            "began.",
             NoArgs,
             "look",
             arm_stop,
             read_only=False,
+            idempotent=True,
             unlimited=True,
         ),
     ]

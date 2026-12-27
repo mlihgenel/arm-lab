@@ -460,3 +460,40 @@ def test_where_an_object_ended_up_is_read_once(lab, monkeypatch):
     monkeypatch.setattr(moves.Moves, "_table", count)
     assert lab.result("sim_pick_place", into="bin")["object_in_place"] is False
     assert read.count("done") == 1
+
+
+@pytest.mark.parametrize("how", ["switched off", "panel closed"])
+def test_a_way_that_was_looked_for_under_an_older_permission_is_not_played(lab, how):
+    async def both():
+        lab.planner.wait.clear()
+        asked = asyncio.ensure_future(lab.acall("sim_pick_place"))
+        while not lab.planner.asked:
+            await asyncio.sleep(0.02)
+        if how == "switched off":
+            await asyncio.to_thread(lab.rig.cmd, C.ASSISTANT_ALLOW, on=False)
+        else:
+            lab.worker.set_clients(0)
+            lab.worker.set_clients(1)
+        await asyncio.to_thread(lab.allow)
+        lab.planner.wait.set()
+        return await asked
+
+    assert asyncio.run(both())["error"] == assisted.OTHER_GRANT
+    snap = lab.runtime.snapshot()
+    assert snap.state is State.IDLE and snap.assistant.call is None
+    assert lab.result("sim_pick_place")["ended"] == "done"  # what is asked for now goes
+
+
+def test_the_threads_of_the_panel_stay_free(lab, monkeypatch):
+    """However many tools of AI apps wait for something slow."""
+    seen = []
+    real = moves.anyio.to_thread.run_sync
+
+    async def run_sync(*args, **kwargs):
+        seen.append(kwargs.get("limiter"))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(moves.anyio.to_thread, "run_sync", run_sync)
+    lab.result("sim_scene_now")
+    own = [limiter for limiter in seen if limiter is not None]
+    assert len(own) == len(seen) and seen

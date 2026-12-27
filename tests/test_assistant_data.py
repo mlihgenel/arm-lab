@@ -88,7 +88,7 @@ def test_a_dataset_has_exactly_these_fields(lab):
     (row,) = lab.ask("dataset_list")["datasets"]
     assert row.keys() == set(
         "name task source episodes minutes fps cameras created_at recording problems warnings "
-        "episodes_with_timing_problems successes scene uploaded merged_from".split()
+        "timing_problems successes scene uploaded merged_from".split()
     )
     assert (row["name"], row["episodes"], row["fps"]) == ("pens", 3, 30)
     assert row["cameras"] == ["front", "wrist"] and row["uploaded"] is False
@@ -98,10 +98,10 @@ def test_a_dataset_has_exactly_these_fields(lab):
 def test_episodes_are_counted_from_one_as_in_the_panel(lab):
     make_dataset(lab.sets / "pens")
     (row,) = lab.ask("dataset_list")["datasets"]
-    assert row["episodes_with_timing_problems"] == [2]
+    assert row["timing_problems"] == 1
     found = lab.ask("dataset_episodes", dataset="pens")
     assert [e["episode"] for e in found["episodes"]] == [1, 2, 3]
-    assert found["with_problems"] == {"timing": [2]}
+    assert found["with_problems"] == {"timing": {"count": 1, "first": [2]}}
 
 
 def test_the_episodes_come_in_pages_and_the_problems_of_all_at_once(lab):
@@ -118,11 +118,23 @@ def test_the_episodes_come_in_pages_and_the_problems_of_all_at_once(lab):
     first = lab.ask("dataset_episodes", dataset="pens")
     assert (first["total"], first["page"], first["pages"]) == (30, 1, 2)
     assert len(first["episodes"]) == data.PAGE == 25
-    assert first["with_problems"] == {"gripper_still": [4, 29], "arm_still": [29]}
+    assert first["with_problems"] == {
+        "gripper_still": {"count": 2, "first": [4, 29]},
+        "arm_still": {"count": 1, "first": [29]},
+    }
     second = lab.ask("dataset_episodes", dataset="pens", page=2)
     assert [e["episode"] for e in second["episodes"]] == [26, 27, 28, 29, 30]
     assert "2 pages" in lab.refused("dataset_episodes", dataset="pens", page=3)
     assert first["seconds"] == {"shortest": 0.2, "median": 0.2, "longest": 0.2}
+
+
+def test_a_large_dataset_full_of_problems_has_a_short_answer(lab):
+    """An app pays for every number, and gets the page again and again."""
+    root = make_dataset(lab.sets / "many", lengths=(2,) * 120)
+    still = [{"index": i, "still_joints": ["gripper.pos"]} for i in range(120)]
+    note_in(root, episodes=still, source="real")
+    told = lab.ask("dataset_episodes", dataset="many")["with_problems"]["gripper_still"]
+    assert told["count"] == 120 and told["first"] == list(range(1, data.FIRST + 1))
 
 
 def test_what_was_not_noted_is_not_known(lab):

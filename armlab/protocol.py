@@ -243,6 +243,7 @@ class AssistantStatus(BaseModel):
     # A person allows it with `assistant_allow`. It ends when their tab gives up control or closes,
     # at an emergency stop, when a try of an evaluation round starts and with another arm.
     allowed: bool = False
+    grant: int | None = None  # which permission this is, or was: each one has a number of its own
     moving: str | None = None  # the name of the AI app that moves the arm now
     call: str | None = None  # the call that moved it last
     ended: Literal["done", "stop", "estop", "problem"] | None = None  # how that ended

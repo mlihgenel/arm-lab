@@ -49,8 +49,9 @@ An AI app is a program outside the browser (see [usage.md](usage.md#connect-an-a
 `/api/assistant/call`, nothing else. A request there with an `Origin` or `Sec-Fetch-Site` header is
 refused with 403: browsers send them, and a page must not use a key. Only the tab with control makes
 and deletes keys. The key is shown once; the agent keeps its SHA-256 digest in
-`<state>/assistant/keys.json`. A deleted key is refused with 401 from the next request on; a call that
-is already running ends. If another agent of the same computer deleted it, `arm_stop` can still work
+`<state>/assistant/keys.json`. A deleted key is refused with 401 from the next request on. A
+movement of the simulated arm that its app began ends and the arm stops; any other call that is running is
+finished. If another agent of the same computer deleted it, `arm_stop` can still work
 until this agent reads the file again, because a stop never waits for the disk. One key may have 4 calls
 at once and 60 a minute (429); `arm_stop` is not counted and never waits for other calls. A call that
 moves the simulated arm ends, and the arm stops, when its connection is closed.
@@ -137,8 +138,8 @@ moves the simulated arm ends, and the arm stops, when its connection is closed.
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
-| GET | `/api/assistant/tools` | For the key of an AI app: `{instructions, tools: [{name, description, input_schema, access, read_only}]}`, only the tools this key may use. `access`: `look` or `act` |
-| POST | `/api/assistant/call` | For the key of an AI app: `{name, arguments}` -> `{ok: true, result, link, image}`. `link` is a place in the panel, `image` is `{mime, data}` in base64; both can be null. What a tool refuses is also 200: `{ok: false, error}`, one sentence that says what to do |
+| GET | `/api/assistant/tools` | For the key of an AI app: `{instructions, tools: [{name, description, input_schema, access, read_only, destructive, idempotent, open_world}]}`, only the tools this key may use, and guidance for these. `access`: `look` or `act`. The last three are hints with the meaning they have in MCP |
+| POST | `/api/assistant/call` | For the key of an AI app: `{name, arguments}` -> `{ok: true, result, link, image}`. `link` is a place in the panel, `image` is `{mime, data}` in base64; both can be null. What a tool refuses is also 200: `{ok: false, error}`, one sentence that says what to do, with `code: "unknown_tool"` when there is no such tool |
 | GET | `/api/assistant/keys` | `{keys: [{id, name, access, created_at, last_used}]}`, times in seconds since 1970 |
 | POST | `/api/assistant/keys` | `{name, access}` -> `{id, key}`. The only answer that has the key |
 | POST | `/api/assistant/keys/{id}/delete` | Delete a key; 404 when it is no longer there |
@@ -370,7 +371,8 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   sees itself. Recordings and models always get the pictures of the simulation. Both are `null` for a real camera.
 - `movable` has the lowest and highest value of each joint that `sim_joints` takes; empty while
   disconnected and with a real arm.
-- `assistant`: `allowed` (a person lets AI apps move the simulated arm), `moving` (the name of the app that
+- `assistant`: `allowed` (a person lets AI apps move the simulated arm), `grant` (the number of this
+  permission; each new one has another), `moving` (the name of the app that
   moves it now, or null), and of the last movement of one its `call`, how it `ended` (`done`, `stop`,
   `estop`, `problem`) and a `message`. `policy.attempt_by` names the app that started the last run of a model.
 - `leader_missing` is true while the simulated arm is connected without the leader arm of its device,

@@ -6,6 +6,7 @@ arm moves, its speed, its limits and the emergency stop are not decided here."""
 
 from __future__ import annotations
 
+import itertools
 from collections import deque
 from typing import Any, Literal
 
@@ -32,6 +33,10 @@ NOT_ALLOWED = (
     "No person has allowed this. Ask them to connect the simulated arm and to switch on "
     '"Let AI apps move the simulated arm" on the Operate page.'
 )
+OTHER_GRANT = (
+    "The permission was taken back after you began, and given again. Ask the person before you go "
+    "on."
+)
 STOPPED = "The arm was stopped after you looked. Ask the person before you go on."
 ASK_FIRST = "A person pressed Stop just now. Ask them before the arm moves again."
 BUSY = "The arm is busy, and a person goes first. Look at arm_status and try again later."
@@ -41,12 +46,15 @@ MOVED = "The arm or an object was moved meanwhile. Look again and repeat it."
 NO_PANEL = "The panel that allowed it was closed or lost its connection."
 WITHDRAWN = "The person took the permission back."
 
+_grants = itertools.count(1)  # of the whole process: the guard of another arm goes on counting
+
 Ended = Literal["done", "stop", "estop", "problem"]
 
 
 class Assisted:
     def __init__(self) -> None:
         self.allowed = False  # other threads only take it back
+        self.grant: int | None = None  # which permission it is: what began under another is over
         self.panel = 0  # how often the panel with control was gone; only its thread counts
         self._name: str | None = None  # who moves the arm now
         self._call: str | None = None  # the last call that moved it
@@ -73,6 +81,8 @@ class Assisted:
             return UNKNOWN
         if not self.allowed or clients == 0:
             return NOT_ALLOWED
+        if self.grant is None or args.get("grant") != self.grant:
+            return OTHER_GRANT
         if type(args.get("stops")) is not int or args["stops"] != stops:
             return STOPPED
         if who["call"] in self._gone:
@@ -82,6 +92,11 @@ class Assisted:
         if state is not State.IDLE:
             return BUSY
         return NO_ROUND if args.get("trial") is not None else None
+
+    def allow(self) -> None:
+        if not self.allowed:
+            self.grant = next(_grants)
+        self.allowed = True
 
     def person_stopped(self, now: float, *, emergency: bool) -> None:
         self._person_stopped = now
@@ -140,6 +155,7 @@ class Assisted:
     def status(self) -> AssistantStatus:
         return AssistantStatus(
             allowed=self.allowed,
+            grant=self.grant,
             moving=self._name,
             call=self._call,
             ended=self._ended,

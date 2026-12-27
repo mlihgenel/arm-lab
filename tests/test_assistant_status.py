@@ -195,6 +195,15 @@ def test_the_tools_are_exactly_these():
         "propose_training",
         "propose_episode_review",
     ]
+    # What may ask the person first. Stop is not among them although it ends a take, as the button
+    # does: nothing may stand between somebody who says stop and the arm.
+    assert [tool.name for tool in tools if tool.destructive] == ["scene_save", "sim_reset"]
+    assert [tool.name for tool in tools if tool.idempotent and not tool.read_only] == [
+        "arm_stop",
+        "sim_home",
+    ]
+    assert [tool.name for tool in tools if tool.open_world] == ["training_list", "training_log"]
+    assert "discarded" in next(tool.description for tool in tools if tool.name == "arm_stop")
     # Each one that moves the arm ends when the app that asked goes away.
     assert [tool.name for tool in tools if tool.moves] == [
         tool.name for tool in tools if tool.name.startswith("sim_") and tool.access == "act"

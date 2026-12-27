@@ -29,6 +29,12 @@ ONLY_LOOK = "This key may only look. A person can make one that may act, under S
 class ToolError(Exception):
     """Why a tool did not do it and what to do now, in one sentence for the model."""
 
+    code: str | None = None  # for the program between, when it has to tell this one from others
+
+
+class UnknownTool(ToolError):
+    code = "unknown_tool"
+
 
 class NoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -52,6 +58,10 @@ class Tool:
     read_only: bool = True
     unlimited: bool = False  # not counted and never made to wait: only for Stop
     moves: bool = False  # ends when the app that asked goes away
+    # Hints with which an app may decide whether it asks the person first. They protect nothing.
+    destructive: bool = False  # something that was there before can be lost
+    idempotent: bool = False  # the same again changes nothing more
+    open_world: bool = False  # it also asks a service on the internet
 
 
 @dataclass(frozen=True)
@@ -89,7 +99,11 @@ def _hide(value: Any, places: tuple[str, ...]) -> Any:
 
 class Registry:
     def __init__(self, tools: Iterable[Tool]) -> None:
-        self.tools = {tool.name: tool for tool in tools}
+        self.tools: dict[str, Tool] = {}
+        for tool in tools:
+            if tool.name in self.tools:
+                raise ValueError(f"two tools are called {tool.name}")
+            self.tools[tool.name] = tool
         self._threads = anyio.CapacityLimiter(THREADS)
 
     def listed(self, access: Access) -> list[dict[str, Any]]:
@@ -100,6 +114,9 @@ class Registry:
                 "input_schema": _schema(tool.args),
                 "access": tool.access,
                 "read_only": tool.read_only,
+                "destructive": tool.destructive,
+                "idempotent": tool.read_only or tool.idempotent,
+                "open_world": tool.open_world,
             }
             for tool in self.tools.values()
             if access == "act" or tool.access == "look"
@@ -114,7 +131,8 @@ class Registry:
         except ToolError as exc:
             why = _hide(str(exc), places)
             note = why if name in self.tools else "There is no such tool."
-            return Outcome({"ok": False, "error": why}, note)
+            code = {} if exc.code is None else {"code": exc.code}
+            return Outcome({"ok": False, "error": why, **code}, note)
         except Exception:
             log.exception("the tool %r of an AI app failed", name)
             return Outcome({"ok": False, "error": FAILED}, FAILED)
@@ -129,7 +147,7 @@ class Registry:
     async def _run(self, name: str, arguments: Any, access: Access) -> Answer:
         tool = self.tools.get(name)
         if tool is None:
-            raise ToolError(f'There is no tool "{name[:80]}". Ask for the list of tools again.')
+            raise UnknownTool(f'There is no tool "{name[:80]}". Ask for the list of tools again.')
         if tool.access == "act" and access != "act":
             raise ToolError(ONLY_LOOK)
         if not isinstance(arguments, dict):

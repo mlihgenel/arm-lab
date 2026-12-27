@@ -301,6 +301,7 @@ export interface ReplayStatus {
  */
 export interface AssistantStatus {
   allowed: boolean;
+  grant: number | null;
   moving: string | null;
   call: string | null;
   ended: ("done" | "stop" | "estop" | "problem") | null;

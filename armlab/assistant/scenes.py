@@ -173,9 +173,45 @@ class Save(Draft):
     )
 
 
+STEPS = [
+    "Write the whole scene and call scene_check. An object need not be a ready-made shape: build a "
+    "key, a tool, a letter or a toy from parts, as simple as they can be to still look like it.",
+    "Look at the picture of the check: below the scene it shows each object of parts from near. Is "
+    "it what the person asked for, and is every part in its place? A wrong turn is easy to see.",
+    "Correct what blocks and check again, at most 5 times. If the same problem is still there "
+    "after two corrections, stop and ask the person, and tell them where the arm does reach.",
+    "Tell the person when you changed something that they asked for, such as a size, and why.",
+    "Save it with scene_save under a new name; a key that may only look cannot. Ask before you "
+    "replace a scene that is there.",
+    "Say where it is: the person chooses it on the Operate page and records with the leader arm.",
+]
+CHECK_SAYS = {
+    "overlap": "Things stand in each other, over the edge, or where the arm rests. Move the "
+    "container 3 to 5 cm away, or make the start area larger.",
+    "settle": "It moves or falls over by itself. Make it lower or wider.",
+    "reach": "The arm does not get to all of the start area. Move the area into reachable_x_m and "
+    "reachable_y_m, then make it smaller.",
+    "grip": "It cannot be lifted. Give it a part that is less than 0.05 wide and at least 0.008 "
+    "high, near its middle, with room beside it for the fingers.",
+    "apart": "Some parts of an object do not touch the others. It does not block. Move them "
+    "together, unless it is meant.",
+    "target": "The arm does not get over the container. Move it closer or make it lower.",
+    "fit": "The object does not fit in the container. Make the container larger, then the object "
+    "smaller.",
+    "visible": "The camera hardly sees it. It does not block. Offer the view from the side or the "
+    "top.",
+    "light": "The pictures are too dark or too bright. It does not block. Change level or around.",
+    "pictures": "This computer could not make pictures. Tell the person and leave the scene as it "
+    "is.",
+    "speed": "This computer may be too slow for it. Tell the person and leave the scene as it is.",
+}
+
+
 def _shapes() -> dict[str, Any]:
     middle_x, middle_y, _ = scene.TABLE_POS
     return {
+        "steps": STEPS,
+        "what_a_check_says": CHECK_SAYS,
         "units": "Metres, kilograms and degrees. x goes away from the arm, y to its left, and the "
         "arm stands at x 0. A size is [x, y, z].",
         "objects": {
@@ -388,8 +424,8 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
     return [
         Tool(
             "scene_shapes",
-            "What a simulated scene can have: shapes, sizes, limits, places, and a whole example. "
-            "Read it before you build one.",
+            "How to build a simulated scene: the steps, what the problems of a check mean, shapes, "
+            "sizes, limits, places, and a whole example. Read it once before you build one.",
             NoArgs,
             "look",
             shapes,
@@ -427,5 +463,6 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
             "act",
             save,
             read_only=False,
+            destructive=True,
         ),
     ]

@@ -46,7 +46,9 @@ def allow(rig, on=True):
 
 def ask(rig, command, call="c1", **args):
     """The way the tools send a command."""
-    values = {"assistant": {"name": "Claude", "call": call}, "stops": rig.snap().stops}
+    snap = rig.snap()
+    who = {"name": "Claude", "call": call}
+    values = {"assistant": who, "stops": snap.stops, "grant": snap.assistant.grant}
     return rig.cmd(command, **{**values, **args})
 
 
@@ -160,7 +162,9 @@ def test_a_command_must_say_how_many_stops_it_knows(rig):
     allow(rig)
     commands = every_command(rig)
     for command, args in commands:
-        assert why(rig.cmd(command, assistant=ASKED, **args)) == assisted.STOPPED
+        grant = rig.snap().assistant.grant
+        reply = rig.cmd(command, assistant=ASKED, grant=grant, **args)
+        assert why(reply) == assisted.STOPPED
         assert why(ask(rig, command, stops=True, **args)) == assisted.STOPPED
         assert why(ask(rig, command, stops=rig.snap().stops - 1, **args)) == assisted.STOPPED
     assert rig.snap().state is State.IDLE
@@ -399,9 +403,9 @@ def test_its_runs_are_no_tries_of_an_evaluation_round(rig):
 def test_a_permission_without_a_panel_is_worth_nothing():
     """It goes with the panel anyway; this holds if the two ever come apart."""
     guard = assisted.Assisted()
-    guard.allowed = True
+    guard.allow()
     now = {"state": State.IDLE, "stops": 0, "now": 100.0}
-    args = {"assistant": ASKED, "stops": 0}
+    args = {"assistant": ASKED, "stops": 0, "grant": guard.grant}
     assert guard.refusal(C.REST_GO, args, clients=1, **now) is None
     assert guard.refusal(C.REST_GO, args, clients=0, **now) == assisted.NOT_ALLOWED
 
@@ -486,3 +490,27 @@ def held(rig):
     finally:
         rig.worker._process_fast = step
         go.set()
+
+
+def test_a_permission_is_only_good_for_what_was_asked_under_it(rig):
+    """Taken back and given again: what an app began under the first one does not go on."""
+    allow(rig)
+    first = rig.snap().assistant.grant
+    allow(rig)
+    assert rig.snap().assistant.grant == first  # given twice, never taken back
+    allow(rig, on=False)
+    allow(rig)
+    assert rig.snap().assistant.grant != first
+    for command, args in every_command(rig):
+        assert why(ask(rig, command, **args, grant=first)) == assisted.OTHER_GRANT
+        assert why(ask(rig, command, **args, grant=None)) == assisted.OTHER_GRANT
+    assert rig.snap().state is State.IDLE
+    assert isinstance(ask(rig, C.SIM_PLAY, plan=plan(rig)), Ack)
+
+
+def test_two_agents_or_arms_never_give_the_same_permission():
+    """Another arm has another guard: a number that began at one again would open the new one."""
+    one, two = assisted.Assisted(), assisted.Assisted()
+    one.allow()
+    two.allow()
+    assert one.grant != two.grant

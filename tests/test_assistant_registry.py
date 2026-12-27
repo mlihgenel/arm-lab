@@ -52,6 +52,9 @@ def test_a_key_that_may_look_is_shown_and_given_only_those_tools():
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
         "access": "look",
         "read_only": True,
+        "destructive": False,
+        "idempotent": True,
+        "open_world": False,
     }
     assert call(registry, "change_it", access="look") == {
         "ok": False,
@@ -187,3 +190,19 @@ def test_a_damaged_line_or_folder_does_not_stop_the_calls(tmp_path):
     log = CallLog(blocked / "calls.jsonl")
     log.add(Key("k1", "Claude", "look", 1.0), "arm_status", True, "")
     assert len(log.recent()) == 1
+
+
+def test_two_tools_cannot_have_the_same_name():
+    with pytest.raises(ValueError, match="look_at"):
+        Registry([tool("look_at"), tool("look_at")])
+
+
+def test_a_tool_that_is_not_there_can_be_told_from_a_refusal():
+    import asyncio
+
+    registry = Registry([tool("look_at")])
+    key = Key("k", "Claude", "look", 1.0)
+    missing = asyncio.run(registry.call("never_here", {}, key)).reply
+    assert missing["ok"] is False and missing["code"] == "unknown_tool"
+    wrong = asyncio.run(registry.call("look_at", {"x": 1}, key)).reply
+    assert wrong["ok"] is False and "code" not in wrong

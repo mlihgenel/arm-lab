@@ -851,8 +851,26 @@ version**.
 
 What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
 numbers, the notes of your tries, the log of a training when it asks for it, and pictures of the simulation.
-Camera pictures, recorded videos, local paths, tokens and serial numbers do not.
-**Activity → AI calls** lists every call. Delete a key to end its access at once.
+No tool gives camera pictures, recorded videos or serial numbers. The folders of arm-lab, your home folder
+and known kinds of tokens are taken out of every text. What you or a training program wrote in other words
+is not recognised: do not put secrets into the name of a dataset, a task or a note.
+
+**Activity → AI calls** lists the last 200 calls. Delete a key to end its access at once; when its app is
+moving the simulated arm, the arm stops.
+
+**Stop** is for every key, also while you record: as with the button, the take in progress is discarded, and
+finished episodes stay.
+
+If an app gives up before a long answer is there (comparing large datasets takes up to five minutes), give it
+more time. Codex waits 60 seconds unless `~/.codex/config.toml` says otherwise:
+
+```toml
+[mcp_servers.arm-lab]
+tool_timeout_sec = 330
+```
+
+After an update of arm-lab, connect the server again in your app (in Claude Code: `/mcp`), so that it reads the
+new list of tools.
 
 ### Let it move the simulated arm
 
@@ -867,6 +885,7 @@ with a **Stop** beside it.
   the pencil, now and then still fall beside the container; the app sees that and says so.
 - **You go first.** It moves only when the arm is connected and does nothing else. After you press
   **Stop** it has to wait 20 seconds and to ask you.
+- What it began before you switched it off does not go on when you switch it on again.
 - The switch goes off when your tab closes or gives up control, at an E-STOP, when you start a round of
   tries, and when you change to another arm. The arm also stops when the app is closed or cancels.
 - A model that an app runs is no try: **Run** does not ask you whether it worked.
