@@ -204,6 +204,8 @@ def create(spec: RoundSpec, seeds: list[int] | None = None, **exam: Any) -> Roun
         chance.shuffle(models)
     if spec.by != "exam" and exam:
         raise ValueError("only an exam round takes exam details")
+    if spec.by == "exam" and seeds is None:
+        raise ValueError("an exam round needs its seeds")
     if seeds is not None:
         if spec.target != "sim":
             raise ValueError("only a simulated round has seeds")
@@ -211,10 +213,7 @@ def create(spec: RoundSpec, seeds: list[int] | None = None, **exam: Any) -> Roun
             raise ValueError("one seed per place is needed")
         chosen: list[int] | None = list(seeds)
     elif spec.target == "sim":
-        if spec.by == "exam":
-            chosen = exam_seeds(len(spec.places), final=bool(exam.get("final", False)), used=set())
-        else:
-            chosen = [any_seed(chance) for _ in spec.places]
+        chosen = [any_seed(chance) for _ in spec.places]
     else:
         chosen = None
     round_ = Round(

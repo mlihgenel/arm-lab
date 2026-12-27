@@ -33,6 +33,7 @@ __all__ = [
     "PictureCheck",
     "Rejected",
     "Take",
+    "bound_goal",
     "check_motion",
     "replace",
     "vary",
@@ -224,6 +225,20 @@ class PictureCheck:
             self._last, self._joints = picture, np.array(joints, dtype=float)
         elif np.abs(joints - self._joints).max() >= MOVED:
             raise Rejected("picture", "the picture stood still while the arm moved")
+
+
+def bound_goal(
+    goal: Positions,
+    here: Positions,
+    limits: dict[str, tuple[float, float]],
+    hard: dict[str, tuple[float, float]],
+    max_step: float | None,
+) -> Positions:
+    """What the worker and the simulated arm make of a goal, and what the recorder keeps."""
+    sent = clip(clip(goal, limits)[0], hard)[0]
+    if max_step is not None:
+        sent = {j: min(max(v, here[j] - max_step), here[j] + max_step) for j, v in sent.items()}
+    return sent
 
 
 class Generator:
@@ -575,9 +590,7 @@ class Generator:
 
     def _send(self, goal: Positions, here: Positions) -> Positions:
         """What the worker and the simulated arm make of a goal, and what the recorder keeps."""
-        sent = clip(clip(goal, self.limits)[0], self._hard)[0]
-        if (most := self._max_step) is not None:
-            sent = {j: min(max(v, here[j] - most), here[j] + most) for j, v in sent.items()}
+        sent = bound_goal(goal, here, self.limits, self._hard, self._max_step)
         self.data.ctrl[self._motor] = self._to_radians(sent)
         return sent
 

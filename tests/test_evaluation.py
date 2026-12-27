@@ -434,6 +434,8 @@ def test_an_exam_round_keeps_its_fields_and_seeds():
         exam_spec(blind=True)  # blind rounds are for people only
     with pytest.raises(ValueError):
         ev.create(exam_spec(), seeds=[EXAM_FROM])  # wrong count
+    with pytest.raises(ValueError, match="seed"):
+        ev.create(exam_spec())  # exam rounds must be given their seeds explicitly
 
 
 def test_only_the_exam_writes_into_its_round():
