@@ -311,6 +311,21 @@ export const text = {
     trashUsed: "It is in use now: the next time the arm connects, another scene must be chosen.",
     failed: "The scenes could not be read", again: "Try again",
     gate: "Scene check", gateOpen: "Open scene",
+    make: {
+      open: "Make episodes", title: (scene: string) => `Make episodes: ${scene}`, start: "Start",
+      name: "New dataset", letters: "Use a–z, 0–9, - and _, at most 64.", taken: "There is a dataset with this name already.",
+      count: "Episodes", variation: "What changes from one to the next",
+      variations: { all: "Everything", look: "Places and look", place: "Only places" },
+      notes: {
+        all: "Places, speed, camera, light, colours, friction and weight.",
+        look: "Places, speed, camera, light and colours.",
+        place: "Places and speed.",
+      },
+      note: "The arm does the task by itself in a simulation of its own. Only episodes that work are kept.",
+      waits: "It waits until the arm is disconnected.",
+      fails: "Its check says that the task cannot be done.",
+      started: (name: string) => `${name} is being made.`,
+    },
   },
   replay: {
     title: (name: string, episode: number) => `Replay ${name}, episode ${episode}`, close: "Close replay",

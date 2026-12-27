@@ -222,18 +222,25 @@ of episodes you asked for is reached.
 
 ### Make episodes without a person
 
-A program can do the task instead of you, faster than in real time, and make a new dataset:
+The simulated arm can do the task by itself, faster than in real time, and make a new dataset: press
+**Make episodes** at a scene on the **Scenes** page, or use a terminal:
 
 ```bash
 armlab sim generate --name <new name> --episodes 60 --seed 1                 # pencil and holder
 armlab sim generate --name <new name> --episodes 60 --seed 1 --scene cube
+armlab sim generate --name <new name> --episodes 60 --scene <a scene of yours>
 ```
 
-It needs LeRobot and the simulation packages, and works with the two built-in scenes. Disconnect the arm
-first. The work is a background job:
-the terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
+It needs LeRobot and the simulation packages. The work is a background job in a simulation of its own: the
+arm on **Operate** does not move. Before the command in the terminal, disconnect the arm; from the
+panel the job waits until it is. The terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
 the others were not and, after three episodes, about how long it still takes. An episode takes about
-6 s and 1 MB on a MacBook Air M1.
+6 s and 1 MB for each camera on a MacBook Air M1.
+
+In a scene of yours the way is looked for anew in every episode, with the weight and friction of that
+episode, and tried before it is recorded. Your lamps and colours only change a little, and the dataset
+keeps a copy of the scene as it was when you started the job. If 20 tries in a row fail, the job ends and
+says why the last one did.
 
 - Each episode has another place and speed. `--variation all` (the default) also changes the camera's
   position a little, light, colours, friction and weight; `look` leaves out friction and weight, and

@@ -1,4 +1,4 @@
-import { ArrowRight, Boxes, Copy, PencilRuler, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowRight, Boxes, Clapperboard, Copy, PencilRuler, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/http";
 import { go } from "../../routes";
@@ -13,6 +13,7 @@ import type { SceneFile } from "./catalog";
 import css from "./Scenes.module.css";
 import { useNoChoice, useNoControl } from "./why";
 
+const MakeEpisodes = lazy(() => import("./MakeEpisodes"));
 const NewScene = lazy(() => import("./NewScene"));
 
 const words = text.scenes;
@@ -40,6 +41,8 @@ function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
   const card = useRef<HTMLElement>(null);
   const [throwing, setThrowing] = useState(false);
   const close = useCallback(() => setThrowing(false), []);
+  const [making, setMaking] = useState(false);
+  const made = useCallback(() => setMaking(false), []);
   const { checking } = useSceneList();
   const used = useStatus((status) => status.sim && status.sim_scene === name, false);
   const count = useRecording((recording) => recording.datasets.filter(({ sim_scene }) => sim_scene === name).length);
@@ -64,9 +67,11 @@ function Card({ row, asked }: { row: SceneRow; asked: boolean }) {
         {!problem && <Button size="s" icon={ArrowRight} aria-label={used ? words.openLong : undefined} why={why} tucked={Boolean(why)} onClick={() => void choose()}>{used ? words.open : words.use}</Button>}
         {!problem && !builtin && <Button size="s" icon={PencilRuler} onClick={() => go(`scenes/edit/${name}`)}>{words.edit}</Button>}
         {!problem && !builtin && <Button size="s" icon={ShieldCheck} why={noControl ?? undefined} tucked disabled={checking !== null} busy={checking === name} onClick={() => void checkScene(name)}>{words.check}</Button>}
+        {!problem && <Button size="s" icon={Clapperboard} why={noControl ?? (check && !check.ok ? words.make.fails : undefined)} tucked onClick={() => setMaking(true)}>{words.make.open}</Button>}
         {!problem && <Button size="s" icon={Copy} variant="quiet" why={noControl ?? undefined} tucked aria-label={words.copy} title={words.copy} onClick={() => void copyScene(name)} />}
         {!builtin && <Button size="s" variant="quiet" icon={Trash2} why={noControl ?? undefined} tucked aria-label={words.trash} title={words.trash} onClick={() => setThrowing(true)} />}
       </footer>
+      {making && <Suspense><MakeEpisodes scene={name} onClose={made} /></Suspense>}
       {throwing && <Trash row={row} used={used} onClose={close} />}
     </article>
   );

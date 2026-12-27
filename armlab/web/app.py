@@ -56,7 +56,7 @@ from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
 from armlab.datasetsummary import DatasetSummary
-from armlab.jobs import busy_dataset, mask, mask_job
+from armlab.jobs import DatasetBusy, busy_dataset, mask, mask_job
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import (
     SCHEMA_VERSION,
@@ -84,7 +84,7 @@ from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import assistant, episodes, live, page
+from armlab.web import assistant, episodes, live, page, simepisodes
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -904,6 +904,28 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
         except ReviewAgain as exc:
             return reply(409, error=str(exc), review=True)
         except (Refused, DatasetConflict, RuntimeConflict) as exc:
+            return reply(409, error=str(exc))
+        return reply(202, id=record["id"])
+
+    @app.post("/api/sim/episodes")
+    async def make_episodes(request: Request) -> JSONResponse:
+        """Simulated episodes of a scene, made by a job without a person."""
+        try:
+            body = _parse_json(await request.body())
+            kinds = {"name": str, "scene": str, "episodes": int, "variation": str}
+            if not isinstance(body, dict) or body.keys() - {"seed"} != kinds.keys():
+                raise ValueError("body must be {name, scene, episodes, variation, seed?}")
+            for key, kind in {**kinds, "seed": int}.items():
+                if key in body and type(body[key]) is not kind:
+                    raise ValueError(f"{key} must be a {'whole number' if kind is int else 'text'}")
+            record = await run_in_threadpool(
+                simepisodes.start, runtime, jobs, request.scope["server"][1], **body
+            )
+        except simepisodes.Missing as exc:
+            return reply(503, error=str(exc))
+        except (ValueError, OSError) as exc:
+            return reply(400, error=str(exc))
+        except (Refused, DatasetBusy, RuntimeConflict) as exc:
             return reply(409, error=str(exc))
         return reply(202, id=record["id"])
 

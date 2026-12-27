@@ -256,7 +256,7 @@ test("Record waits for a check that runs already, then has its own scene checked
 test("without the agent the reason is the connection, not the arm", async () => {
   await show({ state: "IDLE" });
   await act(async () => usePanel.setState({ link: "lost" }));
-  expect(card("Tidy desk").getAllByText(text.why.link).length).toBe(4);
+  expect(card("Tidy desk").getAllByText(text.why.link).length).toBe(5);
 });
 
 test("nothing is thrown away after control went to another tab", async () => {
