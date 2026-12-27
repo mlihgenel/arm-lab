@@ -5,7 +5,7 @@ import { tellsItself, watchFinishedJobs } from "../../state/jobNews";
 import { loadJobs, resetJobs, useJobs } from "../../state/jobs";
 import { usePanel } from "../../state/panel";
 import { resetRecording, useRecording, type Dataset } from "../../state/recording";
-import { json, resetPanel } from "../../test/panel";
+import { json, resetPanel, status } from "../../test/panel";
 import { mockBaseApi, renderDatasets } from "./fixtures";
 
 afterEach(() => {
@@ -49,6 +49,16 @@ describe("Datasets list and merge", () => {
     await waitFor(() => expect(mergeCalls).toBe(1));
     expect(await screen.findByText(/Yes\. 90 episodes, 67% simulated\./)).toBeTruthy();
     expect(screen.getByText(/Calibration differs/)).toBeTruthy();
+  });
+
+  test("the list is read when a change of the device is over, not while the agent has none", async () => {
+    resetPanel({ operator: true, transitioning: true, generation: 2 });
+    mockBaseApi(() => null);
+    renderDatasets();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain("/api/datasets");
+    act(() => usePanel.setState({ status: status({ generation: 2 }) }));
+    expect(await screen.findByLabelText("Select pencil to merge")).toBeTruthy();
   });
 
   test("changing the selection drops the old answer", async () => {

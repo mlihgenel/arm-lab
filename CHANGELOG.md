@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `armlab connect` finds arm-lab in `~/arm-lab` on the other computer without an activation command.
 - On a computer without a browser, such as a Raspberry Pi over SSH, `make start` and `armlab open` no longer end with an error once the agent runs. They say how to open the panel.
 
+### Fixed
+
+- Right after the setup of the arms, **Home** could say for up to 30 seconds that the models could not be read, or that nothing is recorded. **Home** and **Datasets** now ask once the change of the device is over.
+
 ## 0.2.0 (2026-12-26)
 
 ### Added

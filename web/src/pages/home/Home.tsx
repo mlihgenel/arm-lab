@@ -7,7 +7,7 @@ import { connected } from "../../state/arm";
 import { useConfig } from "../../state/config";
 import { datasetNeedsAttention, formatDay } from "../../state/datasetRules";
 import { loadModels, useModels, useReadModels } from "../../state/models";
-import { usePanel, useStatus } from "../../state/panel";
+import { useDeviceReady, usePanel, useStatus } from "../../state/panel";
 import { every } from "../../state/every";
 import { addTo, loadDatasets, setForm, useRecording, type Dataset } from "../../state/recording";
 import { usePrefs } from "../../state/prefs";
@@ -47,19 +47,19 @@ const again = () => Promise.all([loadDatasets(), loadModels()]);
 /** The lists; null: could not be read. `ready`: each one was read, or could not be. `fresh`: since
  *  this page was opened, and for the arm and the folder in use; older ones suggest nothing. */
 function useLists() {
-  const link = usePanel((panel) => panel.link);
+  const ready = useDeviceReady();
   const generation = useStatus((status) => status.generation, null);
   const sets = useRecording(), models = useModels(), training = useTraining();
-  const now = `${link} ${generation}`;
+  const now = `${ready} ${generation}`;
   const [first] = useState({ models: models.reads, training: training.reads });
   const [readFor, setReadFor] = useState("");
   useEffect(() => {
-    if (link !== "open") return;
+    if (!ready) return;
     let here = true;
     void loadDatasets().then(() => { if (here) setReadFor(now); });
     const stop = every(AGAIN_MS, again);
     return () => { here = false; stop(); };
-  }, [link, now]);
+  }, [ready, now]);
   useReadModels();
   useWatchTraining(false);
   return {

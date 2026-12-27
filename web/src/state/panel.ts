@@ -32,6 +32,10 @@ export function useStatus<T>(select: (status: PanelStatus) => T, before: T): T {
   return usePanel((panel) => (panel.status ? select(panel.status) : before));
 }
 
+/** Whether the agent can answer for its device. While that is changed it refuses to list the models and
+ * says that there are no datasets, although the status tells of the new device already. */
+export const useDeviceReady = () => usePanel(({ link, status }) => link === "open" && !status?.transitioning);
+
 /** Who has control. Nothing is known while the link is down. */
 export function useSession() {
   const link = usePanel((panel) => panel.link);

@@ -49,6 +49,18 @@ test("nothing is suggested before the lists are here", async () => {
   await act(async () => { answer(json({ datasets: [] })); });
   expect(await screen.findByRole("heading", { name: "Move the arm" })).toBeTruthy();
 });
+test("while the device is changed no list is asked for: the agent would refuse, or say that nothing is there", async () => {
+  runs = [run({ state: "done", output_state: "verified", open: false })];
+  resetPanel({ transitioning: true, generation: 2 });
+  render(<Home />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const asked = () => vi.mocked(fetch).mock.calls.map(([path]) => path);
+  expect(asked()).not.toContain("/api/models");
+  expect(asked()).not.toContain("/api/datasets");
+  act(() => usePanel.setState({ status: status({ generation: 2 }) })); // the same device: only the change is over
+  expect(await screen.findByText("1 model")).toBeTruthy();
+  expect(await screen.findByText("12 episodes in 1 dataset")).toBeTruthy();
+});
 test("what the arm does now needs no list", async () => {
   broken = ["/api/datasets", "/api/training", "/api/models"];
   resetPanel({ state: "TELEOP" as never });

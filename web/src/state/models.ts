@@ -6,7 +6,7 @@ import { useRoute } from "../routes";
 import { text } from "../text/en";
 import { refusal } from "./arm";
 import { loadJobs } from "./jobs";
-import { dismiss, notify, usePanel, useStatus } from "./panel";
+import { dismiss, notify, useDeviceReady, usePanel, useStatus } from "./panel";
 
 /** A finished training whose model can drive the arm, or the practice model of the mock arm (no dataset). */
 export interface Model {
@@ -48,11 +48,11 @@ export const downloading = ({ job }: Model) => ["queued", "running"].includes(jo
 
 /** Reads the models while the page is open, again and again while one is being downloaded. */
 export function useReadModels() {
-  const link = usePanel((panel) => panel.link);
+  const link = usePanel((panel) => panel.link), ready = useDeviceReady();
   const rows = useModels((models) => models.rows);
   const reads = useModels((models) => models.reads);
   const generation = useStatus((status) => status.generation, null); // other arms, or simulated ones: other models fit
-  useEffect(() => { if (link === "open") void loadModels(); }, [link, generation]);
+  useEffect(() => { if (ready) void loadModels(); }, [ready, generation]);
   useEffect(() => {
     if (link !== "open" || !rows?.some(downloading)) return;
     const timer = setTimeout(() => void loadModels(), POLL_MS);
