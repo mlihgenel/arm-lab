@@ -187,6 +187,7 @@ def test_the_tools_are_exactly_these():
         ("model_results", "look"),
         ("propose_training", "act"),
         ("propose_episode_review", "act"),
+        ("propose_labels", "act"),
     }
     assert [tool.name for tool in tools if tool.unlimited] == ["arm_stop"]
     assert [tool.name for tool in tools if not tool.read_only] == [
@@ -199,7 +200,9 @@ def test_the_tools_are_exactly_these():
         "sim_run_model",
         "propose_training",
         "propose_episode_review",
+        "propose_labels",
     ]
+    assert [tool.name for tool in tools if tool.pictures] == ["episode_look", "propose_labels"]
     # What may ask the person first. Stop is not among them although it ends a take, as the button
     # does: nothing may stand between somebody who says stop and the arm.
     assert [tool.name for tool in tools if tool.destructive] == ["scene_save", "sim_reset"]

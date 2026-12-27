@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from armlab import oscompat, training
+from armlab import evaluation, oscompat, training
 from armlab.assistant.data import NO_DATASET, NO_TRAINING, SAME_NAME, UNREADABLE, listed
 from armlab.assistant.registry import Answer, Tool, ToolError, caller
 from armlab.jobs import _file_lock, mask_paths
@@ -29,14 +29,33 @@ log = logging.getLogger(__name__)
 MOST = 20
 REASON = 300
 MOST_EPISODES = 50
+MOST_LABELS = 1000
 FULL = f"{MOST} suggestions wait for a person already. Ask them to look at those first."
 CHANGED = "No longer valid: what it is about was changed or deleted."
 NOT_NOW = "Not known now: the setup is open or the arm is being changed."
 NEXT = "Nothing has begun. A person finds it on Home and under Training, and decides."
+LABELS_NEXT = (
+    "A person finds the suggestions on Home, under Training and on the episodes themselves, "
+    "and decides."
+)
 NO_MODEL = "This training left no model to go on from."
 
 Text = Annotated[str, Field(min_length=1, max_length=200)]
 Whole = Annotated[int, Field(ge=1)]
+
+
+class Label(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    episode: Whole = Field(description="Counted from 1.")
+    verdict: Literal["completed", "failed", "cut_short", "unsure"]
+    why: Literal[*evaluation.WHY] | None = Field(None, description="Only for failed, if known.")
+    seen: Text = Field(description="What in the pictures supports the verdict, in one sentence.")
+
+    @model_validator(mode="after")
+    def reason_only_for_failure(self) -> Label:
+        if self.why is not None and self.verdict != "failed":
+            raise ValueError("leave why out unless the verdict is failed")
+        return self
 
 
 class Proposal(BaseModel):
@@ -44,7 +63,7 @@ class Proposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     id: str = Field(pattern=r"^[0-9a-f]{12}$")
-    kind: Literal["training", "episode_review"]
+    kind: Literal["training", "episode_review", "episode_labels"]
     by: str
     created_at: float
     reason: str
@@ -55,6 +74,7 @@ class Proposal(BaseModel):
     batch_size: int | None = None
     continue_from: str | None = None
     episodes: list[int] | None = None  # counted from 1
+    labels: list[Label] | None = Field(None, min_length=1, max_length=MOST_LABELS)
 
 
 class _Args(BaseModel):
@@ -83,12 +103,17 @@ class SuggestEpisodes(_Args):
     )
 
 
-def _plain(text: str) -> str:
+class SuggestLabels(_Args):
+    dataset: Text = Field(description="The name from dataset_list.")
+    labels: list[Label] = Field(min_length=1, max_length=MOST_EPISODES)
+
+
+def _plain(text: str, empty: str = "Say why, in one or two sentences.") -> str:
     """One line, without secrets and without signs that could turn or hide what stands there."""
     line = " ".join(text.split())
     line = " ".join("".join(c for c in line if c.isprintable()).split())
     if not line:
-        raise ToolError("Say why, in one or two sentences.")
+        raise ToolError(empty)
     return mask_paths(line)
 
 
@@ -113,6 +138,10 @@ def link(row: Proposal) -> str:
     def part(text: str | None) -> str:
         return quote(text or "", safe="")
 
+    if row.kind == "episode_labels":
+        assert row.labels
+        first = next((label for label in row.labels if label.verdict != "completed"), row.labels[0])
+        return f"/#/datasets/{part(row.dataset_id)}/episodes/{first.episode}"
     if row.kind == "episode_review":
         assert row.episodes
         return f"/#/datasets/{part(row.dataset_id)}/episodes/{row.episodes[0]}"  # from 1
@@ -174,6 +203,21 @@ class Proposals:
 
         with self._changing, _file_lock(self.file.with_suffix(".lock")):
             rows, damaged = self._read()
+            if row.kind == "episode_labels":
+                assert row.labels
+                merged = {
+                    label.episode: label
+                    for one in rows
+                    if about(one) == about(row) and one.size == row.size
+                    for label in one.labels or []
+                }
+                merged.update({label.episode: label for label in row.labels})
+                if len(merged) > MOST_LABELS:
+                    raise ToolError(
+                        f"A suggestion can hold at most {MOST_LABELS} labels. "
+                        "Ask the person to review it first."
+                    )
+                row.labels = [merged[index] for index in sorted(merged)]
             rows = [one for one in rows if about(one) != about(row)]
             if len(rows) >= MOST:
                 raise ToolError(FULL)
@@ -256,6 +300,36 @@ def tools(box: Proposals) -> list[Tool]:
         made = box.add("episode_review", args.reason, episodes=wanted, **of(row))
         return told(made, f"{args.dataset}, {len(wanted)} episodes")
 
+    def labels_(args: SuggestLabels) -> Answer:
+        row = dataset(args.dataset)
+        there = row.get("episodes")
+        if there is None:
+            raise ToolError(UNREADABLE)
+        seen_episodes = set()
+        wanted = []
+        for label in args.labels:
+            if label.episode > there:
+                raise ToolError(f"This dataset has {there} episodes.")
+            if label.episode in seen_episodes:
+                raise ToolError(f"Episode {label.episode} is listed twice. Give it one label.")
+            seen_episodes.add(label.episode)
+            seen = _plain(label.seen, "Say what you saw in seen, in one sentence.")
+            if len(seen) > 200:
+                raise ToolError("Keep seen to 200 characters.")
+            wanted.append(label.model_copy(update={"seen": seen}))
+        made = box.add("episode_labels", args.reason, labels=wanted, **of(row))
+        assert made.labels
+        return Answer(
+            {
+                "suggested": True,
+                "labelled_in_all": len(made.labels),
+                "episodes_in_dataset": there,
+                "next": LABELS_NEXT,
+            },
+            link(made),
+            note=f"{args.dataset}, {len(wanted)} labels",
+        )
+
     def suggest(name: str, about: str, args: type[BaseModel], run: Callable) -> Tool:
         return Tool(name, about, args, "act", run, read_only=False)
 
@@ -274,5 +348,17 @@ def tools(box: Proposals) -> list[Tool]:
             "nothing: a person looks at them and decides.",
             SuggestEpisodes,
             episodes_,
+        ),
+        Tool(
+            "propose_labels",
+            "Suggest outcomes only for episodes you saw with episode_look. Completed needs visible "
+            "evidence. Use failed when it failed, cut_short when recording ends during the task, "
+            "and unsure when the outcome is not shown. Say what you saw. Labels are suggestions, "
+            "nothing is deleted, and the person decides.",
+            SuggestLabels,
+            "act",
+            labels_,
+            read_only=False,
+            pictures=True,
         ),
     ]
