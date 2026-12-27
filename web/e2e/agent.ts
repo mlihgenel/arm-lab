@@ -69,6 +69,10 @@ export class Agent {
     execFileSync(python, ["-c", make, join(this.home, "data/datasets", name)], run);
     return true;
   }
+  /** Whether it simulates an arm. Without MuJoCo a computer without arms gets the demo. */
+  simulates(): boolean {
+    try { execFileSync(join(dirname(bin), "python"), ["-c", "import mujoco"], { stdio: "ignore" }); return true; } catch { return false; }
+  }
   /** A scene of tests/fixtures/scenes, as a file of the user. */
   scene(name: string) {
     mkdirSync(join(this.home, "data/scenes"), { recursive: true });

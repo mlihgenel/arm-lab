@@ -23,14 +23,12 @@ const fits = (page: Page) => page.evaluate(() => document.documentElement.scroll
 test.describe("the simulated arm", () => {
   test.use({ fresh: true }); // a computer without arms runs the simulated one
   test("an app moves it only while a person allows it, and Stop ends it", async ({ page, agent }) => {
+    test.skip(!agent.simulates(), "needs MuJoCo");
     const problems = problemsOf(page);
     const call = await appWithKey(page, agent);
     await page.goto(`http://127.0.0.1:${agent.port}/#/operate`);
     const dock = page.getByRole("group", { name: "Controls" });
-    const connect = dock.getByRole("button", { name: "Connect", exact: true }), missing = page.getByText("Install simulation support");
-    await expect(connect.or(missing).first()).toBeVisible({ timeout: 20_000 });
-    test.skip(await missing.isVisible(), "needs MuJoCo");
-    await connect.click();
+    await dock.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(dock.getByRole("button", { name: "Start teleop" })).toBeVisible({ timeout: 30_000 });
     expect(await call("sim_pick_place")).toMatchObject({ ok: false, error: expect.stringContaining("No person has allowed this") });
     const choice = page.getByRole("radiogroup", { name: "Let AI apps move the simulated arm" });
