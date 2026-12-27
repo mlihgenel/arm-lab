@@ -1,0 +1,274 @@
+"""The routes of the assistant (docs/protocol.md). ``PATHS`` are for programs with a key of their
+own: an AI app, and nothing that runs in a browser. The others are for the panel."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections import defaultdict
+from collections.abc import Coroutine
+from typing import Any
+
+import anyio
+import anyio.to_thread
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from starlette.background import BackgroundTask
+
+from armlab import paths
+from armlab.agent.runtime import AgentRuntime
+from armlab.assistant import data, instructions, moves, proposals, scenes, status
+from armlab.assistant.calls import CallLog, Limits
+from armlab.assistant.keys import Key, KeyStore
+from armlab.assistant.registry import Outcome, Registry, Tool
+from armlab.jobs.manager import JobManager
+from armlab.web.mergecheck import MergeCheck
+from armlab.web.scenechecks import SceneCheck
+
+log = logging.getLogger(__name__)
+
+TOOLS, CALL = "/api/assistant/tools", "/api/assistant/call"
+PATHS = frozenset({TOOLS, CALL})
+_NO_STORE = {"Cache-Control": "no-store"}
+GONE = "The app went away, so it was ended."
+DELETED = "Its key was deleted, so it was ended."
+NO_KEY = "This key does not work here. A person can make one in the panel, under Settings, AI apps."
+
+
+def _reply(content: dict[str, Any], status_code: int = 200) -> JSONResponse:
+    return JSONResponse(content, status_code=status_code, headers=_NO_STORE)
+
+
+def _refuse(why: str, status_code: int) -> JSONResponse:
+    return _reply({"ok": False, "error": why}, status_code)
+
+
+async def _object(request: Request) -> dict[str, Any]:
+    try:
+        body = json.loads(await request.body())
+    except (ValueError, RecursionError):
+        raise ValueError("The request is not valid JSON.") from None
+    if not isinstance(body, dict):
+        raise ValueError("The request must be an object.")
+    return body
+
+
+def make_tools(
+    runtime: AgentRuntime,
+    jobs: JobManager | None,
+    checker: SceneCheck,
+    planner: moves.PlanCheck,
+    merger: MergeCheck,
+    box: proposals.Proposals,
+) -> list[Tool]:
+    return [
+        *status.tools(runtime, jobs),
+        *scenes.tools(checker, scenes.MadeBy()),
+        *moves.tools(runtime, jobs, planner),
+        *data.tools(runtime, jobs, merger),
+        *proposals.tools(box),
+    ]
+
+
+async def _while_there(
+    request: Request, work: Coroutine[Any, Any, Outcome], deleted: asyncio.Event
+) -> Outcome:
+    """Cancel ``work`` as soon as the program that asked closes the connection or loses its key."""
+    task, gone = asyncio.ensure_future(work), asyncio.ensure_future(request.receive())
+    lost = asyncio.ensure_future(deleted.wait())
+    try:
+        await asyncio.wait({task, gone, lost}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+        if task.cancelled():
+            why = DELETED if deleted.is_set() else GONE
+            return Outcome({"ok": False, "error": why}, why)
+        return task.result()
+    finally:
+        task.cancel()
+        gone.cancel()
+        lost.cancel()
+
+
+class Assistant:
+    def __init__(self, runtime: AgentRuntime, jobs: JobManager | None) -> None:
+        folder = paths.state_dir() / "assistant"
+        self.keys = KeyStore(folder / "keys.json")
+        self.calls = CallLog(folder / "calls.jsonl")
+        self.limits = Limits()
+        self.proposals = proposals.Proposals(folder / "proposals.json", runtime)
+        # Its own ones: they do not end the check of a person.
+        scene_check, planner, merger = SceneCheck(), moves.PlanCheck(), MergeCheck()
+        self._checks = (scene_check, planner, merger)
+        self.registry = Registry(
+            make_tools(runtime, jobs, scene_check, planner, merger, self.proposals)
+        )
+        self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
+        self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
+        self._told: set[str] = set()  # keys whose too many calls are noted already
+
+    def close(self) -> None:
+        for check in self._checks:
+            check.close()
+
+    def refusal(self, request: Request) -> Response | None:
+        """In front of ``PATHS``. Host and Origin were compared before; here no Origin is right."""
+        if "origin" in request.headers or "sec-fetch-site" in request.headers:
+            return _refuse("This address is for programs, not for web pages.", 403)
+        scheme, _, secret = request.headers.get("authorization", "").partition(" ")
+        key = self.keys.find(secret.strip()) if scheme.lower() == "bearer" else None
+        if key is None:
+            refused = _refuse(NO_KEY, 401)
+            refused.background = BackgroundTask(self._refresh)
+            return refused
+        request.state.assistant_key = key
+        return None
+
+    async def _refresh(self) -> None:
+        if self._reader.available_tokens:  # wrong keys must not queue up
+            await anyio.to_thread.run_sync(self.keys.refresh, limiter=self._reader)
+
+    async def deleted(self, key: Key) -> Response | None:
+        """Another agent of this computer may have deleted the key since this one read the file."""
+        there = await anyio.to_thread.run_sync(self.keys.still_there, key, limiter=self._reader)
+        return None if there else _refuse(NO_KEY, 401)
+
+    async def call(self, request: Request, name: str, arguments: Any) -> Response:
+        key: Key = request.state.assistant_key
+        tool = self.registry.tools.get(name)
+        if tool is not None and tool.unlimited:  # Stop waits for nothing, not even for the disk
+            return self._answer(key, name, await self.registry.call(name, arguments, key))
+        if (why := self.limits.enter(key.id)) is not None:
+            reply = _refuse(why, 429)
+            if key.id not in self._told:  # an app that goes on asking would fill the list
+                self._told.add(key.id)
+                reply.background = BackgroundTask(self.calls.add, key, _named(tool), False, why)
+            return reply
+        self._told.discard(key.id)
+        deleted = asyncio.Event()
+        self._running[key.id].add(deleted)  # before the check: a deletion after it is noticed
+        try:
+            if (refused := await self.deleted(key)) is not None:
+                return refused
+            if deleted.is_set():
+                return _refuse(NO_KEY, 401)
+            work = self.registry.call(name, arguments, key)
+            moving = tool is not None and tool.moves
+            outcome = await (_while_there(request, work, deleted) if moving else work)
+        finally:
+            self._running[key.id].discard(deleted)
+            if not self._running[key.id]:
+                del self._running[key.id]
+            self.limits.leave(key.id)
+        return self._answer(key, _named(tool), outcome)
+
+    def end(self, key_id: str) -> None:
+        """What an app moves ends with its key. In the event loop."""
+        for deleted in self._running.get(key_id, ()):
+            deleted.set()
+
+    def _answer(self, key: Key, tool: str, outcome: Outcome) -> Response:
+        ok = outcome.reply["ok"]
+        noted = BackgroundTask(self.calls.add, key, tool, ok, outcome.note)  # after the answer
+        return JSONResponse(outcome.reply, headers=_NO_STORE, background=noted)
+
+
+def _named(tool: Tool | None) -> str:
+    """What an app calls a tool that is not there can be anything: it is not kept."""
+    return "unknown tool" if tool is None else tool.name
+
+
+def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> Assistant:
+    here = Assistant(runtime, jobs)
+
+    @app.get(TOOLS)
+    async def assistant_tools(request: Request) -> Response:
+        key: Key = request.state.assistant_key
+        if (refused := await here.deleted(key)) is not None:
+            return refused
+        return _reply(
+            {
+                "instructions": instructions.text(key.access),
+                "tools": here.registry.listed(key.access),
+            }
+        )
+
+    @app.post(CALL)
+    async def assistant_call(request: Request) -> Response:
+        try:
+            body = await _object(request)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+        name = body.get("name")
+        if not isinstance(name, str):
+            return _refuse("The name of a tool is missing.", 400)
+        return await here.call(request, name, body.get("arguments", {}))
+
+    @app.get("/api/assistant/keys")
+    async def assistant_keys() -> JSONResponse:
+        def rows() -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": key.id,
+                    "name": key.name,
+                    "access": key.access,
+                    "created_at": key.created_at,
+                    "last_used": here.calls.last_used(key.id),
+                }
+                for key in here.keys.list()
+            ]
+
+        try:
+            return _reply({"keys": await anyio.to_thread.run_sync(rows)})
+        except OSError as exc:
+            return _refuse(f"The keys could not be read: {exc.strerror or 'disk error'}.", 500)
+
+    @app.post("/api/assistant/keys")
+    async def make_key(request: Request) -> JSONResponse:
+        try:
+            body = await _object(request)
+            name, access = body.get("name"), body.get("access")
+            if not isinstance(name, str) or not isinstance(access, str):
+                raise ValueError("The name or the permission is missing.")
+            key, secret = await anyio.to_thread.run_sync(here.keys.make, name, access)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+        except OSError as exc:
+            return _refuse(f"The key could not be saved: {exc.strerror or 'disk error'}.", 500)
+        log.info("a key for the AI app %r was made (%s)", key.name, key.access)
+        return _reply({"ok": True, "id": key.id, "key": secret})
+
+    @app.post("/api/assistant/keys/{key_id}/delete")
+    async def delete_key(key_id: str) -> JSONResponse:
+        try:
+            gone = await anyio.to_thread.run_sync(here.keys.delete, key_id)
+        except OSError as exc:
+            why = f"The key could not be deleted: {exc.strerror or 'disk error'}. It still works."
+            return _refuse(why, 500)
+        here.end(key_id)
+        return _reply({"ok": True}) if gone else _refuse("This key is no longer there.", 404)
+
+    @app.get("/api/assistant/calls")
+    async def assistant_calls() -> JSONResponse:
+        return _reply({"calls": await anyio.to_thread.run_sync(here.calls.recent)})
+
+    @app.get("/api/assistant/proposals")
+    async def assistant_proposals() -> JSONResponse:
+        try:
+            return _reply({"proposals": await anyio.to_thread.run_sync(here.proposals.open)})
+        except OSError as exc:
+            why = f"The suggestions could not be read: {exc.strerror or 'disk error'}."
+            return _refuse(why, 500)
+
+    @app.post("/api/assistant/proposals/{proposal_id}/dismiss")
+    async def dismiss_proposal(proposal_id: str) -> JSONResponse:
+        try:
+            gone = await anyio.to_thread.run_sync(here.proposals.dismiss, proposal_id)
+        except OSError as exc:
+            why = f"The suggestion could not be removed: {exc.strerror or 'disk error'}."
+            return _refuse(why, 500)
+        return _reply({"ok": True}) if gone else _refuse("It is no longer there.", 404)
+
+    return here

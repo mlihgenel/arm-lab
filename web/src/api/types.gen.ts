@@ -25,6 +25,8 @@ export type CommandType =
   | "sim_reset"
   | "sim_joints"
   | "sim_leader"
+  | "sim_play"
+  | "assistant_allow"
   | "camera_reconnect";
 export type ErrorCode =
   "schema" | "range" | "busy" | "version" | "internal" | "cancelled" | "stale_phase" | "unsupported";
@@ -145,6 +147,7 @@ export interface StatusSnapshot {
   rest: RestStatus;
   policy: ModelStatus;
   replay: ReplayStatus;
+  assistant: AssistantStatus;
   torque: boolean | null;
   camera: CameraStatus;
   cameras: {
@@ -275,6 +278,7 @@ export interface ModelStatus {
   attempt_s: number | null;
   attempt_trial: string | null;
   attempt_seed: number | null;
+  attempt_by: string | null;
 }
 /**
  * The recorded episode that can be played on the simulated arm.
@@ -290,6 +294,17 @@ export interface ReplayStatus {
   at_start: boolean;
   notes: ("scene" | "gripper" | "cube" | "no_objects")[];
   ended: ("time" | "stop" | "estop" | "problem") | null;
+  message: string | null;
+}
+/**
+ * What AI apps may do with the simulated arm, and what the last movement of one came to.
+ */
+export interface AssistantStatus {
+  allowed: boolean;
+  grant: number | null;
+  moving: string | null;
+  call: string | null;
+  ended: ("done" | "stop" | "estop" | "problem") | null;
   message: string | null;
 }
 export interface CameraStatus {
@@ -393,6 +408,7 @@ export interface PanelStatus {
   rest: RestStatus;
   policy: ModelStatus;
   replay: ReplayStatus;
+  assistant: AssistantStatus;
   torque: boolean | null;
   camera: CameraStatus;
   cameras: {

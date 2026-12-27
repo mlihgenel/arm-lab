@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { send } from "../api/commands";
+import { stop } from "../state/arm";
 import { dismiss, notify, usePanel, useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button, Toast } from "../ui";
@@ -35,6 +36,7 @@ export function Banners({ floating = false }: { floating?: boolean }) {
   const hint = useStatus((status) => status.failure_hint, null);
   const message = useStatus((status) => status.message, null);
   const camera = useStatus((status) => status.camera.problem, null);
+  const assistant = useStatus((status) => status.assistant.moving, null);
   const [dismissed, setDismissed] = useState("");
   if (dismissed && message !== dismissed) setDismissed(""); // the same may come again later
   const said = message && message !== camera && message !== dismissed && state !== "ERROR" && !setup ? message : "";
@@ -49,6 +51,7 @@ export function Banners({ floating = false }: { floating?: boolean }) {
         {stale && <Banner tone="stop">{text.banner.stale}</Banner>}
         {state === "ESTOP" && setup ? <Banner tone="stop">{text.setup.estopCarry}</Banner> : state === "ESTOP" && <Banner tone="stop" action={<Unlock />}>{text.banner.estop} {hint && text.hints[hint]}</Banner>}
         {state === "ERROR" && <Banner tone="stop" action={<a href="#/diagnostics">{text.banner.look}</a>}>{[hint && text.hints[hint], message].filter(Boolean).join(" ") || text.banner.error}</Banner>}
+        {assistant && !stale && <Banner tone="warn" action={<Button size="s" onClick={() => void stop()}>{text.stop.label}</Button>}>{text.assistant.moving(assistant)}</Banner>}
         {/* A switch that ended with a problem of the arm has the same words. */}
         {unswitched && state !== "ESTOP" && !(state === "ERROR" && unswitched === message) && <Banner tone="warn">{unswitched}</Banner>}
         {said && !stale && <Banner tone="warn" action={<Button size="s" onClick={() => setDismissed(said)}>{text.ui.dismiss}</Button>}>{said}</Banner>}

@@ -9,5 +9,6 @@ export { NumberField } from "./NumberField";
 export { Panel } from "./Panel";
 export { Progress } from "./Progress";
 export { Segmented } from "./Segmented";
+export { Slider } from "./Slider";
 export { StatusDot, type Tone } from "./StatusDot";
 export { Toast } from "./Toast";

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
@@ -302,6 +303,21 @@ def test_estop_latches_until_reset(rig):
     assert isinstance(rig.cmd(C.ESTOP_RESET), Ack)
     assert rig.state == State.IDLE
     assert isinstance(rig.cmd(C.TELEOP_START), Ack)
+
+
+@pytest.mark.parametrize("person", [True, False])
+def test_the_emergency_stop_goes_before_a_stop_that_waits(rig, monkeypatch, person):
+    """A stop may take a while: it closes a recording."""
+    done = []
+    monkeypatch.setattr(rig.worker, "_do_stop", lambda: done.append("stop"))
+    monkeypatch.setattr(rig.worker, "_do_estop", lambda _: done.append("estop"))
+    with rig.worker._lock:  # both wait when the control thread looks
+        for kind in ("stop" if person else "assistant_stop", "estop"):
+            future = Future()
+            rig.worker._fast.append((kind, kind, future, time.perf_counter()))
+    rig.worker._wake.set()
+    future.result(timeout=2)
+    assert done == ["estop", "stop"]
 
 
 def test_estop_latency_is_recorded_and_fast(rig):

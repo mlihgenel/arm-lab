@@ -7,7 +7,7 @@ import { connected } from "../../state/arm";
 import { useConfig } from "../../state/config";
 import { datasetNeedsAttention, formatDay } from "../../state/datasetRules";
 import { loadModels, useModels, useReadModels } from "../../state/models";
-import { usePanel, useStatus } from "../../state/panel";
+import { useDeviceReady, usePanel, useStatus } from "../../state/panel";
 import { every } from "../../state/every";
 import { addTo, loadDatasets, setForm, useRecording, type Dataset } from "../../state/recording";
 import { usePrefs } from "../../state/prefs";
@@ -19,6 +19,7 @@ import { isModel, progressOf } from "../../state/trainingRules";
 import { text } from "../../text/en";
 import { Button, CheckList, Panel, Progress, StatusDot } from "../../ui";
 import { readiness, withReopen } from "../operate/ReadyPanel";
+import { Suggestions } from "../training/Suggestions";
 import css from "./Home.module.css";
 
 const words = text.home;
@@ -46,19 +47,19 @@ const again = () => Promise.all([loadDatasets(), loadModels()]);
 /** The lists; null: could not be read. `ready`: each one was read, or could not be. `fresh`: since
  *  this page was opened, and for the arm and the folder in use; older ones suggest nothing. */
 function useLists() {
-  const link = usePanel((panel) => panel.link);
+  const ready = useDeviceReady();
   const generation = useStatus((status) => status.generation, null);
   const sets = useRecording(), models = useModels(), training = useTraining();
-  const now = `${link} ${generation}`;
+  const now = `${ready} ${generation}`;
   const [first] = useState({ models: models.reads, training: training.reads });
   const [readFor, setReadFor] = useState("");
   useEffect(() => {
-    if (link !== "open") return;
+    if (!ready) return;
     let here = true;
     void loadDatasets().then(() => { if (here) setReadFor(now); });
     const stop = every(AGAIN_MS, again);
     return () => { here = false; stop(); };
-  }, [link, now]);
+  }, [ready, now]);
   useReadModels();
   useWatchTraining(false);
   return {
@@ -112,11 +113,11 @@ function prepare({ prepare: form }: Suggestion, href: string) {
 }
 
 type Box = RefObject<HTMLElement | null>;
-/** What the text and the cards leave free of the stage behind them: the arm stands there. */
-function useFree(wide: boolean, stage: Box, next: Box, cards: Box) {
+/** What the text, the suggestions and the cards leave free of the stage behind them: the arm stands there. */
+function useFree(wide: boolean, stage: Box, next: Box, foot: Box) {
   const [area, setArea] = useState(NOTHING_COVERED);
   useLayoutEffect(() => {
-    const [behind, left, below] = [stage.current!, next.current!, cards.current!];
+    const [behind, left, below] = [stage.current!, next.current!, foot.current!];
     const measure = () => setArea((before) => {
       const room = behind.getBoundingClientRect();
       const warnings = left.parentElement!.getBoundingClientRect().top - room.top - PAGE_TOP_PX; // they push the page down
@@ -127,15 +128,15 @@ function useFree(wide: boolean, stage: Box, next: Box, cards: Box) {
     const observer = new ResizeObserver(measure);
     for (const box of [behind, left, below]) observer.observe(box);
     return () => observer.disconnect();
-  }, [wide, stage, next, cards]);
+  }, [wide, stage, next, foot]);
   return area;
 }
 
 export function Home() {
   useOpenOnWork();
-  const stage = useRef<HTMLDivElement>(null), next = useRef<HTMLElement>(null), cards = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null), next = useRef<HTMLElement>(null), foot = useRef<HTMLDivElement>(null);
   const wide = useWidth(900);
-  const area = useFree(wide, stage, next, cards);
+  const area = useFree(wide, stage, next, foot);
   const { link, status } = usePanel();
   const config = useConfig(), robot = useRobot();
   const goal = useRecording((recording) => recording.goal);
@@ -161,20 +162,23 @@ export function Home() {
           </div></> : <p role="status">{there ? words.looking : words.waiting}</p>}
       </section>
       <div ref={stage} className={css.stage}><WelcomeArm covered={area} beside={wide} /></div>
-      <div ref={cards} className={css.cards}>
-        {there && there.mode === "run" && !there.worker_stale && (
-          <Panel title={words.now}>
-            <StatusDot tone={there.state === "ESTOP" || there.state === "ERROR" ? "stop" : connected(there.state) ? "ok" : "off"}
-              label={`${there.sim ? words.sim : there.mock ? words.mock : words.real}: ${stateName(there)}`} />
-            {config?.needs_setup && <p>{words.noArms} <a href="#/setup">{words.setUp}</a></p>}
-            {wrong.length > 0 && <CheckList items={wrong} />}
-            {!connected(there.state) ? <p className={css.hint}>{words.notConnected}</p> : !wrong.length && items.length > 0 && <CheckList items={[{ key: "all", ok: true, label: words.good }]} />}
-            {typeof there.host?.disk_free_gb === "number" && <p className={css.hint}>{words.disk(there.host.disk_free_gb)}</p>}
-          </Panel>
-        )}
-        {ready && <Way {...lists} />}
-        {ready && <Recent title={words.datasets} href="#/datasets" rows={newest} none={words.noDatasets} load={loadDatasets}>{datasetRow}</Recent>}
-        {ready && <Recent title={words.trainings} href="#/training" rows={lists.runs} none={words.noTrainings} load={() => loadTraining(false)}>{trainingRow}</Recent>}
+      <div ref={foot} className={css.foot}>
+        <Suggestions />
+        <div className={css.cards}>
+          {there && there.mode === "run" && !there.worker_stale && (
+            <Panel title={words.now}>
+              <StatusDot tone={there.state === "ESTOP" || there.state === "ERROR" ? "stop" : connected(there.state) ? "ok" : "off"}
+                label={`${there.sim ? words.sim : there.mock ? words.mock : words.real}: ${stateName(there)}`} />
+              {config?.needs_setup && <p>{words.noArms} <a href="#/setup">{words.setUp}</a></p>}
+              {wrong.length > 0 && <CheckList items={wrong} />}
+              {!connected(there.state) ? <p className={css.hint}>{words.notConnected}</p> : !wrong.length && items.length > 0 && <CheckList items={[{ key: "all", ok: true, label: words.good }]} />}
+              {typeof there.host?.disk_free_gb === "number" && <p className={css.hint}>{words.disk(there.host.disk_free_gb)}</p>}
+            </Panel>
+          )}
+          {ready && <Way {...lists} />}
+          {ready && <Recent title={words.datasets} href="#/datasets" rows={newest} none={words.noDatasets} load={loadDatasets}>{datasetRow}</Recent>}
+          {ready && <Recent title={words.trainings} href="#/training" rows={lists.runs} none={words.noTrainings} load={() => loadTraining(false)}>{trainingRow}</Recent>}
+        </div>
       </div>
     </div>
   );

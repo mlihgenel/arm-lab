@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CONTAINERS, MOST_PARTS, OBJECTS, type ContainerShape, type ObjectShape, type SceneFile } from "./catalog";
 import * as draft from "./draft";
+import { sizeOf } from "./solids";
 
 const examples = JSON.parse(readFileSync("../tests/fixtures/scene3d.json", "utf8")) as { scene: SceneFile }[];
 const desk = () => structuredClone(examples.find(({ scene }) => scene.title === "Tidy desk")!.scene);
@@ -157,4 +158,64 @@ test("an area that is wider than the table fills it", () => {
   const [low, high] = x as [number, number];
   expect(low).toBeLessThan(-0.8);
   expect(high).toBeGreaterThan(0.95);
+});
+
+const bench = () => structuredClone(examples.find(({ scene }) => scene.title === "Workbench")!.scene);
+const thing = (scene: SceneFile, id: string) => scene.objects.find((one) => one.id === id)!;
+
+test("something made of parts is moved and turned like the rest, and stays on the table", () => {
+  const scene = draft.place(bench(), "key", 5, 0);
+  expect((thing(scene, "key").start.x as number)).toBeLessThan(0.6);
+  expect(thing(draft.turn(bench(), "key", 15), "key").start.turn).toBe(55);
+  expect(thing(scene, "key").parts).toEqual(thing(bench(), "key").parts);
+});
+
+test("something made of parts grows as a whole, within its limits", () => {
+  const before = thing(bench(), "hammer");
+  const long = Math.max(...sizeOf(before));
+  const after = thing(draft.scaled(bench(), "hammer", 0.2), "hammer");
+  expect(Math.max(...sizeOf(after))).toBeCloseTo(0.2, 4);
+  after.parts!.forEach((part, n) => {
+    part.size.forEach((side, axis) => expect(side).toBeCloseTo((before.parts![n]!.size[axis]! * 0.2) / long, 4));
+    expect(part.turn).toEqual(before.parts![n]!.turn);
+  });
+  const wall = thing(draft.scaled(bench(), "key", 0.15), "key").parts![0]!;
+  expect(wall.wall! / wall.size[0]).toBeCloseTo(0.2, 3);
+  expect(draft.scaled(bench(), "key", 0.012)).toEqual(bench()); // its bit would be thinner than the agent takes
+});
+
+test("what was made larger is still something that the agent takes", () => {
+  const made = (part: object, longest: number) => {
+    const scene = bench();
+    thing(scene, "hammer").parts = [{ shape: "box", size: [0.02, 0.02, 0.02], at: [0, 0, 0], turn: [0, 0, 0], ...part }];
+    return thing(draft.scaled(scene, "hammer", longest), "hammer");
+  };
+  const far = made({ at: [0.2, 0, 0] }, 0.04).parts![0]!;
+  expect(far.size).toEqual([0.04, 0.04, 0.04]);
+  far.at.forEach((value) => expect(Math.abs(value)).toBeLessThanOrEqual(0.3));
+  for (const angle of [10, 30, 45, 77]) {
+    const longest = Math.max(...sizeOf(made({ turn: [0, 0, angle] }, 0.3)));
+    expect(longest).toBeLessThanOrEqual(0.3);
+    expect(longest).toBeGreaterThan(0.299);
+  }
+});
+
+test("what stays in its place has one place, is not the task, and is never too far", () => {
+  const scene = draft.withFixed(desk(), "mug", true);
+  expect(mug(scene).fixed).toBe(true);
+  expect(draft.farAway(draft.place(scene, "mug", 0.55, 0.3), "mug")).toBe(false);
+  expect(draft.withFixed(scene, "mug", false)).toEqual(desk());
+  expect(mug(draft.withArea(scene, "mug", true)).start).toEqual(mug(scene).start);
+  expect(mug(draft.areaSize(scene, "mug", 0.1, 0.1)).start).toEqual(mug(scene).start);
+  expect(draft.withFixed(desk(), "block", true)).toEqual(desk()); // the arm moves it
+  const area = draft.withArea(desk(), "mug", true);
+  mug(area).start.turn = [-180, 180];
+  expect(mug(draft.withFixed(area, "mug", true)).start).toEqual({ x: 0.3, y: -0.12, turn: 0 });
+});
+
+test("the task never gets something that stays in its place", () => {
+  const scene = draft.withFixed(desk(), "mug", true);
+  expect(draft.remove(scene, "block")).toBeNull();
+  const more = draft.add(scene, "cone")!;
+  expect(draft.remove(more.scene, "block")!.task.put).toBe(more.id);
 });

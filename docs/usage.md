@@ -117,6 +117,7 @@ Each section is saved by itself, and says before you save whether the arm must b
 | Recording | Recorded frames per second, and making the video while recording |
 | Picture | Rate, width and quality of the live view, also while recording |
 | Accounts | The Hugging Face login of the agent's computer |
+| AI apps | Keys for Claude, Codex and others: see [Connect an AI app](#connect-an-ai-app) |
 | Training | The most that one training may cost |
 | Computers | The SSH computers of `targets.yaml` (read-only) |
 | Arms | The port and calibration of each arm, **Calibrate**, **Change ports or cameras** and **Change device** |
@@ -196,7 +197,8 @@ large button to start it again.
 
 **Scenes** lists the scenes with **Use**, **Edit**, **Check**, **Duplicate** and **Move to trash**. **New
 scene** makes one in three steps and opens it in the editor, where things are placed with the mouse or
-the keyboard. **Check** tries whether the task can be done; nothing is recorded in a scene whose check
+the keyboard. **Stays in its place** makes a thing an obstacle, and **Lights** has up to four
+lamps: switch them on and off, and drag them in the view. **Check** tries whether the task can be done; nothing is recorded in a scene whose check
 says that it cannot. A scene is a file, described in
 [configuration.md](configuration.md#scenes-of-your-own).
 
@@ -815,6 +817,100 @@ running save may take minutes; `armlab stop` waits up to 330 s) and
 parks the arm first when a valid rest pose is saved; without one, the arm is held and then goes limp. `armlab stop`
 asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
 yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.
+
+## Connect an AI app
+
+Your own Claude Code, Claude Desktop or Codex can look at arm-lab and build simulated scenes for you:
+*"Is anything running?"*, *"Put a red cube and two obstacles on the table, the cube goes into the tray."*
+It builds things that have no ready-made shape out of parts, such as a hammer or a key, and changes the
+table and the light: *"Make it dim, with one warm lamp from the left."*
+arm-lab needs no key of an AI company for this, and nothing happens unless you ask your app.
+
+1. In **Settings → AI apps** give the app a name, choose what it may do and press **Make a key**.
+   **Look** reads and checks scenes. **Look and act** also saves scenes, and moves the simulated arm
+   while you allow it, and leaves suggestions.
+2. Copy the command for your app and run it on the computer where the app is. It needs
+   [uv](https://docs.astral.sh/uv/). With an arm on another computer, `armlab connect` has to stay open,
+   and the command names the address of its tunnel.
+   **Claude Desktop** has no command. Quit the app, put the `arm-lab` entry into `mcpServers` of its file
+   `claude_desktop_config.json`, beside what is there already, and open the app again. The file is in
+   `~/Library/Application Support/Claude` on macOS and in `%APPDATA%\Claude` on Windows. When it says that the server could not start, write the full path of `uvx` in place of `uvx`:
+   `which uvx` in a terminal shows it (on Windows `where uvx`).
+3. Ask something. The scene that it saves is on the **Scenes** page with the name of the app, and you
+   choose it on the **Operate** page.
+
+Ask for changes while the scene is open: the editor shows each version a moment after the app saves it,
+and **Undo** brings back the one before. If you have unsaved changes yourself, it asks which version to
+keep. On **Operate** a simulated arm that is connected keeps its scene until you press **Use the new
+version**.
+
+| It can | It cannot |
+|---|---|
+| Say how the arm is, and what is recorded, trained and running | Move or connect a real arm, clear an E-STOP |
+| Check a scene, with a picture, and save it under a new name | Change settings, delete, upload |
+| Change a scene of yours, only from its newest version | Start or cancel a training or spend money |
+| Stop the arm (**Stop**, not the E-STOP) | Move single joints, or the simulated arm when you did not allow it |
+| Move the simulated arm while you allow it | |
+| Suggest a training or episodes to look at, for you to decide | |
+
+What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
+numbers, the notes of your tries, the log of a training when it asks for it, and pictures of the simulation.
+No tool gives camera pictures, recorded videos or serial numbers. The folders of arm-lab, your home folder
+and known kinds of tokens are taken out of every text. What you or a training program wrote in other words
+is not recognised: do not put secrets into the name of a dataset, a task or a note.
+
+**Activity → AI calls** lists the last 200 calls. Delete a key to end its access at once; when its app is
+moving the simulated arm, the arm stops.
+
+**Stop** is for every key, also while you record: as with the button, the take in progress is discarded, and
+finished episodes stay.
+
+If an app gives up before a long answer is there (comparing large datasets takes up to five minutes), give it
+more time. Codex waits 60 seconds unless `~/.codex/config.toml` says otherwise:
+
+```toml
+[mcp_servers.arm-lab]
+tool_timeout_sec = 330
+```
+
+After an update of arm-lab, connect the server again in your app (in Claude Code: `/mcp`), so that it reads the
+new list of tools.
+
+### Let it move the simulated arm
+
+*"Put the cube in the bin."* *"Play episode 3 of pick-cube."* *"Run my last model for 20 seconds."*
+
+Connect the simulated arm and switch on **Operate → AI apps → Let AI apps move the simulated arm**. The
+switch is there once a key may **Look and act**. While an app moves the arm, every page says which one,
+with a **Stop** beside it.
+
+- Putting something away is worked out for how the table is now, and tried in the simulation first. When
+  no way works, the arm stays still and the app says why. It takes 10 to 40 seconds. Thin things, such as
+  the pencil, now and then still fall beside the container; the app sees that and says so.
+- **You go first.** It moves only when the arm is connected and does nothing else. After you press
+  **Stop** it has to wait 20 seconds and to ask you.
+- What it began before you switched it off does not go on when you switch it on again.
+- The switch goes off when your tab closes or gives up control, at an E-STOP, when you start a round of
+  tries, and when you change to another arm. The arm also stops when the app is closed or cancels.
+- A model that an app runs is no try: **Run** does not ask you whether it worked.
+
+A real arm is never moved by an app, whatever the switch says.
+
+### Ask it about your data and models
+
+*"Is pick-cube ready to train?"* *"Can I merge these two?"* *"Why did the training stop?"* *"Which model is
+better?"*
+
+It reads what the panel shows: datasets and the problems of their episodes, trainings with their loss, cost
+and log, and how often each model worked. With fewer than 20 tries of a model it says that they are too few.
+While a blind round goes on it is not told which model did what.
+
+It starts no training. When one makes sense it leaves a **suggestion** with a reason, on **Home** and under
+**Training**. **Review it** opens the usual form with its numbers: you see the price and approve it as
+always. **Dismiss** removes it. When the dataset has changed since, the suggestion says so and cannot be used.
+
+New scenes are recorded with the leader arm. [Making episodes without a person](#make-episodes-without-a-person)
+works only in the built-in scenes.
 
 ## Measuring control-loop timing (`armlab benchmark`)
 

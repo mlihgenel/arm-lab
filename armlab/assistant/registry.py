@@ -1,0 +1,161 @@
+"""The tools, whoever asks: an AI app through MCP now, the chat of the panel later."""
+
+from __future__ import annotations
+
+import inspect
+import logging
+from collections.abc import Awaitable, Callable, Iterable
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any
+
+import anyio
+import anyio.to_thread
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from armlab import paths
+from armlab.assistant.keys import Access, Key
+from armlab.jobs import mask_paths
+
+log = logging.getLogger(__name__)
+
+# Tools work in threads of their own: an AI app cannot take those of the panel.
+THREADS = 4
+FAILED = "Something went wrong in arm-lab. The agent log has the details."
+caller: ContextVar[str] = ContextVar("caller")  # the name of its key
+ONLY_LOOK = "This key may only look. A person can make one that may act, under Settings."
+
+
+class ToolError(Exception):
+    """Why a tool did not do it and what to do now, in one sentence for the model."""
+
+    code: str | None = None  # for the program between, when it has to tell this one from others
+
+
+class UnknownTool(ToolError):
+    code = "unknown_tool"
+
+
+class NoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@dataclass(frozen=True)
+class Answer:
+    result: dict[str, Any]
+    link: str | None = None  # where the panel shows it, for example "/#/scenes"
+    image: tuple[str, str] | None = None  # its MIME type, and the picture in base64
+    note: str = ""  # for the list of calls
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    args: type[BaseModel]
+    access: Access
+    run: Callable[[Any], Answer | Awaitable[Answer]]  # an ``async def`` runs in the event loop
+    read_only: bool = True
+    unlimited: bool = False  # not counted and never made to wait: only for Stop
+    moves: bool = False  # ends when the app that asked goes away
+    # Hints with which an app may decide whether it asks the person first. They protect nothing.
+    destructive: bool = False  # something that was there before can be lost
+    idempotent: bool = False  # the same again changes nothing more
+    open_world: bool = False  # it also asks a service on the internet
+
+
+@dataclass(frozen=True)
+class Outcome:
+    reply: dict[str, Any]
+    note: str
+
+
+def _schema(args: type[BaseModel]) -> dict[str, Any]:
+    schema = args.model_json_schema()
+    schema.pop("title", None)
+    schema.pop("description", None)
+    for field in schema["properties"].values():
+        field.pop("title", None)
+    return schema
+
+
+def _wrong(exc: ValidationError) -> str:
+    told = []
+    for error in exc.errors(include_url=False, include_input=False)[:3]:
+        where = ".".join(map(str, error["loc"]))
+        told.append(f'"{where}": {error["msg"]}' if where else error["msg"])
+    return "; ".join(told) + ". Correct the arguments and call it again."
+
+
+def _hide(value: Any, places: tuple[str, ...]) -> Any:
+    if isinstance(value, str):
+        return mask_paths(value, *places)
+    if isinstance(value, dict):
+        return {_hide(key, places): _hide(item, places) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_hide(item, places) for item in value]
+    return value
+
+
+class Registry:
+    def __init__(self, tools: Iterable[Tool]) -> None:
+        self.tools: dict[str, Tool] = {}
+        for tool in tools:
+            if tool.name in self.tools:
+                raise ValueError(f"two tools are called {tool.name}")
+            self.tools[tool.name] = tool
+        self._threads = anyio.CapacityLimiter(THREADS)
+
+    def listed(self, access: Access) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": _schema(tool.args),
+                "access": tool.access,
+                "read_only": tool.read_only,
+                "destructive": tool.destructive,
+                "idempotent": tool.read_only or tool.idempotent,
+                "open_world": tool.open_world,
+            }
+            for tool in self.tools.values()
+            if access == "act" or tool.access == "look"
+        ]
+
+    async def call(self, name: str, arguments: Any, key: Key) -> Outcome:
+        """Never raises: a refusal is an answer that the model can act on."""
+        places = tuple(map(str, (paths.config_dir(), paths.data_dir(), paths.state_dir())))
+        try:
+            caller.set(key.name)
+            answer = await self._run(name, arguments, key.access)
+        except ToolError as exc:
+            why = _hide(str(exc), places)
+            note = why if name in self.tools else "There is no such tool."
+            code = {} if exc.code is None else {"code": exc.code}
+            return Outcome({"ok": False, "error": why, **code}, note)
+        except Exception:
+            log.exception("the tool %r of an AI app failed", name)
+            return Outcome({"ok": False, "error": FAILED}, FAILED)
+        reply = {
+            "ok": True,
+            "result": _hide(answer.result, places),
+            "link": answer.link,
+            "image": answer.image and {"mime": answer.image[0], "data": answer.image[1]},
+        }
+        return Outcome(reply, _hide(answer.note, places))
+
+    async def _run(self, name: str, arguments: Any, access: Access) -> Answer:
+        tool = self.tools.get(name)
+        if tool is None:
+            raise UnknownTool(f'There is no tool "{name[:80]}". Ask for the list of tools again.')
+        if tool.access == "act" and access != "act":
+            raise ToolError(ONLY_LOOK)
+        if not isinstance(arguments, dict):
+            raise ToolError("The arguments must be an object.")
+        try:
+            args = tool.args.model_validate(arguments)
+        except ValidationError as exc:
+            raise ToolError(_wrong(exc)) from None
+        if inspect.iscoroutinefunction(tool.run):
+            return await tool.run(args)
+        return await anyio.to_thread.run_sync(tool.run, args, limiter=self._threads)

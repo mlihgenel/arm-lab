@@ -1,0 +1,7 @@
+# The light of a look, only weaker.
+version: 1
+title: Dimmed
+light: {level: 0.5}
+objects: [{id: block, shape: box, start: {x: [0.15, 0.25], y: [-0.15, -0.05]}}]
+containers: [{id: bin, shape: bin, at: [0.2, 0.15]}]
+task: {put: block, in: bin, text: "Put the block in the bin"}

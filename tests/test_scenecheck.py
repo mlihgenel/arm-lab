@@ -280,7 +280,128 @@ def test_a_side_that_cannot_be_held_does_not_make_the_arm_longer(size):
     assert not room.reach([{room.target.id: (0.46, 0.0, 0.0)}])[0]["ok"]
 
 
+# ---------------------------------------------------------------- built from parts
+
+BAR = {"shape": "box", "size": [0.10, 0.016, 0.018]}
+HAMMER = [
+    BAR,
+    {"shape": "cylinder", "size": [0.022, 0.022, 0.09], "at": [0.05, 0, 0], "turn": [90, 0, 0]},
+]
+LETTER_T = [
+    {"shape": "box", "size": [0.09, 0.09, 0.02], "at": [0.05, 0, 0]},  # too wide to hold
+    {"shape": "box", "size": [0.06, 0.02, 0.02], "at": [-0.02, 0, 0]},
+]
+KEY = [
+    {"shape": "ring", "size": [0.03, 0.03, 0.012], "wall": 0.006},
+    {"shape": "box", "size": [0.045, 0.008, 0.012], "at": [0.036, 0, 0]},
+]
+
+
+def custom(parts, **values):
+    def change(data):
+        thing = {"id": "block", "shape": "custom", "parts": parts, "mass": 0.04}
+        thing["start"] = {"x": [0.2, 0.26], "y": [-0.1, -0.03], "turn": [-40, 40]}
+        data["objects"] = [{**thing, **values}]
+        data["containers"][0].update(inner=[0.16, 0.14])
+
+    return change
+
+
+@pytest.mark.parametrize("parts", [HAMMER, LETTER_T, KEY], ids=["hammer", "letter", "key"])
+def test_an_object_is_held_where_it_is_narrow(parts):
+    found = problems(custom(parts))
+    assert not [key for key in found if key[0] in ("grip", "reach", "settle", "fit", "apart")], (
+        found
+    )
+
+
+@pytest.mark.parametrize("shape", ["cone", "wedge", "triangle"])
+def test_the_new_shapes_can_be_lifted(shape):
+    def change(data):
+        data["objects"] = [{"id": "block", "shape": shape, "start": {"x": 0.22, "y": -0.08}}]
+
+    assert not problems(change)
+
+
+def test_what_is_too_flat_is_told_to_be_higher():
+    found = problems(custom([{**BAR, "size": [0.05, 0.016, 0.003]}]))
+    assert "higher" in found[("grip", "block")]["message"]
+    wide = problems(block(size=[0.10, 0.10, 0.04]))
+    assert "narrower" in wide[("grip", "block")]["message"]
+
+
+def test_parts_that_do_not_touch_are_named_and_do_not_block():
+    found = problems(custom([BAR, {**BAR, "size": [0.02, 0.016, 0.018], "at": [0.08, 0, 0]}]))
+    assert not found[("apart", "block")]["blocking"]
+
+
+def test_something_fixed_in_the_way_keeps_the_arm_out():
+    def fence(data):
+        data["objects"][0]["start"] = {"x": 0.24, "y": -0.12, "turn": 0}
+        plank = {"shape": "box", "size": [0.10, 0.01, 0.12], "fixed": True}
+        around = [(0.24, -0.09, 0), (0.24, -0.15, 0), (0.27, -0.12, 90), (0.21, -0.12, 90)]
+        data["objects"][1:] = [
+            {"id": f"plank{n}", **plank, "start": {"x": x, "y": y, "turn": turn}}
+            for n, (x, y, turn) in enumerate(around)
+        ]
+
+    found = problems(fence)
+    assert found[("reach", "block")]["blocking"] and not {c for c, _ in found} & {"overlap", "fit"}
+
+
+def test_something_fixed_where_the_arm_rests_is_named():
+    def under(data):
+        data["objects"][0]["start"] = {"x": 0.2, "y": -0.15, "turn": 0}
+        data["objects"][1].update(size=[0.05, 0.05, 0.25], fixed=True, start={"x": 0.2, "y": 0.0})
+
+    found = problems(under)
+    assert (
+        found[("overlap", "mug")]["blocking"]
+        and "arm rests" in found[("overlap", "mug")]["message"]
+    )
+
+
 # ---------------------------------------------------------------- pictures and speed
+
+
+@pytest.mark.parametrize(
+    "light, word",
+    [
+        ({"around": 0.05, "sources": []}, "dark"),
+        ({"around": 2, "level": 2}, "bright"),
+        ({"level": 0.8}, None),
+    ],
+)
+def test_a_light_that_shows_nothing_warns(light, word):
+    found = problems(lambda data: data.update(light=light))
+    if word is None:
+        assert ("light", None) not in found
+    else:
+        assert word in found[("light", None)]["message"]
+        assert not found[("light", None)]["blocking"]
+
+
+@pytest.mark.parametrize("level, dark", [(0.7, False), (0.2, True)])
+def test_a_dark_table_under_one_lamp_is_not_too_dark_while_its_things_are_seen(level, dark):
+    lamp = {"from": [0.25, 0.55, 0.5], "level": 1.2, "color": "#ffb469"}
+
+    def one_lamp(data):
+        data["table"] = {"size": [0.9, 0.9], "material": "felt", "color": "#101812"}
+        data["light"] = {"level": level, "around": 0.35, "sources": [lamp]}
+
+    assert (("light", None) in problems(one_lamp)) is dark
+
+
+def test_what_was_built_is_shown_from_near():
+    cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")
+
+    def size(found):
+        data = np.frombuffer(base64.b64decode(found["closer"]), np.uint8)
+        return cv2.imdecode(data, cv2.IMREAD_COLOR).shape[:2]
+
+    assert report(SCENES["tidy-desk"])["closer"] is None
+    high, wide = size(report(SCENES["workbench"]))
+    assert high > 480 and wide == 640
 
 
 def test_a_camera_that_looks_away_warns():

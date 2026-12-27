@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## Unreleased
 
+### Added
+
+- **Connect your own AI app.** Claude Code, Claude Desktop or Codex can say how the arm is and what the lab has, and build simulated scenes from a description: it checks a scene, corrects what the arm cannot reach or lift, shows a picture and saves it. Make a key in **Settings → AI apps** and run the command shown there. An app cannot move or connect a real arm, delete, upload, change settings or spend money, and **Activity → AI calls** lists what it asked for. See [docs/usage.md](docs/usage.md#connect-an-ai-app).
+- **Your AI app can move the simulated arm.** After you switch it on under **Operate → AI apps**, it can put an object into a container, play an episode or run one of your models: "put the cube in the bin". The way is worked out and tried in the simulation first. Every page shows that it moves, with **Stop**; an E-STOP, closing the tab, closing the app or deleting its key ends it. Never a real arm. See [docs/usage.md](docs/usage.md#let-it-move-the-simulated-arm).
+- **Ask your AI app about your data and models.** It reads datasets and the problems of their episodes, whether two can be merged, trainings with their loss, cost and log, and how often each model worked. It can leave a suggestion, such as a training with its reason, on **Home** and under **Training**: you open it, see the price and decide. It starts nothing itself. See [docs/usage.md](docs/usage.md#ask-it-about-your-data-and-models).
+- **More freedom in simulated scenes.** Things can be made of parts, such as a hammer or a key, and there are cones, ramps and triangles. A thing can stay in its place as an obstacle, the table can have any colour, and the light can be set: up to four lamps that are switched on and off and dragged in the view, each with its strength, colour and shadow. All of it works in the scene editor, in the scene file and for a connected AI app. See [docs/configuration.md](docs/configuration.md#scenes-of-your-own).
+
 ### Changed
 
 - **arm-lab needs Python 3.12 or 3.13 and LeRobot 0.7.1 or a newer 0.7.** LeRobot 0.4, Python 3.10 and 3.11 are no longer supported; 0.2.0 is the last version for them. After an update in such an environment `armlab` says what to do. Datasets, models, settings and calibration made with 0.2 stay usable. A Jetson with JetPack 6 can use the new versions, with its GPU: see [docs/install.md](docs/install.md#jetson-orin-with-jetpack-6).
@@ -16,6 +23,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The oldest package versions that arm-lab accepts are now ones it is tested with: FastAPI 0.128, pydantic 2.11, PyYAML 6.0.1 and OpenCV 4.10. An installation with older ones gets newer ones with the next update.
 - `armlab connect` finds arm-lab in `~/arm-lab` on the other computer without an activation command.
 - On a computer without a browser, such as a Raspberry Pi over SSH, `make start` and `armlab open` no longer end with an error once the agent runs. They say how to open the panel.
+
+### Fixed
+
+- Right after the setup of the arms, **Home** could say for up to 30 seconds that the models could not be read, or that nothing is recorded. **Home** and **Datasets** now ask once the change of the device is over.
 
 ## 0.2.0 (2026-12-26)
 

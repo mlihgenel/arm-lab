@@ -1,0 +1,20 @@
+export const assistantText = {
+  title: "AI apps",
+  allow: "Let AI apps move the simulated arm", on: "On", off: "Off",
+  hint: "An app with a key that may act can then put objects away, play episodes and run your models here. Never a real arm.",
+  ends: "It switches itself off when this tab closes or gives up control, at an E-STOP and when you start a round of tries. Stop works at any time.",
+  moving: (name: string) => `${name} is moving the simulated arm.`,
+  taken: "Press Stop to take over.",
+  suggestions: {
+    title: "Suggestions from AI apps", review: "Review it", dismiss: "Dismiss", aModel: "a model",
+    train: (dataset: string, steps: number) => `Train on ${dataset} for ${steps.toLocaleString("en-US")} steps`,
+    goOn: (model: string, steps: number) => `Go on training ${model}, to ${steps.toLocaleString("en-US")} steps in all`,
+    tune: (model: string, dataset: string, steps: number) => `Train the model of ${model} on ${dataset} for ${steps.toLocaleString("en-US")} steps`,
+    look: (dataset: string) => `Look at some episodes of ${dataset}`,
+    episode: (number: number) => `Episode ${number}`,
+    by: (name: string, day: string) => `${name}, ${day}`,
+    stays: (why: string) => `The suggestion could not be dismissed: ${why}`,
+    filled: (name: string, reason: string) => `Suggested by ${name}: ${reason} Nothing starts before you approve the price.`,
+    gone: "This suggestion is no longer there. The form has the usual values.",
+  },
+};

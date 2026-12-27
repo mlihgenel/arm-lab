@@ -20,6 +20,7 @@
     "sim_gripper",
     "sim_joints",
     "sim_leader",
+    "sim_play",
     "sim_reset",
     "teleop_start"
   ],

@@ -1,6 +1,6 @@
 // An agent of its own for a test: mock device, temporary folders, a free port.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -68,6 +68,15 @@ export class Agent {
     try { execFileSync(python, ["-c", "import av, pyarrow, pytest"], run); } catch { return false; }
     execFileSync(python, ["-c", make, join(this.home, "data/datasets", name)], run);
     return true;
+  }
+  /** Whether it simulates an arm. Without MuJoCo a computer without arms gets the demo. */
+  simulates(): boolean {
+    try { execFileSync(join(dirname(bin), "python"), ["-c", "import mujoco"], { stdio: "ignore" }); return true; } catch { return false; }
+  }
+  /** A scene of tests/fixtures/scenes, as a file of the user. */
+  scene(name: string) {
+    mkdirSync(join(this.home, "data/scenes"), { recursive: true });
+    copyFileSync(join(import.meta.dirname, "../../tests/fixtures/scenes", `${name}.yaml`), join(this.home, "data/scenes", `${name}.yaml`));
   }
   /** Three made-up trainings with numbers and tries (tests/training_fixture.py). */
   trainings() {

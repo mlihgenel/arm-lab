@@ -20,7 +20,7 @@ from typing import Any
 from pydantic.json_schema import models_json_schema
 
 from armlab import protocol
-from armlab.sim import scene, scenebuild, scenecheck, scenefile, scenelook
+from armlab.sim import scene, scenebuild, scenecheck, scenefile, scenelook, solids
 from armlab.sim.scene3d import describe
 from armlab.state import ALLOWED
 
@@ -76,15 +76,41 @@ def allowed() -> dict[str, list[str]]:
     return {state.value: sorted(command.value for command in ok) for state, ok in ALLOWED.items()}
 
 
+def _rounded(node: Any) -> Any:
+    """The last digit of a sine depends on the computer."""
+    if isinstance(node, dict):
+        return {key: _rounded(value) for key, value in node.items()}
+    if isinstance(node, list | tuple):
+        return [_rounded(value) for value in node]
+    return round(node, 12) if isinstance(node, float) else node
+
+
 def shapes() -> dict[str, Any]:
     vertices, faces = scene.PENCIL_MESH_VERTEX.split(), scene.PENCIL_MESH_FACE.split()
-    return {
+    told = {
         "objects": {name: dataclasses.asdict(shape) for name, shape in scenefile.OBJECTS.items()},
         "containers": {
             name: dataclasses.asdict(shape) for name, shape in scenefile.CONTAINERS.items()
         },
         "materials": scenelook.MATERIALS,
         "looks": list(scenelook.LOOKS),
+        "lights": {
+            name: dataclasses.asdict(scenelook.shown(name, None)) for name in scenelook.LOOKS
+        },
+        "light": {
+            "most": scenefile.MAX_LIGHTS,
+            "to": scenefile.LIT,
+            "width": scenefile.LAMP_WIDTH,
+            "color": scenefile.LAMP_COLOR,
+            "source": scenelook.SOURCE,
+            "around": scenelook.AROUND,
+        },
+        "hulls": {
+            name: {"vertices": points, "faces": faces}
+            for name, (points, faces) in solids.HULLS.items()
+        },
+        "ring": solids.RING_SIDES,
+        "custom": {"smallest": scenefile.CUSTOM_SMALLEST, "largest": scenefile.CUSTOM_LARGEST},
         "parts": scenefile.MAX_PARTS,
         "wall": scenebuild.WALL,
         "bottom": scenebuild.BOTTOM,
@@ -94,15 +120,7 @@ def shapes() -> dict[str, Any]:
         "reach": scenecheck.ABOUT_REACH_M,
         "pencil": {"vertices": list(map(float, vertices)), "faces": list(map(int, faces))},
     }
-
-
-def _rounded(node: Any) -> Any:
-    """The last digit of a sine depends on the computer."""
-    if isinstance(node, dict):
-        return {key: _rounded(value) for key, value in node.items()}
-    if isinstance(node, list | tuple):
-        return [_rounded(value) for value in node]
-    return round(node, 12) if isinstance(node, float) else node
+    return _rounded(told)
 
 
 def examples() -> list[dict[str, Any]]:

@@ -1,4 +1,4 @@
-import { Box, Circle, Coffee, Cylinder, Inbox, PenLine, Plus, RectangleHorizontal, Star, Target, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Blocks, Box, Circle, Cone, Coffee, Cylinder, Inbox, PenLine, Plus, RectangleHorizontal, Star, Target, Triangle, TriangleAlert, TriangleRight, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { text } from "../../text/en";
 import { Button, Panel } from "../../ui";
@@ -8,10 +8,11 @@ import css from "./Editor.module.css";
 import { edits, useDraft } from "./useDraft";
 
 const words = text.editor;
-const ICONS: Record<string, LucideIcon> = { box: Box, cylinder: Cylinder, sphere: Circle, pencil: PenLine, bin: Inbox, tray: RectangleHorizontal, cup: Coffee };
+const ICONS: Record<string, LucideIcon> = { box: Box, cylinder: Cylinder, sphere: Circle, pencil: PenLine, cone: Cone, wedge: TriangleRight, triangle: Triangle, custom: Blocks, bin: Inbox, tray: RectangleHorizontal, cup: Coffee };
 
 export function ObjectList({ scene }: { scene: SceneFile }) {
   const selected = useDraft((draft) => draft.selected);
+  const lamp = useDraft((draft) => draft.lamp);
   const [adding, setAdding] = useState(false);
   const put = (shape: (typeof SHAPES)[number]) => {
     const made = add(scene, shape);
@@ -23,7 +24,7 @@ export function ObjectList({ scene }: { scene: SceneFile }) {
   return (
     <Panel title={words.objects} tone="glass" collapsible>
       <div className={css.list}>
-        <button type="button" aria-pressed={selected === null} className={css.row} onClick={() => edits.select(null)}>{words.scene}</button>
+        <button type="button" aria-pressed={selected === null && lamp === null} className={css.row} onClick={() => edits.select(null)}>{words.scene}</button>
         {[...scene.objects, ...scene.containers].map(({ id, shape }) => {
           const Icon = ICONS[shape]!;
           const role = scene.task.put === id ? words.moved : scene.task.in === id ? words.target : null;

@@ -8,7 +8,9 @@ show what they see as sharp as its own view.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
+import json
 import math
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
@@ -19,6 +21,7 @@ from armlab.sim.scenefile import SceneFile
 
 PHYSICS_ONLY = "3"  # the geom group of shapes that are only there to be touched
 UPRIGHT = [1.0, 0.0, 0.0, 0.0]
+PLAIN = "studio"  # bright and even: the panel shows it in the light of its own
 
 
 def _numbers(text: str | None, default: list[float]) -> list[float]:
@@ -107,7 +110,11 @@ def describe(name: str, file: SceneFile | None = None) -> dict[str, Any]:
         return _built_in(name)
     things = [scenebuild.item(part.id) for part in (*file.containers, *file.objects)]
     table = scenebuild.UserTable(file)
-    return _describe(name, scenebuild.build_user_scene_xml(file), things, table.cameras)
+    told = _describe(name, scenebuild.build_user_scene_xml(file), things, table.cameras)
+    if file.look in scenelook.LOOKS and (file.look != PLAIN or file.light is not None):
+        light = scenelook.shown(file.look, file.light)
+        told["light"] = json.loads(json.dumps(dataclasses.asdict(light)))  # lists, as it is sent
+    return told
 
 
 @functools.lru_cache(maxsize=8)

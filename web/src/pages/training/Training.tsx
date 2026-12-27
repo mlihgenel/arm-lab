@@ -10,11 +10,12 @@ import { ModelDetail } from "./ModelDetail";
 import { NewTraining } from "./NewTraining";
 import { RunDetail } from "./RunDetail";
 import { ModelList, RunList } from "./RunList";
+import { Suggestions } from "./Suggestions";
 import css from "./Training.module.css";
 
 const words = text.training;
-/** `#/training`, `…/run/<id>`, `…/models`, `…/model/<id>`, `…/compare/<id>,<id>` and `…/new/<kind>/<id>`. */
-export default function Training({ parts: [view = "", id, from] }: { parts: string[] }) {
+/** `#/training`, `…/run/<id>`, `…/models`, `…/model/<id>`, `…/compare/<id>,<id>` and `…/new/<kind>/<id>`, which may end with the id of a suggestion. */
+export default function Training({ parts: [view = "", id, from, suggestion] }: { parts: string[] }) {
   useWatchTraining();
   const { runs, loaded, failed, unknown } = useTraining();
   const asked = useMemo(() => (id ?? "").split(",").filter(Boolean), [id]);
@@ -27,7 +28,7 @@ export default function Training({ parts: [view = "", id, from] }: { parts: stri
       <div className={css.page}>
         <div><Button size="s" variant="quiet" icon={ArrowLeft} onClick={() => go("training")}>{words.back}</Button></div>
         {error}
-        {view === "new" ? <NewTraining kind={id} id={from} /> : !loaded && !failed && !runs.length ? <p className={css.hint} role="status">{words.loading}</p> : <Compare ids={asked} />}
+        {view === "new" ? <NewTraining kind={id} id={from} suggestion={suggestion} /> : !loaded && !failed && !runs.length ? <p className={css.hint} role="status">{words.loading}</p> : <Compare ids={asked} />}
       </div>
     );
   }
@@ -41,6 +42,7 @@ export default function Training({ parts: [view = "", id, from] }: { parts: stri
         {fresh}
       </div>
       {error}
+      {!view && <Suggestions />}
       {!runs.length && !failed && (loaded ? <EmptyState title={words.empty} text={words.emptyText} action={<Button onClick={() => go("training/new")}>{words.new}</Button>} /> : <p className={css.hint} role="status">{words.loading}</p>)}
       {runs.length > 0 && (
         <div className={css.grid}>

@@ -1,4 +1,5 @@
 import { activityText } from "./activity";
+import { assistantText } from "./assistant";
 import { datasetsText } from "./datasets";
 import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
@@ -11,6 +12,7 @@ import { episodes } from "./episodes";
 export const text = {
   episodes,
   diagnostics: diagnosticsText,
+  assistant: assistantText,
   setup: setupText,
   title: "arm-lab", recordingTitle: "● REC",
   pages: {
@@ -257,12 +259,15 @@ export const text = {
     title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
     note: "Reset puts the objects in a new place. “Put the arm back” starts the simulation again. Turn the gripper until it points like your leader.",
     sceneNote: "With another scene the simulated arm connects again.",
+    newer: (app: string | null) => `${app ? `${app} changed this scene` : "This scene was changed"}. The arm still has the version before.`, takeNewer: "Use the new version",
     broken: (name: string, why: string) => `The file of "${name}" cannot be used. ${why}`,
   },
   editor: {
     back: "All scenes", unsaved: "Unsaved changes", saved: "Saved", undo: "Undo", redo: "Redo", loading: "Opening the scene…",
     objects: "Things", scene: "Scene", add: "Add", adding: "Add to the table", full: "The scene has all it can hold.",
-    shapes: { box: "Block", cylinder: "Can", sphere: "Ball", pencil: "Pencil", bin: "Bin", tray: "Tray", cup: "Cup" } as Record<string, string>,
+    shapes: { box: "Block", cylinder: "Can", sphere: "Ball", pencil: "Pencil", cone: "Cone", wedge: "Ramp", triangle: "Triangle", custom: "Made of parts", bin: "Bin", tray: "Tray", cup: "Cup" } as Record<string, string>,
+    madeOf: (parts: number) => `Made of ${parts === 1 ? "1 part" : `${parts} parts`}. It changes as a whole here; the parts are in the file, and an AI app can build them.`, longest: "Longest side",
+    fixed: "Stays in its place", fixedNote: "Something in the way of the arm.", fixedTask: "The arm moves this one, so it cannot stay in its place.",
     moved: "is moved", target: "it goes in here", far: "hardly in reach",
     farNote: "The arm hardly gets there. Check says it for sure.",
     name: "Name", names: { letters: "Use a–z, 0–9 and -, at most 40.", taken: "Something has this name already." },
@@ -274,13 +279,21 @@ export const text = {
     turns: "Direction", set: "As set", any: "Any way", turn: "Turned", isMoved: "Move this one", isTarget: "Put it in here",
     title: "Title", noTitle: "The scene needs a title.", noTask: "The task needs a sentence.", task: "Task", put: "Put", into: "in", sentence: "What the robot is told",
     table: "Table", material: "Surface", materials: { oak: "Oak", white: "White", felt: "Felt", steel: "Steel" } as Record<string, string>, deepTable: "Depth", wideTable: "Width",
-    look: "Light", looks: { studio: "Studio", workshop: "Workshop", dusk: "Dusk" } as Record<string, string>, looksNote: "The light is in the recorded pictures. Here you see the light of the panel.",
+    look: "Light", looks: { studio: "Studio", workshop: "Workshop", dusk: "Warm" } as Record<string, string>, looksNote: "The light is in the recorded pictures. Check shows it as they do; Studio is shown here in the light of the panel, and what is behind the table only in the pictures.",
+    tableColor: "Own colour", tableColorOf: "Colour of the table",
+    light: {
+      own: "Own", all: "Brightness", around: "Light from all sides", background: ["Background, above", "Background, below"], lamps: "Lights", lamp: (n: number) => `Lamp ${n}`, isOn: (n: number) => `Lamp ${n} is on`, on: "On",
+      hangs: "Hangs at", above: "Above the table", shines: "Shines at", width: "Width of the light", level: "Strength", color: "Colour of the light", shadow: "Casts shadows",
+      add: "Add a lamp", remove: "Remove this lamp", full: "A scene has at most four lamps.", none: "No lamps: only the light from all sides.",
+      hint: "Drag the lamp to hang it elsewhere · Drag its ring over the table · Drag the dot to aim it",
+    },
     camera: "Second camera", views: { behind: "From behind the arm", side: "From the side", top: "From above" } as Record<string, string>, ownView: "As in the file",
     check: "Check", checking: "Checking…", again: "Check again", ok: "The task can be done", notOk: "The task cannot be done", older: "Changed since this check.",
     picture: "What the second camera sees", report: "Check", tryIt: "Try it", save: "Save",
     keys: "3D view of the scene. Arrow keys move what is selected, R turns it, Delete removes it.",
     hint: "Drag things to move them · Drag the table to turn the view",
     restored: "These changes were not saved last time.", discard: "Discard them",
+    changedBy: (app: string) => `${app} changed this scene`, news: "You see the new version. Undo brings back the one before.",
     conflict: "This scene was changed somewhere else", conflictText: "Your changes are still here, but they belong to an older version. Keep them as a scene of their own, or take the other version and lose them.",
     keep: "Save mine as a copy", take: "Take the other version", later: "Not now",
     create: "New scene", steps: ["Table", "Task", "Name"], next: "Next", backStep: "Back", make: "Create",
@@ -290,7 +303,7 @@ export const text = {
     note: "What the simulated arm works on.", realArm: "Scenes are for the simulated arm. Switch to it on Operate.",
     used: "In use", draft: "Unsaved changes", edit: "Edit", use: "Use", open: "Operate", openLong: "Open in Operate", check: "Check", copy: "Duplicate", trash: "Move to trash", cancel: "Cancel",
     checking: "Checking…", unchecked: "Not checked", passes: "Passes its check", fails: "Does not pass its check",
-    builtin: "Built in", changed: (when: Date) => `Changed ${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`,
+    builtin: "Built in", madeBy: (app: string) => `Made by ${app}`, changed: (when: Date) => `Changed ${when.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`,
     datasets: (count: number) => (count === 0 ? "No datasets" : count === 1 ? "1 dataset" : `${count} datasets`),
     broken: (why: string) => `This file cannot be used. ${why}`,
     trashTitle: (title: string) => `Move "${title}" to the trash?`,

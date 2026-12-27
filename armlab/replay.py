@@ -7,6 +7,7 @@ here touches a file: the control loop asks a ``ReplayRun`` for the goal of each 
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -53,6 +54,29 @@ class Recorded:
     @property
     def seconds(self) -> float:
         return (len(self.goals) - 1) / self.fps
+
+
+@dataclass(frozen=True)
+class Planned:
+    """A movement that was worked out for how the simulated arm and its objects are now. It is
+    played like an episode, but only while they are still like that."""
+
+    goals: np.ndarray  # as in ``Recorded``; the first one is where the arm is
+    objects: dict[str, list[float]]  # where each one was: x y z and w x y z
+    scene_id: str
+    resets: int  # of the objects, since connecting
+    gripper_turn: int
+    fps: float = 60.0
+
+    @property
+    def seconds(self) -> float:
+        return (len(self.goals) - 1) / self.fps
+
+
+def turned(one: list[float], other: list[float]) -> float:
+    """Degrees between two rotations, each as w x y z of length 1."""
+    same = abs(sum(a * b for a, b in zip(one, other, strict=True)))
+    return math.degrees(2 * math.acos(min(1.0, same)))
 
 
 def load(path: Path, episode: int) -> Recorded:
@@ -151,7 +175,7 @@ class ReplayRun:
 
     def __init__(
         self,
-        recorded: Recorded,
+        recorded: Recorded | Planned,
         *,
         max_speed: float,
         position: Positions,

@@ -20,7 +20,7 @@ every = pytest.mark.parametrize("name", SCENES)
 def changed(name: str, change) -> scenefile.SceneFile:
     data = scenefile.content(SCENES[name])
     change(data)
-    return scenefile.parse(yaml.safe_dump(data))
+    return scenefile.validate(yaml.safe_load(yaml.safe_dump(data)))
 
 
 class Table:
@@ -55,6 +55,86 @@ class Table:
         return told
 
 
+# ---------------------------------------------------------------- what an object is made of
+
+
+def test_the_parts_of_an_object_are_one_body():
+    table = Table(SCENES["workbench"])
+    hammer = next(part for part in table.file.objects if part.id == "hammer")
+    model, body = table.model, table.body("hammer").id
+    mine = [g for g in range(model.ngeom) if model.geom_bodyid[g] == body]
+    assert len(mine) == len(hammer.solids()) == 3
+    assert model.body_mass[body] == pytest.approx(hammer.mass)
+    assert len({tuple(model.geom_rgba[g]) for g in mine}) == 2
+
+
+def test_a_part_is_where_the_file_says():
+    """What MuJoCo made of a mesh has the corners that were worked out without it."""
+    from armlab.sim import solids
+
+    table = Table(SCENES["workbench"])
+    model, data = table.model, table.data
+    for part in table.file.objects:
+        body = table.body(part.id)
+        mine = [g for g in range(model.ngeom) if model.geom_bodyid[g] == body.id]
+        for g, (solid, _) in zip(mine, part.solids(), strict=True):
+            if solid.kind not in solids.HULLS:
+                continue
+            mesh = model.geom_dataid[g]
+            first = model.mesh_vertadr[mesh]
+            points = model.mesh_vert[first : first + model.mesh_vertnum[mesh]]
+            turn, inside = data.geom_xmat[g].reshape(3, 3), body.xmat.reshape(3, 3).T
+            found = (points @ turn.T + data.geom_xpos[g] - body.xpos) @ inside.T
+            wanted = {tuple(round(v, 4) + 0.0 for v in at) for at in solids.corners(solid)}
+            assert {tuple(round(float(v), 4) + 0.0 for v in at) for at in found} == wanted, part.id
+
+
+def test_a_heap_of_parts_does_not_end_the_simulation():
+    """MuJoCo ends the process when it has no memory left for what touches."""
+
+    def heap(data):
+        box = {"shape": "box", "size": [0.02, 0.02, 0.02]}
+        parts = [{**box, "at": [0.008 * (n % 8), 0.008 * (n // 8), 0]} for n in range(32)]
+        one = {"shape": "custom", "parts": parts, "start": {"x": [0.1, 0.5], "y": [-0.4, 0]}}
+        data["objects"] = [{"id": f"o{n}", **one} for n in range(5)]
+        data["task"]["put"] = "o0"
+
+    mujoco = pytest.importorskip("mujoco")
+    setup = scenebuild.UserTable(changed("tidy-desk", heap))
+    model = mujoco.MjModel.from_xml_string(setup.xml(1, 640, 480))
+    data = mujoco.MjData(model)  # all of them are in one place now
+    for _ in range(20):
+        mujoco.mj_step(model, data)
+    assert data.ncon > 100 and not any(warning.number for warning in data.warning)
+
+
+def test_what_stays_in_its_place_is_not_moved_by_anything():
+    table = Table(SCENES["workbench"])
+    wall = table.body("wall")
+    before = wall.xpos.copy(), wall.xquat.copy()
+    assert table.model.body_jntnum[wall.id] == 0
+    table.put("cone", *(before[0] + [0, 0, 0.1]))  # falls on it
+    table.run(1.0)
+    assert table.setup.reset(table.model, table.data, table.probe, 5) == 5
+    table.mujoco.mj_forward(table.model, table.data)
+    assert (wall.xpos == before[0]).all() and (wall.xquat == before[1]).all()
+
+
+def test_scenes_without_the_new_fields_stay_what_they_were():
+    """Written with the version before objects of parts and own light: datasets hold these."""
+    kept = {
+        "crowded": "f62a7ff0294e1441",
+        "own-camera": "aec4c2b7a0a70be2",
+        "smallest": "42580ae0eebeb6a7",
+        "tidy-desk": "f056bb4f9389331e",
+    }
+    for name, identity in kept.items():
+        assert scenebuild.UserTable(SCENES[name]).scene_id() == identity, name
+    for look, identity in (("workshop", "4d96d431af693313"), ("dusk", "8112f9e238b3597b")):
+        file = changed("tidy-desk", lambda data, look=look: data.update(look=look))
+        assert scenebuild.UserTable(file).scene_id() == identity, look
+
+
 # ---------------------------------------------------------------- places
 
 
@@ -82,6 +162,9 @@ def test_places_stay_in_the_area_without_touching(name):
             for value, area in ((x, part.start.x), (y, part.start.y), (turn, part.start.turn)):
                 low, high = area if isinstance(area, tuple) else (area, area)
                 assert low <= value <= high
+            if part.fixed:
+                assert table.body(part.id).xpos[:2] == pytest.approx([x, y])
+                continue
             table.data.joint(scenebuild.item(part.id)).qpos[:] = scenebuild.pose(part, x, y, turn)
         drawn.add(found[table.file.task.put])
         table.mujoco.mj_forward(table.model, table.data)
@@ -89,6 +172,28 @@ def test_places_stay_in_the_area_without_touching(name):
         arm = {g for g in range(table.model.ngeom) if table.done._arm[g]}
         assert all(a in arm and b in arm for a, b in touching), seed
     assert len(drawn) == (1 if name == "smallest" else 1000)
+
+
+def test_what_stays_in_its_place_may_touch_the_rest_but_not_the_arm():
+    def fence(data):
+        plank = {"shape": "box", "size": [0.2, 0.02, 0.05], "fixed": True}
+        data["objects"][1:] = [
+            {"id": "one", **plank, "start": {"x": 0.35, "y": 0.1}},
+            {"id": "two", **plank, "start": {"x": 0.35, "y": 0.11}},
+            {"id": "divider", **plank, "start": {"x": 0.18, "y": 0.17}},
+        ]
+
+    found = scenebuild.places(changed("tidy-desk", fence), 1)
+    assert found["two"] == (0.35, 0.11, 0) and "block" in found
+    for x in (0.05, 0.64):
+
+        def wrong(data, x=x):
+            fence(data)
+            data["objects"][1]["start"]["x"] = x
+
+        with pytest.raises(scenebuild.NoPlace) as said:
+            scenebuild.places(changed("tidy-desk", wrong), 1)
+        assert said.value.thing == "one"
 
 
 def test_a_full_table_says_what_has_no_place():
@@ -190,7 +295,7 @@ def test_success_is_told_in_a_user_scene(name):
     target = next(part for part in table.file.objects if part.id == task.put)
     into = next(part for part in table.file.containers if part.id == task.into)
     assert table.run(1.0) is False
-    height = scenebuild.BOTTOM + target.size[2] / 2 + 0.002
+    height = scenebuild.BOTTOM + target.extent[2] / 2 + 0.002
     # A pencil stands in a cup, as somebody would put it there.
     quat = (1, 0, 0, 0)
     if target.shape == "pencil":

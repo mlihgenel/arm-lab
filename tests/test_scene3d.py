@@ -123,3 +123,26 @@ def test_the_cameras_are_where_the_simulation_has_them(name):
     assert (wrist["on"], told["sim://scene"]["on"]) == ("gripper", None)
     assert wrist["aspect"] == pytest.approx(16 / 9)  # squeezed into the picture, as recorded
     assert told["sim://scene"]["aspect"] is None
+
+
+def test_a_scene_tells_its_light_unless_it_is_the_plain_one():
+    file = scenefile.parse(DESK.read_text(encoding="utf-8"))
+    assert "light" not in describe("cube") and "light" not in describe("desk", file)
+    data = scenefile.content(file)
+    dusk = describe("desk", scenefile.validate({**data, "look": "dusk"}))["light"]
+    assert [one["shadow"] for one in dusk["sources"]] == [True, False]
+    lamp = {"from": [0.2, 0.3, 0.5], "to": [0.2, 0, 0], "color": "#ff0000"}
+    off = {**lamp, "enabled": False}  # it is in the file, and gives no light
+    light = {"level": 0.5, "background": ["#102030", "#405060"], "sources": [off, lamp]}
+    told = describe("desk", scenefile.validate({**data, "light": light}))["light"]
+    assert told["background"] == ["#102030", "#405060"]
+    (source,) = told["sources"]
+    assert source["pos"] == [0.2, 0.3, 0.5] and source["to"] == [0.2, 0, 0]
+    assert source["width"] == 60 and source["color"][0] > 0.3 and source["color"][1] == 0
+
+
+def test_a_coloured_table_has_no_picture():
+    data = scenefile.content(scenefile.parse(DESK.read_text(encoding="utf-8")))
+    data["table"]["color"] = "#203040"
+    (table,) = describe("desk", scenefile.validate(data))["statics"][0]["geoms"]
+    assert table["color"] == "#203040" and "surface" not in table

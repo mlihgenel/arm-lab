@@ -6,6 +6,7 @@ import { isActive, loadKnownTraining, useTraining } from "../../state/training";
 import { text } from "../../text/en";
 import { Button, EmptyState, Segmented } from "../../ui";
 import css from "./Activity.module.css";
+import { AssistantCalls } from "./AssistantCalls";
 import { HistoryView } from "./HistoryView";
 import { JobDetail } from "./JobDetail";
 import { JobList } from "./JobList";
@@ -26,7 +27,8 @@ export default function Activity({ parts: [first = ""] }: { parts: string[] }) {
   }, [link]);
 
   const inHistory = first === "history";
-  const selectedId = !inHistory && first ? first : null;
+  const inAssistant = first === "assistant";
+  const selectedId = !inAssistant && !inHistory && first ? first : null;
   // Without an address the newest job is shown, and stays: another one may begin while this one is read.
   const [kept, setKept] = useState<string | null>(null);
   const shown = jobs.find((j) => j.id === (selectedId ?? kept)) ?? null;
@@ -40,11 +42,12 @@ export default function Activity({ parts: [first = ""] }: { parts: string[] }) {
       <div className={css.bar}>
         <Segmented
           label={words.view}
-          value={inHistory ? "history" : "jobs"}
-          onChange={(next) => go(next === "history" ? "activity/history" : "activity")}
+          value={inAssistant ? "assistant" : inHistory ? "history" : "jobs"}
+          onChange={(next) => go(next === "jobs" ? "activity" : `activity/${next}`)}
           options={[
             { value: "jobs", label: words.views.jobs },
             { value: "history", label: words.views.history },
+            { value: "assistant", label: words.views.assistant },
           ]}
         />
       </div>
@@ -63,7 +66,7 @@ export default function Activity({ parts: [first = ""] }: { parts: string[] }) {
         </div>
       )}
 
-      {inHistory ? (
+      {inAssistant ? <AssistantCalls /> : inHistory ? (
         <HistoryView />
       ) : (
         <>

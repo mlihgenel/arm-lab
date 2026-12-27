@@ -42,6 +42,20 @@ The shutdown key has a separate purpose. The system assumes a trusted local OS a
 verified SSH host. See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html).
 
+### Keys of AI apps
+
+An AI app is a program outside the browser (see [usage.md](usage.md#connect-an-ai-app)). It sends
+`Authorization: Bearer armlab_...`, and that key opens `/api/assistant/tools` and
+`/api/assistant/call`, nothing else. A request there with an `Origin` or `Sec-Fetch-Site` header is
+refused with 403: browsers send them, and a page must not use a key. Only the tab with control makes
+and deletes keys. The key is shown once; the agent keeps its SHA-256 digest in
+`<state>/assistant/keys.json`. A deleted key is refused with 401 from the next request on. A
+movement of the simulated arm that its app began ends and the arm stops; any other call that is running is
+finished. If another agent of the same computer deleted it, `arm_stop` can still work
+until this agent reads the file again, because a stop never waits for the disk. One key may have 4 calls
+at once and 60 a minute (429); `arm_stop` is not counted and never waits for other calls. A call that
+moves the simulated arm ends, and the arm stops, when its connection is closed.
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -124,13 +138,21 @@ and [WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocke
 | GET | `/api/doctor` | Cached installation checks (no new checks) |
 | POST | `/api/doctor` | Run installation checks if the cache is at least 30 s old; paired viewers may also run them |
 | WS | `/ws` | Status stream (server → client) and heartbeat / timing pings and optional pongs |
-| GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
-| POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed` and `picture` (JPEG, base64). A newer check ends the one before (409); 503 without MuJoCo |
-| GET | `/api/scenes/{name}` | `{name, builtin, scene, revision}`; 404 unknown, 422 a file that cannot be used |
+| GET | `/api/assistant/tools` | For the key of an AI app: `{instructions, tools: [{name, description, input_schema, access, read_only, destructive, idempotent, open_world}]}`, only the tools this key may use, and guidance for these. `access`: `look` or `act`. The last three are hints with the meaning they have in MCP |
+| POST | `/api/assistant/call` | For the key of an AI app: `{name, arguments}` -> `{ok: true, result, link, image}`. `link` is a place in the panel, `image` is `{mime, data}` in base64; both can be null. What a tool refuses is also 200: `{ok: false, error}`, one sentence that says what to do, with `code: "unknown_tool"` when there is no such tool |
+| GET | `/api/assistant/keys` | `{keys: [{id, name, access, created_at, last_used}]}`, times in seconds since 1970 |
+| POST | `/api/assistant/keys` | `{name, access}` -> `{id, key}`. The only answer that has the key |
+| POST | `/api/assistant/keys/{id}/delete` | Delete a key; 404 when it is no longer there |
+| GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
+| GET | `/api/assistant/proposals` | `{proposals: [{id, kind, by, created_at, reason, dataset, dataset_id, steps, batch_size, continue_from, episodes, problem}]}`: what AI apps suggest, newest first, at most 20. `kind` is `training` or `episode_review`; `episodes` count from 1; `problem` says why it cannot be used, or not now |
+| POST | `/api/assistant/proposals/{id}/dismiss` | Remove a suggestion; 404 when it is no longer there |
+| GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
+| POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed`, `picture` (JPEG, base64) and `closer` (the same with near views of objects made of parts, or null). A newer check ends the one before (409); 503 without MuJoCo |
+| GET | `/api/scenes/{name}` | `{name, builtin, scene, revision, made_by}`; 404 unknown, 422 a file that cannot be used |
 | POST | `/api/scenes/{name}/save` | `{scene, expected}`: `expected` is the revision that was edited, or null for a new scene. 409 with `code: "changed"` when something else is stored |
 | POST | `/api/scenes/{name}/copy` | A copy under a free name, also of a built-in scene: `{name, revision}` |
 | POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |
-| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, and what its `cameras` see, for drawing it in the browser |
+| GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, what its `cameras` see and, unless it is plain `studio`, its `light` (`sources`, `ambient`, `background`), for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the panel ([below](#live-pictures-and-joints-wslive)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
@@ -199,6 +221,8 @@ Missing entries return 404. A restore with an occupied name returns 409.
 | `sim_scene` | `scene`: `cube`, `pencil` or the name of a scene of the user | choose what is on the simulated table; only while `DISCONNECTED`, and kept for later starts. Refused with a real arm |
 | `sim_reset` | none, or `{"seed": 0…2147483647}` | put the simulated cube at rest in a new random place, or in the place of `seed`, clear of the arm and the bin; the arm keeps its position, goal and torque. While recording only between episodes (`ready`). Refused with a real arm |
 | `sim_joints` | `{"joints": {name: value}, "stops"?}` | move these joints of the simulated arm there, degrees or 0–100 for the gripper, no faster than 90 a second and only within `movable`; the others keep their goals. Sent again on the way, the arm goes on to the new place. The state is `PARKING` with `job.phase` `by_hand` until 0.7 s after it arrived. Simulated and mock arm only, a real arm answers `unsupported` |
+| `assistant_allow` | `{"on": bool}` | AI apps may move the simulated arm (`status.assistant`), or no longer: that also stops one that moves it. `unsupported` with a real arm. Only on with a panel open. It goes off by itself when the tab with control closes or gives it up, at an E-STOP and with a `policy_start` that has a `trial`. |
+| `sim_play` | not for clients | the agent plays a movement that it worked out for an AI app; from outside it is refused. |
 | `sim_leader` | — | connect the leader arm that was not plugged in when the simulated arm connected (`leader_missing`). The simulation goes on, with the objects where they are; the leader gets the same checks as at `connect`. `busy` while it is still not plugged in; if it cannot be connected the simulated arm goes on without it. `unsupported` with a real arm and when no leader is missing |
 | `rest_go` | — | interpolate to the rest pose |
 | `park` | — | `rest_go`, then torque off and disconnect |
@@ -242,7 +266,7 @@ or eviction the GET returns 404.
 |---|---|---|
 | `DISCONNECTED` | No hardware connection | `connect`, `sim_scene` |
 | `CONNECTING` | `connect` is running | none |
-| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `sim_joints`, `sim_leader`, `camera_reconnect` |
+| `IDLE` | Connected, nothing moves | `disconnect`, `teleop_start`, `rest_save`, `rest_go`, `park`, `calib_write`, `record_start`, `policy_home`, `policy_start`, `replay_home`, `replay_start`, `preview_set`, `sim_gripper`, `sim_reset`, `sim_joints`, `sim_leader`, `sim_play`, `camera_reconnect` |
 | `TELEOP` | The follower follows the leader (`job.phase`: `approach`, then `follow`) | `record_start`, `preview_set`, `sim_gripper`, `sim_reset`, `camera_reconnect` |
 | `RECORDING` | An episode is being recorded (`job.phase` `approach` or `recording`) | `record_next`, `record_rerecord`, `record_stop`, `preview_set` |
 | `RESETTING` | Between episodes (`job.phase` `ready`, `countdown` or `review`); teleop runs, nothing is recorded | `record_next`, `record_rerecord`, `record_stop`, `preview_set`, `sim_reset`, `camera_reconnect` |
@@ -347,6 +371,10 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   sees itself. Recordings and models always get the pictures of the simulation. Both are `null` for a real camera.
 - `movable` has the lowest and highest value of each joint that `sim_joints` takes; empty while
   disconnected and with a real arm.
+- `assistant`: `allowed` (a person lets AI apps move the simulated arm), `grant` (the number of this
+  permission; each new one has another), `moving` (the name of the app that
+  moves it now, or null), and of the last movement of one its `call`, how it `ended` (`done`, `stop`,
+  `estop`, `problem`) and a `message`. `policy.attempt_by` names the app that started the last run of a model.
 - `leader_missing` is true while the simulated arm is connected without the leader arm of its device,
   because that was not plugged in. Then `joints`, `voltage_v`, `temp_c` and `calibration` have no
   `leader`, `teleop_start` and `record_start` answer `busy`, and `sim_leader` connects the leader

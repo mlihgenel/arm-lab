@@ -60,6 +60,8 @@ class CommandType(str, Enum):
     SIM_RESET = "sim_reset"  # a new place for the cube: only the simulated arm
     SIM_JOINTS = "sim_joints"  # {"joints": {name: value}}: only the simulated arm goes there
     SIM_LEADER = "sim_leader"  # the simulated arm gets the leader that was missing at `connect`
+    SIM_PLAY = "sim_play"  # a movement that the agent worked out: not for clients
+    ASSISTANT_ALLOW = "assistant_allow"  # {"on": bool}: AI apps may move the simulated arm
     CAMERA_RECONNECT = "camera_reconnect"
 
 
@@ -214,6 +216,7 @@ class ModelStatus(BaseModel):
     # `trial` of its `policy_start`: the id of an evaluation round and the number of the try
     attempt_trial: str | None = None
     attempt_seed: int | None = None  # where the simulated objects were
+    attempt_by: str | None = None  # the AI app that asked for it; None: a person did
 
 
 class ReplayStatus(BaseModel):
@@ -232,6 +235,19 @@ class ReplayStatus(BaseModel):
     notes: list[Literal["scene", "gripper", "cube", "no_objects"]] = Field(default_factory=list)
     ended: Literal["time", "stop", "estop", "problem"] | None = None  # the last time it was played
     message: str | None = None  # why it ended early
+
+
+class AssistantStatus(BaseModel):
+    """What AI apps may do with the simulated arm, and what the last movement of one came to."""
+
+    # A person allows it with `assistant_allow`. It ends when their tab gives up control or closes,
+    # at an emergency stop, when a try of an evaluation round starts and with another arm.
+    allowed: bool = False
+    grant: int | None = None  # which permission this is, or was: each one has a number of its own
+    moving: str | None = None  # the name of the AI app that moves the arm now
+    call: str | None = None  # the call that moved it last
+    ended: Literal["done", "stop", "estop", "problem"] | None = None  # how that ended
+    message: str | None = None
 
 
 class CameraStatus(BaseModel):
@@ -340,6 +356,7 @@ class StatusSnapshot(BaseModel):
     rest: RestStatus = Field(default_factory=RestStatus)
     policy: ModelStatus = Field(default_factory=ModelStatus)
     replay: ReplayStatus = Field(default_factory=ReplayStatus)
+    assistant: AssistantStatus = Field(default_factory=AssistantStatus)
     # follower torque currently enabled (None when disconnected)
     torque: bool | None = None
     camera: CameraStatus = Field(default_factory=CameraStatus)

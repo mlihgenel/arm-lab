@@ -106,6 +106,8 @@
         "sim_reset",
         "sim_joints",
         "sim_leader",
+        "sim_play",
+        "assistant_allow",
         "camera_reconnect"
       ],
       "type": "string"
@@ -157,6 +159,85 @@
         "t"
       ],
       "type": "object"
+    },
+    "AssistantStatus": {
+      "description": "What AI apps may do with the simulated arm, and what the last movement of one came to.",
+      "properties": {
+        "allowed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "grant": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "moving": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "call": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "enum": [
+                "done",
+                "stop",
+                "estop",
+                "problem"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object",
+      "required": [
+        "allowed",
+        "grant",
+        "moving",
+        "call",
+        "ended",
+        "message"
+      ]
     },
     "CalibrationStatus": {
       "properties": {
@@ -1059,6 +1140,17 @@
             }
           ],
           "default": null
+        },
+        "attempt_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "type": "object",
@@ -1075,7 +1167,8 @@
         "attempt_end",
         "attempt_s",
         "attempt_trial",
-        "attempt_seed"
+        "attempt_seed",
+        "attempt_by"
       ]
     },
     "PanelStatus": {
@@ -1311,6 +1404,9 @@
         "replay": {
           "$ref": "#/$defs/ReplayStatus"
         },
+        "assistant": {
+          "$ref": "#/$defs/AssistantStatus"
+        },
         "torque": {
           "anyOf": [
             {
@@ -1414,6 +1510,7 @@
         "rest",
         "policy",
         "replay",
+        "assistant",
         "torque",
         "camera",
         "cameras",
@@ -1958,6 +2055,9 @@
         "replay": {
           "$ref": "#/$defs/ReplayStatus"
         },
+        "assistant": {
+          "$ref": "#/$defs/AssistantStatus"
+        },
         "torque": {
           "anyOf": [
             {
@@ -2053,6 +2153,7 @@
         "rest",
         "policy",
         "replay",
+        "assistant",
         "torque",
         "camera",
         "cameras",

@@ -13,7 +13,7 @@ import {
 import { every } from "../../state/every";
 import { JOB_ACTIVE, loadJobs, loadTargets, useJobs } from "../../state/jobs";
 import { useTellsItself, wasTold } from "../../state/jobNews";
-import { notify, usePanel, useSession, useStatus } from "../../state/panel";
+import { useDeviceReady, notify, usePanel, useSession, useStatus } from "../../state/panel";
 import { loadDatasets, useRecording, type Dataset } from "../../state/recording";
 import { text } from "../../text/en";
 import { Button, EmptyState } from "../../ui";
@@ -53,7 +53,7 @@ function durationOf(row: Dataset): number {
 
 export default function Datasets({ open, remove }: Props) {
   const words = text.datasets;
-  const link = usePanel((p) => p.link);
+  const link = usePanel((p) => p.link), ready = useDeviceReady();
   const generation = useStatus((s) => s.generation, null);
   const { operator } = useSession();
 
@@ -82,17 +82,17 @@ export default function Datasets({ open, remove }: Props) {
   const seenFinishedRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    if (link !== "open") return;
+    if (!ready) return;
     void Promise.all([loadDatasets(), loadSummary(), loadTargets(), loadJobs()]);
-  }, [link, generation]);
+  }, [ready, generation]);
 
   const pendingSizes = summary?.pending ?? 0;
   useEffect(() => {
-    if (link !== "open") return;
+    if (!ready) return;
     const wait = pendingSizes > 0 ? SUMMARY_PENDING_MS : SUMMARY_REFRESH_MS;
     // Sizes are only in the summary. Later the table is read with it, so both show the same datasets.
     return every(wait, pendingSizes > 0 ? loadSummary : refreshDatasetsAndSummary);
-  }, [link, pendingSizes]);
+  }, [ready, pendingSizes]);
 
   const trackedMergeJob = mergeJobId ? jobs.find((j) => j.id === mergeJobId) ?? null : null;
   const hasActiveJobs = jobs.some((j) => (JOB_ACTIVE as readonly string[]).includes(j.state))

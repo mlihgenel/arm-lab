@@ -1,0 +1,14 @@
+.list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.list li:first-child { padding-top: 0; }
+.list li:last-child { padding-bottom: 0; border-bottom: 0; }
+.what { display: flex; flex: 1 1 280px; flex-direction: column; gap: 2px; min-width: 0; }
+.what > * { margin: 0; overflow-wrap: anywhere; }
+.what strong { font-size: 14px; font-weight: 600; line-height: 20px; }
+.what .why { font-size: 13px; line-height: 18px; }
+.what .by { color: var(--muted); font-size: 13px; line-height: 18px; }
+.what .problem { color: var(--warn); font-size: 13px; line-height: 18px; }
+.episodes { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.do { display: flex; align-items: center; gap: 16px; }
+.list a { color: var(--accent-text); font-size: 13px; font-weight: 600; text-decoration: none; }
+.list a:hover { text-decoration: underline; }

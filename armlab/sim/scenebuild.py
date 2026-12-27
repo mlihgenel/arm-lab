@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from typing import Any, Protocol
 
-from armlab.sim import scene, scenefile, scenelook
+from armlab.sim import scene, scenefile, scenelook, solids
 from armlab.sim.scenefile import Container, Object, SceneFile
 
 log = logging.getLogger("armlab.sim.scenebuild")
@@ -34,6 +34,7 @@ LIFT = 0.0005  # an object begins this far above the table
 APART = 0.005  # between any two things when an episode begins
 FINGERS = 0.025  # room for the gripper between the object to move and a container
 TRIES, STARTS = 100, 5  # the arm is not simulated while a place is looked for
+MANY_CONTACTS = "128M"  # MuJoCo ends the process when it runs out of memory for them
 FULL = 3  # seeds in a row without a place: there is hardly any room
 
 
@@ -103,10 +104,10 @@ def _round(radius: float) -> Polygon:
     return [(outer * math.cos(n * step), outer * math.sin(n * step)) for n in range(16)]
 
 
-def _object_area(part: Object, place: Place) -> Polygon:
-    length, width, _ = part.size
-    round_ = part.shape in ("cylinder", "sphere")
-    return _turned(_round(length / 2) if round_ else _rectangle(length / 2, width / 2), *place)
+def _object_shape(part: Object) -> Polygon:
+    length, width, _ = part.extent
+    round_ = part.shape in ("cylinder", "sphere", "cone")
+    return _round(length / 2) if round_ else _rectangle(length / 2, width / 2)
 
 
 def container_area(part: Container) -> Polygon:
@@ -155,17 +156,30 @@ def places(file: SceneFile, seed: int) -> dict[str, Place]:
     for container in file.containers:
         # A pencil is grasped in its middle, far from its ends: it can begin beside a container.
         fixed.append((container_area(container), APART, FINGERS))
+    shapes = {part.id: _object_shape(part) for part in file.objects}
+    standing: dict[str, Place] = {}
+    for part in file.objects:
+        if part.fixed:  # they may touch each other and the containers, as a fence does
+            place = tuple(_draw(rng, v) for v in (part.start.x, part.start.y, part.start.turn))
+            area = _turned(shapes[part.id], *place)
+            if not on_table(file, area) or gap(area, arm_area()) < 0:
+                raise NoPlace(f'"{part.id}" stands in the arm or over the edge', part.id)
+            standing[part.id] = place
+            fixed.append((area, APART, APART))
     # Who has only one place goes first, so that nobody else takes it.
-    order = sorted(file.objects, key=lambda part: any(isinstance(v, tuple) for _, v in part.start))
+    order = sorted(
+        (part for part in file.objects if not part.fixed),
+        key=lambda part: any(isinstance(v, tuple) for _, v in part.start),
+    )
     crowded = ""
     for _ in range(STARTS):
-        found: dict[str, Place] = {}
+        found = dict(standing)
         taken = list(fixed)
         for part in order:
             fingers = part.id == file.task.put and part.shape != "pencil"
             for _ in range(TRIES):
                 place = tuple(_draw(rng, v) for v in (part.start.x, part.start.y, part.start.turn))
-                area = _object_area(part, place)
+                area = _turned(shapes[part.id], *place)
                 if on_table(file, area) and all(
                     gap(area, other, far) >= far
                     for other, far in (
@@ -178,7 +192,7 @@ def places(file: SceneFile, seed: int) -> dict[str, Place]:
             else:
                 crowded = part.id
                 break
-        if len(found) == len(order):
+        if len(found) == len(file.objects):
             return found
     raise NoPlace(f'there is no free place for "{crowded}" in its start area', crowded)
 
@@ -186,7 +200,7 @@ def places(file: SceneFile, seed: int) -> dict[str, Place]:
 def pose(part: Object, x: float, y: float, degrees: float) -> list[float]:
     """Position and turn of the middle of an object that stands on the table."""
     half = math.radians(degrees) / 2
-    return [x, y, part.size[2] / 2 + LIFT, math.cos(half), 0.0, 0.0, math.sin(half)]
+    return [x, y, part.extent[2] / 2 + LIFT, math.cos(half), 0.0, 0.0, math.sin(half)]
 
 
 # ---------------------------------------------------------------- the model
@@ -200,26 +214,57 @@ def _text(values: Sequence[float]) -> str:
     return " ".join(f"{value:.6g}" for value in values)
 
 
-def _add_object(worldbody: ET.Element, part: Object) -> None:
+def _solid_geom(solid: solids.Solid) -> dict[str, str]:
+    """How MuJoCo calls a solid that it knows by itself: it wants half of each length."""
+    length, width, height = (side / 2 for side in solid.size)
+    size = {"box": (length, width, height), "cylinder": (length, height), "sphere": (length,)}
+    return {"type": solid.kind, "size": _text(size[solid.kind])}
+
+
+def _add_mesh(asset: ET.Element, name: str, solid: solids.Solid) -> dict[str, str]:
+    points, faces = solids.HULLS[solid.kind]
+    vertex = (v * side for point in points for v, side in zip(point, solid.size, strict=True))
+    face = " ".join(str(corner) for one in faces for corner in one)
+    ET.SubElement(asset, "mesh", name=name, vertex=_text(tuple(vertex)), face=face)
+    return {"type": "mesh", "mesh": name}
+
+
+def _add_object(asset: ET.Element, worldbody: ET.Element, part: Object) -> None:
     name = item(part.id)
-    body = ET.SubElement(worldbody, "body", name=name, pos=_text(pose(part, 0.2, 0.0, 0.0)[:3]))
-    ET.SubElement(body, "freejoint", name=name)
+    if part.fixed:
+        assert not isinstance(part.start.x, tuple) and not isinstance(part.start.y, tuple)
+        assert not isinstance(part.start.turn, tuple)
+        place = pose(part, part.start.x, part.start.y, part.start.turn)
+        at = {"pos": _text(place[:3]), "quat": _text(place[3:])}
+        body = ET.SubElement(worldbody, "body", name=name, **at)
+    else:
+        at = {"pos": _text(pose(part, 0.2, 0.0, 0.0)[:3])}
+        body = ET.SubElement(worldbody, "body", name=name, **at)
+        ET.SubElement(body, "freejoint", name=name)
     if part.shape == "pencil":
         scene.add_pencil(body, name, part.mass, _rgba(part.color))
         return
-    length, width, height = (side / 2 for side in part.size)
-    size = {"box": (length, width, height), "cylinder": (length, height), "sphere": (length,)}
-    ET.SubElement(
-        body,
-        "geom",
-        name=f"{name}_shape",
-        type=part.shape,
-        size=_text(size[part.shape]),
-        mass=str(part.mass),
-        rgba=_text(_rgba(part.color)),
-        condim="6",
-        friction="1.0 0.005 0.0005",
-    )
+    pieces = part.solids()
+    whole = sum(solids.volume(solid) for solid, _ in pieces)
+    for n, (solid, color) in enumerate(pieces):
+        label = f"{name}_shape" if len(pieces) == 1 else f"{name}_{n}"
+        hull = solid.kind in solids.HULLS
+        kind = _add_mesh(asset, label, solid) if hull else _solid_geom(solid)
+        there = {} if solid.pos == (0, 0, 0) else {"pos": _text(solid.pos)}
+        if solid.quat != solids.UPRIGHT:
+            there["quat"] = _text(solid.quat)
+        share = part.mass * solids.volume(solid) / whole if len(pieces) > 1 else part.mass
+        ET.SubElement(
+            body,
+            "geom",
+            name=label,
+            **kind,
+            **there,
+            mass=str(share),
+            rgba=_text(_rgba(color)),
+            condim="6",
+            friction="1.0 0.005 0.0005",
+        )
 
 
 def _add_container(worldbody: ET.Element, part: Container) -> None:
@@ -283,6 +328,8 @@ def build_user_scene_xml(
     assert asset is not None and worldbody is not None
     if any(part.shape == "pencil" for part in file.objects):
         scene.add_pencil_mesh(asset)
+    if any(part.parts for part in file.objects):  # each part touches by itself
+        ET.SubElement(root, "size", memory=MANY_CONTACTS)
     scene.set_picture_size(root, offwidth, offheight)
     plain = file.look == "classic"  # only a built-in scene that is described as a file
     if plain:
@@ -290,7 +337,7 @@ def build_user_scene_xml(
         scene.add_light(worldbody, "0.9 0.9 0.9")
     else:
         scenelook.paint_arm(root)
-        scenelook.add_light_and_sky(root, file.look)
+        scenelook.add_light_and_sky(root, file.look, file.light)
     scene.add_camera(
         worldbody,
         scene.OVERVIEW_CAMERA,
@@ -300,14 +347,16 @@ def build_user_scene_xml(
         scene.add_camera(worldbody, name, *view)
     _add_scene_camera(worldbody, file)
     half = (file.table.size[0] / 2, file.table.size[1] / 2, scene.TABLE_HALF[2])
-    scene.add_table(worldbody, half, _rgba(scenelook.MATERIALS[file.table.material]))
+    color = file.table.color or scenelook.MATERIALS[file.table.material]
+    scene.add_table(worldbody, half, _rgba(color))
     if not plain:
         folder = None if meshdir is None else "textures"
-        scenelook.add_surface(root, file.table.material, folder)
+        own = file.table.color is not None
+        scenelook.add_surface(root, file.table.material, folder, plain=own)
     for container in file.containers:
         _add_container(worldbody, container)
     for part in file.objects:
-        _add_object(worldbody, part)
+        _add_object(asset, worldbody, part)
     return ET.tostring(root, encoding="unicode")
 
 
@@ -321,7 +370,7 @@ class InContainer(scene.InBin):
         target = next(part for part in file.objects if part.id == file.task.put)
         self._into = next(part for part in file.containers if part.id == file.task.into)
         body, joint = model.body(item(target.id)).id, model.joint(item(target.id))
-        self._corner_radius = math.hypot(*target.size) / 2
+        self._corner_radius = math.hypot(*target.extent) / 2
         self._pos, self._vel = int(joint.qposadr[0]), int(joint.dofadr[0])
         self._target_geoms = {i for i, b in enumerate(model.geom_bodyid) if int(b) == body}
         self._bottom = int(model.geom(f"{item(self._into.id)}_bottom").id)
@@ -380,10 +429,11 @@ class UserTable:
     def reset(self, model: Any, data: Any, probe: Any, seed: int) -> int | None:
         import mujoco
 
-        bodies = {int(model.body(item(part.id)).id) for part in self.file.objects}
+        free = [part for part in self.file.objects if not part.fixed]
+        bodies = {int(model.body(item(part.id)).id) for part in free}
         loose = {i for i, b in enumerate(model.geom_bodyid) if int(b) in bodies}
         table = int(model.geom("table").id)
-        joints = {part.id: model.joint(item(part.id)) for part in self.file.objects}
+        joints = {part.id: model.joint(item(part.id)) for part in free}
         probe.qpos[:] = data.qpos
         full = 0
         for step in range(scene.MAX_RESET_ATTEMPTS):
@@ -395,7 +445,7 @@ class UserTable:
                 if full == FULL:
                     break
                 continue
-            for part in self.file.objects:
+            for part in free:
                 pos = int(joints[part.id].qposadr[0])
                 probe.qpos[pos : pos + 7] = pose(part, *found[part.id])
             mujoco.mj_forward(model, probe)

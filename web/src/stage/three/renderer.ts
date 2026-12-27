@@ -11,7 +11,7 @@ import { LEVELS, Quality, type Graphics } from "./quality";
 import type { Scene3d, SceneCamera } from "../../state/scene3d";
 import { filmed, fit, shoot, type Film } from "./filming";
 import { Table, type Places } from "./table";
-import { framing } from "./view";
+import { framing, goBack } from "./view";
 
 const FRAME_MS = 1000 / 30 - 3; // at most 30 pictures a second; screens are not exactly on time
 // Camera positions around the point looked at; the arm reaches about 0.4 m up and forward.
@@ -23,6 +23,7 @@ const PICTURE = { width: 720, height: 360, from: [0.93, 0.64, 0.32], at: [0.25, 
 const FOV = 32;
 const WELCOME = { fov: 16.5, from: [0.8, 0.37, 0.95], at: [0.19, 0.137, 0] } as const;
 const TURN_RAD = 0.12;
+const [FARTHEST_M, WITH_LAMPS_M] = [2, 3]; // from what one looks at
 const FAR_M = 0.4; // the view slides at most this far from the arm
 const THIN_RAD = 0.6; // from straight above
 const SLIDE = 0.05; // of the distance, for one key press
@@ -78,7 +79,7 @@ export class StageRenderer {
     world.add(this.follower.root, this.leader.root);
     this.scene.add(world);
     this.controls = new OrbitControls(this.camera, gl.domElement);
-    Object.assign(this.controls, { enableDamping: false, maxTargetRadius: FAR_M, cursorStyle: "grab", minDistance: 0.25, maxDistance: 2, maxPolarAngle: Math.PI / 2 - 0.02 });
+    Object.assign(this.controls, { enableDamping: false, maxTargetRadius: FAR_M, cursorStyle: "grab", minDistance: 0.25, maxDistance: FARTHEST_M, maxPolarAngle: Math.PI / 2 - 0.02 });
     this.controls.cursor.copy(TARGET); // what maxTargetRadius is measured from
     this.controls.addEventListener("change", () => { this.stayAbove(); this.uncover(); this.draw(); });
     this.quality = new Quality(graphics, software);
@@ -171,6 +172,7 @@ export class StageRenderer {
     this.table = scene && new Table(scene, () => this.draw());
     if (this.table) { this.table.setLook(this.theme); this.world.add(this.table.root); }
     this.look.setTable(scene !== null);
+    this.look.setLight(scene?.light ?? null);
     this.placeObjects(true);
     this.draw();
   }
@@ -194,12 +196,17 @@ export class StageRenderer {
   edit(hands: Hands | null) {
     this.editing?.dispose();
     this.editing = hands && new Editing(hands, this.camera, this.controls, this.world, () => this.draw());
+    this.controls.maxDistance = hands ? WITH_LAMPS_M : FARTHEST_M;
+    this.controls.update();
     this.setTable(null);
     if (hands) this.setLive(false);
     this.uncover();
   }
   /** Seen from above the arm hides the table: in the editor one looks through it then. */
-  private uncover() { this.look.thin(this.editing !== null && this.controls.getPolarAngle() < THIN_RAD); }
+  private uncover() {
+    this.look.thin(this.editing !== null && this.controls.getPolarAngle() < THIN_RAD);
+    this.look.clear(this.editing ? this.controls.getDistance() : 0);
+  }
   /** A still picture of a scene, without the arm. Null while the view is shown: there is one canvas. */
   async picture(drawn: Scene3d, places: Places): Promise<string | null> {
     const table = new Table(drawn);
@@ -212,6 +219,7 @@ export class StageRenderer {
       for (const other of others) other.visible = false;
       this.world.add(table.root);
       this.look.setTable(true);
+      this.look.setLight(drawn.light ?? null);
       const camera = new PerspectiveCamera(30, PICTURE.width / PICTURE.height, 0.01, 20);
       camera.position.fromArray(PICTURE.from);
       camera.lookAt(...PICTURE.at);
@@ -223,16 +231,20 @@ export class StageRenderer {
       table.dispose();
       for (const other of others) other.visible = true;
       this.look.setTable(this.table !== null);
+      this.look.setLight(this.table?.scene.light ?? null);
       this.applyQuality();
     }
   }
   showDraft(draft: Draft3d) {
     if (!this.editing) return;
     if (this.table) this.table.update(draft.drawn); else this.setTable(draft.drawn);
+    this.look.setLight(draft.drawn.light ?? null);
     this.table!.move(draft.places);
-    this.editing.show(draft, this.table!);
+    if (this.editing.show(draft, this.table!)) this.seeLamp();
     this.draw();
   }
+  /** A lamp hangs above what one usually looks at: go back until it can be taken. */
+  private seeLamp() { if (this.editing && this.host) goBack(this.camera, this.controls, this.editing.grips, this.host, this.covered); }
   turnGripper(degrees: number) {
     const turned = this.follower.turnGripper(this.robot.joints, degrees);
     if (this.leader.turnGripper(this.robot.joints, degrees) || turned) this.draw();
@@ -255,6 +267,7 @@ export class StageRenderer {
     this.controls.target.copy(TARGET);
     this.camera.position.fromArray(VIEWS[view]).add(TARGET);
     this.controls.update();
+    this.seeLamp();
     this.draw();
   }
   setLook(theme: Theme) { this.theme = theme; this.look.set(theme); this.table?.setLook(theme); this.draw(); }

@@ -25,13 +25,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from armlab import __version__, oscompat, preload, replay, serialports, settings
+from armlab import __version__, assisted, oscompat, preload, replay, serialports, settings
 from armlab.benchmark import TickRing
 from armlab.config import ArmConfig, DeviceConfig, SafetyConfig
 from armlab.extracameras import ExtraCameras
 from armlab.hub import check_request
 from armlab.hw import lerobot_compat
 from armlab.hw.base import (
+    JOINTS,
     OBS_MAX_FRAME_AGE_MS,
     ArmBackend,
     CameraBackend,
@@ -91,7 +92,7 @@ from armlab.recording import (
     verify_dataset,
     write_sidecar,
 )
-from armlab.replay import Recorded, ReplayRun, ReplayUnsupported
+from armlab.replay import Planned, Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
 from armlab.sim import settings as sim_settings
 from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS, MAX_SEED
@@ -201,12 +202,16 @@ MOTION_COMMANDS = frozenset(
         CommandType.POLICY_HOME,
         CommandType.POLICY_START,
         CommandType.SIM_JOINTS,
+        CommandType.SIM_PLAY,
         CommandType.DISCONNECT,  # with park=true it is a move
     }
 )
 # "The arm is where the recordings began": degrees, and 0..100 for the gripper.
 AT_START = {"gripper": 10.0}
 AT_START_DEG = 5.0
+# What counts as moved since a movement was planned: degrees, metres, degrees.
+PLAN_JOINTS, PLAN_OBJECTS_M, PLAN_OBJECTS_DEG = 3.0, 0.005, 5.0
+STOP_KINDS = ("stop", "assistant_stop")  # of the fast path; the others are emergency stops
 NEAR_START = 20.0  # how far off a finished move to an episode's start may end
 STUCK = "The arm could not reach the start: something is in its way. Move it with teleop first."
 TRIAL = re.compile(r"[0-9a-f]{12}/[0-9]{1,4}")  # a try of an evaluation round
@@ -446,6 +451,7 @@ class Worker:
         self._policy: PolicyRun | None = None
         self._policy_note: str | None = None  # why the last run ended early
         self._attempt: dict[str, Any] | None = None  # the last run, as ModelStatus names it
+        self._assisted = assisted.Assisted()
         self._stops = 0  # how often Stop or E-STOP was pressed, by anyone
         self._scene_asked: int | None = None  # the seed of the last reset, until the arm moves
         self._episode: Recorded | None = None  # set by other threads, see load_replay
@@ -641,12 +647,21 @@ class Worker:
         if cmd.type not in (CommandType.STOP, CommandType.ESTOP) and self.snapshot().worker_stale:
             fut.set_result(self._err(cmd, ErrorCode.BUSY, "The control worker is unresponsive."))
             return fut
+        if cmd.type is CommandType.ASSISTANT_ALLOW:  # good for the panel that is open now
+            args = {**cmd.args, "panel": self._assisted.panel}
+            cmd = cmd.model_copy(update={"args": args})
         self._queue.put((cmd, fut))
         self._wake.set()
         return fut
 
-    def request_stop(self, cmd_id: str) -> Future[Result]:
-        return self._fast_request("stop", cmd_id)
+    def request_stop(self, cmd_id: str, *, person: bool = True) -> Future[Result]:
+        """``person``: False when an AI app asked for it, which may then go on at once."""
+        return self._fast_request("stop" if person else "assistant_stop", cmd_id)
+
+    def assistant_gone(self, call: str) -> None:
+        """Nobody waits for this call of an AI app any more: what it moves stops. Any thread."""
+        self._assisted.give_up(call)
+        self._wake.set()
 
     def request_estop(self, cmd_id: str) -> Future[Result]:
         return self._fast_request("estop", cmd_id)
@@ -695,6 +710,8 @@ class Worker:
 
     def set_clients(self, n: int) -> None:
         self._clients = n
+        if n == 0:
+            self._assisted.panel_gone()  # whoever has control next did not allow it
 
     def client_gone(self) -> None:
         # TELEOP keeps running (a person is at the arm). A recording discards the episode in
@@ -793,6 +810,34 @@ class Worker:
         Any thread."""
         read = getattr(self.follower, "live_pose", None)
         return None if read is None else read()
+
+    def scene_now(self) -> dict[str, Any] | None:
+        """How everything on the simulated table is now, and what a movement there has to keep to;
+        None: there is no such table. Any thread."""
+        if not self.device.is_sim or not hasattr(self.follower, "scene_info"):
+            return None
+        while True:  # both of the same moment: a reset can come between them
+            resets, live = self.follower.scene_resets, self.follower.live_pose()
+            if live is None:
+                return None
+            if self.follower.scene_resets == resets:
+                break
+        info = self.follower.scene_info()
+        return {
+            "scene": info["scene"],
+            "scene_id": info["scene_id"],
+            "file": self.follower.scene_file,  # None: a built-in one
+            "gripper_turn": info["gripper_turn"],
+            "resets": resets,
+            "resets_then": self._assisted.resets,  # as the last movement of an AI app ended
+            "joints": live["follower"],
+            "objects": live["objects"],
+            "limits": {
+                "max_speed": self.safety.policy_max_speed,
+                "max_relative_target": self.device.robot.max_relative_target,
+                "joint_margin_deg": self.safety.joint_margin_deg,
+            },
+        }
 
     def take_preview(self, token: str | None) -> tuple[list[float], list[bytes]] | None:
         """Times and JPEGs of the take that waits in "review"; None if ``token`` is not of its
@@ -1031,7 +1076,11 @@ class Worker:
         self._stops += len(pending)
         # estop first, then stop. Publish the safety state before its acknowledgement.
         replies = []
-        for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] == "stop"):
+        for kind, cmd_id, fut, t0 in sorted(pending, key=lambda p: p[0] in STOP_KINDS):
+            if kind == "assistant_stop":
+                kind = "stop"
+            else:
+                self._assisted.person_stopped(time.perf_counter(), emergency=kind != "stop")
             try:
                 if kind in ("estop", "handoff_estop"):
                     if kind == "handoff_estop" and self._state is State.DISCONNECTED:
@@ -1286,6 +1335,27 @@ class Worker:
         return ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=code, message=message)
 
     def _handle(self, cmd: Command) -> Result:
+        if "assistant" not in cmd.args:
+            return self._carry_out(cmd)
+        if not self.device.is_sim:
+            return self._err(cmd, ErrorCode.UNSUPPORTED, assisted.ONLY_SIM)
+        panel = self._assisted.panel  # read first: it may close from here on
+        why = self._assisted.refusal(
+            cmd.type,
+            cmd.args,
+            state=self._state,
+            stops=self._stops,
+            clients=self._clients,
+            now=time.perf_counter(),
+        )
+        if why is not None:
+            return self._err(cmd, ErrorCode.BUSY, why)
+        result = self._carry_out(cmd)
+        if isinstance(result, Ack) and self._state in MOTION_STATES:
+            self._assisted.begin(cmd.args["assistant"], self._stops, panel)
+        return result
+
+    def _carry_out(self, cmd: Command) -> Result:
         t = cmd.type
         if not is_allowed(self._state, t):
             return self._err(cmd, ErrorCode.BUSY, f"state={self._state.value}")
@@ -1332,6 +1402,10 @@ class Worker:
             return self._replay_home(cmd)
         if t == CommandType.REPLAY_START:
             return self._replay_start(cmd)
+        if t == CommandType.SIM_PLAY:
+            return self._sim_play(cmd)
+        if t == CommandType.ASSISTANT_ALLOW:
+            return self._assistant_allow(cmd)
         if t == CommandType.ESTOP_RESET:
             problem = self._do_estop_reset()
             return self._err(cmd, ErrorCode.BUSY, problem) if problem else self._ack(cmd)
@@ -1390,6 +1464,7 @@ class Worker:
         if dst != self._state:
             self._tick_stamps.clear()  # Hz must describe the current mode, not a blend
             self._percentiles_at = 0.0  # and so must the p99 values
+        run = self._policy or self._replay
         if self._policy is not None and dst != State.POLICY:
             self._close_policy(dst)
         if self._replay is not None and dst != State.REPLAY:
@@ -1398,6 +1473,8 @@ class Worker:
             self._replay_homing = self._replay_homed = None
             self._scene_asked = None  # from now on the arm may push the objects away
         if dst not in MOTION_STATES:
+            resets = getattr(self.follower, "scene_resets", 0)
+            self._assisted.finish(dst, self._stops, run and run.problem, resets)
             self._move = None
             self._phase = None
             self._limit_hits = set()
@@ -2516,6 +2593,8 @@ class Worker:
         self._policy_note = self._attempt = None
         if self._clients > 0:
             self._client_gone_at = None  # of a tab that left before this
+        if trial is not None:
+            self._assisted.allowed = False  # nobody else moves anything during a round
         self._set_state(State.POLICY)
         self._phase = run.phase
         log.info("model %s: run %s for %g s", model.name, run.id, run.seconds)
@@ -2556,6 +2635,7 @@ class Worker:
                 "attempt_s": seconds,
                 "attempt_trial": run.trial,
                 "attempt_seed": run.scene_seed,
+                "attempt_by": self._assisted.moving,
             }
         log.info("model run %s ended after %.1f s: %s %s", run.id, seconds, how, run.problem or "")
 
@@ -2656,8 +2736,9 @@ class Worker:
         placing = run.began is None
         goal = run.step(now)
         self._phase = run.phase
-        if placing and run.began is not None and self._same_scene(run.recorded):
-            seed = run.recorded.seed
+        episode = run.recorded if isinstance(run.recorded, Recorded) else None
+        if placing and run.began is not None and episode and self._same_scene(episode):
+            seed = episode.seed
             self._cube_moved = seed is not None and self.follower.scene_seed != seed
         if run.ended is not None:
             self._do_stop()
@@ -2669,9 +2750,73 @@ class Worker:
             run, self._replay = self._replay, None
         assert run is not None
         how = run.ended or {State.IDLE: "stop", State.ESTOP: "estop"}.get(dst, "problem")
-        self._replay_end = (how, run.problem)
+        if run.recorded is self._episode:
+            self._replay_end = (how, run.problem)
         seconds = run.elapsed(time.perf_counter())
         log.info("replay ended after %.1f s: %s %s", seconds, how, run.problem or "")
+
+    # ------------------------------------------------------------------ for AI apps
+
+    def _assistant_allow(self, cmd: Command) -> Result:
+        on = cmd.args.get("on")
+        if not isinstance(on, bool):
+            return self._err(cmd, ErrorCode.RANGE, "on must be true or false")
+        if not on:
+            self._assisted.withdraw()
+            if self._assisted.moving is not None:
+                self._do_stop()
+            return self._ack(cmd)
+        if not self.device.is_sim:
+            return self._err(cmd, ErrorCode.UNSUPPORTED, assisted.ONLY_SIM)
+        if self._state is State.ESTOP:
+            return self._err(cmd, ErrorCode.BUSY, "unlock the arm first")
+        self._assisted.allow()
+        # Asked last: the tab can close at this very moment, or did while this waited in line.
+        if self._clients == 0 or cmd.args.get("panel") != self._assisted.panel:
+            self._assisted.allowed = False
+            return self._err(cmd, ErrorCode.BUSY, "no panel is open to stop the arm")
+        return self._ack(cmd)
+
+    def _sim_play(self, cmd: Command) -> Result:
+        """Play a movement that was worked out for how everything lies now."""
+        plan = cmd.args.get("plan")
+        if not isinstance(plan, Planned) or "assistant" not in cmd.args:  # from outside: only JSON
+            return self._err(cmd, ErrorCode.RANGE, "only the agent itself can play a plan")
+        if self._moved_since(plan):
+            return self._err(cmd, ErrorCode.BUSY, assisted.MOVED)
+        self.follower.torque(True)
+        self._torque = True
+        position = self.follower.read_positions()
+        self._joints = {**self._joints, "follower": position}
+        with self._lock:
+            self._replay = run = ReplayRun(
+                plan,
+                max_speed=self.safety.policy_max_speed,
+                position=position,
+                now=time.perf_counter(),
+            )
+        self._client_gone_at = None  # of a tab that left before this
+        self._set_state(State.REPLAY)
+        self._phase = run.phase
+        log.info("a planned movement of %.1f s", plan.seconds)
+        return self._ack(cmd)
+
+    def _moved_since(self, plan: Planned) -> bool:
+        info, live = self.follower.scene_info(), self.follower.live_pose()
+        if live is None or live["objects"].keys() != plan.objects.keys():
+            return True
+        if (info["scene_id"], info["gripper_turn"]) != (plan.scene_id, plan.gripper_turn):
+            return True
+        if self.follower.scene_resets != plan.resets:
+            return True
+        here = self.follower.read_positions()
+        return any(
+            abs(here[j] - v) > PLAN_JOINTS for j, v in zip(JOINTS, plan.goals[0], strict=True)
+        ) or any(
+            math.dist(live["objects"][name][:3], place[:3]) > PLAN_OBJECTS_M
+            or replay.turned(live["objects"][name][3:], place[3:]) > PLAN_OBJECTS_DEG
+            for name, place in plan.objects.items()
+        )
 
     def _same_scene(self, episode: Recorded) -> bool:
         return self.device.is_sim and episode.scene in (None, self.follower.scene_name)
@@ -3674,6 +3819,12 @@ class Worker:
 
     def _check_client_gone(self, now: float) -> None:
         """Act on "last web client gone" only after CLIENT_GONE_GRACE_S without a reconnect."""
+        if (why := self._assisted.must_end(self._clients)) is not None:
+            moving = self._policy or self._replay
+            if moving is None:
+                self._do_stop()
+            else:
+                moving.fail(why)  # the step of this tick stops the arm
         if self._client_gone_at is None:
             return
         run = self._policy or self._replay
@@ -4002,6 +4153,7 @@ class Worker:
             rest=self._rest_status(),
             policy=self._model_status(now),
             replay=self._replay_status(),
+            assistant=self._assisted.status(),
             torque=self._torque,
             camera=self._camera_status(),
             cameras=self._cameras_status(),

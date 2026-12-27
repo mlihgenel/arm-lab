@@ -1,61 +1,15 @@
-import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
-import { live } from "../../api/live";
-import type { Draft3d, Hands } from "../../stage/three/editing";
-import { resetConfig } from "../../state/config";
-import { resetRecording } from "../../state/recording";
-import { resetScenes } from "../../state/scenes";
 import { text } from "../../text/en";
-import { ack, json, resetPanel, robot, screenWidth } from "../../test/panel";
-import type { SceneFile } from "./catalog";
+import { button, desk, details, examples, mug, net, openDesk, scene, show, things } from "../../test/editor";
+import { view } from "../../test/stage";
+import { json, resetPanel } from "../../test/panel";
 import { edits, useDraft } from "./useDraft";
 
-// The canvas is not there in these tests; what it is told and what it tells is.
-const view = vi.hoisted(() => ({ hands: null as Hands | null, drawn: null as Draft3d | null }));
-vi.mock("../../stage/loadRenderer", () => {
-  const renderer = {
-    attach() {}, detach() {}, setSafeArea() {}, setView() {}, setLive() {}, setTable() {}, turnGripper() {}, setJoints() {}, key: () => false,
-    push: (key: string) => ({ ArrowUp: [1, 0], ArrowRight: [0, -1] })[key] ?? null,
-    edit(hands: Hands | null) { view.hands = hands; }, showDraft(draft: Draft3d) { view.drawn = draft; },
-  };
-  return { loadRenderer: async () => renderer };
-});
-const examples = JSON.parse(readFileSync("../tests/fixtures/scene3d.json", "utf8")) as { scene: SceneFile }[];
-const desk = examples.find(({ scene }) => scene.title === "Tidy desk")!.scene;
-let posted: { path: string; body: Record<string, unknown> }[];
-let replies: Record<string, () => Response | Promise<Response>>;
-
-beforeEach(() => {
-  localStorage.clear();
-  screenWidth(1366);
-  location.hash = "#/scenes/edit/desk";
-  posted = []; replies = {};
-  resetConfig(); resetScenes(); resetRecording(); edits.close();
-  vi.spyOn(live, "camera").mockReturnValue(() => {});
-  vi.spyOn(live, "joints").mockReturnValue(() => {});
-  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
-    if (init?.method === "POST") posted.push({ path, body: init.body ? JSON.parse(String(init.body)) : null });
-    if (replies[path]) return replies[path]();
-    if (path === "/api/robot") return json(robot);
-    if (path === "/api/scenes") return json({ scenes: [{ name: "cube", builtin: true, title: "" }, { name: "desk", builtin: false, title: "Tidy desk" }] });
-    if (path === "/api/scenes/desk") return json({ name: "desk", builtin: false, revision: "r1", scene: desk });
-    if (path.endsWith("/save")) return json({ ok: true, revision: "r2" });
-    return path === "/api/cmd" ? ack("x") : json({ ok: true });
-  }));
-});
-async function show(over: Parameters<typeof resetPanel>[0] = {}) {
-  resetPanel({ state: "DISCONNECTED", sim: true, sim_scene: "cube", ...over });
-  render(<App />);
-  await screen.findByRole("button", { name: "Save" });
-}
-const things = () => within(screen.getByRole("group", { name: "Contents" }));
-const details = () => within(screen.getByRole("group", { name: "Details" }));
-const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-const scene = () => useDraft.getState().scene!;
-const mug = () => scene().objects.find(({ id }) => id === "mug")!;
+vi.mock("../../stage/loadRenderer", async () => (await import("../../test/stage")).stage);
+beforeEach(openDesk);
 
 test("the things are listed with their part in the task, and one is selected here or in the view", async () => {
   await show();
@@ -107,7 +61,7 @@ test("Space is the emergency stop here too", async () => {
   await show();
   await userEvent.click(things().getByRole("button", { name: "mug" }));
   await userEvent.keyboard(" ");
-  expect(posted.map(({ path }) => path)).toContain("/api/estop");
+  expect(net.posted.map(({ path }) => path)).toContain("/api/estop");
 });
 
 test("values are typed in centimetres, and a wrong one changes nothing", async () => {
@@ -122,7 +76,7 @@ test("values are typed in centimetres, and a wrong one changes nothing", async (
   expect(mug().start.x).toBe(0.217); // as it was typed
   await userEvent.clear(field("Height"));
   await userEvent.type(field("Height"), "99");
-  expect(mug().size[2]).toBe(0.09);
+  expect(mug().size![2]).toBe(0.09);
   expect(details().getByText(text.ui.range(1, 30))).toBeTruthy();
   expect(details().getByText("The simulated gripper lifts more than the real one.")).toBeTruthy();
 });
@@ -164,10 +118,10 @@ test("the reason for each check problem selects its object", async () => {
     { code: "target", object: "tray", message: "The arm does not get over it.", blocking: true },
     { code: "speed", object: null, message: "This computer is too slow.", blocking: false },
   ];
-  replies["/api/scenes/check"] = () => json({ ok: true, report: { ok: false, problems, picture: "AAAA" } });
+  net.replies["/api/scenes/check"] = () => json({ ok: true, report: { ok: false, problems, picture: "AAAA" } });
   await show();
   await userEvent.click(button("Check"));
-  expect(posted.at(-1)!.body).toEqual({ scene: desk }); // the draft, saved or not
+  expect(net.posted.at(-1)!.body).toEqual({ scene: desk }); // the draft, saved or not
   expect(await details().findByText("The task cannot be done")).toBeTruthy();
   for (const { object } of problems.slice(0, 2)) {
     await userEvent.click(details().getByRole("button", { name: new RegExp(`^${object}: `) }));
@@ -185,17 +139,17 @@ test("Try it saves, chooses the scene and opens Operate", async () => {
   await act(async () => edits.change((now) => ({ ...now, title: "Other" })));
   await userEvent.click(button("Try it"));
   await waitFor(() => expect(location.hash).toBe("#/operate"));
-  expect(posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save", "/api/cmd"]);
-  expect(posted[1]!.body).toMatchObject({ type: "sim_scene", args: { scene: "desk" } });
+  expect(net.posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save", "/api/cmd"]);
+  expect(net.posted[1]!.body).toMatchObject({ type: "sim_scene", args: { scene: "desk" } });
 });
 
 test("Try it does not run an older version when saving is refused", async () => {
   await show();
-  replies["/api/scenes/desk/save"] = () => json({ ok: false, code: "changed", error: "changed" }, 409);
+  net.replies["/api/scenes/desk/save"] = () => json({ ok: false, code: "changed", error: "changed" }, 409);
   await act(async () => edits.change((now) => ({ ...now, title: "Other" })));
   await userEvent.click(button("Try it"));
   const dialog = within(await screen.findByRole("dialog"));
-  expect(posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save"]);
+  expect(net.posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save"]);
   await userEvent.click(dialog.getByRole("button", { name: "Save mine as a copy" }));
   await waitFor(() => expect(location.hash).toBe("#/scenes/edit/other"));
 });
@@ -203,19 +157,19 @@ test("Try it does not run an older version when saving is refused", async () => 
 test("Try it stays when something was changed while it saved", async () => {
   await show();
   let answer: (reply: Response) => void = () => {};
-  replies["/api/scenes/desk/save"] = () => new Promise((done) => { answer = done; });
+  net.replies["/api/scenes/desk/save"] = () => new Promise((done) => { answer = done; });
   await act(async () => edits.change((now) => ({ ...now, title: "Other" })));
   await userEvent.click(button("Try it"));
   await act(async () => edits.change((now) => ({ ...now, title: "Newest" })));
   await act(async () => answer(json({ ok: true, revision: "r2" })));
-  expect(posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save"]); // an older version is not run
+  expect(net.posted.map(({ path }) => path)).toEqual(["/api/scenes/desk/save"]); // an older version is not run
   expect(location.hash).toBe("#/scenes/edit/desk");
   expect(screen.getByText("Unsaved changes")).toBeTruthy();
 });
 
 test("two quick presses save one copy", async () => {
   await show();
-  replies["/api/scenes/desk/save"] = () => json({ ok: false, code: "changed", error: "changed" }, 409);
+  net.replies["/api/scenes/desk/save"] = () => json({ ok: false, code: "changed", error: "changed" }, 409);
   await act(async () => edits.change((now) => ({ ...now, title: "Other" })));
   await userEvent.click(button("Save"));
   const dialog = within(await screen.findByRole("dialog"));
@@ -223,7 +177,7 @@ test("two quick presses save one copy", async () => {
   fireEvent.click(copy);
   fireEvent.click(copy);
   await waitFor(() => expect(location.hash).toBe("#/scenes/edit/other"));
-  expect(posted.filter(({ path }) => path !== "/api/scenes/desk/save").map(({ path }) => path)).toEqual(["/api/scenes/other/save"]);
+  expect(net.posted.filter(({ path }) => path !== "/api/scenes/desk/save").map(({ path }) => path)).toEqual(["/api/scenes/other/save"]);
 });
 
 test("a scene without a title is neither saved nor checked, and says why", async () => {
@@ -270,7 +224,59 @@ test("a new scene takes three steps and opens in the editor", async () => {
   await userEvent.type(dialog.getByLabelText("Title"), "Kalemi bardağa koy");
   await userEvent.click(dialog.getByRole("button", { name: "Create" }));
   await waitFor(() => expect(location.hash).toBe("#/scenes/edit/kalemi-bardaga-koy"));
-  const { path, body } = posted.find((one) => one.path.endsWith("/save"))!;
+  const { path, body } = net.posted.find((one) => one.path.endsWith("/save"))!;
   expect(path).toBe("/api/scenes/kalemi-bardaga-koy/save");
   expect(body).toMatchObject({ expected: null, scene: { title: "Kalemi bardağa koy", table: { material: "felt" }, task: { put: "pencil", in: "cup" } } });
+});
+
+test("what an AI app changes is seen without loading the page again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await show();
+    net.replies["/api/scenes/desk"] = () => json({ name: "desk", builtin: false, revision: "r7", made_by: "Claude", scene: { ...desk, objects: desk.objects.filter(({ id }) => id !== "mug") } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(things().queryByRole("button", { name: "mug" })).toBeNull();
+    expect(screen.getByText("Claude changed this scene")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(button("Undo"));
+    expect(things().getByRole("button", { name: "mug" })).toBeTruthy();
+    expect(screen.queryByText("Claude changed this scene")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+const bench = examples.find(({ scene: one }) => one.title === "Workbench")!.scene;
+
+test("something made of parts can be made larger, and says that it has parts", async () => {
+  net.replies["/api/scenes/desk"] = () => json({ name: "desk", builtin: false, revision: "r1", scene: bench });
+  await show();
+  await userEvent.click(things().getByRole("button", { name: /^hammer/ }));
+  expect(details().getByText(/Made of 3 parts/)).toBeTruthy();
+  expect(details().queryByLabelText("Height")).toBeNull();
+  await userEvent.clear(details().getByLabelText("Longest side"));
+  await userEvent.type(details().getByLabelText("Longest side"), "15");
+  expect(view.drawn!.drawn.bodies.find(({ id }) => id === "item-hammer")!.geoms).toHaveLength(3);
+  expect(scene().objects[0]!.parts![0]!.size[0]).toBeGreaterThan(0.12);
+});
+
+test("something can be made to stay in its place, but not what the arm moves", async () => {
+  await show();
+  await userEvent.click(things().getByRole("button", { name: "mug" }));
+  await userEvent.click(details().getByRole("checkbox", { name: "Stays in its place" }));
+  expect(mug().fixed).toBe(true);
+  expect(details().queryByRole("radiogroup", { name: "Starts" })).toBeNull();
+  expect(details().queryByRole("button", { name: "Move this one" })).toBeNull();
+  await userEvent.click(details().getByRole("checkbox", { name: "Stays in its place" }));
+  expect(mug().fixed).toBeUndefined();
+  await userEvent.click(things().getByRole("button", { name: /^block/ }));
+  expect((details().getByRole("checkbox", { name: "Stays in its place" }) as HTMLInputElement).disabled).toBe(true);
+});
+
+test("the table gets a colour of its own and loses it again", async () => {
+  await show();
+  await userEvent.click(details().getByRole("checkbox", { name: "Own colour" }));
+  fireEvent.change(details().getByLabelText("Colour of the table"), { target: { value: "#203040" } });
+  expect(scene().table.color).toBe("#203040");
+  expect(view.drawn!.drawn.statics[0]!.geoms[0]).toMatchObject({ color: "#203040" });
+  await userEvent.click(details().getByRole("checkbox", { name: "Own colour" }));
+  expect(scene().table).toEqual(desk.table);
 });

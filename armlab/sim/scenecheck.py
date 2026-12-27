@@ -15,11 +15,11 @@ import statistics
 import sys
 import time
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
-from armlab.sim import scene, scenebuild, scenefile, units
+from armlab.sim import scene, scenebuild, scenefile, solids, units
 from armlab.sim.scenefile import Object, SceneFile
 
 log = logging.getLogger("armlab.sim.scenecheck")
@@ -41,8 +41,15 @@ LOWEST_M, PALM_M = 0.013, 0.045  # the finger tips above the table, and what fit
 LIFT_M = 0.08
 GRIP_PLACES = 3
 WIDEST_M = 0.085  # it lifts blocks of 0.08 m, not of 0.09 m; ``lift`` tries it for real
+FLAT_M = 0.008  # what is lower lies below the finger tips
+MOST_GRIPS, OTHER_WAY_DEG = 10, 40  # ways to hold an object of parts
+TOUCH_M = 0.0005  # parts that are not farther from each other hold together
 SIZE = (640, 480)
 MIN_SHARE = 0.0005  # of the picture, as for generated episodes
+# Of 255. In the studio the table and what is on it have about 150. A dark table is as it was asked
+# for, while the things on it have more than THINGS_DARK in their strongest colour.
+DARK, THINGS_DARK, WHITE, MOST_WHITE = 35, 28, 250, 0.3
+NEAR, NEAR_SIZE = 4, (320, 240)  # so many objects of parts are shown from near
 FAST_ENOUGH = 1.25  # simulated per elapsed time: the server also sends, and draws an overview
 
 
@@ -50,8 +57,20 @@ def _problem(code: str, thing: str | None, message: str, blocking: bool) -> dict
     return {"code": code, "object": thing, "message": message, "blocking": blocking}
 
 
+class Grip(NamedTuple):
+    """Where the fingers close on the target, in its own frame, but ``z`` is above the table."""
+
+    x: float
+    y: float
+    z: float
+    turn: float  # the direction in which they close
+    width: float  # between them
+
+
 class Room:
     """The compiled scene, and an arm in it that can be put anywhere."""
+
+    leans: tuple[int, ...] = LEANS_DEG  # of the hand as it takes the target, the first that fits
 
     def __init__(self, file: SceneFile) -> None:
         import mujoco
@@ -68,16 +87,20 @@ class Room:
         self.motors, self.gripper = motors, m.body("gripper").id
         rest = units.positions_to_radians(REST_POSE, scene.joint_limits(m))
         self.rest = np.array([rest[j] for j in JOINTS])
-        self.places = {part.id: int(self._joint(part).qposadr[0]) for part in file.objects}
+        self.free = [part for part in file.objects if not part.fixed]
+        self.places = {part.id: int(self._joint(part).qposadr[0]) for part in self.free}
         self.target = next(part for part in file.objects if part.id == file.task.put)
         self.into = next(part for part in file.containers if part.id == file.task.into)
         self.ground = m.geom("table").id
         self.is_arm = self.table.success(m)._arm
+        self.grips = self._grips()
 
     def _joint(self, part: Object) -> Any:
         return self.model.joint(scenebuild.item(part.id))
 
     def _put(self, data: Any, part: Object, place: scenebuild.Place) -> None:
+        if part.fixed:
+            return  # it is there already
         start = self.places[part.id]
         data.qpos[start : start + 7] = scenebuild.pose(part, *place)
 
@@ -110,6 +133,8 @@ class Room:
         if crowded:
             often = "often no" if found else "no"
             why = f"There is {often} free place for it in its start area. Make the area larger."
+            if full[-1].thing in {part.id for part in self.file.objects if part.fixed}:
+                why = "It stands in the arm or over the edge of the table."
             wrong.append(_problem("overlap", full[-1].thing, why, True))
         areas: list[tuple[str, Any]] = [("the arm", scenebuild.arm_area())]
         for part in self.file.containers:
@@ -131,7 +156,7 @@ class Room:
         return found, wrong
 
     def _under_the_arm(self) -> set[str]:
-        """Containers that the arm touches before anybody has moved it."""
+        """What the arm touches before anybody has moved it."""
         self.mj.mj_resetData(self.model, self.data)
         self.data.qpos[self.qpos] = self.rest
         self._away(self.data, self.file.objects)
@@ -139,7 +164,7 @@ class Room:
         owner = self.model.geom_bodyid
         names = {
             int(self.model.body(scenebuild.item(part.id)).id): part.id
-            for part in self.file.containers
+            for part in (*self.file.containers, *self.file.objects)
         }
         return {
             names[int(owner[other])]
@@ -156,7 +181,7 @@ class Room:
             before = self.data.qpos.copy()
             for _ in range(round(SETTLE_S / self.model.opt.timestep)):
                 self.mj.mj_step(self.model, self.data)
-            for part in self.file.objects:
+            for part in self.free:
                 at = self.places[part.id]
                 moved = math.dist(before[at : at + 2], self.data.qpos[at : at + 2])
                 same = abs(float(before[at + 3 : at + 7] @ self.data.qpos[at + 3 : at + 7]))
@@ -164,6 +189,29 @@ class Room:
                 if part.id not in told and (moved > MOVED_M or turned > TURNED_DEG):
                     told.add(part.id)
                     yield _problem("settle", part.id, "It moves or falls over by itself.", True)
+
+    def apart(self) -> Iterator[dict[str, Any]]:
+        """Objects with a part that touches none of the others."""
+        mj, m, d, np = self.mj, self.model, self.data, self.np
+        mj.mj_kinematics(m, d)
+        for part in self.file.objects:
+            if part.parts is None:
+                continue
+            body = m.body(scenebuild.item(part.id)).id
+            left = [g for g in range(m.ngeom) if m.geom_bodyid[g] == body]
+            reached = [left.pop()]
+            while reached:
+                one, between = reached.pop(), np.zeros(6)
+                near = [
+                    other
+                    for other in left
+                    if mj.mj_geomDistance(m, d, one, other, 0.01, between) <= TOUCH_M
+                ]
+                reached += near
+                left = [other for other in left if other not in near]
+            if left:
+                why = "Some of its parts do not touch the others. Move them together."
+                yield _problem("apart", part.id, why, False)
 
     # -------------------------------------------------------- the arm
 
@@ -206,34 +254,70 @@ class Room:
                 return None
         return q
 
-    def _sides(self) -> list[tuple[float, float]]:
-        """(turn, width) of the ways to take hold of the target."""
-        length, width, _ = self.target.size
-        if self.target.shape in ("cylinder", "sphere"):
-            return [(0.0, width), (math.pi / 2, width), (math.pi / 4, width)]
-        if self.target.shape == "pencil":
-            return [(math.pi / 2, width)]
-        sides = [(0.0, length), (math.pi / 2, width)]
-        narrow = [side for side in sides if side[1] <= WIDEST_M]
-        return narrow or [min(sides, key=lambda side: side[1])]
+    def _grips(self) -> list[Grip]:
+        """The ways to take hold of the target, the most promising first."""
+        length, width, height = self.target.extent
+        middle = max(LOWEST_M, height / 2, height - PALM_M)
+        if self.target.shape in ("cylinder", "sphere", "cone"):
+            turns = [(0.0, width), (math.pi / 2, width), (math.pi / 4, width)]
+        elif self.target.shape == "pencil":
+            turns = [(math.pi / 2, width)]
+        else:
+            turns = [(0.0, length), (math.pi / 2, width)]
+        whole = [Grip(0.0, 0.0, middle, turn, wide) for turn, wide in turns]
+        found = [*whole, *self._grips_of_parts()]
+        narrow = [grip for grip in found if grip.width <= WIDEST_M]
+        return narrow[:MOST_GRIPS] or [min(found, key=lambda grip: grip.width)]
+
+    def _grips_of_parts(self) -> list[Grip]:
+        """Across each part where it is narrow, those near the centre of mass first."""
+        if self.target.shape not in ("wedge", "triangle", scenefile.CUSTOM):
+            return []
+        pieces = [solid for solid, _ in self.target.solids()]
+        weights = [solids.volume(solid) for solid in pieces]
+        heavy = [
+            sum(w * solid.pos[axis] for w, solid in zip(weights, pieces, strict=True))
+            / sum(weights)
+            for axis in (0, 1)
+        ]
+        up = self.target.extent[2] / 2
+        found = []
+        for solid in pieces:
+            outline = solids.footprint(solid)
+            ways = []
+            for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1], strict=True):
+                turn = (math.atan2(by - ay, bx - ax) + math.pi / 2) % math.pi
+                across = [x * math.cos(turn) + y * math.sin(turn) for x, y in outline]
+                ways.append((max(across) - min(across), turn))
+            ways.sort()
+            best = ways[:1]
+            for wide, turn in ways[1:]:  # and one from another side
+                between = abs(math.remainder(turn - best[0][1], math.pi))
+                if math.degrees(between) >= OTHER_WAY_DEG:
+                    best.append((wide, turn))
+                    break
+            x, y, z = solid.pos
+            found += [Grip(x, y, max(LOWEST_M, up + z), turn, wide) for wide, turn in best]
+        return sorted(found, key=lambda grip: math.dist((grip.x, grip.y), heavy))
 
     def _hold(self, place: scenebuild.Place) -> Iterator[tuple[Any, tuple]]:
         """Each way in which the arm reaches the target at ``place``: the joints, and what they
         were worked out from."""
         np = self.np
         x, y, degrees = place
-        height = self.target.size[2]
-        z = max(LOWEST_M, height / 2, height - PALM_M)
+        turned = math.radians(degrees)
+        c, s = math.cos(turned), math.sin(turned)
         self._away(self.arm, self.file.objects)
-        for side, width in self._sides():
-            grasp = np.array([FINGER_X + width / 2 + FREE_M, 0.0, FINGER_Z])
-            opened = 1.0 if width <= 0.05 else self.high[5]
+        for grip in self.grips:
+            grasp = np.array([FINGER_X + grip.width / 2 + FREE_M, 0.0, FINGER_Z])
+            opened = 1.0 if grip.width <= 0.05 else self.high[5]
+            at = x + c * grip.x - s * grip.y, y + s * grip.x + c * grip.y, grip.z
             for half in (0.0, math.pi):
-                yaw = math.radians(degrees) + side + half
-                for lean in LEANS_DEG:
-                    q = self._reach(np.array([x, y, z]), yaw, lean, grasp, opened)
+                yaw = turned + grip.turn + half
+                for lean in self.leans:
+                    q = self._reach(np.array(at), yaw, lean, grasp, opened)
                     if q is not None:
-                        yield q, (np.array([x, y, z]), yaw, lean, grasp, opened)
+                        yield q, (np.array(at), yaw, lean, grasp, opened)
                         break
 
     def reach(self, begins: list[dict[str, scenebuild.Place]]) -> list[dict[str, Any]]:
@@ -248,8 +332,11 @@ class Room:
     def over_container(self) -> bool:
         """Whether the gripper gets over the container with the target in it."""
         np = self.np
-        z = scenebuild.BOTTOM + self.into.height + self.target.size[2] / 2 + 0.01
-        grasp = np.array([FINGER_X + min(self.target.size[:2]) / 2, 0.0, FINGER_Z])
+        z = scenebuild.BOTTOM + self.into.height + self.target.extent[2] / 2 + 0.01
+        narrow = min(self.target.extent[:2])
+        if self.target.parts is not None:
+            narrow = min(narrow, *(grip.width for grip in self.grips))
+        grasp = np.array([FINGER_X + narrow / 2, 0.0, FINGER_Z])
         self._away(self.arm, self.file.objects)
         return any(
             self._reach(np.array([*self.into.at, z]), n * math.pi / 4, lean, grasp, 0.5) is not None
@@ -278,7 +365,7 @@ class Room:
                 d.qpos[self.qpos] = self.rest
                 d.qpos[self.qpos[0]] = away
                 self._away(d, self.file.objects)
-                z = scenebuild.BOTTOM + self.into.height + self.target.size[up] / 2 + 0.005
+                z = scenebuild.BOTTOM + self.into.height + self.target.extent[up] / 2 + 0.005
                 d.qpos[at : at + 7] = [x, y, z, *quat]
                 scene.hold(m, d)
                 done.reset()
@@ -318,9 +405,9 @@ class Room:
 
     # -------------------------------------------------------- pictures
 
-    def look(self, begins: list[dict[str, scenebuild.Place]]) -> tuple[list, str | None, float]:
-        """What the scene camera does not show, a picture of the scene, and the speed."""
-        np, mj, m = self.np, self.mj, self.model
+    def look(self, begins: list[dict[str, scenebuild.Place]]) -> Looked:
+        """What the scene camera does not show, pictures of the scene, and the speed."""
+        mj, m = self.mj, self.model
         camera = self.table.cameras["sim://scene"]
         things = {self.target.id: [], self.into.id: []}
         renderer = mj.Renderer(m, height=SIZE[1], width=SIZE[0])
@@ -337,8 +424,10 @@ class Room:
                     shares.append(float(mine.sum()) / (SIZE[0] * SIZE[1]))
             self.lay(begins[0])
             renderer.update_scene(self.data, camera=camera)
-            picture = _jpeg(np.ascontiguousarray(renderer.render()))
+            picture = renderer.render().copy()
+            lit = self._lit(renderer, camera, picture)
             speed = self._speed(renderer)
+            closer = self._closer(renderer, begins[0], picture)
         finally:
             renderer.close()
         why = "The scene camera hardly sees it. This matters if you record with two cameras."
@@ -347,7 +436,55 @@ class Room:
             for name, shares in things.items()
             if statistics.median(shares) < MIN_SHARE
         ]
-        return hidden, picture, speed
+        return Looked([*hidden, *lit], _jpeg(picture), _jpeg(closer[0]) if closer else None, speed)
+
+    def _lit(self, renderer: Any, camera: str, picture: Any) -> list[dict[str, Any]]:
+        """Whether the light shows what is on the table."""
+        renderer.enable_segmentation_rendering()
+        renderer.update_scene(self.data, camera=camera)
+        geoms, kinds = self.np.moveaxis(renderer.render().copy(), -1, 0)
+        renderer.disable_segmentation_rendering()
+        there = kinds == int(self.mj.mjtObj.mjOBJ_GEOM)
+        if not there.any():
+            return []
+        file, seen = self.file, picture[there]
+        parts = [
+            self.model.body(scenebuild.item(part.id)).id
+            for part in (*file.objects, *file.containers)
+        ]
+        things = seen[self.np.isin(self.model.geom_bodyid[geoms[there]], parts)]
+        why = None
+        if seen.mean() < DARK and not (things.size and things.max(axis=1).mean() > THINGS_DARK):
+            why = "The pictures are too dark. Give the scene more light."
+        elif (seen.min(axis=1) >= WHITE).mean() > MOST_WHITE:
+            why = "The pictures are too bright: much of them is only white. Give it less light."
+        return [] if why is None else [_problem("light", None, why, False)]
+
+    def _closer(self, renderer: Any, places: dict[str, scenebuild.Place], picture: Any) -> list:
+        """``picture``, and below it the objects of parts from near: whoever built them without
+        seeing them can look. Nothing if there are none."""
+        import cv2
+
+        np, mj, near = self.np, self.mj, []
+        built = [part for part in self.file.objects if part.parts is not None][:NEAR]
+        if not built:
+            return []
+        self.lay(places)
+        self.data.qpos[self.qpos[0]] = 1.5  # out of the way
+        mj.mj_forward(self.model, self.data)
+        for part in built:
+            camera = mj.MjvCamera()
+            camera.type = mj.mjtCamera.mjCAMERA_FREE
+            camera.lookat[:] = self.data.body(scenebuild.item(part.id)).xpos
+            camera.distance = 0.06 + 1.7 * max(part.extent)
+            turn = places[part.id][2]
+            camera.azimuth, camera.elevation = turn + 70, -40
+            renderer.update_scene(self.data, camera=camera)
+            near.append(cv2.resize(renderer.render(), NEAR_SIZE, interpolation=cv2.INTER_AREA))
+        if len(near) % 2:
+            near.append(np.full_like(near[0], 255))
+        lines = [np.hstack(near[n : n + 2]) for n in range(0, len(near), 2)]
+        return [np.vstack([picture, *lines])]
 
     def _speed(self, renderer: Any) -> float:
         """Simulated per elapsed time with two cameras at 30 pictures a second."""
@@ -364,10 +501,19 @@ class Room:
         return round(steps * self.model.opt.timestep / statistics.median(took), 2)
 
 
+class Looked(NamedTuple):
+    problems: list[dict[str, Any]]
+    picture: str
+    closer: str | None
+    speed: float
+
+
 def _jpeg(picture: Any) -> str:
     import cv2
+    import numpy as np
 
-    done, data = cv2.imencode(".jpg", picture[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 85])
+    turned = np.ascontiguousarray(picture[..., ::-1])
+    done, data = cv2.imencode(".jpg", turned, [cv2.IMWRITE_JPEG_QUALITY, 85])
     if not done:
         raise RuntimeError("the picture could not be made")
     return base64.b64encode(data.tobytes()).decode()
@@ -377,8 +523,9 @@ def check(file: SceneFile) -> dict[str, Any]:
     room = Room(file)
     begins, problems = room.begins()
     reach_map: list[dict[str, Any]] = []
-    picture, speed = None, None
+    picture, closer, speed = None, None, None
     target, into = room.target.id, room.into.id
+    problems += room.apart()
     if begins:
         problems += room.settle(begins[:SETTLE_SEEDS])
         reach_map = room.reach(begins)
@@ -390,7 +537,9 @@ def check(file: SceneFile) -> dict[str, Any]:
             hint = "" if share >= REACHED else " Move the area closer or make it smaller."
             problems.append(_problem("reach", target, far + some + hint, share < REACHED))
         if good and not any(room.lift(place) for place in good[:GRIP_PLACES]):
-            why = "The gripper cannot lift it. Make it narrower."
+            flat = room.target.extent[2] < FLAT_M
+            how = f"higher, at least {FLAT_M:g}" if flat else "narrower where it is held"
+            why = f"The gripper cannot lift it. Make it {how}."
             problems.append(_problem("grip", target, why, True))
     if not room.over_container():
         problems.append(_problem("target", into, "The arm does not get over it.", True))
@@ -399,13 +548,13 @@ def check(file: SceneFile) -> dict[str, Any]:
         problems.append(_problem("fit", into, why, True))
     if begins:
         try:
-            hidden, picture, speed = room.look(begins)
+            seen, picture, closer, speed = room.look(begins)
         except Exception as exc:  # noqa: BLE001 - no screen, for example
             log.warning("no pictures: %s", exc)
             why = "What the cameras see and the speed could not be checked on this computer."
             problems.append(_problem("pictures", None, why, False))
         else:
-            problems += hidden
+            problems += seen
             if speed < FAST_ENOUGH:
                 why = "This computer may be too slow for this scene with two cameras."
                 problems.append(_problem("speed", None, why, False))
@@ -415,6 +564,7 @@ def check(file: SceneFile) -> dict[str, Any]:
         "reach_map": reach_map,
         "speed": speed,
         "picture": picture,
+        "closer": closer,
     }
 
 

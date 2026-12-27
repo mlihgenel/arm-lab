@@ -43,6 +43,7 @@ from armlab import (
     hfjobs,
     hub,
     hublogin,
+    modelload,
     policykinds,
     policymodels,
     targets,
@@ -50,6 +51,7 @@ from armlab import (
     trainruns,
 )
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.scenes import MadeBy
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
@@ -82,7 +84,7 @@ from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import episodes, live, page
+from armlab.web import assistant, episodes, live, page
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -375,7 +377,7 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary", "assistant"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
@@ -1097,15 +1099,6 @@ def _add_import_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) ->
         return await answer(request, "start")
 
 
-def _trained_models() -> dict[str, dict]:
-    """The finished trainings whose model was seen whole on Hugging Face, newest first."""
-    return {
-        run["id"]: run
-        for run in training.RunStore().list()
-        if run["output_state"] == "verified" and run["output_revision"]
-    }
-
-
 def _arm_kind(device: DeviceConfig) -> str:
     return "sim" if device.is_sim else "mock" if device.is_mock else "real"
 
@@ -1129,10 +1122,6 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
             return reply(409, error=str(exc))
 
-    def here(run: dict) -> dict | None:
-        found = policymodels.read(run["id"])
-        return found if found and found["revision"] == run["output_revision"] else None
-
     def downloads() -> dict[str, dict]:
         """The newest download of each model."""
         found: dict[str, dict] = {}
@@ -1145,8 +1134,8 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         with runtime.operation() as worker:
             device = worker.device
         rows, pulled = [], downloads()
-        for run_id, run in _trained_models().items():
-            found, job = here(run), pulled.get(run_id)
+        for run_id, run in modelload.trained().items():
+            found, job = modelload.here(run), pulled.get(run_id)
             problems = policymodels.device_problems(found, device) if found else []
             rows.append(
                 {
@@ -1185,7 +1174,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         return {"models": rows}
 
     def download(run_id: str) -> dict:
-        run = _trained_models()[run_id]
+        run = modelload.trained()[run_id]
         last = downloads().get(run_id)
         if last and last["state"] in ("queued", "running"):
             raise Refused("This model is being downloaded already.")
@@ -1200,23 +1189,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         return {"job": jobs.submit("pull_model", None, params)["id"]}
 
     def load(run_id: str) -> dict:
-        jobs.ensure_ready()  # loading takes the processor that a recording needs
-        with runtime.operation() as worker:
-            if run_id == policymodels.PRACTICE and policymodels.has_practice(worker.device):
-                model = policymodels.practice(runtime.faults)
-            else:
-                run = _trained_models()[run_id]
-                found = here(run)
-                if found is None:
-                    raise Refused("Download this model first.")
-                if problems := policymodels.device_problems(found, worker.device):
-                    raise Refused(problems[0])
-                model = policymodels.runnable(run_id, run["dataset"], found)
-            try:
-                worker.set_model(model)
-            except BaseException:
-                model.client.close()  # nobody else knows its process
-                raise
+        modelload.load(runtime, jobs, run_id)
         return {}
 
     def unload() -> dict:
@@ -1233,6 +1206,8 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
             policy, target = worker.snapshot().policy, _arm_kind(worker.device)
         if policy.model != run_id or policy.attempt != body["attempt"]:
             raise Refused("Only the last run can be noted.")
+        if policy.attempt_by is not None:
+            raise Refused("An AI app started this run: it does not count as a try.")
         end = policy.attempt_end
         policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end, target)
         return {}
@@ -1331,7 +1306,7 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
             device, scene = worker.device, scene_of(worker)
         if device.is_sim and scene is None:
             raise Refused("Connect the simulated arm first: a round belongs to its scene.")
-        known, names = _trained_models(), {}
+        known, names = modelload.trained(), {}
         models = values.get("models")
         for model in models if isinstance(models, list) else []:
             if not isinstance(model, str):
@@ -1434,8 +1409,12 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
 
     @app.get("/api/scenes")
     async def scenes() -> JSONResponse:
-        rows = await run_in_threadpool(lambda: SceneStore().list())
-        return _json({"scenes": [dataclasses.asdict(row) for row in rows]})
+        def read() -> list[dict[str, Any]]:
+            rows = SceneStore().list()
+            makers = MadeBy().all(rows)
+            return [{**dataclasses.asdict(row), "made_by": makers.get(row.name)} for row in rows]
+
+        return _json({"scenes": await run_in_threadpool(read)})
 
     scene_check = app.state.scene_check = SceneCheck()
 
@@ -1468,11 +1447,13 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     async def scene(name: str) -> JSONResponse:
         def read() -> dict[str, Any]:
             found = SceneStore().get(name)
+            revision, builtin = scenefile.revision(found), name in SCENES
             return {
                 "name": name,
-                "builtin": name in SCENES,
+                "builtin": builtin,
                 "scene": scenefile.content(found),
-                "revision": scenefile.revision(found),
+                "revision": revision,
+                "made_by": None if builtin else MadeBy().of(name, revision),
             }
 
         return await answer(read, unreadable=422)
@@ -1822,6 +1803,7 @@ def create_app(
         )
 
     _add_scene_routes(app, runtime)
+    app.state.assistant = assistant.add_routes(app, runtime, jobs)
 
     @app.get("/api/health")
     async def health() -> JSONResponse:
@@ -1983,6 +1965,10 @@ def create_app(
         except ValidationError as exc:
             msg = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
             return _json(_error(cmd_id, name, ErrorCode.SCHEMA, msg))
+        if "assistant" in command.args:  # only a tool that waits for the end may say who asks
+            return _json(
+                _error(cmd_id, name, ErrorCode.SCHEMA, "args.assistant is not for clients")
+            )
         safety_command = command.type in (CommandType.STOP, CommandType.ESTOP)
         if not safety_command and worker.snapshot().worker_stale:
             return _json(
@@ -2360,6 +2346,8 @@ def create_app(
             log.warning("refused %s %s: %s", request.method, request.url.path, problem)
             return JSONResponse({"ok": False, "error": f"forbidden: {problem}"}, status_code=403)
         path = request.url.path
+        if path in assistant.PATHS:  # for a program with a key of its own, never for a browser
+            return app.state.assistant.refusal(request)
         if (
             sessions is None
             or not path.startswith("/api/")

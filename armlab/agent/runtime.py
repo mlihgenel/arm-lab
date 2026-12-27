@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import threading
 from collections.abc import Callable
@@ -372,7 +373,7 @@ class AgentRuntime:
         future.set_result(reply)
         return future
 
-    def _safety_request(self, cmd_id: str, *, estop: bool) -> Future:
+    def _safety_request(self, cmd_id: str, *, estop: bool, person: bool = True) -> Future:
         name = "estop" if estop else "stop"
         with self._lock:
             if self._blocked:
@@ -392,6 +393,8 @@ class AgentRuntime:
                 return self._completed(Ack(id=cmd_id, cmd=name))
             worker = self._worker
             request = worker.request_estop if estop else worker.request_stop
+            if not person and self._wizard is None:
+                request = functools.partial(request, person=False)
             if self._wizard is None:
                 # The run worker enqueues a fast request and wakes its control thread. Never
                 # send this via the shared HTTP thread pool, which can be busy with disk work.
@@ -433,9 +436,16 @@ class AgentRuntime:
         self._switch.cancel("Emergency stop.")
         return self._safety_request(cmd_id, estop=True)
 
-    def request_stop(self, cmd_id: str) -> Future:
+    def request_stop(self, cmd_id: str, *, person: bool = True) -> Future:
+        """``person``: False when an AI app asked for it."""
         self._switch.cancel("Stopped.")
-        return self._safety_request(cmd_id, estop=False)
+        return self._safety_request(cmd_id, estop=False, person=person)
+
+    def assistant_gone(self, call: str) -> None:
+        """Nobody waits for this call of an AI app any more."""
+        with self._lock:
+            if self._wizard is None:
+                self._worker.assistant_gone(call)
 
     def set_clients(self, n: int) -> None:
         with self._lock:

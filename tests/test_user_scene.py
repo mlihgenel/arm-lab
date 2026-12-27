@@ -66,7 +66,7 @@ def test_the_process_simulates_the_file(store):
 
 
 def _items(file):
-    return {scenebuild.item(part.id) for part in file.objects}
+    return {scenebuild.item(part.id) for part in file.objects if not part.fixed}
 
 
 def test_the_scene_camera_of_the_file_is_recorded(store):

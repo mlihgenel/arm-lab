@@ -1,4 +1,5 @@
-import { ARM, CONTAINERS, FARTHEST, isContainer, MOST_PARTS, NEAREST, OBJECTS, TABLE, WALL, type ContainerPart, type ContainerShape, type ObjectShape, type SceneFile, type Span, type ThingPart } from "./catalog";
+import { ARM, CONTAINERS, FARTHEST, isContainer, LARGEST, MOST_PARTS, NEAREST, OBJECTS, SMALLEST, TABLE, WALL, type ContainerPart, type ContainerShape, type ObjectShape, type SceneFile, type Size, type Span, type ThingPart } from "./catalog";
+import { bounds, sizeOf, solidsOf } from "./solids";
 
 // Changes of a scene that is not saved yet. Each gives a new scene and leaves the old one as it is.
 
@@ -7,7 +8,7 @@ const FARTHEST_START = 1; // metres from the arm, along x and y: `Position` in a
 const LEAST_AREA = 0.01;
 const NEW_AREA = 0.05;
 const APART = 0.03; // room for the gripper around something new
-const NAMES: Record<ObjectShape | ContainerShape, string> = { box: "block", cylinder: "can", sphere: "ball", pencil: "pencil", bin: "bin", tray: "tray", cup: "cup" };
+const NAMES: Record<ObjectShape | ContainerShape, string> = { box: "block", cylinder: "can", sphere: "ball", pencil: "pencil", cone: "cone", wedge: "ramp", triangle: "triangle", bin: "bin", tray: "tray", cup: "cup" };
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 const tidy = (value: number) => Math.round(value * 1e4) / 1e4 + 0; // tenths of a millimetre, and no -0
@@ -29,8 +30,8 @@ function edit(scene: SceneFile, id: string, thing: (part: ThingPart) => ThingPar
 
 /** Half of what a part covers along x and y, whichever way it may be turned. */
 function covers(part: ThingPart | ContainerPart): [number, number] {
-  const [length, width] = "inner" in part ? part.inner.map((side) => side + 2 * WALL) as [number, number] : part.size;
-  const round = part.shape === "cup" || part.shape === "cylinder" || part.shape === "sphere";
+  const [length, width] = "inner" in part ? part.inner.map((side) => side + 2 * WALL) as [number, number] : sizeOf(part);
+  const round = part.shape === "cup" || part.shape === "cylinder" || part.shape === "sphere" || part.shape === "cone";
   if (round) { const wide = (length / 2) * (part.shape === "cup" ? 1.056 : 1.02); return [wide, wide]; } // the agent puts a polygon around it
   const turn = "inner" in part ? part.turn : part.start.turn;
   if (typeof turn !== "number") { const far = Math.hypot(length, width) / 2; return [far, far]; }
@@ -98,7 +99,10 @@ export function stretch(scene: SceneFile, id: string, corner: [number, number], 
   return settled(next, id);
 }
 
+/** Something in the way has one place, never an area. */
+const stays = (scene: SceneFile, id: string) => { const part = find(scene, id); return part !== undefined && "fixed" in part && part.fixed === true; };
 export function withArea(scene: SceneFile, id: string, area: boolean): SceneFile {
+  if (stays(scene, id)) return scene;
   const change = (span: Span): Span => (area ? [tidy(mid(span) - NEW_AREA), tidy(mid(span) + NEW_AREA)] : mid(span));
   const next = edit(scene, id, (part) => ({ ...part, start: { ...part.start, x: change(part.start.x), y: change(part.start.y) } }), (part) => part);
   const [x, y] = where(next, id)!;
@@ -129,6 +133,32 @@ function kept(scene: SceneFile, id: string, at: [number, number]): SceneFile {
 /** Change fields of one part; it stays on the table. */
 export function change(scene: SceneFile, id: string, to: Partial<Omit<ThingPart, "id" | "shape">> & Partial<Omit<ContainerPart, "id" | "shape">>): SceneFile {
   return settled(edit(scene, id, (part) => ({ ...part, ...to }), (part) => ({ ...part, ...to })), id);
+}
+const THINNEST = 0.001; // of a part: `Piece` in armlab/sim/scenefile.py
+/** Something made of parts, as a whole larger or smaller: `longest` is its longest side then. Nothing changes where the agent would refuse it. */
+export function scaled(scene: SceneFile, id: string, longest: number): SceneFile {
+  const part = find(scene, id);
+  if (!part || "inner" in part || !part.parts) return scene;
+  const size = sizeOf(part);
+  const by = longest / Math.max(...size);
+  const [low, high] = bounds(part.parts.flatMap(solidsOf));
+  const long = (value: number) => Math.round(value * by * 1e5) / 1e5 + 0;
+  const all = (values: Size) => values.map(long) as Size;
+  const parts = part.parts.map((one) => ({ ...one, size: all(one.size), at: all(one.at.map((value, axis) => value - (low[axis]! + high[axis]!) / 2) as Size), ...(one.wall === undefined ? {} : { wall: long(one.wall) }) }));
+  const thin = parts.some((one) => Math.min(...one.size, one.wall ?? 1) < THINNEST);
+  const made = sizeOf({ shape: part.shape, parts });
+  if (longest <= LARGEST && Math.max(...made) > LARGEST) return scaled(scene, id, longest - 1e-4); // rounded up
+  return longest > LARGEST || Math.min(...made) < SMALLEST || thin ? scene : change(scene, id, { parts });
+}
+/** Something in the way: it stays where it is. What the arm moves cannot. */
+export function withFixed(scene: SceneFile, id: string, fixed: boolean): SceneFile {
+  if (fixed && scene.task.put === id) return scene;
+  const still = ({ x, y, turn }: ThingPart["start"]) => ({ x: mid(x), y: mid(y), turn: mid(turn) });
+  return edit(scene, id, (part) => {
+    const next: ThingPart = { ...part, fixed: true, start: still(part.start) };
+    if (!fixed) { next.start = part.start; delete next.fixed; }
+    return next;
+  }, (part) => part);
 }
 export function withTable(scene: SceneFile, to: Partial<SceneFile["table"]>): SceneFile {
   const next = { ...scene, table: { ...scene.table, ...to } };
@@ -183,9 +213,10 @@ export function withTask(scene: SceneFile, put: string, into: string): SceneFile
 export function remove(scene: SceneFile, id: string): SceneFile | null {
   const objects = scene.objects.filter((part) => part.id !== id);
   const containers = scene.containers.filter((part) => part.id !== id);
-  if (!objects.length || !containers.length) return null;
+  const free = objects.filter(({ fixed }) => !fixed);
+  if (!free.length || !containers.length) return null;
   const { put, in: into } = scene.task;
-  return withTask({ ...scene, objects, containers }, same(objects, put) ? put : objects[0]!.id, same(containers, into) ? into : containers[0]!.id);
+  return withTask({ ...scene, objects, containers }, same(objects, put) ? put : free[0]!.id, same(containers, into) ? into : containers[0]!.id);
 }
 export function nameProblem(scene: SceneFile, id: string, name: string): "letters" | "taken" | null {
   return !ID.test(name) ? "letters" : name !== id && find(scene, name) ? "taken" : null;
@@ -198,7 +229,7 @@ export function rename(scene: SceneFile, id: string, name: string): SceneFile {
 /** Whether the arm hardly gets there: a quick look, the check says it for sure. */
 export function farAway(scene: SceneFile, id: string): boolean {
   const part = find(scene, id);
-  if (!part) return false;
+  if (!part || ("fixed" in part && part.fixed)) return false;
   const xs = "inner" in part ? [part.at[0]] : [part.start.x].flat();
   const ys = "inner" in part ? [part.at[1]] : [part.start.y].flat();
   return xs.some((x) => ys.some((y) => { const far = Math.hypot(x - ARM.x, y); return far > FARTHEST || far < NEAREST; }));
@@ -223,7 +254,7 @@ export function newScene(shape: ObjectShape, into: ContainerShape, look: string,
   const wide = shape === "pencil" && into !== "cup" ? 0.16 : 0; // lying down it needs the room
   return {
     version: 1, title: `${NAMES[shape][0]!.toUpperCase()}${put.slice(1)} in the ${target}`, look, table: { size: [0.9, 0.9], material },
-    objects: [{ id: put, shape, size: [...thing.size] as ThingPart["size"], mass: thing.mass, color: thing.color, start: { x: [0.15, 0.25], y: [-0.13, 0.01], turn: [-180, 180] } }],
+    objects: [{ id: put, shape, size: [...thing.size] as Size, mass: thing.mass, color: thing.color, start: { x: [0.15, 0.25], y: [-0.13, 0.01], turn: [-180, 180] } }],
     containers: [{ id: target, shape: into, inner: holder.inner.map((side) => Math.max(side, wide)) as [number, number], height: holder.height, at: [0.18, 0.17], turn: 0, color: holder.color }],
     task: { put, in: target, text: sentence(put, target) },
     cameras: { scene: { from: "behind" } },
@@ -233,9 +264,9 @@ export function newScene(shape: ObjectShape, into: ContainerShape, look: string,
 export const typed = (scene: SceneFile, id: string, x: number, y: number) => settled(edit(scene, id,
   (part) => ({ ...part, start: { ...part.start, x: spread(x, part.start.x), y: spread(y, part.start.y) } }), (part) => ({ ...part, at: [x, y] })), id);
 /** Change the size of a start area around its middle. */
-export const areaSize = (scene: SceneFile, id: string, x: number, y: number) => settled(edit(scene, id, (part) => {
+export const areaSize = (scene: SceneFile, id: string, x: number, y: number) => (stays(scene, id) ? scene : settled(edit(scene, id, (part) => {
   const across = (span: Span, side: number): Span => [tidy(mid(span) - side / 2), tidy(mid(span) + side / 2)];
   return { ...part, start: { ...part.start, x: across(part.start.x, x), y: across(part.start.y, y) } };
-}, (part) => part), id);
+}, (part) => part), id));
 /** Why the agent would not store it. */
 export const unfinished = (scene: SceneFile): "title" | "task" | null => (!scene.title.trim() ? "title" : !scene.task.text.trim() ? "task" : null);

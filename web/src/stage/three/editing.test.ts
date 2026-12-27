@@ -15,7 +15,7 @@ const top = { ...box, size: [0.9, 0.9, 0.04] as [number, number, number], pos: [
 const draft: Draft3d = {
   drawn: { scene: "draft", statics: [{ id: "table", pos: [0, 0, 0], quat: [1, 0, 0, 0], geoms: [top] }], bodies: [{ id: "item-a", geoms: [box] }, { id: "item-b", geoms: [box] }] },
   places: { "item-a": [0.2, 0.1, 0.015, 1, 0, 0, 0], "item-b": [0.3, -0.1, 0.015, 1, 0, 0, 0] },
-  selected: null, far: false, area: null, reach: { x: 0.04, near: 0.1, far: 0.39 },
+  selected: null, far: false, area: null, lamps: [], lamp: null, reach: { x: 0.04, near: 0.1, far: 0.39 },
 };
 const settle = () => vi.advanceTimersByTime(200);
 
@@ -32,7 +32,7 @@ beforeEach(() => {
   Object.defineProperties(host, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
   document.body.replaceChildren(host);
   renderer.attach(host);
-  hands = { pick: vi.fn(), drag: vi.fn(), stretch: vi.fn(), drop: vi.fn() };
+  hands = { pick: vi.fn(), drag: vi.fn(), stretch: vi.fn(), drop: vi.fn(), lamp: vi.fn(), hang: vi.fn(), aim: vi.fn() };
   renderer.edit(hands);
   renderer.showDraft(draft);
   settle();
@@ -221,4 +221,115 @@ test("after the editor nothing of it is left", () => {
   expect(count()).toBe(clean);
   pointer("pointerdown", 0.2, 0.1, 0.015);
   expect(hands.pick).not.toHaveBeenCalled();
+});
+
+const lamps: Draft3d["lamps"] = [
+  { from: [0.35, -0.25, 0.3], to: [0.2, 0, 0], color: "#ffcc88", enabled: true },
+  { from: [0.1, 0.3, 0.25], to: [0.2, 0, 0], color: "#ffffff", enabled: false },
+];
+const marks = () => { const found: string[] = []; scene.traverse(({ name, visible }) => { if (visible && name.startsWith("lamp-")) found.push(name); }); return found; };
+
+test("a lamp is taken by its head and pulled up, down and sideways", () => {
+  renderer.showDraft({ ...draft, lamps }); settle();
+  expect(marks()).toEqual(["lamp-0", "lamp-1"]);
+  pointer("pointerdown", 0.35, -0.25, 0.3);
+  expect(hands.lamp).toHaveBeenCalledWith(0);
+  expect(hands.pick).not.toHaveBeenCalled();
+  expect(hands.hang).not.toHaveBeenCalled(); // only pressed
+  pointer("pointermove", 0.35, -0.25, 0.4);
+  const [n, x, y, z] = hands.hang.mock.lastCall!;
+  expect(n).toBe(0);
+  expect([x, y]).toEqual([expect.closeTo(0.35, 1), expect.closeTo(-0.25, 1)]);
+  expect(z).toBeCloseTo(0.4, 1);
+  pointer("pointerup", 0.35, -0.25, 0.4);
+  expect(hands.drop).toHaveBeenCalledOnce();
+});
+
+test("by its foot it slides over the table at its height, also one that is off", () => {
+  renderer.showDraft({ ...draft, lamps }); settle();
+  pointer("pointerdown", 0.1, 0.3, 0);
+  pointer("pointermove", 0.2, 0.25, 0);
+  const [n, x, y, z] = hands.hang.mock.lastCall!;
+  expect(n).toBe(1);
+  expect([x, y, z]).toEqual([expect.closeTo(0.2, 3), expect.closeTo(0.25, 3), 0.25]);
+});
+
+test("seen from above it moves over the table and keeps its height", () => {
+  renderer.showDraft({ ...draft, lamps }); renderer.setView("top"); settle();
+  pointer("pointerdown", 0.35, -0.25, 0.3);
+  pointer("pointermove", 0.25, -0.2, 0.3);
+  expect(hands.hang.mock.lastCall!).toEqual([0, expect.closeTo(0.25, 2), expect.closeTo(-0.2, 2), expect.closeTo(0.3, 3)]);
+});
+
+test("only the lamp that was chosen shows what it shines at, and that point is pulled", () => {
+  renderer.showDraft({ ...draft, lamps }); settle();
+  pointer("pointerdown", 0.2, 0, 0);
+  expect(hands.aim).not.toHaveBeenCalled();
+  pointer("pointerup", 0.2, 0, 0);
+  renderer.showDraft({ ...draft, lamps, lamp: 0 }); settle();
+  pointer("pointerdown", 0.2, 0, 0);
+  pointer("pointermove", 0.25, 0.1, 0);
+  expect(hands.aim.mock.lastCall!).toEqual([0, expect.closeTo(0.25, 3), expect.closeTo(0.1, 3)]);
+});
+
+test("lamps go with the scene and when the editor closes", () => {
+  renderer.showDraft({ ...draft, lamps }); settle();
+  renderer.showDraft({ ...draft, lamps: lamps.slice(1) }); settle();
+  expect(marks()).toEqual(["lamp-0"]);
+  renderer.edit(null); settle();
+  expect(marks()).toEqual([]);
+});
+
+test("the view goes back until the lamp that was chosen in the list can be taken, and stays while one is pulled", () => {
+  const high: Draft3d["lamps"] = [{ from: [0.2, -0.35, 0.8], to: [0.2, 0, 0], color: "#ffffff", enabled: true }, lamps[0]!];
+  const on = (x: number, y: number, z: number) => { const at = new Vector3(x, z, -y).project(eye); return Math.abs(at.x) < 0.98 && Math.abs(at.y) < 0.98; };
+  renderer.showDraft({ ...draft, lamps: high }); settle();
+  expect(on(0.2, -0.35, 0.8)).toBe(false);
+  renderer.showDraft({ ...draft, lamps: high, lamp: 0 }); settle();
+  expect(on(0.2, -0.35, 0.8) && on(0.2, -0.35, 0) && on(0.2, 0, 0)).toBe(true);
+  renderer.setView("front"); settle();
+  expect(on(0.2, -0.35, 0.8)).toBe(true);
+  pointer("pointerdown", 0.35, -0.25, 0.3);
+  const before = eye.position.clone();
+  renderer.showDraft({ ...draft, lamps: [high[0]!, { ...lamps[0]!, from: [0.35, -0.25, 1.9] }], lamp: 1 }); settle();
+  expect(eye.position.distanceTo(before)).toBeLessThan(1e-6);
+});
+
+test("a thing that stands on the ring of a lamp is taken before it, unless that lamp was chosen", () => {
+  const over: Draft3d["lamps"] = [{ from: [0.2, 0.1, 0.5], to: [0.3, 0, 0], color: "#ffffff", enabled: true }];
+  renderer.showDraft({ ...draft, lamps: over }); settle();
+  pointer("pointerdown", 0.2, 0.1, 0.005);
+  expect(hands.pick).toHaveBeenCalledWith("item-a");
+  pointer("pointerup", 0.2, 0.1, 0.005);
+  renderer.showDraft({ ...draft, lamps: over, lamp: 0 }); settle();
+  pointer("pointerdown", 0.2, 0.1, 0.005);
+  expect(hands.lamp).toHaveBeenCalledWith(0);
+});
+
+test("a point above the table is taken where it is seen, and stays at its height", () => {
+  renderer.showDraft({ ...draft, lamps: [{ from: [0.35, -0.25, 0.4], to: [0.25, 0.02, 0.15], color: "#ffffff", enabled: true }], lamp: 0 }); settle();
+  pointer("pointerdown", 0.25, 0.02, 0.15);
+  pointer("pointermove", 0.3, 0.1, 0.15);
+  expect(hands.aim.mock.lastCall!).toEqual([0, expect.closeTo(0.3, 3), expect.closeTo(0.1, 3)]);
+});
+
+test("under a lamp that shines straight down the dot aims it and the ring moves it", () => {
+  renderer.showDraft({ ...draft, lamps: [{ from: [0.25, 0, 0.4], to: [0.25, 0, 0], color: "#ffffff", enabled: true }], lamp: 0 }); settle();
+  pointer("pointerdown", 0.25, 0.016, 0);
+  pointer("pointermove", 0.3, 0.1, 0);
+  expect(hands.hang).toHaveBeenCalled();
+  expect(hands.aim).not.toHaveBeenCalled();
+  pointer("pointerup", 0.3, 0.1, 0);
+  pointer("pointerdown", 0.25, 0, 0);
+  pointer("pointermove", 0.3, 0.1, 0);
+  expect(hands.aim).toHaveBeenCalled();
+});
+
+test("a lamp that hangs behind the eye is brought into the view", () => {
+  renderer.setView("top"); settle();
+  const up: Draft3d["lamps"] = [{ from: [0.12, 0, 1.6], to: [0.2, 0, 0], color: "#ffffff", enabled: true }];
+  const before = eye.position.y;
+  expect(before).toBeLessThan(1.6);
+  renderer.showDraft({ ...draft, lamps: up, lamp: 0 }); settle();
+  expect(eye.position.y).toBeGreaterThan(1.6);
 });

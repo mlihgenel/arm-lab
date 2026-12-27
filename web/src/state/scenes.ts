@@ -3,13 +3,14 @@ import { create } from "zustand";
 import { api } from "../api/http";
 import type { PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
+import { every } from "./every";
 import { notify, usePanel, useStatus } from "./panel";
 
 export interface Problem { code: string; object: string | null; message: string; blocking: boolean }
-/** A row of `GET /api/scenes`. `check`: what the last check of this version said. */
+/** A row of `GET /api/scenes`. `check`: what the last check of this version said. `made_by`: the AI app that saved it. */
 export interface SceneRow {
   name: string; title: string; task: string; builtin: boolean; revision: string | null; problem: string | null;
-  modified: number | null; check: { ok: boolean; problems: Problem[] } | null;
+  modified: number | null; made_by: string | null; check: { ok: boolean; problems: Problem[] } | null;
 }
 const CHECK_MS = 130_000; // the agent gives up after 120 s
 
@@ -26,7 +27,8 @@ export async function loadScenes() {
 }
 
 /** The simulated scenes. A person can put a file there at any time, so the list is read again when a
- *  scene can be chosen and when the person comes back to this window. `always`: with a real arm too. */
+ *  scene can be chosen, when the person comes back to this window, and every few seconds: an AI app may
+ *  save one. `always`: with a real arm too. */
 export function useScenes(always = false): SceneRow[] {
   const sim = useStatus((status) => status.sim, false) || always;
   const choosing = useStatus((status) => status.state === "DISCONNECTED", false);
@@ -36,7 +38,8 @@ export function useScenes(always = false): SceneRow[] {
     const again = () => void loadScenes();
     again();
     addEventListener("focus", again);
-    return () => removeEventListener("focus", again);
+    const stop = every(5000, loadScenes);
+    return () => { removeEventListener("focus", again); stop(); };
   }, [sim, open, choosing]);
   return useStore((store) => store.rows);
 }
