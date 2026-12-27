@@ -18,11 +18,12 @@ from starlette.background import BackgroundTask
 
 from armlab import paths
 from armlab.agent.runtime import AgentRuntime
-from armlab.assistant import data, instructions, moves, proposals, scenes, status
+from armlab.assistant import data, instructions, looks, moves, proposals, scenes, status
 from armlab.assistant.calls import CallLog, Limits
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool
 from armlab.jobs.manager import JobManager
+from armlab.stills import Stills
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
 
@@ -61,12 +62,14 @@ def make_tools(
     planner: moves.PlanCheck,
     merger: MergeCheck,
     box: proposals.Proposals,
+    stills: Stills,
 ) -> list[Tool]:
     return [
         *status.tools(runtime, jobs),
         *scenes.tools(checker, scenes.MadeBy()),
         *moves.tools(runtime, jobs, planner),
         *data.tools(runtime, jobs, merger),
+        *looks.tools(runtime, stills),
         *proposals.tools(box),
     ]
 
@@ -101,9 +104,10 @@ class Assistant:
         self.proposals = proposals.Proposals(folder / "proposals.json", runtime)
         # Its own ones: they do not end the check of a person.
         scene_check, planner, merger = SceneCheck(), moves.PlanCheck(), MergeCheck()
-        self._checks = (scene_check, planner, merger)
+        stills = Stills(lambda: runtime.recording_dataset() is not None)
+        self._checks = (scene_check, planner, merger, stills)
         self.registry = Registry(
-            make_tools(runtime, jobs, scene_check, planner, merger, self.proposals)
+            make_tools(runtime, jobs, scene_check, planner, merger, self.proposals, stills)
         )
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
@@ -214,6 +218,7 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
                     "id": key.id,
                     "name": key.name,
                     "access": key.access,
+                    "pictures": key.pictures,
                     "created_at": key.created_at,
                     "last_used": here.calls.last_used(key.id),
                 }
@@ -232,7 +237,9 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
             name, access = body.get("name"), body.get("access")
             if not isinstance(name, str) or not isinstance(access, str):
                 raise ValueError("The name or the permission is missing.")
-            key, secret = await anyio.to_thread.run_sync(here.keys.make, name, access)
+            key, secret = await anyio.to_thread.run_sync(
+                here.keys.make, name, access, body.get("pictures", False)
+            )
         except ValueError as exc:
             return _refuse(str(exc), 400)
         except OSError as exc:

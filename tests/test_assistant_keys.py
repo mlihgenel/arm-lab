@@ -148,3 +148,17 @@ def test_there_is_a_most(file):
     with pytest.raises(ValueError, match="Delete one"):
         store.make("one more", "look")
     assert len(json.loads(file.read_text(encoding="utf-8"))["keys"]) == MAX_KEYS
+
+
+def test_picture_permission_roundtrip_and_legacy(file):
+    store = KeyStore(file)
+    key, secret = store.make("Pictures", "look", pictures=True)
+    assert KeyStore(file).find(secret).pictures is True
+    payload = json.loads(file.read_text())
+    del payload["keys"][0]["pictures"]
+    file.write_text(json.dumps(payload))
+    assert KeyStore(file).find(secret).pictures is False
+    payload["keys"][0]["pictures"] = 1
+    file.write_text(json.dumps(payload))
+    assert KeyStore(file).find(secret) is None
+    assert key.pictures

@@ -157,7 +157,11 @@ def test_the_tools_are_exactly_these():
     """A new tool is a decision: what it opens is written in SECURITY.md."""
     runtime = AgentRuntime(FakeWorker())
     box = Proposals(paths.state_dir() / "proposals.json", runtime)
-    tools = assistant.make_tools(runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box)
+    from armlab.stills import Stills
+
+    tools = assistant.make_tools(
+        runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box, Stills(lambda: False)
+    )
     assert {(tool.name, tool.access) for tool in tools} == {
         ("arm_status", "look"),
         ("lab_overview", "look"),
@@ -175,6 +179,7 @@ def test_the_tools_are_exactly_these():
         ("sim_run_model", "act"),
         ("dataset_list", "look"),
         ("dataset_episodes", "look"),
+        ("episode_look", "look"),
         ("dataset_compare", "look"),
         ("training_list", "look"),
         ("training_progress", "look"),

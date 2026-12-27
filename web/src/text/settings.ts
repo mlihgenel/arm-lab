@@ -23,9 +23,12 @@ export const settingsText = {
   assistant: {
     title: "Connect an AI app", name: "Key name", access: "Access", make: "Make a key",
     look: "Look", act: "Look and act",
-    reads: "The app can read the state of the arm, names and tasks of datasets, problems of their episodes, trainings with costs and training logs, how often models worked with your notes of tries, and pictures of simulated scenes. What it reads goes to the company behind it. Camera pictures and recorded videos never do.",
+    reads: "The app can read the state of the arm, names and tasks of datasets, problems of their episodes, trainings with costs and training logs, how often models worked with your notes of tries, and pictures of simulated scenes. What it reads goes to the company behind it. Live camera pictures and recorded videos never do; pictures of recordings only go when you allow it for a key.",
     stop: "Either key can stop the arm. Neither can move a real arm, clear E-STOP, change settings, delete data, upload or start paid work.",
     acts: "This key can also save and replace simulated scenes, leave suggestions for a training or for episodes to look at, and move the simulated arm while you allow it on the Operate page.",
+    pictures: "Let it see pictures of recordings",
+    picturesHint: "Up to 8 pictures of an episode at a time go to the company behind the app, such as Anthropic or OpenAI. They show whatever the camera saw, also people and the room.",
+    seesPictures: "sees pictures",
     keys: "Keys", empty: "No keys yet.", never: "Never used", last: (at: string) => `Last used ${at}`,
     remove: "Delete", confirm: (name: string) => `Delete the key “${name}”?`,
     revoke: "Apps using this key lose access at once. If one is moving the simulated arm, the arm stops.",

@@ -251,15 +251,16 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
     }
 
 
-def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) -> list[Tool]:
-    def one(name: str, among: list[dict[str, Any]]) -> dict[str, Any]:
-        found = [row for row in among if row["name"] == name]
-        if not found:
-            raise ToolError(NO_DATASET)
-        if len(found) > 1:
-            raise ToolError(SAME_NAME)
-        return found[0]
+def one(name: str, among: list[dict[str, Any]]) -> dict[str, Any]:
+    found = [row for row in among if row["name"] == name]
+    if not found:
+        raise ToolError(NO_DATASET)
+    if len(found) > 1:
+        raise ToolError(SAME_NAME)
+    return found[0]
 
+
+def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) -> list[Tool]:
     def dataset_list(args: NoArgs) -> Answer:
         found = listed(runtime)
         shown = [_dataset(row) for row in found[:MOST_DATASETS]]

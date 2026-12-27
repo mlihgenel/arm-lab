@@ -855,7 +855,11 @@ version**.
 
 What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
 numbers, the notes of your tries, the log of a training when it asks for it, and pictures of the simulation.
-No tool gives camera pictures, recorded videos or serial numbers. The folders of arm-lab, your home folder
+If you switch on **Let it see pictures of recordings** when making a key, the app can use
+`episode_look` to see up to eight pictures from one episode at a time. The permission is off by
+default. Pictures go to the company behind the app and may show people and the room. The app
+can suggest what it saw, but you decide the outcome. No tool gives live camera pictures, full recorded
+videos or serial numbers. The folders of arm-lab, your home folder
 and known kinds of tokens are taken out of every text. What you or a training program wrote in other words
 is not recognised: do not put secrets into the name of a dataset, a task or a note.
 

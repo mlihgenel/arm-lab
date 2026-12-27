@@ -4,7 +4,7 @@ import { every } from "./every";
 import { usePanel } from "./panel";
 
 export type Access = "look" | "act";
-export interface AppKey { id: string; name: string; access: Access; created_at: number; last_used: number | null }
+export interface AppKey { id: string; name: string; access: Access; pictures: boolean; created_at: number; last_used: number | null }
 interface Call { t: number; key: string; tool: string; ok: boolean; note: string }
 /** What an AI app suggests. `problem`: why it cannot be used, or not now. `episodes`: counted from 1. */
 export interface Proposal {
@@ -14,8 +14,8 @@ export interface Proposal {
 interface Lists { keys: AppKey[]; calls: Call[]; proposals: Proposal[] }
 const AGAIN_MS = { keys: 5000, calls: 5000, proposals: 15_000 }; // for the last one the agent looks at the datasets
 
-export const makeKey = (name: string, access: Access) =>
-  api<{ id: string; key: string }>("/api/assistant/keys", { method: "POST", body: { name, access } });
+export const makeKey = (name: string, access: Access, pictures: boolean) =>
+  api<{ id: string; key: string }>("/api/assistant/keys", { method: "POST", body: { name, access, pictures } });
 export const deleteKey = (id: string) =>
   api(`/api/assistant/keys/${encodeURIComponent(id)}/delete`, { method: "POST", body: {} });
 

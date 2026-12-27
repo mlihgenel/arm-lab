@@ -44,6 +44,7 @@ export function Assistant({ operator }: { operator: boolean }) {
   const { rows, failed, reload } = useAssistantList("keys");
   const [name, setName] = useState("");
   const [access, setAccess] = useState<Access>("look");
+  const [pictures, setPictures] = useState(false);
   const [made, setMade] = useState<{ id: string; key: string } | null>(null);
   const [asking, setAsking] = useState<AppKey | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,8 +58,8 @@ export function Assistant({ operator }: { operator: boolean }) {
         await deleteKey(remove.id);
         if (made?.id === remove.id) setMade(null);
       } else {
-        setMade(await makeKey(name.trim(), access));
-        setName(""); setAccess("look");
+        setMade(await makeKey(name.trim(), access, pictures));
+        setName(""); setAccess("look"); setPictures(false);
       }
     } catch (err) { setError((err as Error).message); }
     finally { setBusy(false); reload(); }
@@ -76,6 +77,10 @@ export function Assistant({ operator }: { operator: boolean }) {
               options={[{ value: "look", label: words.look }, { value: "act", label: words.act }]} />
             {access === "act" && <p className={css.hint}>{words.acts}</p>}
           </div>
+          <label className={css.check}>
+            <input type="checkbox" checked={pictures} disabled={disabled} onChange={event => setPictures(event.target.checked)} />
+            <span>{words.pictures}<small>{words.picturesHint}</small></span>
+          </label>
           <div className={css.save}>
             <Button type="submit" variant="primary" disabled={disabled || !name.trim()}>{words.make}</Button>
             {!operator && <p className={css.hint}>{text.why.control}</p>}
@@ -88,7 +93,7 @@ export function Assistant({ operator }: { operator: boolean }) {
         !rows ? <p role="status">{text.settings.loading}</p> :
         !rows.length ? <p className={css.hint}>{words.empty}</p> :
         <ul className={css.list}>{rows.map(row => <li key={row.id}>
-          <span><strong>{row.name}</strong> · {words[row.access]}<br />
+          <span><strong>{row.name}</strong> · {words[row.access]}{row.pictures && ` · ${words.seesPictures}`}<br />
             <span className={css.hint}>{row.last_used === null ? words.never : words.last(new Date(row.last_used * 1000).toLocaleString())}</span>
           </span>
           <Button size="s" disabled={disabled} onClick={() => setAsking(row)}>{words.remove}</Button>
