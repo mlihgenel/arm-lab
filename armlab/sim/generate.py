@@ -22,7 +22,7 @@ import numpy as np
 from armlab import episodechecks
 from armlab.hw.base import JOINTS, Positions
 from armlab.motion import clip
-from armlab.sim import expert, scenebuild, scenelook, units
+from armlab.sim import expert, pickplace, scenebuild, scenelook, units
 from armlab.sim import scene as _scene
 from armlab.sim.scenefile import SceneFile
 
@@ -62,6 +62,7 @@ START_SPREAD: Positions = {
     "gripper": 4.5,
 }
 STRETCH = (1.3, 2.3)  # how much slower than it could the arm does each phase
+LOOKING_S = 60.0  # at most, for a way to do the task of a scene of the user
 SLOWER = (1.0, 1.6)  # and in a scene of the user the whole way
 PHASES = ("approach", "descend", "close", "lift", "carry", "lower", "release", "retract")
 SETTLE_S = 0.5  # before the first frame
@@ -72,6 +73,9 @@ VARIATIONS = ("place", "look", "all")  # each adds to the one before
 MAX_PLACES = 50
 MAX_PLACES_IN_AREA = 400  # a part of the start area can be a small one
 
+# How late the simulated arm follows: ``GOAL_DELAY_S`` and its motors. Faster than this allows, it
+# would be more than ``max_relative_target`` behind, and what is sent would jump back and forth.
+BEHIND_S = 0.1
 MAX_SPEED = 140.0  # units per second, the fastest joint of the recorded episodes
 # Good grasps press the gripper up to 1.5 mm into the target (a soft contact), and a dropped one
 # falls at up to 1.4 m/s.
@@ -100,6 +104,7 @@ class Take:
     states: np.ndarray
     actions: np.ndarray
     poses: np.ndarray  # MuJoCo qpos of every frame, for the pictures
+    start_at: tuple[float, float] | None = None  # where the target lay, in metres on the table
 
 
 class Area(NamedTuple):
@@ -192,6 +197,14 @@ def vary_own(seed: int, variation: str, file: SceneFile) -> dict[str, Any]:
     return values
 
 
+def slower(goals: list[Any], factor: float) -> list[Any]:
+    """The same way in ``factor`` times as many ticks."""
+    at = np.linspace(0, len(goals) - 1, round(len(goals) * factor))
+    first = np.minimum(at.astype(int), len(goals) - 2)
+    rows = np.asarray(goals, dtype=float)
+    return list(rows[first] + (at - first)[:, None] * (rows[first + 1] - rows[first]))
+
+
 def check_motion(actions: np.ndarray, states: np.ndarray) -> None:
     """The checks every recorded dataset gets, and the speed of the recorded episodes."""
     names = [f"{joint}.pos" for joint in JOINTS]
@@ -269,6 +282,7 @@ class Generator:
             raise ValueError(f"unknown variation {variation!r}; expected one of {VARIATIONS}")
         self.scene, self.variation, self.between = scene, variation, between
         self.file, self.area = file, area
+        self.gripper_turn, self._margin = gripper_turn, joint_margin_deg
         if area is not None:
             _check_area(area, file)
         self.setup = scenebuild.setup(scene, file)
@@ -297,6 +311,11 @@ class Generator:
             joint, body = (find(scenebuild.item(file.task.put)) for find in (m.joint, m.body))
         self.target_qpos, self.target_qvel = int(joint.qposadr[0]), int(joint.dofadr[0])
         self._target = int(body.id)
+        self.name = scene if file is None else file.task.put
+        loose = [] if file is None else [p.id for p in file.objects if not p.fixed]
+        self._loose = [name for name in loose if name != self.name]
+        starts = [int(m.joint(scenebuild.item(name)).qposadr[0]) for name in self._loose]
+        self._others = np.array(starts, dtype=int).reshape(-1, 1) + np.arange(3)
         self._box = self.setup.success(m)
         self._is_target = m.geom_bodyid == self._target
         self._is_arm = np.array(self._box._arm)
@@ -403,11 +422,9 @@ class Generator:
         """The motion of ``seed``. ``Rejected`` when a gate refuses it; pictures come later."""
         self.prepare(seed)
         m, d = self.model, self.data
-        episode, reason = expert.plan_episode(
-            m, d, scene=self.scene, stretch=self.values["stretch"]
-        )
-        if episode is None:
-            raise Rejected("plan", str(reason))
+        step = self._scripted() if self.file is None else self._planned(self.file)
+        x, y = d.qpos[self.target_qpos : self.target_qpos + 2].tolist()
+        others = d.qpos[self._others].copy()
         states, actions, poses = [], [], []
         self._box.reset()
         dt, steps = m.opt.timestep, 0
@@ -415,7 +432,7 @@ class Generator:
         goal: Positions = {}
         while True:
             self.between()
-            planned = episode.step()
+            planned = step()
             if planned is None:
                 rest += 1
                 if rest > (REST_S if done else END_S) * CONTROL_HZ:
@@ -435,7 +452,10 @@ class Generator:
                 done = self._box.update(d)
             self.check_physics()
         if not done:
-            raise Rejected("task", f"the {self.scene} did not end up in its container")
+            raise Rejected("task", f"the {self.name} did not end up in its container")
+        moved = np.linalg.norm(d.qpos[self._others] - others, axis=1)
+        if (moved > pickplace.OTHERS_M).any():
+            raise Rejected("task", f"the {self._loose[moved.argmax()]} was pushed away")
         take = Take(
             seed,
             self.place,
@@ -443,11 +463,49 @@ class Generator:
             np.array(states, dtype=np.float32),
             np.array(actions, dtype=np.float32),
             np.array(poses),
+            (round(x, 4), round(y, 4)),
         )
         check_motion(take.actions, take.states)
         if episodechecks.fingerprint(take.actions, take.states) in self._kept:
             raise Rejected("copy", "the same motion is in the dataset already")
         return take
+
+    def _scripted(self) -> Callable[[], Positions | None]:
+        """What gives the goal of each tick, and None at the end."""
+        episode, reason = expert.plan_episode(
+            self.model, self.data, scene=self.scene, stretch=self.values["stretch"]
+        )
+        if episode is None:
+            raise Rejected("plan", str(reason))
+        return episode.step
+
+    def _planned(self, file: SceneFile) -> Callable[[], Positions | None]:
+        """The same for a scene of the user. The way is looked for in the physics of this episode,
+        from how everything lies now; whether it still works more slowly is seen in ``take``."""
+        at = {
+            part.id: self.data.joint(scenebuild.item(part.id)).qpos.tolist()
+            for part in file.objects
+            if not part.fixed
+        }
+        fastest = MAX_SPEED if self._max_step is None else self._max_step / BEHIND_S
+        try:
+            hand = pickplace.Hand(
+                file,
+                max_speed=min(MAX_SPEED, fastest),
+                joints=self._joints(),
+                objects=at,
+                gripper_turn=self.gripper_turn,
+                max_relative_target=self._max_step,
+                joint_margin_deg=self._margin,
+                friction=self.values.get("friction", 1.0),
+                mass=self.values.get("mass", 1.0),
+                between=self.between,
+            )
+            goals = slower(hand.find(LOOKING_S), self.values["slower"])
+        except pickplace.NoWay as exc:
+            raise Rejected("plan", str(exc)) from None
+        steps = (dict(zip(JOINTS, goal.tolist(), strict=True)) for goal in goals)
+        return lambda: next(steps, None)
 
     def keep(self, take: Take) -> None:
         """Remember a saved episode, to refuse the same motion later."""

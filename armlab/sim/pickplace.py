@@ -15,7 +15,7 @@ import os
 import random
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -58,6 +58,7 @@ NO_REACH = 'The arm does not reach "{}" where it lies now.'
 NO_LIFT = 'The gripper reaches "{}" but could not lift it when this was tried in the simulation.'
 NO_DROP = 'The arm lifted "{}" but found no way to put it in "{}" when this was tried.'
 PUSHES = "Every way that was tried pushes something else away."
+ITSELF = "In every way that was tried the arm touches itself."
 
 
 class NoWay(Exception):
@@ -119,7 +120,8 @@ def _degrees(axis: Any) -> float:
 
 
 class Hand(Room):
-    """The scene as it is now. In ``self.data`` a way is tried out."""
+    """The scene as it is now. In ``self.data`` a way is tried out. ``between`` is called all the
+    time: it may wait, which does not take from the time to look, or raise."""
 
     leans = (*LEANS_DEG, -15, -30)  # near its foot the arm has to reach back
 
@@ -133,9 +135,14 @@ class Hand(Room):
         max_speed: float = 150.0,
         max_relative_target: float | None = 10.0,
         joint_margin_deg: float = 3.0,
+        friction: float = 1.0,
+        mass: float = 1.0,
+        between: Callable[[], None] = lambda: None,
     ) -> None:
+        self._between, self._until = between, math.inf
         super().__init__(file)
         m = self.model
+        scene.change_physics(m, m.body(scenebuild.item(self.target.id)).id, friction, mass)
         m.body_quat[self.gripper] = scene.turned(m.body_quat[self.gripper].copy(), gripper_turn)
         self.now = {part.id: objects[part.id] for part in self.free}
         self._radians = scene.joint_limits(m)
@@ -148,7 +155,10 @@ class Hand(Room):
             raise NoWay(AWAY.format(self.name))
         self.at = (x, y)
         self.success = self.table.success(m)
+        self._arm = np.array(self.is_arm)
         self.begin(joints)
+        self._from_the_start = self._touching(self.data)  # it was stopped like that
+        self._rubs = False
         self._already()
         try:
             self.lying = _lying(self.target, self.now[self.name])
@@ -156,6 +166,18 @@ class Hand(Room):
             raise NoWay(FALLEN.format(self.name)) from None
         self.target = self.lying.part
         self.grips = [grip._replace(z=grip.z + self.lying.above) for grip in self._grips()]
+
+    def _pause(self) -> None:
+        began = time.monotonic()
+        self._between()
+        self._until += time.monotonic() - began
+
+    def _late(self) -> bool:
+        return time.monotonic() > self._until
+
+    def _reach(self, *where: Any) -> Any:
+        self._pause()
+        return super()._reach(*where)
 
     def _on_table(self, x: float, y: float) -> bool:
         middle_x, middle_y, _ = scene.TABLE_POS
@@ -214,6 +236,17 @@ class Hand(Room):
             here = to
         return found
 
+    def _touching(self, data: Any) -> set[frozenset[int]]:
+        """The parts of the arm that touch each other."""
+        pairs = data.contact.geom
+        pairs = self.model.geom_bodyid[pairs[self._arm[pairs].all(axis=1)]]
+        return {frozenset(pair) for pair in pairs.tolist()}
+
+    def _again(self) -> None:
+        """Before a way is tried."""
+        self.success.reset()
+        self._rubs = False
+
     def _joints(self, data: Any) -> Positions:
         here = dict(zip(JOINTS, data.qpos[self.qpos].tolist(), strict=True))
         return units.radians_to_positions(here, self._radians)
@@ -224,6 +257,7 @@ class Hand(Room):
         """What the control loop and the simulated arm would make of ``goals``."""
         tick, owed = 1 / HZ / self.model.opt.timestep, 0.0
         for goal in goals:
+            self._pause()
             wanted = limit_step(sent, dict(zip(JOINTS, goal, strict=True)), self._speed / HZ)
             given = clip(clip(wanted, self._limits)[0], self._hard)[0]
             if self._most is not None:
@@ -241,6 +275,7 @@ class Hand(Room):
             owed -= steps
             for _ in range(steps):
                 self.mj.mj_step(self.model, data)
+                self._rubs = self._rubs or not self._touching(data) <= self._from_the_start
                 self.success.update(data)
         return sent
 
@@ -338,13 +373,14 @@ class Hand(Room):
         for heading in (ahead, 0.0):
             yield from ((heading + along + half, False) for half in (0.0, math.pi))
 
-    def find(self) -> list[Any]:
+    def find(self, longest_s: float | None = None) -> list[Any]:
+        """The goals of every tick, each with the joints in the order of ``JOINTS``."""
         self.spots = self._spots()
         if not self.spots:
             raise NoWay(NO_ROOM.format(self.name, self.into.id))
-        until = time.monotonic() + LONGEST_S
+        self._until = time.monotonic() + (LONGEST_S if longest_s is None else longest_s)
         begin, start = self.units(self.data.qpos[self.qpos]), self._joints(self.data)
-        reached = held_it = pushed = False
+        reached = held_it = pushed = rubbed = False
         best: list[Any] | None = None
         fewest = TRIES // 2 + 1  # what fails more often than that is no way
         for low, held, grip in self._holds():
@@ -360,21 +396,24 @@ class Hand(Room):
             taking = [Step(wide, 1.2), Step(low, 0.9), Step(shut, 0.7), Step(shut, 0.3)]
             taking += [Step(up, 1.0)]
             for way in (taking, [Step(self._raised(), 1.0), *taking]):
-                if time.monotonic() > until:
+                if self._late():
                     break
                 state = self.copy(self.data)
-                self.success.reset()
+                self._again()
                 goals = self.goals(begin, way)
                 sent = self.play(state, goals, start)
                 z = float(state.qpos[self.places[self.name] + 2])
                 if not self._undisturbed(state):
                     pushed = True
                     continue
+                if self._rubs:
+                    rubbed = True
+                    continue
                 if z - self.now[self.name][2] < LIFTED_M:
                     continue
                 held_it = True
                 for tried, (over, down) in enumerate(self._down(held, grip)):
-                    if tried == WAYS_DOWN * min(2, len(self.spots)) or time.monotonic() > until:
+                    if tried == WAYS_DOWN * min(2, len(self.spots)) or self._late():
                         break
                     if (rest := self._let_go(state, up, over, down, sent)) is None:
                         continue
@@ -384,7 +423,7 @@ class Hand(Room):
                     if failed < fewest:
                         best, fewest = whole, failed
                 break  # the other way to the same grip holds it no better
-            if time.monotonic() > until:
+            if self._late():
                 break
         if best is not None:
             return best
@@ -393,6 +432,8 @@ class Hand(Room):
             raise NoWay(NO_DROP.format(self.name, into))
         if pushed:
             raise NoWay(PUSHES)
+        if rubbed:
+            raise NoWay(ITSELF)
         raise NoWay((NO_LIFT if reached else NO_REACH).format(self.name))
 
     def _holds(self) -> Iterator[tuple[Any, tuple, Grip]]:
@@ -424,10 +465,10 @@ class Hand(Room):
             about_z = np.array([math.cos(half), 0.0, 0.0, math.sin(half)])
             before = tried.qpos[at + 3 : at + 7].copy()
             self.mj.mju_mulQuat(tried.qpos[at + 3 : at + 7], about_z, before)
-            self.success.reset()
+            self._again()
             late = [goals[0]] * rng.randint(0, LATE)
             self.play(tried, late + goals + [goals[-1]] * round(REST_S * HZ), start, rng)
-            if not self.success.update(tried) or not self._undisturbed(tried):
+            if self._rubs or not self.success.update(tried) or not self._undisturbed(tried):
                 failed += 1
                 if failed >= most:
                     break
@@ -444,10 +485,10 @@ class Hand(Room):
         steps = [Step(first, 0.8), Step(over, 1.2), Step(down, 0.7), Step(opened, 0.5)]
         goals = self.goals(self.units(up), [*steps, Step(away, 0.7)])
         tried = self.copy(state)
-        self.success.reset()
+        self._again()
         sent = self.play(tried, goals, sent)
         self.play(tried, [goals[-1]] * round(REST_S * HZ), sent)
-        if self.success.update(tried) and self._undisturbed(tried):
+        if not self._rubs and self.success.update(tried) and self._undisturbed(tried):
             return goals
         return None
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
 import random
+import time
 
 import numpy as np
 import pytest
@@ -13,7 +15,7 @@ import pytest
 pytest.importorskip("mujoco")
 
 from armlab.assistant.scenes import EXAMPLE  # noqa: E402
-from armlab.sim import generate, scene, scenebuild, scenefile  # noqa: E402
+from armlab.sim import generate, pickplace, scene, scenebuild, scenefile  # noqa: E402
 
 SMALL = (64, 48)
 CUP = {"id": "cup", "shape": "cup", "at": [0.33, -0.14], "inner": [0.07, 0.07], "height": 0.08}
@@ -226,6 +228,120 @@ def test_each_episode_begins_as_if_none_was_before():
     maker.prepare(1)
     assert snapshot(maker.model) == first
     assert np.array_equal(maker.data.qpos, at)
+
+
+# ---------------------------------------------------------------- one episode
+
+
+@pytest.fixture(scope="module")
+def taken():
+    maker = own(CROWDED, variation="all")
+    return maker, maker.take(5)
+
+
+def test_an_episode_ends_with_the_object_in_its_container(taken):
+    maker, take = taken
+    assert len(take.actions) == len(take.states) == len(take.poses) > 200
+    x, y, z = take.poses[-1][maker.target_qpos : maker.target_qpos + 3]
+    tray = CROWDED.containers[0]
+    assert abs(x - tray.at[0]) < 0.06 and abs(y - tray.at[1]) < 0.05 and z < 0.05
+    speed = np.abs(np.diff(take.actions, axis=0)).max() * generate.RECORD_HZ
+    assert speed <= generate.MAX_SPEED
+    assert take.start_at == pytest.approx(
+        scenebuild.places(CROWDED, take.place)["cube"][:2], abs=0.003
+    )
+
+
+@pytest.mark.parametrize("step", [6.0, 10.0])
+def test_the_arm_keeps_up_with_what_is_sent(step):
+    """Further behind than ``max_relative_target``, the goals would jump with every tremble."""
+    for seed in (2, 5):
+        take = own(CROWDED, max_relative_target=step).take(seed)
+        behind = np.abs(take.actions - take.states)[:, :5]  # the gripper presses on what it holds
+        assert behind.max() < step - 0.1, seed
+
+
+def test_its_pictures_can_be_drawn_from_every_camera(taken):
+    maker, take = taken
+    assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
+    for view in maker.setup.cameras.values():
+        assert maker.draw(take.poses[0], camera=view).std() > generate.MIN_CONTRAST
+
+
+def test_the_way_is_looked_for_with_the_weight_and_friction_that_are_recorded(monkeypatch):
+    hands = []
+
+    class Seen(pickplace.Hand):
+        def find(self, longest_s):
+            hands.append(self)
+            raise pickplace.NoWay("enough")
+
+    monkeypatch.setattr(pickplace, "Hand", Seen)
+    maker = own(CROWDED, variation="all", gripper_turn=90, joint_margin_deg=5.0)
+    with pytest.raises(generate.Rejected, match="enough") as refused:
+        maker.take(5)
+    assert refused.value.gate == "plan"
+    [hand] = hands
+    for name in ("body_mass", "body_inertia", "geom_friction", "body_quat"):
+        assert np.array_equal(getattr(hand.model, name), getattr(maker.model, name)), name
+    assert hand._limits == maker.limits
+    assert hand.data.qpos == pytest.approx(maker.data.qpos, abs=1e-6)
+
+
+def test_slower_keeps_the_path():
+    goals = [np.full(6, float(n)) for n in range(10)]
+    found = generate.slower(goals, 1.5)
+    assert len(found) == 15
+    assert np.array_equal(found[0], goals[0]) and np.array_equal(found[-1], goals[-1])
+    assert np.all(np.diff([goal[0] for goal in found]) > 0)
+    assert all(np.ptp(goal) < 1e-9 for goal in found)
+    assert np.array_equal(generate.slower(goals, 1.0), goals)
+
+
+def test_a_way_that_loses_the_object_is_not_kept(monkeypatch):
+    find = pickplace.Hand.find
+
+    def open_handed(self, longest_s):
+        goals = find(self, longest_s)
+        for goal in goals:
+            goal[5] = 60.0
+        return goals
+
+    monkeypatch.setattr(pickplace.Hand, "find", open_handed)
+    with pytest.raises(generate.Rejected, match="cube") as refused:
+        own().take(5)
+    assert refused.value.gate == "task"
+
+
+def test_an_episode_that_pushes_something_else_away_is_not_kept(monkeypatch):
+    maker = own(CROWDED)
+    begin = maker.prepare
+
+    def rolling(seed):
+        begin(seed)
+        ball = maker.model.joint(scenebuild.item("ball"))
+        maker.data.qvel[ball.dofadr[0]] = 0.4
+
+    monkeypatch.setattr(maker, "prepare", rolling)
+    with pytest.raises(generate.Rejected, match="ball") as refused:
+        maker.take(5)
+    assert refused.value.gate == "task"
+
+
+def test_the_caller_can_stop_while_a_way_is_looked_for():
+    """The longest wait between two calls is what a cancelled job or a connected arm waits for."""
+    calls = []
+
+    def note():
+        calls.append(time.monotonic())
+
+    hard = {**EXAMPLE["objects"][0], "size": [0.06, 0.06, 0.02]}
+    maker = own(made(objects=[hard]), between=note)
+    begun = time.monotonic()
+    with contextlib.suppress(generate.Rejected):
+        maker.take(5)
+    waits = np.diff([begun, *calls, time.monotonic()])
+    assert waits.max() < 1.0
 
 
 # ---------------------------------------------------------------- only a part of the start area

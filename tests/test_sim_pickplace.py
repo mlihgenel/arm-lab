@@ -140,6 +140,50 @@ def test_things_of_all_shapes_are_put_away(thing, into):
         assert carried_out(content, objects, plan(content, objects)), seed
 
 
+# Where the shorter way to the cube turns the camera on the gripper into the shoulder.
+FOLDED = {**REST_POSE, "shoulder_lift": -97.0, "elbow_flex": 92.0, "wrist_flex": 65.0}
+
+
+def touches_itself(content, objects, found, joints):
+    """The parts of the arm that touch each other while it goes."""
+    hand = pickplace.Hand(scenefile.validate(content), joints=joints, objects=objects)
+    model, data, arm = hand.model, hand.data, np.array(hand.is_arm)
+    limits, seen = scene.joint_limits(model), set()
+    for n, goal in enumerate(found["goals"]):
+        for joint, value in zip(JOINTS, goal, strict=True):
+            data.ctrl[model.actuator(joint).id] = units.to_radians(joint, value, limits[joint])
+        while data.time < (n + 1) / found["fps"]:
+            mujoco.mj_step(model, data)
+            for pair in data.contact.geom[arm[data.contact.geom].all(axis=1)]:
+                seen.add(frozenset(model.body(model.geom_bodyid[g]).name for g in pair))
+    return seen
+
+
+@pytest.mark.parametrize("seed", [25, 27, 29])
+def test_the_arm_does_not_touch_itself(seed):
+    objects = begins(EXAMPLE, seed)
+    joints = {**FOLDED, "gripper": 16.0, "wrist_roll": 0.0}
+    found = plan(EXAMPLE, objects, joints=joints)
+    assert touches_itself(EXAMPLE, objects, found, joints) == set()
+    assert carried_out(EXAMPLE, objects, found, joints=joints)
+
+
+def test_an_arm_that_touches_itself_already_may_still_go(monkeypatch):
+    """It was stopped like that. What touches now is not in the way of every way."""
+    objects = {"cube": cube_at()}
+    monkeypatch.setattr(pickplace.Hand, "_touching", lambda self, data: {frozenset((1, 2))})
+    assert plan(EXAMPLE, objects)["goals"]
+
+
+def test_it_says_so_when_every_way_touches_the_arm_itself(monkeypatch):
+    answers = iter([set()])
+    monkeypatch.setattr(
+        pickplace.Hand, "_touching", lambda self, data: next(answers, {frozenset((1, 2))})
+    )
+    with pytest.raises(pickplace.NoWay, match="touches itself"):
+        plan(EXAMPLE, {"cube": cube_at()})
+
+
 def test_goals_begin_where_the_arm_is_and_are_slow_enough():
     joints = {**REST_POSE, "shoulder_pan": 30.0, "elbow_flex": 40.0}
     objects = {"cube": cube_at()}
