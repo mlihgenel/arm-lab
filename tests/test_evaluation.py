@@ -534,3 +534,39 @@ def test_by_area_boundaries_missing_start_at_and_fixed_start():
     }
     # Fixed start place (zero span on both axes): no area table.
     assert ev.by_area(round_, x=(0.2, 0.2), y=(0.0, 0.0)) == {}
+
+
+def test_orphaned_exam_round_is_closed_on_read_and_list(tmp_path):
+    from armlab.jobs import Store
+
+    store = Store()
+
+    # 1. Job ended as lost -> both rounds() and read() close the open exam round.
+    lost_job = store.new("sim_exam", None, {})
+    lost_job.update(state="lost", message="ended unexpectedly")
+    store.write(lost_job)
+    r_lost = ev.create(exam_spec(), seeds=[EXAM_FROM, EXAM_FROM + 1], job=lost_job["id"])
+    r_lost = ev.note(r_lost.id, 0, result(r_lost.plan[0], True, auto=True), by="exam")
+    assert ev.read(r_lost.id).closed_at is not None
+    assert len(ev.read(r_lost.id).tries) == 1 and ev.report(ev.read(r_lost.id))["left"] == 1
+
+    # 2. Job record pruned/deleted -> rounds() closes the open exam round.
+    r_pruned = ev.create(exam_spec(), seeds=[EXAM_FROM, EXAM_FROM + 1], job="deadbeef0001")
+    found, broken = ev.rounds()
+    assert broken == []
+    by_id = {r.id: r for r in found}
+    assert by_id[r_pruned.id].closed_at is not None
+
+    # 3. Job record exists on disk but is unreadable -> must NOT close the exam round.
+    corrupt_id = "deadbeef0002"
+    store.folder.mkdir(parents=True, exist_ok=True)
+    (store.folder / f"{corrupt_id}.json").write_text("{", encoding="utf-8")
+    r_corrupt = ev.create(exam_spec(), seeds=[EXAM_FROM, EXAM_FROM + 1], job=corrupt_id)
+    assert ev.read(r_corrupt.id).closed_at is None
+    assert {r.id: r for r in ev.rounds()[0]}[r_corrupt.id].closed_at is None
+
+    # 4. Active running job (pid=None placeholder or queued) -> must NOT close the exam round.
+    live_job = store.new("sim_exam", None, {})
+    r_live = ev.create(exam_spec(), seeds=[EXAM_FROM, EXAM_FROM + 1], job=live_job["id"])
+    assert ev.read(r_live.id).closed_at is None
+    assert {r.id: r for r in ev.rounds()[0]}[r_live.id].closed_at is None

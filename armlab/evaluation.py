@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from armlab import oscompat, paths
-from armlab.jobs import _file_lock, now
+from armlab.jobs import ACTIVE, Store, _file_lock, now, runner_alive
 from armlab.policy import POLICY_LOOK_S, POLICY_SECONDS
 from armlab.sim.scene import EXAM_FROM, MAX_SEED, any_seed
 
@@ -248,7 +248,7 @@ def _write(round_: Round) -> None:
     oscompat.atomic_write_text(round_file(round_.id), round_.model_dump_json(indent=2))
 
 
-def read(round_id: str) -> Round:
+def _read_raw(round_id: str) -> Round:
     """KeyError: there is no such round. ValueError: its file is damaged or newer."""
     path = round_file(round_id)
     try:
@@ -265,14 +265,81 @@ def read(round_id: str) -> Round:
     return found
 
 
+def _job_is_active(
+    job_id: str,
+    store: Store,
+    scanned: tuple[dict[str, dict[str, Any]], set[str]] | None = None,
+) -> bool:
+    """Whether an exam job may still be running. Unreadable records count as active; pruned ones
+    do not."""
+    if scanned is not None:
+        records_by_id, unreadable = scanned
+        if job_id in unreadable:
+            return True
+        record = records_by_id.get(job_id)
+        if record is None:
+            return False
+    else:
+        try:
+            job_file = store._file(job_id, ".json")
+        except KeyError:
+            return False
+        if not job_file.exists():
+            return False
+        try:
+            record = store.get(job_id)
+        except KeyError:
+            return True  # the file is on disk, just unreadable right now
+    if record["state"] not in ACTIVE:
+        return False
+    if record["state"] == "queued" or record.get("pid") is None:
+        return True
+    return runner_alive(record)
+
+
+def _close_orphan(round_: Round) -> Round:
+    with _lock():
+        current = _read_raw(round_.id)
+        if current.closed_at is None:
+            current.closed_at = now()
+            _write(current)
+        return current
+
+
+def read(round_id: str) -> Round:
+    """KeyError: there is no such round. ValueError: its file is damaged or newer."""
+    # Read the round FIRST, then check its job: the reverse could close a brand-new exam.
+    found = _read_raw(round_id)
+    if found.by == "exam" and found.closed_at is None and found.job is not None:
+        if not _job_is_active(found.job, Store()):
+            found = _close_orphan(found)
+    return found
+
+
 def rounds() -> tuple[list[Round], list[str]]:
     """The rounds, newest first, and the names of the files that cannot be read."""
     found, broken = [], []
     for path in sorted(_folder().glob("*.json")):
         try:
-            found.append(read(path.stem))
+            found.append(_read_raw(path.stem))
         except (KeyError, ValueError):
             broken.append(path.name)
+    # Read all rounds FIRST, then scan jobs, so a newly started exam is never mistaken for gone.
+    if any(r.by == "exam" and r.closed_at is None and r.job is not None for r in found):
+        store = Store()
+        records, unreadable = store.scan()
+        scanned = ({r["id"]: r for r in records}, set(unreadable))
+        found = [
+            _close_orphan(r)
+            if (
+                r.by == "exam"
+                and r.closed_at is None
+                and r.job is not None
+                and not _job_is_active(r.job, store, scanned)
+            )
+            else r
+            for r in found
+        ]
     return sorted(found, key=lambda r: r.created_at, reverse=True), broken
 
 
@@ -324,7 +391,7 @@ def _check_writer(round_: Round, by: str) -> None:
 def note(round_id: str, n: int, result: TryResult, by: str = "person") -> Round:
     """Keep the result of a try. A second answer for the same run corrects the first."""
     with _lock():
-        round_ = read(round_id)
+        round_ = _read_raw(round_id)
         _check_writer(round_, by)
         if not 0 <= n < len(round_.plan):
             raise ValueError("The round has no such try.")
@@ -349,7 +416,7 @@ def note(round_id: str, n: int, result: TryResult, by: str = "person") -> Round:
 def close(round_id: str, by: str = "person") -> Round:
     """No more tries. The results stay."""
     with _lock():
-        round_ = read(round_id)
+        round_ = _read_raw(round_id)
         _check_writer(round_, by)
         if not round_.closed_at:
             round_.closed_at = now()

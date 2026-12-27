@@ -38,6 +38,7 @@ KINDS = {
     "hub_push": "armlab.hub",
     "ssh_send": "armlab.targets",
     "sim_generate": "armlab.jobs.sim_generate",
+    "sim_exam": "armlab.jobs.sim_exam",
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
