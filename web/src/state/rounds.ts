@@ -22,18 +22,23 @@ export interface Round {
   id: string; title: string; target: Target; by?: "person" | "exam"; created_at: string; closed_at: string | null; seconds: number; look_every_s: number;
   blind: boolean; scene: { name: string; scene_id: string; gripper_turn: number } | null;
   answer_ms?: number | null; job?: string | null; final?: boolean;
+  max_speed?: number | null; joint_margin_deg?: number | null;
+  start_area?: [[number, number], [number, number]] | null;
+  training_exam_seeds?: Record<string, number | null> | null;
   models: string[]; names: Record<string, string>; places: number[]; plan: Item[]; tries: Try[];
 }
+export type AreaCounts = Record<string, { worked: number; total: number }>;
 export interface Report {
   models: { model: string; worked: number; total: number; low: number; high: number; median_s: number | null; why: Partial<Record<Why, number>> }[];
   compare: { better: number[]; worse: number[]; same: number; other_place: number; p: number } | null;
   few: boolean; left: number;
-  areas?: Record<string, { worked: number; total: number }> | null;
+  areas?: Record<string, AreaCounts> | null;
   fixed_start?: boolean;
 }
 /** `results`: per model; null while a blind round goes on. */
 export interface RoundRow {
-  id: string; title: string; target: Target; by?: "person" | "exam"; final?: boolean; created_at: string; closed_at: string | null; models: number; done: number; total: number;
+  id: string; title: string; target: Target; by?: "person" | "exam"; final?: boolean; created_at: string; closed_at: string | null; models: number;
+  model_names?: string[] | null; done: number; total: number;
   results?: Record<string, { worked: number; total: number }> | null;
 }
 

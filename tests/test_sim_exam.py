@@ -366,3 +366,134 @@ def test_an_object_that_falls_out_again_did_not_work(sample_take) -> None:
     assert knocked[0] is True
     assert res.worked is False
     assert res.why in ("miss", "drop")
+
+
+# ------------------------------------------------------------------ review fixes
+
+
+def test_begun_keeps_physics_clock_for_actuator_delay() -> None:
+    """Codex 6: begun must not rewind d.time to 0.0; actuator delay history must stay intact."""
+    import mujoco
+
+    with contextlib.closing(make_exam()) as ex:
+        ex.begun(FOLDED, EXAM_FROM)
+        assert ex.data.time == pytest.approx(exam_module.SETTLE_S, abs=1e-6)
+
+        # Compare post-settle step response against a fresh uninterrupted settle.
+        ref = mujoco.MjData(ex.model)
+        mujoco.mj_copyData(ref, ex.model, ex.data)
+        # Re-step both identically: 0.1 s hold then +0.2 rad step on shoulder_pan.
+        pan_joint = int(ex.model.joint("shoulder_pan").qposadr[0])
+        pan_act = int(ex.model.actuator("shoulder_pan").id)
+        for step in range(80):
+            if step == 20:
+                ex.data.ctrl[pan_act] += 0.2
+                ref.ctrl[pan_act] += 0.2
+            mujoco.mj_step(ex.model, ex.data)
+            mujoco.mj_step(ex.model, ref)
+            assert ex.data.qpos[pan_joint] == pytest.approx(ref.qpos[pan_joint], abs=1e-12)
+
+
+def test_begun_error_does_not_leak_seed() -> None:
+    """Codex 5: Exam.begun error message must not contain the raw exam seed."""
+    with contextlib.closing(make_exam()) as ex:
+        # Place the gripper right on the cube start pose so the seed is blocked.
+        [good] = ex.places([FOLDED], [EXAM_FROM + i for i in range(10)], 1)
+        blocker = None
+        for pan in range(-40, 41, 5):
+            for lift in (20, 35, 50, 65):
+                for elbow in (-20, 0, 20, 40):
+                    cand = {
+                        "shoulder_pan": float(pan),
+                        "shoulder_lift": float(lift),
+                        "elbow_flex": float(elbow),
+                        "wrist_flex": 60.0,
+                        "wrist_roll": 0.0,
+                        "gripper": 0.0,
+                    }
+                    if not ex._is_free(cand, good):
+                        blocker = cand
+                        break
+                if blocker is not None:
+                    break
+            if blocker is not None:
+                break
+        assert blocker is not None
+        with pytest.raises(ValueError) as exc:
+            ex.begun(blocker, good)
+        assert str(good) not in str(exc.value)
+
+
+def test_beside_uses_real_container_inner_bottom() -> None:
+    """Item 14: _beside lower z bound is the container's inner bottom, not 0 / bz."""
+    # User scene: tray inner bottom is scenebuild.BOTTOM (0.006 m).
+    with contextlib.closing(make_exam(file=CUBE_TRAY, scene="mine")) as ex:
+        into = ex._box._into
+        ex.data.qpos[ex._target_qpos : ex._target_qpos + 3] = [into.at[0], into.at[1], 0.0]
+        assert ex._beside() == pytest.approx(scenebuild.BOTTOM, abs=1e-5)
+
+    # Built-in cube scene: bin inner bottom is bz + bottom_thickness (0.006 m).
+    with contextlib.closing(make_exam(file=None, scene="cube")) as ex:
+        bx, by, bz = ex._box._container_pos
+        ex.data.qpos[ex._target_qpos : ex._target_qpos + 3] = [bx, by, bz]
+        assert ex._beside() == pytest.approx(ex._box._bottom_thickness, abs=1e-5)
+
+
+def test_steady_continues_when_answer_arrives_during_long_pause() -> None:
+    """Codex 8 regression: if real clock advances > STUCK_S during between(), an answer arriving
+    during the pause is still picked up and the try continues."""
+    wall = [0.0]
+    sim_t = [0.0]
+    delivered = [False]
+
+    class PausingClient:
+        def __init__(self) -> None:
+            self._asked_at: float | None = None
+            self._plan: Plan | None = None
+            self._status = PolicyStatus("ready", None, "cpu", {})
+
+        def ask(self, obs: dict[str, Any], at: float) -> bool:
+            self._asked_at = wall[0]
+            return True
+
+        def deliver(self, at: float) -> None:
+            self._asked_at = None
+            self._plan = Plan(at, constant_plan(FOLDED, frames=10))
+
+        def take(self) -> Plan | None:
+            plan, self._plan = self._plan, None
+            return plan
+
+        @property
+        def waiting(self) -> bool:
+            return self._asked_at is not None
+
+        def status(self, now: float) -> PolicyStatus:
+            if self._asked_at is not None and now - self._asked_at > 10.0:
+                self._status = PolicyStatus("failed", "stuck")
+            return self._status
+
+        def forget(self) -> None:
+            self._asked_at = None
+            self._plan = None
+
+    client = PausingClient()
+
+    def between() -> None:
+        if not delivered[0] and client.waiting:
+            wall[0] += 12.0  # > STUCK_S pause while an arm is connected
+            client.deliver(0.0)  # model finishes computing during the pause
+            delivered[0] = True
+
+    steady = exam_module.Steady(
+        client,  # type: ignore[arg-type]
+        clock=lambda: sim_t[0],
+        between=between,
+        answer_s=0.1,
+        real_clock=lambda: wall[0],
+    )
+    assert steady.ask({}, 0.0)
+    sim_t[0] = 0.1
+    plan = steady.take()
+    assert plan is not None
+    assert steady.status(sim_t[0]).state == "ready"

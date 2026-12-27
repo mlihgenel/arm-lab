@@ -701,14 +701,16 @@ downloaded models automatically in the background:
 
 - Choose a built-in or user scene, one or two downloaded models, and how many starting places each
   model gets (default 20, up to 50).
-- The exam runs as a background job under **Activity**, without connecting to or moving the arm on
+- The test runs as a background job under **Activity**, without connecting to or moving the arm on
   **Operate**. While any arm is connected, the job waits and resumes once it is disconnected.
-- Both models get the same random places from a dedicated exam range, on a steady virtual clock with
-  a fixed 100 ms simulated answer delay so slower and faster computers are comparable.
+- Development tests always use the same fixed sequence of places from a dedicated test range (only
+  final tests draw 50 fresh places), on a steady virtual clock with a fixed 100 ms simulated answer
+  delay so runs and computers stay comparable.
 - The finished round is marked **Tested automatically** and cannot be edited or driven from the
   live dock. When the scene varies the starting position, the report breaks results down by starting
-  area; if a job is cancelled or stops early, completed tries are kept and marked **Not finished**.
-- Automatic exam tries are kept separate from a person's tries on the arm, and success in simulation
+  area for each model; if a job is cancelled or stops early, completed tries are kept and marked
+  **Not finished** without a comparison verdict.
+- Automatic test tries are kept separate from a person's tries on the arm, and success in simulation
   does not tell whether a model works on a real arm.
 
 ### Copy to another computer over SSH
@@ -960,11 +962,11 @@ is there. The job is under **Activity**, where you can cancel it, and waits whil
 
 ### Have it test models in simulation
 
-*"Test my last two models on the cube scene."* *"Run a 20-place exam on my desk scene."*
+*"Test my last two models on the cube scene."* *"Run a 20-place test on my desk scene."*
 
-An app with **Look and act** can start an [automatic simulated exam](#test-models-automatically-in-simulation)
-for one or two downloaded models (`model_exam`), one exam job at a time. It does not move the arm on
-**Operate**, waits while an arm is connected, and cannot choose exam seeds or start a final exam. The
+An app with **Look and act** can start an [automatic simulated test](#test-models-automatically-in-simulation)
+for one or two downloaded models (`model_exam`), one test job at a time. It does not move the arm on
+**Operate**, waits while an arm is connected, and cannot choose test seeds or start a final test. The
 app follows progress with `job_read` and reads the finished round (without raw seeds) through
 `model_results`. Simulated results say nothing about the real arm.
 

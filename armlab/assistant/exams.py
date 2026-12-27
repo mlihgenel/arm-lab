@@ -56,7 +56,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             )
             if active is not None:
                 raise ToolError(
-                    f'Simulation exam job "{active["id"]}" is already {active["state"]}. '
+                    f'Simulation test job "{active["id"]}" is already {active["state"]}. '
                     "Wait for it with job_read before starting another."
                 )
             try:

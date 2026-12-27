@@ -4,6 +4,7 @@ import { usePanel, useStatus } from "../../state/panel";
 import { loadRounds, useRounds } from "../../state/rounds";
 import { text } from "../../text/en";
 import { Button, Panel } from "../../ui";
+import { shortDate } from "../activity/jobFormat";
 import record from "../record/Record.module.css";
 import { ExamDialog } from "./ExamDialog";
 import css from "./Round.module.css";
@@ -21,9 +22,17 @@ export function RoundList({ models }: { models: Model[] }) {
   return (
     <Panel title={words.title} tone="glass">
       {failed && <p role="status" className={record.refused}>{words.listFailed}</p>}
-      {rows?.length ? <ul className={css.rounds}>{rows.map((row) => (
-        <li key={row.id}><a href={`#/run/round/${row.id}`}><strong>{row.title}</strong>
-          <span>{words.targets[row.target]}{row.by === "exam" && ` · ${text.exam.auto}`} · {words.progress(row.done, row.total)}{row.closed_at && ` · ${row.done < row.total ? text.exam.notFinished : words.over}`}</span></a></li>))}</ul>
+      {rows?.length ? <ul className={css.rounds}>{rows.map((row) => {
+        const when = shortDate(row.created_at);
+        const names = row.model_names?.length ? row.model_names.join(" · ") : "";
+        return (
+          <li key={row.id}><a href={`#/run/round/${row.id}`}>
+            <strong>{row.title}</strong>
+            {names && <span>{names}</span>}
+            <span>{when && `${when} · `}{words.targets[row.target]}{row.by === "exam" && ` · ${text.exam.auto}`} · {words.progress(row.done, row.total)}{row.closed_at && ` · ${row.done < row.total ? text.exam.notFinished : words.over}`}</span>
+          </a></li>
+        );
+      })}</ul>
         : <p className={record.fact}>{words.about}</p>}
       {broken.map((file) => <p key={file} className={record.fact}>{words.broken(file)}</p>)}
       <div className={css.row}>

@@ -1285,8 +1285,8 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
 
     def shown(round_: evaluation.Round) -> dict:
         rep = evaluation.report(round_)
-        if round_.scene is not None and (bounds := evaluation.start_bounds(round_.scene.name)):
-            x_bounds, y_bounds = bounds
+        if round_.start_area is not None:
+            x_bounds, y_bounds = round_.start_area
             fixed_start = x_bounds[0] == x_bounds[1] and y_bounds[0] == y_bounds[1]
             has_start_at = any(t.start_at is not None for t in evaluation.counted(round_).values())
             rep = {
@@ -1294,7 +1294,10 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
                 "fixed_start": fixed_start,
                 "areas": None
                 if (fixed_start or not has_start_at)
-                else evaluation.by_area(round_, x_bounds, y_bounds),
+                else {
+                    mid: evaluation.by_area(round_, x_bounds, y_bounds, model=mid)
+                    for mid in round_.models
+                },
             }
         return {"round": round_.model_dump(mode="json"), "report": rep}
 
@@ -1327,6 +1330,9 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
                         include={"id", "title", "target", "by", "final", "created_at", "closed_at"},
                     ),
                     "models": len(r.models),
+                    "model_names": None
+                    if (r.blind and not r.closed_at)
+                    else [r.names[m] for m in r.models],
                     "done": len(evaluation.counted(r)),
                     "total": len(r.plan),
                     "results": evaluation.results(r),

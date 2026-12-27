@@ -581,3 +581,31 @@ def test_orphaned_exam_round_is_closed_on_read_and_list(tmp_path):
     r_live = ev.create(exam_spec(), seeds=[EXAM_FROM, EXAM_FROM + 1], job=live_job["id"])
     assert ev.read(r_live.id).closed_at is None
     assert {r.id: r for r in ev.rounds()[0]}[r_live.id].closed_at is None
+
+
+def test_by_area_counts_per_model_and_live_start_bounds_is_gone():
+    """Codex 2 & Küçük 3: by_area counts one model at a time; live start_bounds is removed."""
+    assert not hasattr(ev, "start_bounds")
+    round_ = ev.create(
+        exam_spec(models=[A, B], names={A: "a", B: "b"}, places=[1, 2]),
+        seeds=[EXAM_FROM, EXAM_FROM + 1],
+        start_area=((0.1, 0.3), (-0.2, 0.2)),
+        max_speed=60.0,
+        joint_margin_deg=5.0,
+        training_exam_seeds={A: 2, B: None},
+    )
+    for item in round_.plan:
+        worked = item.model == A
+        round_ = ev.note(round_.id, item.n, result(item, worked, start_at=(0.25, 0.10)), by="exam")
+    loaded = ev.read(round_.id)
+    assert loaded.start_area == ((0.1, 0.3), (-0.2, 0.2))
+    assert loaded.max_speed == 60.0 and loaded.joint_margin_deg == 5.0
+    assert loaded.training_exam_seeds == {A: 2, B: None}
+    assert ev.by_area(loaded, (0.1, 0.3), (-0.2, 0.2), model=A)["back left"] == {
+        "worked": 2,
+        "total": 2,
+    }
+    assert ev.by_area(loaded, (0.1, 0.3), (-0.2, 0.2), model=B)["back left"] == {
+        "worked": 0,
+        "total": 2,
+    }

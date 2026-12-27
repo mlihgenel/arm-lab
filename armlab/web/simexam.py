@@ -1,4 +1,4 @@
-"""Start an automatic simulated exam for one or two trained models: for the panel and AI apps."""
+"""Start an automatic simulated test for one or two trained models: for the panel and AI apps."""
 
 from __future__ import annotations
 
@@ -10,26 +10,25 @@ from typing import Any
 
 from armlab import modelload, paths
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
-from armlab.config import sim_variant
+from armlab.config import SafetyConfig, sim_variant
+from armlab.dataset_revision import commit_id, quick_status, transfer_history
 from armlab.jobs import sim_exam
 from armlab.jobs.manager import JobManager, Refused
 from armlab.policy import POLICY_SECONDS
 from armlab.recording import read_sidecar
 from armlab.sim import scenefile, settings
-from armlab.sim.scene import SCENES
+from armlab.sim.scene import EXAM_FROM, SCENES
 from armlab.sim.scenestore import SceneNotFound, SceneStore
 
 DEFAULT_SECONDS = 25.0
+MAX_DEFAULT_SECONDS = 60.0
 
 
 class Missing(RuntimeError):
     """Something has to be installed first; the message says how."""
 
 
-def _episode_seconds(root: Path) -> list[float]:
-    sidecar = read_sidecar(root)
-    if not isinstance(sidecar, dict):
-        return []
+def _episode_seconds(root: Path, sidecar: dict[str, Any]) -> list[float]:
     fps = sidecar.get("fps")
     if not (isinstance(fps, int | float) and not isinstance(fps, bool) and fps > 0):
         try:
@@ -66,38 +65,92 @@ def _episode_seconds(root: Path) -> list[float]:
     return found
 
 
-def _default_seconds(runtime: AgentRuntime, models: Sequence[str]) -> float:
-    """1.5x the longest episode of the models' datasets, capped at 60 s; 25 s when unknown."""
+def _match_training_datasets(
+    runtime: AgentRuntime, models: Sequence[str]
+) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """Match each model's training dataset (repo_id + commit revision) against local folders.
+
+    Never contacts Hugging Face. Folders with local changes after upload are skipped."""
     known = modelload.trained()
-    wanted_names = {
-        known[mid]["dataset"]
-        for mid in models
-        if isinstance(mid, str) and mid in known and isinstance(known[mid].get("dataset"), str)
-    }
-    if not wanted_names:
-        return DEFAULT_SECONDS
+    wanted: dict[str, tuple[str, str]] = {}
+    for mid in models:
+        if not isinstance(mid, str) or mid not in known:
+            continue
+        spec = known[mid].get("spec") or {}
+        repo, rev = spec.get("dataset"), commit_id(spec.get("revision"))
+        if isinstance(repo, str) and rev is not None:
+            wanted[mid] = (repo, rev)
+    if not wanted:
+        return {}
     try:
         rows = runtime.datasets()
     except (RuntimeConflict, OSError, RuntimeError):
-        return DEFAULT_SECONDS
-    longest = 0.0
+        return {}
+    by_key: dict[tuple[str, str], tuple[Path, dict[str, Any]]] = {}
+    needed = set(wanted.values())
     for row in rows:
-        if row.get("name") not in wanted_names:
-            continue
         dataset_id = row.get("dataset_id")
         if not isinstance(dataset_id, str):
             continue
         try:
             root = runtime.dataset_path(dataset_id)
-            lengths = _episode_seconds(root)
+            side = read_sidecar(root)
         except (RuntimeConflict, OSError, ValueError):
             continue
+        if not isinstance(side, dict) or not side:
+            continue
+        hub_rec = transfer_history(root, side=side).get("hub")
+        if not isinstance(hub_rec, dict) or hub_rec.get("verified") is not True:
+            continue
+        repo, rev = hub_rec.get("repo_id"), commit_id(hub_rec.get("revision"))
+        if not isinstance(repo, str) or rev is None or (repo, rev) not in needed:
+            continue
+        if quick_status(root, side=side, hub=hub_rec) == "local_changes":
+            continue
+        by_key.setdefault((repo, rev), (root, side))
+    return {mid: by_key[key] for mid, key in wanted.items() if key in by_key}
+
+
+def _default_seconds(matched: dict[str, tuple[Path, dict[str, Any]]]) -> float:
+    """1.5x the longest episode of matched training datasets, capped at 60 s; 25 s when unknown."""
+    longest = 0.0
+    for root, side in matched.values():
+        lengths = _episode_seconds(root, side)
         if lengths:
             longest = max(longest, max(lengths))
     if longest <= 0:
         return DEFAULT_SECONDS
-    low, high = POLICY_SECONDS
-    return round(max(low, min(high, longest * 1.5)), 1)
+    low = POLICY_SECONDS[0]
+    return round(max(low, min(MAX_DEFAULT_SECONDS, longest * 1.5)), 1)
+
+
+def _training_exam_seeds(
+    models: Sequence[str], matched: dict[str, tuple[Path, dict[str, Any]]]
+) -> dict[str, int | None]:
+    """Count training episodes with ``sim.seed >= EXAM_FROM`` per model; ``None`` if unchecked."""
+    counts: dict[str, int | None] = {}
+    for mid in models:
+        if not isinstance(mid, str):
+            continue
+        found = matched.get(mid)
+        if found is None:
+            counts[mid] = None
+            continue
+        _, side = found
+        episodes = side.get("episodes")
+        if not isinstance(episodes, list):
+            counts[mid] = 0 if side.get("source") in ("real", "mock") else None
+            continue
+        overlap = 0
+        for row in episodes:
+            if not isinstance(row, dict):
+                continue
+            sim_info = row.get("sim")
+            seed = sim_info.get("seed") if isinstance(sim_info, dict) else None
+            if type(seed) is int and seed >= EXAM_FROM:
+                overlap += 1
+        counts[mid] = overlap
+    return counts
 
 
 def start(
@@ -128,13 +181,18 @@ def start(
             raise Refused(
                 f"The check of this scene says that its task cannot be done. {why}".strip()
             )
-    chosen_seconds = _default_seconds(runtime, models) if seconds is None else seconds
+    matched = _match_training_datasets(runtime, models)
+    chosen_seconds = _default_seconds(matched) if seconds is None else seconds
     chosen_look = sim_exam.DEFAULT_LOOK_S if look_every_s is None else look_every_s
+    seen_seeds = _training_exam_seeds(models, matched)
     with runtime.operation() as worker:
         device = getattr(worker, "device", None)
         if device is None:
             raise RuntimeConflict("Choose a device first.")
         device = device if device.is_sim else sim_variant(device)
+        safety = getattr(worker, "safety", None)
+        if not isinstance(safety, SafetyConfig):
+            safety = SafetyConfig()
         entry = runtime.entry
         turn = settings.load(None if entry is None else paths.sim_settings_file(entry))
         params = sim_exam.request(
@@ -148,5 +206,7 @@ def start(
             final=final,
             gripper_turn=turn["gripper_turn"],
             port=port,
+            safety=safety,
+            training_exam_seeds=seen_seeds,
         )
         return jobs.submit("sim_exam", None, params)

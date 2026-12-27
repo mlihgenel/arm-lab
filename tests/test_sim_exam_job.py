@@ -390,15 +390,15 @@ def test_dev_seeds_repeat_and_three_final_exams_never_repeat_seeds(device, monke
     dev2 = evaluation.read(sim_exam.run(dev_params, Context("d00000000002"))["round"])
     assert {i.seed for i in dev1.plan} == {i.seed for i in dev2.plan}
 
-    final_params = make_params(device, models=(MODEL_A,), places=3, final=True, seconds=1.0)
+    final_params = make_params(device, models=(MODEL_A,), places=50, final=True, seconds=1.0)
     seen: set[int] = set()
     for n in range(3):
         r = evaluation.read(sim_exam.run(final_params, Context(f"f0000000000{n}"))["round"])
         seeds = {i.seed for i in r.plan}
-        assert len(seeds) == 3 and min(seeds) >= EXAM_FROM + 1_000_000
+        assert len(seeds) == 50 and min(seeds) >= EXAM_FROM + 1_000_000
         assert not (seen & seeds)
         seen |= seeds
-    assert len(seen) == 9
+    assert len(seen) == 150
 
     # Unreadable round file must block a final exam rather than silently skipping it.
     bad_file = evaluation.round_file("999999999999")
@@ -458,3 +458,92 @@ def test_killed_exam_runner_and_restart_close_round_keeping_finished_tries(devic
     assert closed.closed_at is not None
     assert 1 <= len(closed.tries) < 5
     assert evaluation.report(closed)["left"] > 0
+
+
+# ------------------------------------------------------------------ review fixes
+
+
+def test_request_uses_live_safety_rejects_non_60hz_and_enforces_50_for_final(device):
+    """Codex 1, 4, 12: live safety snapshot, 60 Hz check, final=50 places, 'test' title."""
+    from armlab.config import SafetyConfig
+
+    install_model(MODEL_A)
+    safety = SafetyConfig(policy_max_speed=30.0, joint_margin_deg=10.0)
+    params = make_params(device, models=(MODEL_A,), safety=safety)
+    assert params["max_speed"] == 30.0
+    assert params["joint_margin_deg"] == 10.0
+    assert params["title"] == "desk · test"
+
+    # Non-60 Hz device is rejected with a clear message.
+    slow_dev = device.model_copy(update={"loop": device.loop.model_copy(update={"teleop_hz": 50})})
+    with pytest.raises(ValueError, match="teleop_hz"):
+        make_params(slow_dev, models=(MODEL_A,), safety=safety)
+
+    # Final test must always be 50 places.
+    with pytest.raises(ValueError, match="50"):
+        make_params(device, models=(MODEL_A,), final=True, places=10, safety=safety)
+    final_p = make_params(device, models=(MODEL_A,), final=True, places=50, safety=safety)
+    assert final_p["title"] == "desk · final test"
+
+
+def test_exam_close_error_still_closes_all_model_processes(device, monkeypatch):
+    """Codex 9: if exam.close() raises, every model process is still closed."""
+    from armlab.sim.exam import Exam
+
+    install_model(MODEL_A)
+    install_model(MODEL_B)
+    params = make_params(device, models=(MODEL_A, MODEL_B), places=1, seconds=1.0)
+    closed: list[str] = []
+
+    class TrackingFake(FakeClient):
+        def __init__(self, mid: str) -> None:
+            super().__init__(lambda obs, at: constant_plan(FOLDED, frames=45))
+            self.mid = mid
+
+        def close(self) -> None:
+            closed.append(self.mid)
+
+    monkeypatch.setattr(
+        sim_exam,
+        "_open_model",
+        lambda entry, found: make_model(TrackingFake(entry["id"]), start=found["start"]),
+    )
+    monkeypatch.setattr(Exam, "close", lambda self: (_ for _ in ()).throw(RuntimeError("gl boom")))
+    res = sim_exam.run(params, Context("e00000000001"))
+    assert res["done"] == 2
+    assert set(closed) == {MODEL_A, MODEL_B}
+
+
+def test_run_writes_safety_start_area_and_training_exam_seeds_into_round(device, monkeypatch):
+    """Codex 1, 2, 3: round persists safety settings, start_area, and training_exam_seeds."""
+    from armlab.config import SafetyConfig
+
+    install_model(MODEL_A)
+    safety = SafetyConfig(policy_max_speed=45.0, joint_margin_deg=8.0)
+    params = make_params(
+        device,
+        models=(MODEL_A,),
+        places=1,
+        seconds=1.0,
+        safety=safety,
+        training_exam_seeds={MODEL_A: 3},
+    )
+
+    class ClosingFake(FakeClient):
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        sim_exam,
+        "_open_model",
+        lambda entry, found: make_model(
+            ClosingFake(lambda obs, at: constant_plan(FOLDED, frames=45)),
+            start=found["start"],
+        ),
+    )
+    res = sim_exam.run(params, Context("e00000000002"))
+    round_ = evaluation.read(res["round"])
+    assert round_.max_speed == 45.0
+    assert round_.joint_margin_deg == 8.0
+    assert round_.start_area is not None
+    assert round_.training_exam_seeds == {MODEL_A: 3}

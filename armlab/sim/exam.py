@@ -202,9 +202,10 @@ class Exam:
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
 
     def close(self) -> None:
-        for renderer in self._renderers.values():
-            renderer.close()
+        renderers = list(self._renderers.values())
         self._renderers.clear()
+        for renderer in renderers:
+            renderer.close()
 
     def __enter__(self) -> Exam:
         return self
@@ -253,11 +254,10 @@ class Exam:
         mujoco.mj_forward(m, d)
         used = self.setup.reset(m, d, self._probe, seed)
         if used != seed:
-            raise ValueError(f"seed {seed} has no free place for the model's start pose")
+            raise ValueError("the place is not free for the model's start pose")
         _scene.hold(m, d)
         mujoco.mj_forward(m, d)
         mujoco.mj_step(m, d, nstep=round(SETTLE_S / m.opt.timestep))
-        d.time = 0.0
         self._box.reset()
         return Begun(
             joints=self._joints(),
@@ -325,15 +325,16 @@ class Exam:
         return done, moved, raised
 
     def _beside(self) -> float:
-        """Distance in metres from the target's final position to the inside of its container."""
+        """Distance in metres from the target's center to the inside of its container."""
         x, y, z = self.data.qpos[self._target_qpos : self._target_qpos + 3].tolist()
         if self.file is None:
             bx, by, bz = self._box._container_pos
             hx, hy = self._box._container_inner[0] / 2, self._box._container_inner[1] / 2
-            z_hi = bz + self._box._bottom_thickness + self._box._wall_height
+            z_lo = bz + self._box._bottom_thickness
+            z_hi = z_lo + self._box._wall_height
             dx = max(0.0, abs(x - bx) - hx)
             dy = max(0.0, abs(y - by) - hy)
-            dz = max(0.0, bz - z, z - z_hi)
+            dz = max(0.0, z_lo - z, z - z_hi)
             return math.hypot(dx, dy, dz)
         into = self._box._into
         [(along, across)] = scenebuild._turned(
@@ -344,8 +345,9 @@ class Exam:
             d_xy = max(0.0, math.hypot(along, across) - hx)
         else:
             d_xy = math.hypot(max(0.0, abs(along) - hx), max(0.0, abs(across) - hy))
-        z_hi = scenebuild.BOTTOM + into.height
-        dz = max(0.0, -z, z - z_hi)
+        z_lo = scenebuild.BOTTOM
+        z_hi = z_lo + into.height
+        dz = max(0.0, z_lo - z, z - z_hi)
         return math.hypot(d_xy, dz)
 
     # ------------------------------------------------------------------ one try

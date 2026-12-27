@@ -164,63 +164,79 @@ def test_job_read_for_sim_exam_exposes_round_without_seeds_or_raw_paths(env, tmp
     job_id = env.call("model_exam", models=[M1], scene="desk", places=5)["result"]["job"]
     record = env.jobs.store.get(job_id)
     record.update(
-        state="done",
-        progress=1.0,
-        message="5 of 5 tries",
+        state="failed",
+        progress=0.2,
+        message=f"Cannot open /opt/local-model-x/weights; seed {EXAM_FROM + 7}",
         result={
             "round": "abcdef012345",
-            "done": 5,
+            "done": 1,
             "total": 5,
-            "models": {M1: {"worked": 4, "total": 5}},
+            "error_kind": "load_failed",
+            "models": {M1: {"worked": 1, "total": 1}},
             "message": f"raw path {tmp_path}/secret",
             "seeds": [EXAM_FROM],
         },
     )
     env.jobs.store.write(record)
     told = env.call("job_read", access="look", job=job_id)["result"]
-    assert told["kind"] == "sim_exam" and told["state"] == "done"
-    assert told["result"] == {"round": "abcdef012345", "done": 5, "total": 5}
-    assert str(tmp_path) not in str(told) and str(EXAM_FROM) not in str(told)
+    assert told["kind"] == "sim_exam" and told["state"] == "failed"
+    assert told["result"] == {"round": "abcdef012345", "done": 1, "total": 5}
+    assert "/opt/local-model-x" not in str(told)
+    assert str(tmp_path) not in str(told)
+    assert str(EXAM_FROM) not in str(told)
+    assert str(EXAM_FROM + 7) not in str(told)
+    assert "Activity" in (told.get("message") or "")
 
 
 def test_model_results_separates_exam_from_person_hides_seeds_and_shows_areas(env):
     # Person tries on real arm
     policymodels.note(M1, "a" * 12, True, 8.0, "time", "real")
 
-    # Exam round on moving-start scene
+    # Exam round on moving-start scene (2 models, unfinished -> NO compared verdict!)
+    places = list(range(1, 26))
     exam_spec = evaluation.RoundSpec(
-        title="desk · exam",
+        title="desk · test",
         target="sim",
         by="exam",
         seconds=15.0,
         look_every_s=2.8,
         scene=evaluation.Scene(name="desk", scene_id="s1", gripper_turn=0),
-        models=[M1],
-        names={M1: "cube · 10000 steps"},
-        places=[1, 2],
+        models=[M1, M2],
+        names={M1: "cube · 10000 steps", M2: "cube2 · 20000 steps"},
+        places=places,
     )
     r_exam = evaluation.create(
-        exam_spec, seeds=[EXAM_FROM + 42, EXAM_FROM + 43], answer_ms=100.0, job="deadbeef0001"
+        exam_spec,
+        seeds=[EXAM_FROM + 40 + i for i in range(len(places))],
+        answer_ms=100.0,
+        job="deadbeef0001",
+        start_area=((0.14, 0.30), (-0.12, 0.12)),
+        training_exam_seeds={M1: 3, M2: None},
     )
-    r_exam = evaluation.note(
-        r_exam.id,
-        0,
-        evaluation.TryResult(
-            attempt="b" * 12,
-            worked=True,
-            seconds=6.0,
-            end="time",
-            seed=EXAM_FROM + 42,
-            start_at=(0.24, 0.0),
-            auto=True,
-        ),
-        by="exam",
-    )
-    r_exam = evaluation.close(r_exam.id, by="exam")  # unfinished (1 of 2)
+    # Complete 22 of 25 places (44 of 50 tries -> >= 20 per model, yet unfinished!)
+    for item in r_exam.plan[:44]:
+        r_exam = evaluation.note(
+            r_exam.id,
+            item.n,
+            evaluation.TryResult(
+                attempt=f"{item.n + 10:012x}",
+                worked=item.model == M1,
+                seconds=6.0,
+                end="time",
+                seed=item.seed,
+                start_at=(0.24, 0.05),
+                auto=True,
+            ),
+            by="exam",
+        )
+    r_exam = evaluation.close(r_exam.id, by="exam")
 
-    # Fixed-start exam round
+    # Later mutate the scene on disk to fixed start — stored start_area on r_exam MUST stay intact!
+    SceneStore().save("desk", FIXED_SCENE, scenefile.revision(OWN))
+
+    # Fixed-start exam round (stored fixed start_area)
     fixed_spec = evaluation.RoundSpec(
-        title="fixed-desk · exam",
+        title="fixed-desk · test",
         target="sim",
         by="exam",
         seconds=15.0,
@@ -231,7 +247,11 @@ def test_model_results_separates_exam_from_person_hides_seeds_and_shows_areas(en
         places=[1],
     )
     r_fixed = evaluation.create(
-        fixed_spec, seeds=[EXAM_FROM + 99], answer_ms=100.0, job="deadbeef0002"
+        fixed_spec,
+        seeds=[EXAM_FROM + 99],
+        answer_ms=100.0,
+        job="deadbeef0002",
+        start_area=((0.22, 0.22), (-0.04, -0.04)),
     )
     r_fixed = evaluation.note(
         r_fixed.id,
@@ -250,8 +270,7 @@ def test_model_results_separates_exam_from_person_hides_seeds_and_shows_areas(en
 
     reply = env.call("model_results", access="look")
     assert reply["ok"], reply
-    # Exam seeds must never appear anywhere in model_results.
-    assert str(EXAM_FROM + 42) not in str(reply)
+    assert str(EXAM_FROM + 40) not in str(reply)
     assert str(EXAM_FROM + 99) not in str(reply)
 
     # Person tries are NOT summed with exam tries.
@@ -263,8 +282,15 @@ def test_model_results_separates_exam_from_person_hides_seeds_and_shows_areas(en
     by_id = {r["id"]: r for r in reply["result"]["rounds"]}
     row_exam = by_id[r_exam.id]
     assert row_exam["by"] == "exam"
-    assert row_exam["left"] == 1 and row_exam["finished"] is False
-    assert row_exam["areas"]["back left"] == {"worked": 1, "total": 1}
+    assert row_exam["left"] == 6 and row_exam["finished"] is False
+    # Unfinished exam must NOT give a comparison verdict / chance_percent.
+    assert row_exam["compared"] is None
+    # Per-model areas and training_exam_seeds preserved despite desk changing on disk!
+    m_rows = {m["model"]: m for m in row_exam["models"]}
+    assert m_rows[M1]["areas"]["back left"]["worked"] == m_rows[M1]["areas"]["back left"]["total"]
+    assert m_rows[M2]["areas"]["back left"]["worked"] == 0
+    assert m_rows[M1]["training_test_places"] == 3
+    assert m_rows[M2]["training_test_places"] is None
 
     row_fixed = by_id[r_fixed.id]
     assert row_fixed["by"] == "exam"

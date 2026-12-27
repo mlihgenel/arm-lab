@@ -322,67 +322,130 @@ def test_post_evaluations_exam_queues_job_and_validates_inputs(lab, monkeypatch)
 def test_exam_default_seconds_and_get_returns_areas(lab, tmp_path, monkeypatch):  # noqa: F811
     import json
 
+    from armlab.config import SafetyConfig
     from armlab.jobs import sim_exam
     from armlab.sim.scene import EXAM_FROM
 
     monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
     monkeypatch.setattr(lab.jobs, "_spawn", lambda *_: None)
+    lab.rig.worker.safety = SafetyConfig(policy_max_speed=30.0, joint_margin_deg=10.0)
     m1 = "444444444444"
+    m2 = "555555555555"
     _install_trained(m1, dataset="long-cube", downloaded=True)
+    _install_trained(m2, dataset="wrong-rev", downloaded=True)
 
-    # Create a local dataset with a 12 s episode -> 1.5 * 12 = 18.0 s
+    # Matching local dataset (repo_id + revision verified, 80 s episode -> capped at 60.0 s,
+    # and 2 episodes with sim.seed >= EXAM_FROM).
     ds_root = tmp_path / "ds" / "long-cube"
     (ds_root / "meta").mkdir(parents=True)
     sidecar = {
         "fps": 30,
-        "episodes": [{"index": 0, "wall_s": 8.0}, {"index": 1, "wall_s": 12.0}],
+        "source": "sim",
+        "hub": {"repo_id": "me/long-cube", "revision": "a" * 40, "verified": True},
+        "episodes": [
+            {"index": 0, "wall_s": 8.0, "sim": {"seed": 10}},
+            {"index": 1, "wall_s": 80.0, "sim": {"seed": EXAM_FROM + 1}},
+            {"index": 2, "wall_s": 12.0, "sim": {"seed": EXAM_FROM + 5}},
+        ],
     }
     (ds_root / "meta" / "armlab.json").write_text(json.dumps(sidecar), encoding="utf-8")
+
+    # Wrong-revision dataset with matching name must NOT be matched!
+    ds_wrong = tmp_path / "ds" / "wrong-rev"
+    (ds_wrong / "meta").mkdir(parents=True)
+    (ds_wrong / "meta" / "armlab.json").write_text(
+        json.dumps(
+            {
+                "fps": 30,
+                "source": "sim",
+                "hub": {"repo_id": "me/wrong-rev", "revision": "b" * 40, "verified": True},
+                "episodes": [{"index": 0, "wall_s": 10.0, "sim": {"seed": EXAM_FROM + 9}}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
     monkeypatch.setattr(
         lab.rig.worker,
         "datasets",
-        lambda: [{"name": "long-cube", "dataset_id": "ds-1"}],
+        lambda: [
+            {"name": "long-cube", "dataset_id": "ds-1"},
+            {"name": "wrong-rev", "dataset_id": "ds-2"},
+        ],
     )
-    monkeypatch.setattr(lab.rig.worker, "dataset_path", lambda did: ds_root)
+    monkeypatch.setattr(
+        lab.rig.worker,
+        "dataset_path",
+        lambda did: ds_root if did == "ds-1" else ds_wrong,
+    )
 
-    r = lab.client.post("/api/evaluations/exam", json={"models": [m1], "scene": "cube"})
+    r = lab.client.post("/api/evaluations/exam", json={"models": [m1, m2], "scene": "cube"})
     assert r.status_code == 202, r.text
     job_id = r.json()["id"]
-    assert lab.jobs.store.get(job_id)["params"]["seconds"] == 18.0
+    params = lab.jobs.store.get(job_id)["params"]
+    assert params["seconds"] == 60.0  # capped at 60 s, not 120 s
+    assert params["max_speed"] == 30.0
+    assert params["joint_margin_deg"] == 10.0
+    assert params["training_exam_seeds"] == {m1: 2, m2: None}
 
-    # Verify GET /api/evaluations/{id} returns areas + fixed_start and GET /api/jobs returns round.
+    # Model with only unmatched revision falls back to 25.0 s
+    r_fb = lab.client.post("/api/evaluations/exam", json={"models": [m2], "scene": "cube"})
+    assert r_fb.status_code == 202, r_fb.text
+    assert lab.jobs.store.get(r_fb.json()["id"])["params"]["seconds"] == 25.0
+
+    # Round with stored start_area -> per-model areas; without start_area -> no areas/fixed_start.
     spec = evaluation.RoundSpec(
-        title="cube · exam",
+        title="cube · test",
         target="sim",
         by="exam",
         seconds=18.0,
         look_every_s=2.8,
         scene={"name": "cube", "scene_id": "s1", "gripper_turn": 0},
-        models=[m1],
-        names={m1: "long-cube · 10000 steps"},
+        models=[m1, m2],
+        names={m1: "long-cube · 10000 steps", m2: "wrong-rev · 10000 steps"},
         places=[1],
     )
-    exam_round = evaluation.create(spec, seeds=[EXAM_FROM + 10], answer_ms=100.0, job=job_id)
-    evaluation.note(
-        exam_round.id,
-        0,
-        evaluation.TryResult(
-            attempt="d" * 12,
-            worked=True,
-            seconds=6.5,
-            end="time",
-            seed=EXAM_FROM + 10,
-            start_at=(0.24, 0.05),
-            auto=True,
-        ),
-        by="exam",
+    exam_round = evaluation.create(
+        spec,
+        seeds=[EXAM_FROM + 10],
+        answer_ms=100.0,
+        job=job_id,
+        start_area=((0.1, 0.3), (-0.2, 0.2)),
+        training_exam_seeds={m1: 2, m2: None},
     )
+    for item in exam_round.plan:
+        evaluation.note(
+            exam_round.id,
+            item.n,
+            evaluation.TryResult(
+                attempt=f"{item.n + 1:012x}",
+                worked=item.model == m1,
+                seconds=6.5,
+                end="time",
+                seed=EXAM_FROM + 10,
+                start_at=(0.24, 0.05),
+                auto=True,
+            ),
+            by="exam",
+        )
     got = lab.client.get(f"/api/evaluations/{exam_round.id}").json()
     assert got["report"]["fixed_start"] is False
-    assert got["report"]["areas"]["back left"] == {"worked": 1, "total": 1}
+    assert got["report"]["areas"][m1]["back left"] == {"worked": 1, "total": 1}
+    assert got["report"]["areas"][m2]["back left"] == {"worked": 0, "total": 1}
+
+    # Round without start_area must NOT fabricate areas or fixed_start from current scene.
+    no_area_round = evaluation.create(spec, seeds=[EXAM_FROM + 11], answer_ms=100.0)
+    got_no = lab.client.get(f"/api/evaluations/{no_area_round.id}").json()
+    assert got_no["report"].get("areas") is None
+    assert got_no["report"].get("fixed_start") is not True
+
+    # GET /api/evaluations list exposes model_names for non-blind rounds.
+    listed = lab.client.get("/api/evaluations").json()["rounds"]
+    row = next(x for x in listed if x["id"] == exam_round.id)
+    assert set(row["model_names"]) == {"long-cube · 10000 steps", "wrong-rev · 10000 steps"}
 
     rec = lab.jobs.store.get(job_id)
-    rec["result"] = {"round": exam_round.id, "done": 1, "total": 1}
+    rec["result"] = {"round": exam_round.id, "done": 2, "total": 2}
     lab.jobs.store.write(rec)
     listed_jobs = lab.client.get("/api/jobs").json()["jobs"]
     [job_row] = [j for j in listed_jobs if j["id"] == job_id]

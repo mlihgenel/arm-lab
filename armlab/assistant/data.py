@@ -213,7 +213,8 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
         left = len(round_.plan) - len(known)
         return {**about, "blind": True, "left": left, "note": BLIND}
     found, names = evaluation.report(round_), round_.names
-    compared = found["compare"]
+    unfinished_exam = round_.by == "exam" and found["left"] > 0
+    compared = None if unfinished_exam else found["compare"]
     failed = [
         {
             "name": names[item.model],
@@ -230,17 +231,43 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
         extra["answer_ms"] = round_.answer_ms
         if round_.scene is not None:
             extra["scene"] = round_.scene.name
-    if round_.scene is not None and (bounds := evaluation.start_bounds(round_.scene.name)):
-        x_bounds, y_bounds = bounds
+    area_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
+    if round_.start_area is not None:
+        x_bounds, y_bounds = round_.start_area
         fixed_start = x_bounds[0] == x_bounds[1] and y_bounds[0] == y_bounds[1]
         has_start_at = any(t.start_at is not None for t in known.values())
         if fixed_start:
             extra["fixed_start"] = True
-            extra["areas"] = None
             extra["note"] = "The object always begins in the same place."
         elif has_start_at:
             extra["fixed_start"] = False
-            extra["areas"] = evaluation.by_area(round_, x_bounds, y_bounds)
+            area_bounds = (x_bounds, y_bounds)
+    model_rows = []
+    for row in found["models"]:
+        entry: dict[str, Any] = {
+            "model": row["model"],
+            "name": names[row["model"]],
+            "worked": row["worked"],
+            "total": row["total"],
+            "between_percent": _between(row["low"], row["high"]),
+            "why_not": row["why"],
+        }
+        if round_.by != "exam":
+            entry["median_seconds"] = row["median_s"]
+        if area_bounds is not None:
+            entry["areas"] = evaluation.by_area(
+                round_, area_bounds[0], area_bounds[1], model=row["model"]
+            )
+        if round_.by == "exam":
+            seen = (round_.training_exam_seeds or {}).get(row["model"])
+            entry["training_test_places"] = seen
+            if seen is None:
+                entry["training_test_note"] = "Training data was not checked for test-range places."
+            elif seen > 0:
+                entry["training_test_note"] = (
+                    f"{seen} training episode(s) used places from the test range."
+                )
+        model_rows.append(entry)
     return {
         **about,
         "blind": False,
@@ -248,18 +275,7 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
         "finished": found["left"] == 0,
         "few": found["few"],
         **extra,
-        "models": [
-            {
-                "model": row["model"],
-                "name": names[row["model"]],
-                "worked": row["worked"],
-                "total": row["total"],
-                "between_percent": _between(row["low"], row["high"]),
-                "median_seconds": row["median_s"],
-                "why_not": row["why"],
-            }
-            for row in found["models"]
-        ],
+        "models": model_rows,
         "failed": failed[:MOST_FAILED],
         "compared": compared
         and {

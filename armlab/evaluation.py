@@ -130,6 +130,10 @@ class Round(RoundSpec):
     answer_ms: float | None = Field(default=None, ge=0)
     job: str | None = None
     final: bool = False
+    max_speed: float | None = Field(default=None, gt=0)
+    joint_margin_deg: float | None = Field(default=None, ge=0)
+    start_area: tuple[tuple[float, float], tuple[float, float]] | None = None
+    training_exam_seeds: dict[str, int | None] | None = None
     plan: list[PlanItem]
     tries: list[Try] = Field(default_factory=list)
 
@@ -453,20 +457,16 @@ def _compare(round_: Round, known: dict[int, Try]) -> dict[str, Any]:
     }
 
 
-def start_bounds(scene_name: str) -> tuple[tuple[float, float], tuple[float, float]] | None:
-    """Target start area ``((x_min, x_max), (y_min, y_max))`` for a scene without MuJoCo."""
+def scene_start_area(
+    scene_name: str, file: Any | None
+) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    """Target start area ``((x_min, x_max), (y_min, y_max))`` from a job's scene snapshot."""
     from armlab.sim.scene import _SCENE_SPECS
-    from armlab.sim.scenefile import SceneError
-    from armlab.sim.scenestore import SceneNotFound, SceneStore
 
-    if scene_name in _SCENE_SPECS:
-        spec = _SCENE_SPECS[scene_name]
-        return spec.reach_x, spec.reach_y
-    try:
-        scene = SceneStore().get(scene_name)
-    except (SceneNotFound, SceneError, ValueError, OSError):
-        return None
-    target = next((obj for obj in scene.objects if obj.id == scene.task.put), None)
+    if file is None:
+        spec = _SCENE_SPECS.get(scene_name)
+        return None if spec is None else (spec.reach_x, spec.reach_y)
+    target = next((obj for obj in file.objects if obj.id == file.task.put), None)
     if target is None:
         return None
 
@@ -477,10 +477,14 @@ def start_bounds(scene_name: str) -> tuple[tuple[float, float], tuple[float, flo
 
 
 def by_area(
-    round_: Round, x: tuple[float, float], y: tuple[float, float]
+    round_: Round,
+    x: tuple[float, float],
+    y: tuple[float, float],
+    *,
+    model: str | None = None,
 ) -> dict[str, dict[str, int]]:
     """Counted tries split across the start area (four quarters, or two halves if one axis is
-    fixed).
+    fixed). Pass ``model`` to count only that model's tries.
 
     Coordinates follow the scene frame (arm at x=0, y=0; +x away from the arm, +y to its left):
     ``x >= mid_x`` is ``back`` (else ``front``), and ``y >= mid_y`` is ``left`` (else ``right``).
@@ -499,8 +503,12 @@ def by_area(
     else:
         keys = QUARTERS
     found = {name: {"worked": 0, "total": 0} for name in keys}
-    for row in counted(round_).values():
-        if row.start_at is None:
+    known = counted(round_)
+    for item in round_.plan:
+        if model is not None and item.model != model:
+            continue
+        row = known.get(item.n)
+        if row is None or row.start_at is None:
             continue
         px, py = row.start_at
         if x_fixed:

@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 MAX_MODELS = 2
 MAX_PLACES = 50
+FINAL_PLACES = 50
 DEFAULT_LOOK_S = 2.8  # same default as the Run page
 LOAD_S = 180.0
 LOAD_POLL_S = 0.05
@@ -72,6 +73,8 @@ def request(
     gripper_turn: int = 0,
     port: int,
     title: str | None = None,
+    safety: SafetyConfig | None = None,
+    training_exam_seeds: dict[str, int | None] | None = None,
 ) -> dict[str, Any]:
     """Validate and snapshot everything the exam job needs. No seed argument is accepted."""
     if not isinstance(models, list | tuple) or not 1 <= len(models) <= MAX_MODELS:
@@ -84,8 +87,12 @@ def request(
         raise ValueError(f"places must be from 1 to {MAX_PLACES}")
     if not isinstance(final, bool):
         raise ValueError("final must be true or false")
+    if final and places != FINAL_PLACES:
+        raise ValueError(f"A final test always uses {FINAL_PLACES} places.")
     if gripper_turn not in GRIPPER_TURNS:
         raise ValueError(f"The gripper turn must be one of {GRIPPER_TURNS}.")
+    if device.loop.teleop_hz != 60:
+        raise ValueError("simulation tests need loop.teleop_hz 60")
     sec = _checked_range("seconds", seconds, POLICY_SECONDS)
     look = _checked_range("look_every_s", look_every_s, POLICY_LOOK_S)
 
@@ -110,11 +117,16 @@ def request(
         label = f"{run['dataset']} · {run['spec']['steps']} steps"
         chosen.append({"id": run_id, "name": label, "revision": run["output_revision"]})
 
-    raw_title = f"{scene} · {'final exam' if final else 'exam'}" if title is None else title.strip()
+    raw_title = f"{scene} · {'final test' if final else 'test'}" if title is None else title.strip()
     if not 1 <= len(raw_title) <= 80:
         raise ValueError("title must be 1 to 80 characters")
 
-    safety = SafetyConfig()
+    effective = SafetyConfig() if safety is None else safety
+    seen_seeds = (
+        None
+        if training_exam_seeds is None
+        else {entry["id"]: training_exam_seeds.get(entry["id"]) for entry in chosen}
+    )
     return {
         "title": raw_title,
         "scene": scene,
@@ -128,8 +140,9 @@ def request(
         "models": chosen,
         "robot": device.robot.model_dump(mode="json"),
         "cameras": {n: c.model_dump(mode="json") for n, c in device.cameras.items()},
-        "max_speed": safety.policy_max_speed,
-        "joint_margin_deg": safety.joint_margin_deg,
+        "max_speed": effective.policy_max_speed,
+        "joint_margin_deg": effective.joint_margin_deg,
+        "training_exam_seeds": seen_seeds,
         "port": port,
     }
 
@@ -210,11 +223,16 @@ def run(params: dict[str, Any], ctx) -> dict[str, Any]:
     for entry in params["models"]:
         found = policymodels.read(entry["id"])
         if found is None:
-            raise Stopped("failed", f'Model "{entry["name"]}" is no longer downloaded.')
+            raise Stopped(
+                "failed",
+                f'Model "{entry["name"]}" is no longer downloaded.',
+                {"error_kind": "load_failed"},
+            )
         if found["revision"] != entry["revision"]:
             raise Stopped(
                 "failed",
-                f'Model "{entry["name"]}" changed after the exam was queued.',
+                f'Model "{entry["name"]}" changed after the test was queued.',
+                {"error_kind": "load_failed"},
             )
         manifests.append((entry, found))
 
@@ -248,15 +266,27 @@ def run(params: dict[str, Any], ctx) -> dict[str, Any]:
                 status = model.client.status(time.perf_counter())
                 if status.state == "failed":
                     why = status.message or "could not be loaded"
-                    raise Stopped("failed", f'Model "{model.name}" failed to load: {why}')
+                    raise Stopped(
+                        "failed",
+                        f'Model "{model.name}" failed to load: {why}',
+                        {"error_kind": "load_failed"},
+                    )
                 if status.state == "closed":
-                    raise Stopped("failed", f'Model "{model.name}" stopped while loading.')
+                    raise Stopped(
+                        "failed",
+                        f'Model "{model.name}" stopped while loading.',
+                        {"error_kind": "load_failed"},
+                    )
                 if status.state != "ready":
                     ready = False
             if ready:
                 break
             if active_s >= LOAD_S:
-                raise Stopped("failed", f"A model did not load within {LOAD_S:g} seconds.")
+                raise Stopped(
+                    "failed",
+                    f"A model did not load within {LOAD_S:g} seconds.",
+                    {"error_kind": "load_failed"},
+                )
             if cancelled.wait(LOAD_POLL_S):
                 raise Stopped("cancelled")
 
@@ -268,7 +298,8 @@ def run(params: dict[str, Any], ctx) -> dict[str, Any]:
         if params["final"] and broken:
             raise Stopped(
                 "failed",
-                f"Cannot start a final exam while {len(broken)} round file(s) cannot be read.",
+                f"Cannot start a final test while {len(broken)} round file(s) cannot be read.",
+                {"error_kind": "other"},
             )
         used = _used_final_seeds(existing) if params["final"] else set()
         wanted = params["places"]
@@ -304,14 +335,19 @@ def run(params: dict[str, Any], ctx) -> dict[str, Any]:
             names={entry["id"]: entry["name"] for entry, _ in manifests},
             places=list(range(1, wanted + 1)),
         )
+        start_area = evaluation.scene_start_area(params["scene"], file)
         round_ = evaluation.create(
             spec,
             seeds=chosen_seeds,
             answer_ms=round(EXAM_ANSWER_S * 1000, 1),
             job=ctx.record["id"],
             final=params["final"],
+            max_speed=params.get("max_speed"),
+            joint_margin_deg=params.get("joint_margin_deg"),
+            start_area=start_area,
+            training_exam_seeds=params.get("training_exam_seeds"),
         )
-        ctx.log(f"exam round {round_.id}: {total} tries on {params['scene']}")
+        ctx.log(f"simulation test round {round_.id}: {total} tries on {params['scene']}")
 
         for item in round_.plan:
             fraction = done / total
@@ -337,25 +373,42 @@ def run(params: dict[str, Any], ctx) -> dict[str, Any]:
         return result
     except Stopped as exc:
         _close_round_safely(round_)
+        kind = (
+            "cancelled"
+            if exc.state == "cancelled"
+            else (exc.result.get("error_kind") if isinstance(exc.result, dict) else None) or "other"
+        )
         if round_ is not None:
             result, summary = _summary(evaluation.read(round_.id), done, total)
             detail = " ".join(filter(None, (str(exc), summary)))
-            raise Stopped(exc.state, detail, result) from None
-        raise
-    except (ModelFailed, ValueError, RuntimeError) as exc:
+            raise Stopped(exc.state, detail, {**result, "error_kind": kind}) from None
+        raise Stopped(exc.state, str(exc), {"error_kind": kind}) from None
+    except ModelFailed as exc:
         _close_round_safely(round_)
         if round_ is not None:
             result, summary = _summary(evaluation.read(round_.id), done, total)
             detail = " ".join(filter(None, (str(exc), summary)))
-            raise Stopped("failed", detail, result) from None
-        raise Stopped("failed", str(exc) or type(exc).__name__) from None
+            raise Stopped("failed", detail, {**result, "error_kind": "model_stopped"}) from None
+        raise Stopped(
+            "failed", str(exc) or type(exc).__name__, {"error_kind": "model_stopped"}
+        ) from None
+    except (ValueError, RuntimeError) as exc:
+        _close_round_safely(round_)
+        if round_ is not None:
+            result, summary = _summary(evaluation.read(round_.id), done, total)
+            detail = " ".join(filter(None, (str(exc), summary)))
+            raise Stopped("failed", detail, {**result, "error_kind": "other"}) from None
+        raise Stopped("failed", str(exc) or type(exc).__name__, {"error_kind": "other"}) from None
     except BaseException:
         _close_round_safely(round_)
         raise
     finally:
         _close_round_safely(round_)
         if exam is not None:
-            exam.close()
+            try:
+                exam.close()
+            except Exception:  # noqa: BLE001
+                log.exception("could not close simulation test renderer")
         for model in models.values():
             with contextlib.suppress(Exception):
                 model.client.close()

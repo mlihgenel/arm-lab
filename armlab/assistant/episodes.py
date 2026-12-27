@@ -30,6 +30,12 @@ RESULTS = {
     "sim_generate": ("name", "episodes", "tries", "refused"),
     "sim_exam": ("round", "done", "total"),
 }
+EXAM_MESSAGES = {
+    "load_failed": "The model could not be loaded. Check Activity for details.",
+    "model_stopped": "The model stopped during the test. Check Activity for details.",
+    "cancelled": "The test was cancelled. Check Activity for details.",
+    "other": "The test failed. Check Activity for details.",
+}
 
 
 class _Args(BaseModel):
@@ -120,9 +126,29 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         }
         if (fields := RESULTS.get(kind)) is not None:
             result = record["result"] if isinstance(record["result"], dict) else {}
-            message = record["message"]
-            if isinstance(message, str):
-                message = mask_job(message, record, jobs.store.folder)
+            if kind == "sim_exam":
+                state = record["state"]
+                if state == "done":
+                    done, total = result.get("done"), result.get("total")
+                    message = (
+                        f"{done} of {total} tries"
+                        if isinstance(done, int) and isinstance(total, int)
+                        else None
+                    )
+                elif state == "cancelled":
+                    message = EXAM_MESSAGES["cancelled"]
+                elif state in ("failed", "lost"):
+                    error_kind = result.get("error_kind")
+                    message = EXAM_MESSAGES.get(
+                        error_kind if isinstance(error_kind, str) else "",
+                        EXAM_MESSAGES["other"],
+                    )
+                else:
+                    message = None
+            else:
+                message = record["message"]
+                if isinstance(message, str):
+                    message = mask_job(message, record, jobs.store.folder)
             told |= {
                 "dataset": record["dataset"],
                 "message": message,

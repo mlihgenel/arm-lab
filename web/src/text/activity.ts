@@ -18,7 +18,7 @@ export const activityText = {
     delete_episodes: "Delete episodes",
     merge_datasets: "Merge datasets",
     sim_generate: "Generate episodes",
-    sim_exam: "Simulation exam",
+    sim_exam: "Simulation test",
     hub_push: "Upload to Hugging Face",
     ssh_send: "Copy over SSH",
     import_folder: "Add dataset",

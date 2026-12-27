@@ -37,8 +37,8 @@ Examples of issues that belong in private security reports:
 - A suggestion of an AI app starting a training, or getting its approval, without a person
 - An AI app writing into a dataset that is there already (it can only make new simulated ones, at most
   100 episodes with one call), or reading folders, destinations or approvals of a job
-- An AI app starting more than one simulated exam at a time, choosing exam seeds, running a final
-  exam, or reading raw exam seeds or file paths from job or round results
+- An AI app starting more than one simulated test at a time, choosing test seeds, running a final
+  test, or reading raw test seeds or file paths from job or round results
 - An AI app moving a real arm in any way, or the simulated one while no person allows it in the panel
 - Unintended arm motion, emergency-stop (`ESTOP`) bypass, or safety-guard regressions
 

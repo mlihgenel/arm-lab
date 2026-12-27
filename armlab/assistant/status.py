@@ -136,7 +136,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             "lab_overview",
             "What this lab has: how many datasets, recorded episodes, trained models that are "
             "ready and simulated scenes, what is running now, and the free disk space. Background "
-            "episode generation and simulation exams do not move the arm on Operate.",
+            "episode generation and simulation tests do not move the arm on Operate.",
             NoArgs,
             "look",
             lab_overview,
