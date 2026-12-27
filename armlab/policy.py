@@ -298,6 +298,7 @@ class PolicyRun:
         now: float,
         trial: str | None = None,
         scene_seed: int | None = None,
+        clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
         self.trial = trial  # for which try of an evaluation round
@@ -307,6 +308,7 @@ class PolicyRun:
         self.began: float | None = None  # when the first plan came
         self.ended: Literal["time", "problem"] | None = None
         self.problem: str | None = None
+        self._clock = clock
         self._t0 = self._last = now
         self._sent = dict(position)
         self._asked_at = -float("inf")
@@ -357,7 +359,7 @@ class PolicyRun:
         return limit_step(self._sent, wanted, self.max_speed * dt)
 
     def _look(self, observe: Callable[[], dict[str, Any]]) -> None:
-        at = time.perf_counter()
+        at = self._clock()
         try:
             observation = observe()
         except TimeoutError as exc:  # the plan at hand goes on; the next tick tries again

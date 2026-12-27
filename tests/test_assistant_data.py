@@ -433,6 +433,7 @@ def test_a_blind_round_names_no_model_and_no_result(lab):
         "id": round_.id,
         "title": "A or B",
         "arm": "real",
+        "by": "person",
         "created_at": round_.created_at,
         "blind": True,
         "left": 5,

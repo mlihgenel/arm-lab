@@ -134,6 +134,9 @@ export function JobDetail({ job }: { job: JobRow }) {
         {href && (
           <a href={href}>{words.openDataset}</a>
         )}
+        {job.round && (
+          <a href={`#/run/round/${encodeURIComponent(job.round)}`}>{words.openResults}</a>
+        )}
         {job.revision && (
           <span className={css.commit}>
             <span>{words.revisionLabel}</span>

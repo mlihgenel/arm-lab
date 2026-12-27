@@ -25,6 +25,7 @@ export interface JobRow {
   phase: string | null;
   message: string | null;
   revision?: string | null;
+  round?: string | null;
   dataset_id?: string | null;
   sources?: string[] | null;
   created_at?: string | null;

@@ -202,17 +202,19 @@ def _tries(tries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _round(round_: evaluation.Round) -> dict[str, Any]:
     known = evaluation.counted(round_)
-    about = {
+    about: dict[str, Any] = {
         "id": round_.id,
         "title": round_.title,
         "arm": round_.target,
+        "by": round_.by,
         "created_at": round_.created_at,
     }
     if evaluation.results(round_) is None:
         left = len(round_.plan) - len(known)
         return {**about, "blind": True, "left": left, "note": BLIND}
     found, names = evaluation.report(round_), round_.names
-    compared = found["compare"]
+    unfinished_exam = round_.by == "exam" and found["left"] > 0
+    compared = None if unfinished_exam else found["compare"]
     failed = [
         {
             "name": names[item.model],
@@ -223,23 +225,57 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
         for item in round_.plan
         if item.n in known and not known[item.n].worked
     ]
+    extra: dict[str, Any] = {}
+    if round_.by == "exam":
+        extra["final"] = round_.final
+        extra["answer_ms"] = round_.answer_ms
+        if round_.scene is not None:
+            extra["scene"] = round_.scene.name
+    area_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
+    if round_.start_area is not None:
+        x_bounds, y_bounds = round_.start_area
+        fixed_start = x_bounds[0] == x_bounds[1] and y_bounds[0] == y_bounds[1]
+        has_start_at = any(t.start_at is not None for t in known.values())
+        if fixed_start:
+            extra["fixed_start"] = True
+            extra["note"] = "The object always begins in the same place."
+        elif has_start_at:
+            extra["fixed_start"] = False
+            area_bounds = (x_bounds, y_bounds)
+    model_rows = []
+    for row in found["models"]:
+        entry: dict[str, Any] = {
+            "model": row["model"],
+            "name": names[row["model"]],
+            "worked": row["worked"],
+            "total": row["total"],
+            "between_percent": _between(row["low"], row["high"]),
+            "why_not": row["why"],
+        }
+        if round_.by != "exam":
+            entry["median_seconds"] = row["median_s"]
+        if area_bounds is not None:
+            entry["areas"] = evaluation.by_area(
+                round_, area_bounds[0], area_bounds[1], model=row["model"]
+            )
+        if round_.by == "exam":
+            seen = (round_.training_exam_seeds or {}).get(row["model"])
+            entry["training_test_places"] = seen
+            if seen is None:
+                entry["training_test_note"] = "Training data was not checked for test-range places."
+            elif seen > 0:
+                entry["training_test_note"] = (
+                    f"{seen} training episode(s) used places from the test range."
+                )
+        model_rows.append(entry)
     return {
         **about,
         "blind": False,
         "left": found["left"],
+        "finished": found["left"] == 0,
         "few": found["few"],
-        "models": [
-            {
-                "model": row["model"],
-                "name": names[row["model"]],
-                "worked": row["worked"],
-                "total": row["total"],
-                "between_percent": _between(row["low"], row["high"]),
-                "median_seconds": row["median_s"],
-                "why_not": row["why"],
-            }
-            for row in found["models"]
-        ],
+        **extra,
+        "models": model_rows,
         "failed": failed[:MOST_FAILED],
         "compared": compared
         and {
@@ -479,11 +515,12 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         ),
         look(
             "model_results",
-            "How often each trained model worked, and the rounds of tries that compare models, "
-            "with what failed, at which place and why (reach, grip, drop, miss, help, other). "
-            "between_percent is where the true rate probably lies. few: too few tries for a firm "
-            f"statement (less than {evaluation.FEW}). chance_percent: how often a difference like "
-            "this comes about by luck.",
+            "How often each trained model worked in a person's tries, and the rounds of tries "
+            "(by person or automatic simulation exam), with what failed, at which place, by area "
+            "of the start space, and why (reach, grip, drop, miss, help, other). between_percent "
+            "is where the true rate probably lies. few: too few tries for a firm statement (less "
+            f"than {evaluation.FEW}). chance_percent: how often a difference like this comes "
+            "about by luck. Simulated exams say nothing about the real arm.",
             NoArgs,
             model_results,
         ),

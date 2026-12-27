@@ -27,3 +27,9 @@
 .rounds a { display: flex; flex-direction: column; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--ink); font-size: 13px; line-height: 18px; text-decoration: none; overflow-wrap: anywhere; }
 .rounds a:hover { border-color: var(--ink); }
 .rounds span { color: var(--muted); }
+
+.areaTable { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+.areaTable th, .areaTable td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.areaTable thead th { color: var(--muted); font-weight: 600; }
+.areaTable tbody th { color: var(--muted); font-weight: 500; }
+.areaTable td { font-family: var(--mono); }
