@@ -18,7 +18,7 @@ from starlette.background import BackgroundTask
 
 from armlab import paths
 from armlab.agent.runtime import AgentRuntime
-from armlab.assistant import data, instructions, looks, moves, proposals, scenes, status
+from armlab.assistant import data, episodes, instructions, looks, moves, proposals, scenes, status
 from armlab.assistant.calls import CallLog, Limits
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool
@@ -70,6 +70,7 @@ def make_tools(
         *moves.tools(runtime, jobs, planner),
         *data.tools(runtime, jobs, merger),
         *looks.tools(runtime, stills),
+        *episodes.tools(runtime, jobs),
         *proposals.tools(box),
     ]
 
@@ -208,6 +209,7 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         name = body.get("name")
         if not isinstance(name, str):
             return _refuse("The name of a tool is missing.", 400)
+        episodes.port.set(request.scope["server"][1])
         return await here.call(request, name, body.get("arguments", {}))
 
     @app.get("/api/assistant/keys")

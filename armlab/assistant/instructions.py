@@ -58,6 +58,8 @@ not clear which is better.
 """
 
 SUGGESTING = """\
+- episodes_generate makes a new dataset of a simulated scene without a person. Say how many you \
+make and why. Such a dataset says nothing about the real arm.
 - For a large dataset, look at episodes in batches and use propose_labels to leave what you saw \
 when the key may suggest labels.
 - You start no training. When one makes sense, leave a suggestion with propose_training: say what \

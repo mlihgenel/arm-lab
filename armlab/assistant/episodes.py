@@ -1,0 +1,129 @@
+"""Datasets that nobody has to record: the simulated arm does the task of a scene by itself, in a
+job of the background. It does not move the arm on Operate."""
+
+from __future__ import annotations
+
+from contextvars import ContextVar
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.registry import Answer, Tool, ToolError
+from armlab.jobs import DatasetBusy
+from armlab.jobs.manager import JobManager, Refused
+from armlab.sim.scenebuild import Area
+from armlab.web import simepisodes
+
+MOST = 100  # with one call
+port: ContextVar[int] = ContextVar("port")  # where the agent that was asked listens
+NO_JOBS = "This agent runs no jobs. A person has to start arm-lab as usual."
+NO_JOB = "There is no such job. arm_status names what is running."
+NOTE = (
+    "It works in the background and waits while an arm is connected. Tell the person that it "
+    "began, and ask job_read later: an episode takes some 10 seconds."
+)
+# What may be told of the result of each kind. Others only say how far they are: in them stand
+# folders, destinations and approvals.
+RESULTS = {"sim_generate": ("name", "episodes", "tries", "refused", "message")}
+
+
+class _Args(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Part(_Args):
+    x: tuple[float, float] = Field(description="From and to, in metres ahead of the arm.")
+    y: tuple[float, float] = Field(description="From and to, in metres; left of the arm is plus.")
+
+
+class Make(_Args):
+    scene: str = Field(description="As scene_list names it.")
+    name: str = Field(description="Of the new dataset: 1 to 64 of a-z, 0-9, - and _.")
+    episodes: int = Field(ge=1, le=MOST)
+    variation: Literal["place", "look", "all"] = Field(
+        "all",
+        description="What differs: places and speed; also camera, light and colours; also "
+        "friction and weight.",
+    )
+    area: Part | None = Field(
+        None,
+        description="Only for a scene of a person: the object begins in this part of its start "
+        "area, for example where a model fails.",
+    )
+
+
+class Job(_Args):
+    job: str = Field(description="As episodes_generate gave it.")
+
+
+def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
+    def make(args: Make) -> Answer:
+        if jobs is None:
+            raise ToolError(NO_JOBS)
+        area = None if args.area is None else Area(args.area.x, args.area.y)
+        try:
+            record = simepisodes.start(
+                runtime,
+                jobs,
+                port.get(),
+                name=args.name,
+                scene=args.scene,
+                episodes=args.episodes,
+                variation=args.variation,
+                area=area,
+            )
+        except (
+            simepisodes.Missing, ValueError, OSError, Refused, DatasetBusy, RuntimeConflict
+        ) as exc:  # fmt: skip
+            raise ToolError(str(exc)) from None
+        return Answer(
+            {"job": record["id"], "episodes": args.episodes, "note": NOTE},
+            link=f"/#/activity/{record['id']}",
+            note=f'{args.episodes} episodes of "{args.scene}" as "{args.name}"',
+        )
+
+    def read(args: Job) -> Answer:
+        if jobs is None:
+            raise ToolError(NO_JOBS)
+        try:
+            record = jobs.store.get(args.job)
+        except KeyError:
+            raise ToolError(NO_JOB) from None
+        kind = record["kind"]
+        told: dict[str, Any] = {
+            "job": record["id"],
+            "kind": kind,
+            "state": record["state"],
+            "phase": record["phase"],
+            "progress": record["progress"],
+        }
+        if (fields := RESULTS.get(kind)) is not None:
+            result = record["result"] if isinstance(record["result"], dict) else {}
+            told |= {
+                "dataset": record["dataset"],
+                "message": record["message"],
+                "result": {key: result[key] for key in fields if key in result} or None,
+            }
+        return Answer(told, link=f"/#/activity/{record['id']}")
+
+    return [
+        Tool(
+            "episodes_generate",
+            "Have the simulated arm do the task of a scene by itself, again and again, and record "
+            "it as a new dataset. Only episodes that work are kept. Check the scene first. It "
+            "answers at once with a job.",
+            Make,
+            "act",
+            make,
+            read_only=False,
+        ),
+        Tool(
+            "job_read",
+            "How far a job is: queued, running, done, failed, cancelled or lost. For made episodes "
+            "also how many tries were kept and why others were not.",
+            Job,
+            "look",
+            read,
+        ),
+    ]

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import random
+import re
+from pathlib import Path
 from typing import Any
 
 from armlab import dataset_import, paths
@@ -18,6 +21,13 @@ from armlab.sim.scenestore import SceneNotFound, SceneStore
 
 class Missing(RuntimeError):
     """Something has to be installed first; the message says how."""
+
+
+def _free(root: Path, name: str) -> str:
+    base = re.sub(r"-\d+$", "", name)[:58]
+    return next(
+        wanted for n in itertools.count(2) if not (root / (wanted := f"{base}-{n}")).exists()
+    )
 
 
 def start(
@@ -56,11 +66,12 @@ def start(
         device = getattr(worker, "device", None)
         if device is None:
             raise RuntimeConflict("Choose a device first.")
+        device = device if device.is_sim else sim_variant(device)
         entry = runtime.entry
         turn = settings.load(None if entry is None else paths.sim_settings_file(entry))
         try:
             params = sim_generate.request(
-                device if device.is_sim else sim_variant(device),
+                device,
                 name=name,
                 scene=scene,
                 file=file,
@@ -73,8 +84,9 @@ def start(
             )
         except ValueError as exc:
             if str(exc) == dataset_import.TAKEN:
+                root = Path(device.datasets.write_root).expanduser()
                 raise Refused(
-                    f'There is a dataset "{name}" already. Choose another name.'
+                    f'There is a dataset "{name}" already. "{_free(root, name)}" is free.'
                 ) from None
             raise
         return jobs.submit("sim_generate", name, params)

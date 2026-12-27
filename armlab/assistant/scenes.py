@@ -183,7 +183,8 @@ STEPS = [
     "Tell the person when you changed something that they asked for, such as a size, and why.",
     "Save it with scene_save under a new name; a key that may only look cannot. Ask before you "
     "replace a scene that is there.",
-    "Say where it is: the person chooses it on the Operate page and records with the leader arm.",
+    "Say where it is: the person chooses it on the Operate page and records with the leader arm, "
+    "or the simulated arm makes episodes by itself: Make episodes on the Scenes page.",
 ]
 CHECK_SAYS = {
     "overlap": "Things stand in each other, over the edge, or where the arm rests. Move the "

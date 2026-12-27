@@ -35,6 +35,8 @@ Examples of issues that belong in private security reports:
   a dataset is expected; that arm-lab then lets it do harm is a vulnerability
 - Recorded pictures reaching an AI app without the separate pictures permission
 - A suggestion of an AI app starting a training, or getting its approval, without a person
+- An AI app writing into a dataset that is there already (it can only make new simulated ones, at most
+  100 episodes with one call), or reading folders, destinations or approvals of a job
 - An AI app moving a real arm in any way, or the simulated one while no person allows it in the panel
 - Unintended arm motion, emergency-stop (`ESTOP`) bypass, or safety-guard regressions
 

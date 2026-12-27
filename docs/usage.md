@@ -859,6 +859,7 @@ version**.
 | Stop the arm (**Stop**, not the E-STOP) | Move single joints, or the simulated arm when you did not allow it |
 | Move the simulated arm while you allow it | |
 | Suggest a training or episodes to look at, for you to decide | |
+| Make new datasets of simulated episodes | |
 
 What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
 numbers, the notes of your tries, the log of a training when it asks for it, and pictures of the simulation.
@@ -929,8 +930,13 @@ saw. Find the suggestions on **Home**, under **Training**, and on the episodes t
 the dataset, delete takes or start training. The app can be wrong, so check some of the episodes
 it calls completed too. You decide. **Dismiss** removes the suggestions and their episode marks.
 
-New scenes are recorded with the leader arm. [Making episodes without a person](#make-episodes-without-a-person)
-works only in the built-in scenes.
+### Have it make episodes in the simulation
+
+*"Make 50 episodes of the red cube scene."* *"Make 30 more where the cube starts on the left."*
+
+An app with **Look and act** can start [making episodes](#make-episodes-without-a-person) as a new dataset,
+at most 100 at a time, in the whole start area of a scene or in a part of it. It never adds to a dataset that
+is there. The job is under **Activity**, where you can cancel it, and waits while an arm is connected.
 
 ## Measuring control-loop timing (`armlab benchmark`)
 
