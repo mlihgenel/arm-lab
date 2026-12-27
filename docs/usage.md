@@ -832,6 +832,10 @@ arm-lab needs no key of an AI company for this, and nothing happens unless you a
 2. Copy the command for your app and run it on the computer where the app is. It needs
    [uv](https://docs.astral.sh/uv/). With an arm on another computer, `armlab connect` has to stay open,
    and the command names the address of its tunnel.
+   **Claude Desktop** has no command: in the app open **Settings → Developer → Edit Config**, put the
+   `arm-lab` entry into `mcpServers` of that file, beside what is there already, then quit the app and open
+   it again. When it says that the server could not start, write the full path of `uvx` in place of `uvx`:
+   `which uvx` in a terminal shows it (on Windows `where uvx`).
 3. Ask something. The scene that it saves is on the **Scenes** page with the name of the app, and you
    choose it on the **Operate** page.
 

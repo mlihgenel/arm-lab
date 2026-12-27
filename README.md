@@ -93,6 +93,24 @@ is on every page, and the Space key presses it.
 
 [docs/usage.md](docs/usage.md) describes every page. Much of it works in the terminal too: `armlab --help`.
 
+## Ask Claude or Codex about it
+
+Connect the AI app that you already use, through [MCP](https://modelcontextprotocol.io): Claude Code, Claude
+Desktop or Codex. Then ask it, for example:
+
+- *"Build a table with a small hammer and a tray, the hammer goes into the tray."* It checks that the arm can do
+  it, corrects what does not fit, and saves the scene.
+- *"Put the cube in the bin."* The simulated arm does it, once you allow that on **Operate**, and **Stop** ends it.
+- *"Is this dataset ready to train? Which model is better?"* It reads your datasets, trainings and results, and can
+  leave a suggestion for you to decide.
+
+Open **Settings → AI apps**, press **Make a key**, and run the command that is shown there. You need
+[uv](https://docs.astral.sh/uv/).
+
+**An app never moves a real arm.** It cannot delete, upload, change settings or spend money either. What it reads
+goes to the company behind the app; camera pictures and recorded videos never do.
+[How to connect it, and what it can do](docs/usage.md#connect-an-ai-app).
+
 ## With real arms
 
 Add LeRobot and PyTorch to the same folder, and open the panel again. In all that is a download of
@@ -151,6 +169,7 @@ a one-time link. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 - [Install](docs/install.md): every system, existing LeRobot environments, Jetson, calibration
 - [Usage](docs/usage.md): every page, recording, simulation, training, running models
+- [AI apps](docs/usage.md#connect-an-ai-app): connect Claude or Codex; the [MCP server](mcp-bridge/README.md) behind it
 - [Remote devices](docs/remote.md): SSH, starting at boot
 - [Configuration](docs/configuration.md): device files, safety limits, scenes
 - [Architecture](docs/architecture.md) and [protocol](docs/protocol.md): how it works inside
