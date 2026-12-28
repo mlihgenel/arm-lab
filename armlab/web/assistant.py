@@ -32,8 +32,11 @@ from armlab.assistant import (
 from armlab.assistant.calls import CallLog, Limits
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool
+from armlab.assistant.room import Room
 from armlab.jobs.manager import JobManager
+from armlab.protocol import Command, CommandType
 from armlab.stills import Stills
+from armlab.web import chat
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
 
@@ -44,6 +47,7 @@ PATHS = frozenset({TOOLS, CALL})
 _NO_STORE = {"Cache-Control": "no-store"}
 GONE = "The app went away, so it was ended."
 DELETED = "Its key was deleted, so it was ended."
+NO_TURN = "The person stopped this, or its turn is over."
 NO_KEY = "This key does not work here. A person can make one in the panel, under Settings, AI apps."
 
 
@@ -121,11 +125,20 @@ class Assistant:
         self.registry = Registry(
             make_tools(runtime, jobs, scene_check, planner, merger, self.proposals, stills)
         )
+
+        async def stop_arm() -> None:
+            await asyncio.wait_for(
+                asyncio.wrap_future(runtime.request_stop(Command(type=CommandType.STOP).id)), 5
+            )
+
+        stops = lambda: runtime.snapshot().stops  # noqa: E731
+        self.room = Room(folder, self.keys, self.registry, stops, stop_arm)
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
         self._told: set[str] = set()  # keys whose too many calls are noted already
 
     def close(self) -> None:
+        self.room.close()
         for check in self._checks:
             check.close()
 
@@ -151,8 +164,26 @@ class Assistant:
         there = await anyio.to_thread.run_sync(self.keys.still_there, key, limiter=self._reader)
         return None if there else _refuse(NO_KEY, 401)
 
-    async def call(self, request: Request, name: str, arguments: Any) -> Response:
+    async def call(self, request: Request, body: dict[str, Any]) -> Response:
         key: Key = request.state.assistant_key
+        name, arguments = body["name"], body.get("arguments", {})
+        if key.via != "panel":
+            return await self._call(request, key, name, arguments)
+        step = self.room.enter(name, arguments, body.get("seq"))
+        if step is None:
+            return _refuse(NO_TURN, 409)
+        outcome = None
+        try:
+            reply = await self._call(request, key, name, arguments)
+            if isinstance(reply, _Answered):
+                outcome = reply.outcome
+            else:
+                outcome = Outcome(json.loads(reply.body), "")
+            return reply
+        finally:
+            self.room.leave(step, outcome)
+
+    async def _call(self, request: Request, key: Key, name: str, arguments: Any) -> Response:
         tool = self.registry.tools.get(name)
         if tool is not None and tool.unlimited:  # Stop waits for nothing, not even for the disk
             return self._answer(key, name, await self.registry.call(name, arguments, key))
@@ -188,7 +219,13 @@ class Assistant:
     def _answer(self, key: Key, tool: str, outcome: Outcome) -> Response:
         ok = outcome.reply["ok"]
         noted = BackgroundTask(self.calls.add, key, tool, ok, outcome.note)  # after the answer
-        return JSONResponse(outcome.reply, headers=_NO_STORE, background=noted)
+        return _Answered(outcome, noted)
+
+
+class _Answered(JSONResponse):
+    def __init__(self, outcome: Outcome, background: BackgroundTask) -> None:
+        super().__init__(outcome.reply, headers=_NO_STORE, background=background)
+        self.outcome = outcome
 
 
 def _named(tool: Tool | None) -> str:
@@ -221,7 +258,7 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         if not isinstance(name, str):
             return _refuse("The name of a tool is missing.", 400)
         episodes.port.set(request.scope["server"][1])
-        return await here.call(request, name, body.get("arguments", {}))
+        return await here.call(request, body)
 
     @app.get("/api/assistant/keys")
     async def assistant_keys() -> JSONResponse:
@@ -291,4 +328,5 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
             return _refuse(why, 500)
         return _reply({"ok": True}) if gone else _refuse("It is no longer there.", 404)
 
+    chat.add_routes(app, here.room, _object, _reply)
     return here

@@ -59,8 +59,7 @@ def _is_sum(value: Any) -> bool:
 
 class Ledger:
     """One JSON object on each line: ``{t, id, usd}``. A later line with the same id corrects the
-    sum, not the time. It is written before the request goes: what cannot be written costs nothing,
-    because nothing is asked then (``OSError``)."""
+    sum, not the time. When it cannot be written (``OSError``) the turn has to end."""
 
     def __init__(self, file: Path, clock: Callable[[], float] = time.time) -> None:
         self.file, self._clock = file, clock

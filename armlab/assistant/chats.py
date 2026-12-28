@@ -68,8 +68,10 @@ class Chats:
         items: list[dict[str, Any]],
         messages: list[dict[str, Any]],
         context: int,
+        error: str | None = None,
     ) -> None:
-        about = {"how": how, "items": items, "messages": messages, "context": context}
+        about = {"how": how, "error": error, "items": items}
+        about |= {"messages": messages, "context": context}
         self._add(chat, {"kind": "ended", "turn": turn, **about})
 
     def decided(self, chat: str, card: str, outcome: Outcome, job: str | None) -> bool:
@@ -142,10 +144,12 @@ class Chats:
 def _take(chat: Chat, row: dict[str, Any]) -> None:
     if row["kind"] == "said":
         turn = {"id": row["turn"], "text": row["text"], "t": row["t"]}
-        chat.turns.append({**turn, "how": "failed", "items": []})  # until its end is read
+        chat.turns.append(
+            {**turn, "how": "failed", "error": None, "items": []}
+        )  # until its end is read
     elif row["kind"] == "ended":
         turn = next(turn for turn in reversed(chat.turns) if turn["id"] == row["turn"])
-        turn.update(how=row["how"], items=row["items"])
+        turn.update(how=row["how"], error=row["error"], items=row["items"])
         chat.messages.extend(row["messages"])
         chat.context = row["context"] or chat.context
         for item in row["items"]:

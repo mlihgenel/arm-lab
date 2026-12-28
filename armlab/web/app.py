@@ -84,7 +84,7 @@ from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import assistant, episodes, live, page, simepisodes, simexam
+from armlab.web import assistant, chat, episodes, live, page, simepisodes, simexam
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -2328,6 +2328,21 @@ def create_app(
         await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
         await live.serve_live(ws, runtime, allowed=allowed)
 
+    @app.websocket("/ws/chat")
+    async def chat_endpoint(ws: WebSocket) -> None:
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
+            return
+        tab, token = entry
+
+        def allowed() -> bool:
+            return sessions is None or (
+                tab is not None and sessions.tab(token, tab.browser) is not None
+            )
+
+        await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
+        await chat.serve_chat(ws, app.state.assistant.room, allowed)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         nonlocal clients
@@ -2462,6 +2477,7 @@ def create_app(
                 "/api/cmd",
                 "/api/estop",
                 "/api/stop",
+                "/api/chat/stop",
                 "/api/session/take",
                 "/api/doctor",
             ):
