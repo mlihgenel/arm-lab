@@ -323,11 +323,11 @@ def test_the_new_shapes_can_be_lifted(shape):
     assert not problems(change)
 
 
-def test_what_is_too_flat_is_told_to_be_higher():
-    found = problems(custom([{**BAR, "size": [0.05, 0.016, 0.003]}]))
-    assert "higher" in found[("grip", "block")]["message"]
-    wide = problems(block(size=[0.10, 0.10, 0.04]))
-    assert "narrower" in wide[("grip", "block")]["message"]
+def test_the_flattest_object_can_be_lifted_and_a_wide_one_is_told_to_be_narrower():
+    assert not problems(custom([{**BAR, "size": [0.05, 0.016, 0.003]}]))
+    for height in (0.04, 0.005):
+        wide = problems(custom([{**BAR, "size": [0.10, 0.10, height]}]))
+        assert "narrower" in wide[("grip", "block")]["message"], height
 
 
 def test_parts_that_do_not_touch_are_named_and_do_not_block():

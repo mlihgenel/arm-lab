@@ -180,8 +180,7 @@ class Exam:
 
         xml = self.setup.xml(0, max_w, max_h)
         self.model = m = mujoco.MjModel.from_xml_string(xml)
-        gripper = m.body("gripper").id
-        m.body_quat[gripper] = _scene.turned(m.body_quat[gripper].copy(), gripper_turn)
+        _scene.turn_gripper(m, m.body("gripper").quat.copy(), gripper_turn)
         self.data = mujoco.MjData(m)
         self._probe = mujoco.MjData(m)
         self._drawn = mujoco.MjData(m)
@@ -200,6 +199,7 @@ class Exam:
         self._target_qvel = int(joint.dofadr[0])
         self._is_target = m.geom_bodyid == m.jnt_bodyid[joint.id]
         self._box = self.setup.success(m)
+        self._risen: dict[tuple[float, ...], np.ndarray] = {}  # by start pose
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
 
     def close(self) -> None:
@@ -223,14 +223,24 @@ class Exam:
     def _to_radians(self, positions: Positions) -> list[float]:
         return [units.to_radians(j, positions[j], self._radians[j]) for j in JOINTS]
 
-    def _is_free(self, start: Positions, seed: int) -> bool:
+    def _start(self, start: Positions) -> None:
+        """Only the arm, where the model wants to begin, but not in the table."""
         m, d = self.model, self.data
-        mujoco.mj_resetData(m, d)
         clipped, _ = clip(start, self.limits)
-        d.qpos[self._qpos] = self._to_radians(clipped)
+        key = tuple(clipped[j] for j in JOINTS)
+        mujoco.mj_resetData(m, d)
+        if key not in self._risen:
+            d.qpos[self._qpos] = self._to_radians(clipped)
+            _scene.rise_from_table(m, d, self._box._arm, SETTLE_S)
+            self._risen[key] = d.qpos[self._qpos].copy()
+            mujoco.mj_resetData(m, d)
+        d.qpos[self._qpos] = self._risen[key]
         _scene.hold(m, d)
         mujoco.mj_forward(m, d)
-        return self.setup.reset(m, d, self._probe, seed) == seed
+
+    def _is_free(self, start: Positions, seed: int) -> bool:
+        self._start(start)
+        return self.setup.reset(self.model, self.data, self._probe, seed) == seed
 
     def places(self, starts: list[Positions], seeds: Iterable[int], count: int) -> list[int]:
         """Choose ``count`` seeds whose place is free for every model's start pose."""
@@ -248,11 +258,7 @@ class Exam:
     def begun(self, start: Positions, seed: int) -> Begun:
         """Reset to ``start`` and ``seed`` cleanly and settle; return arm joints and target pose."""
         m, d = self.model, self.data
-        mujoco.mj_resetData(m, d)
-        clipped, _ = clip(start, self.limits)
-        d.qpos[self._qpos] = self._to_radians(clipped)
-        _scene.hold(m, d)
-        mujoco.mj_forward(m, d)
+        self._start(start)
         used = self.setup.reset(m, d, self._probe, seed)
         if used != seed:
             raise ValueError("the place is not free for the model's start pose")
@@ -324,15 +330,8 @@ class Exam:
     ) -> tuple[bool, float, float]:
         m, d = self.model, self.data
         mujoco.mj_step(m, d)
-        broken = (
-            mujoco.mjtWarning.mjWARN_BADQPOS,
-            mujoco.mjtWarning.mjWARN_BADQVEL,
-            mujoco.mjtWarning.mjWARN_BADQACC,
-        )
-        if not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()) or any(
-            d.warning[kind].number for kind in broken
-        ):
-            raise RuntimeError("simulation became numerically unstable")
+        if _scene.is_broken(d):
+            raise _scene.Unstable
         done = self._box.update(d)
         pos = d.qpos[self._target_qpos : self._target_qpos + 3]
         dist = math.dist(pos.tolist(), start_xyz.tolist())

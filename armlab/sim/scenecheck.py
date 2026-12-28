@@ -36,12 +36,11 @@ ABOUT_REACH_M = (0.10, 0.39)
 HIGH_LEANS_DEG = (*LEANS_DEG, 60)  # above the table the hand can tip more
 IK_ERROR_M, DEPTH_M = 0.003, 0.003
 # Of the gripper's own frame: the inner side of the still finger and how far down it holds.
-FINGER_X, FINGER_Z, FREE_M = -0.0075, -0.092, 0.004
+FINGER_X, FINGER_Z, FREE_M = -0.0075, -0.092, 0.005
 LOWEST_M, PALM_M = 0.013, 0.045  # the finger tips above the table, and what fits above them
 LIFT_M = 0.08
 GRIP_PLACES = 3
 WIDEST_M = 0.085  # it lifts blocks of 0.08 m, not of 0.09 m; ``lift`` tries it for real
-FLAT_M = 0.008  # what is lower lies below the finger tips
 MOST_GRIPS, OTHER_WAY_DEG = 10, 40  # ways to hold an object of parts
 TOUCH_M = 0.0005  # parts that are not farther from each other hold together
 SIZE = (640, 480)
@@ -537,9 +536,7 @@ def check(file: SceneFile) -> dict[str, Any]:
             hint = "" if share >= REACHED else " Move the area closer or make it smaller."
             problems.append(_problem("reach", target, far + some + hint, share < REACHED))
         if good and not any(room.lift(place) for place in good[:GRIP_PLACES]):
-            flat = room.target.extent[2] < FLAT_M
-            how = f"higher, at least {FLAT_M:g}" if flat else "narrower where it is held"
-            why = f"The gripper cannot lift it. Make it {how}."
+            why = "The gripper cannot lift it. Make it narrower where it is held."
             problems.append(_problem("grip", target, why, True))
     if not room.over_container():
         problems.append(_problem("target", into, "The arm does not get over it.", True))

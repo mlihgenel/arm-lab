@@ -220,6 +220,22 @@ def test_changed_revision_refuses_to_run_without_opening_round(device, env):
     assert evaluation.rounds()[0] == []
 
 
+def test_changed_scene_id_refuses_to_run_without_opening_round(device, env, monkeypatch):
+    install_model(MODEL_A)
+    params = make_params(device, models=(MODEL_A,))
+    params["scene_id"] = "0000000000000000"
+    opened = [False]
+    monkeypatch.setattr(sim_exam, "_open_model", lambda *a, **kw: opened.__setitem__(0, True))
+
+    with pytest.raises(Stopped) as exc:
+        sim_exam.run(params, Context())
+    assert exc.value.state == "failed"
+    assert "scene" in str(exc.value).lower() and "changed" in str(exc.value).lower()
+    assert str(env) not in str(exc.value)
+    assert opened[0] is False
+    assert evaluation.rounds()[0] == []
+
+
 def test_cancel_while_loading_creates_no_round_and_closes_process(device, monkeypatch):
     install_model(MODEL_A)
     params = make_params(device, models=(MODEL_A,))

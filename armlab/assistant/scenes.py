@@ -35,7 +35,7 @@ EXAMPLE = {
             "id": "cube",
             "shape": "box",
             "size": [0.03, 0.03, 0.03],
-            "mass": 0.02,
+            "mass": 0.03,
             "color": "#e64033",
             "start": {"x": [0.16, 0.26], "y": [-0.12, 0.02], "turn": [-180, 180]},
         }
@@ -192,8 +192,8 @@ CHECK_SAYS = {
     "settle": "It moves or falls over by itself. Make it lower or wider.",
     "reach": "The arm does not get to all of the start area. Move the area into reachable_x_m and "
     "reachable_y_m, then make it smaller.",
-    "grip": "It cannot be lifted. Give it a part that is less than 0.05 wide and at least 0.008 "
-    "high, near its middle, with room beside it for the fingers.",
+    "grip": "It cannot be lifted. Give it a part that is less than 0.05 wide, near "
+    "its middle, with room beside it for the fingers.",
     "apart": "Some parts of an object do not touch the others. It does not block. Move them "
     "together, unless it is meant.",
     "target": "The arm does not get over the container. Move it closer or make it lower.",

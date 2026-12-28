@@ -24,7 +24,7 @@ from armlab.sim import scenefile
 from armlab.sim.scenefile import SceneError, SceneFile
 
 TRASH, CHECKS = ".trash", ".checks"
-CHECK_VERSION = 1  # another number when ``scenecheck`` judges differently: old answers end
+CHECK_VERSION = 2  # another number when ``scenecheck`` judges differently: old answers end
 
 
 class SceneNotFound(LookupError):

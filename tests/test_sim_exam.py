@@ -385,6 +385,7 @@ def test_begun_keeps_physics_clock_for_actuator_delay() -> None:
         probe = mujoco.MjData(ex.model)
         start, _ = clip(FOLDED, ex.limits)
         ref.qpos[ex._qpos] = ex._to_radians(start)
+        scene.rise_from_table(ex.model, ref, ex._box._arm, exam_module.SETTLE_S)
         scene.hold(ex.model, ref)
         mujoco.mj_forward(ex.model, ref)
         assert ex.setup.reset(ex.model, ref, probe, EXAM_FROM) == EXAM_FROM
