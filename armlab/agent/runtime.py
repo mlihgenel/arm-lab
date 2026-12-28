@@ -83,6 +83,7 @@ class AgentRuntime:
         self._stranded: Worker | None = None
         self._estop_pending = False
         self._generation = 0
+        self._person_stops = 0
         self._datasets_generation = 0
         self._device_revision = self._current_device_revision(entry)
         self._saved: tuple[dict, dict] | None = None
@@ -432,12 +433,21 @@ class AgentRuntime:
         """A stop that belongs to the switch itself, and does not give it up."""
         return self._safety_request(cmd_id, estop=False)
 
+    @property
+    def person_stops(self) -> int:
+        """How often a person pressed Stop or E-STOP, whatever arm or setup was open then."""
+        return self._person_stops
+
     def request_estop(self, cmd_id: str) -> Future:
+        with self._lock:
+            self._person_stops += 1
         self._switch.cancel("Emergency stop.")
         return self._safety_request(cmd_id, estop=True)
 
     def request_stop(self, cmd_id: str, *, person: bool = True) -> Future:
         """``person``: False when an AI app asked for it."""
+        with self._lock:
+            self._person_stops += person
         self._switch.cancel("Stopped.")
         return self._safety_request(cmd_id, estop=False, person=person)
 

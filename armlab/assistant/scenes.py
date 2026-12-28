@@ -14,7 +14,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab import oscompat
-from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError, caller
+from armlab.assistant.registry import Answer, Card, Changed, NoArgs, Tool, ToolError, caller
 from armlab.jobs import _file_lock
 from armlab.jobs.manager import Refused
 from armlab.sim import scene, scenefile, solids
@@ -392,6 +392,19 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
         note = "no problems" if report["ok"] else f"{blocking} to solve"
         return Answer(found, LINK, picture and ("image/jpeg", picture), f"{draft.title}: {note}")
 
+    def card(args: Save) -> Card | None:
+        if args.expected is None:
+            return None  # a new one: a scene that is there is never replaced without it
+        draft = _valid(args.scene)
+        try:
+            now = scenefile.revision(SceneStore().get(args.name))
+        except SceneError as exc:
+            raise Changed(f"{exc}. Look at scene_list.") from None
+        if now != args.expected:
+            raise Changed(f'The scene "{args.name}" was changed since you read it. Read it again.')
+        body = {"name": args.name, "scene": scenefile.content(draft), "replaces": args.expected}
+        return Card("scene_change", f'Change the scene "{args.name}"', body)
+
     def save(args: Save) -> Answer:
         draft, store = _valid(args.scene), SceneStore()
         try:
@@ -405,7 +418,8 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
                 if args.expected is None
                 else "Read it again, and ask the person before you change it."
             )
-            raise ToolError(f"{exc}. {how}") from None
+            error = ToolError if args.expected is None else Changed
+            raise error(f"{exc}. {how}") from None
         except OSError as exc:
             why = exc.strerror or "disk error"
             raise ToolError(f"The scene could not be saved: {why}.") from None
@@ -465,5 +479,6 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
             save,
             read_only=False,
             destructive=True,
+            card=card,
         ),
     ]

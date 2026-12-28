@@ -10,6 +10,7 @@ import { Button } from "../ui";
 import { Angles } from "./Angles";
 import { Arm3d } from "./Arm3d";
 import { CameraView } from "./CameraView";
+import { LastTest } from "./LastTest";
 import css from "./Stage.module.css";
 import { useCanDraw } from "./useDrawnCamera";
 import { useRendererState } from "./useRenderer";
@@ -53,11 +54,12 @@ export function Stage({ page }: { page: Page }) {
             onPointerMove={main === "3d" ? (event) => { if (event.buttons) learn(); } : undefined}>
             {main === "3d" ? <View view={main} large /> : <div className={css.clear} style={{ right: area.right }}><View view={main} large /></div>}
           </section>}
-      <div className={css.tools} style={{ top: area.top + 16, left: free.left }}>
+      <div className={css.tools} style={{ top: area.top + 16, left: free.left, right: free.right }}>
         {views.length > 1 && <Button size="s" icon={grid ? Maximize : Grid2x2} onClick={() => setGrid(!grid)}>{grid ? text.views.one : text.views.grid}</Button>}
         {both && <Button size="s" icon={Film} title={text.camera.why} onClick={() => setPrefs({ recorded: !recorded })}>{recorded ? text.camera.sharp : text.camera.recorded}</Button>}
         {!grid && (main !== "3d" ? <ViewLabel view={main} /> : drawn && <Angles />)}
         {!grid && main === "3d" && drawn && !turned && !timed && <p className={css.hint}>{matchMedia("(pointer: coarse)").matches ? text.views.hintTouch : text.views.hint}</p>}
+        {page === "operate" && !grid && main === "3d" && <LastTest />}
       </div>
     </div>
   );

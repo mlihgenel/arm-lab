@@ -6,6 +6,7 @@ import { usePanel } from "../../state/panel";
 import { useRecording } from "../../state/recording";
 import { resetTraining, useTraining, type Run } from "../../state/training";
 import { json, resetPanel, status } from "../../test/panel";
+import { card, chat, kept } from "../../test/chat";
 import { run } from "../../test/training";
 import { DialogSafety } from "../../ui";
 import { sampleDatasets } from "../datasets/fixtures";
@@ -188,4 +189,42 @@ test("New training offers uploaded datasets and models", async () => {
   expect((await screen.findByRole("link", { name: "pencil" })).getAttribute("href")).toBe("#/training/new/dataset/id-pencil");
   expect(screen.queryByRole("link", { name: "pencil-sim" })).toBeNull();
   expect(screen.getByRole("link", { name: "alice/pencil-act-r1" }).getAttribute("href")).toBe("#/training/model/m1");
+});
+
+const fromCard = "#/training/new/dataset/id-pencil/chat-c1-k1";
+const cardBody = { dataset: "pencil", dataset_id: "id-pencil", continue_from: null, steps: 40_000, batch_size: null, size: [30, 9000], reason: "Far cubes were missed." };
+const withCard = (over: object = {}) => { others["/api/chat/c1"] = () => json({ ok: true, ...chat([kept()], [card({ kind: "training", body: cardBody, ...over })]) }); };
+test("the card of a chat fills in the form, and is what is paid for", async () => {
+  withCard();
+  await open(fromCard);
+  expect(await screen.findByText(/From the chat: Far cubes were missed\. Nothing starts before you approve the price\./)).toBeTruthy();
+  await review();
+  expect(to("preview")[0]!.body).toMatchObject({ dataset_id: "id-pencil", options: { steps: 40_000 } });
+  await userEvent.click(await screen.findByRole("button", { name: "Start, at most $2.00" }));
+  await waitFor(() => expect(location.hash).toBe("#/training/run/new"));
+  expect(to("start")).toHaveLength(1);
+  expect(to("start")[0]!.body).toMatchObject({ approval: "yes-1", card: { chat: "c1", id: "k1" } }); // the agent notes it, before anything is paid
+});
+test("a card that was paid for meanwhile starts nothing, and says so", async () => {
+  withCard();
+  others["/api/training/start"] = () => json({ ok: false, code: "decided", error: "This card was decided already." }, 409);
+  await open(fromCard);
+  await review();
+  await userEvent.click(await screen.findByRole("button", { name: "Start, at most $2.00" }));
+  expect(await screen.findByText(/This card was decided already\./)).toBeTruthy();
+});
+test("a card never fills in the form of something else", async () => {
+  withCard();
+  const view = await open(fromCard);
+  expect(await screen.findByText(/From the chat/)).toBeTruthy();
+  view.unmount();
+  await open(fromCard.replace("id-pencil", "id-cups"));
+  expect(await screen.findByText("This card is no longer open. The form has the usual values.")).toBeTruthy();
+});
+test.each([["decided", { outcome: "declined" as const }], ["changed", { changed: true }], ["another kind", { kind: "exam" as const }]])("a card that is %s fills in nothing", async (_, over) => {
+  withCard(over);
+  await open(fromCard);
+  expect(await screen.findByText("This card is no longer open. The form has the usual values.")).toBeTruthy();
+  await review();
+  expect(to("preview")[0]!.body).toMatchObject({ options: { steps: 50_000 } });
 });

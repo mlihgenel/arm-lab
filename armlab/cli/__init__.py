@@ -15,6 +15,7 @@ Subcommands are small and do one thing, in the spirit of LeRobot's ``lerobot-*``
     armlab train hardware|plan|start|list|status|logs|cancel
                              train on Hugging Face Jobs (paid)
     armlab targets list|check               computers to copy to over SSH
+    armlab assistant setup|status           the assistant in the panel (paid, with your own key)
     armlab panel             print or open a one-time link to the running panel
     armlab open              choose: this computer, a remote device or the demo
     armlab connect HOST      from another computer: start the agent over SSH and tunnel to it
@@ -127,6 +128,11 @@ def _parser() -> argparse.ArgumentParser:
 
     targets.add_arguments(s)
 
+    s = sub.add_parser("assistant", help="install the assistant of the panel (paid)")
+    from armlab.cli import assistant
+
+    assistant.add_arguments(s)
+
     s = sub.add_parser("open", help="choose this computer, a remote device or the demo")
     from armlab.cli import launcher
 
@@ -216,6 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         return run(args)
     if cmd == "targets":
         from armlab.cli.targets import run
+
+        return run(args)
+    if cmd == "assistant":
+        from armlab.cli.assistant import run
 
         return run(args)
     if cmd == "open":

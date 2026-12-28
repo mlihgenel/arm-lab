@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { go } from "../../routes";
 import { dismissProposal, useAssistantList, type Proposal } from "../../state/assistant";
+import { readCard, trainingSource } from "../../state/chat";
 import { notify, usePanel, useSession } from "../../state/panel";
 import { loadDatasets, useRecording } from "../../state/recording";
 import { previewTraining, readPrices, startTraining, useModelNow, useTraining, type Plan, type Prices, type Request } from "../../state/training";
@@ -22,7 +23,9 @@ export function NewTraining({ kind, id, suggestion }: { kind?: string; id?: stri
   useEffect(() => { if (link === "open") void loadDatasets(); }, [link]);
   const known = KINDS.find((one) => one === kind);
   if (!known || !id) return <Choose />;
-  return suggestion ? <Suggested key={suggestion} kind={known} id={id} suggestion={suggestion} /> : <From key={`${known}:${id}`} kind={known} id={id} />;
+  const [, chat, card] = /^chat-(\w+)-(\w+)$/.exec(suggestion ?? "") ?? [];
+  if (chat && card) return <FromCard key={`${known}:${id}:${suggestion}`} kind={known} id={id} chat={chat} card={card} />;
+  return suggestion ? <Suggested key={`${known}:${id}:${suggestion}`} kind={known} id={id} suggestion={suggestion} /> : <From key={`${known}:${id}`} kind={known} id={id} />;
 }
 function Choose() {
   const datasets = useRecording((state) => state.datasets), loaded = useRecording((state) => state.datasetsLoaded);
@@ -45,15 +48,40 @@ function Choose() {
   );
 }
 
+/** What fills in the form. `card`: of the chat, that this pays for. `began`: what to do when it was paid for. */
+interface Suggestion extends Pick<Proposal, "steps" | "batch_size" | "dataset_id"> { card?: { chat: string; id: string }; began?: () => void }
+const isFrom = (kind: Kind, id: string, body: Proposal) => { const [one, from] = trainingSource(body); return one === kind && from === id; };
+
+/** The usual form with what stands on a card of the chat. */
+function FromCard({ kind, id, chat, card }: { kind: Kind; id: string; chat: string; card: string }) {
+  const [first, setFirst] = useState<{ suggested: Suggestion | null; reason: string } | null>(null);
+  useEffect(() => {
+    let on = true;
+    const none = () => { if (on) setFirst({ suggested: null, reason: "" }); };
+    readCard(chat, card).then((found) => {
+      if (!on) return;
+      if (!found || found.kind !== "training" || found.outcome !== null || found.changed) { none(); return; }
+      const body = found.body as unknown as Proposal, { steps, batch_size, dataset_id, reason } = body;
+      if (!isFrom(kind, id, body)) { none(); return; }
+      setFirst({ suggested: { steps, batch_size, dataset_id, card: { chat, id: card } }, reason });
+    }, none);
+    return () => { on = false; };
+  }, [kind, id, chat, card]);
+  if (!first) return <p className={css.hint} role="status">{text.training.loading}</p>;
+  const { suggested, reason } = first;
+  return <><p className={suggested ? css.hint : css.warn} role="status">{suggested ? text.chat.card.filled(reason) : text.chat.card.gone}</p>
+    <From kind={kind} id={id} suggested={suggested ?? undefined} /></>;
+}
+
 /** The usual form with what an AI app suggested. As it was opened: a newer one does not change what is typed. */
 function Suggested({ kind, id, suggestion }: { kind: Kind; id: string; suggestion: string }) {
   const { rows, failed } = useAssistantList("proposals");
   const [first, setFirst] = useState<{ found: Proposal | null } | null>(null);
-  if (!first && (rows || failed)) setFirst({ found: rows?.find((row) => row.id === suggestion && !row.problem && row.kind === "training") ?? null });
+  if (!first && (rows || failed)) setFirst({ found: rows?.find((row) => row.id === suggestion && !row.problem && row.kind === "training" && isFrom(kind, id, row)) ?? null });
   if (!first) return <p className={css.hint} role="status">{text.training.loading}</p>;
   const { found } = first;
   return <><p className={found ? css.hint : css.warn} role="status">{found ? text.assistant.suggestions.filled(found.by, found.reason) : text.assistant.suggestions.gone}</p>
-    <From kind={kind} id={id} suggested={found ?? undefined} /></>;
+    <From kind={kind} id={id} suggested={found ? { ...found, began: () => void dismissProposal(found.id).catch(() => { /* it is still there to dismiss */ }) } : undefined} /></>;
 }
 /** What the training starts from. `why`: it cannot start from it now. */
 function useSource(kind: Kind, id: string) {
@@ -70,7 +98,7 @@ function useSource(kind: Kind, id: string) {
   const why = lacks(run, now, kind);
   return { name: run.output, href: `#/training/model/${encodeURIComponent(id)}`, run, done: now?.checkpoint_step ?? 0, why, waits: now?.id !== id };
 }
-function From({ kind, id, suggested }: { kind: Kind; id: string; suggested?: Proposal }) {
+function From({ kind, id, suggested }: { kind: Kind; id: string; suggested?: Suggestion }) {
   const source = useSource(kind, id);
   const link = usePanel((panel) => panel.link);
   const [prices, setPrices] = useState<Prices | null>(null);
@@ -95,7 +123,7 @@ function From({ kind, id, suggested }: { kind: Kind; id: string; suggested?: Pro
   );
 }
 
-interface FormProps { kind: Kind; id: string; name: string; done: number; batch: number | null; total: number; prices: Prices; suggested?: Proposal }
+interface FormProps { kind: Kind; id: string; name: string; done: number; batch: number | null; total: number; prices: Prices; suggested?: Suggestion }
 function Form({ kind, id, name, done: now, batch: had, total, prices, suggested }: FormProps) {
   const { defaults, hardware, max_job_usd } = prices;
   const { operator } = useSession();
@@ -146,9 +174,9 @@ function Form({ kind, id, name, done: now, batch: had, total, prices, suggested 
     sending.current = true;
     const { request: wanted, plan } = review;
     setReview(null); setBusy(true); setWhy("");
-    const answer = await startTraining(wanted, plan.approval);
+    const answer = await startTraining(wanted, plan.approval, suggested?.card);
     sending.current = false;
-    if ("run" in answer && suggested) void dismissProposal(suggested.id).catch(() => { /* it is still there to dismiss */ });
+    if ("run" in answer) suggested?.began?.();
     if (!here.current) { // paid: also told when the page was left meanwhile
       if ("why" in answer) notify({ text: answer.why, source: "training", sticky: true });
       return;

@@ -6,12 +6,14 @@ can be active at a time."""
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.assistant import episodes
-from armlab.assistant.registry import Answer, Tool, ToolError
+from armlab.assistant.proposals import named_model
+from armlab.assistant.registry import Answer, Card, Tool, ToolError, Unsure, is_agreed
 from armlab.jobs import ACTIVE
 from armlab.jobs.manager import JobManager, Refused
 from armlab.jobs.sim_exam import MAX_MODELS, MAX_PLACES
@@ -46,7 +48,7 @@ class Exam(_Args):
 def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
     testing = threading.Lock()
 
-    def model_exam(args: Exam) -> Answer:
+    def start(args: Exam, begin: bool) -> dict[str, Any]:
         if jobs is None:
             raise ToolError(episodes.NO_JOBS)
         with testing:
@@ -60,7 +62,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     "Wait for it with job_read before starting another."
                 )
             try:
-                record = simexam.start(
+                return simexam.start(
                     runtime,
                     jobs,
                     episodes.port.get(),
@@ -68,14 +70,32 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     scene=args.scene,
                     places=args.places,
                     final=False,
+                    begin=begin,
+                    look=lambda params: is_agreed(card_of(args, params)),
                 )
             except KeyError as exc:
                 missing = "model" if str(exc.args[0]).startswith("model ") else "item"
                 raise ToolError(f"There is no such {missing}.") from None
             except (
-                simexam.Missing, ValueError, OSError, Refused, RuntimeConflict
+                simexam.Missing, ValueError, Refused, RuntimeConflict
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
+            except OSError as exc:
+                raise (Unsure if begin else ToolError)(str(exc)) from None
+
+    def card_of(args: Exam, params: dict[str, Any]) -> Card:
+        body = args.model_dump(mode="json") | {"scene_revision": episodes.scene_now(params)}
+        body["job"] = episodes.digest(params, but=("port",))
+        names = [named_model(one) for one in args.models]
+        if len(set(names)) < len(names):  # then only the ids tell them apart
+            names = [f"{name} [{one}]" for name, one in zip(names, args.models, strict=True)]
+        return Card("exam", f'Test {" and ".join(names)} on "{args.scene}"', body)
+
+    def card(args: Exam) -> Card:
+        return card_of(args, start(args, begin=False))
+
+    def model_exam(args: Exam) -> Answer:
+        record = start(args, begin=True)
         return Answer(
             {
                 "job": record["id"],
@@ -100,5 +120,6 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             "act",
             model_exam,
             read_only=False,
+            card=card,
         ),
     ]

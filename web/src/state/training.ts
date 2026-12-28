@@ -133,9 +133,10 @@ export const previewTraining = async (request: Request) => (await api<{ plan: Pl
 /** `again`: what was approved has changed, so nothing was started. */
 export type Started = { run: Run } | { why: string; again: boolean };
 /** Starts one paid training. It is never sent twice: without an answer it may have started. */
-export async function startTraining(request: Request, approval: string): Promise<Started> {
+/** `card`: of the chat, which is paid for only once. */
+export async function startTraining(request: Request, approval: string, card?: { chat: string; id: string }): Promise<Started> {
   try {
-    const { run } = await api<{ run: Run }>(`${URL}/start`, { method: "POST", body: { ...request, approval }, timeout: START_MS });
+    const { run } = await api<{ run: Run }>(`${URL}/start`, { method: "POST", body: { ...request, approval, card }, timeout: START_MS });
     set(({ runs }) => ({ runs: [run, ...runs.filter(({ id }) => id !== run.id)] }));
     return { run };
   } catch (error) {

@@ -3,6 +3,8 @@ job of the background. It does not move the arm on Operate."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 from contextvars import ContextVar
 from typing import Any, Literal
@@ -10,9 +12,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
-from armlab.assistant.registry import Answer, Tool, ToolError
+from armlab.assistant.registry import Answer, Card, Tool, ToolError, Unsure, is_agreed
 from armlab.jobs import ACTIVE, DatasetBusy, mask_job
 from armlab.jobs.manager import JobManager, Refused
+from armlab.sim import scenefile
 from armlab.sim.scenebuild import Area
 from armlab.web import simepisodes
 
@@ -67,10 +70,23 @@ class Job(_Args):
     job: str = Field(description="As episodes_generate gave it.")
 
 
+def scene_now(params: dict[str, Any]) -> str | None:
+    """The revision of the scene that a job would be given; None: a built-in one."""
+    file = params["file"]
+    return None if file is None else scenefile.revision(scenefile.validate(file))
+
+
+def digest(params: dict[str, Any], but: tuple[str, ...]) -> str:
+    """Of all that a job would be given, ``but`` for what differs each time."""
+    kept = {name: value for name, value in params.items() if name not in but}
+    return hashlib.sha256(json.dumps(kept, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
     making = threading.Lock()
 
-    def make(args: Make) -> Answer:
+    def start(args: Make, begin: bool) -> dict[str, Any]:
+        """The record of the job, or what it would be given."""
         if jobs is None:
             raise ToolError(NO_JOBS)
         area = None if args.area is None else Area(args.area.x, args.area.y)
@@ -89,7 +105,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     "Wait for it with job_read before starting another."
                 )
             try:
-                record = simepisodes.start(
+                return simepisodes.start(
                     runtime,
                     jobs,
                     port.get(),
@@ -98,11 +114,26 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     episodes=args.episodes,
                     variation=args.variation,
                     area=area,
+                    begin=begin,
+                    look=lambda params: is_agreed(card_of(args, params)),
                 )
             except (
-                simepisodes.Missing, ValueError, OSError, Refused, DatasetBusy, RuntimeConflict
+                simepisodes.Missing, ValueError, Refused, DatasetBusy, RuntimeConflict
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
+            except OSError as exc:
+                raise (Unsure if begin else ToolError)(str(exc)) from None
+
+    def card_of(args: Make, params: dict[str, Any]) -> Card:
+        body = args.model_dump(mode="json") | {"scene_revision": scene_now(params)}
+        body["job"] = digest(params, but=("seed", "port"))
+        return Card("episodes", f'Make {args.episodes} episodes of "{args.scene}"', body)
+
+    def card(args: Make) -> Card:
+        return card_of(args, start(args, begin=False))
+
+    def make(args: Make) -> Answer:
+        record = start(args, begin=True)
         return Answer(
             {"job": record["id"], "episodes": args.episodes, "note": NOTE},
             link=f"/#/activity/{record['id']}",
@@ -166,6 +197,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             "act",
             make,
             read_only=False,
+            card=card,
         ),
         Tool(
             "job_read",

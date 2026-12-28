@@ -847,6 +847,35 @@ parks the arm first when a valid rest pose is saved; without one, the arm is hel
 asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
 yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.
 
+## The assistant in the panel
+
+Tell the arm what to do, and see it do it: **Operate**, **Record** and **Run** have the tabs **Assistant**
+and **Controls** on the right. *"Put the cube in the tray."* *"Why did my last test miss?"* *"Make 50 more
+episodes where it missed."*
+
+1. Run `armlab assistant setup` on the computer where arm-lab runs. It installs the assistant and asks for
+   an API key of [Anthropic](https://platform.claude.com/), which costs money by use. The key stays on that
+   computer; the panel never shows it or asks for it.
+2. Open **Operate**. The box at the bottom stays under both tabs. With the panel hidden, one line at the
+   bottom right opens it again.
+
+- **It moves only the simulated arm, and only after you allow it.** It asks in the chat; the switch is
+  also under **Controls**. **Stop** in the chat ends its answer and what it moves, and so does writing
+  "stop". While it moves the arm, Space in an empty box is the E-STOP; in a box with text press Escape first.
+- **Cards wait for you.** New episodes, tests, changes of a scene and trainings do not begin before you
+  press the button. **See the price** on the card of a training opens the usual form: it starts only
+  when you approve the price there.
+- **Steps can be opened** to see what they were about, or why one did not work.
+- **Never write a key or a password into the chat.** Keys of Hugging Face, Anthropic, OpenAI and arm-lab that
+  are pasted anyway are taken out before anything is kept or sent; make a new one all the same.
+- **Ask the assistant** at a dataset, a training or a round writes a question into a new chat. You send it.
+- Chats are kept on the computer of the agent. **Earlier chats** opens and deletes them.
+
+**Settings → AI apps → Assistant in the panel** has the model, the most it may cost a month ($10 at first)
+and whether it may see pictures of recordings (off at first). The sum in the chat is an estimate from the
+prices of the day named there; the bill of Anthropic counts. What you write and what the tools answer goes to
+Anthropic, as described under [Connect an AI app](#connect-an-ai-app).
+
 ## Connect an AI app
 
 Your own Claude Code, Claude Desktop or Codex can look at arm-lab and build simulated scenes for you:

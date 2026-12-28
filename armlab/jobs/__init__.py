@@ -41,8 +41,9 @@ KINDS = {
     "sim_exam": "armlab.jobs.sim_exam",
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-_TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
-_APP_KEY = re.compile(r"armlab_[A-Za-z0-9_-]{43}")  # armlab.assistant.keys
+# One expression, so that a key goes as a whole also when another one seems to be inside of it:
+# of armlab.assistant.keys, of Anthropic or OpenAI, and of Hugging Face.
+_KEY = re.compile(r"(armlab_)[A-Za-z0-9_-]{43}|(\bsk-)[A-Za-z0-9_-]{16,}|(hf_)[A-Za-z0-9]{10,}")
 _HTTP_AUTH = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+")
 _URL_LOGIN = re.compile(r"(https?://)[^\s/@]+@")
 # Who has a signed link can read the file behind it, without any login.
@@ -78,10 +79,14 @@ def jobs_dir() -> Path:
     return paths.state_dir() / "jobs"
 
 
+def mask_keys(text: str) -> str:
+    """Hide what can only be a key. For words of a person: "a basic pick and place" stays."""
+    return _KEY.sub(lambda found: f"{found[found.lastindex or 0]}***", text)
+
+
 def mask(text: str) -> str:
     """Hide credentials that a job or a library might print."""
-    text = _TOKEN.sub("hf_***", text)
-    text = _APP_KEY.sub("armlab_***", text)
+    text = mask_keys(text)
     text = _HTTP_AUTH.sub(r"\1***", text)
     text = _URL_LOGIN.sub(r"\1***@", text)
     text = _SIGNED.sub(r"\1***", text)

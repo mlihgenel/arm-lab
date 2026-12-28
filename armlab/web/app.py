@@ -51,6 +51,7 @@ from armlab import (
     trainruns,
 )
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.room import Refused as AssistantRefused
 from armlab.assistant.scenes import MadeBy
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
@@ -84,7 +85,7 @@ from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import assistant, episodes, live, page, simepisodes, simexam
+from armlab.web import assistant, chat, episodes, live, page, simepisodes, simexam
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -377,9 +378,11 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check", "clips", "dataset_summary", "assistant"):
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
+        if (assistant := getattr(app.state, "assistant", None)) is not None:
+            await assistant.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()
@@ -1683,7 +1686,7 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
         body = _parse_json(await request.body())
         if not isinstance(body, dict):
             raise ValueError
-        extra = body.keys() - {"options", *more}
+        extra = body.keys() - {"options", *more, *(("card",) if more else ())}
         if not {"options", *more} <= body.keys() or extra not in (
             {"dataset"},
             {"dataset", "dataset_id"},
@@ -1749,19 +1752,46 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     async def start_training(request: Request) -> JSONResponse:
         try:
             body = await training_request(request, "approval")
-            approval = body["approval"]
+            approval, card = body["approval"], body.get("card")
             if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{64}", approval):
+                raise ValueError
+            if card is not None and (
+                not isinstance(card, dict)
+                or card.keys() != {"chat", "id"}
+                or not all(isinstance(value, str) for value in card.values())
+            ):
                 raise ValueError
         except ValueError:
             return reply(400, error="review the training before approving it")
+        made: dict[str, Any] = {"run": None, "reply": None}
 
         def start() -> dict:
             path = dataset_path(body)
             run = trainruns.start(path, body["options"], approval, body.get("parent"))
             log.info("training %s started: %s", run["id"], run["state"])
+            made["run"] = run["id"]
             return {"run": trainruns.public(run)}
 
-        return await answer(start, 202)
+        async def begin() -> tuple[Any, str | None]:
+            made["reply"] = await answer(start, 202)
+            if made["run"] is not None:
+                return "started", made["run"]
+            return ("starting" if made["reply"].status_code >= 500 else None), None
+
+        if card is None:
+            return await answer(start, 202)
+        source = body.get("dataset_id") if "dataset" in body else None, body.get("parent")
+        try:
+            await app.state.assistant.room.train(card["chat"], card["id"], source, begin)
+        except AssistantRefused as exc:
+            return reply(409, error=str(exc), code=exc.code)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except KeyError:
+            return reply(404, error="This chat is no longer there.")
+        except OSError as exc:
+            return reply(500, error=f"Nothing was started: {exc.strerror or 'disk error'}.")
+        return made["reply"]
 
     @app.post("/api/training/refresh")
     async def refresh_trainings(request: Request) -> JSONResponse:
@@ -2328,6 +2358,21 @@ def create_app(
         await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
         await live.serve_live(ws, runtime, allowed=allowed)
 
+    @app.websocket("/ws/chat")
+    async def chat_endpoint(ws: WebSocket) -> None:
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
+            return
+        tab, token = entry
+
+        def allowed() -> bool:
+            return sessions is None or (
+                tab is not None and sessions.tab(token, tab.browser) is not None
+            )
+
+        await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
+        await chat.serve_chat(ws, app.state.assistant.room, allowed)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         nonlocal clients
@@ -2462,6 +2507,7 @@ def create_app(
                 "/api/cmd",
                 "/api/estop",
                 "/api/stop",
+                "/api/chat/stop",
                 "/api/session/take",
                 "/api/doctor",
             ):

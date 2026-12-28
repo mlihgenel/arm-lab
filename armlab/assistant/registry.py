@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import anyio.to_thread
@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 THREADS = 4
 FAILED = "Something went wrong in arm-lab. The agent log has the details."
 caller: ContextVar[str] = ContextVar("caller")  # the name of its key
+_agreed: ContextVar[dict[str, Any] | None] = ContextVar("agreed", default=None)
 ONLY_LOOK = "This key may only look. A person can make one that may act, under Settings."
 
 
@@ -34,6 +35,18 @@ class ToolError(Exception):
 
 class UnknownTool(ToolError):
     code = "unknown_tool"
+
+
+class Changed(ToolError):
+    """What was asked for rests on something that a person or an app changed meanwhile."""
+
+    code = "changed"
+
+
+class Unsure(ToolError):
+    """It failed while it began: it may be there all the same."""
+
+    code = "unsure"
 
 
 class NoArgs(BaseModel):
@@ -51,6 +64,24 @@ class Picture:
     mime: str
     data: str
     label: str
+
+
+@dataclass(frozen=True)
+class Card:
+    """What the assistant of the panel wants to begin, for a person who decides. The same request
+    makes an equal card as long as nothing that it rests on has changed."""
+
+    kind: Literal["training", "episodes", "exam", "scene_change"]
+    title: str
+    body: dict[str, Any]
+
+
+def is_agreed(card: Card) -> None:
+    """The last look of a tool that begins something, at exactly what it is about to begin.
+    ``Changed``: a person said yes to another card than this one."""
+    agreed = _agreed.get()
+    if agreed is not None and asdict(card) != {name: agreed[name] for name in asdict(card)}:
+        raise Changed("What this is about was changed meanwhile.")
 
 
 @dataclass(frozen=True)
@@ -77,12 +108,27 @@ class Tool:
     idempotent: bool = False  # the same again changes nothing more
     open_world: bool = False  # it also asks a service on the internet
     pictures: bool = False  # sends pictures of recordings
+    # With the key of the panel, ``run`` waits for a person when this gives a card. It checks what
+    # ``run`` would check, and begins nothing.
+    card: Callable[[Any], Card | None] | None = None
 
 
 @dataclass(frozen=True)
 class Outcome:
     reply: dict[str, Any]
     note: str
+    card: Card | None = None
+
+
+WAITS = {
+    "begun": False,
+    "next": "A card with this is in the chat now. Nothing has begun: the person decides on the "
+    "card, and you hear of it with their next message. Say in one sentence what the card is for.",
+}
+
+
+async def _go_on(tool: Tool) -> None:
+    pass
 
 
 def _schema(args: type[BaseModel]) -> dict[str, Any]:
@@ -137,12 +183,36 @@ class Registry:
             if access == "act" or tool.access == "look"
         ]
 
-    async def call(self, name: str, arguments: Any, key: Key) -> Outcome:
-        """Never raises: a refusal is an answer that the model can act on."""
+    async def call(
+        self, name: str, arguments: Any, key: Key, first: Callable[[Tool], Awaitable[None]] = _go_on
+    ) -> Outcome:
+        """Never raises: a refusal is an answer that the model can act on. ``first`` can refuse
+        with a ToolError or wait, when everything else is right."""
+        return await self._answered(name, key.name, self._run(name, arguments, key, first))
+
+    async def approved(self, card: dict[str, Any], by: str) -> Outcome:
+        """Carry out what a person approved on the ``card`` that ``by`` asked for, and only that."""
+        name = card["tool"]
+
+        async def run() -> Answer:
+            tool, args = self._checked(name, card["arguments"])
+            _agreed.set(card)
+            return await self._carry_out(tool, args)
+
+        return await self._answered(name, by, run())
+
+    async def card(self, name: str, arguments: Any) -> Card | None:
+        """As it would be now. ToolError: it could not begin now."""
+        tool, args = self._checked(name, arguments)
+        if tool.card is None:
+            return None
+        return await anyio.to_thread.run_sync(tool.card, args, limiter=self._threads)
+
+    async def _answered(self, name: str, by: str, work: Awaitable[Answer | Card]) -> Outcome:
         places = tuple(map(str, (paths.config_dir(), paths.data_dir(), paths.state_dir())))
         try:
-            caller.set(key.name)
-            answer = await self._run(name, arguments, key)
+            caller.set(by)
+            answer = await work
         except ToolError as exc:
             why = _hide(str(exc), places)
             note = why if name in self.tools else "There is no such tool."
@@ -151,6 +221,9 @@ class Registry:
         except Exception:
             log.exception("the tool %r of an AI app failed", name)
             return Outcome({"ok": False, "error": FAILED}, FAILED)
+        if isinstance(answer, Card):
+            shown = {"ok": True, "result": WAITS, "link": None, "image": None, "images": []}
+            return Outcome(shown, _hide(f"card: {answer.title}", places), answer)
         reply = {
             "ok": True,
             "result": _hide(answer.result, places),
@@ -160,7 +233,9 @@ class Registry:
         }
         return Outcome(reply, _hide(answer.note, places))
 
-    async def _run(self, name: str, arguments: Any, key: Key) -> Answer:
+    async def _run(
+        self, name: str, arguments: Any, key: Key, first: Callable[[Tool], Awaitable[None]]
+    ) -> Answer | Card:
         tool = self.tools.get(name)
         if tool is None:
             raise UnknownTool(f'There is no tool "{name[:80]}". Ask for the list of tools again.')
@@ -168,12 +243,24 @@ class Registry:
             raise ToolError(ONLY_LOOK)
         if tool.pictures and not key.pictures:
             raise ToolError(ONLY_PICTURES)
+        tool, args = self._checked(name, arguments)
+        if key.via == "panel" and (card := await self.card(name, arguments)) is not None:
+            return card
+        await first(tool)
+        return await self._carry_out(tool, args)
+
+    def _checked(self, name: str, arguments: Any) -> tuple[Tool, Any]:
+        tool = self.tools.get(name)
+        if tool is None:  # a card of another version
+            raise UnknownTool("This arm-lab has no such tool.")
         if not isinstance(arguments, dict):
             raise ToolError("The arguments must be an object.")
         try:
-            args = tool.args.model_validate(arguments)
+            return tool, tool.args.model_validate(arguments)
         except ValidationError as exc:
             raise ToolError(_wrong(exc)) from None
+
+    async def _carry_out(self, tool: Tool, args: Any) -> Answer:
         if inspect.iscoroutinefunction(tool.run):
             return await tool.run(args)
         return await anyio.to_thread.run_sync(tool.run, args, limiter=self._threads)

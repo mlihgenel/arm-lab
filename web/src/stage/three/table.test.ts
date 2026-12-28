@@ -1,4 +1,4 @@
-import { Box3, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
+import { Box3, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Scene3d } from "../../state/scene3d";
 import { Table } from "./table";
@@ -130,4 +130,25 @@ test("the table of a scene with its own light keeps its colour in the dark look"
   expect(color()).not.toBe("f5f5f5");
   table.update({ ...scene, light });
   expect(color()).toBe("f5f5f5");
+});
+
+const drawn = (table: Table, name: string) => {
+  const mesh = table.root.getObjectByName(name) as InstancedMesh | undefined;
+  return Array.from({ length: mesh?.count ?? 0 }, (_, i) => { const at = new Matrix4(); mesh!.getMatrixAt(i, at); return new Vector3().setFromMatrixPosition(at).toArray().map((side) => Number(side.toFixed(3))); });
+};
+test("where a test worked and missed lies flat on the table, for the person only", () => {
+  const table = new Table(scene);
+  table.setTries([{ at: [0.2, 0.1], worked: true }, { at: [0.25, -0.1], worked: false }, { at: [0.3, 0], worked: false }]);
+  expect(drawn(table, "worked")).toEqual([[0.2, 0.1, 0.002]]);
+  expect(drawn(table, "missed")).toEqual([[0.25, -0.1, 0.002], [0.3, 0, 0.002]]);
+  expect(table.marks.getObjectByName("missed")).toBeTruthy(); // the group that no camera sees
+  const old = table.root.getObjectByName("worked") as InstancedMesh, freed = vi.spyOn(old.geometry, "dispose"), gone = vi.fn();
+  old.addEventListener("dispose", gone); // its places are in a buffer of their own
+  table.setTries([{ at: [0.2, 0], worked: true }]);
+  expect(freed).toHaveBeenCalledOnce();
+  expect(gone).toHaveBeenCalledOnce();
+  expect(drawn(table, "worked")).toEqual([[0.2, 0, 0.002]]);
+  expect(drawn(table, "missed")).toEqual([]);
+  table.setTries([]);
+  expect(table.root.getObjectByName("worked")).toBeUndefined();
 });

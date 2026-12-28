@@ -144,6 +144,11 @@ export function pendingRun(round: Round, status: PanelStatus | null) {
   return { n, attempt: policy.attempt, end: policy.attempt_end ?? null, seconds: policy.attempt_s ?? 0, message: policy.message ?? "" };
 }
 
+type SceneNow = Pick<PanelStatus, "sim_scene" | "sim_scene_id" | "sim_gripper_turn">;
+/** Also one of the same name with something else in it. */
+export const isOtherScene = (scene: NonNullable<Round["scene"]>, now: SceneNow) =>
+  now.sim_scene !== scene.name || now.sim_gripper_turn !== scene.gripper_turn || (now.sim_scene_id ?? scene.scene_id) !== scene.scene_id;
+
 /** Why a result would not belong to the others now; "" if it would. */
 export function obstacle(round: Round, status: PanelStatus): string {
   const words = text.round;
@@ -151,8 +156,7 @@ export function obstacle(round: Round, status: PanelStatus): string {
   if (round.target !== here) return round.target === "sim" ? words.needsSim : round.target === "mock" ? words.needsMock : words.needsReal;
   const { scene } = round;
   if (!scene) return "";
-  const other = status.sim_scene !== scene.name || status.sim_gripper_turn !== scene.gripper_turn || (status.sim_scene_id ?? scene.scene_id) !== scene.scene_id;
-  return other ? words.otherScene(sceneTitle(scene.name), scene.gripper_turn) : "";
+  return isOtherScene(scene, status) ? words.otherScene(sceneTitle(scene.name), scene.gripper_turn) : "";
 }
 
 /** The steps of a free try, and one more in the simulation: put the object in the place of the try. */

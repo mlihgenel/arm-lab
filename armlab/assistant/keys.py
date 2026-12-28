@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 Access = Literal["look", "act"]
 MAX_KEYS = 20
 PREFIX = "armlab_"
+PANEL_NAME = "Panel assistant"
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class Key:
     access: Access
     created_at: float  # seconds since 1970
     pictures: bool = False
+    via: Literal["app", "panel"] = "app"  # never read from the file: nothing there can claim it
 
 
 def _digest(secret: str) -> str:
@@ -63,11 +65,29 @@ class KeyStore:
         self.file = file
         self._changing = threading.Lock()  # what was read first must not be kept last
         self._keys: dict[str, Key] = {}
+        self._panel: tuple[str, Key] | None = None  # the digest and the key of the chat
         with contextlib.suppress(OSError):  # what cannot be read opens nothing
             self._read()
 
     def find(self, secret: str) -> Key | None:
-        return self._keys.get(_digest(secret))
+        digest, panel = _digest(secret), self._panel
+        if panel is not None and secrets.compare_digest(digest, panel[0]):
+            return panel[1]
+        return self._keys.get(digest)
+
+    def open_panel(self, pictures: bool) -> str:
+        """The secret for the chat of the panel. It is only in memory, and ends the one before."""
+        secret = PREFIX + secrets.token_urlsafe(32)
+        key_id = f"panel-{secrets.token_hex(6)}"
+        key = Key(key_id, PANEL_NAME, "act", time.time(), pictures, via="panel")
+        self._panel = (_digest(secret), key)
+        return secret
+
+    def panel(self) -> Key | None:
+        return None if self._panel is None else self._panel[1]
+
+    def close_panel(self) -> None:
+        self._panel = None
 
     def list(self) -> list[Key]:
         with self._changing:
@@ -80,6 +100,8 @@ class KeyStore:
             self.list()
 
     def still_there(self, key: Key) -> bool:
+        if key.via == "panel":
+            return self._panel is not None and self._panel[1] == key
         try:
             return key in self.list()
         except OSError as exc:
@@ -99,7 +121,8 @@ class KeyStore:
         key = Key(secrets.token_hex(6), name, access, time.time(), pictures)
         with self._changing, _file_lock(self.file.with_suffix(".lock")):
             damaged, keys = self._read(), self._keys
-            if any(name.casefold() == other.name.casefold() for other in keys.values()):
+            taken = {PANEL_NAME.casefold(), *(other.name.casefold() for other in keys.values())}
+            if name.casefold() in taken:
                 raise ValueError(f'There is already a key "{name}". Choose another name.')
             if len(keys) >= MAX_KEYS:
                 raise ValueError(f"There can be {MAX_KEYS} keys. Delete one first.")
@@ -134,5 +157,7 @@ class KeyStore:
 
     def _write(self, keys: dict[str, Key]) -> None:
         rows = [{**asdict(key), "sha256": digest} for digest, key in keys.items()]
+        for row in rows:
+            del row["via"]
         oscompat.atomic_write_text(self.file, json.dumps({"keys": rows}, indent=1))
         self._keys = keys

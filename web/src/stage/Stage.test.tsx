@@ -13,7 +13,7 @@ import { CameraStrip } from "./CameraStrip";
 import { Stage } from "./Stage";
 
 vi.mock("./loadRenderer", () => ({ loadRenderer: vi.fn() }));
-const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn(), film: vi.fn() };
+const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn(), film: vi.fn(), setTries: vi.fn() };
 const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true, preview_fps: null, source: null, size: null } };
 let watch: ReturnType<typeof vi.spyOn>;
 let shown: Set<string>;
@@ -41,7 +41,7 @@ const main = () => screen.getByRole("region", { name: "Main view" });
 const described = { scene: "cube", statics: [], bodies: [], cameras: {} };
 const scenes = (answer: () => Response = () => json(described)) => {
   const fetch = vi.fn<(path: string) => Promise<Response>>(async () => answer());
-  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("fetch", (path: string) => (path.startsWith("/api/scene3d/") ? fetch(path) : Promise.resolve(json({ rounds: [] })))); // the last test is asked for too
   return fetch;
 };
 test.each([
