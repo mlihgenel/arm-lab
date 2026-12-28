@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -394,6 +395,15 @@ def test_it_ends_with_the_agent_also_in_the_middle_of_an_answer(assistant):
     assistant.rest("text")
     began = time.monotonic()
     assert assistant.close() == 0 and time.monotonic() - began < 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there it has no console that sends Ctrl-C")
+def test_a_ctrl_c_in_the_terminal_of_the_agent_leaves_the_end_to_the_agent(assistant):
+    """The terminal sends it to both. The agent parks the arm first and then ends this one."""
+    assistant.process.send_signal(signal.SIGINT)
+    assert assistant.ask("hi")[-1]["how"] == "done"
+    assert assistant.close() == 0
+    assert assistant.log == []
 
 
 def test_when_the_agent_does_not_answer_the_model_is_told(provider, agent):

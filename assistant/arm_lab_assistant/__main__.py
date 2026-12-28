@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import signal
 import sys
 import threading
 import warnings
@@ -52,6 +53,8 @@ async def serve(out: Any) -> None:
 
 
 def main() -> None:
+    # Ctrl-C in the terminal of the agent comes here too. The agent ends this process, in its time.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     warnings.simplefilter("ignore")
     # stdout is for the agent alone: whatever a library prints goes to stderr.
     out = os.fdopen(os.dup(1), "wb")
