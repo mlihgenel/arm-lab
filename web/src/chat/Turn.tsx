@@ -23,8 +23,9 @@ function useSeconds(on: boolean) {
   return seconds;
 }
 function StepRow({ step, over }: { step: Step; over: boolean }) {
-  const [open, setOpen] = useState(false);
   const goes = step.ok === null && !over, failed = step.ok === false;
+  const [opened, setOpen] = useState<boolean>();
+  const open = opened ?? (failed && step.tool === "arm_stop"); // the arm may still move: that must not wait for a click
   const waited = useSeconds(goes);
   const facts = useStepFacts(step), link = step.link?.startsWith("/#/") ? step.link.slice(1) : "";
   const more = facts.length > 0 || failed || link !== "";

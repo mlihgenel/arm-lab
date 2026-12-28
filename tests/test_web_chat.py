@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 
 import httpx
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 from armlab import jobs, oscompat
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import room as rooms
-from armlab.assistant import setup
+from armlab.assistant import setup, status
 from armlab.assistant.process import Process
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError
 from armlab.jobs.manager import JobManager
@@ -533,6 +534,16 @@ def test_a_person_reads_why_a_step_failed_without_the_words_for_the_model(lab):
         i for i in lab.ask('CALL arm_stop {"x": 1}')["turns"][0]["items"] if i["kind"] == "step"
     ]
     assert steps[0]["ok"] is False and steps[0]["why"] == ""
+
+
+def test_a_person_reads_what_to_do_when_the_arm_may_not_have_stopped(lab, monkeypatch):
+    """The words must stand in the panel: the assistant may be gone before it can say them."""
+    monkeypatch.setattr(status, "STOP_S", 0.05)
+    monkeypatch.setattr(lab.runtime, "request_stop", lambda *a, **k: Future())
+    steps = [i for i in lab.ask("CALL arm_stop {}")["turns"][0]["items"] if i["kind"] == "step"]
+    assert steps[0]["ok"] is False
+    assert "did not confirm the stop" in steps[0]["why"]
+    assert "E-STOP" in steps[0]["why"] and "cut the power" in steps[0]["why"]
 
 
 @pytest.mark.parametrize(
