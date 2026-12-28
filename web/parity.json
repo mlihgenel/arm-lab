@@ -1,7 +1,7 @@
 {
   "addReadRoot": {"where": ["pages/settings/DeviceSections.tsx", "read_roots"]},
   "appendableRow": {"where": ["state/recording.ts", "export const appendable"]},
-  "approveTraining": {"where": ["pages/training/NewTraining.tsx", "startTraining(wanted, plan.approval)"]},
+  "approveTraining": {"where": ["pages/training/NewTraining.tsx", "startTraining(wanted, plan.approval,"]},
   "approveTransfer": {"where": ["pages/datasets/SendDataset.tsx", "approval: plan.approval"]},
   "askCalibWrite": {"where": ["pages/diagnostics/Calibration.tsx", "calib_write"]},
   "askCancelTraining": {"where": ["pages/training/RunDetail.tsx", "setAsking(true)"]},
