@@ -157,6 +157,15 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 | GET | `/api/assistant/calls` | `{calls: [{t, key, tool, ok, note}]}`: the newest 200 calls, newest first. The arguments are not kept |
 | GET | `/api/assistant/proposals` | `{proposals: [{id, kind, by, created_at, reason, dataset, dataset_id, steps, batch_size, continue_from, episodes, labels, problem}]}`: what AI apps suggest, newest first, at most 20. `kind` is `training`, `episode_review` or `episode_labels`; `episodes` count from 1; `labels` is null for other kinds, or a sorted list of `{episode, verdict, why, seen}`; `problem` says why it cannot be used, or not now |
 | POST | `/api/assistant/proposals/{id}/dismiss` | Remove a suggestion; 404 when it is no longer there |
+| GET | `/api/chat` | The chat of the panel as it is now ([below](#the-chat-of-the-panel-wschat)) |
+| GET | `/api/chat/list` | `{chats: [{id, title, at}]}`, the last used one first |
+| GET | `/api/chat/{id}` | `{id, title, model, turns, cards}`; 404 when it is not there. Each open card says whether what it is about has `changed` |
+| POST | `/api/chat/message` | `{text, chat}`, `chat` null for a new one -> `{chat, turn, stopped}`. The answer comes over `/ws/chat`. A message that is only "stop", "dur", "durdur" or "halt" stops the arm and the turn and asks no model |
+| POST | `/api/chat/stop` | End the turn and what it moves, from any tab |
+| POST | `/api/chat/answer` | `{answer: "not_now"}` to the question whether the arm may move. Yes is the permission under **AI apps** itself |
+| POST | `/api/chat/{id}/cards/{card}` | `{outcome: "started" or "declined", job}` -> `{card}`. `job` only for a training: the panel starts it where its price is approved |
+| POST | `/api/chat/settings` | Any of `{model, monthly_usd, pictures}` -> the state |
+| POST | `/api/chat/{id}/delete` | Delete a chat |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
 | POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed`, `picture` (JPEG, base64) and `closer` (the same with near views of objects made of parts, or null). A newer check ends the one before (409); 503 without MuJoCo |
 | GET | `/api/scenes/{name}` | `{name, builtin, scene, revision, made_by}`; 404 unknown, 422 a file that cannot be used |
@@ -165,6 +174,7 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 | POST | `/api/scenes/{name}/trash` | Moves the file to `scenes/.trash` |
 | GET | `/api/scene3d/{name}` | What a simulated scene looks like: `statics` and `bodies` with their shapes, sizes (m) and colours, what its `cameras` see and, unless it is plain `studio`, its `light` (`sources`, `ambient`, `background`), for drawing it in the browser |
 | WS | `/ws/live` | Camera pictures and joint values for the panel ([below](#live-pictures-and-joints-wslive)) |
+| WS | `/ws/chat` | The state of the chat whenever it changes ([below](#the-chat-of-the-panel-wschat)) |
 
 The installation checks return `{report, age_s, retry_after_s, error}`. `report` is the same shape
 as `armlab doctor --json` (`ok`, `failed`, `warnings`, and `checks` containing `id`, `status`,
@@ -581,6 +591,53 @@ The cameras of a simulated arm always show here what is recorded, also while `ca
 is `table`.
 
 There is no queue. A slow client gets the newest picture and misses the ones in between.
+
+## The chat of the panel (`/ws/chat`)
+
+A WebSocket with the same checks as `/ws`, and no heartbeat. The agent sends the whole state as JSON
+at most ten times a second, and expects nothing:
+
+- `setup`: `ready`, `not_installed` or `no_key`. `model`, `models`, `pictures`, and
+  `month: {used, limit, prices_as_of}` in dollars.
+- `turn`: null, or `{chat, id, text, t, stopping, items, cards, question}`. An item is
+  `{kind: "text", text}` or `{kind: "step", tool, asked, ok, came, link, t, s, card}`; `ok` is null
+  while the step goes on. `question` is `{kind: "move", tool}` while the arm waits for a permission.
+- `ended`: the turn before, `{chat, turn, how, error}`. `how` is `done`, `cancelled`, `refused` (by the
+  model), `key`, `provider`, `history`, `failed` (`error: "unsaved"` when it could not be kept) or
+  `limit` with `turn`, `month`, `disk`, `steps`, `length` or `context`.
+- `decided`: the last card on which a person decided, `{chat, card, outcome, job}`.
+
+A card is `{id, kind, title, body, tool, arguments, outcome, job, turn}`, and `kind` is `training`,
+`episodes`, `exam` or `scene_change`. `outcome` is null, `started`, `declined`, `changed` (it did not start)
+or `starting`: it was pressed, and what became of it was not noted, for example because the agent
+ended just then. Such a card cannot be pressed again.
+
+A refusal is 409 with a `code`: `busy`, `not_installed`, `no_key`, `updated`, `long`, `month`, `decided`,
+`changed`, `refused`, `unsure` (it failed while it began: look at Activity) or `over`. Everything but
+reading and Stop needs the tab with control.
+
+### The assistant's process
+
+The agent starts `python -m arm_lab_assistant` with one JSON object on each line of stdin and stdout.
+The first line is `{type: "start", provider, model, key, agent_url, agent_key}`, and it answers
+`{type: "ready"}`.
+
+| Agent → process | |
+|---|---|
+| `turn` | `{id, system, tools, messages, text, limits, prices}`; `messages` exactly as an `end` gave them |
+| `allow` | `{id, n, ok, why}`: whether request `n` may go to the provider |
+| `cancel` | `{id}` |
+
+| Process → agent | |
+|---|---|
+| `reserve` | `{id, n, usd}`: the most that request `n` can cost. It waits for `allow`, also when it tries again |
+| `usage` | `{id, n, input, cache_read, cache_write, output}`: what it did use. Without it, `usd` stays spent |
+| `text` | `{id, seq, delta}` |
+| `end` | `{id, how, error, messages}`: the new messages of this turn |
+
+It calls tools at `/api/assistant/call` like an AI app, with a key that only lives while it runs, and
+adds `turn` and `seq` (the order among steps and text). A call for a turn that does not go on is
+refused with 409. Anything else on stdout ends the process.
 
 ## Versioning
 

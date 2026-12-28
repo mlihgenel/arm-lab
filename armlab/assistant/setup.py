@@ -5,6 +5,7 @@ comes over HTTP, and no route tells it."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from ipaddress import ip_address
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from armlab import paths
+from armlab import oscompat, paths
 
 VARIABLE = "ANTHROPIC_API_KEY"
 Setup = Literal["ready", "not_installed", "no_key"]
@@ -31,9 +32,37 @@ def python() -> Path:
     return environment().joinpath(*inside)
 
 
+def source() -> Path | None:
+    """Its folder in the clone that this arm-lab runs from; None: there is none."""
+    folder = Path(__file__).resolve().parents[2] / "assistant"
+    return folder if (folder / "uv.lock").is_file() else None
+
+
+def _stamp() -> Path:
+    return environment() / "arm-lab-packages"
+
+
+def _packages(folder: Path) -> str:
+    return hashlib.sha256((folder / "uv.lock").read_bytes()).hexdigest()
+
+
+def mark_installed(folder: Path) -> None:
+    """With the packages that ``folder`` asks for: its code is used from there anyway."""
+    oscompat.atomic_write_text(_stamp(), _packages(folder))
+
+
 def command() -> list[str] | None:
-    """How to start it; None: it is not installed."""
-    return [str(python()), "-m", "arm_lab_assistant"] if python().exists() else None
+    """How to start it; None: it is not installed, or with the packages of another version."""
+    try:
+        there = source()
+        fits = there is not None and _stamp().read_text(encoding="utf-8") == _packages(there)
+    except (OSError, UnicodeDecodeError):
+        return None
+    return [str(python()), "-m", "arm_lab_assistant"] if fits and python().exists() else None
+
+
+def save_key(key: str) -> None:
+    oscompat.atomic_write_text(key_file(), key + "\n")  # only this user can read such a file
 
 
 def api_key() -> str | None:
