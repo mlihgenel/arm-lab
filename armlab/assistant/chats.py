@@ -24,7 +24,9 @@ log = logging.getLogger(__name__)
 VERSION = 1
 TITLE = 60
 How = Literal["done", "cancelled", "limit", "refused", "key", "provider", "history", "failed"]
-Outcome = Literal["started", "declined", "changed"]  # of a card
+# Of a card. "starting": a person pressed it, and whether it began was not noted yet, or never when
+# the agent ended just then.
+Outcome = Literal["started", "declined", "changed", "starting"]
 
 
 @dataclass
@@ -45,7 +47,8 @@ class Chat:
     def news(self) -> list[dict[str, Any]]:
         """Decided cards of which the model has not heard yet."""
         cards = self.cards.values()
-        return [card for card in cards if card["outcome"] and card["id"] not in self.told]
+        known = (card for card in cards if card["outcome"] not in (None, "starting"))
+        return [card for card in known if card["id"] not in self.told]
 
     @property
     def title(self) -> str:
@@ -73,6 +76,10 @@ class Chats:
         """At once, and not with the end of the turn: a person can decide before that."""
         self._add(chat, {"kind": "card", "turn": turn, "card": card})
 
+    def taken_back(self, chat: str, card: str) -> None:
+        """Its turn was stopped while it was written."""
+        self._add(chat, {"kind": "taken_back", "card": card})
+
     def ended(
         self,
         chat: str,
@@ -88,11 +95,18 @@ class Chats:
         about |= {"messages": messages, "context": context}
         self._add(chat, {"kind": "ended", "turn": turn, **about})
 
-    def decided(self, chat: str, card: str, outcome: Outcome, job: str | None) -> bool:
-        """False: there is no such card, or a person decided before."""
+    def decided(
+        self,
+        chat: str,
+        card: str,
+        outcome: Outcome | None,
+        job: str | None = None,
+        was: Outcome | None = None,
+    ) -> bool:
+        """False: there is no such card, or its outcome is not what it ``was`` any more."""
         with self._lock:
             found = self._read(chat).cards.get(card)
-            if found is None or found["outcome"] is not None:
+            if found is None or found["outcome"] != was:
                 return False
             row = {"kind": "decided", "card": card, "outcome": outcome, "job": job}
             append_line(self._file(chat), {**row, "t": time.time()})
@@ -180,6 +194,8 @@ def _take(chat: Chat, row: dict[str, Any]) -> None:
     elif kind == "card":
         card = row["card"]
         chat.cards[card["id"]] = card | {"outcome": None, "job": None, "turn": row["turn"]}
+    elif kind == "taken_back":
+        del chat.cards[row["card"]]
     elif kind == "decided":
         about = {"outcome": row["outcome"], "job": row["job"], "decided_at": row["t"]}
         chat.cards[row["card"]].update(about)

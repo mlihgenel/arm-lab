@@ -273,17 +273,101 @@ def test_two_presses_at_once_begin_one(lab, monkeypatch):
     assert sorted(codes) == [200, 409, 409] and len(lab.jobs()) == 1
 
 
-def test_what_began_but_could_not_be_noted_does_not_begin_again(lab, monkeypatch):
+def full(*args, **kwargs):
+    raise OSError(28, "No space left on device")
+
+
+def test_a_press_that_cannot_be_noted_begins_nothing(lab, monkeypatch):
     chat, card = lab.card("episodes_generate", MAKE)
+    with monkeypatch.context() as patch:
+        patch.setattr(lab.assistant.room.chats, "decided", full)
+        assert lab.decide(chat, card).status_code == 500
+    assert lab.jobs() == []
+    assert lab.decide(chat, card).status_code == 200
 
-    def full(*args):
-        raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(lab.assistant.room.chats, "decided", full)
-    monkeypatch.setattr("armlab.assistant.episodes.ACTIVE", ())
-    assert lab.decide(chat, card).status_code == 500
-    assert lab.decide(chat, card).status_code == 409
-    assert len(lab.jobs()) == 1
+def test_what_began_just_before_the_agent_ended_does_not_begin_again(lab, monkeypatch):
+    """Which job it was did not reach the disk; that it was pressed did, before anything began."""
+    chat, card = lab.card("episodes_generate", MAKE)
+    monkeypatch.setattr("armlab.assistant.episodes.ACTIVE", ())  # nothing else holds it back
+    decided = lab.assistant.room.chats.decided
+
+    def once(*args, **kwargs):
+        monkeypatch.setattr(lab.assistant.room.chats, "decided", full)
+        return decided(*args, **kwargs)
+
+    monkeypatch.setattr(lab.assistant.room.chats, "decided", once)
+    done = lab.decide(chat, card)
+    assert done.status_code == 200 and done.json()["card"]["job"], "the person sees that it began"
+    monkeypatch.setattr(lab.assistant.room.chats, "decided", decided)
+    assert lab.again(chat, card)["outcome"] == "starting"
+    assert lab.decide(chat, card).status_code == 409 and len(lab.jobs()) == 1
+    lab.ask("Hello", chat["id"])
+    assert "arm-lab:" not in lab.turns()[-1]["text"], "nobody knows how it went"
+
+
+@pytest.mark.parametrize("tool", ["episodes_generate", "model_exam", "scene_save"])
+def test_what_changes_in_the_last_moment_does_not_begin(lab, tool, monkeypatch):
+    """After the card was compared with how things are, and before the job has its scene."""
+    install_model(M1)
+    revision = scenefile.revision(OWN)
+    arguments = {
+        "episodes_generate": MAKE,
+        "model_exam": {"models": [M1], "scene": "desk", "places": 15},
+        "scene_save": {"name": "desk", "scene": other_scene(), "expected": revision},
+    }[tool]
+    chat, card = lab.card(tool, arguments)
+    mine, compared = scenefile.validate(other_scene("By a person")), rooms.Room._has_changed
+
+    async def then_changed(self, found):
+        answer = await compared(self, found)
+        if lab.store.get("desk") == OWN:
+            lab.store.save("desk", mine, revision)
+        return answer
+
+    monkeypatch.setattr(rooms.Room, "_has_changed", then_changed)
+    reply = lab.decide(chat, card)
+    assert (reply.status_code, reply.json()["code"]) == (409, "changed")
+    assert lab.jobs() == [] and lab.store.get("desk") == mine
+    assert lab.again(chat, card)["outcome"] == "changed"
+
+
+@pytest.mark.parametrize("tool", ["episodes_generate", "model_exam"])
+def test_a_gripper_that_was_turned_is_another_job(lab, tool, monkeypatch):
+    install_model(M1)
+    exam = {"models": [M1], "scene": "desk", "places": 15}
+    chat, card = lab.card(tool, MAKE if tool == "episodes_generate" else exam)
+    assert lab.again(chat, card)["changed"] is False
+    monkeypatch.setattr("armlab.sim.settings.load", lambda *_: {"gripper_turn": 90})
+    assert lab.again(chat, card)["changed"] is True
+    assert lab.decide(chat, card).json()["code"] == "changed" and lab.jobs() == []
+
+
+def test_a_chat_is_not_deleted_while_its_card_begins(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+    submit, began, go_on, codes = JobManager.submit, threading.Event(), threading.Event(), []
+
+    def slow(*args, **kwargs):
+        began.set()
+        go_on.wait(5)
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(JobManager, "submit", slow)
+
+    def press():
+        with httpx.Client(base_url=lab.url, cookies=lab.panel.cookies, trust_env=False) as client:
+            path = f"/api/chat/{chat['id']}/cards/{card['id']}"
+            codes.append(client.post(path, headers=lab.tab, json={"outcome": "started"}))
+
+    thread = threading.Thread(target=press)
+    thread.start()
+    assert began.wait(5)
+    refused = lab.post(f"/api/chat/{chat['id']}/delete")
+    go_on.set()
+    thread.join(10)
+    assert refused.status_code == 409 and codes[0].status_code == 200, codes[0].text
+    assert lab.again(chat, card)["outcome"] == "started"
+    assert lab.post(f"/api/chat/{chat['id']}/delete").status_code == 200
 
 
 def test_only_the_tab_in_control_decides_and_never_the_assistant(lab):
@@ -333,6 +417,24 @@ def test_a_stopped_turn_leaves_no_card(lab, monkeypatch):
 
     tool = lab.assistant.registry.tools["episodes_generate"]
     object.__setattr__(tool, "card", slow)
+    chat = lab.say(f"CALL episodes_generate {json.dumps(MAKE)}").json()["chat"]
+    assert began.wait(5)
+    lab.post("/api/chat/stop")
+    go_on.set()
+    lab.until_done()
+    assert lab.get(f"/api/chat/{chat}").json()["cards"] == {}
+
+
+def test_a_card_that_is_written_while_the_person_stops_is_taken_back(lab, monkeypatch):
+    chats, began, go_on = lab.assistant.room.chats, threading.Event(), threading.Event()
+    asked = chats.asked
+
+    def slow(*args):
+        asked(*args)
+        began.set()
+        go_on.wait(5)
+
+    monkeypatch.setattr(chats, "asked", slow)
     chat = lab.say(f"CALL episodes_generate {json.dumps(MAKE)}").json()["chat"]
     assert began.wait(5)
     lab.post("/api/chat/stop")

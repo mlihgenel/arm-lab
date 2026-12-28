@@ -54,25 +54,29 @@ class Process:
         self._ready = self._loop.create_future()
         names = {name.upper() for name in VARIABLES}
         env = {k: v for k, v in os.environ.items() if k.upper() in names}
-        self._child = child = await asyncio.to_thread(self._spawn, env | {"PYTHONUTF8": "1"})
-        if self._unwanted:  # it was ended while it began
-            child.kill()
-            await asyncio.to_thread(child.communicate)
-            raise OSError("it is not wanted any more")
-        for work in (self._write, self._read, self._log):
-            threading.Thread(target=work, args=(self._child,), daemon=True).start()
         try:
+            await asyncio.to_thread(self._spawn, env | {"PYTHONUTF8": "1"})
+            if self._unwanted:
+                raise OSError("it is not wanted any more")
+            for work in (self._write, self._read, self._log):
+                threading.Thread(target=work, args=(self._child,), daemon=True).start()
             await asyncio.wait_for(self._ready, START_S)
         except TimeoutError:
             self.kill()
             raise OSError("it does not answer") from None
+        except asyncio.CancelledError:  # nobody would end it later
+            self.kill()
+            raise
 
-    def _spawn(self, env: dict[str, str]) -> subprocess.Popen[bytes]:
+    def _spawn(self, env: dict[str, str]) -> None:
         pipe = subprocess.PIPE
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        return subprocess.Popen(
+        self._child = child = subprocess.Popen(
             self._command, stdin=pipe, stdout=pipe, stderr=pipe, env=env, creationflags=flags
         )
+        if self._unwanted:  # it was ended while it began: ``kill`` may not have seen it
+            child.kill()
+            child.communicate()
 
     def send(self, **message: Any) -> None:
         """``message`` belongs to a thread from now on: a long chat takes a while to write."""

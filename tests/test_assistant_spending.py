@@ -128,3 +128,9 @@ def test_a_sum_that_cannot_be_written_is_not_allowed(file, monkeypatch):
 def test_a_sum_that_no_computer_can_hold_is_no_sum(file):
     with pytest.raises(ValueError):
         Ledger(file, Clock()).allow("a", 10**400, limit=1.0)
+
+
+def test_small_sums_do_not_slip_under_the_limit(file):
+    assert Ledger(file, Clock()).allow("a", 0.9999994, limit=1.0)
+    for again in (Ledger(file, Clock()), Ledger(file, Clock())):
+        assert not again.allow("b", 0.0000009, limit=1.0)

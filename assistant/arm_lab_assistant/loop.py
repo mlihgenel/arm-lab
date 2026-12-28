@@ -59,6 +59,13 @@ def unpack(value: Any) -> Any:
     return [unpack(item) for item in value] if isinstance(value, list) else value
 
 
+def _was_refused(response: httpx2.Response) -> bool:
+    """And so costs nothing. When something between gave up waiting, the provider may still be at
+    work; its own answers have a ``request-id``."""
+    code = response.status_code
+    return code not in (408, 504) and (code < 500 or "request-id" in response.headers)
+
+
 class Model(AnthropicModel):
     """Strands' own one, except that it says what a request costs, sends the tools as they are, and
     does not hide a history that the provider refuses."""
@@ -77,8 +84,8 @@ class Model(AnthropicModel):
         await self._turn.pay(len(request.content))
 
     async def after(self, response: httpx2.Response) -> None:
-        if not response.is_success:
-            self._turn.paid({})  # a request that was refused costs nothing
+        if not response.is_success and _was_refused(response):
+            self._turn.paid({})
 
     def _request_with_drop_block(self, request: dict[str, Any]) -> None:
         return None  # Strands would ask again without the thinking and tell nobody

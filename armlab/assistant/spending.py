@@ -60,9 +60,15 @@ def is_sum(value: Any) -> bool:
     if not isinstance(value, int | float) or isinstance(value, bool):
         return False
     try:
-        return math.isfinite(value) and value >= 0
+        return 0 <= value <= 1e12  # more is no true sum, and no time either
     except OverflowError:
         return False
+
+
+def _whole(usd: float) -> float:
+    """Up to the next millionth, as it is written: many small sums must not hide under the limit.
+    (A sum that is one already stays: 0.1 * 1e6 is not exactly 100000.)"""
+    return math.ceil(round(usd * 1e6, 3)) / 1e6
 
 
 class Ledger:
@@ -81,6 +87,7 @@ class Ledger:
         """Put the most that a request can cost aside. False: the month would pass ``limit``."""
         if not is_sum(usd):
             raise ValueError("not a sum")
+        usd = _whole(usd)
         with self._alone():
             if self.month() + usd > limit:
                 return False
@@ -92,7 +99,12 @@ class Ledger:
         if not is_sum(usd):
             raise ValueError("not a sum")
         with self._alone():
-            self._note(name, usd)
+            self._note(name, _whole(usd))
+
+    def take_back(self, name: str) -> None:
+        """It was allowed and then did not go. Nothing is written when it was not allowed."""
+        if name in self._rows:
+            self.settle(name, 0)
 
     def month(self) -> float:
         """Dollars since the first of this month, by the clock of this computer. It waits for
@@ -110,7 +122,7 @@ class Ledger:
 
     def _note(self, name: str, usd: float) -> None:
         when = self._rows.get(name, (self._clock(), 0))[0]
-        append_line(self.file, {"t": when, "id": name, "usd": round(usd, 6)})
+        append_line(self.file, {"t": when, "id": name, "usd": usd})
         self._rows[name] = (when, usd)
 
     def _catch_up(self) -> None:

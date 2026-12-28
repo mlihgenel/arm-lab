@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -16,7 +17,8 @@ from fastapi.testclient import TestClient
 from armlab import oscompat
 from armlab.assistant import room as rooms
 from armlab.assistant import setup
-from armlab.assistant.registry import Answer, NoArgs, Tool
+from armlab.assistant.process import Process
+from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError
 from armlab.jobs.manager import JobManager
 from armlab.protocol import State, StatusSnapshot
 from armlab.web.app import create_app
@@ -649,3 +651,135 @@ def test_a_person_who_stops_together_with_the_assistant_is_heard(lab, monkeypatc
     go_on.set()
     lab.until_done()
     assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["how"] == "cancelled"
+
+
+# ------------------------------------------------------------------ what was decided meanwhile
+
+
+def slow_allow(lab, monkeypatch):
+    allow, began, go_on = lab.assistant.room.ledger.allow, threading.Event(), threading.Event()
+
+    def slow(*args):
+        began.set()
+        go_on.wait(5)
+        return allow(*args)
+
+    monkeypatch.setattr(lab.assistant.room.ledger, "allow", slow)
+    return began, go_on
+
+
+def test_a_limit_that_is_lowered_while_a_request_waits_counts_for_it(lab, monkeypatch):
+    began, go_on = slow_allow(lab, monkeypatch)
+    chat = lab.say("PAY 2").json()["chat"]
+    assert began.wait(5)
+    assert lab.post("/api/chat/settings", monthly_usd=1).status_code == 200
+    go_on.set()
+    lab.until_done()
+    [turn] = lab.get(f"/api/chat/{chat}").json()["turns"]
+    assert (turn["how"], turn["error"]) == ("limit", "month")
+    assert lab.now()["month"]["used"] == 0
+
+
+def test_no_request_is_allowed_after_stop(lab, monkeypatch):
+    monkeypatch.setattr(rooms, "CANCEL_S", 1.0)
+    began, go_on = slow_allow(lab, monkeypatch)
+    lab.say("Hello")
+    assert began.wait(5)
+    lab.post("/api/chat/stop")
+    go_on.set()
+    lab.until_done()
+    assert lab.seen("allowed") == [] and lab.now()["month"]["used"] == 0
+
+
+def test_what_still_waits_for_a_thread_does_not_begin_after_stop(lab):
+    held, go_on, saved = threading.Event(), threading.Event(), []
+
+    def hold(args):
+        held.set()
+        go_on.wait(10)
+        return Answer({})
+
+    def save(args):
+        saved.append(1)
+        return Answer({})
+
+    tools = lab.assistant.registry.tools
+    tools["hold"] = Tool("hold", "", NoArgs, "act", hold)
+    tools["save"] = Tool("save", "", NoArgs, "act", save, read_only=False)
+    lab.assistant.registry._threads.total_tokens = 1
+    _, secret = lab.assistant.keys.make("App", "act", False)
+
+    def app():
+        headers, body = {"Authorization": f"Bearer {secret}"}, {"name": "hold"}
+        httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body, timeout=20)
+
+    thread = threading.Thread(target=app)
+    thread.start()
+    assert held.wait(5)
+    lab.say("CALL save {}")
+    until = time.monotonic() + 5
+    while not any(i["kind"] == "step" for i in lab.now()["turn"]["items"]):
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    time.sleep(0.3)  # it waits for the only thread now
+    lab.post("/api/chat/stop")
+    time.sleep(0.2)
+    go_on.set()
+    thread.join(10)
+    lab.until_done()
+    assert saved == []
+
+
+def test_a_stop_of_a_person_counts_when_the_assistants_own_one_fails(lab, monkeypatch):
+    monkeypatch.setattr(rooms, "LOOK_S", 0.5)
+
+    async def stop(args):
+        lab.worker.stops += 1  # by the person
+        raise ToolError("The arm does not answer.")
+
+    tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
+    lab.assistant.registry.tools["arm_stop"] = tool
+    chat = lab.say("THEN arm_stop {}").json()["chat"]
+    lab.until_done(3)
+    assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["how"] == "cancelled"
+
+
+@pytest.mark.parametrize("what", ["chats.ended", "ledger.settle"])
+def test_a_disk_that_hangs_does_not_block_the_chat(lab, monkeypatch, what):
+    monkeypatch.setattr(rooms, "SAVE_S", 0.3, raising=False)
+    go_on = threading.Event()
+    place, name = what.split(".")
+    monkeypatch.setattr(
+        getattr(lab.assistant.room, place), name, lambda *a, **k: go_on.wait(8) and None
+    )
+    try:
+        lab.say("Hello")
+        now = lab.until_done(3)
+    finally:
+        go_on.set()
+    assert (now["ended"]["how"], now["ended"]["error"]) == ("failed", "unsaved")
+
+
+def test_a_process_that_nobody_waits_for_any_more_ends(monkeypatch):
+    began, go_on, made = threading.Event(), threading.Event(), []
+    popen = subprocess.Popen
+
+    def slow(*args, **kwargs):
+        began.set()
+        go_on.wait(5)
+        made.append(popen(*args, **kwargs))
+        return made[0]
+
+    monkeypatch.setattr(subprocess, "Popen", slow)
+
+    async def leave():
+        command = [sys.executable, "-c", "import time; time.sleep(30)"]
+        opening = asyncio.ensure_future(Process(command, {}, print, print).open())
+        while not began.is_set():
+            await asyncio.sleep(0.01)
+        opening.cancel()
+        await asyncio.wait({opening})
+        go_on.set()
+
+    asyncio.run(leave())
+    assert made[0].wait(5) != 0

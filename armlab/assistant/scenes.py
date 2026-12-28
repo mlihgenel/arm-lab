@@ -418,7 +418,8 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
                 if args.expected is None
                 else "Read it again, and ask the person before you change it."
             )
-            raise ToolError(f"{exc}. {how}") from None
+            error = ToolError if args.expected is None else Changed
+            raise error(f"{exc}. {how}") from None
         except OSError as exc:
             why = exc.strerror or "disk error"
             raise ToolError(f"The scene could not be saved: {why}.") from None

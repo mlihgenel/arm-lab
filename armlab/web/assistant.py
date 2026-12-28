@@ -212,9 +212,11 @@ class Assistant:
                 return _refuse(NO_KEY, 401) if turn is None else _refuse(NO_TURN, 409)
             asks = () if turn is None else (partial(self._ask, turn),)
             work = self.registry.call(name, arguments, key, *asks)
-            moving = tool is not None and tool.moves
+            # In the chat Stop also ends what still waits for a thread. What a thread has begun
+            # goes on to its end, and is waited for.
+            ends = turn is not None or (tool is not None and tool.moves)
             why = DELETED if turn is None else NO_TURN
-            outcome = await (_while_there(request, work, deleted, why) if moving else work)
+            outcome = await (_while_there(request, work, deleted, why) if ends else work)
         finally:
             self._running[key.id].discard(deleted)
             if not self._running[key.id]:

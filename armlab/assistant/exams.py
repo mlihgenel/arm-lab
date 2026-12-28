@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.assistant import episodes
-from armlab.assistant.registry import Answer, Card, Tool, ToolError
+from armlab.assistant.registry import Answer, Card, Tool, ToolError, is_agreed
 from armlab.jobs import ACTIVE
 from armlab.jobs.manager import JobManager, Refused
 from armlab.jobs.sim_exam import MAX_MODELS, MAX_PLACES
@@ -70,6 +70,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     places=args.places,
                     final=False,
                     begin=begin,
+                    look=lambda params: is_agreed(card_of(args, params)),
                 )
             except KeyError as exc:
                 missing = "model" if str(exc.args[0]).startswith("model ") else "item"
@@ -79,11 +80,14 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
 
-    def card(args: Exam) -> Card:
-        body = args.model_dump(mode="json")
-        body["scene_revision"] = episodes.scene_now(start(args, begin=False))
+    def card_of(args: Exam, params: dict[str, Any]) -> Card:
+        body = args.model_dump(mode="json") | {"scene_revision": episodes.scene_now(params)}
+        body["job"] = episodes.digest(params, but=("port",))
         many = "a model" if len(args.models) == 1 else "2 models"
         return Card("exam", f'Test {many} on "{args.scene}"', body)
+
+    def card(args: Exam) -> Card:
+        return card_of(args, start(args, begin=False))
 
     def model_exam(args: Exam) -> Answer:
         record = start(args, begin=True)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -179,9 +179,10 @@ def start(
     look_every_s: float | None = None,
     final: bool = False,
     begin: bool = True,
+    look: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Queue a ``sim_exam`` job; without ``begin`` only give what it would be given. Never requires
-    a live arm to be connected."""
+    """Queue a ``sim_exam`` job; without ``begin`` only give what it would be given.
+    ``look`` sees that just before, and may raise. Never requires a live arm to be connected."""
     if problem := sim_exam.unavailable():
         raise Missing(problem)
     file = None
@@ -225,4 +226,8 @@ def start(
             safety=safety,
             training_exam_seeds=seen_seeds,
         )
-        return jobs.submit("sim_exam", None, params) if begin else params
+        if not begin:
+            return params
+        if look is not None:
+            look(params)
+        return jobs.submit("sim_exam", None, params)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import random
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -42,10 +43,11 @@ def start(
     seed: int | None = None,
     area: Area | None = None,
     begin: bool = True,
+    look: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """The record of the job; without ``begin`` only what it would be given. ``ValueError``: this
     cannot be made; ``Refused``: not now, or not under this name. ``port``: where this agent
-    listens."""
+    listens. ``look`` sees what the job is given just before it begins, and may raise."""
     if problem := sim_generate.unavailable():
         raise Missing(problem)
     file = None
@@ -91,4 +93,8 @@ def start(
                     f'There is a dataset "{name}" already. "{_free(root, name)}" is free.'
                 ) from None
             raise
-        return jobs.submit("sim_generate", name, params) if begin else params
+        if not begin:
+            return params
+        if look is not None:
+            look(params)
+        return jobs.submit("sim_generate", name, params)

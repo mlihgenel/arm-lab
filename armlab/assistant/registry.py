@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 THREADS = 4
 FAILED = "Something went wrong in arm-lab. The agent log has the details."
 caller: ContextVar[str] = ContextVar("caller")  # the name of its key
+_agreed: ContextVar[dict[str, Any] | None] = ContextVar("agreed", default=None)
 ONLY_LOOK = "This key may only look. A person can make one that may act, under Settings."
 
 
@@ -67,6 +68,14 @@ class Card:
     kind: Literal["training", "episodes", "exam", "scene_change"]
     title: str
     body: dict[str, Any]
+
+
+def is_agreed(card: Card) -> None:
+    """The last look of a tool that begins something, at exactly what it is about to begin.
+    ``Changed``: a person said yes to another card than this one."""
+    agreed = _agreed.get()
+    if agreed is not None and asdict(card) != {name: agreed[name] for name in asdict(card)}:
+        raise Changed("What this is about was changed meanwhile.")
 
 
 @dataclass(frozen=True)
@@ -175,11 +184,13 @@ class Registry:
         with a ToolError or wait, when everything else is right."""
         return await self._answered(name, key.name, self._run(name, arguments, key, first))
 
-    async def approved(self, name: str, arguments: Any, by: str) -> Outcome:
-        """Carry out what a person approved on the card that ``by`` asked for."""
+    async def approved(self, card: dict[str, Any], by: str) -> Outcome:
+        """Carry out what a person approved on the ``card`` that ``by`` asked for, and only that."""
+        name = card["tool"]
 
         async def run() -> Answer:
-            tool, args = self._checked(name, arguments)
+            tool, args = self._checked(name, card["arguments"])
+            _agreed.set(card)
             return await self._carry_out(tool, args)
 
         return await self._answered(name, by, run())

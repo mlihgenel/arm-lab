@@ -261,6 +261,14 @@ def test_each_new_try_is_paid_for_and_a_refused_one_costs_nothing(assistant, pro
     assert next(line for line in seen if line["type"] == "usage")["output"] == 0
 
 
+@pytest.mark.parametrize("text, returned", [("500", 3), ("GATEWAY 502", 0), ("GATEWAY 504", 0)])
+def test_only_what_the_provider_itself_refused_costs_nothing(assistant, text, returned):
+    seen = assistant.ask(text)
+    assert seen[-1]["how"] == "provider"
+    kinds = [line["type"] for line in seen]
+    assert (kinds.count("reserve"), kinds.count("usage")) == (3, returned)
+
+
 def test_a_provider_that_is_not_reached_costs_nothing(provider, agent):
     assistant = Assistant(provider, agent, base_url="http://127.0.0.1:9")
     seen = assistant.ask("hello")

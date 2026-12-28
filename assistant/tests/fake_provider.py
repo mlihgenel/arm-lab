@@ -72,6 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps({"type": "error", "error": {"type": kind, "message": text}}).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
+        self.send_header("request-id", "req_1")  # the provider itself; a proxy has none
         self.end_headers()
         self.wfile.write(data)
 
@@ -82,6 +83,9 @@ class Handler(BaseHTTPRequestHandler):
         if "MOVED" in said:
             self.send_response(307)
             self.send_header("location", self.server.elsewhere)
+            return self.end_headers()
+        if "GATEWAY" in said:  # something between gave up: the provider may be at work
+            self.send_response(502 if "502" in said else 504)
             return self.end_headers()
         if "ONCE429" in said:
             if len(self.server.requests) == 1:
