@@ -948,18 +948,23 @@ new list of tools.
 
 *"Put the cube in the bin."* *"Play episode 3 of pick-cube."* *"Run my last model for 20 seconds."*
 
-Connect the simulated arm and switch on **Operate → AI apps → Let AI apps move the simulated arm**. The
+Select the simulation and switch on **Operate → AI apps → Let AI apps move the simulated arm**. The
 switch is there once a key may **Look and act**. While an app moves the arm, every page says which one,
 with a **Stop** beside it.
 
 - Putting something away is worked out for how the table is now, and tried in the simulation first. When
   no way works, the arm stays still and the app says why. It takes 10 to 40 seconds. Thin things, such as
   the pencil, now and then still fall beside the container; the app sees that and says so.
-- **You go first.** It moves only when the arm is connected and does nothing else. After you press
+- An app can connect the selected simulation, switch to a saved scene, and run a downloaded model in
+  the scene where it was trained, when the training scene is known. For example, ask it to "pick my best
+  downloaded model and run it in its own scene". It connects without a physical leader; a person can add the leader
+  later. Only a person releases a connected physical leader.
+- **You go first.** It begins only when the arm does nothing else. After you press
   **Stop** it has to wait 20 seconds and to ask you.
 - What it began before you switched it off does not go on when you switch it on again.
 - The switch goes off when your tab closes or gives up control, at an E-STOP, when you start a round of
-  tries, and when you change to another arm. The arm also stops when the app is closed or cancels.
+  tries, and when you connect, release or change the arm or its scene yourself. The same permission
+  lasts across a scene change started by the app. The arm also stops when the app is closed or cancels.
 - A model that an app runs is no try: **Run** does not ask you whether it worked.
 
 A real arm is never moved by an app, whatever the switch says.

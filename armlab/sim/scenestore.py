@@ -163,6 +163,17 @@ class SceneStore:
     def get(self, name: str) -> SceneFile:
         return _built_in(name) if name in built_in.SCENES else read_scene(self._path(name))
 
+    @contextmanager
+    def selecting(self, name: str, expected: str) -> Iterator[None]:
+        """Keep a checked scene available while the simulated arm changes to it."""
+        if name in built_in.SCENES:
+            yield
+            return
+        with _file_lock(self.folder / ".lock", blocking=False) as locked:
+            if not locked or scenefile.revision(self.get(name)) != expected:
+                raise SceneConflict(f'The scene "{name}" changed meanwhile. Look again.')
+            yield
+
     def save(self, name: str, scene: SceneFile, expected: str | None) -> str:
         """Store ``scene`` and return its revision. ``expected`` is the revision that was edited,
         or None for a new scene; ``SceneConflict`` if something else is stored now."""

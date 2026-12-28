@@ -102,7 +102,7 @@ def lab(tmp_path, monkeypatch):
     for name in ("CONFIG", "DATA", "STATE"):
         monkeypatch.setenv(f"ARMLAB_{name}_DIR", str(tmp_path / name.lower()))
     made = Lab(tmp_path)
-    made.worker.set_clients(1)
+    made.runtime.set_clients(1)
     assert isinstance(made.rig.cmd(C.CONNECT), Ack)
     assert isinstance(made.rig.cmd(C.REST_SAVE), Ack)
     made.allow()
@@ -227,7 +227,9 @@ def test_play_an_episode(lab):
 def scripted(lab, monkeypatch):
     client = ScriptedModel()
 
-    def load(runtime, jobs, run_id):
+    def load(runtime, jobs, run_id, guard=None):
+        if guard is not None:
+            guard()
         if run_id != MODEL:
             raise KeyError(run_id)
         with runtime.operation() as worker:
@@ -497,3 +499,413 @@ def test_the_threads_of_the_panel_stay_free(lab, monkeypatch):
     lab.result("sim_scene_now")
     own = [limiter for limiter in seen if limiter is not None]
     assert len(own) == len(seen) and seen
+
+
+def test_connect_disconnected_simulation(lab):
+    assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    lab.allow()
+    assert lab.result("sim_connect")["already"] is False
+    assert lab.runtime.snapshot().state is State.IDLE
+    assert lab.result("sim_connect")["already"] is True
+
+
+def test_scene_already_selected(lab):
+    assert lab.result("sim_use_scene", scene="cube")["already"] is True
+
+
+def test_bad_scene_keeps_connection(lab):
+    assert "cannot be used" in lab.refused("sim_use_scene", scene="missing-scene").lower()
+    assert lab.runtime.snapshot().state is State.IDLE
+
+
+def test_scene_switch_reconnects_under_same_grant(lab):
+    before = lab.runtime.snapshot()
+    assert lab.result("sim_use_scene", scene="pencil")["already"] is False
+    after = lab.runtime.snapshot()
+    assert (after.sim_scene, after.state, after.assistant.grant) == (
+        "pencil",
+        State.IDLE,
+        before.assistant.grant,
+    )
+
+
+@pytest.mark.parametrize("step", ["releasing", "starting", "connecting"])
+@pytest.mark.parametrize("interrupt", ["stop", "estop", "withdraw", "panel", "gone"])
+def test_scene_switch_interrupts_before_next_command(lab, monkeypatch, step, interrupt):
+    switch = lab.runtime._switch
+    original = switch._step
+    sent = []
+    send = lab.runtime.submit_for_switch
+
+    def capture(command):
+        sent.append(command.type)
+        return send(command)
+
+    def change(status, message=None):
+        original(status, message)
+        if status != step:
+            return
+        if interrupt == "stop":
+            lab.runtime.request_stop("stop").result(5)
+        elif interrupt == "estop":
+            lab.runtime.request_estop("estop").result(5)
+        elif interrupt == "withdraw":
+            lab.runtime.submit(moves.Command(type=C.ASSISTANT_ALLOW, args={"on": False})).result(5)
+        elif interrupt == "panel":
+            lab.runtime.client_gone()
+        else:
+            lab.runtime.assistant_gone(switch._assistant["assistant"]["call"])
+
+    monkeypatch.setattr(lab.runtime, "submit_for_switch", capture)
+    monkeypatch.setattr(switch, "_step", change)
+    lab.refused("sim_use_scene", scene="pencil")
+    snap = lab.runtime.snapshot()
+    assert snap.switch.step == "failed"
+    completed = {
+        "releasing": [],
+        "starting": [C.DISCONNECT],
+        "connecting": [C.DISCONNECT, C.SIM_SCENE],
+    }
+    assert [kind for kind in sent if kind in (C.DISCONNECT, C.SIM_SCENE, C.CONNECT)] == completed[
+        step
+    ]
+    assert snap.sim_scene == ("pencil" if step == "connecting" else "cube")
+    assert snap.state is not State.IDLE or step == "releasing"
+
+
+def own_model(lab, monkeypatch, scene="pencil", downloaded=True):
+    client = scripted(lab, monkeypatch)
+    monkeypatch.setattr(modelload, "trained", lambda: {MODEL: {"id": MODEL}})
+    monkeypatch.setattr(modelload, "here", lambda run: {"cameras": {}} if downloaded else None)
+    monkeypatch.setattr(modelload, "training_scene", lambda run, rows: (scene, True))
+    return client
+
+
+def test_run_model_in_own_scene(lab, monkeypatch):
+    own_model(lab, monkeypatch)
+    result = lab.result("sim_run_model", model=MODEL, scene="own", seconds=1)
+    assert result["scene"] == "pencil" and result["scene_changed"] is True
+    assert result["ended"] == "done"
+
+
+@pytest.mark.parametrize("scene,downloaded", [(None, True), ("pencil", False)])
+def test_own_scene_unknown_or_not_downloaded_changes_nothing(lab, monkeypatch, scene, downloaded):
+    own_model(lab, monkeypatch, scene, downloaded)
+    before = lab.runtime.snapshot()
+    lab.refused("sim_run_model", model=MODEL, scene="own", seconds=1)
+    after = lab.runtime.snapshot()
+    assert after.sim_scene == before.sim_scene and after.state is before.state
+    assert after.policy.model is None
+
+
+def test_user_changes_arm_after_scene_switch(lab, monkeypatch):
+    client = own_model(lab, monkeypatch)
+    original = moves.Moves._switch
+
+    async def change(self, moving, scene):
+        result = await original(self, moving, scene)
+        reply = await asyncio.wrap_future(lab.runtime.submit(moves.Command(type=C.SIM_RESET)))
+        assert isinstance(reply, Ack)
+        return result
+
+    monkeypatch.setattr(moves.Moves, "_switch", change)
+    assert lab.refused("sim_run_model", model=MODEL, scene="own", seconds=1) == moves.CHANGED
+    assert not client.asked
+
+
+@pytest.mark.parametrize("step", ["load", "home", "run"])
+@pytest.mark.parametrize("interrupt", ["stop", "estop", "withdraw", "panel", "cancel"])
+def test_own_model_interrupts_before_each_model_step(lab, monkeypatch, step, interrupt):
+    client = own_model(lab, monkeypatch)
+    sent = []
+    submit = lab.runtime.submit_for_switch
+    off = moves.Moves._off
+    move = moves.Try.move
+
+    def capture(command):
+        sent.append(command.type)
+        return submit(command)
+
+    async def end():
+        if interrupt == "stop":
+            await asyncio.wrap_future(lab.runtime.request_stop("stop"))
+        elif interrupt == "estop":
+            await asyncio.wrap_future(lab.runtime.request_estop("estop"))
+        elif interrupt == "withdraw":
+            await asyncio.wrap_future(
+                lab.runtime.submit(moves.Command(type=C.ASSISTANT_ALLOW, args={"on": False}))
+            )
+        elif interrupt == "panel":
+            lab.runtime.set_clients(0)
+            lab.runtime.client_gone()
+        else:
+            asyncio.current_task().cancel()
+            await asyncio.sleep(0)
+
+    async def before_load(self, function, *args):
+        if step == "load" and function is modelload.load:
+            await end()
+        return await off(self, function, *args)
+
+    async def before_move(self, kind, within, **args):
+        if (step == "home" and kind == C.POLICY_HOME) or (step == "run" and kind == C.POLICY_START):
+            await end()
+        return await move(self, kind, within, **args)
+
+    monkeypatch.setattr(lab.runtime, "submit_for_switch", capture)
+    monkeypatch.setattr(moves.Moves, "_off", before_load)
+    monkeypatch.setattr(moves.Try, "move", before_move)
+    if interrupt == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            lab.call("sim_run_model", model=MODEL, scene="own", seconds=1)
+    else:
+        lab.refused("sim_run_model", model=MODEL, scene="own", seconds=1)
+    assert C.POLICY_START not in sent
+    if step in ("load", "home"):
+        assert C.POLICY_HOME not in sent
+    if step == "load":
+        assert lab.runtime.snapshot().policy.model is None
+    assert not client.asked
+
+
+def test_external_app_uses_same_permission_to_connect_and_switch(lab):
+    from fastapi.testclient import TestClient
+
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+    from tests.test_panel_sessions import ORIGIN, issue, socket_for, tab, wait_role
+    from tests.test_web_assistant import call, key
+
+    sessions = PanelSessions()
+    app = create_app(lab.runtime, sessions=sessions, jobs=lab.jobs)
+    with TestClient(app, base_url=ORIGIN) as panel, TestClient(app, base_url=ORIGIN) as external:
+        panel.headers.update(headers := tab(panel, issue(panel, sessions)))
+        with socket_for(panel, headers) as socket:
+            assert panel.post("/api/session/take").status_code == 200
+            wait_role(socket, True)
+            token = key(panel, access="act")
+            lab.rig.cmd(C.DISCONNECT)
+            assert app.state.assistant._permission_is_missing()
+            assert not call(external, token, "sim_connect").json()["ok"]
+            lab.allow()
+            assert not app.state.assistant._permission_is_missing()
+            assert call(external, token, "sim_connect").json()["ok"]
+            result = call(external, token, "sim_use_scene", {"scene": "pencil"}).json()
+            assert result["ok"] and result["result"]["scene"] == "pencil"
+            assert lab.runtime.snapshot().state is State.IDLE
+
+
+def test_scene_that_breaks_after_initial_check_keeps_the_old_connection(lab, monkeypatch):
+    from armlab.sim.scenestore import SceneStore
+
+    store = SceneStore()
+    store.copy("cube", "custom")
+    switch = lab.runtime._switch
+    original = switch._run
+
+    def corrupt(*args):
+        store.file("custom").write_text("bad: [", encoding="utf-8")
+        original(*args)
+
+    monkeypatch.setattr(switch, "_run", corrupt)
+    lab.refused("sim_use_scene", scene="custom")
+    snap = lab.runtime.snapshot()
+    assert (snap.state, snap.sim_scene) == (State.IDLE, "cube")
+
+
+def test_scene_check_that_is_cancelled_never_starts_the_switch(lab, monkeypatch):
+    from armlab.sim.scenestore import SceneStore
+
+    entered, leave, done = threading.Event(), threading.Event(), threading.Event()
+    get = SceneStore.get
+    start = lab.runtime._switch.start
+
+    def slow(store, scene):
+        entered.set()
+        assert leave.wait(5)
+        return get(store, scene)
+
+    def capture(*args, **kwargs):
+        try:
+            return start(*args, **kwargs)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(SceneStore, "get", slow)
+    monkeypatch.setattr(lab.runtime._switch, "start", capture)
+
+    async def cancel():
+        task = asyncio.create_task(lab.acall("sim_use_scene", scene="pencil"))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        leave.set()
+        assert await asyncio.to_thread(done.wait, 5)
+
+    asyncio.run(cancel())
+    snap = lab.runtime.snapshot()
+    assert snap.switch is None and snap.state is State.IDLE and snap.sim_scene == "cube"
+
+
+def test_person_command_during_scene_check_invalidates_the_request(lab, monkeypatch):
+    from armlab.sim.scenestore import SceneStore
+
+    entered, leave = threading.Event(), threading.Event()
+    get = SceneStore.get
+
+    def slow(store, scene):
+        entered.set()
+        assert leave.wait(5)
+        return get(store, scene)
+
+    monkeypatch.setattr(SceneStore, "get", slow)
+
+    async def both():
+        task = asyncio.create_task(lab.acall("sim_use_scene", scene="pencil"))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        reply = await asyncio.wrap_future(lab.runtime.submit(moves.Command(type=C.SIM_RESET)))
+        assert isinstance(reply, Ack)
+        leave.set()
+        return await task
+
+    assert asyncio.run(both())["error"] == moves.CHANGED
+    snap = lab.runtime.snapshot()
+    assert (snap.state, snap.sim_scene) == (State.IDLE, "cube")
+
+
+def test_stop_cooldown_applies_to_scene_changes(lab):
+    lab.runtime.request_stop("stop").result(5)
+    assert lab.refused("sim_use_scene", scene="pencil") == assisted.ASK_FIRST
+    assert lab.runtime.snapshot().state is State.IDLE
+
+
+def test_person_connect_does_not_keep_the_previous_grant(lab):
+    assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    lab.allow()
+    assert isinstance(lab.rig.cmd(C.CONNECT), Ack)
+    assert not lab.runtime.snapshot().assistant.allowed
+
+
+def test_stop_arriving_after_switch_check_never_reaches_worker(lab, monkeypatch):
+    send = lab.runtime.submit_for_switch
+    submit = lab.worker.submit
+    received = []
+
+    def during(command):
+        if command.type == C.SIM_SCENE:
+            # The runtime counted the person's Stop, but the switch lock still holds it
+            # before its cancel and fast-worker request.
+            with lab.runtime._lock:
+                lab.runtime._person_stops += 1
+        return send(command)
+
+    def capture(command):
+        received.append(command.type)
+        return submit(command)
+
+    monkeypatch.setattr(lab.runtime, "submit_for_switch", during)
+    monkeypatch.setattr(lab.worker, "submit", capture)
+    lab.refused("sim_use_scene", scene="pencil")
+    assert C.SIM_SCENE not in received and C.CONNECT not in received
+    assert lab.runtime.snapshot().sim_scene == "cube"
+
+
+def test_cancel_while_model_is_loading_closes_the_unpublished_model(lab, monkeypatch):
+    entered, leave = threading.Event(), threading.Event()
+    client = ScriptedModel()
+
+    def loading(*args):
+        entered.set()
+        assert leave.wait(5)
+        return RunnableModel(
+            id=MODEL, name="me/model", fps=30, start=START, client=client, calibration=None
+        )
+
+    monkeypatch.setattr(modelload, "trained", lambda: {MODEL: {"id": MODEL, "dataset": "pencil"}})
+    monkeypatch.setattr(modelload, "here", lambda run: {"revision": "fixed"})
+    monkeypatch.setattr(modelload, "training_scene", lambda run, rows: ("pencil", False))
+    monkeypatch.setattr(modelload.policymodels, "device_problems", lambda *args: [])
+    monkeypatch.setattr(modelload.policymodels, "runnable", loading)
+
+    async def cancel():
+        task = asyncio.create_task(lab.acall("sim_run_model", model=MODEL, scene="own", seconds=1))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        leave.set()
+        deadline = time.monotonic() + 5
+        while not client.closed and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+
+    asyncio.run(cancel())
+    assert client.closed and not client.asked
+    assert lab.runtime.snapshot().policy.model is None
+
+
+def test_scene_switch_with_a_connected_physical_leader_refuses_before_release(lab, monkeypatch):
+    calls = []
+    monkeypatch.setattr(lab.worker.device.teleop, "type", "so101_leader")
+    monkeypatch.setattr(lab.worker.leader, "disconnect", lambda **kwargs: calls.append("leader"))
+    assert "real leader" in lab.refused("sim_use_scene", scene="pencil")
+    snap = lab.runtime.snapshot()
+    assert snap.switch is None and snap.state is State.IDLE and snap.sim_scene == "cube"
+    assert calls == []
+
+
+def test_scene_switch_with_missing_physical_leader_never_opens_its_port(lab, monkeypatch):
+    assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    calls = []
+    monkeypatch.setattr(lab.worker.device.teleop, "type", "so101_leader")
+    monkeypatch.setattr(lab.worker, "_not_plugged_in", lambda: ["leader"])
+    monkeypatch.setattr(lab.worker.leader, "connect", lambda: calls.append("connect"))
+    monkeypatch.setattr(
+        lab.worker.leader, "disconnect", lambda **kwargs: calls.append("disconnect")
+    )
+    assert isinstance(lab.rig.cmd(C.CONNECT), Ack)
+    assert lab.runtime.snapshot().leader_missing
+    lab.allow()
+    assert lab.result("sim_use_scene", scene="pencil")["already"] is False
+    snap = lab.runtime.snapshot()
+    assert snap.leader_missing and snap.state is State.IDLE and snap.sim_scene == "pencil"
+    assert calls == []
+
+
+def test_the_same_disconnected_scene_connects(lab):
+    assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    lab.allow()
+    assert lab.result("sim_use_scene", scene="cube")["already"] is False
+    assert lab.runtime.snapshot().state is State.IDLE
+
+
+def test_the_same_scene_reconnects_when_the_saved_revision_changed(lab):
+    from armlab.sim.scenestore import SceneStore
+
+    store = SceneStore()
+    store.copy("cube", "custom")
+    assert lab.result("sim_use_scene", scene="custom")["already"] is False
+    before = lab.runtime.snapshot().sim_scene_revision
+    changed = store.get("custom").model_copy(update={"title": "Changed title"})
+    revision = store.save("custom", changed, before)
+    assert lab.result("sim_use_scene", scene="custom")["already"] is False
+    assert lab.runtime.snapshot().sim_scene_revision == revision
+    assert lab.result("sim_use_scene", scene="custom")["already"] is True
+
+
+def test_own_scene_rejects_an_incompatible_model_before_switching(lab, monkeypatch):
+    own_model(lab, monkeypatch)
+    monkeypatch.setattr(
+        modelload.policymodels, "device_problems", lambda *args: ["Camera is missing."]
+    )
+    assert lab.refused("sim_run_model", model=MODEL, scene="own", seconds=1) == "Camera is missing."
+    assert lab.runtime.snapshot().sim_scene == "cube"
+
+
+def test_practice_model_has_no_training_scene(lab):
+    assert "training scene is unknown" in lab.refused(
+        "sim_run_model", model=modelload.policymodels.PRACTICE, scene="own", seconds=1
+    )

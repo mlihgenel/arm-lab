@@ -13,9 +13,12 @@ from typing import Any, Literal
 from armlab.protocol import AssistantStatus, State
 from armlab.protocol import CommandType as C
 
-# Everything that an AI app can ask for. No joint goals, no connecting, no unlocking.
+# Everything that an AI app can ask for. No joint goals, no real arms, no unlocking.
 COMMANDS = frozenset(
     {
+        C.CONNECT,
+        C.DISCONNECT,
+        C.SIM_SCENE,
         C.SIM_RESET,
         C.REST_GO,
         C.SIM_PLAY,
@@ -30,7 +33,7 @@ AFTER_STOP_S = 20.0  # a person who pressed Stop is asked before anything moves 
 ONLY_SIM = "An AI app can only move the simulated arm."
 UNKNOWN = "An AI app cannot do this. A person does it in the panel."
 NOT_ALLOWED = (
-    "No person has allowed this. Ask them to connect the simulated arm and to switch on "
+    "No person has allowed this. Ask them to switch on "
     '"Let AI apps move the simulated arm" on the Operate page.'
 )
 OTHER_GRANT = (
@@ -43,6 +46,7 @@ BUSY = "The arm is busy, and a person goes first. Look at arm_status and try aga
 GONE = "Nobody waits for this call any more."
 NO_ROUND = "An evaluation round is for a person to run, in the panel."
 MOVED = "The arm or an object was moved meanwhile. Look again and repeat it."
+CHANGED = "The arm or its scene was changed meanwhile. Look again."
 NO_PANEL = "The panel that allowed it was closed or lost its connection."
 WITHDRAWN = "The person took the permission back."
 
@@ -89,8 +93,13 @@ class Assisted:
             return GONE
         if now - self._person_stopped < AFTER_STOP_S:
             return ASK_FIRST
-        if state is not State.IDLE:
+        if cmd in (C.CONNECT, C.SIM_SCENE):
+            if state is not State.DISCONNECTED:
+                return BUSY
+        elif state is not State.IDLE:
             return BUSY
+        if cmd is C.DISCONNECT and args.get("park"):
+            return UNKNOWN
         return NO_ROUND if args.get("trial") is not None else None
 
     def allow(self) -> None:

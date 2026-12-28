@@ -398,7 +398,12 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         for run in [r for r in runs if r["state"] not in training.FINISHED][:ASK_ABOUT]:
             trainruns.refresh(run["id"])  # what fails is in "not_checked"
         runs = store.list()
-        shown = [_training(run) for run in runs[:MOST_TRAININGS]]
+        rows = runtime.datasets()
+        shown = []
+        scene_ids: dict[str, str | None] = {}
+        for run in runs[:MOST_TRAININGS]:
+            scene, changed = modelload.training_scene(run, rows, scene_ids)
+            shown.append({**_training(run), "scene": scene, "scene_changed": changed})
         unread = len(store.unreadable())  # a paid job may be behind each
         answer = {"total": len(runs), "unreadable": unread, "trainings": shown}
         return Answer(answer, "/#/training")

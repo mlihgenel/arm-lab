@@ -290,3 +290,23 @@ test("Stop stays when the key or the installation goes away while it answers", (
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 });
+
+test("connecting and changing the table have plain step labels", async () => {
+  await open([kept({ items: [
+    step({ tool: "sim_connect" }),
+    step({ tool: "sim_use_scene", asked: JSON.stringify({ scene: "pencil" }) }),
+  ] })]);
+  expect(screen.getByText("Connected the simulated arm")).toBeTruthy();
+  await press(/Changed the scene/);
+  expect(screen.getByRole("definition").textContent).toBe("pencil");
+});
+
+test("the person can allow connection while the simulation is disconnected", async () => {
+  start(now({ turn: live({ question: { kind: "move", tool: "sim_connect" }, items: [
+    step({ tool: "sim_connect", ok: null, s: null }),
+  ] }) }));
+  act(() => usePanel.setState({ status: status({ sim: true, state: "DISCONNECTED" }) }));
+  const asks = screen.getByRole("group", { name: "Let it move the simulated arm?" });
+  await userEvent.click(within(asks).getByRole("button", { name: "Allow" }));
+  expect(agent.posts.at(-1)!.body).toMatchObject({ type: "assistant_allow", args: { on: true } });
+});
