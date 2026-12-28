@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AskAbout } from "../../chat/AskAbout";
 import { useStatus } from "../../state/panel";
 import { closeRound, csv, loadRound, resultOf, useReadRound, useRounds, type Round, type Try } from "../../state/rounds";
 import { text } from "../../text/en";
@@ -59,6 +60,7 @@ export function RoundPanel({ id }: { id: string }) {
       <Squares round={round} onPick={setPicked} />
       <div className={css.row}>
         {!round.closed_at && !exam && <Button size="s" disabled={!operator} onClick={() => setEnding(true)}>{words.close}</Button>}
+        {!secret && done > 0 && <AskAbout message={text.chat.about.round(round.title)} />}
         {leave}
       </div>
     </Panel>

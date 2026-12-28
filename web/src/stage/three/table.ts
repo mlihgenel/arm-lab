@@ -1,8 +1,10 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
-  CylinderGeometry, SphereGeometry, SRGBColorSpace, TextureLoader, type Object3D, type Texture, type Vector3,
+  BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
+  CylinderGeometry, PlaneGeometry, SphereGeometry, SRGBColorSpace, TextureLoader, type Object3D, type Texture, type Vector3,
 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import type { TryMark } from "../../state/lastTest";
 import type { Geom, Scene3d } from "../../state/scene3d";
 import { creased } from "./arm";
 import { LOOKS, type Theme } from "./look";
@@ -14,6 +16,8 @@ const DARK_TABLE = new Color(0.25, 0.262, 0.29); // what the dark look leaves of
 const ROUNDING = 0.07; // of the shortest side
 const MARK = 0xff7a2f;
 const MARK_LIFT = 0.0015;
+const TRY_LIFT = 0.002;
+const TRIES = { worked: 0x1f9d63, missed: 0xd6401a }; // each has its own form too
 
 function geometry(geom: Geom, loose: boolean): BufferGeometry {
   if (geom.shape === "box") {
@@ -163,6 +167,22 @@ export class Table {
     this.ring.position.set(tip.x, tip.y, MARK_LIFT);
     this.drop.position.set(tip.x, tip.y, MARK_LIFT + height / 2);
     this.drop.scale.y = Math.max(height, 0.001);
+  }
+
+  /** Where the object lay in each try of a test, and whether it worked. */
+  setTries(tries: TryMark[]) {
+    for (const [name, color] of Object.entries(TRIES)) {
+      const old = this.marks.getObjectByName(name);
+      if (old) { old.removeFromParent(); dropped(old); }
+      const places = tries.filter(({ worked }) => worked === (name === "worked"));
+      if (!places.length) continue;
+      const stroke = () => new PlaneGeometry(0.0145, 0.0032);
+      const form = name === "worked" ? new CircleGeometry(0.0055, 24) : mergeGeometries([stroke().rotateZ(Math.PI / 4), stroke().rotateZ(-Math.PI / 4)]);
+      const mesh = new InstancedMesh(form, new MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }), places.length);
+      mesh.name = name;
+      places.forEach(({ at: [x, y] }, i) => mesh.setMatrixAt(i, new Matrix4().makeTranslation(x, y, TRY_LIFT)));
+      this.marks.add(mesh);
+    }
   }
 
   /** In the dark look the table gets darker too, unless the scene brings its own light. */

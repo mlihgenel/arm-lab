@@ -17,3 +17,5 @@ if (!HTMLDialogElement.prototype.showModal) {
     this.dispatchEvent(new Event("close"));
   };
 }
+// No test talks to an agent over a socket unless it brings one.
+globalThis.WebSocket = class { static readonly OPEN = 1; send() {} close() {} } as unknown as typeof WebSocket;

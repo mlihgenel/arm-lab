@@ -1,0 +1,189 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { card, chat, chatAgent, ChatSocket, drop, kept, live, now, tell } from "../test/chat";
+import { answerMove, ask, decide, newChat, openChat, removeChat, resetChat, shownTurns, stopChat, useChat, watchChat } from "./chat";
+import { usePrefs } from "./prefs";
+
+let stop = () => {};
+const get = useChat.getState;
+const settle = () => vi.advanceTimersByTimeAsync(0);
+beforeEach(() => { vi.useFakeTimers(); localStorage.clear(); usePrefs.setState({ chat: null }); resetChat(); });
+afterEach(() => { stop(); stop = () => {}; vi.useRealTimers(); });
+
+test("the socket comes back by itself, and then the open chat is read again", async () => {
+  const agent = chatAgent({ c1: chat([kept()]) });
+  stop = watchChat();
+  tell(now());
+  await openChat("c1");
+  expect(get().now?.setup).toBe("ready");
+  drop();
+  expect(get().lost).toBe(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(ChatSocket.all).toHaveLength(2);
+  agent.chats.c1 = chat([kept(), kept({ id: "t2", text: "Again" })]); // it ended while nothing was heard
+  tell(now());
+  await settle();
+  expect(get().lost).toBe(false);
+  expect(shownTurns(get()).map(({ id }) => id)).toEqual(["t1", "t2"]);
+});
+
+test("a tab that is closed opens no socket again", async () => {
+  chatAgent();
+  watchChat()();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(ChatSocket.all).toHaveLength(1);
+});
+
+test("the answer never disappears between its end and the reading of the chat", async () => {
+  const agent = chatAgent({ c1: chat([]) });
+  stop = watchChat();
+  tell(now());
+  await ask("Put the cube in the tray");
+  tell(now({ turn: live({ items: [{ kind: "text", text: "It is in" }] }) }));
+  await settle();
+  const seen = () => shownTurns(get()).map(({ items }) => items.map((item) => (item.kind === "text" ? item.text : "")).join());
+  expect(seen()).toEqual(["It is in"]);
+  tell(now({ ended: { chat: "c1", turn: "t1", how: "done", error: null } }));
+  expect(seen()).toEqual(["It is in"]); // not read yet
+  agent.chats.c1 = chat([kept()]);
+  await settle();
+  await openChat("c1");
+  expect(seen()).toEqual(["It is in the tray."]);
+});
+
+test("a turn that goes on is shown as it is now, and not as the file has it", async () => {
+  chatAgent({ c1: chat([kept({ how: "failed", items: [] })]) }); // so it is written until it ends
+  stop = watchChat();
+  tell(now({ turn: live({ items: [{ kind: "text", text: "Looking" }] }) }));
+  await settle();
+  expect(get().chat).toBe("c1"); // a page that opens meanwhile shows what goes on
+  expect(shownTurns(get())).toMatchObject([{ id: "t1", how: null, items: [{ text: "Looking" }] }]);
+});
+
+test("a turn of another tab does not take away the chat that is read here", async () => {
+  chatAgent({ c1: chat([kept()]), c2: chat([kept({ id: "t9" })], [], "c2") });
+  stop = watchChat();
+  tell(now());
+  await openChat("c2");
+  tell(now({ turn: live() }));
+  await settle();
+  expect(get().chat).toBe("c2");
+  expect(shownTurns(get()).map(({ id }) => id)).toEqual(["t9"]);
+  newChat();
+  tell(now({ turn: live({ stopping: true }) }));
+  expect(get().chat).toBeNull();
+});
+
+test("a message that was not taken stays in the box, with the reason", async () => {
+  const agent = chatAgent();
+  stop = watchChat();
+  tell(now());
+  agent.refuse["/api/chat/message"] = { error: "You set $10 a month. About $10.02 is used.", code: "month" };
+  await ask("Test it at 20 places");
+  expect(get()).toMatchObject({ draft: "Test it at 20 places", sending: "", refused: { code: "month", why: "You set $10 a month. About $10.02 is used." } });
+  delete agent.refuse["/api/chat/message"];
+  await ask("Test it at 20 places");
+  expect(get()).toMatchObject({ draft: "", refused: null, chat: "c1" });
+  expect(usePrefs.getState().chat).toBe("c1");
+});
+
+test("what was typed while the message was on its way is kept", async () => {
+  chatAgent();
+  stop = watchChat();
+  tell(now());
+  useChat.setState({ draft: "one" });
+  const sent = ask("one");
+  useChat.setState({ draft: "two" });
+  await sent;
+  expect(get().draft).toBe("two");
+});
+
+test("a message leaves the box when it is sent, so that the next one does not run into it", async () => {
+  const agent = chatAgent();
+  stop = watchChat();
+  tell(now());
+  useChat.setState({ draft: "one " });
+  const sent = ask("one");
+  expect(get()).toMatchObject({ draft: "", sending: "one" });
+  useChat.setState({ draft: "two" });
+  await sent;
+  expect(get()).toMatchObject({ draft: "two", sending: "" });
+  agent.refuse["/api/chat/message"] = { error: "Not now.", code: "busy" };
+  const again = ask("two");
+  useChat.setState({ draft: "three" });
+  await again;
+  expect(get().draft).toBe("two\nthree"); // neither is lost
+});
+
+test("without an answer the message is not sent again by itself", async () => {
+  const agent = chatAgent();
+  agent.lost = ["/api/chat/message"];
+  stop = watchChat();
+  tell(now());
+  await ask("Train it");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(agent.posts).toHaveLength(1);
+  expect(get()).toMatchObject({ draft: "Train it", refused: { code: "net" } });
+});
+
+test("a card is pressed once, and shows what became of it", async () => {
+  const agent = chatAgent({ c1: chat([kept()], [card()]) });
+  stop = watchChat();
+  tell(now());
+  await openChat("c1");
+  const first = decide("k1", "started");
+  void decide("k1", "started");
+  expect(get().deciding).toEqual(["k1"]);
+  await first;
+  expect(agent.posts).toEqual([{ path: "/api/chat/c1/cards/k1", body: { outcome: "started", job: null } }]);
+  tell(now({ decided: { chat: "c1", card: "k1", outcome: "started", job: "j1" } }));
+  expect(get().kept!.cards.k1).toMatchObject({ outcome: "started", job: "j1" });
+  expect(get().deciding).toEqual([]);
+});
+
+test("a card without an answer cannot be pressed again here", async () => {
+  const agent = chatAgent({ c1: chat([kept()], [card()]) });
+  agent.lost = ["/api/chat/c1/cards/k1"];
+  stop = watchChat();
+  tell(now());
+  await openChat("c1");
+  await decide("k1", "started");
+  expect(get().kept!.cards.k1!.outcome).toBe("starting");
+  expect(get().cardWhy.k1).toBeTruthy();
+});
+
+test("a card that was refused can be pressed again and says why; a changed one is read again", async () => {
+  const agent = chatAgent({ c1: chat([kept()], [card()]) });
+  stop = watchChat();
+  tell(now());
+  await openChat("c1");
+  agent.refuse["/api/chat/c1/cards/k1"] = { error: "An arm is connected.", code: "refused" };
+  await decide("k1", "started");
+  expect(get().kept!.cards.k1!.outcome).toBeNull();
+  expect(get().cardWhy.k1).toBe("An arm is connected.");
+  agent.refuse["/api/chat/c1/cards/k1"] = { error: "It did not start.", code: "changed" };
+  agent.chats.c1 = chat([kept()], [card({ outcome: "changed" })]);
+  await decide("k1", "started");
+  expect(get().kept!.cards.k1!.outcome).toBe("changed");
+});
+
+test("a chat that is gone opens an empty one; one that is deleted here too", async () => {
+  const agent = chatAgent({ c1: chat([kept()]) });
+  stop = watchChat();
+  tell(now());
+  await openChat("nope");
+  expect(get().chat).toBeNull();
+  await openChat("c1");
+  expect(await removeChat("c1")).toBe("");
+  expect(agent.posts.at(-1)!.path).toBe("/api/chat/c1/delete");
+  expect(get().chat).toBeNull();
+});
+
+test("Stop and the answer to a question go to the agent", async () => {
+  const agent = chatAgent();
+  await stopChat();
+  await answerMove(true);
+  await answerMove(false);
+  expect(agent.posts.map(({ path }) => path)).toEqual(["/api/chat/stop", "/api/cmd", "/api/chat/answer"]);
+  expect(agent.posts[1]!.body).toMatchObject({ type: "assistant_allow", args: { on: true } });
+  expect(agent.posts[2]!.body).toEqual({ answer: "not_now" });
+});

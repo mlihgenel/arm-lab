@@ -8,6 +8,7 @@ import { Arm, type ArmModel } from "./arm";
 import { Look, type Theme } from "./look";
 import { Player, type MotionName } from "./motions";
 import { LEVELS, Quality, type Graphics } from "./quality";
+import type { TryMark } from "../../state/lastTest";
 import type { Scene3d, SceneCamera } from "../../state/scene3d";
 import { filmed, fit, shoot, type Film } from "./filming";
 import { Table, type Places } from "./table";
@@ -59,7 +60,7 @@ export class StageRenderer {
   private chosen: { from: Vector3; at: Vector3 } | null = null; // the view to go back to after Home
   private readonly player = new Player();
   private free = false;
-  private table: Table | null = null;
+  private table: Table | null = null; private tries: TryMark[] = [];
   private editing: Editing | null = null;
   private readonly world = new Group();
   private readonly films = new Set<Film>();
@@ -165,12 +166,13 @@ export class StageRenderer {
     return carried;
   }
 
+  setTries(tries: TryMark[]) { this.tries = tries; this.table?.setTries(tries); this.draw(); }
   /** The simulated table around the arm; null for a real one. */
   setTable(scene: Scene3d | null) {
     if (this.table?.scene === scene || (!this.table && !scene)) return;
     this.table?.dispose();
     this.table = scene && new Table(scene, () => this.draw());
-    if (this.table) { this.table.setLook(this.theme); this.world.add(this.table.root); }
+    if (this.table) { this.table.setLook(this.theme); this.table.setTries(this.tries); this.world.add(this.table.root); }
     this.look.setTable(scene !== null);
     this.look.setLight(scene?.light ?? null);
     this.placeObjects(true);

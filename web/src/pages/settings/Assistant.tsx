@@ -3,6 +3,7 @@ import { deleteKey, makeKey, useAssistantList, type Access, type AppKey } from "
 import { useStatus } from "../../state/panel";
 import { text } from "../../text/en";
 import { Button, Dialog, Field, Panel, Segmented } from "../../ui";
+import { PanelAssistant } from "./PanelAssistant";
 import css from "./Settings.module.css";
 
 const words = text.settings.assistant;
@@ -65,6 +66,7 @@ export function Assistant({ operator }: { operator: boolean }) {
     finally { setBusy(false); reload(); }
   }
   return <>
+    <PanelAssistant />
     <Panel title={words.title}>
       <p>{words.reads}</p>
       <p className={css.hint}>{words.stop}</p>

@@ -1,5 +1,6 @@
 import { activityText } from "./activity";
 import { assistantText } from "./assistant";
+import { chatText } from "./chat";
 import { datasetsText } from "./datasets";
 import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
@@ -14,7 +15,7 @@ export const text = {
   episodes,
   exam: examText,
   diagnostics: diagnosticsText,
-  assistant: assistantText,
+  assistant: assistantText, chat: chatText,
   setup: setupText,
   title: "arm-lab", recordingTitle: "● REC",
   pages: {
@@ -74,6 +75,7 @@ export const text = {
     no3d: "The 3D view is not available in this browser.", loading: "Loading the 3D view…",
     keys: "3D view of the arm. Arrow keys turn it, Shift and an arrow slide it, plus and minus zoom.",
     hint: "Drag to turn · Shift-drag to slide · Scroll to zoom", hintTouch: "Drag to turn · Two fingers to slide and zoom",
+    test: { title: (places: number) => `Last test, ${places} ${places === 1 ? "place" : "places"}`, worked: (n: number) => `${n} worked`, missed: (n: number) => `${n} missed`, clear: "Clear the marks" },
   },
   camera: {
     connect: "Connect the arm to see this camera.", off: "The live view is off.", waiting: "Waiting for a picture…",

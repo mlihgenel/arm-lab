@@ -18,6 +18,8 @@ export function EstopButton() {
 const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"];
 function isTextEntry(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
+  // No message begins with a space: while the assistant moves the arm, its empty box types none.
+  if (target instanceof HTMLTextAreaElement && target.dataset.spaceStops !== undefined && !target.value) return false;
   if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
   return target instanceof HTMLInputElement && !NOT_TEXT.includes(target.type);
 }

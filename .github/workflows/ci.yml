@@ -168,6 +168,8 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      - run: uv sync --frozen # the browser tests of the chat run the assistant itself
+        working-directory: assistant
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: npm run e2e

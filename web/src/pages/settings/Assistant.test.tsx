@@ -15,6 +15,7 @@ beforeEach(() => {
       posts.push([path, JSON.parse(init.body as string)]);
       return json({ id: "two", key, ok: true });
     }
+    if (path === "/api/chat") return json({ error: "no chat" }, 404);
     if (path === "/api/assistant/keys") return json({ keys: [{ id: "one", name: "Home", access: "look", pictures: false, last_used: null }] });
     return json(settings());
   }));
@@ -125,6 +126,7 @@ test("allowing pictures sends true and resets to off for the next key", async ()
 
 test("key list marks only keys that may see pictures", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === "/api/chat") return json({ error: "no chat" }, 404);
     if (path === "/api/assistant/keys") {
       return json({
         keys: [
