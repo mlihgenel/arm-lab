@@ -1,3 +1,4 @@
 .app { display: flex; min-height: 100vh; }
 .main { position: relative; flex: 1; min-width: 0; }
+.main:has(~ [data-room]) { padding-bottom: 96px; } /* what is at the end can be scrolled out from under the bubble */
 @media (max-width: 599px) { .app { display: block; padding-bottom: 64px; } }

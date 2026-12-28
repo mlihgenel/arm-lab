@@ -1,10 +1,11 @@
-import { History, MessageSquare, PanelRight, Plus } from "lucide-react";
+import { History, MessageSquare, PanelRight, PictureInPicture2, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { newChat, useChat } from "../state/chat";
 import { setPrefs, usePrefs } from "../state/prefs";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import { Assistant } from "./Assistant";
+import { openAssistantWindow } from "./assistantUi";
 import css from "./Chat.module.css";
 import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
@@ -22,6 +23,8 @@ interface Props extends SideParts { page: string; asks: string; controls: ReactN
 export function Side({ box, open, floats, show, hide, page, asks, controls }: Props) {
   const setup = useChat((chat) => chat.now?.setup);
   const chosen = usePrefs((prefs) => prefs.side[page]), known = usePrefs((prefs) => prefs.assistant);
+  const form = usePrefs((prefs) => prefs.assistantForm);
+  const docked = floats && form === "dock";
   const ready = setup ? setup === "ready" : known;
   const waits = useWaits(), goes = useGoes();
   const [seen, setSeen] = useState(""); // the question for which another tab was chosen
@@ -29,7 +32,7 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
   const own = useRef<HTMLDivElement>(null), write = useRef(false);
   const tab: Tab = asks && seen !== asks ? "controls" : chosen ?? (page === "operate" && ready ? "assistant" : "controls");
   useEffect(() => { if (setup && (setup === "ready") !== known) setPrefs({ assistant: setup === "ready" }); }, [setup, known]);
-  useEffect(() => { if (open && write.current) { write.current = false; own.current?.querySelector("textarea")?.focus(); } }, [open]);
+  useEffect(() => { if (open && docked && write.current) { write.current = false; own.current?.querySelector("textarea")?.focus(); } }, [open, docked]);
 
   function choose(next: Tab) {
     setSeen(asks);
@@ -40,6 +43,22 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
     const next = tab === "assistant" ? "controls" : "assistant";
     choose(next);
     own.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
+  }
+  if (!docked) {
+    if (!open) return <Button size="s" icon={PanelRight} aria-expanded={false} onClick={show}>{words.show}</Button>;
+    return (
+      <div ref={box} role="group" aria-label={text.stage.side} className={css.side} data-floating={floats || undefined}>
+        <div ref={own} className={css.inside}>
+          {floats && (
+            <header className={css.head}>
+              <h2 className={css.sideTitle}>{words.tabs.controls}</h2>
+              <Button size="s" variant="quiet" icon={PanelRight} className={css.hide} aria-expanded aria-label={text.stage.hide} onClick={hide}>{words.hide}</Button>
+            </header>
+          )}
+          <div className={css.controls}>{controls}</div>
+        </div>
+      </div>
+    );
   }
   if (!open) {
     return <>
@@ -59,6 +78,7 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
           {tab === "assistant" && <>
             <Button size="s" variant="quiet" icon={Plus} className={css.icon} aria-label={words.newChat} title={words.newChat} onClick={newChat} />
             <Button size="s" variant="quiet" icon={History} className={css.icon} aria-label={words.earlier} title={words.earlier} onClick={() => setList(true)} /></>}
+          <Button size="s" variant="quiet" icon={PictureInPicture2} className={css.icon} aria-label={words.window.open} title={words.window.open} onClick={openAssistantWindow} />
           {floats && <Button size="s" variant="quiet" icon={PanelRight} className={css.hide} aria-expanded aria-label={text.stage.hide} onClick={hide}>{words.hide}</Button>}
         </header>
         <div role="tabpanel" id={`side-${tab}`} aria-label={words.tabs[tab]} className={tab === "controls" ? css.controls : css.chat}>

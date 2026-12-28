@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
+import { AssistantHost } from "./chat/AssistantHost";
 import { Home } from "./pages/home/Home";
 import { Settings } from "./pages/settings/Settings";
 import { Scenes } from "./pages/scenes/Scenes";
@@ -11,6 +12,7 @@ import { Rail } from "./shell/Rail";
 import { TopBar } from "./shell/TopBar";
 import { useWidth } from "./shell/useWidth";
 import { deviceOf, useConfig } from "./state/config";
+import { useWatchChat } from "./state/chat";
 import { useWatchDevice } from "./state/events";
 import { useWatchFinishedJobs } from "./state/jobNews";
 import { useWatchJobs } from "./state/jobs";
@@ -50,6 +52,7 @@ export function App() {
   useWatchRecording();
   useWatchModel();
   useWatchDevice();
+  useWatchChat(!setup && page !== "setup" && access === "open");
   useLeaveSetup();
   useWatchJobs(page === "activity");
   useWatchFinishedJobs();
@@ -79,6 +82,7 @@ export function App() {
           <Banners floating={floats} />
           {page === "setup" ? <Suspense><Setup only={asked === "setup" ? ROLES.find((role) => role === parts[0]) : undefined} /></Suspense> : page === "home" ? <Home /> : STAGE_PAGES.includes(page) ? <StagePage page={page} /> : page === "settings" ? <Settings open={parts[0]} /> : edited ? <Suspense><Editor key={edited} name={edited} /></Suspense> : page === "scenes" ? <Scenes open={parts[0]} /> : watched ? <Suspense><Episodes key={watched[0]} dataset={watched[0]!} asked={watched[2] ?? "1"} /></Suspense> : page === "datasets" ? <Suspense><Datasets open={parts[0]} remove={parts[1] === "delete" ? parts[2] ?? "" : undefined} /></Suspense> : page === "training" ? <Suspense><Training parts={parts} /></Suspense> : page === "activity" ? <Suspense><Activity parts={parts} /></Suspense> : <Suspense><Diagnostics open={parts[0]} /></Suspense>}
         </main>
+        {!setup && page !== "setup" && <AssistantHost page={page} wide={wide} />}
       </div>
     </DialogSafety>
   );

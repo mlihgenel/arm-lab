@@ -1,5 +1,6 @@
 import { PanelRight } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useAssistantUi } from "../chat/assistantUi";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import { NOTHING_COVERED, SafeAreaContext, safeArea } from "./safeArea";
@@ -20,6 +21,14 @@ export function StageLayout({ children, asks = "", panel, side: own, aside, came
   const wide = useWidth(1200);
   const [chosen, setChosen] = useState<boolean | null>(null);
   const [shut, setShut] = useState(""); // the question for which it was closed again
+  const reveal = useAssistantUi((ui) => ui.revealSide);
+  const seenReveal = useRef(reveal);
+  useEffect(() => {
+    if (reveal !== seenReveal.current) {
+      seenReveal.current = reveal;
+      setChosen(true);
+    }
+  }, [reveal]);
   const open = !floats || (asks ? shut !== asks : chosen ?? wide);
   const [area, setArea] = useState(NOTHING_COVERED);
   const layout = useRef<HTMLDivElement>(null);

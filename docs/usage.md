@@ -869,6 +869,10 @@ episodes where it missed."*
 - **Never write a key or a password into the chat.** Keys of Hugging Face, Anthropic, OpenAI and arm-lab that
   are pasted anyway are taken out before anything is kept or sent; make a new one all the same.
 - **Ask the assistant** at a dataset, a training or a round writes a question into a new chat. You send it.
+- **Open in a window** takes the chat out of the panel, so that it stays with you on every page. Pull it by its
+  title, change its size at the corner; a double click on the title puts it back in its first place. **Make it
+  small** leaves a bubble that shows what the assistant does or asks. **Put it back in the panel** ends the window.
+  On a phone the bubble opens the chat from below.
 - Chats are kept on the computer of the agent. **Earlier chats** opens and deletes them.
 
 **Settings → AI apps → Assistant in the panel** has the model, the most it may cost a month ($10 at first)

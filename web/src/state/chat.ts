@@ -162,9 +162,17 @@ export function watchChat(): () => void {
   connect();
   return () => { stopped = true; clearTimeout(timer); socket?.close(); };
 }
-export function useWatchChat() {
+let watchers = 0;
+let stopWatching: (() => void) | null = null;
+export function useWatchChat(active = true) {
   const link = usePanel((panel) => panel.link);
-  useEffect(() => (link === "open" ? watchChat() : undefined), [link]);
+  useEffect(() => {
+    if (!active || link !== "open") return;
+    if (watchers++ === 0) stopWatching = watchChat();
+    return () => {
+      if (--watchers === 0) { stopWatching?.(); stopWatching = null; }
+    };
+  }, [active, link]);
 }
 
 const whyNot = (error: unknown) => {

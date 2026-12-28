@@ -1,1 +1,2 @@
 .logo { display: block; width: 72px; height: auto; margin: 0 auto; color: var(--ink); }
+.mark { flex: none; display: block; }
