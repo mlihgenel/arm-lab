@@ -18,7 +18,7 @@ let rounds: ReturnType<typeof round>[];
 const row = ({ id, by, target, closed_at, created_at, title, models }: ReturnType<typeof round>) => ({ id, by, target, closed_at, created_at, title, models: models.length, done: 4, total: 4 });
 beforeEach(() => {
   localStorage.clear(); setPrefs({ marksOff: null }); resetJobs(); setTries.mockClear();
-  resetPanel({ sim: true, sim_scene: "cube" });
+  resetPanel({ sim: true, sim_scene: "cube", sim_scene_id: scene.scene_id, sim_gripper_turn: scene.gripper_turn });
   rounds = [exam()];
   vi.mocked(loadRenderer).mockResolvedValue({ setTries } as never);
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
@@ -46,6 +46,23 @@ test.each([
   rounds = [exam(over)];
   await show();
   expect(screen.queryByRole("group")).toBeNull();
+});
+test.each([["another content", { sim_scene_id: "other" }], ["a gripper that is turned another way", { sim_gripper_turn: 90 }]])("a scene of the same name with %s takes the marks away at once", async (_, over) => {
+  await show();
+  expect(screen.getByRole("group")).toBeTruthy();
+  act(() => usePanel.setState({ status: status({ sim: true, sim_scene: "cube", sim_scene_id: scene.scene_id, sim_gripper_turn: scene.gripper_turn, ...over }) }));
+  expect(screen.queryByRole("group")).toBeNull();
+  expect(last()).toEqual([]);
+});
+test("the marks go when the test gets old, also when nothing else happens", async () => {
+  rounds = [exam({ closed_at: ago(23.5) })];
+  vi.useFakeTimers({ now: Date.now(), toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    await show();
+    expect(screen.getByRole("group")).toBeTruthy();
+    await act(async () => { vi.advanceTimersByTime(3_600_000); });
+    expect(screen.queryByRole("group")).toBeNull();
+  } finally { vi.useRealTimers(); }
 });
 test("a real arm has no marks", async () => {
   usePanel.setState({ status: status({ sim: false, sim_scene: null }) });

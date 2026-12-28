@@ -22,6 +22,7 @@ export function StageLayout({ children, asks = "", panel, side: own, aside, came
   const [shut, setShut] = useState(""); // the question for which it was closed again
   const open = !floats || (asks ? shut !== asks : chosen ?? wide);
   const [area, setArea] = useState(NOTHING_COVERED);
+  const layout = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const side = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -31,6 +32,7 @@ export function StageLayout({ children, asks = "", panel, side: own, aside, came
   useLayoutEffect(() => {
     const boxes = [stage, side, list, left, right].map((ref) => ref.current).filter((box) => box !== null);
     const measure = () => setArea((before) => {
+      layout.current?.style.setProperty("--dock-height", `${right.current?.offsetHeight ?? 0}px`); // the panel ends above it
       const next = floats ? safeArea(stage.current!.getBoundingClientRect(), {
         top: TOP_BAR_PX,
         aside: list.current?.getBoundingClientRect() ?? null,
@@ -47,7 +49,7 @@ export function StageLayout({ children, asks = "", panel, side: own, aside, came
 
   const turn = () => { if (asks) setShut(open ? asks : ""); else setChosen(!open); };
   return (
-    <div className={css.layout} data-floating={floats || undefined}>
+    <div ref={layout} className={css.layout} data-floating={floats || undefined}>
       <div ref={stage} className={css.stage}><SafeAreaContext value={area}>{children}</SafeAreaContext></div>
       {dock && <div ref={right} role="group" aria-label={text.stage.dock} className={css.dock}>{dock}</div>}
       {aside && <div ref={list} role="group" aria-label={text.stage.aside} className={css.aside}>{aside}</div>}

@@ -1,6 +1,6 @@
 import { Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { answerMove, ask, newChat, useChat, type Card as CardShown, type ShownTurn, type Step } from "../state/chat";
+import { answerMove, ask, cardsOf, newChat, useChat, type Card as CardShown, type ShownTurn, type Step } from "../state/chat";
 import { useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button } from "../ui";
@@ -94,4 +94,4 @@ export function Turn({ turn, cards, last, asks, chat }: { turn: ShownTurn; cards
   </>;
 }
 /** For the parts that only look: whether a person has to decide something in the open chat. */
-export const useWaits = () => useChat((chat) => Boolean(chat.now?.turn?.question) || Object.values({ ...chat.live?.cards, ...chat.kept?.cards }).some(({ outcome, changed }) => outcome === null && !changed));
+export const useWaits = () => useChat((chat) => Boolean(chat.now?.turn?.question) || Object.values(cardsOf(chat)).some(({ outcome, changed }) => outcome === null && !changed));

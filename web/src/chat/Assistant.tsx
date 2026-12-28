@@ -1,6 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { ask, cardsOf, shownTurns, useChat } from "../state/chat";
+import { ask, cardsOf, sendsHere, shownTurns, useChat } from "../state/chat";
 import { useLastTest } from "../state/lastTest";
 import { control, useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
@@ -54,7 +54,7 @@ export function Assistant() {
       {lost && <p className={css.quiet} role="status">{words.lost}</p>}
       {chat !== null && !kept && !turns.length && <p className={css.quiet} role="status">{words.reading}</p>}
       {turns.map((turn, i) => <Turn key={turn.id} turn={turn} chat={chat!} last={i === turns.length - 1} asks={Boolean(goes && now.turn?.question && now.turn.id === turn.id)} cards={cards.filter((card) => card.turn === turn.id)} />)}
-      {now.setup !== "ready" ? <Setup missing={now.setup} /> : sending && !now.turn ? <><div className={css.mine}><span className="visually-hidden">{words.you}: </span>{sending}</div>
+      {now.setup !== "ready" ? <Setup missing={now.setup} /> : sendsHere(state) && !now.turn ? <><div className={css.mine}><span className="visually-hidden">{words.you}: </span>{sending}</div>
         <p className={css.thinks}><LoaderCircle size={16} strokeWidth={2} aria-hidden />{words.thinking}</p></> : chat === null && <Empty />}
       <Viewer />
     </div>

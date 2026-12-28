@@ -81,7 +81,8 @@
 /* The cards of the controls are parts of one box here. */
 .side .controls > section { padding: 16px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
 .side .controls > section:last-child { border-bottom: 0; }
-.quick { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow); color: var(--muted); font: 500 14px/20px var(--font); text-align: left; cursor: pointer; }
+.line { box-sizing: border-box; width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.quick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow); color: var(--muted); font: 500 14px/20px var(--font); text-align: left; cursor: pointer; }
 .quick:hover { color: var(--ink); }
 .quick em { color: var(--accent-text); font-style: normal; font-weight: 600; }
 .chats { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }

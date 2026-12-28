@@ -38,6 +38,7 @@ const place = (node: Object3D, [x, y, z]: number[], [w, i, j, k]: number[]) => {
 
 const dropped = (root: Object3D) => root.traverse((node) => {
   if (!(node instanceof Mesh)) return;
+  if (node instanceof InstancedMesh) node.dispose();
   node.geometry.dispose();
   for (const material of [node.material].flat()) material.dispose();
 });

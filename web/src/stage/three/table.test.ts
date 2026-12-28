@@ -142,9 +142,11 @@ test("where a test worked and missed lies flat on the table, for the person only
   expect(drawn(table, "worked")).toEqual([[0.2, 0.1, 0.002]]);
   expect(drawn(table, "missed")).toEqual([[0.25, -0.1, 0.002], [0.3, 0, 0.002]]);
   expect(table.marks.getObjectByName("missed")).toBeTruthy(); // the group that no camera sees
-  const old = table.root.getObjectByName("worked") as InstancedMesh, freed = vi.spyOn(old.geometry, "dispose");
+  const old = table.root.getObjectByName("worked") as InstancedMesh, freed = vi.spyOn(old.geometry, "dispose"), gone = vi.fn();
+  old.addEventListener("dispose", gone); // its places are in a buffer of their own
   table.setTries([{ at: [0.2, 0], worked: true }]);
   expect(freed).toHaveBeenCalledOnce();
+  expect(gone).toHaveBeenCalledOnce();
   expect(drawn(table, "worked")).toEqual([[0.2, 0, 0.002]]);
   expect(drawn(table, "missed")).toEqual([]);
   table.setTries([]);

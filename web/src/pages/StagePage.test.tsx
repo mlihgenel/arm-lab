@@ -5,7 +5,7 @@ import { live as pictures } from "../api/live";
 import { resetChat, useChat } from "../state/chat";
 import { usePanel } from "../state/panel";
 import { setPrefs, usePrefs } from "../state/prefs";
-import { card, chat, chatAgent, kept, now, tell } from "../test/chat";
+import { card, chat, chatAgent, kept, live, now, tell } from "../test/chat";
 import { front, resetPanel, robot, screenWidth, status } from "../test/panel";
 import { StagePage } from "./StagePage";
 
@@ -120,4 +120,14 @@ test("a new chat and the earlier ones are reached from the tab", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(agent.posts.map(({ path }) => path)).toEqual(["/api/chat/c1/delete"]);
   expect(useChat.getState().chat).toBeNull();
+});
+
+test("while it answers, the closed panel keeps its Stop, also in the tab that only looks", async () => {
+  await show("operate", now({ turn: live() }));
+  await userEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+  resetPanel({ sim: true, sim_scene: "cube", cameras: front, operator: false });
+  await userEvent.click(screen.getByRole("button", { name: "Stop the assistant" }));
+  expect(agent.posts.map(({ path }) => path)).toEqual(["/api/chat/stop"]);
+  await act(async () => tell(now()));
+  expect(screen.queryByRole("button", { name: "Stop the assistant" })).toBeNull();
 });

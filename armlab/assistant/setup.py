@@ -43,16 +43,17 @@ def _stamp() -> Path:
 
 
 def _packages(folder: Path) -> str:
-    return hashlib.sha256((folder / "uv.lock").read_bytes()).hexdigest()
+    """What was installed: the packages of ``folder``, and its own code, which is used from there.
+    Another clone needs an installation of its own."""
+    return f"{hashlib.sha256((folder / 'uv.lock').read_bytes()).hexdigest()} {folder.resolve()}"
 
 
 def mark_installed(folder: Path) -> None:
-    """With the packages that ``folder`` asks for: its code is used from there anyway."""
     oscompat.atomic_write_text(_stamp(), _packages(folder))
 
 
 def command() -> list[str] | None:
-    """How to start it; None: it is not installed, or with the packages of another version."""
+    """How to start it; None: it is not installed, or for another version or clone."""
     try:
         there = source()
         fits = there is not None and _stamp().read_text(encoding="utf-8") == _packages(there)

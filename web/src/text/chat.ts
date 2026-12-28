@@ -35,13 +35,14 @@ const usd = (value: number) => `$${value.toFixed(2)}`;
 export const chatText = {
   tabs: { label: "What the panel shows", assistant: "Assistant", controls: "Controls" },
   waits: "Waiting for you", hide: "Hide", show: "Show panel",
-  message: "Message", placeholder: "Tell the arm what to do", next: "You can write the next message", send: "Send", stop: "Stop", stopping: "Stopping…",
+  message: "Message", placeholder: "Tell the arm what to do", next: "You can write the next message", send: "Send", stop: "Stop", stopIt: "Stop the assistant", stopping: "Stopping…",
   onlySim: "Moves only the simulated arm.", spaceTypes: "Space types here. Press Escape, then Space for an E-STOP.", spent: (used: number, limit: number) => `${usd(used)} of $${limit} this month`, atMost: (used: number, limit: number) => `At most ${usd(used)} of $${limit}`, // with what is set aside for the answer that goes on
  
   you: "You", log: "Chat with the assistant", thinking: "Thinking…", newChat: "New chat", earlier: "Earlier chats", reading: "Reading the chat…",
   hello: "What should the arm do?",
   examples: { cube: "Put the cube in the tray", scene: "Do the task of this scene", test: "Test my newest model at 20 places", missed: "Why did my last test miss?", training: "How did my last training go?", next: "What should I record next?" },
   notRead: (why: string) => `The chat could not be read: ${why}`, notStopped: (why: string) => `The assistant could not be stopped: ${why}`,
+  notSent: (why: string) => `Your message to the other chat was not sent: ${why} It is in the box of that chat.`,
   noAnswer: "The agent did not answer. Look whether your message is in the chat before you send it again.",
   lost: "The connection to the chat is lost. Trying again…",
   tool: (name: string, over: boolean) => (tools[name] ?? [name, name])[over ? 1 : 0],
@@ -57,7 +58,6 @@ export const chatText = {
     variety: { place: "Places and speed", look: "Also camera, light and colours", all: "Also friction and weight" } as Record<string, string>,
     free: "Runs on this computer and costs nothing.", price: "Nothing starts before you approve the price.", replaces: "The scene of now is replaced.",
     filled: (reason: string) => `From the chat: ${reason} Nothing starts before you approve the price.`, gone: "This card is no longer open. The form has the usual values.",
-    notNoted: "The training started, but the chat could not be told.",
   },
   ended: {
     cancelled: "You stopped it. It goes on only when you say so.", refused: "The model did not answer this request. Ask it in another way.",

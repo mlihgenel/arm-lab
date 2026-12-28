@@ -75,7 +75,7 @@ def add_routes(
         async def work() -> dict[str, Any]:
             body = await read(request)
             episodes.port.set(request.scope["server"][1])
-            return await room.decide(chat_id, card_id, body.get("outcome"), body.get("job"))
+            return await room.decide(chat_id, card_id, body.get("outcome"))
 
         return await carried_out(work())
 

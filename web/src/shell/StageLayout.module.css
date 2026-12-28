@@ -17,9 +17,10 @@
 .layout[data-floating] .cameras { position: absolute; left: 20px; bottom: 20px; max-width: calc(40% - 56px); }
 @media (max-width: 1199px) { .layout[data-floating] .dock { flex-wrap: wrap; max-width: calc(100% - 276px); } }
 /* All of the right side in one box, with the dock to its left where there is room for both. */
-.layout[data-floating] .side[data-box] { width: 344px; justify-content: space-between; }
+.layout[data-floating] .side[data-box] { bottom: calc(var(--dock-height, 72px) + 28px); width: 344px; justify-content: space-between; }
+.layout[data-floating]:has(> .side[data-box]) .dock { min-width: 320px; }
 @media (min-width: 1400px) {
-  .layout[data-floating]:has(> .side[data-box]) .dock { right: 376px; min-width: 320px; max-width: calc(62% - 233px); flex-wrap: wrap; }
+  .layout[data-floating]:has(> .side[data-box]) .dock { right: 376px; max-width: calc(62% - 233px); flex-wrap: wrap; }
   .layout[data-floating]:has(> .side[data-box]) .cameras { max-width: calc(38% - 199px); }
   .layout[data-floating] .side[data-box] { bottom: 20px; }
 }

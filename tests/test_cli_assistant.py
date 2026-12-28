@@ -126,6 +126,20 @@ def test_after_an_update_with_other_packages_it_wants_to_be_installed_again(
     assert setup.command() is None and setup.state() == "not_installed"
 
 
+def test_another_clone_with_the_same_packages_needs_its_own_installation(
+    place, uv, monkeypatch, tmp_path
+):
+    """The code of the assistant is used from the clone that installed it."""
+    types(monkeypatch, KEY)
+    main(["assistant", "setup"])
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "uv.lock").write_bytes((setup.source() / "uv.lock").read_bytes())
+    assert setup.command() is not None
+    monkeypatch.setattr(setup, "source", lambda: other)
+    assert setup.command() is None
+
+
 def test_status_says_what_there_is_and_never_the_key(place, uv, monkeypatch, capsys):
     assert main(["assistant", "status"]) == 1
     assert "armlab assistant setup" in capsys.readouterr().out

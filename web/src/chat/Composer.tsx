@@ -1,10 +1,11 @@
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { ask, newChat, stopChat, takesKeyboard, useChat } from "../state/chat";
+import { ask, newChat, takesKeyboard, useChat } from "../state/chat";
 import { useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import css from "./Chat.module.css";
+import { StopChat, useGoes } from "./StopChat";
 
 const words = text.chat;
 const FRESH = ["updated", "long"]; // this chat takes no more messages
@@ -15,6 +16,7 @@ export function Composer({ onAsk }: { onAsk?: () => void }) {
   const { operator } = useSession();
   const { now, draft, sending, refused } = useChat();
   const moving = useStatus((status) => Boolean(status.assistant.moving), false);
+  const goes = useGoes();
   const box = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const area = box.current;
@@ -23,7 +25,7 @@ export function Composer({ onAsk }: { onAsk?: () => void }) {
     area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
   }, [draft]);
   useEffect(() => { if (box.current && takesKeyboard()) box.current.focus(); });
-  if (now?.setup !== "ready") return null;
+  if (now?.setup !== "ready") return goes ? <div className={css.composer}><StopChat /></div> : null;
   const { turn, month } = now;
   function send() {
     const message = draft.trim();
@@ -44,7 +46,7 @@ export function Composer({ onAsk }: { onAsk?: () => void }) {
       <div className={css.box}>
         <textarea ref={box} aria-label={words.message} rows={1} value={draft} disabled={!operator} data-space-stops={moving || undefined}
           placeholder={turn ? words.next : words.placeholder} onChange={({ target }) => useChat.setState({ draft: target.value })} onKeyDown={key} />
-        {turn ? <Button icon={Square} disabled={turn.stopping} onClick={() => void stopChat()}>{turn.stopping ? words.stopping : words.stop}</Button>
+        {goes ? <StopChat />
           : <Button icon={ArrowUp} variant="primary" aria-label={words.send} className={css.send} busy={Boolean(sending)} disabled={!operator || !draft.trim()} onClick={send} />}
       </div>
       <p className={css.foot}><span>{moving && draft ? words.spaceTypes : words.onlySim}</span><span>{(turn ? words.atMost : words.spent)(month.used, month.limit)}</span></p>

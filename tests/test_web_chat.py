@@ -787,6 +787,29 @@ def test_a_turn_that_is_saved_late_comes_before_the_next_one(lab, monkeypatch):
     assert len(lab.turns()[-1]["messages"]) == 2
 
 
+def test_the_panel_hears_when_a_turn_was_saved_after_all(lab, monkeypatch):
+    monkeypatch.setattr(rooms, "SAVE_S", 0.3)
+    chats, go_on = lab.assistant.room.chats, threading.Event()
+    ended = chats.ended
+
+    def late(*args, **kwargs):
+        go_on.wait(8)
+        return ended(*args, **kwargs)
+
+    monkeypatch.setattr(chats, "ended", late)
+    chat = lab.say("Hello").json()["chat"]
+    assert lab.until_done(3)["ended"]["error"] == "unsaved"
+    [turn] = lab.get(f"/api/chat/{chat}").json()["turns"]
+    assert turn["over"] is False, "what the panel shows is more than what is here"
+    go_on.set()
+    until = time.monotonic() + 5
+    while lab.now()["ended"]["error"] == "unsaved":
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    [turn] = lab.get(f"/api/chat/{chat}").json()["turns"]
+    assert turn["over"] is True and turn["how"] == lab.now()["ended"]["how"] == "done"
+
+
 def test_a_process_that_nobody_waits_for_any_more_ends(monkeypatch):
     began, go_on, made = threading.Event(), threading.Event(), []
     popen = subprocess.Popen

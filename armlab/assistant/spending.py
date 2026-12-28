@@ -80,6 +80,7 @@ class Ledger:
         self.file, self._clock = file, clock
         self._lock = threading.Lock()
         self._rows: dict[str, tuple[float, float]] = {}  # id: when it was asked, dollars
+        self._at_least: dict[str, float] = {}  # true sums that could not be written
         self._read_to = 0
         self._catch_up()
 
@@ -99,13 +100,14 @@ class Ledger:
         if not is_sum(usd):
             raise ValueError("not a sum")
         usd = _whole(usd)
-        with self._alone():
-            try:
+        try:
+            with self._alone():
                 self._note(name, usd)
-            except OSError:  # then the larger one counts, as long as this agent runs
-                when, most = self._rows.get(name, (self._clock(), 0))
-                self._rows[name] = (when, max(most, usd))
-                raise
+        except OSError:  # then the larger one counts, as long as this agent runs
+            with self._lock:
+                self._at_least[name] = max(self._at_least.get(name, 0), usd)
+                self._raise()
+            raise
 
     def take_back(self, name: str) -> None:
         """It was allowed and then did not go. Nothing is written when it was not allowed."""
@@ -130,6 +132,13 @@ class Ledger:
         when = self._rows.get(name, (self._clock(), 0))[0]
         append_line(self.file, {"t": when, "id": name, "usd": usd})
         self._rows[name] = (when, usd)
+        self._at_least.pop(name, None)
+
+    def _raise(self) -> None:
+        """What could not be written counts, whatever the file says."""
+        for name, usd in self._at_least.items():
+            when, noted = self._rows.get(name, (self._clock(), 0))
+            self._rows[name] = (when, max(noted, usd))
 
     def _catch_up(self) -> None:
         try:
@@ -149,6 +158,7 @@ class Ledger:
                 continue
             if is_sum(when) and is_sum(usd) and isinstance(name, str):
                 self._rows[name] = (self._rows.get(name, (when, 0))[0], usd)
+        self._raise()
 
 
 def append_line(file: Path, row: dict[str, Any]) -> None:

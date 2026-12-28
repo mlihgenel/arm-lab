@@ -8,13 +8,13 @@ import time
 import httpx
 import pytest
 
-from armlab import config, paths
+from armlab import config, paths, trainruns
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import room as rooms
 from armlab.assistant.registry import Answer, NoArgs, Tool
 from armlab.assistant.scenes import EXAMPLE
 from armlab.jobs import sim_exam, sim_generate
-from armlab.jobs.manager import JobManager
+from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import AssistantStatus, State, StatusSnapshot
 from armlab.sim import scenefile
 from armlab.sim.scenestore import SceneStore
@@ -136,18 +136,131 @@ def test_a_new_scene_needs_no_card(lab):
     assert chat["cards"] == {} and lab.store.get("desk-2").title == "Another title"
 
 
-def test_a_training_is_begun_in_the_panel_and_only_noted_here(lab):
-    """It costs money: price and approval are where they always were."""
+APPROVED = {"dataset": "pens", "dataset_id": "id-pens", "options": {"steps": 40000}}
+APPROVED |= {"approval": "b" * 64}
+
+
+@pytest.fixture
+def paid(lab, monkeypatch):
+    """What was paid for. ``paid.fails``: what a start raises."""
+
+    class Paid(list):
+        fails = None
+
+    made = Paid()
+
+    def start(path, options, approval, parent=None):
+        made.append(parent or path.name)
+        if made.fails is not None:
+            raise made.fails
+        return make_training(f"{len(made):012x}")
+
+    lab.worker.job_params = lambda kind, name, params: {"path": f"/data/{name}"}
+    monkeypatch.setattr(trainruns, "start", start)
+    return made
+
+
+def pay(lab, chat, card, over=None, panel=None):
+    body = {**APPROVED, "card": {"chat": chat["id"], "id": card["id"]}, **(over or {})}
+    return (panel or lab.panel).post("/api/training/start", headers=lab.tab, json=body)
+
+
+def of_pens(lab):
+    return lab.card("propose_training", {"dataset": "pens", "steps": 40000, "reason": "Ready."})
+
+
+def test_a_card_is_paid_for_once(lab, paid):
+    chat, card = of_pens(lab)
+    first = pay(lab, chat, card)
+    assert first.status_code == 202, first.text
+    now = lab.again(chat, card)
+    assert (now["outcome"], now["job"]) == ("started", first.json()["run"]["id"])
+    second = pay(lab, chat, card)
+    assert (second.status_code, second.json()["code"]) == (409, "decided")
+    assert len(paid) == 1
+    assert lab.now()["decided"]["job"] == first.json()["run"]["id"], "other tabs hear of it"
+
+
+def test_two_approvals_at_once_pay_once(lab, paid, monkeypatch):
+    chat, card = of_pens(lab)
+    began, go_on, start = threading.Event(), threading.Event(), trainruns.start
+
+    def slow(*args):
+        began.set()
+        go_on.wait(8)
+        return start(*args)
+
+    monkeypatch.setattr(trainruns, "start", slow)
+    codes = []
+    one = threading.Thread(target=lambda: codes.append(pay(lab, chat, card).status_code))
+    one.start()
+    assert began.wait(5)
+    with httpx.Client(base_url=lab.url, cookies=lab.panel.cookies, trust_env=False) as panel:
+        other = pay(lab, chat, card, panel=panel)
+    go_on.set()
+    one.join(10)
+    assert (other.status_code, codes, len(paid)) == (409, [202], 1)
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "outcome"),
+    [
+        (Refused("over the limit"), 409, None),
+        (ReviewAgain("the price changed"), 409, None),
+        (trainruns.MaybeStarted("it may be running"), 500, "starting"),
+        (AssertionError("a bug"), 500, "starting"),
+    ],
+)
+def test_a_card_is_open_again_only_when_surely_nothing_was_paid(lab, paid, error, status, outcome):
+    chat, card = of_pens(lab)
+    paid.fails = error
+    assert pay(lab, chat, card).status_code == status
+    assert lab.again(chat, card)["outcome"] == outcome
+    paid.fails = None
+    assert pay(lab, chat, card).status_code == (202 if outcome is None else 409)
+
+
+def test_nothing_is_paid_when_the_press_cannot_be_noted(lab, paid, monkeypatch):
+    chat, card = of_pens(lab)
+    monkeypatch.setattr(lab.assistant.room.chats, "decided", full)
+    assert pay(lab, chat, card).status_code == 500
+    assert paid == []
+
+
+@pytest.mark.parametrize(
+    ("over", "status"),
+    [
+        ({"dataset_id": "id-cups"}, 400),
+        ({"parent": RUN}, 400),
+        ({"card": {"chat": "nothere", "id": "k"}}, 404),
+        ({"card": "k"}, 400),
+    ],
+)
+def test_a_card_pays_only_for_what_stands_on_it(lab, paid, over, status):
+    chat, card = of_pens(lab)
+    assert pay(lab, chat, card, over).status_code == status
+    assert paid == [] and lab.again(chat, card)["outcome"] is None
+
+
+def test_not_now_and_what_changed_are_not_paid_for(lab, paid):
+    chat, card = of_pens(lab)
+    lab.datasets[0]["episodes"] = 31
+    assert pay(lab, chat, card).json()["code"] == "changed"
+    chat, card = of_pens(lab)
+    assert lab.decide(chat, card, "declined").status_code == 200
+    assert pay(lab, chat, card).json()["code"] == "decided"
+    assert paid == []
+
+
+def test_a_training_begins_only_where_its_price_is_approved(lab):
     asked = {"dataset": "pens", "steps": 40000, "reason": "30 episodes are ready."}
     chat, card = lab.card("propose_training", asked)
     assert card["kind"] == "training" and lab.assistant.proposals.open() == []
     assert card["body"].items() >= {**asked, "dataset_id": "id-pens", "size": [30, 900]}.items()
-    for job in (None, "../x", 5, "bbbbbbbbbbbb"):
+    make_training(RUN)
+    for job in (None, RUN):
         assert lab.decide(chat, card, job=job).status_code == 400, job
     assert lab.again(chat, card)["outcome"] is None
-    make_training(RUN)
-    assert lab.decide(chat, card, job=RUN).status_code == 200
-    assert (lab.again(chat, card)["outcome"], lab.again(chat, card)["job"]) == ("started", RUN)
 
 
 def test_an_ai_app_with_its_own_key_begins_as_before(lab):
@@ -515,6 +628,29 @@ def test_the_panel_asks_before_the_arm_moves_and_goes_on(lab, arm):
     lab.until_done()
     assert arm.moved == 1
     assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["items"][1]["ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("ended", "stops", "how"),
+    [("estop", 0, "cancelled"), ("stop", 1, "cancelled"), ("problem", 0, "done")],
+)
+def test_a_movement_that_did_not_end_well_is_not_shown_as_done(
+    lab, arm, monkeypatch, ended, stops, how
+):
+    """And when a person ended it, the assistant does not go on: not even with one more sentence."""
+    monkeypatch.setattr(rooms, "LOOK_S", 0.5)  # nobody looks in between
+
+    async def wave(args):
+        lab.worker.stops += stops
+        return Answer({"ended": ended, "why": "It was ended.", "next": "Ask."})
+
+    lab.assistant.registry.tools["wave"] = Tool("wave", "", NoArgs, "act", wave)
+    chat = lab.say("CALL wave {}").json()["chat"]
+    lab.until_done(3)
+    [turn] = lab.get(f"/api/chat/{chat}").json()["turns"]
+    [step] = [item for item in turn["items"] if item["kind"] == "step"]
+    assert turn["how"] == how
+    assert step["ok"] is False and step["came"] == "It was ended."
 
 
 def test_not_now_ends_the_tool_and_not_the_turn(lab, arm):

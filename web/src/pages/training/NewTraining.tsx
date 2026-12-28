@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { go } from "../../routes";
 import { dismissProposal, useAssistantList, type Proposal } from "../../state/assistant";
-import { readCard, tellStarted } from "../../state/chat";
+import { readCard, trainingSource } from "../../state/chat";
 import { notify, usePanel, useSession } from "../../state/panel";
 import { loadDatasets, useRecording } from "../../state/recording";
 import { previewTraining, readPrices, startTraining, useModelNow, useTraining, type Plan, type Prices, type Request } from "../../state/training";
@@ -24,8 +24,8 @@ export function NewTraining({ kind, id, suggestion }: { kind?: string; id?: stri
   const known = KINDS.find((one) => one === kind);
   if (!known || !id) return <Choose />;
   const [, chat, card] = /^chat-(\w+)-(\w+)$/.exec(suggestion ?? "") ?? [];
-  if (chat && card) return <FromCard key={suggestion} kind={known} id={id} chat={chat} card={card} />;
-  return suggestion ? <Suggested key={suggestion} kind={known} id={id} suggestion={suggestion} /> : <From key={`${known}:${id}`} kind={known} id={id} />;
+  if (chat && card) return <FromCard key={`${known}:${id}:${suggestion}`} kind={known} id={id} chat={chat} card={card} />;
+  return suggestion ? <Suggested key={`${known}:${id}:${suggestion}`} kind={known} id={id} suggestion={suggestion} /> : <From key={`${known}:${id}`} kind={known} id={id} />;
 }
 function Choose() {
   const datasets = useRecording((state) => state.datasets), loaded = useRecording((state) => state.datasetsLoaded);
@@ -48,8 +48,9 @@ function Choose() {
   );
 }
 
-/** What fills in the form, and what to do when its training was paid for and began. */
-interface Suggestion extends Pick<Proposal, "steps" | "batch_size" | "dataset_id"> { began: (job: string) => void }
+/** What fills in the form. `card`: of the chat, that this pays for. `began`: what to do when it was paid for. */
+interface Suggestion extends Pick<Proposal, "steps" | "batch_size" | "dataset_id"> { card?: { chat: string; id: string }; began?: () => void }
+const isFrom = (kind: Kind, id: string, body: Proposal) => { const [one, from] = trainingSource(body); return one === kind && from === id; };
 
 /** The usual form with what stands on a card of the chat. */
 function FromCard({ kind, id, chat, card }: { kind: Kind; id: string; chat: string; card: string }) {
@@ -60,11 +61,12 @@ function FromCard({ kind, id, chat, card }: { kind: Kind; id: string; chat: stri
     readCard(chat, card).then((found) => {
       if (!on) return;
       if (!found || found.kind !== "training" || found.outcome !== null || found.changed) { none(); return; }
-      const { steps, batch_size, dataset_id, reason } = found.body as unknown as Proposal;
-      setFirst({ suggested: { steps, batch_size, dataset_id, began: (job) => void tellStarted(chat, card, job) }, reason });
+      const body = found.body as unknown as Proposal, { steps, batch_size, dataset_id, reason } = body;
+      if (!isFrom(kind, id, body)) { none(); return; }
+      setFirst({ suggested: { steps, batch_size, dataset_id, card: { chat, id: card } }, reason });
     }, none);
     return () => { on = false; };
-  }, [chat, card]);
+  }, [kind, id, chat, card]);
   if (!first) return <p className={css.hint} role="status">{text.training.loading}</p>;
   const { suggested, reason } = first;
   return <><p className={suggested ? css.hint : css.warn} role="status">{suggested ? text.chat.card.filled(reason) : text.chat.card.gone}</p>
@@ -75,7 +77,7 @@ function FromCard({ kind, id, chat, card }: { kind: Kind; id: string; chat: stri
 function Suggested({ kind, id, suggestion }: { kind: Kind; id: string; suggestion: string }) {
   const { rows, failed } = useAssistantList("proposals");
   const [first, setFirst] = useState<{ found: Proposal | null } | null>(null);
-  if (!first && (rows || failed)) setFirst({ found: rows?.find((row) => row.id === suggestion && !row.problem && row.kind === "training") ?? null });
+  if (!first && (rows || failed)) setFirst({ found: rows?.find((row) => row.id === suggestion && !row.problem && row.kind === "training" && isFrom(kind, id, row)) ?? null });
   if (!first) return <p className={css.hint} role="status">{text.training.loading}</p>;
   const { found } = first;
   return <><p className={found ? css.hint : css.warn} role="status">{found ? text.assistant.suggestions.filled(found.by, found.reason) : text.assistant.suggestions.gone}</p>
@@ -172,9 +174,9 @@ function Form({ kind, id, name, done: now, batch: had, total, prices, suggested 
     sending.current = true;
     const { request: wanted, plan } = review;
     setReview(null); setBusy(true); setWhy("");
-    const answer = await startTraining(wanted, plan.approval);
+    const answer = await startTraining(wanted, plan.approval, suggested?.card);
     sending.current = false;
-    if ("run" in answer) suggested?.began(answer.run.id);
+    if ("run" in answer) suggested?.began?.();
     if (!here.current) { // paid: also told when the page was left meanwhile
       if ("why" in answer) notify({ text: answer.why, source: "training", sticky: true });
       return;

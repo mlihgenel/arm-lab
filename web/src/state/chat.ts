@@ -16,30 +16,33 @@ export interface Card {
   id: string; kind: "training" | "episodes" | "exam" | "scene_change"; title: string; body: Record<string, unknown>; tool: string; arguments: unknown;
   outcome: Outcome | null; job: string | null; turn: string; changed?: boolean; // what it is about is another one now
 }
-export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[] }
+export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[]; over: boolean } // `over`: its end is on the disk
 export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null }
 /** What `/ws/chat` tells: always the whole state. */
 export interface ChatNow {
   setup: "ready" | "not_installed" | "no_key"; model: string; models: string[]; pictures: boolean;
   month: { used: number; limit: number; prices_as_of: string }; turn: LiveTurn | null;
   ended: { chat: string; turn: string; how: How; error: string | null } | null;
-  decided: { chat: string; card: string; outcome: Outcome; job: string | null } | null;
+  decided: { chat: string; card: string; outcome: Outcome | null; job: string | null } | null;
 }
 export interface KeptChat { id: string; title: string; model: string; turns: KeptTurn[]; cards: Record<string, Card> }
 /** `how` null: it goes on. */
-export type ShownTurn = Omit<KeptTurn, "how"> & { how: How | null; stopping?: boolean };
+export type ShownTurn = Omit<KeptTurn, "how" | "over"> & { how: How | null; stopping?: boolean };
 
 interface Chat {
   now: ChatNow | null; lost: boolean;
   chat: string | null; // the open one; null: a new one
+  picked: number; // counts what was opened: an answer that comes later belongs to the one before
   kept: KeptChat | null; // as the agent has it on its disk
   live: (LiveTurn & { how: How | null; error: string | null }) | null; // the last one of the open chat, until `kept` has its end
   refused: { code: string; why: string } | null; // the last message was not taken
   draft: string;
-  sending: string; // the message that is on its way
+  sending: string; sendingFrom: number; // the message that is on its way, and `picked` where it was sent
+  unsent: Record<string, string>; // messages that were refused after another chat was opened
   deciding: string[]; cardWhy: Record<string, string>;
+  pressed: Record<string, Pick<Card, "outcome" | "job">>; // by chat and card: newer than what a late reading says
 }
-const nothing: Chat = { now: null, lost: false, chat: null, kept: null, live: null, refused: null, draft: "", sending: "", deciding: [], cardWhy: {} };
+const nothing: Chat = { now: null, lost: false, chat: null, picked: 0, kept: null, live: null, refused: null, draft: "", sending: "", sendingFrom: 0, unsent: {}, deciding: [], cardWhy: {}, pressed: {} };
 export const useChat = create<Chat>(() => nothing);
 const { setState: set, getState: get } = useChat;
 
@@ -50,7 +53,18 @@ let mayFollow = true; // a page that just opened shows the turn that goes on
 let reading = 0;
 export function resetChat() { mayFollow = true; reading++; set(nothing, true); }
 
-export const cardsOf = ({ kept, live }: Chat): Record<string, Card> => ({ ...live?.cards, ...kept?.cards });
+const open = (outcome: Outcome | null) => outcome === null || outcome === "starting";
+const nameOf = (chat: string, card: string) => `${chat}/${card}`;
+export function cardsOf({ kept, live, chat, pressed }: Chat): Record<string, Card> {
+  const all = Object.values({ ...live?.cards, ...kept?.cards });
+  return Object.fromEntries(all.map((card) => [card.id, open(card.outcome) ? { ...card, ...pressed[nameOf(chat!, card.id)] } : card]));
+}
+/** What the training on a card or of a suggestion starts from, as the address of the form names it. */
+export function trainingSource({ dataset, dataset_id, continue_from }: { dataset: string | null; dataset_id: string | null; continue_from: string | null }): [string, string] {
+  return continue_from === null ? ["dataset", dataset_id ?? ""] : [dataset === null ? "resume" : "finetune", continue_from];
+}
+/** Whether the message on its way was sent where the person is now. */
+export const sendsHere = ({ sending, sendingFrom, picked }: Chat) => Boolean(sending) && sendingFrom === picked;
 export function shownTurns({ kept, live }: Pick<Chat, "kept" | "live">): ShownTurn[] {
   const turns: ShownTurn[] = kept?.turns ?? [];
   if (!live) return turns;
@@ -58,8 +72,10 @@ export function shownTurns({ kept, live }: Pick<Chat, "kept" | "live">): ShownTu
   return [...turns.filter(({ id }) => id !== live.id), last]; // in the file it has no end yet
 }
 
+const joined = (first: string, then: string) => [first, then].filter(Boolean).join("\n");
 function show(chat: string | null) {
-  set({ chat, kept: null, live: null, refused: null, cardWhy: {} });
+  const { picked, draft, unsent: { [chat ?? ""]: back = "", ...unsent } } = get();
+  set({ chat, picked: picked + 1, kept: null, live: null, refused: null, cardWhy: {}, unsent, draft: joined(back, draft) });
   setPrefs({ chat });
 }
 let writes = false; // the next box of the chat takes the keyboard
@@ -76,7 +92,7 @@ export async function openChat(id: string): Promise<void> {
   try {
     const kept = await api<KeptChat>(`${URL}/${encodeURIComponent(id)}`, { timeout: READ_MS });
     if (mine !== reading) return;
-    const { live } = get(), over = live?.how ? kept.turns.some(({ id: turn }) => turn === live.id) : false;
+    const { live } = get(), over = live?.how ? kept.turns.some((turn) => turn.id === live.id && turn.over) : false;
     set({ kept, live: over ? null : live });
   } catch (error) {
     if (mine !== reading) return;
@@ -85,28 +101,37 @@ export async function openChat(id: string): Promise<void> {
   }
 }
 
-const withCard = (cards: Record<string, Card>, id: string, change: Partial<Card>) => (cards[id] ? { ...cards, [id]: { ...cards[id], ...change } } : cards);
-function changeCard(id: string, change: Partial<Card>) {
-  const { kept, live } = get();
-  set({ kept: kept && { ...kept, cards: withCard(kept.cards, id, change) }, live: live && { ...live, cards: withCard(live.cards, id, change) } });
-}
+const became = (chat: string, card: string, outcome: Outcome | null, job: string | null) => {
+  const pressed = { ...get().pressed };
+  if (outcome === null) delete pressed[nameOf(chat, card)]; else pressed[nameOf(chat, card)] = { outcome, job };
+  set({ pressed });
+};
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function receive(now: ChatNow) {
+/** `first`: of this connection. What happened before it was not heard. */
+function receive(now: ChatNow, first: boolean) {
   const before = get(), { turn, ended, decided } = now;
-  const again = before.lost || !before.now; // what happened meanwhile was not heard
   set({ now, lost: false });
-  if (turn && before.chat === null && (mayFollow || before.sending)) { mayFollow = false; show(turn.chat); }
+  const mine = turn !== null && sendsHere(before) && turn.text === before.sending;
+  if (turn && before.chat === null && (mayFollow || mine)) {
+    mayFollow = false;
+    show(turn.chat);
+    if (mine) set({ sendingFrom: get().picked });
+  }
+  // Something can begin and end between two states, so each change is read from the disk.
+  const news = decided && (first || !same(decided, before.now?.decided)) ? decided : null;
+  if (news) became(news.chat, news.card, news.outcome, news.job);
   const { chat, live } = get();
   if (chat === null) return;
+  let again = first || news?.chat === chat || (ended?.chat === chat && !same(ended, before.now?.ended));
   if (turn?.chat === chat) {
+    again ||= live?.id !== turn.id;
     set({ live: { ...turn, how: null, error: null } });
-    if (live && live.id !== turn.id && live.how) void openChat(chat); // the one before is on the disk
-  } else if (live && !live.how) {
+  } else if (live) {
     const known = ended?.turn === live.id ? ended : null;
-    set({ live: { ...live, how: known?.how ?? "failed", error: known?.error ?? null, question: null } });
-    void openChat(chat);
+    again ||= !live.how;
+    if (known || !live.how) set({ live: { ...live, how: known?.how ?? "failed", error: known?.error ?? null, question: null } });
   }
-  if (decided?.chat === chat) changeCard(decided.card, { outcome: decided.outcome, job: decided.job });
   if (again) void openChat(chat);
 }
 
@@ -116,23 +141,25 @@ export function watchChat(): () => void {
   if (get().chat === null && chat && mayFollow) set({ chat });
   let socket: WebSocket | null = null, stopped = false, retry = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  function open() {
+  function connect() {
+    let first = true;
     const mine = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/chat`, ["armlab.v1", tabToken()]);
     socket = mine;
     mine.onmessage = ({ data }) => {
       let now: ChatNow;
       try { now = JSON.parse(data as string); } catch { return; }
-      if (socket !== mine) return;
+      if (stopped || socket !== mine) return;
       retry = 0;
-      receive(now);
+      receive(now, first);
+      first = false;
     };
     mine.onclose = () => {
       if (stopped || socket !== mine) return;
       set({ lost: true });
-      timer = setTimeout(open, RECONNECT_S[Math.min(retry++, RECONNECT_S.length - 1)]! * 1000);
+      timer = setTimeout(connect, RECONNECT_S[Math.min(retry++, RECONNECT_S.length - 1)]! * 1000);
     };
   }
-  open();
+  connect();
   return () => { stopped = true; clearTimeout(timer); socket?.close(); };
 }
 export function useWatchChat() {
@@ -145,17 +172,26 @@ const whyNot = (error: unknown) => {
   return { code: status === 0 ? "net" : code ?? "", why: status === 0 ? text.chat.noAnswer : message };
 };
 
-/** Sends a message. If it is not taken, it stays in the box. It is never sent again by itself. */
+/** Sends a message. If it is not taken, it goes back into the box of its chat. It is never sent again by itself. */
 export async function ask(message: string): Promise<void> {
   if (get().sending) return;
-  const typed = get().draft.trim() === message; // not one of the examples
-  set({ sending: message, refused: null, ...(typed && { draft: "" }) });
+  const { chat: from, picked } = get(), typed = get().draft.trim() === message; // not one of the examples
+  set({ sending: message, sendingFrom: picked, refused: null, ...(typed && { draft: "" }) });
   try {
-    const { chat, stopped } = await api<{ chat: string | null; stopped: boolean }>(`${URL}/message`, { method: "POST", body: { text: message, chat: get().chat }, timeout: SEND_MS });
-    if (!stopped && chat && get().chat !== chat) show(chat);
+    const { chat, stopped } = await api<{ chat: string | null; stopped: boolean }>(`${URL}/message`, { method: "POST", body: { text: message, chat: from }, timeout: SEND_MS });
+    if (!stopped && chat && sendsHere(get()) && get().chat !== chat) {
+      show(chat);
+      const { now } = get();
+      if (now?.turn?.chat === chat) set({ live: { ...now.turn, how: null, error: null } });
+      else if (now?.ended?.chat === chat) await openChat(chat); // it is over already
+    }
   } catch (error) {
-    const { draft } = get(); // what was typed meanwhile
-    set({ draft: !draft ? message : typed ? `${message}\n${draft}` : draft, refused: whyNot(error) });
+    const { draft, unsent } = get(), refused = whyNot(error); // `draft`: what was typed meanwhile
+    if (sendsHere(get())) set({ draft: typed ? joined(message, draft) : draft || message, refused });
+    else {
+      set({ unsent: { ...unsent, [from ?? ""]: message } });
+      notify({ text: text.chat.notSent(refused.why), source: "chat", sticky: true });
+    }
   }
   set({ sending: "" });
 }
@@ -168,19 +204,20 @@ export async function answerMove(yes: boolean): Promise<void> {
   try { await api(`${URL}/answer`, { method: "POST", body: { answer: "not_now" } }); } catch (error) { notify({ text: (error as Error).message, source: "chat" }); }
 }
 
-/** What a person presses on a card. `job`: the training that was approved for it. */
-export async function decide(id: string, outcome: "started" | "declined", job: string | null = null, chat = get().chat): Promise<void> {
+/** What a person presses on a card. A training begins in its form, where the price is approved. */
+export async function decide(id: string, outcome: "started" | "declined"): Promise<void> {
+  const { chat } = get();
   if (!chat || get().deciding.includes(id)) return;
   set({ deciding: [...get().deciding, id], cardWhy: { ...get().cardWhy, [id]: "" } });
   try {
-    const { card } = await api<{ card?: Card }>(`${URL}/${encodeURIComponent(chat)}/cards/${encodeURIComponent(id)}`, { method: "POST", body: { outcome, job }, timeout: BEGIN_MS });
-    if (get().chat === chat) changeCard(id, { outcome, job: card?.job ?? job });
+    const { card } = await api<{ card?: Card }>(`${URL}/${encodeURIComponent(chat)}/cards/${encodeURIComponent(id)}`, { method: "POST", body: { outcome }, timeout: BEGIN_MS });
+    became(chat, id, outcome, card?.job ?? null);
   } catch (error) {
     const { code, why } = whyNot(error);
+    if (code === "net" || code === "unsure") became(chat, id, "starting", null);
     if (get().chat === chat) {
       set({ cardWhy: { ...get().cardWhy, [id]: code === "net" ? text.chat.card.unknown : why } });
-      if (code === "net" || code === "unsure") changeCard(id, { outcome: "starting" });
-      else if (code === "changed" || code === "decided") await openChat(chat);
+      if (code === "changed" || code === "decided") await openChat(chat);
     }
   }
   set({ deciding: get().deciding.filter((one) => one !== id) });
@@ -199,12 +236,6 @@ export async function readChat(): Promise<void> {
   try { set({ now: await api<ChatNow>(URL) }); } catch { /* the page shows what it knew */ }
 }
 export const readCard = async (chat: string, card: string) => (await api<KeptChat>(`${URL}/${encodeURIComponent(chat)}`, { timeout: READ_MS })).cards[card] ?? null;
-/** The training that was paid for a card. */
-export async function tellStarted(chat: string, card: string, job: string): Promise<void> {
-  try { await api(`${URL}/${encodeURIComponent(chat)}/cards/${encodeURIComponent(card)}`, { method: "POST", body: { outcome: "started", job }, timeout: READ_MS }); } catch {
-    notify({ text: text.chat.card.notNoted, source: "chat" });
-  }
-}
 /** Gives back why not, "" when it is saved. */
 export async function changeChat(values: Partial<{ model: string; monthly_usd: number; pictures: boolean }>): Promise<string> {
   try { set({ now: await api<ChatNow>(`${URL}/settings`, { method: "POST", body: values }) }); return ""; } catch (error) { return (error as Error).message; }

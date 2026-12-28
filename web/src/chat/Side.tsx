@@ -8,6 +8,7 @@ import { Assistant } from "./Assistant";
 import css from "./Chat.module.css";
 import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
+import { StopChat, useGoes } from "./StopChat";
 import { useWaits } from "./Turn";
 
 const words = text.chat;
@@ -22,7 +23,7 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
   const setup = useChat((chat) => chat.now?.setup);
   const chosen = usePrefs((prefs) => prefs.side[page]), known = usePrefs((prefs) => prefs.assistant);
   const ready = setup ? setup === "ready" : known;
-  const waits = useWaits();
+  const waits = useWaits(), goes = useGoes();
   const [seen, setSeen] = useState(""); // the question for which another tab was chosen
   const [list, setList] = useState(false);
   const own = useRef<HTMLDivElement>(null), write = useRef(false);
@@ -43,8 +44,8 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
   if (!open) {
     return <>
       <Button size="s" icon={PanelRight} aria-expanded={false} onClick={show}>{words.show}</Button>
-      {ready && <button type="button" className={css.quick} onClick={() => { write.current = true; choose("assistant"); show(); }}>
-        <MessageSquare size={18} strokeWidth={1.8} aria-hidden />{waits ? <em>{words.waits}</em> : words.placeholder}</button>}
+      {(ready || goes) && <div className={css.line}>{ready && <button type="button" className={css.quick} onClick={() => { write.current = true; choose("assistant"); show(); }}>
+        <MessageSquare size={18} strokeWidth={1.8} aria-hidden />{waits ? <em>{words.waits}</em> : words.placeholder}</button>}{goes && <StopChat label={words.stopIt} />}</div>}
     </>;
   }
   return (

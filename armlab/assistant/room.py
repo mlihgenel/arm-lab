@@ -14,12 +14,12 @@ import logging
 import math
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from armlab import oscompat, training
+from armlab import oscompat
 from armlab.assistant import instructions, setup, spending
 from armlab.assistant.chats import Chat, Chats, How
 from armlab.assistant.keys import PANEL_NAME, KeyStore
@@ -43,6 +43,10 @@ CANCEL_S = 5.0  # for the process to end a turn by itself
 LOOK_S = 0.1  # how soon a Stop of the arm ends the turn
 ANSWER_S = 300.0  # for a person to say whether the arm may move
 HOWS = frozenset(How.__args__)
+
+
+Source = tuple[str | None, str | None]  # the id of a dataset, and of the model before
+Begin = Callable[[], Awaitable[tuple[str | None, str | None]]]  # its outcome and its id
 
 
 class Refused(Exception):
@@ -320,6 +324,8 @@ class Room:
         there = await asyncio.to_thread(self.chats.read, chat)
         cards = {name: await self._as_now(card) for name, card in there.cards.items()}
         turns = [{k: v for k, v in turn.items() if k != "told"} for turn in there.turns]
+        for turn in turns:
+            turn["over"] = turn["id"] in there.over
         about = {"id": there.id, "title": there.title, "model": there.model}
         return {**about, "turns": turns, "cards": cards}
 
@@ -340,11 +346,48 @@ class Room:
             return FAILED
         return now is None or asdict(now) != {name: card[name] for name in asdict(now)}
 
-    async def decide(self, chat: str, card: str, outcome: Any, job: Any = None) -> dict[str, Any]:
-        """What a person presses on a card. A training costs money: the panel begins it where the
-        price is approved, and says here which one it is."""
+    async def decide(self, chat: str, card: str, outcome: Any) -> dict[str, Any]:
+        """What a person presses on a card. A training costs money: it begins in ``train``."""
         if outcome not in ("started", "declined"):
             raise ValueError("A card is started or declined.")
+        job = None
+        async with self._one_press(chat, card) as found:
+            if outcome == "started":
+                if found["kind"] == "training":
+                    raise ValueError("A training begins where its price is approved.")
+                if await self._is_as_shown(found):
+                    outcome, job = await self._begin_card(chat, found)
+                else:
+                    outcome = "changed"
+            if found["outcome"] is None:
+                await asyncio.to_thread(self.chats.decided, chat, card, outcome, job)
+        found |= {"outcome": outcome, "job": job}
+        self._tell(chat, card, outcome, job)
+        if outcome == "changed":
+            raise Refused("changed", CHANGED)
+        return {"card": found}
+
+    async def train(self, chat: str, card: str, source: Source, begin: Begin) -> None:
+        """Begin the training of a card, whose price a person has just approved. ``begin`` says
+        what became of it: "started", with its id, None when surely nothing was paid, or
+        "starting" when nobody can tell. Then it cannot be paid for again with this card."""
+        async with self._one_press(chat, card) as found:
+            if found["kind"] != "training" or not _is_about(found["body"], *source):
+                raise ValueError("This card is about something else.")
+            if not await self._is_as_shown(found):
+                await asyncio.to_thread(self.chats.decided, chat, card, "changed")
+                self._tell(chat, card, "changed", None)
+                raise Refused("changed", CHANGED)
+            await self._press(chat, found)
+            self._tell(chat, card, "starting", None)
+            outcome, job = await begin()
+            if outcome != "starting":
+                await self._became(chat, card, outcome, job)
+                self._tell(chat, card, outcome, job)
+
+    @contextlib.asynccontextmanager
+    async def _one_press(self, chat: str, card: str) -> AsyncIterator[dict[str, Any]]:
+        """The card, while nothing else is decided about it."""
         if (chat, card) in self._deciding:  # another press is on its way
             raise Refused("decided", DECIDED)
         if chat in self._deleting:
@@ -354,49 +397,44 @@ class Room:
             found = (await asyncio.to_thread(self.chats.read, chat)).cards[card]
             if found["outcome"] is not None:
                 raise Refused("decided", DECIDED)
-            if outcome == "declined":
-                job = None
-            elif found["kind"] == "training":
-                job = await asyncio.to_thread(_training, job)
-            else:
-                changed = await self._has_changed(found)
-                if isinstance(changed, str):
-                    raise Refused("refused", changed)
-                if changed:
-                    outcome, job = "changed", None
-                else:
-                    outcome, job = await self._begin_card(chat, found)
-            if found["outcome"] is None:
-                await asyncio.to_thread(self.chats.decided, chat, card, outcome, job)
+            yield found
         finally:
             self._deciding.discard((chat, card))
-        found |= {"outcome": outcome, "job": job}
+
+    async def _is_as_shown(self, card: dict[str, Any]) -> bool:
+        changed = await self._has_changed(card)
+        if isinstance(changed, str):
+            raise Refused("refused", changed)
+        return not changed
+
+    def _tell(self, chat: str, card: str, outcome: str | None, job: str | None) -> None:
         if self.turn is not None and card in self.turn.cards:
             self.turn.cards[card] |= {"outcome": outcome, "job": job}
         self.decided = {"chat": chat, "card": card, "outcome": outcome, "job": job}
         self._changed()
-        if outcome == "changed":
-            raise Refused("changed", CHANGED)
-        return {"card": found}
 
-    async def _begin_card(self, chat: str, card: dict[str, Any]) -> tuple[str, str | None]:
+    async def _press(self, chat: str, card: dict[str, Any]) -> None:
         """First the press is on the disk, then it begins: whatever breaks in between, it never
         begins twice. OSError: nothing began."""
         if not await asyncio.to_thread(self.chats.decided, chat, card["id"], "starting"):
             raise Refused("decided", DECIDED)  # or it was taken back
         card["outcome"] = "starting"
+
+    async def _became(self, chat: str, card: str, outcome: str | None, job: str | None) -> None:
+        try:
+            await asyncio.to_thread(self.chats.decided, chat, card, outcome, job, was="starting")
+        except OSError as exc:  # it stays as "starting", and cannot be pressed again
+            log.warning("what became of a card could not be saved: %s", exc)
+
+    async def _begin_card(self, chat: str, card: dict[str, Any]) -> tuple[str, str | None]:
+        await self._press(chat, card)
         reply = (await self.registry.approved(card, PANEL_NAME)).reply
         if reply.get("code") == Unsure.code or reply.get("error") == FAILED:
             raise Refused(Unsure.code, f"{reply['error']} {UNSURE}")  # it stays as it is
         changed = reply.get("code") == Changed.code
         job = reply["result"].get("job") if reply["ok"] else None
         outcome = "started" if reply["ok"] else "changed" if changed else None
-        try:
-            await asyncio.to_thread(
-                self.chats.decided, chat, card["id"], outcome, job, was="starting"
-            )
-        except OSError as exc:  # it stays as "starting", and cannot be pressed again
-            log.warning("what became of a card could not be saved: %s", exc)
+        await self._became(chat, card["id"], outcome, job)
         if outcome is None:
             raise Refused("refused", reply["error"])
         return outcome, job
@@ -526,7 +564,24 @@ class Room:
         step["s"] = round(time.monotonic() - step["began"], 1)
         if step["ok"] and self._ends_by_itself(step) and self._stops() > step["stops"]:
             step["turn"].stops += 1  # its own one. Another one is of a person
+        how = reply["result"].get("ended", "done") if reply["ok"] else "done"
+        if how != "done":  # a movement that did not come to its end
+            step["ok"], step["came"] = False, str(reply["result"].get("why") or how)[:KEPT]
         self._changed()
+        if how == "estop" or self._stopped(step["turn"]):  # before the model hears of it
+            self._stop_turn(step["turn"])
+
+    def _stopped(self, turn: Turn) -> bool:
+        """Whether a person stopped the arm since it began."""
+        own = sum(  # each of these stops the arm once
+            item["kind"] == "step" and item["ok"] is None and self._ends_by_itself(item)
+            for item in turn.items
+        )
+        return self._stops() > turn.stops + own
+
+    def _stop_turn(self, turn: Turn) -> None:
+        if self.turn is turn:
+            self.stop()
 
     def _ends_by_itself(self, step: dict[str, Any]) -> bool:
         tool = self.registry.tools.get(step["tool"])
@@ -580,6 +635,8 @@ class Room:
                 raise ValueError("an end")
             if isinstance(error, str) and self._process is not None:
                 error = self._process.hide(error)[:KEPT]
+            if turn.stopping and how == "done":  # its last sentence was on the way
+                how = "cancelled"
             self._finish(turn, how, error if isinstance(error, str) else None, messages)
         else:
             raise ValueError(f"unknown: {str(kind)[:40]}")
@@ -678,11 +735,7 @@ class Room:
     async def _watch(self, turn: Turn) -> None:
         """Whoever stops the arm does not want the assistant to go on."""
         while self.turn is turn:
-            own = sum(  # each of these stops the arm once
-                item["kind"] == "step" and item["ok"] is None and self._ends_by_itself(item)
-                for item in turn.items
-            )
-            if self._stops() > turn.stops + own:
+            if self._stopped(turn):
                 self.stop()
                 return
             await asyncio.sleep(LOOK_S)
@@ -695,7 +748,7 @@ class Room:
         self._ending = self._keep(self._end(turn, how, error, messages))
 
     async def _end(self, turn: Turn, how: How, error: str | None, messages: list[Any]) -> None:
-        saving = self._keep(self._saved(turn, how, error, messages))
+        saving, true_end = self._keep(self._saved(turn, how, error, messages)), (how, error)
         try:
             if not await asyncio.wait_for(asyncio.shield(saving), SAVE_S):
                 how, error = "failed", "unsaved"
@@ -703,10 +756,18 @@ class Room:
             log.warning("a turn of the chat could not be saved: the disk does not answer")
             how, error = "failed", "unsaved"
             self._late.add(turn.chat)  # what comes next must not come before it
-            saving.add_done_callback(lambda _: self._late.discard(turn.chat))
+            saving.add_done_callback(lambda done: self._saved_late(turn, done, *true_end))
         finally:
             self.turn = None
             self.ended = {"chat": turn.chat, "turn": turn.id, "how": how, "error": error}
+            self._changed()
+
+    def _saved_late(self, turn: Turn, done: asyncio.Task[bool], how: How, error: Any) -> None:
+        self._late.discard(turn.chat)
+        if done.cancelled() or done.exception() or not done.result():
+            return
+        if self.ended is not None and self.ended["turn"] == turn.id:
+            self.ended |= {"how": how, "error": error}
             self._changed()
 
     async def _saved(self, turn: Turn, how: How, error: str | None, messages: list[Any]) -> bool:
@@ -730,13 +791,14 @@ class Room:
         return task
 
 
-def _training(job: Any) -> str:
-    try:
-        if not isinstance(job, str):
-            raise KeyError(job)
-        return training.RunStore().get(job)["id"]
-    except (KeyError, ValueError):
-        raise ValueError("There is no such training.") from None
+def _is_about(body: dict[str, Any], dataset_id: str | None, parent: str | None) -> bool:
+    """Whether a training from this is the one on the card. For one that goes on from a model with
+    other data, which data it is can still be chosen in the form, like the number of steps."""
+    if parent != body["continue_from"]:
+        return False
+    if parent is not None:
+        return (dataset_id is None) == (body["dataset"] is None)
+    return dataset_id is not None and dataset_id == body["dataset_id"]
 
 
 def _is_count(value: Any) -> bool:

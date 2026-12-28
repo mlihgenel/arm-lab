@@ -48,6 +48,29 @@ test("a message is answered beside the arm, stopped, and survives a crash and a 
   expect(problems).toEqual([]);
 });
 
+test("the dock covers neither the chat nor its closed line, however tall it gets", async ({ page, agent }) => {
+  await open(page, agent);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "Start teleop" }).waitFor();
+  const dock = page.getByRole("group", { name: "Controls" }), hide = page.getByRole("button", { name: "Hide panel" });
+  await hide.click(); // chosen by hand: it does not close or open with the width any more
+  for (const stopped of [false, true]) {
+    if (stopped) { await page.getByRole("img", { name: /3D view/ }).focus(); await page.keyboard.press("Space"); await page.getByRole("button", { name: "Unlock" }).waitFor(); }
+    for (const width of [920, 1100, 1250, 1420]) {
+      await page.setViewportSize({ width, height: 700 });
+      const line = page.getByRole("button", { name: "Tell the arm what to do" });
+      const apart = async (box: { x: number; y: number; width: number; height: number }, what: string) => {
+        const d = (await dock.boundingBox())!;
+        expect(d.x + d.width <= box.x || box.y + box.height <= d.y, `${what} at ${width}, stopped ${stopped}`).toBe(true);
+      };
+      await expect(async () => apart((await line.boundingBox())!, "line")).toPass({ timeout: 3000 });
+      await page.getByRole("button", { name: "Show panel" }).click();
+      await expect(async () => apart((await page.getByRole("group", { name: "Details" }).boundingBox())!, "panel")).toPass({ timeout: 3000 });
+      await hide.click();
+    }
+  }
+});
+
 test("the card of a paid training only leads to its price", async ({ page, agent }) => {
   agent.trainings();
   const problems = problemsOf(page);

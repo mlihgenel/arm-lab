@@ -150,3 +150,18 @@ def test_a_true_sum_that_cannot_be_written_counts_when_it_is_the_larger_one(file
                 ledger.settle(name, usd)
     assert ledger.month() == pytest.approx(0.9)
     assert not ledger.allow("c", 0.2, limit=1.0)
+
+
+@pytest.mark.parametrize("what", ["_file_lock", "Ledger._catch_up"])
+def test_a_true_sum_counts_also_when_the_file_cannot_even_be_read(file, monkeypatch, what):
+    def broken(*args):
+        raise OSError(5, "Input/output error")
+
+    ledger = Ledger(file, Clock())
+    ledger.allow("a", 0.1, limit=1.0)
+    with monkeypatch.context() as patch:
+        patch.setattr(f"armlab.assistant.spending.{what}", broken)
+        with pytest.raises(OSError):
+            ledger.settle("a", 0.9)
+    assert not ledger.allow("b", 0.2, limit=1.0)
+    assert ledger.month() == pytest.approx(0.9)

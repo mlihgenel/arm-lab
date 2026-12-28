@@ -110,7 +110,7 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 | GET | `/api/training/hardware` | GPUs of Hugging Face Jobs with their price now, `max_job_usd` and the default options |
 | GET | `/api/policy-kinds` | The model kinds arm-lab can train and run: `{kinds: [{name, title}]}` |
 | POST | `/api/training/preview` | `{dataset, dataset_id, options}` with `options` `{steps, batch_size, flavor, minutes}`: the plan, with `max_usd`, `approval` and `maybe_running` (IDs of earlier trainings that were most likely not started). `dataset_id` is optional. `parent`, the ID of a training, starts from its model: with `dataset` on that data from step 0, without it the training goes on with its own data and `steps` is the new total. Starts nothing |
-| POST | `/api/training/start` | The same with `approval`: starts one paid training, 202 `{run}`; with the state `submission_unknown` it may or may not have started. A 409 with `review: true` means that what was approved has changed; a 500 that it may be running but could not be recorded |
+| POST | `/api/training/start` | The same with `approval`: starts one paid training, 202 `{run}`. `card: {chat, id}` when it is the one on a card of the chat: that card is then paid for at most once (409 `code: "decided"`), and stays as `starting` when nobody can tell whether it began; with the state `submission_unknown` it may or may not have started. A 409 with `review: true` means that what was approved has changed; a 500 that it may be running but could not be recorded |
 | POST | `/api/training/refresh` | Ask Hugging Face about the unfinished trainings, for about 30 seconds and those that waited longest first, and at most every five minutes look for trainings that other computers started (not with `{"look": false}`); answers like `GET /api/training` |
 | GET | `/api/training/{id}/model` | Returns the current model details as `{ok, model: {id, commit, finished, checkpoint_step}}` |
 | GET | `/api/training/{id}/metrics` | The loss and extra metrics history kept on this computer: `{points, spacing, first, steps, bad, more, has}`, at most 500 points `{step, time, loss, l1, lr}` `spacing` steps apart, and one more between two of them where a loss was not a number; a `loss` that was not a number is null, and `bad` counts them all. `more` aligns with the chosen steps (`{step, grad, epoch, rate, data_s, step_s, mem_gb}`, null where missing or damaged), and `has` lists only the extra fields that have at least one value. Empty for runs kept without extra metrics. No Hugging Face request |
@@ -159,11 +159,11 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 | POST | `/api/assistant/proposals/{id}/dismiss` | Remove a suggestion; 404 when it is no longer there |
 | GET | `/api/chat` | The chat of the panel as it is now ([below](#the-chat-of-the-panel-wschat)) |
 | GET | `/api/chat/list` | `{chats: [{id, title, at}]}`, the last used one first |
-| GET | `/api/chat/{id}` | `{id, title, model, turns, cards}`; 404 when it is not there. Each open card says whether what it is about has `changed` |
+| GET | `/api/chat/{id}` | `{id, title, model, turns, cards}`; 404 when it is not there. Each open card says whether what it is about has `changed`. A turn that is not `over` has no end here yet |
 | POST | `/api/chat/message` | `{text, chat}`, `chat` null for a new one -> `{chat, turn, stopped}`. The answer comes over `/ws/chat`. A message that is only "stop", "dur", "durdur" or "halt" stops the arm and the turn and asks no model |
 | POST | `/api/chat/stop` | End the turn and what it moves, from any tab |
 | POST | `/api/chat/answer` | `{answer: "not_now"}` to the question whether the arm may move. Yes is the permission under **AI apps** itself |
-| POST | `/api/chat/{id}/cards/{card}` | `{outcome: "started" or "declined", job}` -> `{card}`. `job` only for a training: the panel starts it where its price is approved |
+| POST | `/api/chat/{id}/cards/{card}` | `{outcome: "started" or "declined"}` -> `{card}`. A training is not started here but with `/api/training/start`, where its price is approved |
 | POST | `/api/chat/settings` | Any of `{model, monthly_usd, pictures}` -> the state |
 | POST | `/api/chat/{id}/delete` | Delete a chat |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |

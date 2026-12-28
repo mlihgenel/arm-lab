@@ -60,7 +60,7 @@ test("the examples are about what is on the table and what was tested", async ()
 
 test("a message is seen from the moment it is sent, also while the assistant still starts", async () => {
   start();
-  act(() => useChat.setState({ sending: "Look at the table" }));
+  act(() => useChat.setState(({ picked }) => ({ sending: "Look at the table", sendingFrom: picked })));
   expect(screen.getByText("Look at the table")).toBeTruthy();
   expect(screen.getByText("Thinking…")).toBeTruthy();
   expect(screen.queryByText("What should the arm do?")).toBeNull();
@@ -78,7 +78,7 @@ test("while it answers, the sum is the most that it can come to", () => {
 test("steps show what goes on, what came back and what did not work", async () => {
   start();
   act(() => newChat());
-  await act(async () => { useChat.setState({ sending: "Put the cube in the tray" }); tell(now({ turn: live({ items: [
+  await act(async () => { useChat.setState(({ picked }) => ({ sending: "Put the cube in the tray", sendingFrom: picked })); tell(now({ turn: live({ items: [
     step({ tool: "sim_scene_now", s: 0.4, came: '{"objects": 2}', link: "/#/scenes" }), { kind: "text", text: "I see **one** cube." },
     step({ tool: "dataset_list", ok: false, came: "The datasets could not be read." }), step({ ok: null, s: null }),
   ] }) })); });
@@ -131,7 +131,7 @@ test("a card stands behind its step and begins once", async () => {
   expect(within(shown).getByText("far-cubes")).toBeTruthy();
   expect(within(shown).getByText("Runs on this computer and costs nothing.")).toBeTruthy();
   await userEvent.dblClick(within(shown).getByRole("button", { name: "Start" }));
-  expect(posts()).toEqual([["/c1/cards/k1", { outcome: "started", job: null }]]);
+  expect(posts()).toEqual([["/c1/cards/k1", { outcome: "started"}]]);
   say({ decided: { chat: "c1", card: "k1", outcome: "started", job: "j1" } });
   expect(within(shown).queryByRole("button")).toBeNull();
   expect(within(shown).getByText("Started")).toBeTruthy();
@@ -153,7 +153,7 @@ test("a card about something that has changed cannot be started, only put away",
   expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
   expect(screen.getByText("This was changed since. Ask for it again.")).toBeTruthy();
   await press("Not now");
-  expect(posts()).toEqual([["/c1/cards/k1", { outcome: "declined", job: null }]]);
+  expect(posts()).toEqual([["/c1/cards/k1", { outcome: "declined"}]]);
 });
 
 test("a paid training leads to its price, and nothing starts here", async () => {
@@ -233,4 +233,21 @@ test("a lost connection is told", () => {
   act(() => drop());
   expect(screen.getByText("The connection to the chat is lost. Trying again…")).toBeTruthy();
   vi.useRealTimers();
+});
+
+test("what is on its way can be stopped too, but not by the second press of a double click", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    start();
+    act(() => useChat.setState(({ picked }) => ({ sending: "Look at the table", sendingFrom: picked })));
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    act(() => { vi.advanceTimersByTime(600); });
+    act(() => screen.getByRole("button", { name: "Stop" }).click());
+    expect(posts()).toEqual([["/stop", {}]]);
+  } finally { vi.useRealTimers(); }
+});
+test("Stop stays when the key or the installation goes away while it answers", () => {
+  start(now({ setup: "no_key", turn: live() }));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 });

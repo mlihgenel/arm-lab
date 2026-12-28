@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { decide, useChat, type Card as Shown } from "../state/chat";
+import { decide, trainingSource, useChat, type Card as Shown } from "../state/chat";
 import { loadModels, modelName, useModels } from "../state/models";
 import { useSession } from "../state/panel";
 import { text } from "../text/en";
@@ -9,9 +9,8 @@ import css from "./Chat.module.css";
 const words = text.chat.card;
 /** The form of a paid training, filled in with this card. It is approved there. */
 export function trainingLink({ id, body }: Shown, chat: string) {
-  const { dataset, dataset_id, continue_from } = body as Record<string, string | null>;
-  const [kind, from] = continue_from === null ? ["dataset", dataset_id] : [dataset === null ? "resume" : "finetune", continue_from];
-  return `#/training/new/${kind}/${encodeURIComponent(from ?? "")}/chat-${chat}-${id}`;
+  const [kind, from] = trainingSource(body as unknown as Parameters<typeof trainingSource>[0]);
+  return `#/training/new/${kind}/${encodeURIComponent(from)}/chat-${chat}-${id}`;
 }
 
 const shown = (value: unknown) => (typeof value === "number" ? value.toLocaleString("en-US") : String(value));
@@ -39,7 +38,7 @@ export function Card({ card, chat }: { card: Shown; chat: string }) {
   const { kind, outcome, job, body, changed } = card;
   const locked = operator ? undefined : text.why.control;
   const follow = outcome !== "started" || !job ? "" : kind === "training" ? `#/training/run/${encodeURIComponent(job)}` : `#/activity/${encodeURIComponent(job)}`;
-  const link = kind === "training" && !changed && operator;
+  const training = kind === "training", link = training && !changed && !busy && operator;
   return (
     <div role="group" aria-label={card.title} className={css.card} data-open={outcome === null || undefined}>
       <span className={css.kind}>{words.kinds[kind]}{outcome === null && <em>{words.waits}</em>}</span>
@@ -50,7 +49,7 @@ export function Card({ card, chat }: { card: Shown; chat: string }) {
         <p className={css.quiet}>{changed ? words.changedNow : kind === "training" ? words.price : kind === "scene_change" ? words.replaces : words.free}</p>
         <div className={css.buttons}>
           {link ? <a className={css.go} href={trainingLink(card, chat)}>{words.start[kind]}</a>
-            : <Button variant="primary" busy={busy} disabled={changed} why={locked} tucked onClick={() => void decide(card.id, "started")}>{words.start[kind]}</Button>}
+            : <Button variant="primary" busy={busy && !training} disabled={changed || training} why={locked} tucked onClick={() => void decide(card.id, "started")}>{words.start[kind]}</Button>}
           <Button disabled={busy} why={locked} tucked onClick={() => void decide(card.id, "declined")}>{words.notNow}</Button>
         </div>
       </> : <p className={css.outcome} data-tone={outcome === "started" ? "ok" : undefined}><span>{words.outcome[outcome]}</span>

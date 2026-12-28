@@ -51,6 +51,7 @@ from armlab import (
     trainruns,
 )
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.room import Refused as AssistantRefused
 from armlab.assistant.scenes import MadeBy
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
@@ -1685,7 +1686,7 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
         body = _parse_json(await request.body())
         if not isinstance(body, dict):
             raise ValueError
-        extra = body.keys() - {"options", *more}
+        extra = body.keys() - {"options", *more, *(("card",) if more else ())}
         if not {"options", *more} <= body.keys() or extra not in (
             {"dataset"},
             {"dataset", "dataset_id"},
@@ -1751,19 +1752,46 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     async def start_training(request: Request) -> JSONResponse:
         try:
             body = await training_request(request, "approval")
-            approval = body["approval"]
+            approval, card = body["approval"], body.get("card")
             if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{64}", approval):
+                raise ValueError
+            if card is not None and (
+                not isinstance(card, dict)
+                or card.keys() != {"chat", "id"}
+                or not all(isinstance(value, str) for value in card.values())
+            ):
                 raise ValueError
         except ValueError:
             return reply(400, error="review the training before approving it")
+        made: dict[str, Any] = {"run": None, "reply": None}
 
         def start() -> dict:
             path = dataset_path(body)
             run = trainruns.start(path, body["options"], approval, body.get("parent"))
             log.info("training %s started: %s", run["id"], run["state"])
+            made["run"] = run["id"]
             return {"run": trainruns.public(run)}
 
-        return await answer(start, 202)
+        async def begin() -> tuple[Any, str | None]:
+            made["reply"] = await answer(start, 202)
+            if made["run"] is not None:
+                return "started", made["run"]
+            return ("starting" if made["reply"].status_code >= 500 else None), None
+
+        if card is None:
+            return await answer(start, 202)
+        source = body.get("dataset_id") if "dataset" in body else None, body.get("parent")
+        try:
+            await app.state.assistant.room.train(card["chat"], card["id"], source, begin)
+        except AssistantRefused as exc:
+            return reply(409, error=str(exc), code=exc.code)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except KeyError:
+            return reply(404, error="This chat is no longer there.")
+        except OSError as exc:
+            return reply(500, error=f"Nothing was started: {exc.strerror or 'disk error'}.")
+        return made["reply"]
 
     @app.post("/api/training/refresh")
     async def refresh_trainings(request: Request) -> JSONResponse:
