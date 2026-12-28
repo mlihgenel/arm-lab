@@ -104,6 +104,7 @@ class TryResult(_Strict):
     seed: int | None = None  # where the simulated object really was
     start_at: tuple[float, float] | None = None  # metres on the table
     auto: bool = False  # the simulation said whether it worked
+    seen_at_start: bool | None = None  # the object in the first picture; None: nobody looked
 
     @field_validator("note")
     @classmethod
@@ -530,6 +531,8 @@ def report(round_: Round) -> dict[str, Any]:
         worked = sum(1 for t in mine if t.worked)
         low, high = wilson(worked, len(mine))
         times = [t.seconds for t in mine if t.seconds is not None]
+        unseen = [t for t in mine if t.seen_at_start is False]
+        looked = any(t.seen_at_start is not None for t in mine)
         rows.append(
             {
                 "model": model,
@@ -539,6 +542,9 @@ def report(round_: Round) -> dict[str, Any]:
                 "high": high,
                 "median_s": statistics.median(times) if times else None,
                 "why": dict(Counter(t.why for t in mine if t.why)),
+                "unseen": {"worked": sum(bool(t.worked) for t in unseen), "total": len(unseen)}
+                if looked
+                else None,
             }
         )
     return {

@@ -51,6 +51,7 @@ export function RoundReport({ round, report }: { round: Round; report: Report })
                 {exam && ` (${text.exam.whySource})`}
               </p>
             )}
+            {exam && row.unseen && <p className={css.quiet}>{text.exam.unseen(row.unseen.worked, row.unseen.total, row.total)}</p>}
             {seen === null && <p className={css.quiet}>{text.exam.trainingUnchecked}</p>}
             {typeof seen === "number" && seen > 0 && <p className={css.quiet}>{text.exam.trainingOverlap(seen)}</p>}
           </section>

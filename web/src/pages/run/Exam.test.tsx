@@ -106,7 +106,7 @@ test("unfinished two-model test hides verdict and median duration, shows side-by
   agent.said = report({
     models: [
       { model: A, worked: 20, total: 22, low: 0.72, high: 0.98, median_s: 8.2, why: {} },
-      { model: B, worked: 5, total: 22, low: 0.09, high: 0.43, median_s: 8.2, why: { grip: 17 } },
+      { model: B, worked: 5, total: 22, low: 0.09, high: 0.43, median_s: 8.2, why: { grip: 17 }, unseen: { worked: 1, total: 4 } },
     ],
     compare: { better: [], worse: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], same: 12, other_place: 0, p: 0.002 },
     few: false,
@@ -136,6 +136,11 @@ test("unfinished two-model test hides verdict and median duration, shows side-by
 
   // Item 11: median duration sentence must NOT appear on automatic simulation tests.
   expect(screen.queryByText(/Half of the tries took less than/i)).toBeNull();
+
+  // Only the model whose first pictures were looked at says how often the object was missing.
+  expect(screen.getAllByText(/first picture/i).map((line) => line.textContent)).toEqual([
+    "The object was not in the first picture in 4 of 22 tries; 1 of those worked.",
+  ]);
 
   // Item 6: unfinished automatic test must NOT render comparison verdict / p-value!
   expect(screen.queryByText(/did better at/i)).toBeNull();

@@ -507,3 +507,31 @@ def test_steady_continues_when_answer_arrives_during_long_pause() -> None:
     plan = steady.take()
     assert plan is not None
     assert steady.status(sim_t[0]).state == "ready"
+
+
+@pytest.mark.parametrize(("aside", "seen"), [(0.0, True), (-2.0, False)])
+def test_a_try_says_whether_the_first_picture_showed_the_object(aside: float, seen: bool) -> None:
+    client = FakeClient(
+        lambda obs, at: [[FOLDED[j] for j in JOINTS]] * 30, cameras={"front": (48, 64)}
+    )
+    with make_exam() as ex:
+        place = next(s for s in range(EXAM_FROM, EXAM_FROM + 40) if _shows(ex, s))
+        begun = ex.begun
+
+        def moved(start: Positions, seed: int) -> exam_module.Begun:
+            found = begun(start, seed)
+            ex.data.qpos[ex._target_qpos] += aside
+            return found
+
+        ex.begun = moved  # type: ignore[method-assign]
+        res = ex.run(make_model(client), seed=place, seconds=0.2, look_every_s=0.5)
+        assert res.seen_at_start is seen
+        # the pictures for the model are ordinary ones again
+        assert ex._observe()["front"].std() > 2
+
+
+def _shows(ex: exam_module.Exam, seed: int) -> bool:
+    if not ex._is_free(FOLDED, seed):
+        return False
+    ex.begun(FOLDED, seed)
+    return ex.shows_target(["front"])

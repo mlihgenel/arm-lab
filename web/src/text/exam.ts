@@ -18,6 +18,10 @@ export const examText = {
   notFinished: "Not finished",
   delay: (ms: number) => `Simulated answer delay: ${Math.round(ms)} ms.`,
   whySource: "worked out from the simulation",
+  unseen: (worked: number, total: number, tries: number) =>
+    total === 0
+      ? "The object was in the first picture every time."
+      : `The object was not in the first picture in ${total} of ${tries} tries; ${worked} of those worked.`,
   fixedStart: "The object always begins in the same place.",
   areasTitle: "By starting area",
   areaColumn: "Area",

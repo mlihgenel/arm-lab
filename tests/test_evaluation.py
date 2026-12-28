@@ -405,6 +405,7 @@ def test_a_round_written_by_an_older_version_is_read():
                 "high": high,
                 "median_s": 10.0,
                 "why": {"grip": 1},
+                "unseen": None,
             }
         ],
         "compare": None,
@@ -609,3 +610,19 @@ def test_by_area_counts_per_model_and_live_start_bounds_is_gone():
         "worked": 0,
         "total": 2,
     }
+
+
+def test_the_report_counts_the_tries_whose_first_picture_did_not_show_the_object():
+    round_ = ev.create(spec(models=[A], names={A: "a"}, places=[1, 2, 3, 4]))
+    assert ev.report(round_)["models"][0]["unseen"] is None
+    for item, worked, seen in zip(
+        round_.plan, (True, False, True, False), (True, False, False, None), strict=True
+    ):
+        round_ = ev.note(round_.id, item.n, result(item, worked, seen_at_start=seen))
+    (row,) = ev.report(round_)["models"]
+    assert row["unseen"] == {"worked": 1, "total": 2}  # one was not looked at
+
+
+def test_nothing_is_said_about_first_pictures_of_older_rounds():
+    round_ = play(ev.create(spec(models=[A], names={A: "a"}, places=[1, 2])), {A: {1}})
+    assert ev.report(round_)["models"][0]["unseen"] is None
