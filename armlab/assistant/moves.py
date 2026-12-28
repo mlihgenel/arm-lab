@@ -587,6 +587,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             NoArgs,
             moves.connect,
             idempotent=True,
+            connects=True,
         ),
         moving(
             "sim_use_scene",
@@ -594,6 +595,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             UseScene,
             moves.use_scene,
             idempotent=True,
+            connects=True,
         ),
         moving(
             "sim_reset",
@@ -636,5 +638,6 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             "could not be compared.",
             RunModel,
             moves.run_model,
+            connects=True,
         ),
     ]

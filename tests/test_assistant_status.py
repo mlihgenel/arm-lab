@@ -172,6 +172,8 @@ def test_the_tools_are_exactly_these():
         ("scene_check", "look"),
         ("scene_save", "act"),
         ("sim_scene_now", "look"),
+        ("sim_connect", "act"),
+        ("sim_use_scene", "act"),
         ("sim_reset", "act"),
         ("sim_home", "act"),
         ("sim_pick_place", "act"),
@@ -196,6 +198,8 @@ def test_the_tools_are_exactly_these():
     assert [tool.name for tool in tools if not tool.read_only] == [
         "arm_stop",
         "scene_save",
+        "sim_connect",
+        "sim_use_scene",
         "sim_reset",
         "sim_home",
         "sim_pick_place",
@@ -213,7 +217,14 @@ def test_the_tools_are_exactly_these():
     assert [tool.name for tool in tools if tool.destructive] == ["scene_save", "sim_reset"]
     assert [tool.name for tool in tools if tool.idempotent and not tool.read_only] == [
         "arm_stop",
+        "sim_connect",
+        "sim_use_scene",
         "sim_home",
+    ]
+    assert [tool.name for tool in tools if tool.connects] == [
+        "sim_connect",
+        "sim_use_scene",
+        "sim_run_model",
     ]
     assert [tool.name for tool in tools if tool.open_world] == ["training_list", "training_log"]
     assert "discarded" in next(tool.description for tool in tools if tool.name == "arm_stop")

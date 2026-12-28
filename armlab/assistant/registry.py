@@ -103,6 +103,7 @@ class Tool:
     read_only: bool = True
     unlimited: bool = False  # not counted and never made to wait: only for Stop
     moves: bool = False  # ends when the app that asked goes away
+    connects: bool = False  # it can begin with the simulated arm not connected
     # Hints with which an app may decide whether it asks the person first. They protect nothing.
     destructive: bool = False  # something that was there before can be lost
     idempotent: bool = False  # the same again changes nothing more

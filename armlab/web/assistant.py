@@ -227,14 +227,16 @@ class Assistant:
     async def _ask(self, turn: Turn, tool: Tool) -> None:
         """The last look before a tool of the chat does something."""
         if tool.moves:
-            await self.room.may_move(turn, tool.name, self._permission_is_missing)
+            await self.room.may_move(turn, tool.name, lambda: self._permission_is_missing(tool))
         if not self.room.goes_on(turn):
             raise ToolError(NO_TURN)
 
-    def _permission_is_missing(self) -> bool:
+    def _permission_is_missing(self, tool: Tool) -> bool:
         """And a person could give it: with a real arm or a locked one the tool says why not."""
         snap = self.runtime.snapshot()
-        still = snap.state is State.ESTOP
+        still = snap.state is State.ESTOP or (
+            snap.state is State.DISCONNECTED and not tool.connects
+        )
         return snap.sim and snap.mode == "run" and not still and not snap.assistant.allowed
 
     def _end_panel(self) -> None:
