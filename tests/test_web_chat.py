@@ -760,6 +760,33 @@ def test_a_disk_that_hangs_does_not_block_the_chat(lab, monkeypatch, what):
     assert (now["ended"]["how"], now["ended"]["error"]) == ("failed", "unsaved")
 
 
+def test_a_turn_that_is_saved_late_comes_before_the_next_one(lab, monkeypatch):
+    """The model's history must be the same each time that it is read."""
+    monkeypatch.setattr(rooms, "SAVE_S", 0.3)
+    chats, go_on = lab.assistant.room.chats, threading.Event()
+    ended = chats.ended
+
+    def late(*args, **kwargs):
+        go_on.wait(8)
+        return ended(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chats, "ended", late)
+        chat = lab.say("Hello").json()["chat"]
+        assert lab.until_done(3)["ended"]["error"] == "unsaved"
+    try:
+        assert lab.say("Hello again", chat).json()["code"] == "busy"
+        assert lab.ask("Hello")["turns"][0]["how"] == "done", "another chat goes on"
+    finally:
+        go_on.set()
+    until = time.monotonic() + 5
+    while (said := lab.say("Hello again", chat)).status_code != 200:
+        assert time.monotonic() < until, said.text
+        time.sleep(0.05)
+    lab.until_done()
+    assert len(lab.turns()[-1]["messages"]) == 2
+
+
 def test_a_process_that_nobody_waits_for_any_more_ends(monkeypatch):
     began, go_on, made = threading.Event(), threading.Event(), []
     popen = subprocess.Popen

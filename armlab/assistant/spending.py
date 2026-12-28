@@ -98,8 +98,14 @@ class Ledger:
         """What it did cost."""
         if not is_sum(usd):
             raise ValueError("not a sum")
+        usd = _whole(usd)
         with self._alone():
-            self._note(name, _whole(usd))
+            try:
+                self._note(name, usd)
+            except OSError:  # then the larger one counts, as long as this agent runs
+                when, most = self._rows.get(name, (self._clock(), 0))
+                self._rows[name] = (when, max(most, usd))
+                raise
 
     def take_back(self, name: str) -> None:
         """It was allowed and then did not go. Nothing is written when it was not allowed."""

@@ -134,3 +134,19 @@ def test_small_sums_do_not_slip_under_the_limit(file):
     assert Ledger(file, Clock()).allow("a", 0.9999994, limit=1.0)
     for again in (Ledger(file, Clock()), Ledger(file, Clock())):
         assert not again.allow("b", 0.0000009, limit=1.0)
+
+
+def test_a_true_sum_that_cannot_be_written_counts_when_it_is_the_larger_one(file, monkeypatch):
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    ledger = Ledger(file, Clock())
+    ledger.allow("a", 0.5, limit=1.0)
+    ledger.allow("b", 0.1, limit=1.0)
+    with monkeypatch.context() as patch:
+        patch.setattr("armlab.assistant.spending.append_line", full)
+        for name, usd in (("a", 0.2), ("b", 0.4)):
+            with pytest.raises(OSError):
+                ledger.settle(name, usd)
+    assert ledger.month() == pytest.approx(0.9)
+    assert not ledger.allow("c", 0.2, limit=1.0)

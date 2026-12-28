@@ -24,7 +24,7 @@ from armlab.assistant import instructions, setup, spending
 from armlab.assistant.chats import Chat, Chats, How
 from armlab.assistant.keys import PANEL_NAME, KeyStore
 from armlab.assistant.process import Process
-from armlab.assistant.registry import FAILED, Card, Changed, Outcome, Registry, ToolError
+from armlab.assistant.registry import FAILED, Card, Changed, Outcome, Registry, ToolError, Unsure
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ class Refused(Exception):
 
 
 BUSY = "The assistant is still answering. Wait, or press Stop."
+LATE = "The last answer is still being saved. Try again, or start a new chat."
 STARTING = "Something of this chat is just beginning. Try again."
 SAVING = "The settings are being saved. Try again."
 WHY_NOT = {
@@ -65,6 +66,7 @@ WHY_NOT = {
 
 
 DECIDED = "This card was decided already."
+UNSURE = "It may have begun all the same: look at Activity before you ask for it again."
 CHANGED = "It did not start: what it is about was changed meanwhile."
 NOT_NOW = "The person does not want the arm to move now. Do not ask again before they say so."
 NO_ANSWER = "Nobody answered whether the arm may move. Say that it waits for the person."
@@ -105,6 +107,16 @@ class Settings:
         if not isinstance(new.pictures, bool):
             raise ValueError("Pictures are on or off.")
         return new
+
+
+def read_settings(file: Path) -> Settings:
+    try:
+        return Settings().changed(json.loads(file.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        log.warning("the settings of the chat could not be read: %s", exc)
+    return Settings()
 
 
 @dataclass
@@ -148,13 +160,14 @@ class Room:
         self.keys, self.registry = keys, registry
         self.chats, self.ledger = Chats(folder / "chats"), spending.Ledger(folder / "spent.jsonl")
         self._file = folder / "chat.json"
-        self.settings = self._read_settings()
+        self.settings = read_settings(self._file)
         self._stops, self._stop_arm, self._end_calls = stops, stop_arm, end_calls
         self.turn: Turn | None = None
         self.ended: dict[str, Any] | None = None  # the turn before
         self.decided: dict[str, Any] | None = None  # the last card on which a person decided
         self._deciding: set[tuple[str, str]] = set()
         self._deleting: set[str] = set()
+        self._late: set[str] = set()  # chats whose last turn is still being written
         self._busy = False  # from the message until its turn has begun or was refused
         self._saving = asyncio.Lock()  # the settings: nothing begins with those of before
         self._paying = asyncio.Lock()  # first come, first written
@@ -164,15 +177,6 @@ class Room:
         self._listeners: set[asyncio.Event] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closed = False
-
-    def _read_settings(self) -> Settings:
-        try:
-            return Settings().changed(json.loads(self._file.read_text(encoding="utf-8")))
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            log.warning("the settings of the chat could not be read: %s", exc)
-        return Settings()
 
     # ------------------------------------------------------------------ what the panel shows
 
@@ -229,6 +233,8 @@ class Room:
             raise Refused("busy", BUSY)
         if self._saving.locked():
             raise Refused("busy", SAVING)
+        if isinstance(chat, str) and chat in self._late:
+            raise Refused("busy", LATE)
         self._busy, self._stop_soon = True, False
         stops = self._stops()
         try:
@@ -376,9 +382,12 @@ class Room:
     async def _begin_card(self, chat: str, card: dict[str, Any]) -> tuple[str, str | None]:
         """First the press is on the disk, then it begins: whatever breaks in between, it never
         begins twice. OSError: nothing began."""
-        await asyncio.to_thread(self.chats.decided, chat, card["id"], "starting")
+        if not await asyncio.to_thread(self.chats.decided, chat, card["id"], "starting"):
+            raise Refused("decided", DECIDED)  # or it was taken back
         card["outcome"] = "starting"
         reply = (await self.registry.approved(card, PANEL_NAME)).reply
+        if reply.get("code") == Unsure.code or reply.get("error") == FAILED:
+            raise Refused(Unsure.code, f"{reply['error']} {UNSURE}")  # it stays as it is
         changed = reply.get("code") == Changed.code
         job = reply["result"].get("job") if reply["ok"] else None
         outcome = "started" if reply["ok"] else "changed" if changed else None
@@ -610,7 +619,7 @@ class Room:
             turn.spent[n] = usd
             try:
                 await asyncio.to_thread(self.ledger.settle, f"{turn.id}-{n}", usd)
-            except OSError as exc:  # then the most stays, and the next one is not allowed
+            except OSError as exc:  # then the larger one stays
                 log.warning("what the chat did cost could not be noted: %s", exc)
         self._changed()
 
@@ -693,6 +702,8 @@ class Room:
         except TimeoutError:
             log.warning("a turn of the chat could not be saved: the disk does not answer")
             how, error = "failed", "unsaved"
+            self._late.add(turn.chat)  # what comes next must not come before it
+            saving.add_done_callback(lambda _: self._late.discard(turn.chat))
         finally:
             self.turn = None
             self.ended = {"chat": turn.chat, "turn": turn.id, "how": how, "error": error}

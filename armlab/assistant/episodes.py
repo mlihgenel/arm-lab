@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
-from armlab.assistant.registry import Answer, Card, Tool, ToolError, is_agreed
+from armlab.assistant.registry import Answer, Card, Tool, ToolError, Unsure, is_agreed
 from armlab.jobs import ACTIVE, DatasetBusy, mask_job
 from armlab.jobs.manager import JobManager, Refused
 from armlab.sim import scenefile
@@ -118,9 +118,11 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     look=lambda params: is_agreed(card_of(args, params)),
                 )
             except (
-                simepisodes.Missing, ValueError, OSError, Refused, DatasetBusy, RuntimeConflict
+                simepisodes.Missing, ValueError, Refused, DatasetBusy, RuntimeConflict
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
+            except OSError as exc:
+                raise (Unsure if begin else ToolError)(str(exc)) from None
 
     def card_of(args: Make, params: dict[str, Any]) -> Card:
         body = args.model_dump(mode="json") | {"scene_revision": scene_now(params)}

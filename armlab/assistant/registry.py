@@ -43,6 +43,12 @@ class Changed(ToolError):
     code = "changed"
 
 
+class Unsure(ToolError):
+    """It failed while it began: it may be there all the same."""
+
+    code = "unsure"
+
+
 class NoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.assistant import episodes
-from armlab.assistant.registry import Answer, Card, Tool, ToolError, is_agreed
+from armlab.assistant.registry import Answer, Card, Tool, ToolError, Unsure, is_agreed
 from armlab.jobs import ACTIVE
 from armlab.jobs.manager import JobManager, Refused
 from armlab.jobs.sim_exam import MAX_MODELS, MAX_PLACES
@@ -76,9 +76,11 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                 missing = "model" if str(exc.args[0]).startswith("model ") else "item"
                 raise ToolError(f"There is no such {missing}.") from None
             except (
-                simexam.Missing, ValueError, OSError, Refused, RuntimeConflict
+                simexam.Missing, ValueError, Refused, RuntimeConflict
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
+            except OSError as exc:
+                raise (Unsure if begin else ToolError)(str(exc)) from None
 
     def card_of(args: Exam, params: dict[str, Any]) -> Card:
         body = args.model_dump(mode="json") | {"scene_revision": episodes.scene_now(params)}

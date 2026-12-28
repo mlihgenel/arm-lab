@@ -306,6 +306,31 @@ def test_what_began_just_before_the_agent_ended_does_not_begin_again(lab, monkey
     assert "arm-lab:" not in lab.turns()[-1]["text"], "nobody knows how it went"
 
 
+def test_a_card_that_is_taken_back_while_it_is_pressed_begins_nothing(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+    compared = rooms.Room._has_changed
+
+    async def then_gone(self, found):
+        answer = await compared(self, found)
+        self.chats.taken_back(chat["id"], card["id"])
+        return answer
+
+    monkeypatch.setattr(rooms.Room, "_has_changed", then_gone)
+    assert lab.decide(chat, card).status_code == 409
+    assert lab.jobs() == []
+
+
+def test_a_job_that_was_written_before_it_failed_is_not_begun_again(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+    monkeypatch.setattr("armlab.assistant.episodes.ACTIVE", ())
+    monkeypatch.setattr(JobManager, "_spawn", full)
+    reply = lab.decide(chat, card)
+    assert (reply.status_code, reply.json()["code"]) == (409, "unsure")
+    assert "Activity" in reply.json()["error"] and len(lab.jobs()) == 1
+    assert lab.again(chat, card)["outcome"] == "starting"
+    assert lab.decide(chat, card).json()["code"] == "decided" and len(lab.jobs()) == 1
+
+
 @pytest.mark.parametrize("tool", ["episodes_generate", "model_exam", "scene_save"])
 def test_what_changes_in_the_last_moment_does_not_begin(lab, tool, monkeypatch):
     """After the card was compared with how things are, and before the job has its scene."""
