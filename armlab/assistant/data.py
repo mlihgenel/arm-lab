@@ -258,6 +258,8 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
             entry["areas"] = evaluation.by_area(
                 round_, area_bounds[0], area_bounds[1], model=row["model"]
             )
+        if row["unseen"] is not None:
+            entry["object_not_in_first_picture"] = row["unseen"]
         if round_.by == "exam":
             seen = (round_.training_exam_seeds or {}).get(row["model"])
             entry["training_test_places"] = seen

@@ -709,7 +709,8 @@ downloaded models automatically in the background:
 - The finished round is marked **Tested automatically** and cannot be edited or driven from the
   live dock. When the scene varies the starting position, the report breaks results down by starting
   area for each model; if a job is cancelled or stops early, completed tries are kept and marked
-  **Not finished** without a comparison verdict.
+  **Not finished** without a comparison verdict. It also says in how many tries the object was not
+  in the first picture, where a model cannot see what to take.
 - Automatic test tries are kept separate from a person's tries on the arm, and success in simulation
   does not tell whether a model works on a real arm.
 

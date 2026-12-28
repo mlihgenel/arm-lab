@@ -26,7 +26,7 @@ from armlab.motion import clip
 from armlab.policy import Plan, PolicyClient, PolicyRun, PolicyStatus, RunnableModel
 from armlab.sim import scene as _scene
 from armlab.sim import scenebuild, units
-from armlab.sim.generate import bound_goal
+from armlab.sim.generate import MIN_TARGET_SHARE, bound_goal
 from armlab.sim.scenefile import SceneFile
 
 __all__ = [
@@ -198,6 +198,7 @@ class Exam:
             joint = m.joint(scenebuild.item(file.task.put))
         self._target_qpos = int(joint.qposadr[0])
         self._target_qvel = int(joint.dofadr[0])
+        self._is_target = m.geom_bodyid == m.jnt_bodyid[joint.id]
         self._box = self.setup.success(m)
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
 
@@ -274,6 +275,24 @@ class Exam:
         mujoco.mj_forward(self.model, self._drawn)
         renderer.update_scene(self._drawn, camera=camera)
         return np.ascontiguousarray(renderer.render(), dtype=np.uint8)
+
+    def shows_target(self, names: Iterable[str]) -> bool:
+        """Whether one of these cameras has the target in its picture now."""
+        for name in names:
+            cfg = self.cameras[name]
+            camera, size = self.setup.cameras[cfg.path], (cfg.width, cfg.height)
+            self.draw(self.data.qpos, camera=camera, size=size)
+            renderer = self._renderers[size]
+            renderer.enable_segmentation_rendering()
+            try:
+                renderer.update_scene(self._drawn, camera=camera)
+                seen = renderer.render()
+            finally:
+                renderer.disable_segmentation_rendering()
+            geoms = seen[..., 0][seen[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM)]
+            if self._is_target[geoms].sum() >= MIN_TARGET_SHARE * size[0] * size[1]:
+                return True
+        return False
 
     def _observe(self) -> dict[str, Any]:
         obs: dict[str, Any] = {f"{j}.pos": v for j, v in self._joints().items()}
@@ -368,6 +387,7 @@ class Exam:
         self._check_cameras(status.cameras)
 
         started = self.begun(model.start, seed)
+        seen_at_start = self.shows_target(status.cameras or self.cameras)
         start_xyz = started.object[:3].copy()
         start_at = (round(float(start_xyz[0]), 4), round(float(start_xyz[1]), 4))
 
@@ -432,4 +452,5 @@ class Exam:
             seed=seed,
             start_at=start_at,
             auto=True,
+            seen_at_start=seen_at_start,
         )

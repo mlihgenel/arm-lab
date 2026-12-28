@@ -29,7 +29,7 @@ export interface Round {
 }
 export type AreaCounts = Record<string, { worked: number; total: number }>;
 export interface Report {
-  models: { model: string; worked: number; total: number; low: number; high: number; median_s: number | null; why: Partial<Record<Why, number>> }[];
+  models: { model: string; worked: number; total: number; low: number; high: number; median_s: number | null; why: Partial<Record<Why, number>>; unseen?: { worked: number; total: number } | null }[];
   compare: { better: number[]; worse: number[]; same: number; other_place: number; p: number } | null;
   few: boolean; left: number;
   areas?: Record<string, AreaCounts> | null;
