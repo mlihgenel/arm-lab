@@ -35,7 +35,8 @@ test.describe("the simulated arm", () => {
     await choice.getByRole("radio", { name: "On" }).click();
     await expect(choice.getByRole("radio", { name: "On" })).toBeChecked();
     const asked = call("sim_pick_place");
-    await expect(page.getByText("Claude is moving the simulated arm.").first()).toBeVisible({ timeout: 40_000 });
+    const began = expect(page.getByText("Claude is moving the simulated arm.").first()).toBeVisible({ timeout: 40_000 });
+    await Promise.race([began, asked.then((answer) => { throw new Error(`it ended before it moved: ${JSON.stringify(answer)}`); })]);
     for (const width of [390, 1366]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => fits(page), { message: `at ${width}` }).toBeLessThanOrEqual(0);
