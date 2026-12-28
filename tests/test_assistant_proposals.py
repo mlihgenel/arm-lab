@@ -80,6 +80,8 @@ def test_a_card_names_a_model_by_its_dataset_and_steps(lab):
     card = tool.card(tool.args(continue_from=RUN, steps=60_000, reason=WHY))
     assert card.title == 'Train the model of "pencil" (20,000 steps) for longer'
     assert card.body["continue_from"] == RUN
+    more = tool.card(tool.args(continue_from=RUN, dataset="cups", steps=9000, reason=WHY))
+    assert more.title == 'Train the model of "pencil" (20,000 steps) on "cups"'
     lab.reply("propose_training", continue_from=RUN, steps=60_000, reason=WHY)
 
 

@@ -600,8 +600,8 @@ at most ten times a second, and expects nothing:
 - `setup`: `ready`, `not_installed` or `no_key`. `model`, `models`, `pictures`, and
   `month: {used, limit, prices_as_of}` in dollars.
 - `turn`: null, or `{chat, id, text, t, stopping, items, cards, question}`. An item is
-  `{kind: "text", text}` or `{kind: "step", tool, asked, ok, came, link, t, s, card}`; `ok` is null
-  while the step goes on. `question` is `{kind: "move", tool}` while the arm waits for a permission.
+  `{kind: "text", text}` or `{kind: "step", tool, asked, ok, came, why, link, t, s, card}`; `ok` is null
+  while the step goes on, `came` is for the model and `why` tells a person why it failed, or is empty. `question` is `{kind: "move", tool}` while the arm waits for a permission.
 - `ended`: the turn before, `{chat, turn, how, error}`. `how` is `done`, `cancelled`, `refused` (by the
   model), `key`, `provider` (`money`, `busy`, `down`, `silent`, `unreachable` or `other`), `history`, `failed` (`error: "unsaved"` when it could not be kept) or
   `limit` with `turn`, `month`, `disk`, `steps`, `length` or `context`.

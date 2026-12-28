@@ -48,7 +48,7 @@ export const chatText = {
   lost: "The connection to the chat is lost. Trying again…",
   tool: (name: string, over: boolean) => (tools[name] ?? ["Trying something", "Tried something"])[over ? 1 : 0],
   step: {
-    failed: "did not work", why: "The assistant says in its answer what was wrong.", open: "Open it", seconds: (s: number) => (s < 1 ? "" : `${Math.round(s)} s`),
+    failed: "did not work", why: "Ask the assistant what was wrong.", open: "Open it", seconds: (s: number) => (s < 1 ? "" : `${Math.round(s)} s`),
     facts: {
       dataset: "Dataset", datasets: "Datasets", episode: "Episode", episodes: "Episodes", training: "Training", model: "Model", models: "Models", continue_from: "Goes on from",
       scene: "Scene", object: "Object", into: "Into", seconds: "Seconds", places: "Places", steps: "Steps", batch_size: "Batch size", variation: "Variety",

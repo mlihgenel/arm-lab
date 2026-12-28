@@ -7,18 +7,19 @@ import css from "./Chat.module.css";
 type Rows = [string, string][];
 export const Facts = ({ rows }: { rows: Rows }) => <dl className={css.facts}>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
 
-/** What a person knows a model by. An id says nothing to them: without a name there is "". */
+/** What a person knows these models by, or "" when one of them is not in the list: the title of a card names it too. */
 function useNames(ids: string[]): string {
   const rows = useModels((models) => models.rows);
   const wants = ids.length > 0 && !rows;
   useEffect(() => { if (wants) void loadModels(); }, [wants]);
-  return ids.map((id) => { const row = rows?.find((one) => one.id === id); return row ? modelName(row) : ""; }).filter(Boolean).join(", ");
+  const names = ids.map((id) => { const row = rows?.find((one) => one.id === id); return row ? modelName(row) : ""; });
+  return names.includes("") ? "" : names.join(", ");
 }
 const ids = (value: unknown) => [value].flat().filter((id): id is string => typeof id === "string");
 /** One word, one number or a few of them; "" for all else. */
 const plain = (value: unknown): string => (typeof value === "number" ? value.toLocaleString("en-US") : typeof value === "string" ? value : Array.isArray(value) ? value.map(plain).filter(Boolean).join(", ") : "");
 const named = (all: Record<string, unknown>, words: Record<string, string>): Rows =>
-  Object.entries(all).map(([name, value]) => [words[name] ?? "", plain(value)] as [string, string]).filter(([name, value]) => name && value);
+  Object.entries(all).filter(([name]) => Object.hasOwn(words, name)).map(([name, value]) => [words[name]!, plain(value)] as [string, string]).filter(([, value]) => value);
 const variety = (value: unknown) => text.chat.card.variety[value as string];
 
 export function useCardFacts({ kind, body }: Pick<Card, "kind" | "body">): Rows {

@@ -81,7 +81,7 @@ test("steps show what goes on, what came back and what did not work", async () =
   act(() => newChat());
   await act(async () => { useChat.setState(({ picked }) => ({ sending: "Put the cube in the tray", sendingFrom: picked, sentAs: "m1" })); tell(now({ turn: live({ sent: "m1", items: [
     step({ tool: "sim_scene_now", s: 0.4, came: '{"objects": 2}', link: "/#/scenes" }), step({ tool: "arm_status", came: '{"state": "IDLE"}' }), { kind: "text", text: "I see **one** cube." },
-    step({ tool: "dataset_list", ok: false, came: "Ask dataset_list for the names." }), step({ ok: null, s: null }),
+    step({ tool: "dataset_list", ok: false, came: "Ask dataset_list for the names.", why: "" }), step({ ok: null, s: null }),
   ] }) })); });
   const log = screen.getByRole("log");
   expect(within(log).getByText("Put the cube in the tray")).toBeTruthy();
@@ -90,7 +90,7 @@ test("steps show what goes on, what came back and what did not work", async () =
   expect(within(log).getByText("Running a model")).toBeTruthy();
   expect(log).toHaveAttribute("aria-busy", "true");
   await press(/Read the datasets.*did not work/);
-  expect(within(log).getByText("The assistant says in its answer what was wrong.")).toBeTruthy();
+  expect(within(log).getByText("Ask the assistant what was wrong.")).toBeTruthy();
   expect(within(log).getByRole("button", { name: /Looked at the arm/ })).toBeDisabled(); // there is nothing more
   await press(/Looked at the table/);
   expect(log.textContent).not.toMatch(/[{}"]|dataset_list/); // nothing that was written for the model
@@ -236,8 +236,11 @@ test("a step says what it was about, and calls a model by its name", async () =>
   await open([kept({ items: [
     step({ tool: "sim_run_model", asked: JSON.stringify({ model: "a".repeat(12), seconds: 20 }) }), step({ tool: "training_log", asked: JSON.stringify({ training: "b".repeat(12) }) }),
     step({ tool: "episodes_generate", asked: JSON.stringify({ scene: "desk", name: "far-cubes", episodes: 40, variation: "place", token: "x" }) }),
-    step({ tool: "scene_save", asked: '{"name": "desk", "scene": {"objects": […' }), step({ tool: "no_such_tool" }),
+    step({ tool: "scene_save", asked: '{"name": "desk", "scene": {"objects": […' }), step({ tool: "no_such_tool", asked: '{"__proto__": "bad", "constructor": "bad"}' }),
+    step({ tool: "sim_home", ok: false, came: "x", why: "The arm was stopped." }),
   ] })]);
+  await press(/Moved the arm to its start.*did not work/);
+  expect(screen.getByText("The arm was stopped.")).toBeTruthy();
   await press(/Ran a model/);
   expect(screen.getAllByRole("definition").map((one) => one.textContent)).toEqual([expect.stringMatching(/^red-cube · 40000 steps/), "20"]);
   await press(/Ran a model/);

@@ -9,7 +9,7 @@ export const now = (over: Partial<ChatNow> = {}): ChatNow => ({
 });
 export const live = (over: Partial<LiveTurn> = {}): LiveTurn => ({ chat: "c1", id: "t1", text: "Put the cube in the tray", t: 1, stopping: false, items: [], cards: {}, question: null, sent: null, ...over });
 export const kept = (over: Partial<KeptTurn> = {}): KeptTurn => ({ id: "t1", text: "Put the cube in the tray", t: 1, how: "done", error: null, over: true, items: [{ kind: "text", text: "It is in the tray." }], ...over });
-export const step = (over: Partial<Step> = {}): Step => ({ kind: "step", tool: "sim_run_model", asked: "{}", ok: true, came: "{}", link: null, t: 1, s: 16.2, ...over });
+export const step = (over: Partial<Step> = {}): Step => ({ kind: "step", tool: "sim_run_model", asked: "{}", ok: true, came: "{}", why: "", link: null, t: 1, s: 16.2, ...over });
 export const card = (over: Partial<Card> = {}): Card => ({
   id: "k1", kind: "episodes", title: 'Make 40 episodes of "red-cube"', tool: "episodes_generate", arguments: {},
   body: { name: "far-cubes", scene: "red-cube", episodes: 40, variation: "normal" }, outcome: null, job: null, turn: "t1", changed: false, ...over,

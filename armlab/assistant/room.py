@@ -12,9 +12,10 @@ import contextlib
 import json
 import logging
 import math
+import re
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -527,6 +528,7 @@ class Room:
             "asked": _short(arguments),
             "ok": None,  # it is still going on
             "came": "",
+            "why": "",
             "link": None,
             "t": time.time(),
             "s": None,
@@ -583,6 +585,8 @@ class Room:
         how = reply["result"].get("ended", "done") if reply["ok"] else "done"
         if how != "done":  # a movement that did not come to its end
             step["ok"], step["came"] = False, str(reply["result"].get("why") or how)[:KEPT]
+        if not step["ok"]:
+            step["why"] = _for_a_person(step["came"], self.registry.tools)
         self._changed()
         if how == "estop" or self._stopped(step["turn"]):  # before the model hears of it
             self._stop_turn(step["turn"])
@@ -816,6 +820,15 @@ def _is_count(value: Any) -> bool:
 def _short(value: Any) -> str:
     text = json.dumps(value, ensure_ascii=False)
     return text if len(text) <= KEPT else text[: KEPT - 1] + "…"
+
+
+def _for_a_person(error: str, tools: Iterable[str]) -> str:
+    """An error without the sentences that tell the model what to do now."""
+    if '": ' in error:  # which argument was wrong
+        return ""
+    words = re.split(r"(?<=[.!?])\s+", error)
+    ours = re.compile(rf"\b(?:{'|'.join(map(re.escape, tools))})\b|^(?:Ask|Tell|Look|See|Say)\b")
+    return " ".join(one for one in words if not ours.search(one))
 
 
 def _checked(text: Any) -> str:

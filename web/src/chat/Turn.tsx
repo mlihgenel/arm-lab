@@ -39,7 +39,7 @@ function StepRow({ step, over }: { step: Step; over: boolean }) {
       </button>
       {open && more && <div className={css.detail}>
         {facts.length > 0 && <Facts rows={facts} />}
-        {failed && <span className={css.quiet}>{words.step.why}</span>}
+        {failed && <span className={css.quiet}>{step.why || words.step.why}</span>}
         {link && <a href={link}>{words.step.open}</a>}
       </div>}
     </div>

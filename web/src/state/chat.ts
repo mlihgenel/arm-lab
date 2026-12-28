@@ -10,7 +10,7 @@ export type How = "done" | "cancelled" | "limit" | "refused" | "key" | "provider
 /** Of a card. "starting": it was pressed, and what became of it is not known. */
 export type Outcome = "started" | "declined" | "changed" | "starting";
 /** `ok` null: it goes on. `asked` and `came`: what the tool got and gave, shortened. */
-export interface Step { kind: "step"; tool: string; asked: string; ok: boolean | null; came: string; link: string | null; t: number; s: number | null; card?: string }
+export interface Step { kind: "step"; tool: string; asked: string; ok: boolean | null; came: string; why: string; link: string | null; t: number; s: number | null; card?: string }
 export type Item = { kind: "text"; text: string } | Step;
 export interface Card {
   id: string; kind: "training" | "episodes" | "exam" | "scene_change"; title: string; body: Record<string, unknown>; tool: string; arguments: unknown;
@@ -221,7 +221,7 @@ export async function decide(id: string, outcome: "started" | "declined"): Promi
     if (code === "net" || code === "unsure") became(chat, id, "starting", null);
     if (get().chat === chat) {
       set({ cardWhy: { ...get().cardWhy, [id]: code === "net" ? text.chat.card.unknown : why } });
-      if (code === "changed" || code === "decided") await openChat(chat);
+      if (["net", "unsure", "changed", "decided"].includes(code)) await openChat(chat); // the agent knows best
     }
   }
   set({ deciding: get().deciding.filter((one) => one !== id) });

@@ -149,9 +149,16 @@ test("a card without an answer cannot be pressed again here", async () => {
   stop = watchChat();
   tell(now());
   await openChat("c1");
+  agent.chats.c1 = chat([kept()], [card({ outcome: "starting" })]);
   await decide("k1", "started");
   expect(cardsOf(get()).k1!.outcome).toBe("starting");
   expect(get().cardWhy.k1).toBeTruthy();
+  agent.chats.c1 = chat([kept()], [card()]); // the agent knows better: it did not begin
+  await decide("k1", "started");
+  await openChat("c1");
+  useChat.setState({ pressed: {} });
+  await decide("k1", "started");
+  expect(cardsOf(get()).k1!.outcome).toBeNull();
 });
 
 test("a card that was refused can be pressed again and says why; a changed one is read again", async () => {

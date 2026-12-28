@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.assistant import episodes
+from armlab.assistant.proposals import named_model
 from armlab.assistant.registry import Answer, Card, Tool, ToolError, Unsure, is_agreed
 from armlab.jobs import ACTIVE
 from armlab.jobs.manager import JobManager, Refused
@@ -85,8 +86,10 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
     def card_of(args: Exam, params: dict[str, Any]) -> Card:
         body = args.model_dump(mode="json") | {"scene_revision": episodes.scene_now(params)}
         body["job"] = episodes.digest(params, but=("port",))
-        many = "a model" if len(args.models) == 1 else "2 models"
-        return Card("exam", f'Test {many} on "{args.scene}"', body)
+        names = [named_model(one) for one in args.models]
+        if len(set(names)) < len(names):  # then only the ids tell them apart
+            names = [f"{name} [{one}]" for name, one in zip(names, args.models, strict=True)]
+        return Card("exam", f'Test {" and ".join(names)} on "{args.scene}"', body)
 
     def card(args: Exam) -> Card:
         return card_of(args, start(args, begin=False))

@@ -130,7 +130,7 @@ def _model_run(run_id: str) -> dict[str, Any] | None:
         return None
 
 
-def _model(run_id: str | None) -> str:
+def named_model(run_id: str | None) -> str:
     """As a person knows it: an id tells them nothing."""
     run = _model_run(run_id or "")
     return f'the model of "{run["dataset"]}" ({run["spec"]["steps"]:,} steps)' if run else "a model"
@@ -300,14 +300,14 @@ def tools(box: Proposals) -> list[Tool]:
         fields |= training_fields(args)
         if fields["size"] is not None:
             fields["size"] = list(fields["size"])
-        what = (
-            f'on "{args.dataset}"' if args.dataset else f"{_model(args.continue_from)} for longer"
-        )
+        what = f'on "{args.dataset}"' if args.dataset else "for longer"
+        if args.continue_from:
+            what = f"{named_model(args.continue_from)} {what}"
         return Card("training", f"Train {what}", {**fields, "reason": _plain(args.reason)})
 
     def training_(args: SuggestTraining) -> Answer:
         fields = training_fields(args)
-        about = args.dataset or _model(args.continue_from)
+        about = args.dataset or named_model(args.continue_from)
         return told(box.add("training", args.reason, **fields), f"{about}, {args.steps} steps")
 
     def episodes_(args: SuggestEpisodes) -> Answer:

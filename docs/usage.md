@@ -865,7 +865,9 @@ episodes where it missed."*
 - **Cards wait for you.** New episodes, tests, changes of a scene and trainings do not begin before you
   press the button. **See the price** on the card of a training opens the usual form: it starts only
   when you approve the price there.
-- **Steps can be opened** to see what it asked for and what came back.
+- **Steps can be opened** to see what they were about, or why one did not work.
+- **Never write a key or a password into the chat.** Keys of Hugging Face, Anthropic, OpenAI and arm-lab that
+  are pasted anyway are taken out before anything is kept or sent; make a new one all the same.
 - **Ask the assistant** at a dataset, a training or a round writes a question into a new chat. You send it.
 - Chats are kept on the computer of the agent. **Earlier chats** opens and deletes them.
 

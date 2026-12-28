@@ -14,7 +14,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from armlab import oscompat
+from armlab import jobs, oscompat
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import room as rooms
 from armlab.assistant import setup
@@ -511,6 +511,28 @@ def test_a_key_in_a_message_goes_nowhere(lab):
     kept = "".join(f.read_text() for f in (lab.folder / "state").rglob("*") if f.is_file())
     everywhere = json.dumps([lab.turns(), chat]) + kept + lab.get("/api/chat/list").text
     assert not [key for key in keys if key in everywhere]
+
+
+@pytest.mark.parametrize("key", ["armlab_{}", "sk-ant-{}"])
+def test_a_key_that_looks_like_another_one_inside_goes_as_a_whole(key):
+    inside = "hf_" + "a" * 10 + "-" + "b" * 29
+    masked = jobs.mask_keys(f"it is {key.format(inside)}!")
+    assert masked == f"it is {key.split('_')[0].split('-')[0]}{'_' if '_' in key else '-'}***!"
+
+
+def test_a_person_reads_why_a_step_failed_without_the_words_for_the_model(lab):
+    """Also when the assistant cannot say it any more."""
+
+    async def full(args):
+        raise ToolError("The disk is full. Ask dataset_list for the names. Ask them to make room.")
+
+    lab.assistant.registry.tools["no_room"] = Tool("no_room", "", NoArgs, "act", full)
+    steps = [i for i in lab.ask("CALL no_room {}")["turns"][0]["items"] if i["kind"] == "step"]
+    assert steps[0]["why"] == "The disk is full."
+    steps = [
+        i for i in lab.ask('CALL arm_stop {"x": 1}')["turns"][0]["items"] if i["kind"] == "step"
+    ]
+    assert steps[0]["ok"] is False and steps[0]["why"] == ""
 
 
 @pytest.mark.parametrize(
