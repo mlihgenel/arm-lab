@@ -17,13 +17,14 @@ export interface Card {
   outcome: Outcome | null; job: string | null; turn: string; changed?: boolean; // what it is about is another one now
 }
 export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[]; over: boolean } // `over`: its end is on the disk
-export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null }
+export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null; sent: string | null }
 /** What `/ws/chat` tells: always the whole state. */
 export interface ChatNow {
   setup: "ready" | "not_installed" | "no_key"; model: string; models: string[]; pictures: boolean;
   month: { used: number; limit: number; prices_as_of: string }; turn: LiveTurn | null;
   ended: { chat: string; turn: string; how: How; error: string | null } | null;
   decided: { chat: string; card: string; outcome: Outcome | null; job: string | null } | null;
+  saved: { chat: string; turn: string } | null; // the last turn whose end came late to the disk
 }
 export interface KeptChat { id: string; title: string; model: string; turns: KeptTurn[]; cards: Record<string, Card> }
 /** `how` null: it goes on. */
@@ -38,11 +39,12 @@ interface Chat {
   refused: { code: string; why: string } | null; // the last message was not taken
   draft: string;
   sending: string; sendingFrom: number; // the message that is on its way, and `picked` where it was sent
-  unsent: Record<string, string>; // messages that were refused after another chat was opened
+  sentAs: string; justSent: boolean; // its name, and the time of a double click
+  drafts: Record<string, string>; // what was typed in the other chats; "": in a new one
   deciding: string[]; cardWhy: Record<string, string>;
-  pressed: Record<string, Pick<Card, "outcome" | "job">>; // by chat and card: newer than what a late reading says
+  pressed: Record<string, Pick<Card, "outcome" | "job"> & { at: number }>; // by chat and card, until a later reading is here
 }
-const nothing: Chat = { now: null, lost: false, chat: null, picked: 0, kept: null, live: null, refused: null, draft: "", sending: "", sendingFrom: 0, unsent: {}, deciding: [], cardWhy: {}, pressed: {} };
+const nothing: Chat = { now: null, lost: false, chat: null, picked: 0, kept: null, live: null, refused: null, draft: "", sending: "", sendingFrom: 0, sentAs: "", justSent: false, drafts: {}, deciding: [], cardWhy: {}, pressed: {} };
 export const useChat = create<Chat>(() => nothing);
 const { setState: set, getState: get } = useChat;
 
@@ -54,10 +56,11 @@ let reading = 0;
 export function resetChat() { mayFollow = true; reading++; set(nothing, true); }
 
 const open = (outcome: Outcome | null) => outcome === null || outcome === "starting";
+const told = (entry?: Chat["pressed"][string]) => entry && { outcome: entry.outcome, job: entry.job };
 const nameOf = (chat: string, card: string) => `${chat}/${card}`;
 export function cardsOf({ kept, live, chat, pressed }: Chat): Record<string, Card> {
   const all = Object.values({ ...live?.cards, ...kept?.cards });
-  return Object.fromEntries(all.map((card) => [card.id, open(card.outcome) ? { ...card, ...pressed[nameOf(chat!, card.id)] } : card]));
+  return Object.fromEntries(all.map((card) => [card.id, { ...card, ...(open(card.outcome) ? told(pressed[nameOf(chat!, card.id)]) : null) }]));
 }
 /** What the training on a card or of a suggestion starts from, as the address of the form names it. */
 export function trainingSource({ dataset, dataset_id, continue_from }: { dataset: string | null; dataset_id: string | null; continue_from: string | null }): [string, string] {
@@ -73,9 +76,10 @@ export function shownTurns({ kept, live }: Pick<Chat, "kept" | "live">): ShownTu
 }
 
 const joined = (first: string, then: string) => [first, then].filter(Boolean).join("\n");
-function show(chat: string | null) {
-  const { picked, draft, unsent: { [chat ?? ""]: back = "", ...unsent } } = get();
-  set({ chat, picked: picked + 1, kept: null, live: null, refused: null, cardWhy: {}, unsent, draft: joined(back, draft) });
+/** `made`: it is the new chat of before, which has a name now. */
+function show(chat: string | null, made = false) {
+  const { picked, draft, chat: from } = get(), drafts = { ...get().drafts, [from ?? ""]: draft };
+  set({ chat, picked: picked + 1, kept: null, live: null, refused: null, cardWhy: {}, ...(made ? null : { drafts, draft: drafts[chat ?? ""] ?? "" }) });
   setPrefs({ chat });
 }
 let writes = false; // the next box of the chat takes the keyboard
@@ -93,7 +97,9 @@ export async function openChat(id: string): Promise<void> {
     const kept = await api<KeptChat>(`${URL}/${encodeURIComponent(id)}`, { timeout: READ_MS });
     if (mine !== reading) return;
     const { live } = get(), over = live?.how ? kept.turns.some((turn) => turn.id === live.id && turn.over) : false;
-    set({ kept, live: over ? null : live });
+    // What was asked for after a press says more than the press.
+    const pressed = Object.fromEntries(Object.entries(get().pressed).filter(([name, { at }]) => at >= mine || !name.startsWith(nameOf(id, ""))));
+    set({ kept, pressed, live: over ? null : live });
   } catch (error) {
     if (mine !== reading) return;
     if ((error as ApiError).status === 404) show(null);
@@ -103,7 +109,7 @@ export async function openChat(id: string): Promise<void> {
 
 const became = (chat: string, card: string, outcome: Outcome | null, job: string | null) => {
   const pressed = { ...get().pressed };
-  if (outcome === null) delete pressed[nameOf(chat, card)]; else pressed[nameOf(chat, card)] = { outcome, job };
+  if (outcome === null) delete pressed[nameOf(chat, card)]; else pressed[nameOf(chat, card)] = { outcome, job, at: reading };
   set({ pressed });
 };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -112,10 +118,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function receive(now: ChatNow, first: boolean) {
   const before = get(), { turn, ended, decided } = now;
   set({ now, lost: false });
-  const mine = turn !== null && sendsHere(before) && turn.text === before.sending;
+  const mine = turn !== null && sendsHere(before) && turn.sent === before.sentAs;
   if (turn && before.chat === null && (mayFollow || mine)) {
     mayFollow = false;
-    show(turn.chat);
+    show(turn.chat, true);
     if (mine) set({ sendingFrom: get().picked });
   }
   // Something can begin and end between two states, so each change is read from the disk.
@@ -123,7 +129,7 @@ function receive(now: ChatNow, first: boolean) {
   if (news) became(news.chat, news.card, news.outcome, news.job);
   const { chat, live } = get();
   if (chat === null) return;
-  let again = first || news?.chat === chat || (ended?.chat === chat && !same(ended, before.now?.ended));
+  let again = first || news?.chat === chat || (now.saved?.chat === chat && !same(now.saved, before.now?.saved)) || (ended?.chat === chat && !same(ended, before.now?.ended));
   if (turn?.chat === chat) {
     again ||= live?.id !== turn.id;
     set({ live: { ...turn, how: null, error: null } });
@@ -172,24 +178,28 @@ const whyNot = (error: unknown) => {
   return { code: status === 0 ? "net" : code ?? "", why: status === 0 ? text.chat.noAnswer : message };
 };
 
+const TWICE_MS = 500;
+let clicks: ReturnType<typeof setTimeout> | undefined;
 /** Sends a message. If it is not taken, it goes back into the box of its chat. It is never sent again by itself. */
 export async function ask(message: string): Promise<void> {
   if (get().sending) return;
-  const { chat: from, picked } = get(), typed = get().draft.trim() === message; // not one of the examples
-  set({ sending: message, sendingFrom: picked, refused: null, ...(typed && { draft: "" }) });
+  const { chat: from, picked } = get(), sentAs = crypto.randomUUID?.() ?? String(Math.random()), typed = get().draft.trim() === message; // not one of the examples
+  clearTimeout(clicks);
+  clicks = setTimeout(() => set({ justSent: false }), TWICE_MS);
+  set({ sending: message, sendingFrom: picked, sentAs, justSent: true, refused: null, ...(typed && { draft: "" }) });
   try {
-    const { chat, stopped } = await api<{ chat: string | null; stopped: boolean }>(`${URL}/message`, { method: "POST", body: { text: message, chat: from }, timeout: SEND_MS });
+    const { chat, stopped } = await api<{ chat: string | null; stopped: boolean }>(`${URL}/message`, { method: "POST", body: { text: message, chat: from, sent: sentAs }, timeout: SEND_MS });
     if (!stopped && chat && sendsHere(get()) && get().chat !== chat) {
-      show(chat);
+      show(chat, true);
       const { now } = get();
       if (now?.turn?.chat === chat) set({ live: { ...now.turn, how: null, error: null } });
       else if (now?.ended?.chat === chat) await openChat(chat); // it is over already
     }
   } catch (error) {
-    const { draft, unsent } = get(), refused = whyNot(error); // `draft`: what was typed meanwhile
+    const { draft, drafts } = get(), refused = whyNot(error); // `draft`: what was typed meanwhile
     if (sendsHere(get())) set({ draft: typed ? joined(message, draft) : draft || message, refused });
     else {
-      set({ unsent: { ...unsent, [from ?? ""]: message } });
+      set({ drafts: { ...drafts, [from ?? ""]: joined(message, drafts[from ?? ""] ?? "") } });
       notify({ text: text.chat.notSent(refused.why), source: "chat", sticky: true });
     }
   }

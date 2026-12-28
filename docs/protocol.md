@@ -160,7 +160,7 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 | GET | `/api/chat` | The chat of the panel as it is now ([below](#the-chat-of-the-panel-wschat)) |
 | GET | `/api/chat/list` | `{chats: [{id, title, at}]}`, the last used one first |
 | GET | `/api/chat/{id}` | `{id, title, model, turns, cards}`; 404 when it is not there. Each open card says whether what it is about has `changed`. A turn that is not `over` has no end here yet |
-| POST | `/api/chat/message` | `{text, chat}`, `chat` null for a new one -> `{chat, turn, stopped}`. The answer comes over `/ws/chat`. A message that is only "stop", "dur", "durdur" or "halt" stops the arm and the turn and asks no model |
+| POST | `/api/chat/message` | `{text, chat, sent?}`, `chat` null for a new one, `sent` a name of up to 40 characters that the turn on `/ws/chat` then has too -> `{chat, turn, stopped}`. The answer comes over `/ws/chat`. A message that is only "stop", "dur", "durdur" or "halt" stops the arm and the turn and asks no model |
 | POST | `/api/chat/stop` | End the turn and what it moves, from any tab |
 | POST | `/api/chat/answer` | `{answer: "not_now"}` to the question whether the arm may move. Yes is the permission under **AI apps** itself |
 | POST | `/api/chat/{id}/cards/{card}` | `{outcome: "started" or "declined"}` -> `{card}`. A training is not started here but with `/api/training/start`, where its price is approved |

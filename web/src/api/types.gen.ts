@@ -107,6 +107,7 @@ export interface StatusSnapshot {
   sim: boolean;
   mock: boolean;
   stops: number;
+  person_stops: number;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   sim_scene_revision: string | null;
@@ -368,6 +369,7 @@ export interface PanelStatus {
   sim: boolean;
   mock: boolean;
   stops: number;
+  person_stops: number;
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   sim_scene_revision: string | null;

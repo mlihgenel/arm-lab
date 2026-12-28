@@ -179,6 +179,7 @@ test("a chat that is gone opens an empty one; one that is deleted here too", asy
   expect(get().chat).toBeNull();
 });
 
+const sentAs = (agent: ReturnType<typeof chatAgent>) => (agent.posts.at(-1)!.body as { sent: string }).sent;
 /** The next answer to `path` comes when this is called. */
 function held(path: string) {
   const answer = globalThis.fetch;
@@ -204,7 +205,7 @@ test("a message that is accepted after another chat was opened does not take tha
   await accepted();
   expect(get()).toMatchObject({ chat: "c2", sending: "" });
   expect(shownTurns(get()).map(({ id }) => id)).toEqual(["t9"]);
-  expect(agent.posts[0]!.body).toEqual({ text: "Again", chat: "c1" });
+  expect(agent.posts[0]!.body).toMatchObject({ text: "Again", chat: "c1" });
 });
 
 test("a message that was refused goes back to its own chat, and never into the box of another", async () => {
@@ -223,20 +224,24 @@ test("a message that was refused goes back to its own chat, and never into the b
   await openChat("c1");
   expect(get().draft).toBe("Train it");
   await openChat("c2");
+  expect(get().draft).toBe("");
+  useChat.setState({ draft: "Only for c2" });
   await openChat("c1");
-  expect(get().draft).toBe("Train it");
+  expect(get().draft).toBe("Train it"); // what was typed stays with its chat
+  await openChat("c2");
+  expect(get().draft).toBe("Only for c2");
 });
 
 test("a new chat does not follow what another tab asks while its own message is on the way", async () => {
-  chatAgent({ c1: chat([]), c5: chat([]) });
+  const agent = chatAgent({ c1: chat([]), c5: chat([]) });
   stop = watchChat();
   newChat();
   tell(now());
   const accepted = held("/api/chat/message");
   void ask("Mine");
-  tell(now({ turn: live({ chat: "c5", id: "t5", text: "Of another tab" }) }));
+  tell(now({ turn: live({ chat: "c5", id: "t5", text: "Mine", sent: "theirs" }) })); // by chance the same words
   expect(get().chat).toBeNull();
-  tell(now({ turn: live({ text: "Mine" }) }));
+  tell(now({ turn: live({ text: "Mine", sent: sentAs(agent) }) }));
   expect(get().chat).toBe("c1");
   await accepted();
   expect(get()).toMatchObject({ chat: "c1", live: { id: "t1" } });
@@ -318,6 +323,7 @@ test("what was pressed is not open again because an older reading comes late", a
   expect(cardsOf(get()).k1!.outcome).toBe("started");
 
   resetChat();
+  agent.chats.c1 = chat([kept()], [card()]);
   tell(now());
   await openChat("c1");
   agent.lost = ["/api/chat/c1/cards/k1"];
@@ -325,6 +331,7 @@ test("what was pressed is not open again because an older reading comes late", a
   void decide("k1", "started");
   await openChat("c2");
   await lost();
+  agent.chats.c1 = chat([kept()], [card({ outcome: "starting" })]);
   await openChat("c1");
   expect(cardsOf(get()).k1!.outcome).toBe("starting"); // nobody knows
   agent.chats.c1 = chat([kept()], [card({ outcome: "started", job: "j1" })]);
@@ -344,6 +351,36 @@ test("a card is open again when surely nothing was paid, and two decisions at on
   tell(now({ decided: { chat: "c1", card: "k1", outcome: null, job: null } }));
   await settle();
   expect(cardsOf(get())).toMatchObject({ k1: { outcome: null }, k2: { outcome: "declined" } });
+});
+
+test("a card that is open again is seen as open, also when only the next decision was heard", async () => {
+  const agent = chatAgent({ c1: chat([kept()], [card({ kind: "training" }), card({ id: "k2" })]) });
+  stop = watchChat();
+  tell(now());
+  await openChat("c1");
+  tell(now({ decided: { chat: "c1", card: "k1", outcome: "starting", job: null } }));
+  agent.chats.c1 = chat([kept()], [card({ kind: "training" }), card({ id: "k2", outcome: "declined" })]);
+  tell(now({ decided: { chat: "c1", card: "k2", outcome: "declined", job: null } })); // k1 was refused in between
+  await settle();
+  expect(cardsOf(get())).toMatchObject({ k1: { outcome: null }, k2: { outcome: "declined" } });
+});
+
+test("a turn that was saved late is read, also while another chat goes on", async () => {
+  const agent = chatAgent({ c1: chat([]) });
+  stop = watchChat();
+  tell(now({ turn: live({ items: [{ kind: "text", text: "It is in" }] }) }));
+  await settle();
+  agent.chats.c1 = chat([kept({ how: "failed", items: [], over: false })]);
+  tell(now({ ended: { chat: "c1", turn: "t1", how: "failed", error: "unsaved" } }));
+  await settle();
+  const other = live({ chat: "c2", id: "t8" });
+  tell(now({ turn: other }));
+  await settle();
+  expect(shownTurns(get())).toMatchObject([{ error: "unsaved" }]);
+  agent.chats.c1 = chat([kept()]);
+  tell(now({ turn: other, saved: { chat: "c1", turn: "t1" } }));
+  await settle();
+  expect(shownTurns(get())).toMatchObject([{ how: "done", error: null }]);
 });
 
 test("Stop and the answer to a question go to the agent", async () => {

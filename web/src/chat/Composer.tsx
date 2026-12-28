@@ -42,12 +42,12 @@ export function Composer({ onAsk }: { onAsk?: () => void }) {
   return (
     <div className={css.composer}>
       {refused && <div className={css.refused} role="alert"><span>{refused.why}</span>
-        {refused.code === "month" ? <a href="#/settings/assistant">{words.ended.limits}</a> : FRESH.includes(refused.code) && <Button size="s" onClick={() => { const kept = draft; newChat(); useChat.setState({ draft: kept }); }}>{words.newChat}</Button>}</div>}
+        {refused.code === "month" ? <a href="#/settings/assistant">{words.ended.limits}</a> : FRESH.includes(refused.code) && <Button size="s" onClick={() => { const kept = draft; useChat.setState({ draft: "" }); newChat(); useChat.setState({ draft: kept }); }}>{words.newChat}</Button>}</div>}
       <div className={css.box}>
         <textarea ref={box} aria-label={words.message} rows={1} value={draft} disabled={!operator} data-space-stops={moving || undefined}
           placeholder={turn ? words.next : words.placeholder} onChange={({ target }) => useChat.setState({ draft: target.value })} onKeyDown={key} />
         {goes ? <StopChat />
-          : <Button icon={ArrowUp} variant="primary" aria-label={words.send} className={css.send} busy={Boolean(sending)} disabled={!operator || !draft.trim()} onClick={send} />}
+          : <Button icon={ArrowUp} variant="primary" aria-label={words.send} className={css.send} busy={Boolean(sending || turn)} disabled={!operator || !draft.trim()} onClick={send} />}
       </div>
       <p className={css.foot}><span>{moving && draft ? words.spaceTypes : words.onlySim}</span><span>{(turn ? words.atMost : words.spent)(month.used, month.limit)}</span></p>
     </div>

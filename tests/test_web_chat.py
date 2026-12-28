@@ -30,13 +30,16 @@ KEY = "sk-ant-api03-secret"
 
 
 class Worker(FakeWorker):
-    stops = 0
+    stops = person_stops = 0
 
     def snapshot(self):
-        return StatusSnapshot(state=State.IDLE, hz=60.0, stops=self.stops)
+        return StatusSnapshot(
+            state=State.IDLE, hz=60.0, stops=self.stops, person_stops=self.person_stops
+        )
 
     def request_stop(self, cmd_id, *, person=True):
         self.stops += 1
+        self.person_stops += person
         return super().request_stop(cmd_id, person=person)
 
 
@@ -620,6 +623,7 @@ def test_a_stop_of_a_person_just_before_the_assistants_own_one_is_done(lab, monk
 
     async def stop(args):
         lab.worker.stops += 2
+        lab.worker.person_stops += 1
         return Answer({})
 
     tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
@@ -645,6 +649,7 @@ def test_a_person_who_stops_together_with_the_assistant_is_heard(lab, monkeypatc
     chat = lab.say("CALL arm_stop {}").json()["chat"]
     assert began.wait(5)
     lab.worker.stops += 1
+    lab.worker.person_stops += 1
     until = time.monotonic() + 2
     while (turn := lab.now()["turn"]) and not turn["stopping"] and time.monotonic() < until:
         time.sleep(0.02)
@@ -734,7 +739,8 @@ def test_a_stop_of_a_person_counts_when_the_assistants_own_one_fails(lab, monkey
     monkeypatch.setattr(rooms, "LOOK_S", 0.5)
 
     async def stop(args):
-        lab.worker.stops += 1  # by the person
+        lab.worker.stops += 1
+        lab.worker.person_stops += 1
         raise ToolError("The arm does not answer.")
 
     tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
@@ -742,6 +748,54 @@ def test_a_stop_of_a_person_counts_when_the_assistants_own_one_fails(lab, monkey
     chat = lab.say("THEN arm_stop {}").json()["chat"]
     lab.until_done(3)
     assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["how"] == "cancelled"
+
+
+def test_the_assistant_goes_on_when_its_own_stop_fails(lab, monkeypatch):
+    """It has to say that the arm did not stop. Nobody else stopped anything."""
+    monkeypatch.setattr(rooms, "LOOK_S", 0.02)
+
+    async def stop(args):
+        lab.worker.stops += 1
+        await asyncio.sleep(0.2)
+        raise ToolError("The arm does not answer.")
+
+    tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
+    lab.assistant.registry.tools["arm_stop"] = tool
+    assert lab.ask("CALL arm_stop {}")["turns"][0]["how"] == "done"
+
+
+def test_a_turn_that_is_saved_late_is_told_also_while_another_one_goes_on(lab, monkeypatch):
+    monkeypatch.setattr(rooms, "SAVE_S", 0.3)
+    chats, go_on = lab.assistant.room.chats, threading.Event()
+    ended = chats.ended
+
+    def late(*args, **kwargs):
+        go_on.wait(8)
+        return ended(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chats, "ended", late)
+        first = lab.say("Hello").json()
+        assert lab.until_done(3)["ended"]["error"] == "unsaved"
+    assert lab.now()["saved"] is None
+    lab.say("WAIT")
+    go_on.set()
+    until = time.monotonic() + 5
+    while lab.now()["saved"] != {"chat": first["chat"], "turn": first["turn"]}:
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    lab.post("/api/chat/stop")
+    lab.until_done()
+
+
+def test_the_panel_can_tell_which_turn_is_its_own_message(lab):
+    said = lab.post("/api/chat/message", text="WAIT", chat=None, sent="mine-1")
+    assert said.status_code == 200 and lab.now()["turn"]["sent"] == "mine-1"
+    lab.post("/api/chat/stop")
+    lab.until_done()
+    for wrong in (5, "x" * 41):
+        reply = lab.post("/api/chat/message", text="Hello", chat=None, sent=wrong)
+        assert reply.status_code == 400
 
 
 @pytest.mark.parametrize("what", ["chats.ended", "ledger.settle"])

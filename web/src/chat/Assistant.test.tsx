@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { useSpaceIsEstop } from "../shell/EstopButton";
-import { newChat, openChat, resetChat, useChat, watchChat, type ChatNow, type KeptTurn } from "../state/chat";
+import { ask, newChat, openChat, resetChat, useChat, watchChat, type ChatNow, type KeptTurn } from "../state/chat";
 import { usePrefs } from "../state/prefs";
 import { card, chat, chatAgent, drop, kept, live, now, step, tell } from "../test/chat";
 import { resetPanel, status } from "../test/panel";
@@ -25,7 +25,7 @@ const say = (state: Partial<ChatNow>) => act(() => tell(now(state)));
 const statusOf = (over: object) => usePanel.setState({ status: status(over) });
 const box = () => screen.getByRole("textbox", { name: "Message" });
 const press = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
-const posts = () => agent.posts.map(({ path, body }) => [path.replace("/api/chat", ""), body]);
+const posts = () => agent.posts.map(({ path, body }) => { const rest = { ...(body as object) } as { sent?: string }; delete rest.sent; return [path.replace("/api/chat", ""), rest]; });
 beforeEach(() => { localStorage.clear(); usePrefs.setState({ chat: null }); resetChat(); resetPanel({ sim: true, sim_scene: "cube" }); });
 
 test("an empty chat asks what the arm should do, and an example is only a message", async () => {
@@ -78,7 +78,7 @@ test("while it answers, the sum is the most that it can come to", () => {
 test("steps show what goes on, what came back and what did not work", async () => {
   start();
   act(() => newChat());
-  await act(async () => { useChat.setState(({ picked }) => ({ sending: "Put the cube in the tray", sendingFrom: picked })); tell(now({ turn: live({ items: [
+  await act(async () => { useChat.setState(({ picked }) => ({ sending: "Put the cube in the tray", sendingFrom: picked, sentAs: "m1" })); tell(now({ turn: live({ sent: "m1", items: [
     step({ tool: "sim_scene_now", s: 0.4, came: '{"objects": 2}', link: "/#/scenes" }), { kind: "text", text: "I see **one** cube." },
     step({ tool: "dataset_list", ok: false, came: "The datasets could not be read." }), step({ ok: null, s: null }),
   ] }) })); });
@@ -239,11 +239,13 @@ test("what is on its way can be stopped too, but not by the second press of a do
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     start();
-    act(() => useChat.setState(({ picked }) => ({ sending: "Look at the table", sendingFrom: picked })));
+    agent.lost = ["/api/chat/message"];
+    act(() => { void ask("Look at the table"); });
+    act(() => tell(now({ turn: live({ text: "Look at the table" }) }))); // the agent is that fast
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     act(() => { vi.advanceTimersByTime(600); });
     act(() => screen.getByRole("button", { name: "Stop" }).click());
-    expect(posts()).toEqual([["/stop", {}]]);
+    expect(posts().at(-1)).toEqual(["/stop", {}]);
   } finally { vi.useRealTimers(); }
 });
 test("Stop stays when the key or the installation goes away while it answers", () => {

@@ -5,9 +5,9 @@ import { ack, json } from "./panel";
 
 export const now = (over: Partial<ChatNow> = {}): ChatNow => ({
   setup: "ready", model: "claude-opus-5-6", models: ["claude-opus-5-6", "claude-sonnet-5-6"], pictures: false,
-  month: { used: 0.16, limit: 10, prices_as_of: "2026-12-10" }, turn: null, ended: null, decided: null, ...over,
+  month: { used: 0.16, limit: 10, prices_as_of: "2026-12-10" }, turn: null, ended: null, decided: null, saved: null, ...over,
 });
-export const live = (over: Partial<LiveTurn> = {}): LiveTurn => ({ chat: "c1", id: "t1", text: "Put the cube in the tray", t: 1, stopping: false, items: [], cards: {}, question: null, ...over });
+export const live = (over: Partial<LiveTurn> = {}): LiveTurn => ({ chat: "c1", id: "t1", text: "Put the cube in the tray", t: 1, stopping: false, items: [], cards: {}, question: null, sent: null, ...over });
 export const kept = (over: Partial<KeptTurn> = {}): KeptTurn => ({ id: "t1", text: "Put the cube in the tray", t: 1, how: "done", error: null, over: true, items: [{ kind: "text", text: "It is in the tray." }], ...over });
 export const step = (over: Partial<Step> = {}): Step => ({ kind: "step", tool: "sim_run_model", asked: "{}", ok: true, came: "{}", link: null, t: 1, s: 16.2, ...over });
 export const card = (over: Partial<Card> = {}): Card => ({

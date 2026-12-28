@@ -134,7 +134,7 @@ class Assistant:
                 asyncio.wrap_future(runtime.request_stop(Command(type=CommandType.STOP).id)), 5
             )
 
-        stops = lambda: runtime.snapshot().stops  # noqa: E731
+        stops = lambda: runtime.snapshot().person_stops  # noqa: E731
         self.room = Room(folder, self.keys, self.registry, stops, stop_arm, self._end_panel)
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key

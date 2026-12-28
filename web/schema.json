@@ -1214,6 +1214,10 @@
           "default": 0,
           "type": "integer"
         },
+        "person_stops": {
+          "default": 0,
+          "type": "integer"
+        },
         "sim_gripper_turn": {
           "anyOf": [
             {
@@ -1486,6 +1490,7 @@
         "sim",
         "mock",
         "stops",
+        "person_stops",
         "sim_gripper_turn",
         "sim_scene",
         "sim_scene_revision",
@@ -1865,6 +1870,10 @@
           "default": 0,
           "type": "integer"
         },
+        "person_stops": {
+          "default": 0,
+          "type": "integer"
+        },
         "sim_gripper_turn": {
           "anyOf": [
             {
@@ -2129,6 +2138,7 @@
         "sim",
         "mock",
         "stops",
+        "person_stops",
         "sim_gripper_turn",
         "sim_scene",
         "sim_scene_revision",

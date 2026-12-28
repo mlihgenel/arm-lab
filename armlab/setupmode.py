@@ -231,7 +231,8 @@ class SetupWorker:
             mode="setup",
             message=SETUP_MESSAGE,
             clients=self._clients,
-            stops=self._wizard.stop_count() if self._wizard is not None else 0,
+            stops=(stops := self._wizard.stop_count() if self._wizard is not None else 0),
+            person_stops=stops,
         )
 
     def set_clients(self, n: int) -> None:

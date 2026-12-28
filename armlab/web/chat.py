@@ -53,7 +53,7 @@ def add_routes(
         async def work() -> dict[str, Any]:
             body = await read(request)
             url = f"http://127.0.0.1:{request.scope['server'][1]}"
-            return await room.say(body.get("text"), body.get("chat"), url)
+            return await room.say(body.get("text"), body.get("chat"), url, body.get("sent"))
 
         return await carried_out(work())
 

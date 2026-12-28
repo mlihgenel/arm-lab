@@ -141,10 +141,11 @@ class Turn:
     not_now: bool = False  # their answer
     stopping: bool = False
     over: bool = False  # its end is being written
-    stops: int = 0  # of the arm, when it began
+    stops: int = 0  # of a person, when it began
+    sent: str | None = None  # how the panel that sent it calls it
 
     def shown(self) -> list[dict[str, Any]]:
-        hidden = ("seq", "began", "turn", "stops")
+        hidden = ("seq", "began", "turn")
         return [{k: v for k, v in item.items() if k not in hidden} for item in self.items]
 
 
@@ -169,6 +170,7 @@ class Room:
         self.turn: Turn | None = None
         self.ended: dict[str, Any] | None = None  # the turn before
         self.decided: dict[str, Any] | None = None  # the last card on which a person decided
+        self.saved: dict[str, Any] | None = None  # the last turn that was saved late
         self._deciding: set[tuple[str, str]] = set()
         self._deleting: set[str] = set()
         self._late: set[str] = set()  # chats whose last turn is still being written
@@ -207,9 +209,11 @@ class Room:
                 "items": turn.shown(),
                 "cards": turn.cards,
                 "question": turn.question,
+                "sent": turn.sent,
             },
             "ended": self.ended,
             "decided": self.decided,
+            "saved": self.saved,
         }
 
     def listen(self) -> asyncio.Event:
@@ -226,9 +230,11 @@ class Room:
 
     # ------------------------------------------------------------------ what a person does
 
-    async def say(self, text: Any, chat: Any, agent_url: str) -> dict[str, Any]:
+    async def say(self, text: Any, chat: Any, agent_url: str, sent: Any = None) -> dict[str, Any]:
         """ValueError: this text cannot be sent. KeyError: no such chat. ``Refused``: not now."""
         text = _checked(text)
+        if sent is not None and not (isinstance(sent, str) and len(sent) <= 40):
+            raise ValueError("This is no name for a message.")
         if text.strip().rstrip(".!… ").casefold() in STOP_WORDS:
             self.stop()
             await self._stop_arm()
@@ -245,7 +251,7 @@ class Room:
             turn, there = await self._begin(text, chat)
             if self._closed:
                 raise Refused("busy", BUSY)
-            turn.stops, turn.stopping = stops, self._stop_soon
+            turn.stops, turn.stopping, turn.sent = stops, self._stop_soon, sent
             await self._send(turn, there, agent_url)
         finally:
             self._busy = False
@@ -322,14 +328,16 @@ class Room:
     async def read(self, chat: str) -> dict[str, Any]:
         """For the panel. KeyError: it is not there."""
         there = await asyncio.to_thread(self.chats.read, chat)
-        cards = {name: await self._as_now(card) for name, card in there.cards.items()}
+        cards = {name: await self._as_now(chat, card) for name, card in there.cards.items()}
         turns = [{k: v for k, v in turn.items() if k != "told"} for turn in there.turns]
         for turn in turns:
             turn["over"] = turn["id"] in there.over
         about = {"id": there.id, "title": there.title, "model": there.model}
         return {**about, "turns": turns, "cards": cards}
 
-    async def _as_now(self, card: dict[str, Any]) -> dict[str, Any]:
+    async def _as_now(self, chat: str, card: dict[str, Any]) -> dict[str, Any]:
+        if card["outcome"] is None and (chat, card["id"]) in self._deciding:
+            return {**card, "outcome": "starting", "changed": False}  # how it goes is told
         changed = card["outcome"] is None and await self._has_changed(card) is True
         return {**card, "changed": changed}
 
@@ -376,7 +384,7 @@ class Room:
                 raise ValueError("This card is about something else.")
             if not await self._is_as_shown(found):
                 await asyncio.to_thread(self.chats.decided, chat, card, "changed")
-                self._tell(chat, card, "changed", None)
+                found["outcome"] = "changed"
                 raise Refused("changed", CHANGED)
             await self._press(chat, found)
             self._tell(chat, card, "starting", None)
@@ -397,7 +405,11 @@ class Room:
             found = (await asyncio.to_thread(self.chats.read, chat)).cards[card]
             if found["outcome"] is not None:
                 raise Refused("decided", DECIDED)
-            yield found
+            try:
+                yield found
+            except Exception:  # who read it meanwhile saw it as pressed
+                self._tell(chat, card, found["outcome"], None)
+                raise
         finally:
             self._deciding.discard((chat, card))
 
@@ -502,7 +514,6 @@ class Room:
             return None
         step = {
             "turn": turn,
-            "stops": self._stops(),
             "seq": seq if _is_count(seq) else math.inf,
             "kind": "step",
             "tool": name[:80],
@@ -562,8 +573,6 @@ class Room:
         step["came"] = _short(reply["result"]) if reply["ok"] else str(reply["error"])[:KEPT]
         step["link"] = reply.get("link")
         step["s"] = round(time.monotonic() - step["began"], 1)
-        if step["ok"] and self._ends_by_itself(step) and self._stops() > step["stops"]:
-            step["turn"].stops += 1  # its own one. Another one is of a person
         how = reply["result"].get("ended", "done") if reply["ok"] else "done"
         if how != "done":  # a movement that did not come to its end
             step["ok"], step["came"] = False, str(reply["result"].get("why") or how)[:KEPT]
@@ -573,19 +582,11 @@ class Room:
 
     def _stopped(self, turn: Turn) -> bool:
         """Whether a person stopped the arm since it began."""
-        own = sum(  # each of these stops the arm once
-            item["kind"] == "step" and item["ok"] is None and self._ends_by_itself(item)
-            for item in turn.items
-        )
-        return self._stops() > turn.stops + own
+        return self._stops() > turn.stops
 
     def _stop_turn(self, turn: Turn) -> None:
         if self.turn is turn:
             self.stop()
-
-    def _ends_by_itself(self, step: dict[str, Any]) -> bool:
-        tool = self.registry.tools.get(step["tool"])
-        return tool is not None and tool.unlimited
 
     def _put(self, turn: Turn, item: dict[str, Any]) -> None:
         """Calls and text come on two ways: ``seq`` says what was first."""
@@ -766,9 +767,10 @@ class Room:
         self._late.discard(turn.chat)
         if done.cancelled() or done.exception() or not done.result():
             return
+        self.saved = {"chat": turn.chat, "turn": turn.id}
         if self.ended is not None and self.ended["turn"] == turn.id:
             self.ended |= {"how": how, "error": error}
-            self._changed()
+        self._changed()
 
     async def _saved(self, turn: Turn, how: How, error: str | None, messages: list[Any]) -> bool:
         async with self._paying:  # what it did cost was noted before

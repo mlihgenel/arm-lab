@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from armlab.assistant.spending import append_line
+from armlab.jobs import _file_lock
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +105,8 @@ class Chats:
         was: Outcome | None = None,
     ) -> bool:
         """False: there is no such card, or its outcome is not what it ``was`` any more."""
-        with self._lock:
+        # Also between two agents that share these files: only one of them can press it.
+        with self._lock, _file_lock(self.folder / "cards.lock"):
             found = self._read(chat).cards.get(card)
             if found is None or found["outcome"] != was:
                 return False
