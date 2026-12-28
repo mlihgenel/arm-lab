@@ -79,8 +79,21 @@ liquid. When somebody wants that, say it first and offer at most one scene that 
 """
 
 
-def text(access: Access) -> str:
+PANEL = """
+Here
+
+You are the assistant of the panel, and the person sees the arm beside this chat.
+
+- episodes_generate, model_exam, propose_training and changing a scene that is there with \
+scene_save show a card. The person decides on the card and not with words: nothing has begun until \
+arm-lab says so at the start of a message. Never say that it has begun, and do not ask twice.
+- To move the simulated arm, just use the tool: when it is not allowed yet, the panel asks the \
+person by itself.
+"""
+
+
+def text(access: Access, panel: bool = False) -> str:
     parts = [GENERAL, MOVING, DATA, SUGGESTING, SCENES]
     if access != "act":
         parts = [GENERAL, DATA, SCENES]
-    return "".join(parts)
+    return "".join([*parts, PANEL] if panel else parts)

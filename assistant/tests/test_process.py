@@ -69,6 +69,7 @@ class Assistant:
             env=env,
         )
         self.lines, self.log = queue.Queue(), []
+        self.refuse = None  # why the next request is not paid for; "" leaves it without an answer
         for stream, take in ((self.process.stdout, self._line), (self.process.stderr, self._note)):
             threading.Thread(target=lambda s=stream, t=take: [t(x) for x in s], daemon=True).start()
         self.messages, self.turns = [], 0
@@ -79,7 +80,11 @@ class Assistant:
         assert self.next()["type"] == "ready"
 
     def _line(self, raw):
-        self.lines.put(json.loads(raw))  # what is not JSON ends the test
+        line = json.loads(raw)  # what is not JSON ends the test
+        self.lines.put(line)
+        if line["type"] == "reserve" and self.refuse != "":
+            about = {"id": line["id"], "n": line["n"], "ok": self.refuse is None}
+            self.send(type="allow", why=self.refuse, **about)
 
     def _note(self, raw):
         self.log.append(raw.decode("utf-8", "replace"))
@@ -97,7 +102,7 @@ class Assistant:
     def begin(self, text, **limits):
         self.turns += 1
         self.id = f"t{self.turns}"
-        limits = {"steps": 12, "usd": 1.0, "left": 10.0, **limits}
+        limits = {"steps": 12, **limits}
         about = {"system": "You are ğ.", "tools": TOOLS, "messages": self.messages}
         self.send(type="turn", id=self.id, text=text, limits=limits, prices=PRICES, **about)
 
@@ -157,7 +162,7 @@ def test_a_question_uses_tools_and_is_answered(assistant, provider, agent):
     assert {call["name"] for call in agent.calls} == {"arm_status", "scene_list"}
     assert all(call["key"] == "Bearer armlab_x" for call in agent.calls)
     assert all(call["at"] == "/api/assistant/call" for call in agent.calls)
-    assert all(call["step"].startswith("toolu_") for call in agent.calls)
+    assert all(call["turn"] == assistant.id for call in agent.calls)
     results = provider.requests[1]["messages"][-1]["content"]
     assert '"text": "ğ"' in results[0]["content"][0]["text"]
 
@@ -225,17 +230,69 @@ def test_each_request_is_paid_for_before_it_is_sent(assistant):
         assert 0 < true <= reserve["usd"] < 1
 
 
-def test_without_money_no_request_goes(assistant, provider):
-    seen = assistant.ask("hello", left=0.001)
+def test_a_request_that_is_not_allowed_does_not_go(assistant, provider):
+    assistant.refuse = "month"
+    seen = assistant.ask("hello")
     assert (seen[-1]["how"], seen[-1]["error"]) == ("limit", "month")
     assert provider.requests == [] and seen[-1]["messages"] == []
-
-
-def test_a_turn_that_has_cost_enough_ends_after_the_step(assistant, provider):
-    seen = assistant.ask("LOOP", usd=0.0001)
-    assert (seen[-1]["how"], seen[-1]["error"]) == ("limit", "turn")
-    assert len(provider.requests) == 1
+    assistant.refuse = None
     assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_a_request_waits_for_its_answer_and_stop_does_not(assistant, provider):
+    assistant.refuse = ""
+    assistant.begin("hello")
+    assistant.rest("reserve")
+    time.sleep(0.5)
+    assert provider.requests == []
+    asked = time.monotonic()
+    assistant.send(type="cancel", id=assistant.id)
+    seen = assistant.rest()
+    assert seen[-1]["how"] == "cancelled" and time.monotonic() - asked < 1
+    assert [line["output"] for line in seen if line["type"] == "usage"] == [0], "it never went"
+    assert provider.requests == []
+
+
+def test_each_new_try_is_paid_for_and_a_refused_one_costs_nothing(assistant, provider):
+    seen = assistant.ask("ONCE429")
+    assert seen[-1]["how"] == "done" and len(provider.requests) == 2
+    paid = [(line["type"], line["n"]) for line in seen if line["type"] in ("reserve", "usage")]
+    assert paid == [("reserve", 1), ("usage", 1), ("reserve", 2), ("usage", 2)]
+    assert next(line for line in seen if line["type"] == "usage")["output"] == 0
+
+
+def test_a_provider_that_is_not_reached_costs_nothing(provider, agent):
+    assistant = Assistant(provider, agent, base_url="http://127.0.0.1:9")
+    seen = assistant.ask("hello")
+    assert (seen[-1]["how"], seen[-1]["error"]) == ("provider", "unreachable")
+    paid = [line["type"] for line in seen if line["type"] in ("reserve", "usage")]
+    assert paid == ["reserve", "usage"] * 3
+    assistant.process.kill()
+
+
+def test_an_answer_that_breaks_off_stays_paid(assistant, provider):
+    seen = assistant.ask("BREAK")
+    assert seen[-1]["how"] == "provider"
+    assert not [line for line in seen if line["type"] == "usage"]
+
+
+def test_a_provider_that_sends_elsewhere_is_not_followed(assistant, provider, agent):
+    provider.elsewhere = f"http://127.0.0.1:{agent.server_port}/v1/messages"
+    end = assistant.ask("MOVED")[-1]
+    assert end["how"] == "provider" and agent.calls == []
+
+
+def test_an_unknown_fault_ends_the_turn_and_not_the_process(provider, agent, tmp_path):
+    """A line that is no turn: nothing of it can be known before."""
+    assistant = Assistant(provider, agent)
+    about = {"system": "x", "tools": TOOLS, "messages": 5, "text": "x", "prices": PRICES}
+    assistant.id = "t0"
+    assistant.send(type="turn", id="t0", limits={"steps": 3}, **about)
+    assert assistant.rest()[-1]["how"] == "failed"
+    assert assistant.ask("hello")[-1]["how"] == "done"
+    assistant.process.stdin.write(b"no json\n")
+    assistant.process.stdin.flush()
+    assert assistant.process.wait(5) == 0
 
 
 def test_too_many_steps_end_the_turn_and_the_chat_goes_on(assistant, provider):

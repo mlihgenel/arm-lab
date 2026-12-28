@@ -178,8 +178,10 @@ def start(
     seconds: float | None = None,
     look_every_s: float | None = None,
     final: bool = False,
+    begin: bool = True,
 ) -> dict[str, Any]:
-    """Queue a ``sim_exam`` job. Never requires a live arm to be connected."""
+    """Queue a ``sim_exam`` job; without ``begin`` only give what it would be given. Never requires
+    a live arm to be connected."""
     if problem := sim_exam.unavailable():
         raise Missing(problem)
     file = None
@@ -223,4 +225,4 @@ def start(
             safety=safety,
             training_exam_seeds=seen_seeds,
         )
-        return jobs.submit("sim_exam", None, params)
+        return jobs.submit("sim_exam", None, params) if begin else params

@@ -1,0 +1,435 @@
+"""What the assistant of the panel may not begin by itself: a card asks the person first."""
+
+import copy
+import json
+import threading
+import time
+
+import httpx
+import pytest
+
+from armlab import config, paths
+from armlab.agent.runtime import AgentRuntime
+from armlab.assistant import room as rooms
+from armlab.assistant.registry import Answer, NoArgs, Tool
+from armlab.assistant.scenes import EXAMPLE
+from armlab.jobs import sim_exam, sim_generate
+from armlab.jobs.manager import JobManager
+from armlab.protocol import AssistantStatus, State, StatusSnapshot
+from armlab.sim import scenefile
+from armlab.sim.scenestore import SceneStore
+from tests import test_web_chat
+from tests.test_assistant_exams import M1, install_model
+from tests.training_fixture import make_training
+
+place = test_web_chat.place
+OWN = scenefile.validate(EXAMPLE)
+MAKE = {"scene": "desk", "name": "made", "episodes": 5}
+RUN = "aaaaaaaaaaaa"
+
+
+class Lab(test_web_chat.Lab):
+    def __init__(self, folder):
+        super().__init__(folder)
+        entry = paths.resolve_device("sim")
+        self.worker.device = config.selected_device(entry.path, sim=True)
+        self.worker.safety = config.SafetyConfig()
+        self.worker.datasets = lambda: self.datasets
+        self.worker.dataset_path = self.no_folder
+        self.datasets = [
+            {
+                "name": "pens",
+                "dataset_id": "id-pens",
+                "episodes": 30,
+                "frames": 900,
+                "linked": False,
+            }
+        ]
+        self.store = SceneStore()
+        self.store.save("desk", OWN, None)
+
+    def no_folder(self, dataset_id):
+        raise FileNotFoundError(dataset_id)
+
+    def call(self, tool, arguments, chat=None):
+        """What the model asks for, and the chat with it."""
+        return self.ask(f"CALL {tool} {json.dumps(arguments)}", chat)
+
+    def card(self, tool, arguments):
+        chat = self.call(tool, arguments)
+        step = chat["turns"][-1]["items"][1]
+        assert step["ok"], step
+        return chat, chat["cards"][step["card"]]
+
+    def decide(self, chat, card, outcome="started", tab=None, **more):
+        path = f"/api/chat/{chat['id']}/cards/{card['id']}"
+        return self.post(path, tab=tab, outcome=outcome, **more)
+
+    def again(self, chat, card):
+        return self.get(f"/api/chat/{chat['id']}").json()["cards"][card["id"]]
+
+    def jobs(self):
+        return [row["kind"] for row in self.manager.store.list()]
+
+
+@pytest.fixture
+def lab(place, monkeypatch):
+    monkeypatch.setattr(sim_generate, "unavailable", lambda: None)
+    monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
+    monkeypatch.setattr(JobManager, "_spawn", lambda *_: None)
+    made = Lab(place)
+    yield made
+    made.close()
+
+
+def other_scene(title="Another title"):
+    changed = copy.deepcopy(EXAMPLE)
+    changed["title"] = title
+    return changed
+
+
+# ------------------------------------------------------------------ the kinds
+
+
+def test_episodes_begin_when_the_person_starts_them(lab):
+    chat, card = lab.card("episodes_generate", MAKE)
+    assert lab.jobs() == [], "nothing has begun"
+    assert (card["kind"], card["outcome"], card["changed"]) == ("episodes", None, False)
+    assert card["body"].items() >= {**MAKE, "variation": "all", "area": None}.items()
+    [reply] = lab.seen("reply")
+    assert reply["result"]["begun"] is False and "job" not in reply["result"]
+
+    done = lab.decide(chat, card)
+    assert done.status_code == 200, done.text
+    [record] = lab.manager.store.list()
+    assert done.json()["card"]["job"] == record["id"]
+    assert (record["params"]["name"], record["params"]["episodes"]) == ("made", 5)
+    assert lab.decide(chat, card).status_code == 409
+    assert len(lab.jobs()) == 1
+    assert (lab.again(chat, card)["outcome"], lab.again(chat, card)["job"]) == (
+        "started",
+        record["id"],
+    )
+
+
+def test_an_exam_begins_when_the_person_starts_it(lab):
+    install_model(M1)
+    chat, card = lab.card("model_exam", {"models": [M1], "scene": "desk", "places": 15})
+    assert lab.jobs() == [] and card["kind"] == "exam"
+    assert (card["body"]["models"], card["body"]["places"]) == ([M1], 15)
+    assert lab.decide(chat, card).status_code == 200
+    assert lab.jobs() == ["sim_exam"]
+
+
+def test_a_scene_that_is_there_is_replaced_only_by_the_person(lab):
+    arguments = {"name": "desk", "scene": other_scene(), "expected": scenefile.revision(OWN)}
+    chat, card = lab.card("scene_save", arguments)
+    assert lab.store.get("desk") == OWN, "the file is as it was"
+    assert (card["kind"], card["body"]["name"]) == ("scene_change", "desk")
+    assert card["body"]["scene"]["title"] == "Another title"
+    assert lab.decide(chat, card).status_code == 200
+    assert lab.store.get("desk").title == "Another title"
+
+
+def test_a_new_scene_needs_no_card(lab):
+    chat = lab.call("scene_save", {"name": "desk-2", "scene": other_scene()})
+    assert chat["cards"] == {} and lab.store.get("desk-2").title == "Another title"
+
+
+def test_a_training_is_begun_in_the_panel_and_only_noted_here(lab):
+    """It costs money: price and approval are where they always were."""
+    asked = {"dataset": "pens", "steps": 40000, "reason": "30 episodes are ready."}
+    chat, card = lab.card("propose_training", asked)
+    assert card["kind"] == "training" and lab.assistant.proposals.open() == []
+    assert card["body"].items() >= {**asked, "dataset_id": "id-pens", "size": [30, 900]}.items()
+    for job in (None, "../x", 5, "bbbbbbbbbbbb"):
+        assert lab.decide(chat, card, job=job).status_code == 400, job
+    assert lab.again(chat, card)["outcome"] is None
+    make_training(RUN)
+    assert lab.decide(chat, card, job=RUN).status_code == 200
+    assert (lab.again(chat, card)["outcome"], lab.again(chat, card)["job"]) == ("started", RUN)
+
+
+def test_an_ai_app_with_its_own_key_begins_as_before(lab):
+    _, secret = lab.assistant.keys.make("Claude", "act")
+    body = {"name": "episodes_generate", "arguments": MAKE}
+    headers = {"Authorization": f"Bearer {secret}"}
+    reply = httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body, trust_env=False)
+    assert reply.json()["result"]["job"] and lab.jobs() == ["sim_generate"]
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"scene": "nowhere"}, {"name": "A b"}, {"episodes": 0}, {"approved": True}]
+)
+def test_what_could_not_begin_gets_no_card(lab, wrong):
+    chat = lab.call("episodes_generate", MAKE | wrong)
+    step = chat["turns"][0]["items"][1]
+    assert step["ok"] is False and "card" not in step and chat["cards"] == {}
+
+
+# ------------------------------------------------------------------ the decision
+
+
+def test_not_now_begins_nothing_and_stays(lab):
+    chat, card = lab.card("episodes_generate", MAKE)
+    assert lab.decide(chat, card, "declined").status_code == 200
+    assert lab.decide(chat, card).status_code == 409
+    assert lab.jobs() == [] and lab.again(chat, card)["outcome"] == "declined"
+
+
+def test_the_model_hears_of_it_once_with_the_next_message(lab):
+    chat, card = lab.card("episodes_generate", MAKE)
+    lab.decide(chat, card)
+    time.sleep(0.2)
+    assert len(lab.turns()) == 1, "a decision costs nothing"
+    lab.ask("and now?", chat["id"])
+    after = lab.ask("fine", chat["id"])
+    _, second, third = (row["text"] for row in lab.turns())
+    [record] = lab.manager.store.list()
+    assert "started" in second.split("\n")[0] and record["id"] in second.split("\n")[0]
+    assert second.endswith("\nand now?") and third == "fine"
+    assert [turn["text"] for turn in after["turns"][1:]] == ["and now?", "fine"]
+
+
+def test_what_a_broken_turn_did_not_pass_on_is_told_with_the_one_after(lab):
+    chat, card = lab.card("episodes_generate", MAKE)
+    lab.decide(chat, card, "declined")
+    lab.ask("DIE", chat["id"])
+    lab.ask("Hello", chat["id"])
+    assert "not now" in lab.turns()[-1]["text"]
+
+
+@pytest.mark.parametrize("tool", ["episodes_generate", "scene_save"])
+def test_what_changed_meanwhile_does_not_begin(lab, tool):
+    revision = scenefile.revision(OWN)
+    arguments = {"name": "desk", "scene": other_scene(), "expected": revision}
+    chat, card = lab.card(tool, MAKE if tool == "episodes_generate" else arguments)
+    mine = scenefile.validate(other_scene("By a person"))
+    lab.store.save("desk", mine, revision)
+    assert lab.again(chat, card)["changed"] is True
+    reply = lab.decide(chat, card)
+    assert (reply.status_code, reply.json()["code"]) == (409, "changed")
+    assert lab.jobs() == [] and lab.store.get("desk") == mine
+    assert lab.again(chat, card)["outcome"] == "changed"
+
+
+def test_a_dataset_that_changed_is_seen_on_the_card_of_a_training(lab):
+    chat, card = lab.card("propose_training", {"dataset": "pens", "steps": 10, "reason": "x"})
+    assert lab.again(chat, card)["changed"] is False
+    lab.datasets[0]["episodes"] = 29
+    assert lab.again(chat, card)["changed"] is True
+
+
+def test_what_cannot_begin_now_can_be_started_later(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+    submit = JobManager.submit
+
+    def refuse(*args, **kwargs):
+        raise ValueError("Not while an episode is recorded.")
+
+    monkeypatch.setattr(JobManager, "submit", refuse)
+    reply = lab.decide(chat, card)
+    assert (reply.status_code, reply.json()["code"]) == (409, "refused")
+    assert "recorded" in reply.json()["error"] and lab.again(chat, card)["outcome"] is None
+    monkeypatch.setattr(JobManager, "submit", submit)
+    assert lab.decide(chat, card).status_code == 200
+
+
+def test_a_card_that_breaks_does_not_close_the_chat(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a fault")
+
+    monkeypatch.setattr("armlab.web.simepisodes.start", broken)
+    assert lab.again(chat, card)["changed"] is False
+    assert lab.decide(chat, card).json()["code"] == "refused"
+    assert lab.again(chat, card)["outcome"] is None
+
+
+def test_two_presses_at_once_begin_one(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+    submit, codes = JobManager.submit, []
+
+    def slow(*args, **kwargs):
+        time.sleep(0.3)
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(JobManager, "submit", slow)
+    monkeypatch.setattr("armlab.assistant.episodes.ACTIVE", ())  # nothing else holds it back
+
+    def press():
+        with httpx.Client(base_url=lab.url, cookies=lab.panel.cookies, trust_env=False) as client:
+            path = f"/api/chat/{chat['id']}/cards/{card['id']}"
+            codes.append(
+                client.post(path, headers=lab.tab, json={"outcome": "started"}).status_code
+            )
+
+    threads = [threading.Thread(target=press) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert sorted(codes) == [200, 409, 409] and len(lab.jobs()) == 1
+
+
+def test_what_began_but_could_not_be_noted_does_not_begin_again(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(lab.assistant.room.chats, "decided", full)
+    monkeypatch.setattr("armlab.assistant.episodes.ACTIVE", ())
+    assert lab.decide(chat, card).status_code == 500
+    assert lab.decide(chat, card).status_code == 409
+    assert len(lab.jobs()) == 1
+
+
+def test_only_the_tab_in_control_decides_and_never_the_assistant(lab):
+    chat, card = lab.card("episodes_generate", MAKE)
+    assert lab.decide(chat, card, tab=lab._tab()).status_code == 403
+    [start] = lab.seen("start")
+    path = f"{lab.url}/api/chat/{chat['id']}/cards/{card['id']}"
+    headers = {"Authorization": f"Bearer {start['agent_key']}"}
+    reply = httpx.post(path, headers=headers, json={"outcome": "started"}, trust_env=False)
+    assert reply.status_code in (401, 403) and lab.jobs() == []
+
+
+@pytest.mark.parametrize("outcome", ["changed", "", None, 1])
+def test_only_two_answers_are_known(lab, outcome):
+    chat, card = lab.card("episodes_generate", MAKE)
+    assert lab.decide(chat, card, outcome).status_code == 400
+    assert lab.decide(chat, {"id": "000000000000"}).status_code == 404
+    assert lab.decide({"id": "000000000000"}, card).status_code == 404
+
+
+def test_a_card_can_be_started_while_the_assistant_still_talks(lab):
+    asked = f"THEN episodes_generate {json.dumps(MAKE)}"
+    chat = {"id": lab.say(asked).json()["chat"]}
+    until = time.monotonic() + 5
+    while not (cards := lab.now()["turn"]["cards"]) and time.monotonic() < until:
+        time.sleep(0.02)
+    [card] = cards.values()
+    assert lab.decide(chat, card).status_code == 200
+    now = lab.now()
+    assert now["turn"]["cards"][card["id"]]["outcome"] == "started"
+    assert (now["decided"]["chat"], now["decided"]["card"]) == (chat["id"], card["id"])
+    lab.post("/api/chat/stop")
+    lab.until_done()
+    assert lab.again(chat, card)["outcome"] == "started"
+    lab.ask("Hello", chat["id"])
+    assert "started" in lab.turns()[-1]["text"]
+
+
+def test_a_stopped_turn_leaves_no_card(lab, monkeypatch):
+    began, go_on = threading.Event(), threading.Event()
+    real = lab.assistant.registry.tools["episodes_generate"].card
+
+    def slow(args):
+        began.set()
+        go_on.wait(5)
+        return real(args)
+
+    tool = lab.assistant.registry.tools["episodes_generate"]
+    object.__setattr__(tool, "card", slow)
+    chat = lab.say(f"CALL episodes_generate {json.dumps(MAKE)}").json()["chat"]
+    assert began.wait(5)
+    lab.post("/api/chat/stop")
+    go_on.set()
+    lab.until_done()
+    assert lab.get(f"/api/chat/{chat}").json()["cards"] == {}
+
+
+# ------------------------------------------------------------------ may the arm move?
+
+
+class Arm:
+    """What the snapshot says of the simulated arm, and a tool that moves it."""
+
+    def __init__(self, lab):
+        self.lab, self.allowed, self.moved = lab, False, 0
+        self.sim, self.state = True, State.IDLE
+        lab.worker.snapshot = self.snapshot
+
+        async def wave(args):
+            self.moved += 1
+            return Answer({"waved": True})
+
+        lab.assistant.registry.tools["wave"] = Tool("wave", "", NoArgs, "act", wave, moves=True)
+
+    def snapshot(self):
+        allowed = AssistantStatus(allowed=self.allowed)
+        about = {"stops": self.lab.worker.stops, "assistant": allowed}
+        return StatusSnapshot(state=self.state, hz=60.0, **about)
+
+    def until_asked(self):
+        until = time.monotonic() + 5
+        while (now := self.lab.now())["turn"] and not now["turn"]["question"]:
+            assert time.monotonic() < until
+            time.sleep(0.02)
+        return now["turn"]["question"]
+
+
+@pytest.fixture
+def arm(lab, monkeypatch):
+    made = Arm(lab)
+    monkeypatch.setattr(
+        AgentRuntime, "sim", property(lambda _: made.sim, lambda *_: None), raising=False
+    )
+    return made
+
+
+def test_the_panel_asks_before_the_arm_moves_and_goes_on(lab, arm):
+    chat = lab.say("CALL wave {}").json()["chat"]
+    assert arm.until_asked() == {"kind": "move", "tool": "wave"}
+    assert arm.moved == 0
+    arm.allowed = True
+    lab.until_done()
+    assert arm.moved == 1
+    assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["items"][1]["ok"] is True
+
+
+def test_not_now_ends_the_tool_and_not_the_turn(lab, arm):
+    chat = lab.say("CALL wave {}").json()["chat"]
+    arm.until_asked()
+    assert lab.post("/api/chat/answer", answer="yes").status_code == 400
+    assert lab.post("/api/chat/answer", tab=lab._tab(), answer="not_now").status_code == 403
+    assert lab.post("/api/chat/answer", answer="not_now").status_code == 200
+    lab.until_done()
+    [turn] = lab.get(f"/api/chat/{chat}").json()["turns"]
+    assert turn["how"] == "done" and turn["items"][1]["ok"] is False and arm.moved == 0
+    assert lab.post("/api/chat/answer", answer="not_now").status_code == 409
+
+
+def test_stop_ends_the_question(lab, arm):
+    lab.say("CALL wave {}")
+    arm.until_asked()
+    lab.post("/api/chat/stop")
+    lab.until_done(8)
+    arm.allowed = True
+    time.sleep(0.3)
+    assert arm.moved == 0
+
+
+def test_a_question_does_not_wait_for_ever(lab, arm, monkeypatch):
+    monkeypatch.setattr(rooms, "ANSWER_S", 0.3)
+    [turn] = lab.ask("CALL wave {}")["turns"]
+    assert turn["how"] == "done" and turn["items"][1]["ok"] is False and arm.moved == 0
+
+
+@pytest.mark.parametrize("why", ["real", "off", "locked", "allowed"])
+def test_nobody_is_asked_when_it_would_not_help(lab, arm, why):
+    arm.sim = why != "real"
+    arm.state = {"off": State.DISCONNECTED, "locked": State.ESTOP}.get(why, State.IDLE)
+    arm.allowed = why == "allowed"
+    lab.ask("CALL wave {}")
+    assert arm.moved == 1, "the tool itself says why it cannot"
+
+
+def test_an_ai_app_is_not_made_to_wait(lab, arm):
+    _, secret = lab.assistant.keys.make("Claude", "act")
+    headers, body = {"Authorization": f"Bearer {secret}"}, {"name": "wave", "arguments": {}}
+    began = time.monotonic()
+    httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body, trust_env=False)
+    assert time.monotonic() - began < 2 and arm.moved == 1

@@ -11,9 +11,11 @@ END_S = 1.0  # for a turn to close its connections when the agent is gone
 
 def _lines(loop: asyncio.AbstractEventLoop, queue: asyncio.Queue) -> None:
     """In a thread: a pipe cannot be awaited on every system."""
-    for raw in sys.stdin.buffer:
-        loop.call_soon_threadsafe(queue.put_nowait, json.loads(raw))
-    loop.call_soon_threadsafe(queue.put_nowait, None)
+    try:
+        for raw in sys.stdin.buffer:
+            loop.call_soon_threadsafe(queue.put_nowait, json.loads(raw))
+    finally:  # also after something that is not JSON
+        loop.call_soon_threadsafe(queue.put_nowait, None)
 
 
 async def serve(out: Any) -> None:
@@ -42,6 +44,8 @@ async def serve(out: Any) -> None:
             task = asyncio.create_task(turn.run(model, agent))
         elif message["type"] == "cancel" and turn is not None and turn.id == message["id"]:
             turn.stop.set()
+        elif message["type"] == "allow" and turn is not None and turn.id == message["id"]:
+            turn.allowed(message["n"], message["ok"], message.get("why"))
     if turn is not None and task is not None and not task.done():
         turn.stop.set()
         await asyncio.wait({task}, timeout=END_S)

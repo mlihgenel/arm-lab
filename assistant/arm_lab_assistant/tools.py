@@ -70,10 +70,16 @@ def content(reply: dict[str, Any]) -> list[dict[str, Any]]:
 
 class LabTool(AgentTool):
     def __init__(
-        self, row: dict[str, Any], agent: Agent, stop: threading.Event, number: Callable[[], int]
+        self,
+        row: dict[str, Any],
+        agent: Agent,
+        turn: str,
+        stop: threading.Event,
+        number: Callable[[], int],
     ) -> None:
         super().__init__()
-        self._row, self._agent, self._stop, self._number = row, agent, stop, number
+        self._row, self._agent, self._turn = row, agent, turn
+        self._stop, self._number = stop, number
 
     @property
     def tool_name(self) -> str:
@@ -92,7 +98,7 @@ class LabTool(AgentTool):
         body = {
             "name": self._row["name"],
             "arguments": tool_use["input"],
-            "step": tool_use["toolUseId"],
+            "turn": self._turn,
             "seq": self._number(),
         }
         reply = await self._agent.call(body, self._stop)

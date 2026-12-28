@@ -8,6 +8,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Coroutine
+from functools import partial
 from typing import Any
 
 import anyio
@@ -31,10 +32,10 @@ from armlab.assistant import (
 )
 from armlab.assistant.calls import CallLog, Limits
 from armlab.assistant.keys import Key, KeyStore
-from armlab.assistant.registry import Outcome, Registry, Tool
-from armlab.assistant.room import Room
+from armlab.assistant.registry import Outcome, Registry, Tool, ToolError
+from armlab.assistant.room import Room, Turn
 from armlab.jobs.manager import JobManager
-from armlab.protocol import Command, CommandType
+from armlab.protocol import Command, CommandType, State
 from armlab.stills import Stills
 from armlab.web import chat
 from armlab.web.mergecheck import MergeCheck
@@ -48,6 +49,7 @@ _NO_STORE = {"Cache-Control": "no-store"}
 GONE = "The app went away, so it was ended."
 DELETED = "Its key was deleted, so it was ended."
 NO_TURN = "The person stopped this, or its turn is over."
+NO_CARD = "The card could not be shown. Nothing has begun."
 NO_KEY = "This key does not work here. A person can make one in the panel, under Settings, AI apps."
 
 
@@ -91,7 +93,7 @@ def make_tools(
 
 
 async def _while_there(
-    request: Request, work: Coroutine[Any, Any, Outcome], deleted: asyncio.Event
+    request: Request, work: Coroutine[Any, Any, Outcome], deleted: asyncio.Event, why_not: str
 ) -> Outcome:
     """Cancel ``work`` as soon as the program that asked closes the connection or loses its key."""
     task, gone = asyncio.ensure_future(work), asyncio.ensure_future(request.receive())
@@ -102,7 +104,7 @@ async def _while_there(
             task.cancel()
             await asyncio.wait({task})
         if task.cancelled():
-            why = DELETED if deleted.is_set() else GONE
+            why = why_not if deleted.is_set() else GONE
             return Outcome({"ok": False, "error": why}, why)
         return task.result()
     finally:
@@ -113,6 +115,7 @@ async def _while_there(
 
 class Assistant:
     def __init__(self, runtime: AgentRuntime, jobs: JobManager | None) -> None:
+        self.runtime = runtime
         folder = paths.state_dir() / "assistant"
         self.keys = KeyStore(folder / "keys.json")
         self.calls = CallLog(folder / "calls.jsonl")
@@ -132,13 +135,13 @@ class Assistant:
             )
 
         stops = lambda: runtime.snapshot().stops  # noqa: E731
-        self.room = Room(folder, self.keys, self.registry, stops, stop_arm)
+        self.room = Room(folder, self.keys, self.registry, stops, stop_arm, self._end_panel)
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
         self._told: set[str] = set()  # keys whose too many calls are noted already
 
-    def close(self) -> None:
-        self.room.close()
+    async def close(self) -> None:
+        await self.room.close()
         for check in self._checks:
             check.close()
 
@@ -169,21 +172,27 @@ class Assistant:
         name, arguments = body["name"], body.get("arguments", {})
         if key.via != "panel":
             return await self._call(request, key, name, arguments)
-        step = self.room.enter(name, arguments, body.get("seq"))
+        step = self.room.enter(name, arguments, body.get("seq"), body.get("turn"))
         if step is None:
             return _refuse(NO_TURN, 409)
         outcome = None
         try:
-            reply = await self._call(request, key, name, arguments)
+            reply = await self._call(request, key, name, arguments, step["turn"])
             if isinstance(reply, _Answered):
                 outcome = reply.outcome
+                card = outcome.card
+                if card is not None and not await self.room.show(step, name, arguments, card):
+                    outcome = Outcome({"ok": False, "error": NO_CARD}, NO_CARD)
+                    return _reply(outcome.reply)
             else:
                 outcome = Outcome(json.loads(reply.body), "")
             return reply
         finally:
             self.room.leave(step, outcome)
 
-    async def _call(self, request: Request, key: Key, name: str, arguments: Any) -> Response:
+    async def _call(
+        self, request: Request, key: Key, name: str, arguments: Any, turn: Turn | None = None
+    ) -> Response:
         tool = self.registry.tools.get(name)
         if tool is not None and tool.unlimited:  # Stop waits for nothing, not even for the disk
             return self._answer(key, name, await self.registry.call(name, arguments, key))
@@ -200,16 +209,35 @@ class Assistant:
             if (refused := await self.deleted(key)) is not None:
                 return refused
             if deleted.is_set():
-                return _refuse(NO_KEY, 401)
-            work = self.registry.call(name, arguments, key)
+                return _refuse(NO_KEY, 401) if turn is None else _refuse(NO_TURN, 409)
+            asks = () if turn is None else (partial(self._ask, turn),)
+            work = self.registry.call(name, arguments, key, *asks)
             moving = tool is not None and tool.moves
-            outcome = await (_while_there(request, work, deleted) if moving else work)
+            why = DELETED if turn is None else NO_TURN
+            outcome = await (_while_there(request, work, deleted, why) if moving else work)
         finally:
             self._running[key.id].discard(deleted)
             if not self._running[key.id]:
                 del self._running[key.id]
             self.limits.leave(key.id)
         return self._answer(key, _named(tool), outcome)
+
+    async def _ask(self, turn: Turn, tool: Tool) -> None:
+        """The last look before a tool of the chat does something."""
+        if tool.moves:
+            await self.room.may_move(turn, tool.name, self._permission_is_missing)
+        if not self.room.goes_on(turn):
+            raise ToolError(NO_TURN)
+
+    def _permission_is_missing(self) -> bool:
+        """And a person could give it: with a real arm or a locked one the tool says why not."""
+        snap = self.runtime.snapshot()
+        still = snap.state in (State.DISCONNECTED, State.ESTOP)
+        return snap.sim and snap.mode == "run" and not still and not snap.assistant.allowed
+
+    def _end_panel(self) -> None:
+        if (key := self.keys.panel()) is not None:
+            self.end(key.id)
 
     def end(self, key_id: str) -> None:
         """What an app moves ends with its key. In the event loop."""

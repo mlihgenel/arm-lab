@@ -1,7 +1,9 @@
 """Where the chat of the panel happens: the turn that goes on, its steps, Stop and the money.
 
-The assistant's process is not believed. What it did is noted here, where its calls arrive; what
-it may spend is told to it, and counted here."""
+The assistant's process is not believed. What it did is noted here, where its calls arrive. Before
+each request to the provider it has to ask, and gets its answer when the most that this can cost
+is on the disk. The monthly limit is never passed. The one of a turn only ends it: the request
+that goes beyond it is the last one."""
 
 from __future__ import annotations
 
@@ -12,16 +14,16 @@ import math
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from armlab import oscompat
+from armlab import oscompat, training
 from armlab.assistant import instructions, setup, spending
 from armlab.assistant.chats import Chat, Chats, How
-from armlab.assistant.keys import KeyStore
+from armlab.assistant.keys import PANEL_NAME, KeyStore
 from armlab.assistant.process import Process
-from armlab.assistant.registry import Outcome, Registry
+from armlab.assistant.registry import FAILED, Card, Changed, Outcome, Registry, ToolError
 
 log = logging.getLogger(__name__)
 
@@ -30,9 +32,14 @@ LONGEST_TEXT = 20_000
 LONGEST_CHAT = 150_000  # tokens
 STEPS, TURN_USD = 12, 0.50
 MONTHLY_USD, MOST_MONTHLY_USD = 10, 500
+REQUESTS = 4 * STEPS  # of a turn, with those that the provider had to be asked again
+MOST_TOKENS = 10_000_000  # of one kind in one request: more is no true answer
+MOST_TEXT = 2_000_000  # characters that a turn can say
+CLOSE_S = 3.0  # for the last turn to be saved
 KEPT = 2000  # characters of what a step asked for and of what came back, for the person
 CANCEL_S = 5.0  # for the process to end a turn by itself
 LOOK_S = 0.1  # how soon a Stop of the arm ends the turn
+ANSWER_S = 300.0  # for a person to say whether the arm may move
 HOWS = frozenset(How.__args__)
 
 
@@ -45,12 +52,34 @@ class Refused(Exception):
 
 
 BUSY = "The assistant is still answering. Wait, or press Stop."
+SAVING = "The settings are being saved. Try again."
 WHY_NOT = {
     "not_installed": "The assistant is not installed on this computer.",
     "no_key": "No key for Anthropic was found on this computer.",
     "updated": "arm-lab was updated. This chat can be read; start a new one to go on.",
     "long": "This chat has become too long. Start a new one to go on.",
 }
+
+
+DECIDED = "This card was decided already."
+CHANGED = "It did not start: what it is about was changed meanwhile."
+NOT_NOW = "The person does not want the arm to move now. Do not ask again before they say so."
+NO_ANSWER = "Nobody answered whether the arm may move. Say that it waits for the person."
+OVER = "The person stopped this, or its turn is over."
+NEWS = {
+    "started": 'the person started "{}".',
+    "declined": 'the person said "not now" to "{}".',
+    "changed": '"{}" did not start, because what it is about was changed meanwhile.',
+}
+
+
+def _told(cards: list[dict[str, Any]], text: str) -> str:
+    """The message of the person for the model, with what they decided on cards before it."""
+    lines = []
+    for card in cards:
+        job = f" Its id: {card['job']}." if card["job"] else ""
+        lines.append(f"[arm-lab: {NEWS[card['outcome']].format(card['title'])}{job}]")
+    return "\n".join([*lines, text])
 
 
 @dataclass
@@ -83,20 +112,26 @@ class Turn:
     id: str = field(default_factory=lambda: secrets.token_hex(6))
     began: float = field(default_factory=time.time)
     items: list[dict[str, Any]] = field(default_factory=list)  # each with ``seq``, in that order
-    reserved: dict[int, float] = field(default_factory=dict)
+    said: int = 0  # characters
+    requests: int = 0
+    spent: dict[int, float] = field(default_factory=dict)  # by request, at most or truly
+    open: set[int] = field(default_factory=set)  # requests whose true cost is not known yet
     context: int = 0
+    cards: dict[str, dict[str, Any]] = field(default_factory=dict)
+    question: dict[str, Any] | None = None  # that waits for the person
+    not_now: bool = False  # their answer
     stopping: bool = False
     over: bool = False  # its end is being written
     stops: int = 0  # of the arm, when it began
 
     def shown(self) -> list[dict[str, Any]]:
-        hidden = ("seq", "began")
+        hidden = ("seq", "began", "turn", "stops")
         return [{k: v for k, v in item.items() if k not in hidden} for item in self.items]
 
 
 class Room:
-    """The event loop owns this. Files are read and written in threads, but for the few bytes that
-    say what a request costs."""
+    """The event loop owns this. Files are read and written in threads: E-STOP comes through the
+    same loop, and must not wait for a disk."""
 
     def __init__(
         self,
@@ -105,15 +140,21 @@ class Room:
         registry: Registry,
         stops: Callable[[], int],
         stop_arm: Callable[[], Awaitable[None]],
+        end_calls: Callable[[], None],
     ) -> None:
         self.keys, self.registry = keys, registry
         self.chats, self.ledger = Chats(folder / "chats"), spending.Ledger(folder / "spent.jsonl")
         self._file = folder / "chat.json"
         self.settings = self._read_settings()
-        self._stops, self._stop_arm = stops, stop_arm
+        self._stops, self._stop_arm, self._end_calls = stops, stop_arm, end_calls
         self.turn: Turn | None = None
         self.ended: dict[str, Any] | None = None  # the turn before
+        self.decided: dict[str, Any] | None = None  # the last card on which a person decided
+        self._deciding: set[tuple[str, str]] = set()
         self._busy = False  # from the message until its turn has begun or was refused
+        self._saving = asyncio.Lock()  # the settings: nothing begins with those of before
+        self._paying = asyncio.Lock()  # first come, first written
+        self._ending: asyncio.Task[Any] | None = None
         self._stop_soon = False  # Stop was pressed in that time
         self._process: Process | None = None
         self._listeners: set[asyncio.Event] = set()
@@ -131,10 +172,11 @@ class Room:
 
     # ------------------------------------------------------------------ what the panel shows
 
-    def state(self) -> dict[str, Any]:
+    async def state(self) -> dict[str, Any]:
+        there = await asyncio.to_thread(setup.state)
         turn = self.turn
         return {
-            "setup": setup.state(),
+            "setup": there,
             "model": self.settings.model,
             "models": list(spending.PRICES),
             "pictures": self.settings.pictures,
@@ -151,8 +193,11 @@ class Room:
                 "t": turn.began,
                 "stopping": turn.stopping,
                 "items": turn.shown(),
+                "cards": turn.cards,
+                "question": turn.question,
             },
             "ended": self.ended,
+            "decided": self.decided,
         }
 
     def listen(self) -> asyncio.Event:
@@ -178,10 +223,14 @@ class Room:
             return {"stopped": True, "chat": chat}
         if self.turn is not None or self._busy or self._closed:
             raise Refused("busy", BUSY)
+        if self._saving.locked():
+            raise Refused("busy", SAVING)
         self._busy, self._stop_soon = True, False
         stops = self._stops()
         try:
             turn, there = await self._begin(text, chat)
+            if self._closed:
+                raise Refused("busy", BUSY)
             turn.stops, turn.stopping = stops, self._stop_soon
             await self._send(turn, there, agent_url)
         finally:
@@ -189,9 +238,9 @@ class Room:
         return {"stopped": False, "chat": turn.chat, "turn": turn.id}
 
     async def _begin(self, text: str, chat: Any) -> tuple[Turn, Chat]:
-        if (missing := setup.state()) != "ready":
+        if (missing := await asyncio.to_thread(setup.state)) != "ready":
             raise Refused(missing, WHY_NOT[missing])
-        rules = {"system": instructions.text("act"), "tools": self._tools()}
+        rules = {"system": instructions.text("act", panel=True), "tools": self._tools()}
         there = None
         if chat is not None:
             if not isinstance(chat, str):
@@ -211,7 +260,8 @@ class Room:
             made = await asyncio.to_thread(self.chats.create, model=model, **rules)
             there = await asyncio.to_thread(self.chats.read, made)
         turn = Turn(there.id, there.model, text)
-        await asyncio.to_thread(self.chats.said, there.id, turn.id, text)
+        told = [card["id"] for card in there.news]
+        await asyncio.to_thread(self.chats.said, there.id, turn.id, text, told)
         return turn, there
 
     async def _send(self, turn: Turn, there: Chat, agent_url: str) -> None:
@@ -225,21 +275,16 @@ class Room:
             return self._finish(turn, "failed", None, [])
         if self._stops() > turn.stops:
             turn.stopping = True
-        if turn.stopping:
+        if turn.stopping or self._closed:
             return self._finish(turn, "cancelled", None, [])
-        limits = {
-            "steps": STEPS,
-            "usd": TURN_USD,
-            "left": self.settings.monthly_usd - self.ledger.month(),
-        }
         process.send(
             type="turn",
             id=turn.id,
             system=there.system,
             tools=there.tools,
             messages=there.messages,
-            text=turn.text,
-            limits=limits,
+            text=_told(there.news, turn.text),
+            limits={"steps": STEPS},
             prices=vars(spending.price(turn.model)),
         )
         return None
@@ -251,46 +296,142 @@ class Room:
             return
         turn.stopping = True
         self._changed()
+        self._end_calls()  # now, and not when the process has heard of it
         if self._process is not None:
             self._process.send(type="cancel", id=turn.id)
         self._keep(self._insist(turn))
 
-    async def change(self, values: dict[str, Any]) -> None:
-        new = self.settings.changed(values)
-        if new.pictures != self.settings.pictures:
-            if self.turn is not None or self._busy:
-                raise Refused("busy", BUSY)
-            self._drop()  # the key says whether pictures may be seen
-        text = json.dumps(vars(new), indent=1)
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(oscompat.atomic_write_text, self._file, text)
-        self.settings = new
+    async def read(self, chat: str) -> dict[str, Any]:
+        """For the panel. KeyError: it is not there."""
+        there = await asyncio.to_thread(self.chats.read, chat)
+        cards = {name: await self._as_now(card) for name, card in there.cards.items()}
+        turns = [{k: v for k, v in turn.items() if k != "told"} for turn in there.turns]
+        about = {"id": there.id, "title": there.title, "model": there.model}
+        return {**about, "turns": turns, "cards": cards}
+
+    async def _as_now(self, card: dict[str, Any]) -> dict[str, Any]:
+        changed = card["outcome"] is None and await self._has_changed(card) is True
+        return {**card, "changed": changed}
+
+    async def _has_changed(self, card: dict[str, Any]) -> bool | str:
+        """Or why nobody can tell now."""
+        try:
+            now = await self.registry.card(card["tool"], card["arguments"])
+        except Changed:
+            return True
+        except ToolError as exc:
+            return str(exc)
+        except Exception:  # a card must not keep the whole chat from being read
+            log.exception("a card of %r could not be looked at", card["tool"])
+            return FAILED
+        return now is None or asdict(now) != {name: card[name] for name in asdict(now)}
+
+    async def decide(self, chat: str, card: str, outcome: Any, job: Any = None) -> dict[str, Any]:
+        """What a person presses on a card. A training costs money: the panel begins it where the
+        price is approved, and says here which one it is."""
+        if outcome not in ("started", "declined"):
+            raise ValueError("A card is started or declined.")
+        if (chat, card) in self._deciding:  # another press is on its way, or it began already
+            raise Refused("decided", DECIDED)
+        self._deciding.add((chat, card))
+        begun = False
+        try:
+            found = (await asyncio.to_thread(self.chats.read, chat)).cards[card]
+            if found["outcome"] is not None:
+                raise Refused("decided", DECIDED)
+            if outcome == "declined":
+                job = None
+            elif found["kind"] == "training":
+                job = await asyncio.to_thread(_training, job)
+            else:
+                changed = await self._has_changed(found)
+                if isinstance(changed, str):
+                    raise Refused("refused", changed)
+                if changed:
+                    outcome, job = "changed", None
+                else:
+                    job = await self._begin_card(found)
+                    begun = True
+            await asyncio.to_thread(self.chats.decided, chat, card, outcome, job)
+            begun = False
+        finally:
+            if not begun:
+                self._deciding.discard((chat, card))
+        found |= {"outcome": outcome, "job": job}
+        if self.turn is not None and card in self.turn.cards:
+            self.turn.cards[card] |= {"outcome": outcome, "job": job}
+        self.decided = {"chat": chat, "card": card, "outcome": outcome, "job": job}
         self._changed()
+        if outcome == "changed":
+            raise Refused("changed", CHANGED)
+        return {"card": found}
+
+    async def _begin_card(self, card: dict[str, Any]) -> str | None:
+        done = await self.registry.approved(card["tool"], card["arguments"], PANEL_NAME)
+        if not done.reply["ok"]:
+            raise Refused(done.reply.get("code", "refused"), done.reply["error"])
+        return done.reply["result"].get("job")
+
+    def answer(self, answer: Any) -> None:
+        """To the question whether the arm may move. Yes is the permission of the arm itself."""
+        if answer != "not_now":
+            raise ValueError("The only answer here is not_now.")
+        if self.turn is None or self.turn.question is None:
+            raise Refused("over", "Nothing is asked now.")
+        self.turn.not_now = True
+
+    async def change(self, values: dict[str, Any]) -> None:
+        async with self._saving:
+            new = self.settings.changed(values)
+            other = new.pictures != self.settings.pictures
+            if other and (self.turn is not None or self._busy):
+                raise Refused("busy", BUSY)
+            text = json.dumps(vars(new), indent=1)
+            await asyncio.to_thread(self._save_settings, text)
+            self.settings = new
+            if other:
+                self._drop()  # the key says whether pictures may be seen
+        self._changed()
+
+    def _save_settings(self, text: str) -> None:
+        self._file.parent.mkdir(parents=True, exist_ok=True)
+        oscompat.atomic_write_text(self._file, text)
 
     async def delete(self, chat: str) -> bool:
         if self._busy or (self.turn is not None and self.turn.chat == chat):
             raise Refused("busy", BUSY)
-        return await asyncio.to_thread(self.chats.delete, chat)
+        self._busy = True  # no message may begin in it now
+        try:
+            return await asyncio.to_thread(self.chats.delete, chat)
+        finally:
+            self._busy = False
 
-    def close(self) -> None:
+    async def close(self) -> None:
         self._closed = True
+        if self.turn is not None:
+            self._finish(self.turn, "cancelled", None, [])  # or its end is being written already
+        if self._ending is not None:
+            await asyncio.wait({self._ending}, timeout=CLOSE_S)
         for task in self._tasks:
             task.cancel()
-        if (turn := self.turn) is not None:
-            self.turn = None
-            self._write(turn, "cancelled", None, [])
         self.keys.close_panel()
-        if self._process is not None:
-            self._process.close()
+        process, self._process = self._process, None
+        if process is not None:
+            await asyncio.to_thread(process.close)
 
     # ------------------------------------------------------------------ what the assistant does
 
-    def enter(self, name: str, arguments: Any, seq: Any) -> dict[str, Any] | None:
-        """A step begins. None: no turn goes on in which it could."""
+    def goes_on(self, turn: Turn) -> bool:
+        return self.turn is turn and not turn.stopping and not turn.over
+
+    def enter(self, name: str, arguments: Any, seq: Any, of: Any) -> dict[str, Any] | None:
+        """A step of the turn ``of`` begins. None: that turn does not go on."""
         turn = self.turn
-        if turn is None or turn.stopping:
+        if turn is None or turn.id != of or not self.goes_on(turn):
             return None
         step = {
+            "turn": turn,
+            "stops": self._stops(),
             "seq": seq if _is_count(seq) else math.inf,
             "kind": "step",
             "tool": name[:80],
@@ -305,14 +446,49 @@ class Room:
         self._put(turn, step)
         return step
 
+    async def show(self, step: dict[str, Any], tool: str, arguments: Any, card: Card) -> bool:
+        """Put a card into the chat. False: its turn is over, or it cannot be kept."""
+        turn = step["turn"]
+        if not self.goes_on(turn):
+            return False
+        made = {"id": secrets.token_hex(6), **asdict(card), "tool": tool, "arguments": arguments}
+        try:
+            await asyncio.to_thread(self.chats.asked, turn.chat, turn.id, made)
+        except (OSError, KeyError) as exc:
+            log.warning("a card of the chat could not be saved: %s", exc)
+            return False
+        turn.cards[made["id"]] = made | {"outcome": None, "job": None, "turn": turn.id}
+        step["card"] = made["id"]
+        return True
+
+    async def may_move(self, turn: Turn, tool: str, waits: Callable[[], bool]) -> None:
+        """Ask the person, and go on when it ``waits`` no more. ToolError: it must not move."""
+        until = time.monotonic() + ANSWER_S
+        if not waits():
+            return
+        turn.question, turn.not_now = {"kind": "move", "tool": tool}, False
+        self._changed()
+        try:
+            while waits():
+                if not self.goes_on(turn):
+                    raise ToolError(OVER)
+                if turn.not_now:
+                    raise ToolError(NOT_NOW)
+                if time.monotonic() > until:
+                    raise ToolError(NO_ANSWER)
+                await asyncio.sleep(LOOK_S)
+        finally:
+            turn.question = None
+            self._changed()
+
     def leave(self, step: dict[str, Any], outcome: Outcome | None) -> None:
         reply = outcome.reply if outcome is not None else {"ok": False, "error": "It was ended."}
         step["ok"] = reply["ok"]
         step["came"] = _short(reply["result"]) if reply["ok"] else str(reply["error"])[:KEPT]
         step["link"] = reply.get("link")
         step["s"] = round(time.monotonic() - step["began"], 1)
-        if self.turn is not None and self._ends_by_itself(step):
-            self.turn.stops = self._stops()  # it stopped the arm, and may say so
+        if self._ends_by_itself(step) and self._stops() > step["stops"]:
+            step["turn"].stops += 1  # its own one. Another one is of a person
         self._changed()
 
     def _ends_by_itself(self, step: dict[str, Any]) -> bool:
@@ -334,39 +510,73 @@ class Room:
     def _heard(self, message: dict[str, Any]) -> None:
         """KeyError, TypeError or ValueError when it is not what was agreed: the process ends."""
         kind, turn = message["type"], self.turn
-        if turn is None or message["id"] != turn.id:
+        if turn is None or message["id"] != turn.id or turn.over:
             return
         if kind == "text":
             seq, delta = message["seq"], message["delta"]
             if not _is_count(seq) or not isinstance(delta, str):
                 raise ValueError("a text")
+            turn.said += len(delta)
+            if turn.said > MOST_TEXT:
+                raise ValueError("a text without an end")
             self._put(turn, {"seq": seq, "kind": "text", "text": delta})
         elif kind == "reserve":
             n, usd = message["n"], message["usd"]
-            turn.reserved[n] = usd
-            self._note(turn, n, usd)
+            if n != turn.requests + 1 or n > REQUESTS or not spending.is_sum(usd):
+                raise ValueError("a request for money")
+            turn.requests = n
+            turn.open.add(n)
+            self._keep(self._allow(turn, n, usd))
         elif kind == "usage":
             usage = {name: message[name] for name in ("input", "cache_read", "cache_write")}
             usage["output"] = message["output"]
-            if not all(_is_count(count) for count in usage.values()):
+            if not all(_is_count(count) and count <= MOST_TOKENS for count in usage.values()):
                 raise ValueError("a usage")
-            turn.reserved.pop(message["n"])
-            self._note(turn, message["n"], spending.cost(turn.model, usage))
+            turn.open.remove(message["n"])
+            self._keep(self._settle(turn, message["n"], spending.cost(turn.model, usage)))
             turn.context = sum(usage.values()) or turn.context
         elif kind == "end":
             how, messages, error = message["how"], message["messages"], message.get("error")
             if how not in HOWS or not isinstance(messages, list):
                 raise ValueError("an end")
+            if not all(isinstance(one, dict) for one in messages):
+                raise ValueError("an end")
+            if isinstance(error, str) and self._process is not None:
+                error = self._process.hide(error)[:KEPT]
             self._finish(turn, how, error if isinstance(error, str) else None, messages)
         else:
             raise ValueError(f"unknown: {str(kind)[:40]}")
 
-    def _note(self, turn: Turn, n: int, usd: float) -> None:
-        try:
-            self.ledger.reserve(f"{turn.id}-{n}", usd)
-        except OSError as exc:  # what is not counted must not go on
-            log.warning("what the chat costs could not be noted: %s", exc)
-            self.stop()
+    async def _allow(self, turn: Turn, n: int, usd: float) -> None:
+        """Answer whether a request may go, when its cost is on the disk."""
+        why = "turn" if sum(turn.spent.values()) >= TURN_USD else None
+        async with self._paying:
+            if why is None:
+                try:
+                    limit = self.settings.monthly_usd
+                    name = f"{turn.id}-{n}"
+                    if await asyncio.to_thread(self.ledger.allow, name, usd, limit):
+                        turn.spent[n] = usd
+                    else:
+                        why = "month"
+                except OSError as exc:  # what is not counted must not go
+                    log.warning("what the chat costs could not be noted: %s", exc)
+                    why = "disk"
+        if why is not None:
+            turn.open.discard(n)
+        if self.turn is turn and self._process is not None:
+            self._process.send(type="allow", id=turn.id, n=n, ok=why is None, why=why)
+        self._changed()
+
+    async def _settle(self, turn: Turn, n: int, usd: float) -> None:
+        async with self._paying:
+            if n not in turn.spent:
+                return  # it was not allowed, and did not go
+            turn.spent[n] = usd
+            try:
+                await asyncio.to_thread(self.ledger.settle, f"{turn.id}-{n}", usd)
+            except OSError as exc:  # then the most stays, and the next one is not allowed
+                log.warning("what the chat did cost could not be noted: %s", exc)
         self._changed()
 
     # ------------------------------------------------------------------ inside
@@ -376,19 +586,22 @@ class Room:
         return [{name: tool[name] for name in wanted} for tool in self.registry.listed("act")]
 
     async def _running(self, agent_url: str, model: str) -> Process:
-        key = setup.api_key()
+        key = await asyncio.to_thread(setup.api_key)
         start = {"provider": "anthropic", "model": model, "key": key, "agent_url": agent_url}
         if (url := setup.provider_url()) is not None:
             start["base_url"] = url
-        if self._process is not None and self._started_with == start:
+        about = (start, self.settings.pictures)
+        if self._process is not None and self._started_with == about:
             return self._process
         self._drop()
+        command = await asyncio.to_thread(setup.command)
+        if command is None or key is None:
+            raise OSError("it is not installed, or its key is gone")
+        if self._closed:
+            raise OSError("the agent ends")
         secret = self.keys.open_panel(self.settings.pictures)
-        command = setup.command()
-        if command is None:
-            raise OSError("it is not installed")
         process = Process(command, start | {"agent_key": secret}, self._heard, self._gone)
-        self._process, self._started_with = process, start
+        self._process, self._started_with = process, about
         try:
             await process.open()
         except OSError:
@@ -400,6 +613,7 @@ class Room:
     def _drop(self) -> None:
         """The process and its key are of no use any more."""
         process, self._process = self._process, None
+        self._end_calls()
         self.keys.close_panel()
         if process is not None:
             process.kill()
@@ -420,11 +634,11 @@ class Room:
     async def _watch(self, turn: Turn) -> None:
         """Whoever stops the arm does not want the assistant to go on."""
         while self.turn is turn:
-            stopping = any(
+            own = sum(  # each of these stops the arm once
                 item["kind"] == "step" and item["ok"] is None and self._ends_by_itself(item)
                 for item in turn.items
             )
-            if not stopping and self._stops() > turn.stops:
+            if self._stops() > turn.stops + own:
                 self.stop()
                 return
             await asyncio.sleep(LOOK_S)
@@ -433,26 +647,43 @@ class Room:
         if self.turn is not turn or turn.over:
             return
         turn.over = True
-        self._keep(self._end(turn, how, error, messages))
+        self._end_calls()
+        self._ending = self._keep(self._end(turn, how, error, messages))
 
     async def _end(self, turn: Turn, how: How, error: str | None, messages: list[Any]) -> None:
-        await asyncio.to_thread(self._write, turn, how, error, messages)
-        if self.turn is turn:
+        async with self._paying:  # what it did cost was noted before
+            pass
+        try:
+            if not await asyncio.to_thread(self._write, turn, how, error, messages):
+                how, error = "failed", "unsaved"
+        finally:
             self.turn = None
             self.ended = {"chat": turn.chat, "turn": turn.id, "how": how, "error": error}
             self._changed()
 
-    def _write(self, turn: Turn, how: How, error: str | None, messages: list[Any]) -> None:
+    def _write(self, turn: Turn, how: How, error: str | None, messages: list[Any]) -> bool:
         about = {"items": turn.shown(), "messages": messages, "context": turn.context}
         try:
             self.chats.ended(turn.chat, turn.id, how=how, error=error, **about)
-        except (OSError, KeyError) as exc:
-            log.warning("a turn of the chat could not be saved: %s", exc)
+        except Exception as exc:  # also when it is something that cannot be written at all
+            log.warning("a turn of the chat could not be saved: %s", type(exc).__name__)
+            return False
+        return True
 
-    def _keep(self, work: Any) -> None:
+    def _keep(self, work: Any) -> asyncio.Task[Any]:
         task = asyncio.ensure_future(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
+
+
+def _training(job: Any) -> str:
+    try:
+        if not isinstance(job, str):
+            raise KeyError(job)
+        return training.RunStore().get(job)["id"]
+    except (KeyError, ValueError):
+        raise ValueError("There is no such training.") from None
 
 
 def _is_count(value: Any) -> bool:

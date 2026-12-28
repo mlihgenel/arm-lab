@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from armlab import evaluation, oscompat, training
 from armlab.assistant.data import NO_DATASET, NO_TRAINING, SAME_NAME, UNREADABLE, listed
-from armlab.assistant.registry import Answer, Tool, ToolError, caller
+from armlab.assistant.registry import Answer, Card, Tool, ToolError, caller
 from armlab.jobs import _file_lock, mask_paths
 
 if TYPE_CHECKING:
@@ -274,7 +274,7 @@ def tools(box: Proposals) -> list[Tool]:
     def told(row: Proposal, about: str) -> Answer:
         return Answer({"suggested": True, "next": NEXT}, link(row), note=about)
 
-    def training_(args: SuggestTraining) -> Answer:
+    def training_fields(args: SuggestTraining) -> dict[str, Any]:
         if args.dataset is None and args.continue_from is None:
             raise ToolError("Name a dataset, a training to go on from, or both.")
         fields: dict[str, Any] = {"steps": args.steps, "batch_size": args.batch_size}
@@ -287,6 +287,18 @@ def tools(box: Proposals) -> list[Tool]:
             fields["continue_from"] = run["id"]
         if args.dataset is not None:
             fields.update(of(dataset(args.dataset)))
+        return fields
+
+    def card(args: SuggestTraining) -> Card:
+        fields = {"dataset": None, "dataset_id": None, "size": None, "continue_from": None}
+        fields |= training_fields(args)
+        if fields["size"] is not None:
+            fields["size"] = list(fields["size"])
+        what = f'on "{args.dataset}"' if args.dataset else f"{args.continue_from} for longer"
+        return Card("training", f"Train {what}", {**fields, "reason": _plain(args.reason)})
+
+    def training_(args: SuggestTraining) -> Answer:
+        fields = training_fields(args)
         about = args.dataset or args.continue_from
         return told(box.add("training", args.reason, **fields), f"{about}, {args.steps} steps")
 
@@ -330,8 +342,10 @@ def tools(box: Proposals) -> list[Tool]:
             note=f"{args.dataset}, {len(wanted)} labels",
         )
 
-    def suggest(name: str, about: str, args: type[BaseModel], run: Callable) -> Tool:
-        return Tool(name, about, args, "act", run, read_only=False)
+    def suggest(
+        name: str, about: str, args: type[BaseModel], run: Callable, card: Callable | None = None
+    ) -> Tool:
+        return Tool(name, about, args, "act", run, read_only=False, card=card)
 
     return [
         suggest(
@@ -341,6 +355,7 @@ def tools(box: Proposals) -> list[Tool]:
             "A newer suggestion about the same data takes the place of yours before.",
             SuggestTraining,
             training_,
+            card,
         ),
         suggest(
             "propose_episode_review",

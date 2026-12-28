@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from armlab.assistant import episodes
 from armlab.assistant.room import Refused, Room
 
 PAUSE_S = 0.1  # between two messages
@@ -41,7 +42,7 @@ def add_routes(
 
     @app.get("/api/chat")
     async def chat_state() -> JSONResponse:
-        return reply(room.state())
+        return reply(await room.state())
 
     @app.get("/api/chat/list")
     async def chat_list() -> JSONResponse:
@@ -61,20 +62,36 @@ def add_routes(
         room.stop()
         return reply({"ok": True})
 
+    @app.post("/api/chat/answer")
+    async def chat_answer(request: Request) -> JSONResponse:
+        async def work() -> dict[str, Any]:
+            room.answer((await read(request)).get("answer"))
+            return {}
+
+        return await carried_out(work())
+
+    @app.post("/api/chat/{chat_id}/cards/{card_id}")
+    async def chat_card(chat_id: str, card_id: str, request: Request) -> JSONResponse:
+        async def work() -> dict[str, Any]:
+            body = await read(request)
+            episodes.port.set(request.scope["server"][1])
+            return await room.decide(chat_id, card_id, body.get("outcome"), body.get("job"))
+
+        return await carried_out(work())
+
     @app.post("/api/chat/settings")
     async def chat_settings(request: Request) -> JSONResponse:
         async def work() -> dict[str, Any]:
             await room.change(await read(request))
-            return room.state()
+            return await room.state()
 
         return await carried_out(work())
 
     @app.get("/api/chat/{chat_id}")
-    async def chat_read(chat_id: str) -> JSONResponse:
+    async def chat_read(chat_id: str, request: Request) -> JSONResponse:
         async def work() -> dict[str, Any]:
-            chat = await asyncio.to_thread(room.chats.read, chat_id)
-            about = {"id": chat.id, "title": chat.title, "model": chat.model}
-            return {**about, "turns": chat.turns, "cards": chat.cards}
+            episodes.port.set(request.scope["server"][1])
+            return await room.read(chat_id)
 
         return await carried_out(work())
 
@@ -108,7 +125,7 @@ async def serve_chat(ws: WebSocket, room: Room, allowed: Callable[[], bool]) -> 
             waiting.cancel()
             if waiting in done:
                 changed.clear()
-                await ws.send_json(room.state())
+                await ws.send_json(await room.state())
                 await asyncio.sleep(PAUSE_S)
         if not reading.done():
             await ws.close(code=1008)

@@ -6,12 +6,13 @@ can be active at a time."""
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.assistant import episodes
-from armlab.assistant.registry import Answer, Tool, ToolError
+from armlab.assistant.registry import Answer, Card, Tool, ToolError
 from armlab.jobs import ACTIVE
 from armlab.jobs.manager import JobManager, Refused
 from armlab.jobs.sim_exam import MAX_MODELS, MAX_PLACES
@@ -46,7 +47,7 @@ class Exam(_Args):
 def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
     testing = threading.Lock()
 
-    def model_exam(args: Exam) -> Answer:
+    def start(args: Exam, begin: bool) -> dict[str, Any]:
         if jobs is None:
             raise ToolError(episodes.NO_JOBS)
         with testing:
@@ -60,7 +61,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     "Wait for it with job_read before starting another."
                 )
             try:
-                record = simexam.start(
+                return simexam.start(
                     runtime,
                     jobs,
                     episodes.port.get(),
@@ -68,6 +69,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     scene=args.scene,
                     places=args.places,
                     final=False,
+                    begin=begin,
                 )
             except KeyError as exc:
                 missing = "model" if str(exc.args[0]).startswith("model ") else "item"
@@ -76,6 +78,15 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                 simexam.Missing, ValueError, OSError, Refused, RuntimeConflict
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
+
+    def card(args: Exam) -> Card:
+        body = args.model_dump(mode="json")
+        body["scene_revision"] = episodes.scene_now(start(args, begin=False))
+        many = "a model" if len(args.models) == 1 else "2 models"
+        return Card("exam", f'Test {many} on "{args.scene}"', body)
+
+    def model_exam(args: Exam) -> Answer:
+        record = start(args, begin=True)
         return Answer(
             {
                 "job": record["id"],
@@ -100,5 +111,6 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             "act",
             model_exam,
             read_only=False,
+            card=card,
         ),
     ]

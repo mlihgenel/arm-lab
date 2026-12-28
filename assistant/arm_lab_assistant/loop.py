@@ -1,9 +1,11 @@
 """One turn of the chat: the model, its tools, what it costs, and Stop."""
 
+import asyncio
 import base64
-import json
 import os
+import sys
 import threading
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -36,8 +38,8 @@ KINDS = {
 Emit = Callable[..., None]
 
 
-class NoMoney(Exception):
-    """``str``: which limit it is."""
+class NoMoney(anthropic.AnthropicError):
+    """``str``: which limit it is. An error of its own kind is not tried again by the client."""
 
 
 def pack(value: Any) -> Any:
@@ -64,6 +66,20 @@ class Model(AnthropicModel):
     def for_turn(self, turn: "Turn") -> None:
         self._turn = turn
 
+    async def before(self, request: httpx2.Request) -> None:
+        """In front of everything that goes to the provider, also when the client tries again."""
+
+        async def look(event: str, info: dict[str, Any]) -> None:
+            if event.endswith(("connect_tcp.failed", "start_tls.failed")):
+                self._turn.paid({})  # it never went
+
+        request.extensions["trace"] = look
+        await self._turn.pay(len(request.content))
+
+    async def after(self, response: httpx2.Response) -> None:
+        if not response.is_success:
+            self._turn.paid({})  # a request that was refused costs nothing
+
     def _request_with_drop_block(self, request: dict[str, Any]) -> None:
         return None  # Strands would ask again without the thinking and tell nobody
 
@@ -71,7 +87,6 @@ class Model(AnthropicModel):
         request = super().format_request(*args, **kwargs)
         for tool in request.get("tools") or []:  # Strands adds fields to the schemas
             tool["input_schema"] = self._turn.schemas[tool["name"]]
-        self._turn.pay(request)
         return request
 
     def format_chunk(self, event: dict[str, Any]) -> Any:
@@ -88,37 +103,48 @@ class Turn:
         self.schemas = {tool["name"]: tool["input_schema"] for tool in message["tools"]}
         self.stop = threading.Event()
         self._seq = self._requests = 0
-        self._cost = 0.0  # of the requests whose answer came
-        self._open = 0.0  # of one whose answer did not come yet
+        self._answer: asyncio.Future[str | None] | None = None  # to the last request for money
+        self._open = False  # what the last request cost is not known yet
 
     def number(self) -> int:
         self._seq += 1
         return self._seq
 
-    def pay(self, request: dict[str, Any]) -> None:
-        """Before it goes, as if nothing were kept from before and the answer were the longest."""
-        if self._cost >= self._limits["usd"]:
-            raise NoMoney("turn")
-        size = len(json.dumps(request, ensure_ascii=False, default=str).encode("utf-8"))
-        tokens = size / BYTES_PER_TOKEN
+    async def pay(self, size: int) -> None:
+        """Wait until the agent has noted the most that a request of so many bytes can cost: as if
+        nothing were kept from before and the answer were the longest."""
         dearest = max(self._prices["input"], self._prices["cache_write"])
-        most = (tokens * dearest + request["max_tokens"] * self._prices["output"]) / 1e6
-        if self._cost + self._open + most > self._limits["left"]:
-            raise NoMoney("month")
+        most = (size / BYTES_PER_TOKEN * dearest + MAX_TOKENS * self._prices["output"]) / 1e6
         self._requests += 1
-        self._open += most
+        self._open = True
+        self._answer = asyncio.get_running_loop().create_future()
         self._emit(type="reserve", id=self.id, n=self._requests, usd=most)
+        try:
+            why = await self._answer
+        except asyncio.CancelledError:
+            self.paid({})
+            raise
+        if why is not None:
+            self._open = False
+            raise NoMoney(why)
+
+    def allowed(self, n: int, ok: bool, why: str | None) -> None:
+        if n == self._requests and self._answer is not None and not self._answer.done():
+            self._answer.set_result(None if ok else str(why))
 
     def paid(self, usage: dict[str, Any]) -> None:
+        if not self._open:
+            return
+        self._open = False
         counts = {kind: usage.get(name) or 0 for kind, name in KINDS.items()}
-        self._cost += sum(self._prices[kind] * count for kind, count in counts.items()) / 1e6
-        self._open = 0.0
         self._emit(type="usage", id=self.id, n=self._requests, **counts)
 
     async def run(self, model: Model, agent: Agent) -> None:
         how, error, messages = "failed", None, []
         try:
             how, error, messages = await self._run(model, agent)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc(file=sys.stderr)  # the next turn may work
         finally:
             about = {} if error is None else {"error": error}
             self._emit(type="end", id=self.id, how=how, messages=pack(messages), **about)
@@ -129,7 +155,9 @@ class Turn:
         model.for_turn(self)
         loop = Loop(
             model=model,
-            tools=[LabTool(row, agent, self.stop, self.number) for row in message["tools"]],
+            tools=[
+                LabTool(row, agent, self.id, self.stop, self.number) for row in message["tools"]
+            ],
             system_prompt=message["system"],
             messages=before,
             callback_handler=None,
@@ -164,8 +192,6 @@ class Turn:
             cause = cause.__cause__ or cause.__context__
         if isinstance(cause, NoMoney):
             return "limit", str(cause)
-        if isinstance(cause, anthropic.APIStatusError):
-            self.paid({})  # a request that was refused costs nothing
         if isinstance(exc, MaxTokensReachedException):
             return "limit", "length"
         if isinstance(exc, ContextWindowOverflowException):
@@ -185,23 +211,25 @@ class Turn:
             return "provider", "busy"
         if isinstance(cause, anthropic.APIConnectionError):
             return "provider", "unreachable"
-        raise exc
+        traceback.print_exception(exc, file=sys.stderr)
+        return "failed", None
 
 
 def make_model(start: dict[str, Any]) -> Model:
     if start["provider"] != "anthropic":
         raise ValueError(f"unknown provider {start['provider']}")
-    args = {
-        "api_key": start["key"],
-        "max_retries": 2,
-        "timeout": httpx2.Timeout(SILENT_S, connect=10),
-    }
+    timeout = httpx2.Timeout(SILENT_S, connect=10)
+    # A proxy of the person is used: without it some of them reach no provider.
+    client = anthropic.DefaultAsyncHttpxClient(follow_redirects=False, timeout=timeout)
+    args = {"api_key": start["key"], "max_retries": 2, "timeout": timeout, "http_client": client}
     if start.get("base_url"):
         args["base_url"] = start["base_url"]
-    return Model(
+    model = Model(
         client_args=args,
         model_id=start["model"],
         max_tokens=MAX_TOKENS,
         cache_config=CacheConfig(system_prompt_ttl=True),
         params={"output_config": {"effort": "medium"}},
     )
+    client.event_hooks = {"request": [model.before], "response": [model.after]}
+    return model

@@ -41,9 +41,11 @@ def start(
     variation: str = "all",
     seed: int | None = None,
     area: Area | None = None,
+    begin: bool = True,
 ) -> dict[str, Any]:
-    """The record of the job. ``ValueError``: this cannot be made; ``Refused``: not now, or not
-    under this name. ``port``: where this agent listens."""
+    """The record of the job; without ``begin`` only what it would be given. ``ValueError``: this
+    cannot be made; ``Refused``: not now, or not under this name. ``port``: where this agent
+    listens."""
     if problem := sim_generate.unavailable():
         raise Missing(problem)
     file = None
@@ -89,4 +91,4 @@ def start(
                     f'There is a dataset "{name}" already. "{_free(root, name)}" is free.'
                 ) from None
             raise
-        return jobs.submit("sim_generate", name, params)
+        return jobs.submit("sim_generate", name, params) if begin else params

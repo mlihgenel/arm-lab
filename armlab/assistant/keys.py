@@ -83,6 +83,9 @@ class KeyStore:
         self._panel = (_digest(secret), key)
         return secret
 
+    def panel(self) -> Key | None:
+        return None if self._panel is None else self._panel[1]
+
     def close_panel(self) -> None:
         self._panel = None
 

@@ -12,6 +12,7 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -23,7 +24,7 @@ log = logging.getLogger(__name__)
 VERSION = 1
 TITLE = 60
 How = Literal["done", "cancelled", "limit", "refused", "key", "provider", "history", "failed"]
-Outcome = Literal["started", "declined"]
+Outcome = Literal["started", "declined", "changed"]  # of a card
 
 
 @dataclass
@@ -36,7 +37,15 @@ class Chat:
     messages: list[dict[str, Any]] = field(default_factory=list)
     turns: list[dict[str, Any]] = field(default_factory=list)
     cards: dict[str, dict[str, Any]] = field(default_factory=dict)
+    told: set[str] = field(default_factory=set)  # cards whose outcome stands in ``messages``
+    over: set[str] = field(default_factory=set)  # turns whose end was read
     context: int = 0  # tokens that the next request brings along at least
+
+    @property
+    def news(self) -> list[dict[str, Any]]:
+        """Decided cards of which the model has not heard yet."""
+        cards = self.cards.values()
+        return [card for card in cards if card["outcome"] and card["id"] not in self.told]
 
     @property
     def title(self) -> str:
@@ -56,8 +65,13 @@ class Chats:
             append_line(self._file(made), {**head, "system": system, "tools": tools})
         return made
 
-    def said(self, chat: str, turn: str, text: str) -> None:
-        self._add(chat, {"kind": "said", "turn": turn, "text": text})
+    def said(self, chat: str, turn: str, text: str, told: Iterable[str] = ()) -> None:
+        """``told``: the cards whose outcome goes along with it."""
+        self._add(chat, {"kind": "said", "turn": turn, "text": text, "told": list(told)})
+
+    def asked(self, chat: str, turn: str, card: dict[str, Any]) -> None:
+        """At once, and not with the end of the turn: a person can decide before that."""
+        self._add(chat, {"kind": "card", "turn": turn, "card": card})
 
     def ended(
         self,
@@ -142,18 +156,36 @@ class Chats:
 
 
 def _take(chat: Chat, row: dict[str, Any]) -> None:
-    if row["kind"] == "said":
-        turn = {"id": row["turn"], "text": row["text"], "t": row["t"]}
-        chat.turns.append(
-            {**turn, "how": "failed", "error": None, "items": []}
-        )  # until its end is read
-    elif row["kind"] == "ended":
-        turn = next(turn for turn in reversed(chat.turns) if turn["id"] == row["turn"])
-        turn.update(how=row["how"], error=row["error"], items=row["items"])
-        chat.messages.extend(row["messages"])
-        chat.context = row["context"] or chat.context
-        for item in row["items"]:
-            if card := item.get("card"):
-                chat.cards[card["id"]] = card | {"outcome": None, "job": None, "turn": turn["id"]}
-    elif row["kind"] == "decided":
-        chat.cards[row["card"]].update(outcome=row["outcome"], job=row["job"], decided_at=row["t"])
+    """All of a line or, with KeyError, TypeError or ValueError, nothing of it."""
+    kind = row["kind"]
+    if kind == "said":
+        turn = {"id": row["turn"], "text": _is(str, row["text"]), "t": row["t"]}
+        turn["told"] = _is(list, row["told"])
+        # Until its end is read:
+        chat.turns.append({**turn, "how": "failed", "error": None, "items": []})
+    elif kind == "ended":
+        found = [turn for turn in chat.turns if turn["id"] == row["turn"]]
+        if not found or row["turn"] in chat.over:
+            raise ValueError("an end that belongs to nothing")
+        end = {"how": row["how"], "error": row["error"], "items": _is(list, row["items"])}
+        messages, context = _is(list, row["messages"]), _is(int, row["context"])
+        for message in messages:
+            _is(dict, message)
+        chat.over.add(row["turn"])
+        found[-1].update(end)
+        chat.messages.extend(messages)
+        chat.context = context or chat.context
+        if messages:
+            chat.told.update(found[-1]["told"])
+    elif kind == "card":
+        card = row["card"]
+        chat.cards[card["id"]] = card | {"outcome": None, "job": None, "turn": row["turn"]}
+    elif kind == "decided":
+        about = {"outcome": row["outcome"], "job": row["job"], "decided_at": row["t"]}
+        chat.cards[row["card"]].update(about)
+
+
+def _is(kind: type, value: Any) -> Any:
+    if not isinstance(value, kind):
+        raise TypeError(f"not a {kind.__name__}")
+    return value

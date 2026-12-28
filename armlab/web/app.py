@@ -377,9 +377,11 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check", "clips", "dataset_summary", "assistant"):
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
+        if (assistant := getattr(app.state, "assistant", None)) is not None:
+            await assistant.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()

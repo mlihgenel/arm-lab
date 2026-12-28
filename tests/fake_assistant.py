@@ -3,6 +3,7 @@ dependency. What it does depends on the text of the person. ``FAKE_LOG`` gets wh
 
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -10,6 +11,7 @@ import urllib.error
 import urllib.request
 
 out = threading.Lock()
+allowed = queue.Queue()
 cancelled = threading.Event()
 
 
@@ -24,8 +26,8 @@ def note(**message):
         file.write(json.dumps(message) + "\n")
 
 
-def call(start, name, arguments, step, seq):
-    body = {"name": name, "arguments": arguments, "step": step, "seq": seq}
+def call(start, turn, name, arguments, seq):
+    body = {"name": name, "arguments": arguments, "turn": turn, "seq": seq}
     headers = {"authorization": f"Bearer {start['agent_key']}", "content-type": "application/json"}
     url = start["agent_url"] + "/api/assistant/call"
     request = urllib.request.Request(url, json.dumps(body).encode(), headers)
@@ -44,7 +46,29 @@ def turn(start, asked):
     text, me = asked["text"], {"id": asked["id"]}
     words = text.split("\n")[-1].split(" ", 2)
     new = [message("user", text)]
-    emit(type="reserve", n=1, usd=0.25, **me)
+    emit(type="reserve", n=1, usd=float(words[1]) if words[0] == "PAY" else 0.25, **me)
+    answer = allowed.get(timeout=20)
+    note(allowed=answer)
+    if not answer["ok"]:
+        return emit(type="end", how="limit", error=answer["why"], messages=[], **me)
+    if words[0] == "LIE":
+        lies = {
+            "again": {"type": "reserve", "n": 1, "usd": 0},
+            "huge": {"type": "usage", "n": 1, "input": 10**400, "cache_read": 0}
+            | {"cache_write": 0, "output": 0},
+            "unasked": {"type": "usage", "n": 7, "input": 0, "cache_read": 0}
+            | {"cache_write": 0, "output": 0},
+            "secret": {"type": "usage", "n": start["agent_key"], "input": 0, "cache_read": 0}
+            | {"cache_write": 0, "output": 0},
+        }
+        emit(**me, **lies[words[1]])
+        time.sleep(30)
+    if words[0] == "HALF":
+        half = {"role": "assistant", "content": [{"text": "\ud800"}]}
+        return emit(type="end", how="done", messages=[*new, half], **me)
+    if words[0] == "ECHO":
+        why = f"{start['key']} and {start['agent_key']} are wrong"
+        return emit(type="end", how="provider", error=why, messages=[], **me)
     if words[0] == "DIE":
         os._exit(3)
     if words[0] == "NOISE":
@@ -56,9 +80,15 @@ def turn(start, asked):
     seq = 1
     if words[0] == "CALL":
         emit(type="text", seq=1, delta="I look. ", **me)
-        reply = call(start, words[1], json.loads(words[2]), "toolu_1", 2)
+        reply = call(start, asked["id"], words[1], json.loads(words[2]), 2)
         note(reply=reply)
+        if cancelled.is_set():
+            return emit(type="end", how="cancelled", messages=new, **me)
         seq = 3
+    if words[0] == "THEN":  # calls a tool and goes on talking
+        call(start, asked["id"], words[1], json.loads(words[2]), 1)
+        cancelled.wait(20)
+        return emit(type="end", how="cancelled", messages=new, **me)
     if words[0] in ("WAIT", "DEAF"):
         emit(type="text", seq=1, delta="Working", **me)
         cancelled.wait(20 if words[0] == "WAIT" else 0) or time.sleep(20)
@@ -78,6 +108,9 @@ for line in sys.stdin:
     note(got=got)
     if got["type"] == "turn":
         cancelled.clear()
+        allowed.queue.clear()
         threading.Thread(target=turn, args=(start, got), daemon=True).start()
+    elif got["type"] == "allow":
+        allowed.put(got)
     elif got["type"] == "cancel":
         cancelled.set()

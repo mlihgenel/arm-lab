@@ -10,9 +10,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
-from armlab.assistant.registry import Answer, Tool, ToolError
+from armlab.assistant.registry import Answer, Card, Tool, ToolError
 from armlab.jobs import ACTIVE, DatasetBusy, mask_job
 from armlab.jobs.manager import JobManager, Refused
+from armlab.sim import scenefile
 from armlab.sim.scenebuild import Area
 from armlab.web import simepisodes
 
@@ -67,10 +68,16 @@ class Job(_Args):
     job: str = Field(description="As episodes_generate gave it.")
 
 
+def scene_now(params: dict[str, Any]) -> str | None:
+    """The revision of the scene that a job would be given; None: a built-in one."""
+    file = params["file"]
+    return None if file is None else scenefile.revision(scenefile.validate(file))
+
+
 def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
     making = threading.Lock()
 
-    def make(args: Make) -> Answer:
+    def start(args: Make, begin: bool) -> dict[str, Any]:
         if jobs is None:
             raise ToolError(NO_JOBS)
         area = None if args.area is None else Area(args.area.x, args.area.y)
@@ -89,7 +96,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     "Wait for it with job_read before starting another."
                 )
             try:
-                record = simepisodes.start(
+                return simepisodes.start(
                     runtime,
                     jobs,
                     port.get(),
@@ -98,11 +105,20 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     episodes=args.episodes,
                     variation=args.variation,
                     area=area,
+                    begin=begin,
                 )
             except (
                 simepisodes.Missing, ValueError, OSError, Refused, DatasetBusy, RuntimeConflict
             ) as exc:  # fmt: skip
                 raise ToolError(str(exc)) from None
+
+    def card(args: Make) -> Card:
+        body = args.model_dump(mode="json")
+        body["scene_revision"] = scene_now(start(args, begin=False))
+        return Card("episodes", f'Make {args.episodes} episodes of "{args.scene}"', body)
+
+    def make(args: Make) -> Answer:
+        record = start(args, begin=True)
         return Answer(
             {"job": record["id"], "episodes": args.episodes, "note": NOTE},
             link=f"/#/activity/{record['id']}",
@@ -166,6 +182,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
             "act",
             make,
             read_only=False,
+            card=card,
         ),
         Tool(
             "job_read",

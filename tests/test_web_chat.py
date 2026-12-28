@@ -1,5 +1,6 @@
 """The chat of the panel, through its addresses, with a process that stands in for the assistant."""
 
+import asyncio
 import json
 import os
 import sys
@@ -43,7 +44,8 @@ class Lab:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.worker, self.sessions = Worker(), PanelSessions()
-        self.app = create_app(self.worker, sessions=self.sessions, jobs=JobManager())
+        self.manager = JobManager()
+        self.app = create_app(self.worker, sessions=self.sessions, jobs=self.manager)
         self.assistant = self.app.state.assistant
         self.server = uvicorn.Server(uvicorn.Config(self.app, port=0, log_level="error"))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
@@ -97,6 +99,9 @@ class Lab:
         lines = (self.folder / "seen.jsonl").read_text().splitlines()
         return [row[what] for row in map(json.loads, lines) if what in row]
 
+    def turns(self):
+        return [line for line in self.seen("got") if line["type"] == "turn"]
+
     def close(self):
         self.panel.close()
         self.server.should_exit = True
@@ -136,11 +141,11 @@ def test_a_message_is_answered_and_kept(lab):
 def test_the_next_message_brings_the_whole_chat_with_its_first_rules(lab):
     first = lab.ask("one")
     lab.ask("two", first["id"])
-    before, after = lab.seen("got")
+    before, after = lab.turns()
     assert before["messages"] == [] and [len(m["content"]) for m in after["messages"]] == [1, 1]
     assert (before["system"], before["tools"]) == (after["system"], after["tools"])
     assert before["tools"][0].keys() == {"name", "description", "input_schema"}
-    assert before["limits"] == {"steps": 12, "usd": 0.5, "left": 10.0}
+    assert before["limits"] == {"steps": 12}
     assert len(lab.seen("start")) == 1, "one process serves them all"
 
 
@@ -179,7 +184,7 @@ def test_its_key_works_only_while_a_turn_goes_on(lab):
     lab.ask("Hello")
     [start] = lab.seen("start")
     headers = {"Authorization": f"Bearer {start['agent_key']}"}
-    body = {"name": "arm_status", "arguments": {}, "step": "x", "seq": 1}
+    body = {"name": "arm_status", "arguments": {}, "turn": lab.turns()[0]["id"], "seq": 1}
     reply = httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body)
     assert reply.status_code == 409
 
@@ -212,13 +217,13 @@ def test_the_word_stop_stops_the_arm_and_asks_nobody(lab, word):
     assert lab.say(word, chat).json() == {"ok": True, "stopped": True, "chat": chat}
     assert [name for name, _ in lab.worker.calls] == ["request_stop"]
     lab.until_done()
-    assert len(lab.seen("got")) == 2, "the turn and its end, but not the word"
+    assert [turn["text"] for turn in lab.turns()] == ["WAIT"], "the word went to nobody"
 
 
 @pytest.mark.parametrize("text", ["eğitim neden durdu?", "stop the training", "dur bakalım"])
 def test_a_sentence_about_stopping_is_a_question(lab, text):
     lab.ask(text)
-    assert lab.worker.calls == [] and lab.seen("got")[0]["text"] == text
+    assert lab.worker.calls == [] and lab.turns()[0]["text"] == text
 
 
 def test_a_stop_of_the_arm_ends_the_turn_too(lab):
@@ -244,7 +249,7 @@ def test_a_process_that_breaks_ends_the_turn_and_the_next_one_works(lab, text):
     assert lab.now()["month"]["used"] == pytest.approx(0.25)
     assert lab.ask("Hello", chat["id"])["turns"][1]["how"] == "done"
     assert lab.seen("start")[1]["agent_key"] != old
-    assert lab.seen("got")[-1]["messages"] == []
+    assert lab.turns()[-1]["messages"] == []
 
 
 def test_a_process_that_does_not_listen_is_ended(lab, monkeypatch):
@@ -258,13 +263,12 @@ def test_a_process_that_does_not_listen_is_ended(lab, monkeypatch):
 
 def test_nothing_is_asked_when_the_month_is_used_up(lab):
     assert lab.post("/api/chat/settings", monthly_usd=1).status_code == 200
-    lab.assistant.room.ledger.reserve("earlier", 1.0)
+    lab.assistant.room.ledger.allow("earlier", 1.0, 1.0)
     reply = lab.say("Hello")
     assert (reply.status_code, reply.json()["code"]) == (409, "month")
     assert not (lab.folder / "seen.jsonl").exists()
     assert lab.post("/api/chat/settings", monthly_usd=2).status_code == 200
     lab.ask("Hello")
-    assert lab.seen("got")[0]["limits"]["left"] == pytest.approx(1.0)
 
 
 def test_settings_are_checked_and_kept(lab, place):
@@ -445,3 +449,203 @@ def test_a_stranger_gets_no_socket(lab):
     ) as socket:
         assert json.loads(socket.recv(timeout=5))["setup"] == "ready"
     assert os.environ["ANTHROPIC_API_KEY"] == KEY
+
+
+# ------------------------------------------------------------------ what it costs
+
+
+def test_no_request_goes_before_it_is_noted(lab, monkeypatch):
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("armlab.assistant.spending.append_line", full)
+    lab.say("Hello")
+    lab.until_done()
+    [answer] = lab.seen("allowed")
+    assert (answer["ok"], answer["why"]) == (False, "disk")
+
+
+def test_a_request_that_would_pass_the_month_is_not_allowed(lab):
+    lab.post("/api/chat/settings", monthly_usd=1)
+    [turn] = lab.ask("PAY 1.5")["turns"]
+    assert (turn["how"], turn["error"]) == ("limit", "month")
+    assert lab.now()["month"]["used"] == 0
+
+
+def test_a_limit_that_is_lowered_counts_for_the_turn_that_goes_on(lab, monkeypatch):
+    allow, lowered = lab.assistant.room.ledger.allow, []
+
+    def later(name, usd, limit):
+        lowered.append(limit)
+        return allow(name, usd, limit)
+
+    monkeypatch.setattr(lab.assistant.room.ledger, "allow", later)
+    lab.ask("Hello")
+    lab.post("/api/chat/settings", monthly_usd=3)
+    lab.ask("Hello")
+    assert lowered == [10, 3]
+
+
+@pytest.mark.parametrize("lie", ["again", "huge", "unasked", "secret"])
+def test_a_process_that_reports_nonsense_is_ended(lab, lie, caplog):
+    [turn] = lab.ask(f"LIE {lie}")["turns"]
+    assert turn["how"] == "failed"
+    assert lab.now()["month"]["used"] == pytest.approx(0.25), "the most stays"
+    assert lab.seen("start")[0]["agent_key"] not in caplog.text
+    assert lab.ask("Hello")["turns"][0]["how"] == "done"
+
+
+def test_a_provider_that_repeats_the_key_does_not_put_it_into_the_chat(lab):
+    [turn] = lab.ask("ECHO")["turns"]
+    assert turn["how"] == "provider" and "are wrong" in turn["error"]
+    [start] = lab.seen("start")
+    kept = "".join(f.read_text() for f in (lab.folder / "state").rglob("*") if f.is_file())
+    for secret in (KEY, start["agent_key"]):
+        assert secret not in json.dumps(turn) + lab.get("/api/chat").text + kept
+
+
+# ------------------------------------------------------------------ nobody waits for the disk
+
+
+def test_stop_does_not_wait_while_the_disk_is_slow(lab, monkeypatch):
+    began = threading.Event()
+
+    def slow(*args):
+        began.set()
+        time.sleep(2)
+
+    monkeypatch.setattr("armlab.assistant.spending.append_line", slow)
+    lab.say("Hello")
+    assert began.wait(5)
+    asked = time.monotonic()
+    assert lab.post("/api/estop").status_code == 200
+    assert lab.get("/api/chat").status_code == 200
+    assert time.monotonic() - asked < 0.5
+    lab.until_done()
+
+
+def test_the_panel_does_not_read_the_key_file_in_the_event_loop(lab, monkeypatch):
+    threads, state = [], setup.state
+
+    def noted():
+        threads.append(threading.current_thread())
+        return state()
+
+    monkeypatch.setattr(setup, "state", noted)
+    lab.now()
+    lab.ask("Hello")
+    assert threads and lab.thread not in threads
+
+
+# ------------------------------------------------------------------ two things at once
+
+
+def test_a_message_while_pictures_are_switched_off_does_not_see_them(lab, monkeypatch):
+    lab.post("/api/chat/settings", pictures=True)
+    lab.ask("Hello")
+    writing, go_on = threading.Event(), threading.Event()
+    real = oscompat.atomic_write_text
+
+    def slow(*args, **kwargs):
+        writing.set()
+        go_on.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(oscompat, "atomic_write_text", slow)
+
+    def switch_off():
+        with httpx.Client(base_url=lab.url, cookies=lab.panel.cookies, trust_env=False) as client:
+            client.post("/api/chat/settings", headers=lab.tab, json={"pictures": False})
+
+    thread = threading.Thread(target=switch_off)
+    thread.start()
+    assert writing.wait(5)
+    said = lab.say("Hello")
+    go_on.set()
+    thread.join(10)
+    lab.until_done()
+    assert said.status_code == 409
+    lab.ask("Hello")
+    newest = lab.seen("start")[-1]["agent_key"]
+    assert lab.assistant.keys.find(newest).pictures is False
+
+
+def test_an_end_that_cannot_be_kept_does_not_block_the_chat(lab, monkeypatch):
+    lab.say("HALF")
+    now = lab.until_done()
+    assert (now["ended"]["how"], now["ended"]["error"]) == ("failed", "unsaved")
+    assert lab.ask("Hello")["turns"][0]["how"] == "done"
+
+
+def test_a_call_of_an_earlier_turn_is_not_carried_out(lab):
+    chat = lab.ask("Hello")["id"]
+    [first], [start] = lab.turns(), lab.seen("start")
+    lab.say("WAIT", chat)
+    headers = {"Authorization": f"Bearer {start['agent_key']}"}
+    for turn in (first["id"], None):
+        body = {"name": "arm_status", "arguments": {}, "turn": turn, "seq": 1}
+        reply = httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body)
+        assert reply.status_code == 409
+    lab.post("/api/chat/stop")
+    lab.until_done()
+
+
+def test_stop_ends_what_moves_even_when_the_process_is_deaf(lab, monkeypatch):
+    monkeypatch.setattr(rooms, "CANCEL_S", 3.0)
+    began, ended = threading.Event(), []
+
+    async def wave(args):
+        began.set()
+        try:
+            await asyncio.sleep(20)
+        finally:
+            ended.append(time.monotonic())
+
+    lab.assistant.registry.tools["wave"] = Tool("wave", "", NoArgs, "act", wave, moves=True)
+    lab.say("THEN wave {}")
+    assert began.wait(5)
+    asked = time.monotonic()
+    lab.post("/api/chat/stop")
+    while not ended and time.monotonic() - asked < 2:
+        time.sleep(0.01)
+    assert ended and ended[0] - asked < 0.5
+    lab.until_done()
+
+
+def test_a_stop_of_a_person_just_before_the_assistants_own_one_is_done(lab, monkeypatch):
+    """Too short for anybody to look in between."""
+    monkeypatch.setattr(rooms, "LOOK_S", 0.5)
+
+    async def stop(args):
+        lab.worker.stops += 2
+        return Answer({})
+
+    tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
+    lab.assistant.registry.tools["arm_stop"] = tool
+    chat = lab.say("THEN arm_stop {}").json()["chat"]
+    lab.until_done(3)
+    assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["how"] == "cancelled"
+
+
+def test_a_person_who_stops_together_with_the_assistant_is_heard(lab, monkeypatch):
+    """Both stop the arm; only one of the two is the assistant's own."""
+    began, go_on = threading.Event(), threading.Event()
+
+    async def stop(args):
+        lab.worker.stops += 1
+        began.set()
+        while not go_on.is_set():
+            await asyncio.sleep(0.01)
+        return Answer({})
+
+    tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
+    lab.assistant.registry.tools["arm_stop"] = tool
+    chat = lab.say("CALL arm_stop {}").json()["chat"]
+    assert began.wait(5)
+    lab.worker.stops += 1
+    until = time.monotonic() + 2
+    while (turn := lab.now()["turn"]) and not turn["stopping"] and time.monotonic() < until:
+        time.sleep(0.02)
+    go_on.set()
+    lab.until_done()
+    assert lab.get(f"/api/chat/{chat}").json()["turns"][0]["how"] == "cancelled"

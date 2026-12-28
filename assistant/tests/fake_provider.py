@@ -12,6 +12,9 @@ depends on words in the last message of the person:
   CUT         reaches max_tokens
   REFUSE, 401, 429, 500, CREDIT
   LATER500    calls a tool, and then the provider fails
+  ONCE429     is refused the first time
+  BREAK       begins an answer and closes the connection
+  MOVED       sends to another address
 
 Run it alone for the panel tests: python fake_provider.py <port>"""
 
@@ -76,6 +79,14 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         self.server.requests.append(body)
         said, messages = asked(body), body["messages"]
+        if "MOVED" in said:
+            self.send_response(307)
+            self.send_header("location", self.server.elsewhere)
+            return self.end_headers()
+        if "ONCE429" in said:
+            if len(self.server.requests) == 1:
+                return self.fail(*ERRORS["429"])
+            said = ""
         for word, error in ERRORS.items():
             if re.search(rf"\b{word}\b", said) or ("LATER500" in said and answers_tools(body)):
                 return self.fail(*(ERRORS["500"] if "LATER500" in said else error))
@@ -124,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
         about = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"]}
         rest = {"content": [], "stop_reason": None, "stop_sequence": None, "usage": usage}
         self.send("message_start", message={**about, **rest})
+        if "BREAK" in said:
+            self.send("error", error={"type": "api_error", "message": "it broke"})
+            return
         if "SILENT" in said:
             for _ in range(200):  # a comment line: whoever left is noticed
                 time.sleep(0.1)
