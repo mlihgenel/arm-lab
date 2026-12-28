@@ -85,6 +85,16 @@ def test_a_card_names_a_model_by_its_dataset_and_steps(lab):
     lab.reply("propose_training", continue_from=RUN, steps=60_000, reason=WHY)
 
 
+def test_a_card_says_how_far_a_training_that_stopped_early_came(lab):
+    """It goes on from its last checkpoint, not from the steps that were planned."""
+    ended = {"state": "failed", "output_state": "missing", "checkpoint_step": 20_000}
+    make_training(RUN, dataset="pencil", steps=40_000, shown=20_000, **ended)
+    tool = lab.registry.tools["propose_training"]
+    card = tool.card(tool.args(continue_from=RUN, steps=60_000, reason=WHY))
+    stopped = "stopped at 20,000 of 40,000 steps"
+    assert card.title == f'Train the model of "pencil" ({stopped}) for longer'
+
+
 def test_episodes_to_look_at_are_named_as_in_the_panel(lab):
     reply = lab.reply("propose_episode_review", dataset="pens", episodes=[9, 4, 4], reason=WHY)
     assert reply["ok"], reply

@@ -133,7 +133,12 @@ def _model_run(run_id: str) -> dict[str, Any] | None:
 def named_model(run_id: str | None) -> str:
     """As a person knows it: an id tells them nothing."""
     run = _model_run(run_id or "")
-    return f'the model of "{run["dataset"]}" ({run["spec"]["steps"]:,} steps)' if run else "a model"
+    if run is None:
+        return "a model"
+    steps = f"{run['spec']['steps']:,} steps"
+    if run["output_state"] != "verified" and run["checkpoint_step"]:  # it ended early
+        steps = f"stopped at {run['checkpoint_step']:,} of {steps}"
+    return f'the model of "{run["dataset"]}" ({steps})'
 
 
 def _has_model(run: dict[str, Any]) -> bool:

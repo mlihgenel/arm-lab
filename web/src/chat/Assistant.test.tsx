@@ -231,6 +231,15 @@ test("Space in the empty box stops an arm that the assistant moves; else it is a
   expect(document.activeElement).not.toBe(box());
 });
 
+test("a stop that was not confirmed says at once what to do, and the row still closes", async () => {
+  const why = "arm-lab did not confirm the stop. Press E-STOP.";
+  await open([kept({ items: [step({ tool: "arm_stop", ok: false, came: "x", why }), step({ tool: "sim_home", ok: false, came: "x", why: "No rest pose." })] })]);
+  expect(screen.getByText(why)).toBeTruthy();
+  expect(screen.queryByText("No rest pose.")).toBeNull();
+  await press(/Stopped the arm.*did not work/);
+  expect(screen.queryByText(why)).toBeNull();
+});
+
 test("a step says what it was about, and calls a model by its name", async () => {
   useModels.setState({ rows: [{ id: "a".repeat(12), dataset: "red-cube", steps: 40_000, finished_at: null, downloaded: true, problem: null, calibration_known: true, job: null, tries: [] }] });
   await open([kept({ items: [
