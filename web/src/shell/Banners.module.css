@@ -1,4 +1,4 @@
-.banners { position: sticky; top: 80px; z-index: 9; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: min(720px, 100% - 32px); margin: 0 auto; }
+.banners { position: sticky; top: 80px; z-index: 29; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: min(720px, 100% - 32px); margin: 0 auto; }
 .banners:not(:empty) { margin-bottom: 16px; }
 /* Over a stage: below the view buttons and left of the panel. */
 .banners[data-floating] { position: absolute; top: 124px; left: 20px; width: min(640px, 100% - 400px); }

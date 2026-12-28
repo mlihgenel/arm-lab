@@ -1,6 +1,8 @@
 import { Moon, Sun } from "lucide-react";
+import { openAssistantWindow } from "../chat/assistantUi";
 import { STAGE_PAGES, type Page } from "../routes";
 import { control, useSession, useStatus } from "../state/panel";
+import { usePrefs } from "../state/prefs";
 import { recordingNow } from "../state/recording";
 import { stateName } from "../state/stateName";
 import { setTheme, useDark } from "../state/theme";
@@ -8,6 +10,7 @@ import { text } from "../text/en";
 import { Button, Menu, StatusDot, type Tone } from "../ui";
 import { Disconnect, TargetSwitch } from "./ArmLink";
 import { EstopButton } from "./EstopButton";
+import { GripperMark } from "./Logo";
 import css from "./TopBar.module.css";
 import { useWidth } from "./useWidth";
 
@@ -46,12 +49,20 @@ function RunningRecording() {
 
 export function TopBar({ page, floating }: { page: Page; floating: boolean }) {
   const setup = useStatus((status) => status.mode === "setup", false); // no arm is connected in it
+  const wide = useWidth(900);
+  const form = usePrefs((prefs) => prefs.assistantForm);
+  const askTop = !setup && page !== "setup" && wide && !STAGE_PAGES.includes(page) && form === "dock";
   return (
     <header className={css.bar} data-floating={floating || undefined}>
       <h1>{text.pages[page]}</h1>
       <span className={css.space} />
       {page !== "record" && <RunningRecording />}
       {STAGE_PAGES.includes(page) && <div className={css.target}><TargetSwitch /></div>}
+      {askTop && (
+        <button type="button" className={css.askTop} aria-label={text.chat.window.openTop} title={text.chat.window.openTop} onClick={openAssistantWindow}>
+          <GripperMark size={28} />
+        </button>
+      )}
       <div className={css.group}><ThemeButton /></div>
       <div className={css.group}><span className={css.connection}><Connection /></span>{!setup && <Disconnect />}<Control /></div>
       <EstopButton />

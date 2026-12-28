@@ -26,13 +26,29 @@ test("a message is answered beside the arm, stopped, and survives a crash and a 
     await page.setViewportSize({ width, height });
     if (width === 1000) await page.getByRole("button", { name: "Show panel" }).click(); // there it covers much of the arm, and is closed first
     await expect.poll(async () => (await over(page))[0], { message: `width ${width}` }).toBeLessThanOrEqual(0);
-    if (width > 899) await expect.poll(async () => (await over(page))[1], { message: `height at ${width}` }).toBeLessThanOrEqual(0);
-    await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
-    await page.getByRole("tab", { name: "Controls" }).click({ trial: true }); // nothing lies over it
-    await stop(page).click({ trial: true });
-    const dock = await page.getByRole("group", { name: "Controls" }).boundingBox(), side = await page.getByRole("group", { name: "Details" }).boundingBox();
-    if (width > 899) { const hint = await page.getByText(/^Drag to turn/).boundingBox(); expect(hint!.x + hint!.width, `hint at ${width}`).toBeLessThanOrEqual(side!.x); }
-    expect(dock!.x + dock!.width <= side!.x || dock!.y >= side!.y + side!.height || side!.y >= dock!.y + dock!.height, `dock and panel at ${width}`).toBe(true);
+    if (width > 899) {
+      await expect.poll(async () => (await over(page))[1], { message: `height at ${width}` }).toBeLessThanOrEqual(0);
+      await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+      await page.getByRole("tab", { name: "Controls" }).click({ trial: true }); // nothing lies over it
+      await stop(page).click({ trial: true });
+      const dock = await page.getByRole("group", { name: "Controls" }).boundingBox(), side = await page.getByRole("group", { name: "Details" }).boundingBox();
+      const hint = await page.getByText(/^Drag to turn/).boundingBox();
+      expect(hint!.x + hint!.width, `hint at ${width}`).toBeLessThanOrEqual(side!.x);
+      expect(dock!.x + dock!.width <= side!.x || dock!.y >= side!.y + side!.height || side!.y >= dock!.y + dock!.height, `dock and panel at ${width}`).toBe(true);
+    } else {
+      // Below 900 px the chat lives in the bubble and opens from the bottom as a sheet.
+      await page.getByRole("button", { name: /Assistant is working\. Open it|Open the assistant/ }).click();
+      const sheet = page.getByRole("region", { name: "Assistant" });
+      await expect(sheet.getByRole("textbox", { name: "Message" })).toBeVisible();
+      await sheet.getByRole("button", { name: "Stop", exact: true }).click({ trial: true });
+      const dock = await page.getByRole("group", { name: "Controls" }).boundingBox(), side = await page.getByRole("group", { name: "Details" }).boundingBox();
+      expect(dock!.x + dock!.width <= side!.x || dock!.y >= side!.y + side!.height || side!.y >= dock!.y + dock!.height, `dock and panel at ${width}`).toBe(true);
+      await sheet.getByRole("button", { name: "Make it small" }).click();
+      // Restore docked mode before returning to desktop width
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await page.getByRole("button", { name: /Open (the assistant|it)/ }).click();
+      await page.getByRole("button", { name: "Put it back in the panel" }).click();
+    }
   }
   await page.setViewportSize({ width: 1366, height: 768 });
   await stop(page).click();

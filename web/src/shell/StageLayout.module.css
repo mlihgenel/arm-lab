@@ -13,7 +13,7 @@
 .layout[data-floating] .side > button, .panel > * { flex: none; }
 /* Wider than its cards, so that scrolling does not cut their shadows. */
 .layout[data-floating] .panel { box-sizing: border-box; width: calc(100% + 40px); min-height: 0; margin: 0 -20px; padding: 0 20px 24px; overflow-y: auto; mask-image: linear-gradient(black calc(100% - 24px), transparent); }
-.layout[data-floating] .dock { position: absolute; z-index: 1; right: 20px; bottom: 20px; flex-wrap: nowrap; max-width: 60%; }
+.layout[data-floating] .dock { position: absolute; z-index: 8; right: 20px; bottom: 20px; flex-wrap: nowrap; max-width: 60%; }
 .layout[data-floating] .cameras { position: absolute; left: 20px; bottom: 20px; max-width: calc(40% - 56px); }
 @media (max-width: 1199px) { .layout[data-floating] .dock { flex-wrap: wrap; max-width: calc(100% - 276px); } }
 /* All of the right side in one box, with the dock to its left where there is room for both. */

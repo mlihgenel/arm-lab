@@ -31,6 +31,11 @@
   --shadow-near: light-dark(rgb(22 24 29 / 0.05), rgb(0 0 0 / 0.4));
   --shadow-far: light-dark(rgb(22 24 29 / 0.06), rgb(0 0 0 / 0.28));
   --shadow: 0 1px 2px var(--shadow-near), 0 12px 30px var(--shadow-far);
+  --shadow-win-near: light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.45));
+  --shadow-win-far: light-dark(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.55));
+  --shadow-win: 0 2px 6px var(--shadow-win-near), 0 24px 60px var(--shadow-win-far);
+  --shadow-sheet: 0 -12px 40px var(--shadow-win-near);
+  --shadow-bubble: light-dark(rgb(22 24 29 / 0.18), rgb(0 0 0 / 0.45));
   --scrim: rgb(8 9 12 / 0.55);
 
   --font: "Geist", system-ui, sans-serif;
