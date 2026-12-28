@@ -386,6 +386,7 @@ def build_user_scene_xml(
         _add_container(worldbody, container)
     for part in file.objects:
         _add_object(asset, worldbody, part)
+    scene.firm_contact(root)
     return ET.tostring(root, encoding="unicode")
 
 

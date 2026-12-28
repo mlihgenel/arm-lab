@@ -237,6 +237,12 @@ def run(params: dict[str, Any], ctx) -> dict[str, Any]:
         manifests.append((entry, found))
 
     file = None if params.get("file") is None else scenefile.validate(params["file"])
+    if scenebuild.setup(params["scene"], file).scene_id() != params["scene_id"]:
+        raise Stopped(
+            "failed",
+            f'Scene "{params["scene"]}" changed after the test was queued.',
+            {"error_kind": "other"},
+        )
     cameras = {name: CameraConfig(**cfg) for name, cfg in params["cameras"].items()}
     models: dict[str, RunnableModel] = {}
     exam: Exam | None = None

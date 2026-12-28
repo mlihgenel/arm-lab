@@ -29,6 +29,7 @@ from armlab.sim.scenefile import Container, Object, SceneFile
 log = logging.getLogger("armlab.sim.pickplace")
 
 HZ = 60
+LOOK_S = 0.002  # between two looks at what the arm touches: they take longer than the physics
 LONGEST_S = 25.0  # of looking for a way
 TIPPED_DEG = 12.0  # more than this and it does not stand or lie on one of its sides
 LIFTED_M = 0.05
@@ -143,13 +144,14 @@ class Hand(Room):
         self._between, self._until = between, math.inf
         super().__init__(file)
         m = self.model
+        scene.turn_gripper(m, m.body("gripper").quat.copy(), gripper_turn)
         scene.change_physics(m, m.body(scenebuild.item(self.target.id)).id, friction, mass)
-        m.body_quat[self.gripper] = scene.turned(m.body_quat[self.gripper].copy(), gripper_turn)
         self.now = {part.id: objects[part.id] for part in self.free}
         self._radians = scene.joint_limits(m)
         self._limits = units.limits_to_arm_units(self._radians, joint_margin_deg)
         self._hard = units.limits_to_arm_units(self._radians, 0.0)
         self._most, self._speed = max_relative_target, max_speed
+        self._between_looks = max(1, round(LOOK_S / m.opt.timestep))
         self.name = self.target.id  # before it becomes what lies there
         x, y, _ = self.now[self.name][:3]
         if not self._on_table(x, y):
@@ -296,8 +298,8 @@ class Hand(Room):
             owed += tick * (1 + uneven.uniform(-UNEVEN, UNEVEN) if uneven else 1)
             steps = round(owed)
             owed -= steps
-            for _ in range(steps):
-                self.mj.mj_step(self.model, data)
+            for done in range(0, steps, self._between_looks):
+                self.mj.mj_step(self.model, data, nstep=min(self._between_looks, steps - done))
                 self._rubs = self._rubs or not self._touching(data) <= self._from_the_start
                 if self._has_fixed and not self._hit_fixed:
                     self._hit_fixed = not self._touching_fixed(data) <= self._fixed_from_start

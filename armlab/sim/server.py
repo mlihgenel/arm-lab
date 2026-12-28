@@ -32,6 +32,7 @@ log = logging.getLogger("armlab.sim.server")
 STATE_HZ = 100.0
 SILENCE_TIMEOUT_S = 0.2
 MAX_CATCHUP_S = 0.05
+LOOK_S = 0.002  # simulated time between two looks at the table: each one waits for other threads
 OVERVIEW_FPS = 30.0
 OVERVIEW_MIN_FPS = 10.0
 OVERVIEW_IDLE_FPS = 4.0  # nobody looks: only so often that the picture is not old
@@ -268,7 +269,7 @@ def run_server(
 
     gripper_body = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "gripper"))
     gripper_quat = model.body_quat[gripper_body].copy()
-    model.body_quat[gripper_body] = scene.turned(gripper_quat, args.gripper_turn)
+    scene.turn_gripper(model, gripper_quat, args.gripper_turn)
 
     rest_rad = units.positions_to_radians(REST_POSE, limits)
     for j, rad in rest_rad.items():
@@ -514,7 +515,8 @@ def run_server(
         t.start()
 
     # Main thread: real-time physics loop (never blocks on pipe or renderer)
-    dt = float(model.opt.timestep)
+    steps = max(1, round(LOOK_S / model.opt.timestep))
+    dt = steps * float(model.opt.timestep)
     sim_wall = time.perf_counter()
     torque_on = True
     silenced = False
@@ -563,7 +565,7 @@ def run_server(
                         applied_seq = max(applied_seq, seq)
                     elif c["type"] == protocol.MSG_GRIPPER:
                         if (turn := c.get("turn")) in scene.GRIPPER_TURNS:
-                            model.body_quat[gripper_body] = scene.turned(gripper_quat, turn)
+                            scene.turn_gripper(model, gripper_quat, turn)
                         applied_seq = max(applied_seq, seq)
                     elif c["type"] == protocol.MSG_RESET:
                         wanted = c.get("seed")
@@ -590,7 +592,7 @@ def run_server(
                 sim_wall = now - MAX_CATCHUP_S
             in_bin = success
             while sim_wall + dt <= now and not stopped.is_set():
-                mujoco.mj_step(model, data)
+                mujoco.mj_step(model, data, nstep=steps)
                 in_bin = cube_in_bin.update(data)
                 sim_wall += dt
                 unstable = not (

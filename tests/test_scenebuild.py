@@ -123,14 +123,14 @@ def test_what_stays_in_its_place_is_not_moved_by_anything():
 def test_scenes_without_the_new_fields_stay_what_they_were():
     """Written with the version before objects of parts and own light: datasets hold these."""
     kept = {
-        "crowded": "f62a7ff0294e1441",
-        "own-camera": "aec4c2b7a0a70be2",
-        "smallest": "42580ae0eebeb6a7",
-        "tidy-desk": "f056bb4f9389331e",
+        "crowded": "946401f607166a5a",
+        "own-camera": "f90e29792022737a",
+        "smallest": "d32364c93885b230",
+        "tidy-desk": "87ed8fe7101e9e83",
     }
     for name, identity in kept.items():
         assert scenebuild.UserTable(SCENES[name]).scene_id() == identity, name
-    for look, identity in (("workshop", "4d96d431af693313"), ("dusk", "8112f9e238b3597b")):
+    for look, identity in (("workshop", "fff3699be701a6d8"), ("dusk", "001b560e42fd9b30")):
         file = changed("tidy-desk", lambda data, look=look: data.update(look=look))
         assert scenebuild.UserTable(file).scene_id() == identity, look
 

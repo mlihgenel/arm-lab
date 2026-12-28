@@ -30,7 +30,7 @@ TABLE_RGBA = (0.96, 0.96, 0.96, 1.0)
 
 # 3 cm cube
 CUBE_HALF = 0.015
-CUBE_MASS = 0.02
+CUBE_MASS = 0.03
 CUBE_RGBA = (0.90, 0.25, 0.20, 1.0)
 CUBE_JOINT = "cube_free"
 CUBE_START_Z = CUBE_HALF + 0.0005
@@ -38,6 +38,16 @@ MAX_SEED = 2**31 - 1
 MAX_RESET_ATTEMPTS = 50
 # The seeds from here on are for testing models: no episode may begin in one of their places.
 EXAM_FROM = 2_000_000_000
+
+# Common firm contact profile shared by built-in and user scenes (1 ms step, 20 solver iterations).
+# With less than 50 for its line search the solver gives up now and then while the fingers close,
+# and what they hold is shot away.
+FIRM_TIMESTEP_S = 0.001
+FIRM_ITERATIONS = 20
+FIRM_LS_ITERATIONS = 50
+FIRM_SOLREF = "0.003 1"
+FIRM_SOLIMP = "0.99 0.999 0.0001"
+PENCIL_ROLLING_FRICTION = 0.007
 
 
 def any_seed(rng: random.Random) -> int:
@@ -47,9 +57,12 @@ def any_seed(rng: random.Random) -> int:
 
 def change_physics(model: Any, body: int, friction: float, mass: float) -> None:
     """``friction`` times as much between all things, and ``body`` that much heavier."""
+    import mujoco
+
     model.geom_friction[:, 0] *= friction
     model.body_mass[body] *= mass
     model.body_inertia[body] *= mass
+    mujoco.mj_setConst(model, mujoco.MjData(model))
 
 
 # How late a goal reaches the motors, so that the arm follows as late as a real SO-101 does
@@ -68,7 +81,7 @@ BIN_RGBA = (0.20, 0.45, 0.80, 1.0)
 PENCIL_LENGTH = 0.14
 PENCIL_COLLISION_RADIUS = 0.0065  # 13 mm at center grip (dataset: 11-14 mm)
 PENCIL_MAX_RADIUS = 0.008  # 16 mm visual bulge near tip
-PENCIL_MASS = 0.015
+PENCIL_MASS = 0.02
 PENCIL_RGBA = (0.08, 0.08, 0.09, 1.0)
 PENCIL_ARM_RGBA = "0.92 0.92 0.90 1"
 PENCIL_TABLE_RGBA = (0.78, 0.79, 0.81, 1.0)
@@ -455,7 +468,7 @@ class InBin:
         self._since = None
 
     def update(self, data: Any) -> bool:
-        """Call after every physics step."""
+        """Call after each step or two of the physics."""
         if not self._lies_there(data):
             self._since = None
             return False
@@ -503,6 +516,62 @@ def turned(quat: Any, turn: int) -> list[float]:
     w, x, y, z = map(float, quat)
     c, s = math.cos(math.radians(turn) / 2), math.sin(math.radians(turn) / 2)
     return [w * c - z * s, x * c + y * s, y * c - x * s, z * c + w * s]
+
+
+def turn_gripper(model: Any, quat: Any, turn: int) -> None:
+    """The gripper ``turn`` degrees from ``quat``, where it is without a turn. What MuJoCo works
+    out from the masses follows, or the same scene would move differently after ``change_physics``.
+    """
+    import mujoco
+
+    model.body_quat[model.body("gripper").id] = turned(quat, turn)
+    mujoco.mj_setConst(model, mujoco.MjData(model))
+
+
+def is_broken(data: Any) -> bool:
+    """The numbers ran away. MuJoCo then starts again by itself and only counts it."""
+    import mujoco
+    import numpy as np
+
+    kinds = (
+        mujoco.mjtWarning.mjWARN_BADQPOS,
+        mujoco.mjtWarning.mjWARN_BADQVEL,
+        mujoco.mjtWarning.mjWARN_BADQACC,
+    )
+    return not (np.isfinite(data.qpos).all() and np.isfinite(data.qvel).all()) or any(
+        data.warning[kind].number for kind in kinds
+    )
+
+
+class Unstable(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("the simulation became unstable")
+
+
+def rise_from_table(model: Any, data: Any, is_arm: Any, settle_s: float) -> None:
+    """Let an arm that was just put into the table come out of it, with nothing else there yet:
+    the firm table throws it out, and it would sweep the things away. ``is_arm``: for each geom.
+    Call it after ``mj_resetData``; the things on the table have to be placed after it.
+    """
+    import mujoco
+    import numpy as np
+
+    table = int(model.geom("table").id)
+    free = model.jnt_qposadr[model.jnt_type == mujoco.mjtJoint.mjJNT_FREE]
+    for n, first in enumerate(free):
+        data.qpos[first : first + 3] = [5.0 + 0.5 * n, 5.0, 0.5]
+    hold(model, data)
+    mujoco.mj_forward(model, data)
+    pairs = data.contact.geom.tolist()
+    if not any(table in pair and (is_arm[pair[0]] or is_arm[pair[1]]) for pair in pairs):
+        return
+    mujoco.mj_step(model, data, nstep=round(settle_s / model.opt.timestep))
+    if is_broken(data):
+        raise Unstable
+    joints = [model.joint(joint).qposadr[0] for joint in JOINTS]
+    settled = np.array(data.qpos[joints])
+    mujoco.mj_resetData(model, data)
+    data.qpos[joints] = settled
 
 
 def compute_scene_id(*, scene: str = DEFAULT_SCENE, model_xml_path: Path = SO101_XML) -> str:
@@ -584,6 +653,44 @@ def grip_firmly(root: ET.Element) -> None:
                 geom_el.set("friction", "2.0 0.05 0.01")
                 geom_el.set("solref", "0.005 1")
                 geom_el.set("solimp", "0.95 0.99 0.001")
+
+
+JAW_BODIES = ("gripper", "moving_jaw_so101_v1")
+JAW_CLASSES = ("collision_gripper", "collision_gripper_mesh")
+
+
+def firm_contact(root: ET.Element) -> None:
+    """Apply common firm contact settings (1 ms step, table + free objects + jaws) and keep
+    the 85 ms motor delay aligned with the new timestep."""
+    option = root.find("option")
+    if option is not None:
+        option.set("timestep", f"{FIRM_TIMESTEP_S:g}")
+        option.set("iterations", str(FIRM_ITERATIONS))
+        option.set("ls_iterations", str(FIRM_LS_ITERATIONS))
+    delay_goals(root, GOAL_DELAY_S)
+    worldbody = root.find("worldbody")
+    if worldbody is None:
+        return
+    table = worldbody.find("geom[@name='table']")
+    if table is not None:
+        table.set("solref", FIRM_SOLREF)
+        table.set("solimp", FIRM_SOLIMP)
+    for body_name in JAW_BODIES:
+        jaw_body = worldbody.find(f".//body[@name='{body_name}']")
+        if jaw_body is None:
+            continue
+        for geom in jaw_body.findall("geom"):
+            if geom.get("class") in JAW_CLASSES:
+                geom.set("solref", FIRM_SOLREF)
+                geom.set("solimp", FIRM_SOLIMP)
+    for body in worldbody.findall("body"):
+        if body.find("freejoint") is None:
+            continue
+        for geom in body.findall("geom"):
+            if geom.get("contype") == "0":
+                continue
+            geom.set("solref", FIRM_SOLREF)
+            geom.set("solimp", FIRM_SOLIMP)
 
 
 def set_meshdir(root: ET.Element, model_xml_path: Path, meshdir: str | None) -> None:
@@ -709,7 +816,7 @@ def add_pencil(body: ET.Element, name: str, mass: float, rgba: tuple[float, ...]
         group="3",
         rgba=pencil_rgba,
         condim="6",
-        friction="1.0 0.005 0.0005",
+        friction=f"1.0 0.005 {PENCIL_ROLLING_FRICTION:g}",
     )
 
 
@@ -815,6 +922,7 @@ def build_scene_xml(
         ET.SubElement(pencil_body, "freejoint", name=PENCIL_JOINT)
         add_pencil(pencil_body, "pencil", PENCIL_MASS, PENCIL_RGBA)
 
+    firm_contact(root)
     return ET.tostring(root, encoding="unicode")
 
 

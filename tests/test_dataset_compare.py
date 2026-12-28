@@ -572,12 +572,26 @@ def test_one_scene_that_was_drawn_differently_warns(tmp_path):
     parts = [in_look("studio", "oak", scene_id="new"), in_look("dusk", "oak")]
     c = make(tmp_path, "c", seed=200, side={"source": "sim", "merged": {"sources": parts}})
     said = [
-        "The same scene was simulated by different versions of arm-lab and may look different: "
-        "a, b. A model sees the difference."
+        "The same scene was simulated by different versions of arm-lab. Things in it may look or "
+        "move differently: a, b. A model sees the difference."
     ]
     assert messages(compare(a, b).warnings, "look") == said
     assert said[0].replace("a, b.", "a, c.") in messages(compare(a, c).warnings, "look")
     assert "look" not in codes(compare(b, make(tmp_path, "d", seed=300, side=b_side())).warnings)
+
+
+def test_a_built_in_scene_with_other_physics_warns(tmp_path):
+    """Its cube weighed 20 g and sank into the table; now it is 30 g and does not."""
+
+    def cube(scene_id, scene="cube"):
+        return {"source": "sim", "sim": {"scene": scene, "scene_id": scene_id, "gripper_turn": 0}}
+
+    a = make(tmp_path, "a", side=cube("c2e48b494c6ae0b7"))
+    b = make(tmp_path, "b", seed=100, side=cube("1e521e1fdc4e0b73"))
+    c = make(tmp_path, "c", seed=200, side=cube("1e521e1fdc4e0b73"))
+    pencil = make(tmp_path, "d", seed=300, side=cube("96a7b8bb54ceec61", "pencil"))
+    assert "move differently: a, b." in messages(compare(a, b).warnings, "look")[0]
+    assert "look" not in codes(compare(b, c, pencil).warnings)
 
 
 def test_another_title_or_task_text_is_still_the_same_scene(tmp_path):
