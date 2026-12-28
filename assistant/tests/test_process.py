@@ -1,0 +1,364 @@
+"""The whole process as the agent runs it: lines in, lines out, with a provider and an agent that
+stand in. Nothing here goes to the internet."""
+
+import base64
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import fake_provider
+import pytest
+
+TOOLS = [
+    {
+        "name": name,
+        "description": f"About {name}.",
+        "input_schema": {
+            "additionalProperties": False,
+            "properties": {"b": {"type": "string"}, "a": {"default": None, "type": "null"}},
+            "type": "object",
+        },
+    }
+    for name in ("scene_list", "arm_status", "slow", "picture", "refused")
+]
+PRICES = {"input": 4.0, "cache_read": 0.2, "cache_write": 5.0, "output": 20.0}
+PIXEL = base64.b64encode(b"\xff\xd8 a picture").decode()
+
+
+class Agent(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.server.calls.append({**body, "key": self.headers["authorization"], "at": self.path})
+        name = body["name"]
+        if name == "slow":
+            self.connection.settimeout(20)
+            try:
+                if self.connection.recv(1) == b"":  # the assistant closed the connection
+                    self.server.left.set()
+            except OSError:
+                pass
+            return
+        reply = {"ok": True, "result": {"tool": name, "text": "ğ"}, "link": None, "images": []}
+        if name == "picture":
+            reply["images"] = [{"mime": "image/jpeg", "data": PIXEL, "label": "First"}]
+        if name == "refused":
+            reply = {"ok": False, "error": "Ask the person first."}
+        data = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Assistant:
+    def __init__(self, provider, agent, **start):
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "SYSTEMROOT", "TMPDIR")}
+        self.process = subprocess.Popen(
+            [sys.executable, "-m", "arm_lab_assistant"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        self.lines, self.log = queue.Queue(), []
+        for stream, take in ((self.process.stdout, self._line), (self.process.stderr, self._note)):
+            threading.Thread(target=lambda s=stream, t=take: [t(x) for x in s], daemon=True).start()
+        self.messages, self.turns = [], 0
+        about = {"provider": "anthropic", "model": "claude-opus-5-6", "key": "sk-ant-test"}
+        urls = {"base_url": f"http://127.0.0.1:{provider.server_port}"}
+        urls["agent_url"] = f"http://127.0.0.1:{agent.server_port}"
+        self.send(type="start", **{**about, **urls, "agent_key": "armlab_x", **start})
+        assert self.next()["type"] == "ready"
+
+    def _line(self, raw):
+        self.lines.put(json.loads(raw))  # what is not JSON ends the test
+
+    def _note(self, raw):
+        self.log.append(raw.decode("utf-8", "replace"))
+
+    def send(self, **message):
+        self.process.stdin.write(json.dumps(message).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def next(self, timeout=20):
+        try:
+            return self.lines.get(timeout=timeout)
+        except queue.Empty:
+            raise AssertionError("".join(self.log)[-3000:]) from None
+
+    def begin(self, text, **limits):
+        self.turns += 1
+        self.id = f"t{self.turns}"
+        limits = {"steps": 12, "usd": 1.0, "left": 10.0, **limits}
+        about = {"system": "You are ğ.", "tools": TOOLS, "messages": self.messages}
+        self.send(type="turn", id=self.id, text=text, limits=limits, prices=PRICES, **about)
+
+    def rest(self, until="end"):
+        seen = []
+        while not seen or seen[-1]["type"] != until:
+            seen.append(self.next())
+            assert seen[-1]["id"] == self.id
+        return seen
+
+    def ask(self, text, **limits):
+        self.begin(text, **limits)
+        seen = self.rest()
+        self.messages = self.messages + seen[-1]["messages"]
+        return seen
+
+    def close(self):
+        self.process.stdin.close()
+        try:
+            return self.process.wait(5)
+        finally:
+            self.process.kill()
+
+
+def said(seen):
+    return "".join(line["delta"] for line in seen if line["type"] == "text")
+
+
+@pytest.fixture
+def provider():
+    server = fake_provider.serve()
+    yield server
+    server.shutdown()
+
+
+@pytest.fixture
+def agent():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Agent)
+    server.daemon_threads = True
+    server.calls, server.left = [], threading.Event()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+
+
+@pytest.fixture
+def assistant(provider, agent):
+    made = Assistant(provider, agent)
+    yield made
+    made.process.kill()
+
+
+def test_a_question_uses_tools_and_is_answered(assistant, provider, agent):
+    seen = assistant.ask("LOOK")
+    assert seen[-1]["how"] == "done"
+    assert said(seen) == "I look first.Done: ğüşıöç."
+    assert {call["name"] for call in agent.calls} == {"arm_status", "scene_list"}
+    assert all(call["key"] == "Bearer armlab_x" for call in agent.calls)
+    assert all(call["at"] == "/api/assistant/call" for call in agent.calls)
+    assert all(call["step"].startswith("toolu_") for call in agent.calls)
+    results = provider.requests[1]["messages"][-1]["content"]
+    assert '"text": "ğ"' in results[0]["content"][0]["text"]
+
+
+def test_the_order_of_text_and_steps_is_told(assistant, agent):
+    seen = assistant.ask("TOOL arm_status")
+    order = [line["seq"] for line in seen if line["type"] == "text"]
+    assert order == sorted(order)
+    step = agent.calls[0]["seq"]
+    before = [line["seq"] for line in seen if line["type"] == "text" and "look" in line["delta"]]
+    after = [line["seq"] for line in seen if line["type"] == "text" and "Done" in line["delta"]]
+    assert before[0] < step < after[0]
+
+
+def test_the_tools_go_to_the_model_exactly_as_the_agent_gave_them(assistant, provider):
+    assistant.ask("hello")
+    sent = fake_provider.clean(provider.requests[0])
+    assert json.dumps(sent["tools"]) == json.dumps(
+        [{k: tool[k] for k in ("name", "description", "input_schema")} for tool in TOOLS]
+    )
+    assert sent["system"][0]["text"] == "You are ğ."
+    assert not {"temperature", "top_p", "top_k", "tool_choice"} & sent.keys()
+
+
+def test_history_comes_back_letter_by_letter_even_in_a_new_process(provider, agent):
+    """The provider that stands in refuses a history in which one letter differs."""
+    messages = []
+    for text in ("LOOK", "TOOL picture", "TOOL refused", "and now?"):
+        one = Assistant(provider, agent)
+        one.messages = json.loads(json.dumps(messages, ensure_ascii=False))
+        assert one.ask(text)[-1]["how"] == "done", "".join(one.log)
+        messages = one.messages
+        one.process.kill()
+    sent = [fake_provider.clean(request["messages"]) for request in provider.requests]
+    for before, after in zip(sent, sent[1:], strict=False):
+        assert json.dumps(after[: len(before)]) == json.dumps(before)
+    kinds = [b["type"] for m in sent[-1] for b in fake_provider.blocks(m)]
+    assert kinds.count("thinking") == 6
+
+
+def test_a_picture_reaches_the_model_with_its_label(assistant, provider):
+    assistant.ask("TOOL picture")
+    [result] = provider.requests[1]["messages"][-1]["content"]
+    text, label, picture = result["content"]
+    assert label["text"] == "First"
+    assert (picture["source"]["media_type"], picture["source"]["data"]) == ("image/jpeg", PIXEL)
+
+
+def test_a_refusal_of_a_tool_is_an_error_that_the_model_reads(assistant, provider):
+    assistant.ask("TOOL refused")
+    [result] = provider.requests[1]["messages"][-1]["content"]
+    assert result["is_error"] and result["content"][0]["text"] == "Ask the person first."
+
+
+def test_each_request_is_paid_for_before_it_is_sent(assistant):
+    seen = [line for line in assistant.ask("LOOK") if line["type"] in ("reserve", "usage")]
+    assert [(line["type"], line["n"]) for line in seen] == [
+        ("reserve", 1),
+        ("usage", 1),
+        ("reserve", 2),
+        ("usage", 2),
+    ]
+    for reserve, usage in zip(seen[::2], seen[1::2], strict=True):
+        true = sum(PRICES[kind] * usage[kind] for kind in PRICES) / 1e6
+        assert 0 < true <= reserve["usd"] < 1
+
+
+def test_without_money_no_request_goes(assistant, provider):
+    seen = assistant.ask("hello", left=0.001)
+    assert (seen[-1]["how"], seen[-1]["error"]) == ("limit", "month")
+    assert provider.requests == [] and seen[-1]["messages"] == []
+
+
+def test_a_turn_that_has_cost_enough_ends_after_the_step(assistant, provider):
+    seen = assistant.ask("LOOP", usd=0.0001)
+    assert (seen[-1]["how"], seen[-1]["error"]) == ("limit", "turn")
+    assert len(provider.requests) == 1
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_too_many_steps_end_the_turn_and_the_chat_goes_on(assistant, provider):
+    seen = assistant.ask("LOOP", steps=3)
+    assert (seen[-1]["how"], seen[-1]["error"]) == ("limit", "steps")
+    assert len(provider.requests) == 3
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+@pytest.mark.parametrize("text", ["LONG", "SILENT"])
+def test_stop_while_the_model_answers(assistant, provider, text):
+    assistant.begin(text)
+    assistant.rest("reserve")
+    if text == "LONG":
+        assistant.rest("text")
+    else:
+        time.sleep(0.5)
+    asked = time.monotonic()
+    assistant.send(type="cancel", id=assistant.id)
+    seen = assistant.rest()
+    assert seen[-1]["how"] == "cancelled" and time.monotonic() - asked < 1
+    assert not [line for line in seen if line["type"] == "usage"]  # what it cost is not known
+    assert provider.left.wait(3)
+    assistant.messages += seen[-1]["messages"]
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_stop_while_a_tool_works_closes_its_call(assistant, agent):
+    assistant.begin("TOOL slow")
+    while not agent.calls:
+        time.sleep(0.02)
+    asked = time.monotonic()
+    assistant.send(type="cancel", id=assistant.id)
+    seen = assistant.rest()
+    assert seen[-1]["how"] == "cancelled" and time.monotonic() - asked < 1
+    assert agent.left.wait(1), "the arm goes on until the connection is closed"
+    assistant.messages += seen[-1]["messages"]
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_a_cancel_for_an_earlier_turn_does_nothing(assistant):
+    assistant.ask("hello")
+    assistant.begin("LOOK")
+    assistant.send(type="cancel", id="t1")
+    assert assistant.rest()[-1]["how"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("text", "how"),
+    [("401", "key"), ("REFUSE", "refused"), ("429", "provider"), ("500", "provider")],
+)
+def test_what_goes_wrong_is_told_apart_and_the_chat_goes_on(assistant, text, how):
+    end = assistant.ask(text)[-1]
+    assert (end["how"], end["messages"]) == (how, [])
+    assert "sk-ant" not in json.dumps(end)
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_no_credit_says_what_the_provider_says(assistant):
+    end = assistant.ask("CREDIT")[-1]
+    assert end["how"] == "provider" and "credit balance is too low" in end["error"]
+
+
+def test_a_failure_after_a_step_keeps_what_was_done(assistant, agent):
+    end = assistant.ask("LATER500")[-1]
+    assert end["how"] == "provider" and len(agent.calls) == 1 and len(end["messages"]) == 3
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_an_answer_that_is_too_long_is_told_and_the_chat_goes_on(assistant):
+    end = assistant.ask("CUT")[-1]
+    assert (end["how"], end["error"]) == ("limit", "length")
+    assert assistant.ask("hello")[-1]["how"] == "done"
+
+
+def test_a_changed_history_is_an_error_and_never_hidden(assistant, provider):
+    assistant.ask("hello")
+    assistant.messages[0]["content"][0]["text"] += "!"
+    assert assistant.ask("again")[-1]["how"] == "history"
+    assert "drop_block" not in json.dumps(provider.requests[-1].get("thinking") or {})
+
+
+def test_it_ends_with_the_agent_also_in_the_middle_of_an_answer(assistant):
+    assistant.begin("LONG")
+    assistant.rest("text")
+    began = time.monotonic()
+    assert assistant.close() == 0 and time.monotonic() - began < 3
+
+
+def test_when_the_agent_does_not_answer_the_model_is_told(provider, agent):
+    assistant = Assistant(provider, agent, agent_url="http://127.0.0.1:9")
+    assert assistant.ask("TOOL arm_status")[-1]["how"] == "done"
+    [result] = provider.requests[1]["messages"][-1]["content"]
+    assert result["is_error"] and "did not answer" in result["content"][0]["text"]
+    assistant.process.kill()
+
+
+def test_it_connects_only_to_the_provider_and_the_agent(provider, agent, tmp_path):
+    seen = tmp_path / "seen"
+    code = (
+        "import sys\n"
+        f"out = open({str(seen)!r}, 'a', buffering=1)\n"
+        "def look(event, args):\n"
+        "    if event == 'socket.getaddrinfo': out.write(f'name {args[0]}\\n')\n"
+        "    if event == 'socket.connect' and isinstance(args[1], tuple):\n"
+        "        out.write(f'{args[1][0]}:{args[1][1]}\\n')\n"
+        "sys.addaudithook(look)\n"
+    )
+    (tmp_path / "sitecustomize.py").write_text(code)
+    old = os.environ.get("PYTHONPATH")
+    import unittest.mock
+
+    real = subprocess.Popen
+
+    def popen(command, **options):
+        options["env"] = {**options["env"], "PYTHONPATH": str(tmp_path)}
+        return real(command, **options)
+
+    with unittest.mock.patch("subprocess.Popen", popen):
+        assistant = Assistant(provider, agent)
+    assert os.environ.get("PYTHONPATH") == old
+    assert assistant.ask("LOOK")[-1]["how"] == "done"
+    assistant.close()
+    places = set(seen.read_text().split("\n")) - {"", "name 127.0.0.1", "name b'127.0.0.1'"}
+    ports = (provider.server_port, agent.server_port)
+    assert places == {f"127.0.0.1:{port}" for port in ports}

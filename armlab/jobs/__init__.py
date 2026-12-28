@@ -42,6 +42,7 @@ KINDS = {
 }
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TOKEN = re.compile(r"hf_[A-Za-z0-9]{10,}")
+_PROVIDER_KEY = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}")  # Anthropic, OpenAI
 _APP_KEY = re.compile(r"armlab_[A-Za-z0-9_-]{43}")  # armlab.assistant.keys
 _HTTP_AUTH = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+")
 _URL_LOGIN = re.compile(r"(https?://)[^\s/@]+@")
@@ -82,6 +83,7 @@ def mask(text: str) -> str:
     """Hide credentials that a job or a library might print."""
     text = _TOKEN.sub("hf_***", text)
     text = _APP_KEY.sub("armlab_***", text)
+    text = _PROVIDER_KEY.sub("sk-***", text)
     text = _HTTP_AUTH.sub(r"\1***", text)
     text = _URL_LOGIN.sub(r"\1***@", text)
     text = _SIGNED.sub(r"\1***", text)

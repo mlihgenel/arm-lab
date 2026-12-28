@@ -1,0 +1,155 @@
+"""The chats of the panel, one file each, one JSON object on each line. Lines are only added.
+
+What the model gets back is ``messages``, exactly as the assistant's process gave them: the
+provider binds the model's thinking to everything that came before it, so a changed letter would
+end the chat. ``turns`` is the same for a person."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from armlab.assistant.spending import append_line
+
+log = logging.getLogger(__name__)
+
+VERSION = 1
+TITLE = 60
+How = Literal["done", "cancelled", "limit", "refused", "key", "provider", "history", "failed"]
+Outcome = Literal["started", "declined"]
+
+
+@dataclass
+class Chat:
+    id: str
+    model: str
+    system: str
+    tools: list[dict[str, Any]]
+    created_at: float
+    messages: list[dict[str, Any]] = field(default_factory=list)
+    turns: list[dict[str, Any]] = field(default_factory=list)
+    cards: dict[str, dict[str, Any]] = field(default_factory=dict)
+    context: int = 0  # tokens that the next request brings along at least
+
+    @property
+    def title(self) -> str:
+        text = " ".join(self.turns[0]["text"].split()) if self.turns else ""
+        return text if len(text) <= TITLE else text[: TITLE - 1].rstrip() + "…"
+
+
+class Chats:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self._lock = threading.Lock()
+
+    def create(self, *, model: str, system: str, tools: list[dict[str, Any]]) -> str:
+        made = secrets.token_hex(6)
+        head = {"kind": "chat", "v": VERSION, "t": time.time(), "model": model}
+        with self._lock:
+            append_line(self._file(made), {**head, "system": system, "tools": tools})
+        return made
+
+    def said(self, chat: str, turn: str, text: str) -> None:
+        self._add(chat, {"kind": "said", "turn": turn, "text": text})
+
+    def ended(
+        self,
+        chat: str,
+        turn: str,
+        *,
+        how: How,
+        items: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        context: int,
+    ) -> None:
+        about = {"how": how, "items": items, "messages": messages, "context": context}
+        self._add(chat, {"kind": "ended", "turn": turn, **about})
+
+    def decided(self, chat: str, card: str, outcome: Outcome, job: str | None) -> bool:
+        """False: there is no such card, or a person decided before."""
+        with self._lock:
+            found = self._read(chat).cards.get(card)
+            if found is None or found["outcome"] is not None:
+                return False
+            row = {"kind": "decided", "card": card, "outcome": outcome, "job": job}
+            append_line(self._file(chat), {**row, "t": time.time()})
+        return True
+
+    def read(self, chat: str) -> Chat:
+        with self._lock:
+            return self._read(chat)
+
+    def list(self) -> list[dict[str, Any]]:
+        """The one that was used last comes first."""
+        rows = []
+        for file in self.folder.glob("*.jsonl"):
+            try:
+                chat, used = self.read(file.stem), file.stat().st_mtime_ns
+            except (KeyError, OSError):
+                continue
+            rows.append((used, {"id": chat.id, "title": chat.title, "at": used / 1e9}))
+        return [row for _, row in sorted(rows, key=lambda one: one[0], reverse=True)]
+
+    def delete(self, chat: str) -> bool:
+        with self._lock:
+            try:
+                self._file(chat).unlink()
+            except (KeyError, FileNotFoundError):
+                return False
+        return True
+
+    # ------------------------------------------------------------------ inside
+
+    def _file(self, chat: str) -> Path:
+        if not re.fullmatch(r"[0-9a-f]{12}", chat):
+            raise KeyError(chat)
+        return self.folder / f"{chat}.jsonl"
+
+    def _add(self, chat: str, row: dict[str, Any]) -> None:
+        with self._lock:
+            file = self._file(chat)
+            if not file.exists():  # deleted meanwhile: it must not come back
+                raise KeyError(chat)
+            append_line(file, {**row, "t": time.time()})
+
+    def _read(self, name: str) -> Chat:
+        try:
+            lines = self._file(name).read_bytes().decode("utf-8", "replace").split("\n")
+        except FileNotFoundError:
+            raise KeyError(name) from None
+        chat: Chat | None = None
+        for line in filter(None, lines):
+            try:
+                row = json.loads(line)
+                if row["kind"] == "chat":
+                    chat = Chat(name, row["model"], row["system"], row["tools"], row["t"])
+                elif chat is not None:
+                    _take(chat, row)
+            except (ValueError, TypeError, KeyError, RecursionError):
+                log.warning("a line of the chat %s is damaged and was skipped", name)
+        if chat is None:
+            raise KeyError(name)
+        return chat
+
+
+def _take(chat: Chat, row: dict[str, Any]) -> None:
+    if row["kind"] == "said":
+        turn = {"id": row["turn"], "text": row["text"], "t": row["t"]}
+        chat.turns.append({**turn, "how": "failed", "items": []})  # until its end is read
+    elif row["kind"] == "ended":
+        turn = next(turn for turn in reversed(chat.turns) if turn["id"] == row["turn"])
+        turn.update(how=row["how"], items=row["items"])
+        chat.messages.extend(row["messages"])
+        chat.context = row["context"] or chat.context
+        for item in row["items"]:
+            if card := item.get("card"):
+                chat.cards[card["id"]] = card | {"outcome": None, "job": None, "turn": turn["id"]}
+    elif row["kind"] == "decided":
+        chat.cards[row["card"]].update(outcome=row["outcome"], job=row["job"], decided_at=row["t"])

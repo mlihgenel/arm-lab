@@ -162,3 +162,41 @@ def test_picture_permission_roundtrip_and_legacy(file):
     file.write_text(json.dumps(payload))
     assert KeyStore(file).find(secret) is None
     assert key.pictures
+
+
+def test_the_key_of_the_panel_lives_only_in_memory(file):
+    store = KeyStore(file)
+    secret = store.open_panel(pictures=False)
+    key = store.find(secret)
+    assert key is not None and (key.via, key.access, key.pictures) == ("panel", "act", False)
+    assert store.still_there(key)
+    assert store.list() == [] and not file.exists()
+    assert KeyStore(file).find(secret) is None  # another agent does not know it
+
+
+def test_the_key_of_the_panel_ends_when_it_is_closed_or_made_anew(file):
+    store = KeyStore(file)
+    first = store.open_panel(pictures=False)
+    key = store.find(first)
+    second = store.open_panel(pictures=True)
+    assert store.find(first) is None and not store.still_there(key)
+    now = store.find(second)
+    assert now.pictures
+    store.make("Claude", "act")  # a change of the file leaves it alone
+    assert store.find(second) == now
+    store.close_panel()
+    assert store.find(second) is None and not store.still_there(now)
+
+
+def test_a_file_cannot_say_that_a_key_is_that_of_the_panel(file):
+    _, secret = KeyStore(file).make("Claude", "act")
+    rows = json.loads(file.read_text(encoding="utf-8"))
+    assert "via" not in rows["keys"][0]  # nor does it need to
+    rows["keys"][0]["via"] = "panel"
+    file.write_text(json.dumps(rows), encoding="utf-8")
+    assert KeyStore(file).find(secret).via == "app"
+
+
+def test_an_app_cannot_have_the_name_of_the_panel_assistant(file):
+    with pytest.raises(ValueError, match="Choose another name"):
+        KeyStore(file).make("panel ASSISTANT", "look")
