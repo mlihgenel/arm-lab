@@ -247,7 +247,7 @@ def test_a_training_has_exactly_these_fields(lab, offline):
     assert row.keys() == set(
         "id dataset state message step steps started_from hours hours_left cost_usd most_usd "
         "late loss loss_step loss_broken model created_at finished_at checked_at not_checked "
-        "from_another_computer".split()
+        "from_another_computer scene scene_changed".split()
     )
     assert (row["dataset"], row["state"], row["step"], row["steps"]) == (
         "pencil",
@@ -496,3 +496,87 @@ def test_it_needs_no_lerobot_and_loads_nothing_heavy():
     import subprocess
 
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize("source, expected", [("sim", "pencil"), ("real", None), ("mixed", None)])
+def test_training_scene_from_local_dataset(lab, offline, source, expected):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source=source, sim={"scene": "pencil", "scene_id": "old"})
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] == expected
+    assert row["scene_changed"] is (True if expected else None)
+
+
+@pytest.mark.parametrize(
+    "scenes,expected",
+    [
+        (["pencil", "pencil"], "pencil"),
+        (["cube", "pencil"], None),
+    ],
+)
+def test_training_scene_from_merged_dataset(lab, offline, scenes, expected):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    parts = [{"source": "sim", "sim": {"scene": name, "scene_id": "old"}} for name in scenes]
+    note_in(lab.sets / "pencil", source="sim", merged={"sources": parts})
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] == expected
+
+
+def test_training_scene_not_changed_or_dataset_deleted(lab, offline):
+    from armlab.sim.scene import compute_scene_id
+
+    make_training(A)
+    set_path = lab.sets / "pencil"
+    make_dataset(set_path)
+    note_in(
+        set_path,
+        source="sim",
+        sim={"scene": "pencil", "scene_id": compute_scene_id(scene="pencil")},
+    )
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] == "pencil" and row["scene_changed"] is False
+    shutil.rmtree(set_path)
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] is None and row["scene_changed"] is None
+
+
+def test_new_dataset_with_same_name_does_not_identify_training_scene(lab, offline):
+    make_training(A, created_at="2025-01-01T00:00:00")
+    make_dataset(lab.sets / "pencil")
+    note_in(
+        lab.sets / "pencil", source="sim", sim={"scene": "pencil"}, created_at="2026-01-01T00:00:00"
+    )
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] is None and row["scene_changed"] is None
+
+
+def test_scene_identity_is_calculated_once_for_multiple_trainings(lab, offline, monkeypatch):
+    from armlab.sim.scenebuild import BuiltInTable
+
+    make_training(A)
+    make_training(B)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil", "scene_id": "old"})
+    called = []
+    old = BuiltInTable.scene_id
+
+    def count(table):
+        called.append(table.name)
+        return old(table)
+
+    monkeypatch.setattr(BuiltInTable, "scene_id", count)
+    assert len(lab.ask("training_list")["trainings"]) == 2
+    assert called == ["pencil"]
+
+
+def test_a_trashed_dataset_has_no_training_scene(lab, offline):
+    from armlab.recording import trash_dataset
+
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil"})
+    trash_dataset(lab.sets, "pencil")
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] is None

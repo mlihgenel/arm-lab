@@ -234,7 +234,7 @@ class Assistant:
     def _permission_is_missing(self) -> bool:
         """And a person could give it: with a real arm or a locked one the tool says why not."""
         snap = self.runtime.snapshot()
-        still = snap.state in (State.DISCONNECTED, State.ESTOP)
+        still = snap.state is State.ESTOP
         return snap.sim and snap.mode == "run" and not still and not snap.assistant.allowed
 
     def _end_panel(self) -> None:

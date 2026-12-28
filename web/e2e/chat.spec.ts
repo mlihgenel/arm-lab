@@ -96,3 +96,27 @@ test("a question about a training is written into a new chat and not sent", asyn
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
   await expect(log(page).getByText("What should the arm do?")).toBeVisible();
 });
+
+test.describe("the simulated environment", () => {
+  test.use({ fresh: true });
+  test("the assistant connects and changes the scene with one permission", async ({ page, agent }) => {
+    test.skip(!agent.simulates(), "needs MuJoCo");
+    const problems = problemsOf(page);
+    await open(page, agent);
+    const dock = page.getByRole("group", { name: "Controls" });
+    await expect(dock.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
+    await say(page, "TOOL sim_connect {}");
+    const permission = log(page).getByRole("group", { name: "Let it move the simulated arm?" });
+    await permission.getByRole("button", { name: "Allow" }).click({ timeout: 20_000 });
+    await expect(log(page).getByRole("button", { name: /Connected the simulated arm/ })).toBeVisible({ timeout: 30_000 });
+    await expect(dock.getByRole("button", { name: "Start teleop" })).toBeEnabled();
+    await expect(log(page).getByText(/^Done/)).toBeVisible();
+    await say(page, 'TOOL sim_use_scene {"scene":"pencil"}');
+    await expect(log(page).getByRole("button", { name: /Changed the scene/ })).toBeVisible({ timeout: 30_000 });
+    await expect(permission).toHaveCount(0);
+    await expect(dock.getByRole("button", { name: "Start teleop" })).toBeEnabled();
+    await page.getByRole("tab", { name: "Controls" }).click();
+    await expect(page.getByRole("radiogroup", { name: "Scene" }).getByRole("radio", { name: "Pencil" })).toBeChecked();
+    expect(problems).toEqual([]);
+  });
+});

@@ -1336,9 +1336,14 @@ class Worker:
 
     def _handle(self, cmd: Command) -> Result:
         if "assistant" not in cmd.args:
+            if cmd.type in (CommandType.CONNECT, CommandType.DISCONNECT, CommandType.SIM_SCENE):
+                self._assisted.withdraw()
             return self._carry_out(cmd)
         if not self.device.is_sim:
             return self._err(cmd, ErrorCode.UNSUPPORTED, assisted.ONLY_SIM)
+        if cmd.type in (CommandType.CONNECT, CommandType.DISCONNECT, CommandType.SIM_SCENE):
+            if why := self.assistant_environment_refusal():
+                return self._err(cmd, ErrorCode.UNSUPPORTED, why)
         panel = self._assisted.panel  # read first: it may close from here on
         why = self._assisted.refusal(
             cmd.type,
@@ -1370,7 +1375,13 @@ class Worker:
         if self._leader_missing and t in (CommandType.TELEOP_START, CommandType.RECORD_START):
             return self._err(cmd, ErrorCode.BUSY, "The leader arm is not connected.")
         if t == CommandType.CONNECT:
-            if self._do_connect() is False:
+            assistant_without_leader = "assistant" in cmd.args and self.device.teleop.type != "mock"
+            connected = (
+                self._do_connect(without_leader=True)
+                if assistant_without_leader
+                else self._do_connect()
+            )
+            if connected is False:
                 return self._err(cmd, ErrorCode.CANCELLED, "Connect was stopped.")
             return self._ack(cmd)
         if t == CommandType.DISCONNECT:
@@ -1531,7 +1542,13 @@ class Worker:
                 return False
         return not self._fast
 
-    def _do_connect(self) -> bool:
+    def assistant_environment_refusal(self) -> str | None:
+        """A connected physical leader is for a person to release."""
+        if self.device.teleop.type != "mock" and self._hw_connected and not self._leader_missing:
+            return "A person must connect or release the real leader."
+        return None
+
+    def _do_connect(self, *, without_leader: bool = False) -> bool:
         """False if a STOP or E-STOP gave the connect up before any hardware was opened."""
         if self._hw_connected:  # reconnect after ERROR(calib_mismatch)
             self._cleanup_hw()
@@ -1552,9 +1569,11 @@ class Worker:
             self._set_state(State.DISCONNECTED)
             return False
         # Nothing can fall or break in the simulation, and the panel can move its arm.
-        self._leader_missing = self.device.is_sim and "leader" in self._not_plugged_in()
+        self._leader_missing = self.device.is_sim and (
+            without_leader or "leader" in self._not_plugged_in()
+        )
         if self._leader_missing:
-            log.info("the leader arm is not plugged in: the simulated arm connects without it")
+            log.info("the simulated arm connects without its leader")
         try:
             # The leader first: configuring the follower releases its torque for a moment, so an
             # arm in the air sags a little. With the leader missing that must not happen, or each

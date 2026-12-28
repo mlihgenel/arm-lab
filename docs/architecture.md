@@ -173,6 +173,9 @@ moves arms.
   which the tool began (`grant`: each time a person switches it on, it gets a new number). A tool that is too late is refused.
   Each step of a tool has an id. When the app goes away, the bridge closes its connection, the tool is
   cancelled, and the control thread stops what that id moves, or refuses it when it still waits in line.
+  The tools that connect the simulated arm and select a scene use the existing target switch. Its release,
+  scene and connect commands carry the same permission and stop count. A person can interrupt any step.
+  The selected scene is checked again before release, while edits through the scene store are excluded.
 - **`sim_pick_place` plays a plan and does not improvise.** A process of its own
   (`armlab/sim/pickplace.py`) looks for grips and places to let go, plays each way in the physics of the
   scene with the speed and limits of the agent, and repeats it 12 times with small differences. It takes
