@@ -453,7 +453,6 @@ class Worker:
         self._attempt: dict[str, Any] | None = None  # the last run, as ModelStatus names it
         self._assisted = assisted.Assisted()
         self._stops = 0  # how often Stop or E-STOP was pressed, by anyone
-        self._person_stops = 0  # without those of AI apps
         self._scene_asked: int | None = None  # the seed of the last reset, until the arm moves
         self._episode: Recorded | None = None  # set by other threads, see load_replay
         self._replay: ReplayRun | None = None
@@ -1081,7 +1080,6 @@ class Worker:
             if kind == "assistant_stop":
                 kind = "stop"
             else:
-                self._person_stops += 1
                 self._assisted.person_stopped(time.perf_counter(), emergency=kind != "stop")
             try:
                 if kind in ("estop", "handoff_estop"):
@@ -4127,7 +4125,6 @@ class Worker:
             sim=self.device.is_sim,
             mock=self.device.is_mock,
             stops=self._stops,
-            person_stops=self._person_stops,
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             sim_scene=getattr(self.follower, "scene_name", None),
             sim_scene_revision=getattr(self.follower, "scene_revision", None),

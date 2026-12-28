@@ -322,7 +322,6 @@ class StatusSnapshot(BaseModel):
     # How often Stop or E-STOP was pressed, by anyone. A panel that sends the next step by itself
     # passes the number it knows to `policy_home` and `policy_start`: another one refuses them.
     stops: int = 0
-    person_stops: int = 0  # the same without those that an AI app asked for
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
     sim_scene: str | None = None  # "cube", "pencil" or a scene of the user; None with a real arm
     sim_scene_revision: str | None = None  # version of the user's scene that is used

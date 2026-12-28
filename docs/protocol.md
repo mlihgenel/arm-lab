@@ -605,7 +605,8 @@ at most ten times a second, and expects nothing:
 - `ended`: the turn before, `{chat, turn, how, error}`. `how` is `done`, `cancelled`, `refused` (by the
   model), `key`, `provider`, `history`, `failed` (`error: "unsaved"` when it could not be kept) or
   `limit` with `turn`, `month`, `disk`, `steps`, `length` or `context`.
-- `decided`: the last card on which a person decided, `{chat, card, outcome, job}`.
+- `changes`: `{chat: number}`. When the number of a chat grows, a card in it was decided or a turn was
+  saved late: read the chat again.
 
 A card is `{id, kind, title, body, tool, arguments, outcome, job, turn}`, and `kind` is `training`,
 `episodes`, `exam` or `scene_change`. `outcome` is null, `started`, `declined`, `changed` (it did not start)

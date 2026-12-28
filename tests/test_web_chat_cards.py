@@ -14,7 +14,7 @@ from armlab import config, paths, trainruns
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import room as rooms
 from armlab.assistant.chats import Chats
-from armlab.assistant.registry import Answer, NoArgs, Tool
+from armlab.assistant.registry import Answer, NoArgs, Outcome, Registry, Tool
 from armlab.assistant.scenes import EXAMPLE
 from armlab.jobs import sim_exam, sim_generate
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
@@ -181,7 +181,7 @@ def test_a_card_is_paid_for_once(lab, paid):
     second = pay(lab, chat, card)
     assert (second.status_code, second.json()["code"]) == (409, "decided")
     assert len(paid) == 1
-    assert lab.now()["decided"]["job"] == first.json()["run"]["id"], "other tabs hear of it"
+    assert lab.now()["changes"][chat["id"]], "other tabs hear of it"
 
 
 def test_two_approvals_at_once_pay_once(lab, paid, monkeypatch):
@@ -271,8 +271,10 @@ def test_a_card_that_is_being_looked_at_is_not_shown_as_open(lab, paid, monkeypa
     one.join(10)
     assert replies == [409] and paid == []
     assert lab.again(chat, card)["outcome"] is None
-    open_again = {"chat": chat["id"], "card": card["id"], "outcome": None, "job": None}
-    assert lab.now()["decided"] == open_again, "who read it meanwhile reads it again"
+    told = lab.now()["changes"][chat["id"]]
+    monkeypatch.setattr(rooms.Room, "_has_changed", lambda self, found: asyncio.sleep(0, "No."))
+    assert pay(lab, chat, card).status_code == 409
+    assert lab.now()["changes"][chat["id"]] > told, "the same refusal again is told again"
 
 
 def test_nothing_is_paid_when_the_press_cannot_be_noted(lab, paid, monkeypatch):
@@ -474,6 +476,38 @@ def test_what_began_just_before_the_agent_ended_does_not_begin_again(lab, monkey
     assert "arm-lab:" not in lab.turns()[-1]["text"], "nobody knows how it went"
 
 
+def test_a_card_that_another_agent_decided_meanwhile_is_not_decided_again(lab, monkeypatch):
+    chat, card = lab.card("episodes_generate", MAKE)
+    chats = lab.assistant.room.chats
+    ours, theirs = chats.decided, Chats(chats.folder)
+
+    def later(*args, **kwargs):
+        theirs.decided(chat["id"], card["id"], "starting")
+        return ours(*args, **kwargs)
+
+    monkeypatch.setattr(chats, "decided", later)
+    assert lab.decide(chat, card, "declined").json()["code"] == "decided"
+    assert lab.again(chat, card)["outcome"] == "starting"
+
+
+def test_a_card_that_surely_did_not_begin_is_open_in_the_answer_that_goes_on(lab, monkeypatch):
+    asked = f"THEN episodes_generate {json.dumps(MAKE)}"
+    chat = {"id": lab.say(asked).json()["chat"]}
+    until = time.monotonic() + 5
+    while not (cards := lab.now()["turn"]["cards"]) and time.monotonic() < until:
+        time.sleep(0.02)
+    [card] = cards.values()
+
+    async def refused(self, card, name):
+        return Outcome({"ok": False, "error": "An arm is connected."}, "")
+
+    monkeypatch.setattr(Registry, "approved", refused)
+    assert lab.decide(chat, card).json()["code"] == "refused"
+    assert lab.now()["turn"]["cards"][card["id"]]["outcome"] is None
+    lab.post("/api/chat/stop")
+    lab.until_done()
+
+
 def test_a_card_that_is_taken_back_while_it_is_pressed_begins_nothing(lab, monkeypatch):
     chat, card = lab.card("episodes_generate", MAKE)
     compared = rooms.Room._has_changed
@@ -591,7 +625,7 @@ def test_a_card_can_be_started_while_the_assistant_still_talks(lab):
     assert lab.decide(chat, card).status_code == 200
     now = lab.now()
     assert now["turn"]["cards"][card["id"]]["outcome"] == "started"
-    assert (now["decided"]["chat"], now["decided"]["card"]) == (chat["id"], card["id"])
+    assert now["changes"][chat["id"]] == 1
     lab.post("/api/chat/stop")
     lab.until_done()
     assert lab.again(chat, card)["outcome"] == "started"
@@ -655,8 +689,7 @@ class Arm:
 
     def snapshot(self):
         allowed = AssistantStatus(allowed=self.allowed)
-        about = {"person_stops": self.lab.worker.person_stops, "assistant": allowed}
-        return StatusSnapshot(state=self.state, hz=60.0, **about)
+        return StatusSnapshot(state=self.state, hz=60.0, assistant=allowed)
 
     def until_asked(self):
         until = time.monotonic() + 5
@@ -696,7 +729,8 @@ def test_a_movement_that_did_not_end_well_is_not_shown_as_done(
     monkeypatch.setattr(rooms, "LOOK_S", 0.5)  # nobody looks in between
 
     async def wave(args):
-        lab.worker.person_stops += stops
+        if stops:
+            lab.person_stops()
         return Answer({"ended": ended, "why": "It was ended.", "next": "Ask."})
 
     lab.assistant.registry.tools["wave"] = Tool("wave", "", NoArgs, "act", wave)

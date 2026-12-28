@@ -15,6 +15,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from armlab import oscompat
+from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import room as rooms
 from armlab.assistant import setup
 from armlab.assistant.process import Process
@@ -30,16 +31,13 @@ KEY = "sk-ant-api03-secret"
 
 
 class Worker(FakeWorker):
-    stops = person_stops = 0
+    stops = 0
 
     def snapshot(self):
-        return StatusSnapshot(
-            state=State.IDLE, hz=60.0, stops=self.stops, person_stops=self.person_stops
-        )
+        return StatusSnapshot(state=State.IDLE, hz=60.0, stops=self.stops)
 
     def request_stop(self, cmd_id, *, person=True):
         self.stops += 1
-        self.person_stops += person
         return super().request_stop(cmd_id, person=person)
 
 
@@ -50,7 +48,8 @@ class Lab:
         self.folder = folder
         self.worker, self.sessions = Worker(), PanelSessions()
         self.manager = JobManager()
-        self.app = create_app(self.worker, sessions=self.sessions, jobs=self.manager)
+        self.runtime = AgentRuntime(self.worker)
+        self.app = create_app(self.runtime, sessions=self.sessions, jobs=self.manager)
         self.assistant = self.app.state.assistant
         self.server = uvicorn.Server(uvicorn.Config(self.app, port=0, log_level="error"))
         self.thread = threading.Thread(target=self.server.run, daemon=True)
@@ -86,6 +85,10 @@ class Lab:
 
     def now(self):
         return self.get("/api/chat").json()
+
+    def person_stops(self):
+        """As the Stop of the panel does. Also from inside of a tool."""
+        self.runtime.request_stop("person")
 
     def until_done(self, seconds=10):
         until = time.monotonic() + seconds
@@ -622,8 +625,7 @@ def test_a_stop_of_a_person_just_before_the_assistants_own_one_is_done(lab, monk
     monkeypatch.setattr(rooms, "LOOK_S", 0.5)
 
     async def stop(args):
-        lab.worker.stops += 2
-        lab.worker.person_stops += 1
+        lab.person_stops()
         return Answer({})
 
     tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
@@ -648,8 +650,7 @@ def test_a_person_who_stops_together_with_the_assistant_is_heard(lab, monkeypatc
     lab.assistant.registry.tools["arm_stop"] = tool
     chat = lab.say("CALL arm_stop {}").json()["chat"]
     assert began.wait(5)
-    lab.worker.stops += 1
-    lab.worker.person_stops += 1
+    lab.person_stops()
     until = time.monotonic() + 2
     while (turn := lab.now()["turn"]) and not turn["stopping"] and time.monotonic() < until:
         time.sleep(0.02)
@@ -739,8 +740,7 @@ def test_a_stop_of_a_person_counts_when_the_assistants_own_one_fails(lab, monkey
     monkeypatch.setattr(rooms, "LOOK_S", 0.5)
 
     async def stop(args):
-        lab.worker.stops += 1
-        lab.worker.person_stops += 1
+        lab.person_stops()
         raise ToolError("The arm does not answer.")
 
     tool = Tool("arm_stop", "", NoArgs, "act", stop, unlimited=True)
@@ -777,11 +777,11 @@ def test_a_turn_that_is_saved_late_is_told_also_while_another_one_goes_on(lab, m
         patch.setattr(chats, "ended", late)
         first = lab.say("Hello").json()
         assert lab.until_done(3)["ended"]["error"] == "unsaved"
-    assert lab.now()["saved"] is None
+    assert lab.now()["changes"] == {}
     lab.say("WAIT")
     go_on.set()
     until = time.monotonic() + 5
-    while lab.now()["saved"] != {"chat": first["chat"], "turn": first["turn"]}:
+    while lab.now()["changes"] != {first["chat"]: 1}:
         assert time.monotonic() < until
         time.sleep(0.02)
     lab.post("/api/chat/stop")

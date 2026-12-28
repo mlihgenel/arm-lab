@@ -23,8 +23,7 @@ export interface ChatNow {
   setup: "ready" | "not_installed" | "no_key"; model: string; models: string[]; pictures: boolean;
   month: { used: number; limit: number; prices_as_of: string }; turn: LiveTurn | null;
   ended: { chat: string; turn: string; how: How; error: string | null } | null;
-  decided: { chat: string; card: string; outcome: Outcome | null; job: string | null } | null;
-  saved: { chat: string; turn: string } | null; // the last turn whose end came late to the disk
+  changes: Record<string, number>; // by chat: it grows when what was read of it is no longer so
 }
 export interface KeptChat { id: string; title: string; model: string; turns: KeptTurn[]; cards: Record<string, Card> }
 /** `how` null: it goes on. */
@@ -107,29 +106,24 @@ export async function openChat(id: string): Promise<void> {
   }
 }
 
-const became = (chat: string, card: string, outcome: Outcome | null, job: string | null) => {
-  const pressed = { ...get().pressed };
-  if (outcome === null) delete pressed[nameOf(chat, card)]; else pressed[nameOf(chat, card)] = { outcome, job, at: reading };
-  set({ pressed });
-};
+const became = (chat: string, card: string, outcome: Outcome, job: string | null) => set({ pressed: { ...get().pressed, [nameOf(chat, card)]: { outcome, job, at: reading } } });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** `first`: of this connection. What happened before it was not heard. */
 function receive(now: ChatNow, first: boolean) {
-  const before = get(), { turn, ended, decided } = now;
+  const before = get(), { turn, ended } = now;
   set({ now, lost: false });
   const mine = turn !== null && sendsHere(before) && turn.sent === before.sentAs;
-  if (turn && before.chat === null && (mayFollow || mine)) {
+  // A page that opens shows what goes on, unless the person has begun something else in it.
+  if (turn && before.chat === null && (mine || (mayFollow && !before.sending && !before.draft.trim()))) {
     mayFollow = false;
     show(turn.chat, true);
     if (mine) set({ sendingFrom: get().picked });
   }
   // Something can begin and end between two states, so each change is read from the disk.
-  const news = decided && (first || !same(decided, before.now?.decided)) ? decided : null;
-  if (news) became(news.chat, news.card, news.outcome, news.job);
   const { chat, live } = get();
   if (chat === null) return;
-  let again = first || news?.chat === chat || (now.saved?.chat === chat && !same(now.saved, before.now?.saved)) || (ended?.chat === chat && !same(ended, before.now?.ended));
+  let again = first || now.changes[chat] !== before.now?.changes[chat] || (ended?.chat === chat && !same(ended, before.now?.ended));
   if (turn?.chat === chat) {
     again ||= live?.id !== turn.id;
     set({ live: { ...turn, how: null, error: null } });
@@ -197,7 +191,7 @@ export async function ask(message: string): Promise<void> {
     }
   } catch (error) {
     const { draft, drafts } = get(), refused = whyNot(error); // `draft`: what was typed meanwhile
-    if (sendsHere(get())) set({ draft: typed ? joined(message, draft) : draft || message, refused });
+    if (sendsHere(get()) || get().chat === from) set({ draft: typed ? joined(message, draft) : draft || message, refused });
     else {
       set({ drafts: { ...drafts, [from ?? ""]: joined(message, drafts[from ?? ""] ?? "") } });
       notify({ text: text.chat.notSent(refused.why), source: "chat", sticky: true });

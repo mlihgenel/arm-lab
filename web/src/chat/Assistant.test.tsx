@@ -60,11 +60,11 @@ test("the examples are about what is on the table and what was tested", async ()
 
 test("a message is seen from the moment it is sent, also while the assistant still starts", async () => {
   start();
-  act(() => useChat.setState(({ picked }) => ({ sending: "Look at the table", sendingFrom: picked })));
+  act(() => useChat.setState(({ picked }) => ({ sending: "Look at the table", sendingFrom: picked, sentAs: "m1" })));
   expect(screen.getByText("Look at the table")).toBeTruthy();
   expect(screen.getByText("Thinking…")).toBeTruthy();
   expect(screen.queryByText("What should the arm do?")).toBeNull();
-  await act(async () => tell(now({ turn: live({ text: "Look at the table" }) })));
+  await act(async () => tell(now({ turn: live({ sent: "m1", text: "Look at the table" }) })));
   expect(screen.getAllByText("Look at the table")).toHaveLength(1);
 });
 
@@ -132,7 +132,8 @@ test("a card stands behind its step and begins once", async () => {
   expect(within(shown).getByText("Runs on this computer and costs nothing.")).toBeTruthy();
   await userEvent.dblClick(within(shown).getByRole("button", { name: "Start" }));
   expect(posts()).toEqual([["/c1/cards/k1", { outcome: "started"}]]);
-  say({ decided: { chat: "c1", card: "k1", outcome: "started", job: "j1" } });
+  agent.chats.c1 = chat([kept({ items: [step({ tool: "episodes_generate", card: "k1" })] })], [card({ outcome: "started", job: "j1" })]);
+  await act(async () => tell(now({ changes: { c1: 1 } })));
   expect(within(shown).queryByRole("button")).toBeNull();
   expect(within(shown).getByText("Started")).toBeTruthy();
   expect(within(shown).getByRole("link", { name: "Follow it" })).toHaveAttribute("href", "#/activity/j1");
