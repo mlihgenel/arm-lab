@@ -15,6 +15,7 @@
 .group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .step { min-width: 0; font-size: 13px; line-height: 18px; }
 .step > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.step > button:disabled { cursor: default; }
 .step svg { flex: none; }
 .step[data-state="done"] > button > svg:first-child { color: var(--ok); }
 .step[data-state="failed"] > button > svg:first-child { color: var(--warn); }
@@ -23,7 +24,6 @@
 .turns { margin-left: auto; color: var(--muted); }
 [aria-expanded="true"] > .turns { transform: rotate(90deg); }
 .detail { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 4px 24px; }
-.detail pre { max-height: 160px; margin: 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); font: 12px/17px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail a, .outcome a, .ended a, .refused a, .state a { color: var(--accent-text); font-weight: 600; }
 .thinks { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 @keyframes turn { to { transform: rotate(1turn); } }
@@ -33,10 +33,10 @@
 .card > strong { font-size: 14px; line-height: 20px; font-weight: 600; }
 .kind { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; color: var(--muted); }
 .kind em { color: var(--accent-text); font-style: normal; font-weight: 600; }
-.card dl { display: flex; flex-direction: column; gap: 4px; margin: 0; }
-.card dl > div { display: flex; justify-content: space-between; gap: 12px; }
-.card dt { flex: none; color: var(--muted); }
-.card dd { margin: 0; text-align: right; }
+.facts { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.facts > div { display: flex; justify-content: space-between; gap: 12px; }
+.facts dt { flex: none; color: var(--muted); }
+.facts dd { margin: 0; text-align: right; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .go { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border-radius: var(--radius-control); background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; text-decoration: none; }
 .outcome { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); }

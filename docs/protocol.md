@@ -603,7 +603,7 @@ at most ten times a second, and expects nothing:
   `{kind: "text", text}` or `{kind: "step", tool, asked, ok, came, link, t, s, card}`; `ok` is null
   while the step goes on. `question` is `{kind: "move", tool}` while the arm waits for a permission.
 - `ended`: the turn before, `{chat, turn, how, error}`. `how` is `done`, `cancelled`, `refused` (by the
-  model), `key`, `provider`, `history`, `failed` (`error: "unsaved"` when it could not be kept) or
+  model), `key`, `provider` (`money`, `busy`, `down`, `silent`, `unreachable` or `other`), `history`, `failed` (`error: "unsaved"` when it could not be kept) or
   `limit` with `turn`, `month`, `disk`, `steps`, `length` or `context`.
 - `changes`: `{chat: number}`. When the number of a chat grows, a card in it was decided or a turn was
   saved late: read the chat again.

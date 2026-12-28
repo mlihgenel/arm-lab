@@ -503,6 +503,23 @@ def test_a_process_that_reports_nonsense_is_ended(lab, lie, caplog):
     assert lab.ask("Hello")["turns"][0]["how"] == "done"
 
 
+def test_a_key_in_a_message_goes_nowhere(lab):
+    """Not to the disk, not to the provider and not back into the panel."""
+    keys = ["hf_" + "a1" * 17, "sk-ant-api03-" + "b2" * 20, "armlab_" + "c" * 43]
+    chat = lab.ask(f"{keys[0]} is my token, also {keys[1]} and {keys[2]}.")
+    assert chat["turns"][0]["text"] == "hf_*** is my token, also sk-*** and armlab_***."
+    kept = "".join(f.read_text() for f in (lab.folder / "state").rglob("*") if f.is_file())
+    everywhere = json.dumps([lab.turns(), chat]) + kept + lab.get("/api/chat/list").text
+    assert not [key for key in keys if key in everywhere]
+
+
+@pytest.mark.parametrize(
+    "text", ["Teach it a basic pick and place", "What does token: mean in the settings?"]
+)
+def test_a_message_without_a_key_goes_as_it_was_written(lab, text):
+    assert lab.ask(text)["turns"][0]["text"] == text
+
+
 def test_a_provider_that_repeats_the_key_does_not_put_it_into_the_chat(lab):
     [turn] = lab.ask("ECHO")["turns"]
     assert turn["how"] == "provider" and "are wrong" in turn["error"]

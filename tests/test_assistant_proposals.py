@@ -74,6 +74,15 @@ def test_going_on_with_a_training_and_new_data_for_a_model(lab):
     assert f"/training/new/finetune/{RUN}/" in both["link"]
 
 
+def test_a_card_names_a_model_by_its_dataset_and_steps(lab):
+    make_training(RUN, dataset="pencil", steps=20_000)
+    tool = lab.registry.tools["propose_training"]
+    card = tool.card(tool.args(continue_from=RUN, steps=60_000, reason=WHY))
+    assert card.title == 'Train the model of "pencil" (20,000 steps) for longer'
+    assert card.body["continue_from"] == RUN
+    lab.reply("propose_training", continue_from=RUN, steps=60_000, reason=WHY)
+
+
 def test_episodes_to_look_at_are_named_as_in_the_panel(lab):
     reply = lab.reply("propose_episode_review", dataset="pens", episodes=[9, 4, 4], reason=WHY)
     assert reply["ok"], reply

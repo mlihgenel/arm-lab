@@ -31,6 +31,10 @@ ERRORS = {
     "429": (429, "rate_limit_error", "slow down"),
     "500": (500, "api_error", "Internal server error"),
     "CREDIT": (400, "invalid_request_error", "Your credit balance is too low to use the API."),
+    "402": (402, "billing_error", "Check your payment details."),
+    "CAP": (429, "rate_limit_error", "You have reached your API usage limits: ..."),
+    "529": (529, "overloaded_error", "Overloaded"),
+    "413": (413, "request_too_large", "Request exceeds the maximum size"),
 }
 
 
@@ -69,7 +73,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def fail(self, code, kind, text):
-        data = json.dumps({"type": "error", "error": {"type": kind, "message": text}}).encode()
+        error = {"type": kind, "message": text}
+        if "usage limits" in text:
+            error["details"] = {"error_code": "enforced_spend_limit_reached"}
+        data = json.dumps({"type": "error", "error": error}).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("request-id", "req_1")  # the provider itself; a proxy has none

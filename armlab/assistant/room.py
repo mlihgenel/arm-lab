@@ -25,6 +25,7 @@ from armlab.assistant.chats import Chat, Chats, How
 from armlab.assistant.keys import PANEL_NAME, KeyStore
 from armlab.assistant.process import Process
 from armlab.assistant.registry import FAILED, Card, Changed, Outcome, Registry, ToolError, Unsure
+from armlab.jobs import mask_keys
 
 log = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ class Room:
 
     async def say(self, text: Any, chat: Any, agent_url: str, sent: Any = None) -> dict[str, Any]:
         """ValueError: this text cannot be sent. KeyError: no such chat. ``Refused``: not now."""
-        text = _checked(text)
+        text = mask_keys(_checked(text))  # a key that somebody pastes goes nowhere
         if sent is not None and not (isinstance(sent, str) and len(sent) <= 40):
             raise ValueError("This is no name for a message.")
         if text.strip().rstrip(".!… ").casefold() in STOP_WORDS:

@@ -269,6 +269,17 @@ def test_only_what_the_provider_itself_refused_costs_nothing(assistant, text, re
     assert (kinds.count("reserve"), kinds.count("usage")) == (3, returned)
 
 
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [("CREDIT", "money"), ("402", "money"), ("CAP", "money"), ("429", "busy"), ("529", "busy")]
+    + [("500", "down"), ("GATEWAY 502", "down"), ("413", "other")],
+)
+def test_why_the_provider_did_not_answer_is_one_of_a_few_words(assistant, text, why):
+    """The panel has a sentence for each. What the provider wrote is for the log."""
+    end = assistant.ask(text)[-1]
+    assert (end["how"], end["error"]) == ("provider", why)
+
+
 def test_a_provider_that_is_not_reached_costs_nothing(provider, agent):
     assistant = Assistant(provider, agent, base_url="http://127.0.0.1:9")
     seen = assistant.ask("hello")
@@ -357,11 +368,6 @@ def test_what_goes_wrong_is_told_apart_and_the_chat_goes_on(assistant, text, how
     assert (end["how"], end["messages"]) == (how, [])
     assert "sk-ant" not in json.dumps(end)
     assert assistant.ask("hello")[-1]["how"] == "done"
-
-
-def test_no_credit_says_what_the_provider_says(assistant):
-    end = assistant.ask("CREDIT")[-1]
-    assert end["how"] == "provider" and "credit balance is too low" in end["error"]
 
 
 def test_a_failure_after_a_step_keeps_what_was_done(assistant, agent):

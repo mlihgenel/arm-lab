@@ -38,6 +38,7 @@ export const chatText = {
   message: "Message", placeholder: "Tell the arm what to do", next: "You can write the next message", send: "Send", stop: "Stop", stopIt: "Stop the assistant", stopping: "Stopping…",
   onlySim: "Moves only the simulated arm.", spaceTypes: "Space types here. Press Escape, then Space for an E-STOP.", spent: (used: number, limit: number) => `${usd(used)} of $${limit} this month`, atMost: (used: number, limit: number) => `At most ${usd(used)} of $${limit}`, // with what is set aside for the answer that goes on
  
+  hidden: "A key stood in this message. It was taken out: the assistant did not get it, and it was not saved. Make a new one where it came from, and delete this one there.",
   you: "You", log: "Chat with the assistant", thinking: "Thinking…", newChat: "New chat", earlier: "Earlier chats", reading: "Reading the chat…",
   hello: "What should the arm do?",
   examples: { cube: "Put the cube in the tray", scene: "Do the task of this scene", test: "Test my newest model at 20 places", missed: "Why did my last test miss?", training: "How did my last training go?", next: "What should I record next?" },
@@ -45,8 +46,14 @@ export const chatText = {
   notSent: (why: string) => `Your message to the other chat was not sent: ${why} It is in the box of that chat.`,
   noAnswer: "The agent did not answer. Look whether your message is in the chat before you send it again.",
   lost: "The connection to the chat is lost. Trying again…",
-  tool: (name: string, over: boolean) => (tools[name] ?? [name, name])[over ? 1 : 0],
-  step: { failed: "did not work", asked: "What it asked for", came: "What came back", open: "Open it", seconds: (s: number) => (s < 1 ? "" : `${Math.round(s)} s`) },
+  tool: (name: string, over: boolean) => (tools[name] ?? ["Trying something", "Tried something"])[over ? 1 : 0],
+  step: {
+    failed: "did not work", why: "The assistant says in its answer what was wrong.", open: "Open it", seconds: (s: number) => (s < 1 ? "" : `${Math.round(s)} s`),
+    facts: {
+      dataset: "Dataset", datasets: "Datasets", episode: "Episode", episodes: "Episodes", training: "Training", model: "Model", models: "Models", continue_from: "Goes on from",
+      scene: "Scene", object: "Object", into: "Into", seconds: "Seconds", places: "Places", steps: "Steps", batch_size: "Batch size", variation: "Variety",
+    } as Record<string, string>,
+  },
   move: { title: "Let it move the simulated arm?", note: "Until this tab closes or you switch it off under Controls. Stop and the Space key work at any time.", allow: "Allow", notNow: "Not now", locked: "Clear the E-STOP first." },
   card: {
     kinds: { episodes: "New episodes", exam: "Test in simulation", training: "Paid training", scene_change: "Change of a scene" },
@@ -61,7 +68,15 @@ export const chatText = {
   },
   ended: {
     cancelled: "You stopped it. It goes on only when you say so.", refused: "The model did not answer this request. Ask it in another way.",
-    key: "Anthropic refused the key. Enter a new one in a terminal on the computer of the arm.", provider: "Anthropic did not answer. Your message is kept.",
+    key: "Anthropic refused the key. Enter a new one in a terminal on the computer of the arm.", 
+    provider: {
+      money: "Your Anthropic account has no credit left, or its own limit is reached. Look under Billing in the Claude Console, then ask again.",
+      busy: "Anthropic has too many requests now. Wait a minute and try again.",
+      down: "Anthropic has a problem on its side. Your message is kept. Try again later.",
+      silent: "Anthropic did not answer in time. Your message is kept.",
+      unreachable: "Anthropic cannot be reached. Is the computer of the arm on the internet?",
+      other: "Anthropic did not accept this request. Ask it in another way, or start a new chat.",
+    } as Record<string, string>,
     history: "This chat cannot go on any more. Start a new one.", failed: "The assistant stopped. The arm and your recordings were not affected.",
     unsaved: "This answer could not be saved, and the model will not remember it. Is the disk full?",
     limit: {

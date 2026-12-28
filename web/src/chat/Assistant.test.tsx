@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { useSpaceIsEstop } from "../shell/EstopButton";
 import { ask, newChat, openChat, resetChat, useChat, watchChat, type ChatNow, type KeptTurn } from "../state/chat";
+import { useModels } from "../state/models";
 import { usePrefs } from "../state/prefs";
 import { card, chat, chatAgent, drop, kept, live, now, step, tell } from "../test/chat";
 import { resetPanel, status } from "../test/panel";
@@ -79,8 +80,8 @@ test("steps show what goes on, what came back and what did not work", async () =
   start();
   act(() => newChat());
   await act(async () => { useChat.setState(({ picked }) => ({ sending: "Put the cube in the tray", sendingFrom: picked, sentAs: "m1" })); tell(now({ turn: live({ sent: "m1", items: [
-    step({ tool: "sim_scene_now", s: 0.4, came: '{"objects": 2}', link: "/#/scenes" }), { kind: "text", text: "I see **one** cube." },
-    step({ tool: "dataset_list", ok: false, came: "The datasets could not be read." }), step({ ok: null, s: null }),
+    step({ tool: "sim_scene_now", s: 0.4, came: '{"objects": 2}', link: "/#/scenes" }), step({ tool: "arm_status", came: '{"state": "IDLE"}' }), { kind: "text", text: "I see **one** cube." },
+    step({ tool: "dataset_list", ok: false, came: "Ask dataset_list for the names." }), step({ ok: null, s: null }),
   ] }) })); });
   const log = screen.getByRole("log");
   expect(within(log).getByText("Put the cube in the tray")).toBeTruthy();
@@ -89,10 +90,10 @@ test("steps show what goes on, what came back and what did not work", async () =
   expect(within(log).getByText("Running a model")).toBeTruthy();
   expect(log).toHaveAttribute("aria-busy", "true");
   await press(/Read the datasets.*did not work/);
-  expect(within(log).getByText("The datasets could not be read.")).toBeTruthy();
-  expect(within(log).queryByText('{"objects": 2}')).toBeNull();
+  expect(within(log).getByText("The assistant says in its answer what was wrong.")).toBeTruthy();
+  expect(within(log).getByRole("button", { name: /Looked at the arm/ })).toBeDisabled(); // there is nothing more
   await press(/Looked at the table/);
-  expect(within(log).getByText('{"objects": 2}')).toBeTruthy();
+  expect(log.textContent).not.toMatch(/[{}"]|dataset_list/); // nothing that was written for the model
   expect(within(log).getByRole("link", { name: "Open it" })).toHaveAttribute("href", "#/scenes");
 });
 
@@ -168,7 +169,9 @@ test("a paid training leads to its price, and nothing starts here", async () => 
 });
 
 test.each([
-  [{ how: "provider" }, /did not answer/, "Try again"], [{ how: "failed" }, /not affected/, "Try again"], [{ how: "failed", error: "unsaved" }, /could not be saved/, null],
+  [{ how: "provider", error: "money" }, /no credit left/, null], [{ how: "provider", error: "busy" }, /Wait a minute/, "Try again"], [{ how: "provider", error: "down" }, /problem on its side/, "Try again"],
+  [{ how: "provider", error: "silent" }, /in time/, "Try again"], [{ how: "provider", error: "unreachable" }, /on the internet/, "Try again"], [{ how: "provider", error: "other" }, /did not accept/, null],
+  [{ how: "provider", error: "Error code: 400 - {'type': 'error'}" }, /problem on its side/, "Try again"], [{ how: "failed" }, /not affected/, "Try again"], [{ how: "failed", error: "unsaved" }, /could not be saved/, null],
   [{ how: "refused" }, /in another way/, null], [{ how: "key" }, /refused the key/, null], [{ how: "history" }, /cannot go on/, "New chat"], [{ how: "cancelled" }, /You stopped it/, null],
   [{ how: "limit", error: "month" }, /limit of this month/, "Change the limit"], [{ how: "limit", error: "context" }, /too long/, "New chat"], [{ how: "limit", error: "turn" }, /most that one may cost/, null],
   [{ how: "limit", error: "disk" }, /disk/, null], [{ how: "limit", error: "steps" }, /very much/, null], [{ how: "limit", error: "length" }, /cut off/, null],
@@ -226,6 +229,27 @@ test("Space in the empty box stops an arm that the assistant moves; else it is a
   expect(box()).toHaveValue("");
   await userEvent.type(box(), "x{Escape}");
   expect(document.activeElement).not.toBe(box());
+});
+
+test("a step says what it was about, and calls a model by its name", async () => {
+  useModels.setState({ rows: [{ id: "a".repeat(12), dataset: "red-cube", steps: 40_000, finished_at: null, downloaded: true, problem: null, calibration_known: true, job: null, tries: [] }] });
+  await open([kept({ items: [
+    step({ tool: "sim_run_model", asked: JSON.stringify({ model: "a".repeat(12), seconds: 20 }) }), step({ tool: "training_log", asked: JSON.stringify({ training: "b".repeat(12) }) }),
+    step({ tool: "episodes_generate", asked: JSON.stringify({ scene: "desk", name: "far-cubes", episodes: 40, variation: "place", token: "x" }) }),
+    step({ tool: "scene_save", asked: '{"name": "desk", "scene": {"objects": […' }), step({ tool: "no_such_tool" }),
+  ] })]);
+  await press(/Ran a model/);
+  expect(screen.getAllByRole("definition").map((one) => one.textContent)).toEqual([expect.stringMatching(/^red-cube · 40000 steps/), "20"]);
+  await press(/Ran a model/);
+  await press(/Prepared new episodes/);
+  expect(screen.getAllByRole("definition").map((one) => one.textContent)).toEqual(["desk", "40", "Places and speed", "far-cubes"]);
+  expect(screen.getByRole("button", { name: /Read the log/ })).toBeDisabled(); // a training without a name here
+  expect(screen.getByRole("log").textContent).not.toMatch(/bbbb|no_such_tool/);
+});
+
+test("a key that was taken out of a message is told", async () => {
+  await open([kept({ text: "my token is hf_***, log in" }), kept({ id: "t2", text: "What is a token?" })]);
+  expect(screen.getAllByText(/A key stood in this message/)).toHaveLength(1);
 });
 
 test("a lost connection is told", () => {

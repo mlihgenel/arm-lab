@@ -79,11 +79,16 @@ def jobs_dir() -> Path:
     return paths.state_dir() / "jobs"
 
 
-def mask(text: str) -> str:
-    """Hide credentials that a job or a library might print."""
+def mask_keys(text: str) -> str:
+    """Hide what can only be a key. For words of a person: "a basic pick and place" stays."""
     text = _TOKEN.sub("hf_***", text)
     text = _APP_KEY.sub("armlab_***", text)
-    text = _PROVIDER_KEY.sub("sk-***", text)
+    return _PROVIDER_KEY.sub("sk-***", text)
+
+
+def mask(text: str) -> str:
+    """Hide credentials that a job or a library might print."""
+    text = mask_keys(text)
     text = _HTTP_AUTH.sub(r"\1***", text)
     text = _URL_LOGIN.sub(r"\1***@", text)
     text = _SIGNED.sub(r"\1***", text)

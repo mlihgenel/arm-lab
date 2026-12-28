@@ -210,16 +210,38 @@ class Turn:
         if isinstance(cause, anthropic.BadRequestError) and "thinking" in str(cause):
             return "history", None
         if isinstance(cause, anthropic.APIStatusError):
-            body = cause.body if isinstance(cause.body, dict) else {}
-            about = body.get("error")
-            text = about.get("message") if isinstance(about, dict) else None
-            return "provider", str(text or f"error {cause.status_code}")[:300]
+            print(f"the provider refused: {cause}"[:500], file=sys.stderr)
+            return self._refused(cause)
         if isinstance(exc, ModelThrottledException):
             return "provider", "busy"
         if isinstance(cause, anthropic.APIConnectionError):
             return "provider", "unreachable"
         traceback.print_exception(exc, file=sys.stderr)
         return "failed", None
+
+    @staticmethod
+    def _refused(cause: anthropic.APIStatusError) -> tuple[str, str]:
+        """Which sentence of the panel fits. An error in the middle of a stream has no status of
+        its own, so its type counts too."""
+        body = cause.body if isinstance(cause.body, dict) else {}
+        about = body.get("error")
+        about = about if isinstance(about, dict) else {}
+        kind, code = about.get("type"), cause.status_code
+        details = about.get("details")
+        spent = isinstance(details, dict) and (
+            details.get("error_code") == "enforced_spend_limit_reached"
+        )
+        # No type or code tells the two of status 400 apart from a wrong request.
+        said = str(about.get("message")).lower()
+        if code == 402 or kind == "billing_error" or spent:
+            return "provider", "money"
+        if code == 400 and ("credit balance" in said or "usage limits" in said):
+            return "provider", "money"
+        if code in (429, 529) or kind in ("rate_limit_error", "overloaded_error"):
+            return "provider", "busy"
+        if code >= 500 or kind in ("api_error", "timeout_error"):
+            return "provider", "down"
+        return "provider", "other"
 
 
 def make_model(start: dict[str, Any]) -> Model:
