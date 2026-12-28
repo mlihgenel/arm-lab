@@ -235,14 +235,19 @@ def _looks(side: dict[str, Any]) -> str | None:
 
 
 def _versions(side: dict[str, Any]) -> dict[str, set[str]]:
-    """The ids of each simulated scene of the user, by what is in its file."""
+    """The ids of each simulated scene, by its name if it is built in, else by its file."""
     merged = side.get("merged")
     parts = merged.get("sources") if isinstance(merged, dict) else [side]
     found: dict[str, set[str]] = {}
     for part in parts if isinstance(parts, list) else []:
         sim = part.get("sim") if isinstance(part, dict) else None
-        if isinstance(sim, dict) and isinstance(sim.get("file"), dict):
-            if isinstance(known := sim.get("scene_id"), str) and known:
+        if not isinstance(sim, dict) or not isinstance(known := sim.get("scene_id"), str):
+            continue
+        if "file" not in sim:
+            if known and isinstance(name := sim.get("scene"), str) and name:
+                found.setdefault(name, set()).add(known)
+        elif isinstance(sim["file"], dict):
+            if known:
                 file = {key: value for key, value in sim["file"].items() if key != "title"}
                 if isinstance(task := file.get("task"), dict):  # its text says nothing of the look
                     file["task"] = {key: value for key, value in task.items() if key != "text"}
@@ -251,7 +256,7 @@ def _versions(side: dict[str, Any]) -> dict[str, set[str]]:
 
 
 def _drawn_differently(datasets: list[Dataset]) -> list[Dataset]:
-    """Those with a scene whose file is the same in another one but whose id is not."""
+    """Those with a scene that is the same in another one but whose id is not."""
     versions = [_versions(d.side) for d in datasets]
     ids: dict[str, set[str]] = {}
     for one in versions:
@@ -729,8 +734,8 @@ def _compare_contents(datasets: list[Dataset], result: Comparison) -> None:
     if changed := _drawn_differently(datasets):
         names = ", ".join(d.name for d in changed)
         message = (
-            "The same scene was simulated by different versions of arm-lab and may look "
-            f"different: {names}. A model sees the difference."
+            "The same scene was simulated by different versions of arm-lab. Things in it may look "
+            f"or move differently: {names}. A model sees the difference."
         )
         warnings.append(_record("look", message, changed))
     unknown = [d for d in datasets if d.source is None]

@@ -186,15 +186,24 @@ def test_black_and_frozen_pictures_are_refused():
     )
 
 
+def test_a_jaw_that_closes_behind_the_object_is_no_frozen_picture():
+    picture = np.random.default_rng(1).integers(0, 255, (48, 64, 3), dtype=np.uint8)
+    check, open_, closed = generate.PictureCheck(), np.zeros(6), np.array([0, 0, 0, 0, 0, 60.0])
+    check.add(picture, open_)
+    check.add(picture, closed)
+    turned = closed + [0, 0, 0, 0, 0.6, 0]
+    assert refused(lambda: check.add(picture, turned)) == "picture"
+
+
 def test_the_target_must_be_in_the_first_picture(taken):
-    maker, take = taken
-    try:
+    _, take = taken
+    # In a picture of 64x48 the first bit of the closing jaw changes no pixel, while the pencil
+    # lies still. This is the size from which every such move is seen, with room to spare.
+    with contextlib.closing(make(size=(160, 120))) as maker:
         assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
         hidden = generate.replace(take, poses=take.poses.copy())
         hidden.poses[:, maker.target_qpos] = -2.0
         assert refused(lambda: next(iter(maker.pictures(hidden)))) == "picture"
-    finally:
-        maker.close()
 
 
 def test_the_same_motion_is_kept_once(taken):

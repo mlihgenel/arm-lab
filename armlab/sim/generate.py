@@ -223,7 +223,7 @@ class PictureCheck:
             raise Rejected("picture", "a picture is black or empty")
         if self._last is None or not np.array_equal(picture, self._last):
             self._last, self._joints = picture, np.array(joints, dtype=float)
-        elif np.abs(joints - self._joints).max() >= MOVED:
+        elif np.abs(joints - self._joints)[:-1].max() >= MOVED:  # a jaw can close unseen
             raise Rejected("picture", "the picture stood still while the arm moved")
 
 
@@ -287,8 +287,7 @@ class Generator:
         width, height = (max(sides) for sides in zip(size, *other_sizes, strict=True))
         xml = self.setup.xml(0, width, height)
         self.model = m = mujoco.MjModel.from_xml_string(xml)
-        gripper = m.body("gripper").id
-        m.body_quat[gripper] = _scene.turned(m.body_quat[gripper].copy(), gripper_turn)
+        _scene.turn_gripper(m, m.body("gripper").quat.copy(), gripper_turn)
         if file is None:  # recordings have shadows, and here nobody waits for them
             m.light_castshadow[:] = 1
         self.base = {name: getattr(m, name).copy() for name in self.CHANGED}
@@ -325,6 +324,7 @@ class Generator:
         self._arm_or_target = self._is_arm | self._is_target
         self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self._kept: set[str] = set()
+        self._physics_changed = False
         self.place = 0
         self.values: dict[str, Any] = {}
 
@@ -373,6 +373,10 @@ class Generator:
             m.tex_data[:] = np.resize(colour, m.tex_data.shape)  # the sky is the only texture
         if "friction" in values:
             _scene.change_physics(m, self._target, values["friction"], values["mass"])
+            self._physics_changed = True
+        elif self._physics_changed:
+            mujoco.mj_setConst(m, self._probe)
+            self._physics_changed = False
 
     def prepare(self, seed: int) -> None:
         """Arm and target at rest where the episode of ``seed`` begins."""
@@ -390,6 +394,10 @@ class Generator:
         mujoco.mj_resetData(m, d)
         start, _ = clip(self.values["start"], self.limits)
         d.qpos[self._qpos] = self._to_radians(start)
+        try:
+            _scene.rise_from_table(m, d, self._is_arm, SETTLE_S)
+        except _scene.Unstable as exc:
+            raise Rejected("physics", str(exc)) from None
         # The folded arm may be in the way. The scene would go on with the next seed, and so would
         # the next attempt: two episodes with one place. Other seeds are drawn here instead.
         rng = random.Random(f"{seed}/again")
@@ -562,15 +570,8 @@ class Generator:
     def check_physics(self) -> None:
         """The target must not be inside the gripper, nor shot away, nor the numbers broken."""
         d = self.data
-        broken = (
-            mujoco.mjtWarning.mjWARN_BADQPOS,
-            mujoco.mjtWarning.mjWARN_BADQVEL,
-            mujoco.mjtWarning.mjWARN_BADQACC,
-        )
-        if not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()) or any(
-            d.warning[kind].number for kind in broken
-        ):
-            raise Rejected("physics", "the simulation became unstable")
+        if _scene.is_broken(d):
+            raise Rejected("physics", str(_scene.Unstable()))
         speed = float(np.linalg.norm(d.qvel[self.target_qvel : self.target_qvel + 3]))
         if speed > MAX_TARGET_SPEED:
             raise Rejected("physics", f"the target flew at {speed:.1f} m/s")

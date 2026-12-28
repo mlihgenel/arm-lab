@@ -10,7 +10,7 @@ import pytest
 from armlab.hw.mock import REST_POSE
 from armlab.sim import protocol, scene, server, units
 
-CUBE_SCENE_ID = "c2e48b494c6ae0b7"
+CUBE_SCENE_ID = "1e521e1fdc4e0b73"
 
 
 def test_cube_scene_id_unchanged():

@@ -183,6 +183,15 @@ def test_a_check_is_kept_for_the_version_that_was_checked(client, store, monkeyp
     assert "x" * 50 not in "".join(f.read_text() for f in (store.folder / ".checks").iterdir())
 
 
+def test_a_check_with_the_soft_contact_of_before_does_not_count(store):
+    revision = store.save("desk", DESK, None)
+    store.keep_check(revision, {"ok": False, "problems": []})
+    (file,) = (store.folder / ".checks").iterdir()
+    kept = json.loads(file.read_text())
+    file.write_text(json.dumps({**kept, "version": 1}))
+    assert store.kept_check(revision) is None
+
+
 def test_a_check_of_an_older_program_does_not_count(client, store, monkeypatch):
     revision = store.save("desk", DESK, None)
     store.keep_check(revision, {"ok": True, "problems": []})
