@@ -27,6 +27,7 @@ from tests.test_web_app import FakeWorker
 
 OWN = scenefile.validate(copy.deepcopy(EXAMPLE))
 M1, M2, M3 = "111111111111", "222222222222", "333333333333"
+CLEAR = {"object": "cube", "turns": [{"turn": n, "share": 1.0} for n in (0, 90, 180, 270)]}
 PLAN = {"goal": "Teach it the cube", "scene": "desk", "wanted": 16}
 
 
@@ -40,7 +41,9 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(f"ARMLAB_{name}_DIR", str(tmp_path / name.lower()))
     monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
     monkeypatch.setattr(sim_generate, "unavailable", lambda: None)
-    SceneStore().keep_check(SceneStore().save("desk", OWN, None), {"ok": True, "problems": []})
+    SceneStore().keep_check(
+        SceneStore().save("desk", OWN, None), {"ok": True, "problems": [], "view": CLEAR}
+    )
     SceneStore().save("other", OWN, None)
     for name in (M1, M2, M3):
         install_model(name)
@@ -150,9 +153,10 @@ def test_a_plan_that_cannot_be(env, changes):
 def test_a_scene_that_nobody_checked_is_checked_first(env):
     changed = scenefile.validate({**copy.deepcopy(EXAMPLE), "title": "Another"})
     revision = SceneStore().save("new", changed, None)
+    SceneStore().keep_check(revision, {"ok": True, "problems": []})  # without the gripper camera
     made = env.outcome("experiment_propose", **{**PLAN, "scene": "new"})
     assert made.card is None and "scene_check" in made.reply["error"]
-    SceneStore().keep_check(revision, {"ok": True, "problems": []})
+    SceneStore().keep_check(revision, {"ok": True, "problems": [], "view": CLEAR})
     assert env.outcome("experiment_propose", **{**PLAN, "scene": "new"}).card is not None
 
 
@@ -179,6 +183,13 @@ def test_a_plan_says_where_the_gripper_camera_is_blind(env):
     assert "30 %" in warning and "18 to 22 cm" in warning
     told = made.reply["result"]  # the assistant hears it too, or it could not say it
     assert told["warnings"] == [warning] and "warnings" in told["next"]
+
+
+def test_a_plan_says_when_nobody_knows_what_the_gripper_camera_sees(env):
+    report = {"ok": True, "problems": [], "view": None}
+    SceneStore().keep_check(scenefile.revision(OWN), report)
+    (warning,) = env.outcome("experiment_propose", **PLAN).card.warnings
+    assert "not known" in warning
 
 
 def test_a_plan_with_few_episodes_says_so_but_can_be_started(env):

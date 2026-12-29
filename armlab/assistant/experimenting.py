@@ -52,7 +52,8 @@ LAST = (
 
 
 UNCHECKED = (
-    "Nobody checked this scene since it was changed, so nobody knows whether its task can be done. "
+    "There is no check of this scene as it is now, or only an old one that did not look through "
+    "the gripper camera. "
     "Give what scene_read says of it to scene_check, and then suggest the experiment again."
 )
 
@@ -182,10 +183,12 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, lab: Experiments) -> l
         warnings = []
         if params["file"] is not None:
             check = SceneStore().kept_check(scenefile.revision(scenefile.validate(params["file"])))
-            if check is None:
+            if check is None or "view" not in check:
                 raise ToolError(UNCHECKED)
             warnings += advice.of_scene(check, scene.gripper_turn)
-        if args.trainings and (few := advice.few_episodes(runtime, args.episodes, most=True)):
+        if args.trainings and (
+            few := advice.few_episodes(runtime, args.episodes, scene, most=True)
+        ):
             warnings.append(few)
         body = args.model_dump(mode="json") | about
         return Card("experiment", "Run an experiment", body, tuple(warnings))

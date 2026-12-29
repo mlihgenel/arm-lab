@@ -309,7 +309,7 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
         count = row.get("episodes")
         if row.get("source") != "sim" or type(count) is not int:
             return ()
-        few = advice.few_episodes(box.runtime, count)
+        few = advice.few_episodes(box.runtime, count, advice.scene_of_dataset(row))
         return () if few is None else (few,)
 
     def fits(fields: dict[str, Any], scene: Scene) -> None:

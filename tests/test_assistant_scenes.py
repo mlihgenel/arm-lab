@@ -384,8 +384,8 @@ def test_the_check_says_what_the_gripper_camera_sees_as_it_is_turned(store):
     assert found["gripper_camera"] == {
         "gripper_turn": 270,
         "seen_share": 0.72,
-        "always_seen_x_m": [0.18, 0.22],
-        "always_seen_y_m": [-0.12, 0.0],
+        "seen_from_x_m": [0.18, 0.22],
+        "seen_from_y_m": [-0.12, 0.0],
     }
     guide = scenes._shapes()
     assert "unseen" in guide["what_a_check_says"] and "gripper" in guide["cameras"]

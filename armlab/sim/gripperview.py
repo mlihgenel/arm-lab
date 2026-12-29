@@ -17,7 +17,7 @@ LEAST = 0.25  # a smaller part of the start area is no advice
 Span = tuple[float, float]
 
 
-def always_seen(points: list[tuple[float, float, bool]]) -> tuple[Span, Span] | None:
+def seen_part(points: list[tuple[float, float, bool]]) -> tuple[Span, Span] | None:
     """The x and y of the rectangle with the most places, all of them seen; None: there is hardly
     any. ``points``: x, y and whether the object was seen there."""
     good = [(x, y) for x, y, seen in points if seen]
@@ -40,34 +40,39 @@ def always_seen(points: list[tuple[float, float, bool]]) -> tuple[Span, Span] | 
     return (min(xs), max(xs)), (min(ys), max(ys))
 
 
+def _number(value: Any, low: float, high: float) -> bool:
+    """It may be out of a file: NaN and numbers of a thousand digits are possible there."""
+    return type(value) in (int, float) and low <= value <= high
+
+
 def _row(view: Any, turn: int) -> dict[str, Any] | None:
     """What was seen with the gripper turned like this; None: not known. It may be out of a file."""
     turns = view.get("turns") if isinstance(view, dict) else None
     for row in turns if isinstance(turns, list) else []:
         if isinstance(row, dict) and row.get("turn") == turn:
             share = row.get("share")
-            if isinstance(share, int | float) and not isinstance(share, bool):
+            if _number(share, 0, 1):
                 return {"share": share, "x": _span(row.get("x")), "y": _span(row.get("y"))}
     return None
 
 
 def _span(value: Any) -> list[float] | None:
     if isinstance(value, list | tuple) and len(value) == 2:
-        if all(isinstance(v, int | float) and math.isfinite(v) for v in value):
+        if all(_number(at, -10, 10) for at in value) and value[0] <= value[1]:
             return [*value]
     return None
 
 
 def told(check: dict[str, Any] | None, turn: int) -> dict[str, Any] | None:
-    """For an app: from which share of the start area it is seen, and where it always is."""
+    """For an app: from which share of the start area it is seen, and where nearly always."""
     row = _row((check or {}).get("view"), turn)
     if row is None:
         return None
     return {
         "gripper_turn": turn,
         "seen_share": row["share"],
-        "always_seen_x_m": row["x"],
-        "always_seen_y_m": row["y"],
+        "seen_from_x_m": row["x"],
+        "seen_from_y_m": row["y"],
     }
 
 
@@ -92,7 +97,8 @@ def problem(check: dict[str, Any] | None, turn: int) -> dict[str, Any] | None:
         )
         if row["x"] and row["y"]:
             x, y = (f"{100 * low:.4g} to {100 * high:.4g}" for low, high in (row["x"], row["y"]))
-            said += f" It is seen from all of x {x} cm, y {y} cm: make the start area that small."
+            said += f" It is nearly always seen from x {x} cm, y {y} cm: make the start area "
+            said += "that small."
         else:
             said += " Move the start area or make it smaller."
     thing = view.get("object")

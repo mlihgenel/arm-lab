@@ -218,7 +218,7 @@ CHECK_SAYS = {
     "or the top.",
     "unseen": "The gripper camera does not see it from everywhere when an episode begins. It does "
     "not block, but a model never learns those places and its tests ask for them. Make the start "
-    "area as small as always_seen_x_m and always_seen_y_m say. Another camera_from does not help.",
+    "area as small as seen_from_x_m and seen_from_y_m say. Another camera_from does not help.",
     "light": "The pictures are too dark or too bright. It does not block. Change level or around.",
     "pictures": "This computer could not make pictures. Tell the person and leave the scene as it "
     "is.",

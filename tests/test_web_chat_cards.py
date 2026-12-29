@@ -394,6 +394,17 @@ def test_a_dataset_that_changed_is_seen_on_the_card_of_a_training(lab):
     assert lab.again(chat, card)["changed"] is True
 
 
+def test_a_card_shows_what_is_good_to_know_now(lab, tmp_path):
+    """A model that worked when the card was made may have failed in a larger test since."""
+    lab.datasets[0] |= {"source": "sim", "episodes": 50, "path": str(tmp_path)}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("armlab.assistant.advice.few_episodes", lambda *a, **k: None)
+        chat, card = lab.card("propose_training", {"dataset": "pens", "steps": 10, "reason": "x"})
+        assert lab.again(chat, card)["warnings"] == []
+    (warning,) = lab.again(chat, card)["warnings"]
+    assert "50 episodes" in warning and lab.again(chat, card)["changed"] is False
+
+
 def test_what_cannot_begin_now_can_be_started_later(lab, monkeypatch):
     chat, card = lab.card("episodes_generate", MAKE)
     submit = JobManager.submit

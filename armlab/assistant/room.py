@@ -412,7 +412,7 @@ class Room:
         return {**card, "changed": changed}
 
     async def _has_changed(self, card: dict[str, Any]) -> bool | str:
-        """Or why nobody can tell now."""
+        """Or why nobody can tell now. What is good to know first is brought up to date."""
         try:
             now = await self.registry.card(card["tool"], card["arguments"])
         except Changed:
@@ -422,7 +422,10 @@ class Room:
         except Exception:  # a card must not keep the whole chat from being read
             log.exception("a card of %r could not be looked at", card["tool"])
             return FAILED
-        return now is None or not now.same(card)
+        if now is None or not now.same(card):
+            return True
+        card["warnings"] = [*now.warnings]
+        return False
 
     async def decide(self, chat: str, card: str, outcome: Any) -> dict[str, Any]:
         """What a person presses on a card. A training costs money: it begins in ``train``."""

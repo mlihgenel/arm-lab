@@ -13,6 +13,12 @@ test("an experiment goes on by itself from the plan to a training that waits for
   await page.getByRole("textbox", { name: "Message" }).fill(`TOOL experiment_propose ${JSON.stringify(PLAN)}`);
   await page.keyboard.press("Enter");
   await expect(log.getByText("works at 8 of 10 places")).toBeVisible({ timeout: 20_000 });
+  const warned = log.getByRole("list", { name: "Good to know first" });
+  await expect(warned.getByText(/^This plan makes at most 40 episodes\. That may be too few/)).toBeVisible();
+  for (const scheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/plan-${scheme}.png` });
+  }
   await log.getByRole("button", { name: "Start the experiment" }).click();
   await expect(log.getByText(/^Experiment: you started it/)).toBeVisible({ timeout: 20_000 }); // it woke up, and its chat is followed
 

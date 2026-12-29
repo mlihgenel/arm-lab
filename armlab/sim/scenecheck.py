@@ -442,6 +442,7 @@ class Room:
     def sees(self, begins: list[dict[str, scenebuild.Place]], turn: int) -> list[bool]:
         """Whether the target is in the picture of the gripper camera as an episode begins, with
         the gripper turned like this. The other cameras do not count: a generated episode has none.
+        Its arm begins a little elsewhere each time, so near the edge of the picture it can differ.
         """
         from armlab.motion import clip
         from armlab.sim import generate
@@ -490,7 +491,7 @@ class Room:
                 (*places[self.target.id][:2], sees)
                 for places, sees in zip(begins, seen, strict=True)
             ]
-            part = gripperview.always_seen(points)
+            part = gripperview.seen_part(points)
             x, y = (None, None) if part is None else (_inside(span) for span in part)
             rows.append({"turn": turn, "share": round(sum(seen) / len(seen), 3), "x": x, "y": y})
         return {"object": self.target.id, "turns": rows}
@@ -610,7 +611,6 @@ def check(file: SceneFile) -> dict[str, Any]:
     if begins:
         try:
             seen, picture, closer, speed = room.look(begins)
-            view = room.view()
         except Exception as exc:  # noqa: BLE001 - no screen, for example
             log.warning("no pictures: %s", exc)
             why = "What the cameras see and the speed could not be checked on this computer."
@@ -620,6 +620,12 @@ def check(file: SceneFile) -> dict[str, Any]:
             if speed < FAST_ENOUGH:
                 why = "This computer may be too slow for this scene with two cameras."
                 problems.append(_problem("speed", None, why, False))
+            try:
+                view = room.view()
+            except Exception as exc:  # noqa: BLE001 - what was found before stays
+                log.warning("no look through the gripper camera: %s", exc)
+                why = "What the gripper camera sees could not be checked on this computer."
+                problems.append(_problem("pictures", None, why, False))
     return {
         "ok": not any(problem["blocking"] for problem in problems),
         "problems": problems,

@@ -195,7 +195,7 @@ def test_a_check_with_the_soft_contact_of_before_does_not_count(store):
 def test_a_check_of_an_older_program_does_not_count(client, store, monkeypatch):
     revision = store.save("desk", DESK, None)
     store.keep_check(revision, {"ok": True, "problems": []})
-    assert store.kept_check(revision) == {"ok": True, "problems": [], "view": None}
+    assert store.kept_check(revision) == {"ok": True, "problems": []}
     monkeypatch.setattr("armlab.sim.scenestore.CHECK_VERSION", 999)
     assert store.kept_check(revision) is None
 

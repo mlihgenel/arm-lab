@@ -13,7 +13,7 @@ export function trainingLink({ id, body }: Shown, chat: string) {
 }
 
 /** What to know before saying yes. It stops nothing. */
-export const Warnings = ({ of }: { of: string[] | undefined }) => (of?.length ? <ul className={css.warnings} aria-label={words.warnings}>{of.map((one) => <li key={one}>{one}</li>)}</ul> : null);
+export const Warnings = ({ of }: { of: string[] | undefined }) => (of?.length ? <div className={css.warnings}><strong>{words.warnings}</strong><ul aria-label={words.warnings}>{of.map((one) => <li key={one}>{one}</li>)}</ul></div> : null);
 
 /** What the assistant wants to begin. It begins only when a person presses it here. */
 export function Card({ card, chat }: { card: Shown; chat: string }) {

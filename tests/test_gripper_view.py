@@ -38,29 +38,31 @@ def grid(seen, n=10):
 
 
 def test_the_far_side_is_cut_off():
-    assert gripperview.always_seen(grid(lambda x, y: x < 0.65)) == ((0.0, 0.6), (0.0, 0.9))
+    assert gripperview.seen_part(grid(lambda x, y: x < 0.65)) == ((0.0, 0.6), (0.0, 0.9))
 
 
 def test_a_corner_costs_as_little_as_possible():
     # Without the corner: 10 x 7 places are left on one side of it, and only 6 x 10 on the other.
     hidden = grid(lambda x, y: not (x > 0.55 and y > 0.65))
-    assert gripperview.always_seen(hidden) == ((0.0, 0.9), (0.0, 0.6))
+    assert gripperview.seen_part(hidden) == ((0.0, 0.9), (0.0, 0.6))
 
 
 def test_no_place_in_the_part_is_hidden():
     points = grid(lambda x, y: (round(10 * x) * 7 + round(10 * y) * 3) % 31 != 5)
-    (x0, x1), (y0, y1) = gripperview.always_seen(points)
+    (x0, x1), (y0, y1) = gripperview.seen_part(points)
     assert all(seen for x, y, seen in points if x0 <= x <= x1 and y0 <= y <= y1)
 
 
-@pytest.mark.parametrize("seen", [lambda x, y: False, lambda x, y: x == 0.4])
+@pytest.mark.parametrize(
+    "seen", [lambda x, y: False, lambda x, y: x == 0.4, lambda x, y: round(10 * y) % 2]
+)
 def test_a_part_that_is_too_small_is_not_named(seen):
-    assert gripperview.always_seen(grid(seen)) is None
+    assert gripperview.seen_part(grid(seen)) is None
 
 
 def test_an_object_that_always_begins_in_one_line():
     points = [(0.2, y / 10, y < 7) for y in range(10)]
-    assert gripperview.always_seen(points) == ((0.2, 0.2), (0.0, 0.6))
+    assert gripperview.seen_part(points) == ((0.2, 0.2), (0.0, 0.6))
 
 
 # ---------------------------------------------------------------- what is said about it
@@ -72,7 +74,7 @@ def test_it_is_said_for_the_gripper_as_it_is_turned():
     (problem,) = gripperview.shown(check, 270)["problems"]
     assert problem["code"] == "unseen" and problem["object"] == "plate"
     assert problem["blocking"] is False
-    for part in ("28 %", "270°", "x 18.1 to 22 cm", "y -11.9 to 0 cm"):
+    for part in ("28 %", "270°", "x 18.1 to 22 cm", "y -11.9 to 0 cm", "nearly always"):
         assert part in problem["message"], problem["message"]
 
 
@@ -103,6 +105,8 @@ def test_a_little_is_not_worth_a_word():
     "view",
     [None, 3, {}, {"object": "plate"}, {"object": "plate", "turns": [{"turn": 270}]},
      {"object": "plate", "turns": [{"turn": 270, "share": "x"}]},
+     *({"object": "plate", "turns": [{"turn": 270, "share": share, "x": None, "y": None}]}
+       for share in (float("nan"), float("-inf"), 10**400, -0.1, 1.1, True)),
      {"object": 4, "turns": 5}],
 )  # fmt: skip
 def test_what_is_damaged_or_not_known_is_not_told(view):
@@ -111,8 +115,9 @@ def test_what_is_damaged_or_not_known_is_not_told(view):
     assert gripperview.shown({"ok": True, "problems": []}, 270)["problems"] == []
 
 
-def test_a_part_that_is_damaged_is_not_named():
-    row = {"turn": 270, "share": 0.5, "x": [1], "y": "ab"}
+@pytest.mark.parametrize("x", [[1], "ab", [0.2, 0.1], [0, 10**400], [float("nan"), 1], [False, 1]])
+def test_a_part_that_is_damaged_is_not_named(x):
+    row = {"turn": 270, "share": 0.5, "x": x, "y": [0.0, 0.1]}
     check = {"ok": True, "problems": [], "view": {"object": "plate", "turns": [row]}}
     (problem,) = gripperview.shown(check, 270)["problems"]
     assert "50 %" in problem["message"] and " cm" not in problem["message"]
@@ -199,4 +204,30 @@ def test_the_view_is_kept_with_the_check(tmp_path):
     store.keep_check(revision, {"ok": True, "problems": [], "view": VIEW, "picture": "x" * 99})
     assert store.kept_check(revision) == {"ok": True, "problems": [], "view": VIEW}
     store.keep_check(revision, {"ok": True, "problems": []})  # no pictures on that computer
-    assert store.kept_check(revision) == {"ok": True, "problems": [], "view": None}
+    assert store.kept_check(revision) == {"ok": True, "problems": []}
+
+
+def test_a_check_from_before_still_stops_what_cannot_be_done(tmp_path):
+    """The physics is judged as before: only what the gripper camera sees is not known."""
+    store = SceneStore(tmp_path)
+    revision = store.save("desk", scenefile.validate(copy.deepcopy(PLATE)), None)
+    path = store._check_path(revision)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"version": 2, "ok": false, "problems": []}')
+    assert store.kept_check(revision) == {"ok": False, "problems": []}
+
+
+def test_when_that_look_fails_the_other_findings_stay(monkeypatch):
+    pytest.importorskip("mujoco")
+    from armlab.sim import scenecheck
+
+    def broken(self):
+        raise RuntimeError("no picture")
+
+    dark = {"code": "light", "object": None, "message": "Dark.", "blocking": False}
+    looked = ([dark], b"jpeg", None, 0.1)
+    monkeypatch.setattr(scenecheck.Room, "look", lambda self, begins: looked)
+    monkeypatch.setattr(scenecheck.Room, "view", broken)
+    report = scenecheck.check(scenefile.validate(copy.deepcopy(PLATE)))
+    assert [p["code"] for p in report["problems"]] == ["light", "speed", "pictures"]
+    assert report["ok"] and report["picture"] == b"jpeg" and report["view"] is None

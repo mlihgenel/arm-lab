@@ -77,8 +77,8 @@ def test_a_suggested_training_waits_for_a_person(lab, monkeypatch):
         ({"source": "sim", "episodes": None}, False),
     ],
 )
-def test_a_training_on_few_simulated_episodes_says_so(lab, changes, warned):
-    lab.rows.append(row("made", **changes))
+def test_a_training_on_few_simulated_episodes_says_so(lab, tmp_path, changes, warned):
+    lab.rows.append(row("made", path=str(tmp_path), **changes))
     asked = {"dataset": "made", "steps": 20_000, "reason": WHY}
     card = asyncio.run(lab.registry.card("propose_training", asked))
     assert bool(card.warnings) is warned
