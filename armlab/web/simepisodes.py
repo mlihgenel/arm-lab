@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from armlab import dataset_import, paths
+from armlab import dataset_import
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
 from armlab.config import sim_variant
 from armlab.jobs import sim_generate
@@ -73,8 +73,6 @@ def start(
         if device is None:
             raise RuntimeConflict("Choose a device first.")
         device = device if device.is_sim else sim_variant(device)
-        entry = runtime.entry
-        turn = settings.load(None if entry is None else paths.sim_settings_file(entry))
         try:
             params = sim_generate.request(
                 device,
@@ -84,7 +82,7 @@ def start(
                 episodes=episodes,
                 variation=variation,
                 seed=seed,
-                gripper_turn=turn["gripper_turn"],
+                gripper_turn=settings.gripper_turn(runtime.entry),
                 port=port,
                 area=area,
             )

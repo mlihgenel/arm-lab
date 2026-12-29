@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
-from armlab.assistant import data, episodes
+from armlab.assistant import advice, data, episodes
 from armlab.assistant.experiments import (
     FINAL_PLACES,
     NO_MODEL,
@@ -38,6 +38,8 @@ from armlab.assistant.registry import (
 from armlab.jobs import DatasetBusy
 from armlab.jobs.manager import JobManager, Refused
 from armlab.recording import DatasetConflict
+from armlab.sim import scenefile
+from armlab.sim.scenestore import SceneStore
 from armlab.web import simepisodes, simexam
 
 NO_EXPERIMENT = "There is no experiment in this lab yet. experiment_propose suggests one."
@@ -46,6 +48,12 @@ BEGAN = "A person started it. Read it with experiment_read and begin the first s
 LAST = (
     "The last test began: 50 places that no model of this experiment has seen. It decides whether "
     "the goal is reached, and nothing else can be tried in this experiment."
+)
+
+
+UNCHECKED = (
+    "Nobody checked this scene since it was changed, so nobody knows whether its task can be done. "
+    "Give what scene_read says of it to scene_check, and then suggest the experiment again."
 )
 
 
@@ -58,7 +66,14 @@ class Plan(_Args):
     scene: str = Field(description="As scene_list names it. It stays the same to the end.")
     places: int = Field(20, ge=10, le=FINAL_PLACES, description="Of each test.")
     wanted: int = Field(ge=1, description="In how many of these places it has to work.")
-    episodes: int = Field(500, ge=0, le=500, description="The most that may be made in all.")
+    episodes: int = Field(
+        500,
+        ge=0,
+        le=500,
+        description="The most that may be made in all. When the person wants a small "
+        "experiment, leave this as it is unless they gave a number: more can still be made when a "
+        "model fails.",
+    )
     trainings: int = Field(3, ge=0, le=3, description="The most; each needs a card as well.")
     usd: float = Field(2.0, gt=0, le=2, description="The most for your own answers, in dollars.")
     days: float = Field(7, gt=0, le=7)
@@ -164,7 +179,16 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, lab: Experiments) -> l
             raise ToolError(str(exc)) from None
         scene = scene_of(params)
         about = {"scene_id": scene.scene_id, "gripper_turn": scene.gripper_turn}
-        return Card("experiment", "Run an experiment", args.model_dump(mode="json") | about)
+        warnings = []
+        if params["file"] is not None:
+            check = SceneStore().kept_check(scenefile.revision(scenefile.validate(params["file"])))
+            if check is None:
+                raise ToolError(UNCHECKED)
+            warnings += advice.of_scene(check, scene.gripper_turn)
+        if args.trainings and (few := advice.few_episodes(runtime, args.episodes, most=True)):
+            warnings.append(few)
+        body = args.model_dump(mode="json") | about
+        return Card("experiment", "Run an experiment", body, tuple(warnings))
 
     def propose(args: Plan) -> Answer:
         card = plan_card(args)
@@ -188,6 +212,8 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, lab: Experiments) -> l
             raise ToolError(str(exc)) from None
         begun = has_agreed()
         result = {"experiment": made.id, "begun": begun, "next": BEGAN if begun else LEFT}
+        if card.warnings and not begun:
+            result["warnings"] = [*card.warnings]
         return Answer(result, link(made.id), note=f'on "{args.scene}"')
 
     # ------------------------------------------------------------------ to read and to write

@@ -28,8 +28,8 @@ from armlab.jobs.manager import Refused
 from armlab.protocol import Ack, Command, State, StatusSnapshot
 from armlab.protocol import CommandType as C
 from armlab.replay import Planned
+from armlab.sim import gripperview, scenefile
 from armlab.sim import scene as simscene
-from armlab.sim import scenefile
 from armlab.sim.scenestore import SceneNotFound, SceneStore
 from armlab.web.mergecheck import OneCheck
 
@@ -459,7 +459,8 @@ class Moves:
                 )
             await self._off(SceneStore().keep_check, scenefile.revision(draft), report)
             result = await self._switch(moving, snap.sim_scene, draft=draft)
-            warnings = [p.get("message", "")[:200] for p in report["problems"][:3]]
+            shown = gripperview.shown(report, snap.sim_gripper_turn or 0)["problems"]
+            warnings = [p.get("message", "")[:200] for p in shown[:3]]
             return Answer({**result, "trying": True, "warnings": warnings}, LINK)
 
     async def put_back(self, args: NoArgs) -> Answer:

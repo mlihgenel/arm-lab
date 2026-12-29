@@ -78,7 +78,8 @@ from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
 from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
-from armlab.sim import scenefile
+from armlab.sim import gripperview, scenefile
+from armlab.sim import settings as sim_settings
 from armlab.sim.scene import SCENES
 from armlab.sim.scene3d import describe
 from armlab.sim.scenefile import SceneError
@@ -1525,7 +1526,15 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
         def read() -> list[dict[str, Any]]:
             rows = SceneStore().list()
             makers = MadeBy().all(rows)
-            return [{**dataclasses.asdict(row), "made_by": makers.get(row.name)} for row in rows]
+            turn = sim_settings.gripper_turn(runtime.entry)
+            return [
+                {
+                    **dataclasses.asdict(row),
+                    "check": row.check and gripperview.shown(row.check, turn),
+                    "made_by": makers.get(row.name),
+                }
+                for row in rows
+            ]
 
         return _json({"scenes": await run_in_threadpool(read)})
 
@@ -1544,7 +1553,7 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
                 SceneStore().keep_check(scenefile.revision(scene), report)
             except OSError as exc:
                 log.warning("the check of a scene could not be kept: %s", exc)
-            return report
+            return gripperview.shown(report, sim_settings.gripper_turn(runtime.entry))
 
         try:
             report = await run_in_threadpool(check, _parse_json(await request.body()))

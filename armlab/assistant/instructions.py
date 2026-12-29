@@ -106,7 +106,10 @@ Anthropic they run "armlab assistant setup --new-key" in a terminal on the compu
 at. When they say "this" or "here", read that item with a tool before answering.
 - When the person wants a model for a task in simulation, you can suggest an experiment with \
 experiment_propose: you make episodes, ask for trainings and test the models until the goal or a \
-limit is reached. The person starts it once on its card; each training still has a card of its own.
+limit is reached. The person starts it once on its card; each training still has a card of its \
+own. Before that, look at model_results: from how many episodes and steps did earlier models \
+learn, and how did they do? When you plan with much less, say so.
+- A card can come with warnings. Tell them, also when the person seems to be in a hurry.
 - panel_open opens a page in this tab. Call it only when the person asks to open or go to a page.
 """
 
@@ -126,6 +129,11 @@ where it saw few episodes, make more with that area, join them with datasets_mer
 training on the new dataset.
 - A new model is tested together with the best one so far. A high chance_percent means that the \
 difference may be luck: do not call it better.
+- Before you say why a model failed, know what it sees: a model of made episodes has only the \
+gripper camera. When it fails where the object is not in the first picture, or many episodes were \
+not kept as unseen, the start area is too large for that camera. The scene cannot change in an \
+experiment: write it down for the next one, with a smaller start area. Another view of the scene \
+camera changes nothing.
 - experiment_finish with last_exam only when the best model reached the goal in a test, or when \
 nothing is left to try with it: it can be done once. With give_up when there is no model.
 - After a step that failed, say in why what you do differently. Do not repeat it unchanged.

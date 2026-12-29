@@ -203,7 +203,7 @@ def test_the_target_must_be_in_the_first_picture(taken):
         assert sum(1 for _ in maker.pictures(take)) == len(take.actions)
         hidden = generate.replace(take, poses=take.poses.copy())
         hidden.poses[:, maker.target_qpos] = -2.0
-        assert refused(lambda: next(iter(maker.pictures(hidden)))) == "picture"
+        assert refused(lambda: next(iter(maker.pictures(hidden)))) == "unseen"
 
 
 def test_the_same_motion_is_kept_once(taken):

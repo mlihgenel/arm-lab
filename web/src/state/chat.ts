@@ -16,7 +16,7 @@ export type Outcome = "started" | "declined" | "changed" | "starting";
 export interface Step { kind: "step"; tool: string; asked: string; ok: boolean | null; came: string; why: string; link: string | null; t: number; s: number | null; card?: string }
 export type Item = { kind: "text"; text: string } | Step;
 export interface Card {
-  id: string; kind: "training" | "episodes" | "exam" | "scene_change" | "experiment"; title: string; body: Record<string, unknown>; tool: string; arguments: unknown;
+  id: string; kind: "training" | "episodes" | "exam" | "scene_change" | "experiment"; title: string; body: Record<string, unknown>; warnings?: string[]; tool: string; arguments: unknown;
   outcome: Outcome | null; job: string | null; turn: string; changed?: boolean; // what it is about is another one now
 }
 export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[]; over: boolean; about?: AboutPayload | null } // `over`: its end is on the disk

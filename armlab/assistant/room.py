@@ -422,7 +422,7 @@ class Room:
         except Exception:  # a card must not keep the whole chat from being read
             log.exception("a card of %r could not be looked at", card["tool"])
             return FAILED
-        return now is None or asdict(now) != {name: card[name] for name in asdict(now)}
+        return now is None or not now.same(card)
 
     async def decide(self, chat: str, card: str, outcome: Any) -> dict[str, Any]:
         """What a person presses on a card. A training costs money: it begins in ``train``."""

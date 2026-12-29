@@ -18,6 +18,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from armlab import evaluation, modelload, oscompat, training
+from armlab.assistant import advice
 from armlab.assistant.data import NO_DATASET, NO_TRAINING, SAME_NAME, UNREADABLE, listed
 from armlab.assistant.experiments import OVER, Experiments, Scene, doing
 from armlab.assistant.registry import Answer, Card, Tool, ToolError, caller
@@ -296,8 +297,20 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
     def of(row: dict[str, Any]) -> dict[str, Any]:
         return {"dataset": row["name"], "dataset_id": row["dataset_id"], "size": _size(row)}
 
-    def told(row: Proposal, about: str) -> Answer:
-        return Answer({"suggested": True, "next": NEXT}, link(row), note=about)
+    def told(row: Proposal, about: str, warnings: tuple[str, ...] = ()) -> Answer:
+        more = {"warnings": [*warnings]} if warnings else {}
+        return Answer({"suggested": True, "next": NEXT, **more}, link(row), note=about)
+
+    def warned(fields: dict[str, Any]) -> tuple[str, ...]:
+        """For a new model of simulated episodes: of others nobody measured how many it takes."""
+        if fields.get("dataset_id") is None or fields.get("continue_from") is not None:
+            return ()
+        row = next((r for r in box.datasets() if r["dataset_id"] == fields["dataset_id"]), {})
+        count = row.get("episodes")
+        if row.get("source") != "sim" or type(count) is not int:
+            return ()
+        few = advice.few_episodes(box.runtime, count)
+        return () if few is None else (few,)
 
     def fits(fields: dict[str, Any], scene: Scene) -> None:
         """What the model learns from is of the table that its tests are on, as far as anybody
@@ -346,14 +359,15 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
                 if step.one.end is not None:
                     raise ToolError(OVER)
                 fits(fields, step.one.scene)
-        return Card("training", f"Train {what}", body)
+        return Card("training", f"Train {what}", body, warned(fields))
 
     def training_(args: SuggestTraining) -> Answer:
         if args.experiment is not None:  # its card is where a person decides
             raise ToolError(ONLY_PANEL)
         fields = training_fields(args)
         about = args.dataset or named_model(args.continue_from)
-        return told(box.add("training", args.reason, **fields), f"{about}, {args.steps} steps")
+        made = box.add("training", args.reason, **fields)
+        return told(made, f"{about}, {args.steps} steps", warned(fields))
 
     def episodes_(args: SuggestEpisodes) -> Answer:
         row, wanted = dataset(args.dataset), sorted(set(args.episodes))

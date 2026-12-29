@@ -195,7 +195,7 @@ def test_a_check_with_the_soft_contact_of_before_does_not_count(store):
 def test_a_check_of_an_older_program_does_not_count(client, store, monkeypatch):
     revision = store.save("desk", DESK, None)
     store.keep_check(revision, {"ok": True, "problems": []})
-    assert store.kept_check(revision) == {"ok": True, "problems": []}
+    assert store.kept_check(revision) == {"ok": True, "problems": [], "view": None}
     monkeypatch.setattr("armlab.sim.scenestore.CHECK_VERSION", 999)
     assert store.kept_check(revision) is None
 
@@ -227,3 +227,37 @@ def test_errors_of_the_store_have_their_types(store):
     with pytest.raises(SceneConflict):
         store.save("desk", DESK, None)
     json.dumps([vars(row) for row in store.list()], allow_nan=False)
+
+
+def test_the_panel_shows_what_the_gripper_camera_misses_as_it_is_turned(
+    store, monkeypatch, tmp_path
+):
+    from armlab import paths
+    from armlab.agent.runtime import AgentRuntime
+    from armlab.sim import settings
+    from armlab.web import scenechecks
+
+    turned = {"turn": 270, "share": 0.72, "x": [0.18, 0.22], "y": [-0.12, 0.0]}
+    view = {"object": "block", "turns": [{"turn": 0, "share": 1.0}, turned]}
+    told = {"ok": True, "problems": [], "reach_map": [], "picture": None, "view": view}
+    monkeypatch.setattr(scenechecks.SceneCheck, "run", lambda self, params: told)
+    monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path / "config"))
+    store.save("desk", DESK, None)
+    entry, sessions = paths.resolve_device("sim"), PanelSessions()
+    app = create_app(AgentRuntime(FakeWorker(), entry=entry), sessions=sessions)
+    with TestClient(app, base_url=ORIGIN) as client:
+        client.headers.update(headers := tab(client, issue(client, sessions)))
+        with socket_for(client, headers) as socket:
+            assert client.post("/api/session/take").status_code == 200
+            wait_role(socket, True)
+
+            def both():
+                asked = client.post("/api/scenes/check", json={"scene": changed()})
+                answered, listed = asked.json()["report"], row(client, "desk")["check"]
+                assert "view" not in answered and "view" not in listed
+                assert answered["problems"] == listed["problems"] and listed["ok"] is True
+                return [problem["code"] for problem in listed["problems"]]
+
+            assert both() == []
+            settings.save(paths.sim_settings_file(entry), gripper_turn=270)
+            assert both() == ["unseen"]

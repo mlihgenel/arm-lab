@@ -24,7 +24,7 @@ from armlab.sim import scenefile
 from armlab.sim.scenefile import SceneError, SceneFile
 
 TRASH, CHECKS = ".trash", ".checks"
-CHECK_VERSION = 2  # another number when ``scenecheck`` judges differently: old answers end
+CHECK_VERSION = 3  # another number when ``scenecheck`` judges differently: old answers end
 
 
 class SceneNotFound(LookupError):
@@ -45,7 +45,7 @@ class SceneRow:
     revision: str | None = None  # None: the file cannot be used
     problem: str | None = None
     modified: float | None = None  # seconds since 1970; None: built in
-    check: dict[str, Any] | None = None  # ``ok`` and ``problems``; None: not checked
+    check: dict[str, Any] | None = None  # see ``kept_check``; None: not checked
 
 
 def _hex(rgba: tuple[float, ...]) -> str:
@@ -209,12 +209,14 @@ class SceneStore:
 
     def keep_check(self, revision: str, report: dict[str, Any]) -> None:
         kept = {"version": CHECK_VERSION, "ok": report["ok"], "problems": report["problems"]}
+        kept["view"] = report.get("view")
         path = self._check_path(revision)
         path.parent.mkdir(parents=True, exist_ok=True)
         oscompat.atomic_write_text(path, json.dumps(kept))
 
     def kept_check(self, revision: str) -> dict[str, Any] | None:
-        """What the check said about this version of a scene; None: it was not checked."""
+        """What the check said about this version of a scene; None: it was not checked. For a
+        reader, ``gripperview.shown`` adds what its ``view`` means."""
         try:
             kept = json.loads(self._check_path(revision).read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
@@ -224,7 +226,12 @@ class SceneStore:
         ok, problems = kept.get("ok"), kept.get("problems")
         if not isinstance(ok, bool) or not isinstance(problems, list):
             return None
-        return {"ok": ok, "problems": [p for p in problems if isinstance(p, dict)]}
+        view = kept.get("view")
+        return {
+            "ok": ok,
+            "problems": [p for p in problems if isinstance(p, dict)],
+            "view": view if isinstance(view, dict) else None,
+        }
 
     def _check_path(self, revision: str) -> Path:
         return self.folder / CHECKS / f"{revision}.json"

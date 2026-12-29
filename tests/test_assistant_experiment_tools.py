@@ -40,7 +40,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(f"ARMLAB_{name}_DIR", str(tmp_path / name.lower()))
     monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
     monkeypatch.setattr(sim_generate, "unavailable", lambda: None)
-    SceneStore().save("desk", OWN, None)
+    SceneStore().keep_check(SceneStore().save("desk", OWN, None), {"ok": True, "problems": []})
     SceneStore().save("other", OWN, None)
     for name in (M1, M2, M3):
         install_model(name)
@@ -145,6 +145,61 @@ def test_an_app_can_leave_a_plan_but_never_start_it(env):
 def test_a_plan_that_cannot_be(env, changes):
     made = env.outcome("experiment_propose", **{**PLAN, **changes})
     assert not made.reply["ok"] and made.card is None
+
+
+def test_a_scene_that_nobody_checked_is_checked_first(env):
+    changed = scenefile.validate({**copy.deepcopy(EXAMPLE), "title": "Another"})
+    revision = SceneStore().save("new", changed, None)
+    made = env.outcome("experiment_propose", **{**PLAN, "scene": "new"})
+    assert made.card is None and "scene_check" in made.reply["error"]
+    SceneStore().keep_check(revision, {"ok": True, "problems": []})
+    assert env.outcome("experiment_propose", **{**PLAN, "scene": "new"}).card is not None
+
+
+def test_a_built_in_scene_needs_no_check(env):
+    assert env.outcome("experiment_propose", **{**PLAN, "scene": "cube"}).card is not None
+
+
+VIEW = {
+    "object": "cube",
+    "turns": [
+        {"turn": 0, "share": 1.0, "x": [0.18, 0.26], "y": [-0.12, 0.0]},
+        {"turn": 270, "share": 0.7, "x": [0.18, 0.22], "y": [-0.12, 0.0]},
+    ],
+}
+
+
+def test_a_plan_says_where_the_gripper_camera_is_blind(env):
+    report = {"ok": True, "problems": [], "view": VIEW}
+    SceneStore().keep_check(scenefile.revision(OWN), report)
+    assert env.outcome("experiment_propose", **PLAN).card.warnings == ()
+    settings.save(paths.sim_settings_file(env.entry), gripper_turn=270)
+    made = env.outcome("experiment_propose", **PLAN)
+    (warning,) = made.card.warnings
+    assert "30 %" in warning and "18 to 22 cm" in warning
+    told = made.reply["result"]  # the assistant hears it too, or it could not say it
+    assert told["warnings"] == [warning] and "warnings" in told["next"]
+
+
+def test_a_plan_with_few_episodes_says_so_but_can_be_started(env):
+    card = env.outcome("experiment_propose", **PLAN, episodes=50).card
+    (warning,) = card.warnings
+    assert "at most 50 episodes" in warning and "4 of 50" in warning
+    assert env.outcome("experiment_propose", **PLAN, episodes=50, trainings=0).card.warnings == ()
+    assert env.lab.get(env.going(episodes=50)).limits.episodes == 50
+
+
+def test_another_warning_does_not_make_it_another_plan(env, monkeypatch):
+    card = env.outcome("experiment_propose", **PLAN, episodes=50).card
+    monkeypatch.setattr("armlab.assistant.advice.MEASURED", "Other words.")
+    shown = {"kind": card.kind, "title": card.title, "body": card.body, "warnings": ["old"]}
+    shown |= {"tool": "experiment_propose", "arguments": {**PLAN, "episodes": 50}}
+    assert anyio.run(env.registry.approved, shown, "Panel assistant").reply["ok"]
+
+
+def test_an_app_that_leaves_a_plan_hears_the_warnings(env):
+    told = env.call("experiment_propose", via="app", **PLAN, episodes=50)["result"]
+    assert len(told["warnings"]) == 1
 
 
 def test_a_second_plan_waits_until_the_first_experiment_is_over(env):

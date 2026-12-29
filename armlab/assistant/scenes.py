@@ -26,7 +26,7 @@ from armlab.assistant.registry import (
 )
 from armlab.jobs import _file_lock
 from armlab.jobs.manager import Refused
-from armlab.sim import scene, scenefile, solids
+from armlab.sim import gripperview, scene, scenefile, settings, solids
 from armlab.sim.scenefile import SceneError, SceneFile
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneRow, SceneStore
 
@@ -214,8 +214,11 @@ CHECK_SAYS = {
     "target": "The arm does not get over the container. Move it closer or make it lower.",
     "fit": "The object does not fit in the container. Make the container larger, then the object "
     "smaller.",
-    "visible": "The camera hardly sees it. It does not block. Offer the view from the side or the "
-    "top.",
+    "visible": "The scene camera hardly sees it. It does not block. Offer the view from the side "
+    "or the top.",
+    "unseen": "The gripper camera does not see it from everywhere when an episode begins. It does "
+    "not block, but a model never learns those places and its tests ask for them. Make the start "
+    "area as small as always_seen_x_m and always_seen_y_m say. Another camera_from does not help.",
     "light": "The pictures are too dark or too bright. It does not block. Change level or around.",
     "pictures": "This computer could not make pictures. Tell the person and leave the scene as it "
     "is.",
@@ -292,6 +295,11 @@ def _shapes() -> dict[str, Any]:
             "example": LIGHT_EXAMPLE,
         },
         "camera_from": ["behind", "side", "top"],
+        "cameras": "The arm has a camera on its gripper and there is a scene camera beside the "
+        "table. Episodes that the simulated arm makes by itself have only the picture of the "
+        "gripper camera, and so have the models of them. camera_from is only the scene camera: "
+        "people see it, and it is recorded when a person records with two cameras. To change it "
+        "does nothing for a model of made episodes.",
         "start": "x, y and turn are one number, or [from, to]: then every episode draws a new "
         "place from there.",
         "most_objects": scenefile.MAX_PARTS,
@@ -312,14 +320,16 @@ def _span(values: list[float]) -> list[float] | None:
     return [min(values), max(values)] if values else None
 
 
-def _told(report: dict[str, Any]) -> dict[str, Any]:
-    """The report without its hundreds of points: only where the reachable ones lie."""
+def _told(report: dict[str, Any], turn: int) -> dict[str, Any]:
+    """The report without its hundreds of points: only where the reachable ones lie. ``turn``: how
+    the gripper is turned now."""
     points = report["reach_map"]
     good = [point for point in points if point["ok"]]
     speed = report["speed"]
     return {
         "ok": report["ok"],
-        "problems": report["problems"],
+        "problems": gripperview.shown(report, turn)["problems"],
+        "gripper_camera": gripperview.told(report, turn),
         "reach": round(len(good) / len(points), 2) if points else None,
         "reachable_x_m": _span([point["x"] for point in good]),
         "reachable_y_m": _span([point["y"] for point in good]),
@@ -401,7 +411,8 @@ def tools(checker: Checker, made: MadeBy, runtime: AgentRuntime | None = None) -
             SceneStore().keep_check(revision, report)
         except OSError as exc:
             log.warning("the check of a scene could not be kept: %s", exc)
-        found = {**_told(report), "revision": revision}
+        turn = settings.gripper_turn(None if runtime is None else runtime.entry)
+        found = {**_told(report, turn), "revision": revision}
         picture = report.get("closer") or report["picture"]
         blocking = sum(problem["blocking"] for problem in report["problems"])
         note = "no problems" if report["ok"] else f"{blocking} to solve"
@@ -530,8 +541,9 @@ def tools(checker: Checker, made: MadeBy, runtime: AgentRuntime | None = None) -
         Tool(
             "scene_check",
             "Try a scene in the simulation without saving it: does everything stand, does the arm "
-            "reach and lift the object, does it fit in the container. Gives the problems, where "
-            "the arm reaches, and a picture. Takes up to two minutes.",
+            "reach and lift the object, does it fit in the container, and does the gripper camera "
+            "see it. Gives the problems, where the arm reaches, and a picture. Takes up to two "
+            "minutes.",
             Draft,
             "look",
             check,

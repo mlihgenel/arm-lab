@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab import episodes, evaluation, hfjobs, modelload, policymodels, training, trainruns
 from armlab.agent.conflict import RuntimeConflict
+from armlab.assistant import advice
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError
 from armlab.jobs import busy_dataset, mask
 from armlab.jobs.manager import Refused
@@ -511,10 +512,12 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         return Answer(answer, f"/#/training/run/{run['id']}", note=run["dataset"])
 
     def model_results(args: NoArgs) -> Answer:
+        rows = listed(runtime)
         models = [
             {
                 "id": run_id,
                 "dataset": run["dataset"],
+                "simulated_episodes": advice.episodes_of(run, rows),
                 "steps": run["spec"]["steps"],
                 "downloaded": modelload.here(run) is not None,
                 "tries": policymodels.tries(run_id),
@@ -610,8 +613,11 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
             "(by person or automatic simulation exam), with what failed, at which place, by area "
             "of the start space, and why (reach, grip, drop, miss, help, other). between_percent "
             "is where the true rate probably lies. few: too few tries for a firm statement (less "
-            f"than {evaluation.FEW}). chance_percent: how often a difference like this comes "
-            "about by luck. Simulated exams say nothing about the real arm.",
+            f"than {evaluation.FEW}). simulated_episodes: how many it learned from, if known. "
+            "object_not_in_first_picture: tries that began where the cameras of the model do not "
+            "see the object; made episodes never begin there. chance_percent: how often a "
+            "difference like this comes about by luck. Simulated exams say nothing about the "
+            "real arm.",
             NoArgs,
             model_results,
         ),
