@@ -9,13 +9,13 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
-from armlab.assistant.scenes import EXAMPLE
-from armlab.hw.base import JOINTS
-from armlab.hw.mock import REST_POSE
-from armlab.recording import MockDataset, append_problem, write_sidecar
-from armlab.sim import expert, scene, scenebuild, scenefile, units
-
 mujoco = pytest.importorskip("mujoco")
+
+from armlab.assistant.scenes import EXAMPLE  # noqa: E402
+from armlab.hw.base import JOINTS  # noqa: E402
+from armlab.hw.mock import REST_POSE  # noqa: E402
+from armlab.recording import MockDataset, append_problem, write_sidecar  # noqa: E402
+from armlab.sim import expert, scene, scenebuild, scenefile, units  # noqa: E402
 
 OLD_BUILTIN_IDS = {"cube": "c2e48b494c6ae0b7", "pencil": "9f385286f8e5cb3b"}
 
