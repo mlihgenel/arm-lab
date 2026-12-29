@@ -6,6 +6,7 @@ import { isModel } from "../../state/trainingRules";
 import { text } from "../../text/en";
 import { Button, EmptyState, Segmented } from "../../ui";
 import { Compare } from "./Compare";
+import { Experiments } from "./Experiments";
 import { ModelDetail } from "./ModelDetail";
 import { NewTraining } from "./NewTraining";
 import { RunDetail } from "./RunDetail";
@@ -14,7 +15,7 @@ import { Suggestions } from "./Suggestions";
 import css from "./Training.module.css";
 
 const words = text.training;
-/** `#/training`, `…/run/<id>`, `…/models`, `…/model/<id>`, `…/compare/<id>,<id>` and `…/new/<kind>/<id>`, which may end with the id of a suggestion. */
+/** `#/training`, `…/run/<id>`, `…/models`, `…/model/<id>`, `…/experiments/<id>`, `…/compare/<id>,<id>` and `…/new/<kind>/<id>`, which may end with the id of a suggestion. */
 export default function Training({ parts: [view = "", id, from, suggestion] }: { parts: string[] }) {
   useWatchTraining();
   const { runs, loaded, failed, unknown } = useTraining();
@@ -32,15 +33,17 @@ export default function Training({ parts: [view = "", id, from, suggestion] }: {
       </div>
     );
   }
+  const experiments = view === "experiments";
   const models = view === "models" || view === "model";
   const one = runs.find((run) => run.id === id && (view !== "model" || isModel(run)));
   return (
     <div className={css.page}>
       <div className={css.bar}>
-        <Segmented label={words.view} value={models ? "models" : "runs"} onChange={(next) => go(next === "models" ? "training/models" : "training")}
-          options={[{ value: "runs", label: words.views.runs }, { value: "models", label: words.views.models }]} />
+        <Segmented label={words.view} value={experiments ? "experiments" : models ? "models" : "runs"} onChange={(next) => go(next === "runs" ? "training" : `training/${next}`)}
+          options={[{ value: "runs", label: words.views.runs }, { value: "models", label: words.views.models }, { value: "experiments", label: words.views.experiments }]} />
         {fresh}
       </div>
+      {experiments ? <Experiments id={id} /> : <>
       {error}
       {!view && <Suggestions />}
       {!runs.length && !failed && (loaded ? <EmptyState title={words.empty} text={words.emptyText} action={<Button onClick={() => go("training/new")}>{words.new}</Button>} /> : <p className={css.hint} role="status">{words.loading}</p>)}
@@ -56,6 +59,7 @@ export default function Training({ parts: [view = "", id, from, suggestion] }: {
         </div>
       )}
       {!runs.length && loaded && id && <p className={css.hint}>{words.gone}</p>}
+      </>}
     </div>
   );
 }

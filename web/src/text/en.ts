@@ -9,11 +9,12 @@ import { homeText } from "./home";
 import { trainingText } from "./training";
 import { episodes } from "./episodes";
 import { examText } from "./exam";
+import { experimentsText } from "./experiments";
 
 // Every word of the panel. Components have no text of their own.
 export const text = {
   episodes,
-  exam: examText,
+  exam: examText, experiments: experimentsText,
   diagnostics: diagnosticsText,
   assistant: assistantText, chat: chatText,
   setup: setupText,

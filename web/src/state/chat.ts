@@ -16,11 +16,11 @@ export type Outcome = "started" | "declined" | "changed" | "starting";
 export interface Step { kind: "step"; tool: string; asked: string; ok: boolean | null; came: string; why: string; link: string | null; t: number; s: number | null; card?: string }
 export type Item = { kind: "text"; text: string } | Step;
 export interface Card {
-  id: string; kind: "training" | "episodes" | "exam" | "scene_change"; title: string; body: Record<string, unknown>; tool: string; arguments: unknown;
+  id: string; kind: "training" | "episodes" | "exam" | "scene_change" | "experiment"; title: string; body: Record<string, unknown>; tool: string; arguments: unknown;
   outcome: Outcome | null; job: string | null; turn: string; changed?: boolean; // what it is about is another one now
 }
 export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[]; over: boolean; about?: AboutPayload | null } // `over`: its end is on the disk
-export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null; sent: string | null; about?: AboutPayload | null }
+export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null; sent: string | null; experiment?: string | null; about?: AboutPayload | null }
 /** What `/ws/chat` tells: always the whole state. */
 export interface ChatNow {
   setup: "ready" | "not_installed" | "no_key"; model: string; models: string[]; pictures: boolean;
@@ -81,6 +81,19 @@ export function shownTurns({ kept, live }: Pick<Chat, "kept" | "live">): ShownTu
   return [...turns.filter(({ id }) => id !== live.id), last]; // in the file it has no end yet
 }
 
+const WOKEN = /^\[arm-lab: something happened in experiment (\w+): (.*)\.\] Read it with experiment_read/;
+/** Whether the agent wrote this message to go on with an experiment: which one, and what happened. */
+export function experimentOf(message: string): { id: string; told: string } | null {
+  const found = WOKEN.exec(message);
+  return found && { id: found[1]!, told: found[2]! };
+}
+/** Whether the open chat belongs to this experiment and nothing in it waits for the person. */
+function leadsTo(experiment: string, state: Chat): boolean {
+  const cards = Object.values(cardsOf(state));
+  if (state.sending || state.draft.trim() || cards.some(({ outcome, changed }) => outcome === null && !changed)) return false;
+  return cards.some(({ kind, outcome }) => kind === "experiment" && outcome === "started") || shownTurns(state).some((turn) => experimentOf(turn.text)?.id === experiment);
+}
+
 const joined = (first: string, then: string) => [first, then].filter(Boolean).join("\n");
 /** `made`: it is the new chat of before, which has a name now. */
 function show(chat: string | null, made = false) {
@@ -137,6 +150,8 @@ function receive(now: ChatNow, first: boolean) {
     show(turn.chat, true);
     if (mine) set({ sendingFrom: get().picked });
   }
+  // Each step of an experiment has a chat of its own.
+  if (turn?.experiment && before.chat !== null && before.chat !== turn.chat && leadsTo(turn.experiment, before)) show(turn.chat);
   // Something can begin and end between two states, so each change is read from the disk.
   const { chat, live } = get();
   if (chat === null) return;

@@ -20,7 +20,7 @@ export function Card({ card, chat }: { card: Shown; chat: string }) {
   const facts = useCardFacts(card);
   const { kind, outcome, job, body, changed } = card;
   const locked = operator ? undefined : text.why.control;
-  const follow = outcome !== "started" || !job ? "" : kind === "training" ? `#/training/run/${encodeURIComponent(job)}` : `#/activity/${encodeURIComponent(job)}`;
+  const follow = outcome !== "started" ? "" : kind === "experiment" ? "#/training/experiments" : !job ? "" : kind === "training" ? `#/training/run/${encodeURIComponent(job)}` : `#/activity/${encodeURIComponent(job)}`;
   const training = kind === "training", link = training && !changed && !busy && operator;
   return (
     <div role="group" aria-label={card.title} className={css.card} data-open={outcome === null || undefined}>
@@ -29,14 +29,14 @@ export function Card({ card, chat }: { card: Shown; chat: string }) {
       <Facts rows={facts} />
       {typeof body.reason === "string" && <p>{body.reason}</p>}
       {outcome === null ? <>
-        <p className={css.quiet}>{changed ? words.changedNow : kind === "training" ? words.price : kind === "scene_change" ? (body.keep && !body.replaces ? text.sim.keepNewNote : words.replaces) : words.free}</p>
+        <p className={css.quiet}>{changed ? words.changedNow : kind === "training" ? words.price : kind === "experiment" ? words.plan : kind === "scene_change" ? (body.keep && !body.replaces ? text.sim.keepNewNote : words.replaces) : words.free}</p>
         <div className={css.buttons}>
           {link ? <a className={css.go} href={trainingLink(card, chat)}>{words.start[kind]}</a>
             : <Button variant="primary" busy={busy && !training} disabled={changed || training} why={locked} tucked onClick={() => void decide(card.id, "started")}>{kind === "scene_change" && body.keep ? (body.replaces ? text.sim.replace : text.sim.keepNew) : words.start[kind]}</Button>}
           <Button disabled={busy} why={locked} tucked onClick={() => void decide(card.id, "declined")}>{words.notNow}</Button>
         </div>
       </> : <p className={css.outcome} data-tone={outcome === "started" ? "ok" : undefined}><span>{words.outcome[outcome]}</span>
-        {follow && <a href={follow}>{words.follow}</a>}{outcome === "starting" && <a href="#/activity">{words.activity}</a>}</p>}
+        {follow && <a href={follow}>{kind === "experiment" ? text.experiments.openIt : words.follow}</a>}{outcome === "starting" && <a href="#/activity">{words.activity}</a>}</p>}
       {why && <p className={css.bad} role="alert">{why}</p>}
     </div>
   );

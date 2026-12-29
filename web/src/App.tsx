@@ -14,6 +14,7 @@ import { useWidth } from "./shell/useWidth";
 import { deviceOf, useConfig } from "./state/config";
 import { useWatchChat } from "./state/chat";
 import { useWatchDevice } from "./state/events";
+import { useWatchExperiments } from "./state/experiments";
 import { useWatchFinishedJobs } from "./state/jobNews";
 import { useWatchJobs } from "./state/jobs";
 import { useWatchModel } from "./state/models";
@@ -56,6 +57,7 @@ export function App() {
   useLeaveSetup();
   useWatchJobs(page === "activity");
   useWatchFinishedJobs();
+  useWatchExperiments();
   useEffect(() => {
     if (moved) { // Back does not lead into the old address again
       history.replaceState(null, "", moved);

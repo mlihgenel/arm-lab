@@ -20,6 +20,7 @@ const ids = (value: unknown) => [value].flat().filter((id): id is string => type
 const plain = (value: unknown): string => (typeof value === "number" ? value.toLocaleString("en-US") : typeof value === "string" ? value : Array.isArray(value) ? value.map(plain).filter(Boolean).join(", ") : "");
 const named = (all: Record<string, unknown>, words: Record<string, string>): Rows =>
   Object.entries(all).filter(([name]) => Object.hasOwn(words, name)).map(([name, value]) => [words[name]!, plain(value)] as [string, string]).filter(([, value]) => value);
+const plan = text.experiments.chat;
 const variety = (value: unknown) => text.chat.card.variety[value as string];
 
 export function useCardFacts({ kind, body }: Pick<Card, "kind" | "body">): Rows {
@@ -29,6 +30,10 @@ export function useCardFacts({ kind, body }: Pick<Card, "kind" | "body">): Rows 
     episodes: { dataset: body.name, scene: body.scene, episodes: body.episodes, variation: variety(body.variation) },
     exam: { models, scene: body.scene, places: body.places },
     training: { dataset: body.dataset, continue_from: models, steps: body.steps, batch_size: body.batch_size },
+    experiment: kind !== "experiment" ? {} : {
+      goal: body.goal, measure: plan.goal(Number(body.wanted), Number(body.places)), scene: body.scene, gripper: plan.turned(Number(body.gripper_turn)),
+      most: plan.most(Number(body.episodes), Number(body.trainings)), answers: plan.upTo(Number(body.usd)), ends: plan.days(Number(body.days)),
+    },
     scene_change: { name: body.name, objects: scene?.objects?.map(({ id }) => id) },
   };
   return named(all[kind], text.chat.card.facts);

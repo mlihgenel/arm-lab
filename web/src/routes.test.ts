@@ -6,6 +6,7 @@ test("old addresses lead to the new pages", () => {
     ["#/control", "#/operate"], ["#/simulation", "#/operate"], ["#/jobs", "#/activity"],
     ["#/health", "#/diagnostics"], ["#/health/arms", "#/diagnostics"],
     ["#/models", "#/training/models"], ["#/models/abc", "#/training/model/abc"],
+    ["#/experiments", "#/training/experiments"], ["#/experiments/e1", "#/training/experiments/e1"], // the links of the assistant
   ]) expect(parseRoute(old!).moved, old).toBe(now);
   expect(parseRoute("#/operate").moved).toBeNull();
 });
