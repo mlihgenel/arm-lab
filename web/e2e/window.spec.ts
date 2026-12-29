@@ -173,54 +173,49 @@ test("two tabs stay in sync and the view-only tab can stop from the bubble", asy
 test("the last button of a long page can be scrolled out from under the bubble", async ({ page, agent }) => {
   await open(page, agent, "settings/assistant");
   await page.setViewportSize({ width: 390, height: 700 });
-  const bubble = page.getByRole("button", { name: "Open the assistant" });
+  const bubble = page.locator("[data-narrow]").getByRole("button", { name: "Open the assistant" });
   await expect(bubble).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const last = await page.evaluate(() => Math.max(...[...document.querySelectorAll("main button, main a, main input")].map((one) => one.getBoundingClientRect().bottom)));
   expect(last).toBeLessThanOrEqual((await bubble.boundingBox())!.y);
 });
 
-test("About chip shows on Datasets, sends with the message, and X omits it for one message", async ({ page, agent }) => {
-  const problems = problemsOf(page);
-  await open(page, agent, "record");
-
-  // Record a 1-episode mock dataset so Datasets has a real entry without extra packages
+async function beginRecord(page: Page, name: string, length: string, connect = true) {
   const dock = page.getByRole("group", { name: "Controls" });
-  await dock.getByRole("button", { name: "Connect" }).click();
-  await page.getByLabel("Name").fill("red-cube-tray");
+  if (connect) await dock.getByRole("button", { name: "Connect" }).click();
+  if (name) await page.getByLabel("Name").fill(name);
   await page.getByLabel("Task").fill("Put the cube in the tray");
   await page.getByLabel("Episodes").fill("1");
-  await page.getByLabel("Length").fill("1");
+  await page.getByLabel("Length").fill(length);
   await page.getByLabel("Countdown", { exact: true }).fill("0");
   await dock.getByRole("button", { name: "Start recording" }).click();
   await expect(dock.getByRole("button", { name: "Start episode 1" })).toBeEnabled({ timeout: 20_000 });
+  return dock;
+}
+
+test("About chip shows on Datasets, sends with the message, and X omits it for one message", async ({ page, agent }) => {
+  const problems = problemsOf(page);
+  await open(page, agent, "record");
+  const dock = await beginRecord(page, "red-cube-tray", "1");
   await dock.getByRole("button", { name: "Start episode 1" }).click();
   await expect(dock.getByRole("button", { name: "Keep" })).toBeEnabled({ timeout: 15_000 });
   await dock.getByRole("button", { name: "Keep" }).click();
   await expect(page.getByRole("region", { name: "Recorded" })).toContainText("1 episode in this dataset", { timeout: 20_000 });
 
-  // Open Datasets and select the recorded dataset
   await nav(page, "datasets");
   await page.getByRole("link", { name: "red-cube-tray" }).click();
   await expect(page).toHaveURL(/#\/datasets\/[^/]+$/);
-
-  // Open floating assistant window from TopBar
   await page.getByRole("button", { name: "Open the assistant" }).click();
   const win = page.getByRole("region", { name: "Assistant window" });
-  await expect(win).toBeVisible();
-
-  // About chip and page-aware suggestion appear for the open dataset
   await expect(win.getByText("About: red-cube-tray")).toBeVisible();
   await expect(win.getByRole("button", { name: "Is this ready to train?" })).toBeVisible();
 
-  // Send first message -> turn carries the About badge
   const box = win.getByRole("textbox", { name: "Message" });
   await box.fill("First question");
   await page.keyboard.press("Enter");
   await expect(win.getByRole("log").getByText(/^Done:/)).toHaveCount(1, { timeout: 20_000 });
   await expect(win.getByRole("log").getByText("About: red-cube-tray")).toHaveCount(1);
 
-  // Dismiss chip with X -> second message sends without About, then chip returns
   await win.getByRole("button", { name: "Do not send what is on the screen" }).click();
   await expect(win.getByRole("button", { name: "Do not send what is on the screen" })).toBeHidden();
   await box.fill("Second question");
@@ -228,36 +223,29 @@ test("About chip shows on Datasets, sends with the message, and X omits it for o
   await expect(win.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
   await expect(win.getByRole("log").getByText("About: red-cube-tray")).toHaveCount(1);
   await expect(win.getByRole("button", { name: "Do not send what is on the screen" })).toBeVisible();
-
   expect(problems).toEqual([]);
 });
 
 test("panel_open opens Training only in the sending tab, and refuses while an unsaved draft is open", async ({ context, agent }) => {
   agent.trainings();
-  const tab1 = await context.newPage();
-  const tab2 = await context.newPage();
-  const problems1 = problemsOf(tab1);
-  const problems2 = problemsOf(tab2);
+  const [tab1, tab2] = [await context.newPage(), await context.newPage()];
+  const [problems1, problems2] = [problemsOf(tab1), problemsOf(tab2)];
 
   await open(tab1, agent, "operate");
   await tab2.goto(agent.link());
   await expect(tab2.getByText("Another tab has control")).toBeVisible();
   await tab2.goto(`http://127.0.0.1:${agent.port}/#/datasets`);
 
-  // Tab 1 opens assistant window and triggers panel_open for a seeded training
   await tab1.getByRole("button", { name: "Open in a window" }).click();
   const win1 = tab1.getByRole("region", { name: "Assistant window" });
-  await expect(win1).toBeVisible();
   await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "training", "id": "aaaaaaaaaaaa"}');
   await tab1.keyboard.press("Enter");
 
-  // Tab 1 navigates to Training; Tab 2 stays on Datasets
   await expect(tab1).toHaveURL(/#\/training\/run\/aaaaaaaaaaaa/, { timeout: 20_000 });
   await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(1, { timeout: 20_000 });
   await expect(tab2).toHaveURL(/#\/datasets$/);
   await expect(win1.getByText("About: pencil · 20,000 steps")).toBeVisible();
 
-  // Create an unsaved Settings draft in Tab 1 -> panel_open must NOT navigate away, leaving link visible
   await nav(tab1, "settings/training");
   const limitInput = tab1.locator("main input[type='text']");
   await expect(limitInput).toBeVisible({ timeout: 10_000 });
@@ -267,9 +255,127 @@ test("panel_open opens Training only in the sending tab, and refuses while an un
   await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "training", "id": "bbbbbbbbbbbb"}');
   await tab1.keyboard.press("Enter");
   await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
-
   await expect(tab1).toHaveURL(/#\/settings\/training$/);
   await expect(win1.getByRole("log").getByRole("link", { name: "Open it" }).last()).toHaveAttribute("href", "#/training/run/bbbbbbbbbbbb");
   expect(problems1).toEqual([]);
   expect(problems2).toEqual([]);
+});
+
+async function assertButtonUnobstructed(button: ReturnType<Page["getByRole"]>, label: string) {
+  for (const block of ["end", "center"] as const) {
+    await button.evaluate((el, b) => el.scrollIntoView({ block: b, inline: "nearest" }), block);
+    const hits = await button.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 3], [r.right - 3, r.bottom - 3]].map(([x, y]) => {
+        const hit = document.elementFromPoint(x!, y!);
+        return { x: Math.round(x!), y: Math.round(y!), ok: Boolean(hit && (hit === el || el.contains(hit))), got: hit?.tagName ?? "null" };
+      });
+    });
+    for (const h of hits) expect(h.ok, `${label} (block=${block}) hit at (${h.x},${h.y}) got ${h.got}`).toBe(true);
+  }
+}
+
+test("narrow sheet and bubble never cover Stop or Stop and discard at 390x844, 390x450, 320x360", async ({ page, agent }) => {
+  const problems = problemsOf(page);
+  await open(page, agent, "operate");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("button", { name: "Start teleop" }).click();
+
+  const sizes = [[390, 844], [390, 450], [320, 360]] as const;
+  const dockStop = page.getByRole("group", { name: "Controls" }).getByRole("button", { name: "Stop", exact: true });
+  await expect(dockStop).toBeEnabled();
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole("button", { name: "Open the assistant" })).toBeVisible();
+    await assertButtonUnobstructed(dockStop, `teleop Stop bubble ${width}x${height}`);
+    await page.getByRole("button", { name: "Open the assistant" }).click();
+    await expect(page.getByRole("region", { name: "Assistant" })).toBeVisible();
+    await assertButtonUnobstructed(dockStop, `teleop Stop sheet ${width}x${height}`);
+    await page.getByRole("button", { name: "Make it small" }).click();
+  }
+
+  await dockStop.click();
+  await nav(page, "record");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const recordDock = await beginRecord(page, "narrow-rec", "20", false);
+  await recordDock.getByRole("button", { name: "Start episode 1" }).click();
+  const stopDiscard = recordDock.getByRole("button", { name: "Stop and discard" });
+  await expect(stopDiscard).toBeEnabled({ timeout: 15_000 });
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await assertButtonUnobstructed(stopDiscard, `record Stop and discard bubble ${width}x${height}`);
+    await page.getByRole("button", { name: "Open the assistant" }).click();
+    await expect(page.getByRole("region", { name: "Assistant" })).toBeVisible();
+    await assertButtonUnobstructed(stopDiscard, `record Stop and discard sheet ${width}x${height}`);
+    await page.getByRole("button", { name: "Make it small" }).click();
+  }
+  expect(problems).toEqual([]);
+});
+
+test("long draft in short window and sheet keeps Send visible and leaves room for the chat log", async ({ page, agent }) => {
+  const problems = problemsOf(page);
+  await open(page, agent, "operate");
+  await page.getByRole("button", { name: "Open in a window" }).click();
+  const longDraft = "draft ".repeat(180);
+  for (const [width, height, narrow] of [[390, 450, true], [320, 360, true], [900, 320, false]] as const) {
+    await page.setViewportSize({ width, height });
+    const region = page.getByRole("region", { name: narrow ? "Assistant" : "Assistant window" });
+    await expect(region).toBeVisible();
+    const box = region.getByRole("textbox", { name: "Message" });
+    await box.fill(longDraft);
+    const [rBox, tBox, sBox, lBox] = (await Promise.all([region.boundingBox(), box.boundingBox(), region.getByRole("button", { name: "Send" }).boundingBox(), region.getByRole("log").boundingBox()])) as [NonNullable<Awaited<ReturnType<typeof region.boundingBox>>>, NonNullable<Awaited<ReturnType<typeof box.boundingBox>>>, NonNullable<Awaited<ReturnType<typeof region.boundingBox>>>, NonNullable<Awaited<ReturnType<typeof region.boundingBox>>>];
+    expect(tBox.y + tBox.height, `textarea inside region ${width}x${height}`).toBeLessThanOrEqual(rBox.y + rBox.height + 1);
+    expect(sBox.y + sBox.height, `Send inside viewport ${width}x${height}`).toBeLessThanOrEqual(height);
+    expect(sBox.y + sBox.height, `Send inside region ${width}x${height}`).toBeLessThanOrEqual(rBox.y + rBox.height + 1);
+    expect(lBox.height, `log height ${width}x${height}`).toBeGreaterThanOrEqual(40);
+  }
+  expect(problems).toEqual([]);
+});
+
+test("tall Record dock clears floating window and bubble, live drag clamps on shrink, and stage bubble offers chat Stop", async ({ page, agent }) => {
+  const problems = problemsOf(page);
+  await open(page, agent, "operate");
+  await page.getByRole("button", { name: "Open in a window" }).click();
+  const win = page.getByRole("region", { name: "Assistant window" });
+  await win.getByRole("textbox", { name: "Message" }).fill("LONG");
+  await page.keyboard.press("Enter");
+  await expect(win.getByRole("log").getByText(/^word word/)).toBeVisible({ timeout: 20_000 });
+  await win.getByRole("button", { name: "Make it small" }).click();
+  const bubbleStop = page.locator("[data-stage]").getByRole("button", { name: "Stop", exact: true });
+  await expect(bubbleStop).toBeVisible();
+  await bubbleStop.click();
+  await page.getByRole("button", { name: /Open (the assistant|it)/ }).click();
+  await expect(win.getByRole("log").getByText("You stopped it.")).toBeVisible({ timeout: 10_000 });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const bar = win.locator("[data-drag-bar]");
+  const bBox = (await bar.boundingBox())!;
+  await page.mouse.move(bBox.x + 20, bBox.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(1100, bBox.y + 20, { steps: 5 });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect.poll(async () => { const b = (await win.boundingBox())!; return b.x + b.width; }).toBeLessThanOrEqual(900);
+  await page.mouse.up();
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await nav(page, "record");
+  const dock = await beginRecord(page, "", "20");
+  for (const [width, height] of [[900, 700], [900, 400]] as const) {
+    await page.setViewportSize({ width, height });
+    await bar.focus();
+    for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => {
+      const [dockBox, winBox] = [(await dock.boundingBox())!, (await win.boundingBox())!];
+      return winBox.y + winBox.height <= dockBox.y;
+    }, { message: `window above tall dock at ${width}x${height}` }).toBe(true);
+    await win.getByRole("button", { name: "Make it small" }).click();
+    const dockBox = (await dock.boundingBox())!;
+    const wrapBox = (await page.locator("[data-stage]").boundingBox())!;
+    expect(wrapBox.y + wrapBox.height, `bubble above tall dock at ${width}x${height}`).toBeLessThanOrEqual(dockBox.y);
+    expect(wrapBox.x, `bubble right of rail at ${width}x${height}`).toBeGreaterThanOrEqual(88);
+    expect(wrapBox.x + wrapBox.width, `bubble inside viewport at ${width}x${height}`).toBeLessThanOrEqual(width);
+    await page.getByRole("button", { name: /Open (the assistant|it)/ }).click();
+    await expect(win).toBeVisible();
+  }
+  expect(problems).toEqual([]);
 });

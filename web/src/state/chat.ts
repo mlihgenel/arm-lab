@@ -97,6 +97,10 @@ export function newChat() { mayFollow = false; reading++; show(null); }
 /** Reads it from the agent. What is shown stays until the answer is here. */
 export async function openChat(id: string): Promise<void> {
   if (get().chat !== id) show(id);
+  const activeTurn = get().now?.turn;
+  if (activeTurn?.chat === id && get().live?.id !== activeTurn.id) {
+    set({ live: { ...activeTurn, how: null, error: null } });
+  }
   mayFollow = false;
   const mine = ++reading;
   try {

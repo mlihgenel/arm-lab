@@ -19,14 +19,14 @@ export function safeBounds(viewport: Viewport, stage: boolean, dockHeight?: numb
   const minY = TOP_BAR_H;
   const maxRight = Math.max(minX + MIN_WIN_W, viewport.w - EDGE);
   const bottomPad = stage ? Math.max(STAGE_BOTTOM, (dockHeight ?? 0) + 28) : OTHER_BOTTOM;
-  const maxBottom = Math.max(minY + 200, viewport.h - bottomPad);
+  const maxBottom = Math.min(viewport.h - EDGE, Math.max(minY + 170, viewport.h - bottomPad));
   return { minX, minY, maxRight, maxBottom };
 }
 
 export function clampWindow(rect: WindowRect, viewport: Viewport, stage: boolean, dockHeight?: number): WindowRect {
   const { minX, minY, maxRight, maxBottom } = safeBounds(viewport, stage, dockHeight);
   const availW = maxRight - minX;
-  const availH = maxBottom - minY;
+  const availH = Math.max(120, maxBottom - minY);
   const w = clamp(rect.w, Math.min(MIN_WIN_W, availW), Math.min(MAX_WIN_W, availW));
   const h = clamp(rect.h, Math.min(MIN_WIN_H, availH), availH);
   const x = clamp(rect.x, minX, maxRight - w);
@@ -40,10 +40,11 @@ export function defaultWindow(viewport: Viewport, stage: boolean, dockHeight?: n
   return clampWindow({ x: 104, y: 128, w: 340, h }, viewport, stage, dockHeight);
 }
 
-export function defaultBubble(viewport: Viewport, stage: boolean, sideOpen: boolean): BubblePos {
+export function defaultBubble(viewport: Viewport, stage: boolean, sideOpen: boolean, dockHeight?: number): BubblePos {
   if (!stage) return { x: RAIL_W + 20, y: Math.max(TOP_BAR_H, viewport.h - 20 - BUBBLE_SIZE) };
   const rightGap = sideOpen ? 384 : 20;
-  return clampBubble({ x: viewport.w - rightGap - BUBBLE_SIZE, y: viewport.h - STAGE_BOTTOM - BUBBLE_SIZE }, viewport, true);
+  const bottomPad = Math.max(STAGE_BOTTOM, (dockHeight ?? 0) + 28);
+  return clampBubble({ x: viewport.w - rightGap - BUBBLE_SIZE, y: viewport.h - bottomPad - BUBBLE_SIZE }, viewport, true, dockHeight);
 }
 
 export function clampBubble(pos: BubblePos, viewport: Viewport, stage: boolean, dockHeight?: number): BubblePos {

@@ -49,7 +49,7 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
   if (!docked) {
     if (!open) return <Button size="s" icon={PanelRight} aria-expanded={false} onClick={show}>{words.show}</Button>;
     return (
-      <div ref={box} role="group" aria-label={text.stage.side} className={css.side} data-floating={floats || undefined}>
+      <div ref={box} role="group" aria-label={text.stage.side} className={css.side} data-floating={floats || undefined} data-chat-host="">
         <div ref={own} className={css.inside}>
           {floats && (
             <header className={css.head}>
@@ -70,7 +70,7 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
     </>;
   }
   return (
-    <div ref={box} role="group" aria-label={text.stage.side} className={css.side} data-floating={floats || undefined}>
+    <div ref={box} role="group" aria-label={text.stage.side} className={css.side} data-floating={floats || undefined} data-chat-host="">
       <div ref={own} className={css.inside}>
         <header className={css.head}>
           <div role="tablist" aria-label={words.tabs.label} className={css.tabs} onKeyDown={move}>

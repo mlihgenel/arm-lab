@@ -62,6 +62,31 @@ function read(): Prefs {
 /** Choices of this browser that are no secret and change nothing on the agent. */
 export const usePrefs = create<Prefs>(read);
 export function setPrefs(change: Partial<Prefs>) {
+  const prev = usePrefs.getState();
   usePrefs.setState(change);
-  try { localStorage.setItem(KEY, JSON.stringify(usePrefs.getState())); } catch { /* storage unavailable */ }
+  try {
+    const disk = read();
+    const merged: Prefs = { ...disk, ...change };
+    if (change.side) {
+      const nextSide = { ...disk.side };
+      for (const [k, v] of Object.entries(change.side)) {
+        if (prev.side[k] !== v) nextSide[k] = v;
+      }
+      for (const k of Object.keys(prev.side)) {
+        if (!(k in change.side)) delete nextSide[k];
+      }
+      merged.side = nextSide;
+    }
+    if (change.views) {
+      const nextViews = { ...disk.views };
+      for (const [k, v] of Object.entries(change.views)) {
+        if (JSON.stringify(prev.views[k]) !== JSON.stringify(v)) nextViews[k] = v;
+      }
+      for (const k of Object.keys(prev.views)) {
+        if (!(k in change.views)) delete nextViews[k];
+      }
+      merged.views = nextViews;
+    }
+    localStorage.setItem(KEY, JSON.stringify(merged));
+  } catch { /* storage unavailable */ }
 }

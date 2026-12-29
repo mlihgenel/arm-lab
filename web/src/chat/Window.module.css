@@ -31,11 +31,11 @@
 .grip { display: inline-flex; color: var(--muted); }
 .title { flex: 1; margin: 0 0 0 6px; font-size: 14px; line-height: 40px; font-weight: 600; }
 .icon { flex: none; width: 40px; height: 40px; padding: 0; }
-.body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.body { flex: 1; min-height: 44px; display: flex; flex-direction: column; }
 .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; }
 
 .sheet {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
+  position: relative; flex: none; z-index: 25; overflow: hidden;
   height: min(44dvh, 376px); max-height: calc(100dvh - 140px);
   box-sizing: border-box; display: flex; flex-direction: column;
   border-top: 1px solid var(--strong); border-radius: 20px 20px 0 0;
@@ -46,9 +46,14 @@
 .sheetHead h2 { flex: 1; margin: 0; font-size: 15px; line-height: 44px; font-weight: 600; }
 .sheetBtn { flex: none; width: 44px; height: 44px; padding: 0; }
 
-.ballWrap { position: fixed; z-index: 6; display: flex; align-items: center; gap: 10px; }
+.ballWrap { position: fixed; z-index: 6; display: flex; align-items: center; gap: 10px; box-sizing: border-box; }
 .ballWrap[data-mirror] { flex-direction: row-reverse; }
 .ballWrap[data-narrow] { z-index: 25; right: 12px; bottom: 76px; gap: 8px; }
+.ballWrap[data-narrow][data-stage] {
+  position: relative; right: auto; bottom: auto; flex: none;
+  justify-content: flex-end; width: 100%; padding: 4px 12px;
+  border-top: 1px solid var(--line); background: var(--bg);
+}
 .ballBtn {
   flex: none; padding: 0; border: 0; border-radius: 22px; background: none; color: var(--ink);
   cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -67,7 +72,7 @@
   width: 18px; height: 18px; border: 2px solid var(--raised); border-radius: 50%; background: var(--accent);
 }
 .say {
-  display: inline-flex; align-items: center; max-width: 260px; min-height: 40px;
+  display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 260px; min-height: 40px;
   box-sizing: border-box; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--raised); box-shadow: var(--shadow); color: var(--ink);
   font-size: 13px; line-height: 18px; font-weight: 600; text-align: left; cursor: pointer;
@@ -79,12 +84,24 @@
 .ballWrap[data-narrow] .say { max-width: calc(100vw - 108px); }
 
 @media (min-width: 600px) and (max-width: 899px) {
-  .sheet { left: var(--rail); height: min(50dvh, 424px); }
-  .ballWrap[data-narrow] { right: 16px; bottom: 16px; }
+  .sheet { height: min(50dvh, 424px); }
+  .ballWrap[data-narrow]:not([data-stage]) { right: 16px; bottom: 16px; }
+}
+
+@media (max-height: 460px) {
+  .bar { padding: 2px 6px 2px 10px; }
+  .title { line-height: 34px; }
+  .icon { width: 34px; height: 34px; }
+  .sheet { height: min(46dvh, 376px); max-height: calc(100dvh - 120px); }
+  .pill { height: 3px; margin-top: 4px; }
+  .sheetHead { padding: 0 6px 0 12px; }
+  .sheetHead h2 { line-height: 36px; }
+  .sheetBtn { width: 36px; height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .come, .once, .eye, .jawGo, .cubeGo, .hop { animation: none; }
+  .vb { transition: none; }
   .ring { stroke: var(--accent); stroke-width: 4; }
 }
 

@@ -41,7 +41,9 @@ export function StageLayout({ children, asks = "", panel, side: own, aside, came
   useLayoutEffect(() => {
     const boxes = [stage, side, list, left, right].map((ref) => ref.current).filter((box) => box !== null);
     const measure = () => setArea((before) => {
-      layout.current?.style.setProperty("--dock-height", `${right.current?.offsetHeight ?? 0}px`); // the panel ends above it
+      const dh = floats ? (right.current?.offsetHeight ?? 0) : 0;
+      layout.current?.style.setProperty("--dock-height", `${dh}px`); // the panel ends above it
+      if (useAssistantUi.getState().dockHeight !== dh) useAssistantUi.setState({ dockHeight: dh });
       const next = floats ? safeArea(stage.current!.getBoundingClientRect(), {
         top: TOP_BAR_PX,
         aside: list.current?.getBoundingClientRect() ?? null,
@@ -55,6 +57,7 @@ export function StageLayout({ children, asks = "", panel, side: own, aside, came
     boxes.forEach((box) => observer.observe(box));
     return () => observer.disconnect();
   }, [floats, open]);
+  useEffect(() => () => { if (useAssistantUi.getState().dockHeight !== 0) useAssistantUi.setState({ dockHeight: 0 }); }, []);
 
   const turn = () => { if (asks) setShut(open ? asks : ""); else setChosen(!open); };
   return (
