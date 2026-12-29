@@ -21,6 +21,8 @@ from armlab.assistant.data import NO_DATASET, NO_TRAINING, SAME_NAME, UNREADABLE
 from armlab.assistant.experiments import OVER, Experiments, doing
 from armlab.assistant.registry import Answer, Card, Tool, ToolError, caller
 from armlab.jobs import _file_lock, mask_paths
+from armlab.policymodels import recorded_turn
+from armlab.recording import read_sidecar
 
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
@@ -38,6 +40,10 @@ NEXT = "Nothing has begun. A person finds it on Home and under Training, and dec
 LABELS_NEXT = (
     "A person finds the suggestions on Home, under Training and on the episodes themselves, "
     "and decides."
+)
+OTHER_TURN = (
+    "The gripper was turned otherwise in these episodes than in this experiment. A model of them "
+    "would see everything turned."
 )
 ONLY_PANEL = "Only the assistant of the panel can ask for a training of an experiment."
 NO_MODEL = "This training left no model to go on from."
@@ -167,7 +173,7 @@ def link(row: Proposal) -> str:
 
 class Proposals:
     def __init__(self, file: Path, runtime: AgentRuntime) -> None:
-        self.file, self._runtime = file, runtime
+        self.file, self.runtime = file, runtime
         self._changing = threading.Lock()
 
     # ------------------------------------------------------------------ for the panel
@@ -199,7 +205,7 @@ class Proposals:
     # ------------------------------------------------------------------ for the tools
 
     def datasets(self) -> list[dict[str, Any]]:
-        return listed(self._runtime)
+        return listed(self.runtime)
 
     def add(self, kind: str, reason: str, **fields: Any) -> Proposal:
         """The newer one of an app takes the place of its older one about the same thing."""
@@ -288,6 +294,15 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
     def told(row: Proposal, about: str) -> Answer:
         return Answer({"suggested": True, "next": NEXT}, link(row), note=about)
 
+    def turn_of(dataset_id: str | None) -> int | None:
+        """How the gripper was turned in these episodes, when that is known."""
+        if dataset_id is None:
+            return None
+        try:
+            return recorded_turn(read_sidecar(box.runtime.dataset_path(dataset_id)))
+        except (OSError, ValueError, RuntimeError):
+            return None
+
     def training_fields(args: SuggestTraining) -> dict[str, Any]:
         if args.dataset is None and args.continue_from is None:
             raise ToolError("Name a dataset, a training to go on from, or both.")
@@ -317,6 +332,9 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
             with doing(lab, args.experiment, "training") as step:  # is it there?
                 if step.one.end is not None:
                     raise ToolError(OVER)
+                turn = turn_of(fields["dataset_id"])
+                if turn not in (None, step.one.scene.gripper_turn):
+                    raise ToolError(OTHER_TURN)
         return Card("training", f"Train {what}", body)
 
     def training_(args: SuggestTraining) -> Answer:

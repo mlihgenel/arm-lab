@@ -20,7 +20,8 @@ from armlab.agent.conflict import RuntimeConflict
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError
 from armlab.jobs import busy_dataset, mask
 from armlab.jobs.manager import Refused
-from armlab.recording import DatasetConflict
+from armlab.recording import DatasetConflict, read_sidecar
+from armlab.sim import scenefile
 
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
@@ -44,6 +45,7 @@ NO_DATASET = "There is no such dataset. Ask dataset_list for the names."
 SAME_NAME = "Several datasets have the same name in different folders. A person has to look."
 NOT_NOW = "The setup is open or the arm is being changed: the datasets are not known now."
 UNREADABLE = "This dataset could not be read. A person can look at it on the Datasets page."
+NO_PLACES = "Only simulated episodes say where the object began."
 NO_TRAINING = "There is no such training. Ask training_list for the ids."
 NO_LOG = "There is no log: this training never reached a computer that runs it."
 BLIND = (
@@ -66,6 +68,10 @@ class Episodes(_Args):
     page: int = Field(default=1, ge=1, description=f"{PAGE} episodes a page.")
 
 
+class OneDataset(_Args):
+    dataset: str = Field(max_length=200, description="The name from dataset_list.")
+
+
 class Compare(_Args):
     datasets: list[str] = Field(min_length=2, max_length=10, description="Names of dataset_list.")
 
@@ -76,6 +82,21 @@ class OneTraining(_Args):
 
 class Log(OneTraining):
     lines: int = Field(default=80, ge=1, le=300, description="How many of the last lines.")
+
+
+def _start_area(sim: dict[str, Any]) -> tuple[evaluation.Span, evaluation.Span] | None:
+    """Where the object of its scene may begin. Built-in scenes are recorded without a file."""
+    file = sim.get("file")
+    scene = None if file is None else scenefile.validate(file)
+    return evaluation.scene_start_area(str(sim.get("scene")), scene)
+
+
+def _point(value: Any) -> tuple[float, float] | None:
+    if not isinstance(value, list | tuple) or len(value) != 2:
+        return None
+    if not all(isinstance(n, int | float) and not isinstance(n, bool) for n in value):
+        return None
+    return (value[0], value[1]) if all(map(math.isfinite, value)) else None
 
 
 @contextmanager
@@ -355,6 +376,46 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         link = f"/#/datasets/{quote(row['dataset_id'], safe='')}"
         return Answer(answer, link, note=args.dataset)
 
+    def dataset_places(args: OneDataset) -> Answer:
+        row = one(args.dataset, listed(runtime))
+        try:
+            with _told():
+                side = read_sidecar(runtime.dataset_path(row["dataset_id"]))
+        except (OSError, ValueError):
+            raise ToolError(UNREADABLE) from None
+        merged = side.get("merged")
+        parts = merged.get("sources") if isinstance(merged, dict) else [side]
+        sims = [part.get("sim") if isinstance(part, dict) else None for part in parts or []]
+        if not sims or not all(isinstance(sim, dict) for sim in sims):
+            raise ToolError(NO_PLACES)
+        try:
+            bounds = {_start_area(sim) for sim in sims}
+        except (ValueError, TypeError, KeyError):
+            raise ToolError(UNREADABLE) from None
+        if len(bounds) > 1:
+            raise ToolError("Its episodes are of more than one scene.")
+        area = bounds.pop()
+        if area is None:
+            raise ToolError(NO_PLACES)
+        found, not_known = dict.fromkeys(evaluation.areas(*area), 0), 0
+        rows = side.get("episodes")
+        for episode in rows if isinstance(rows, list) else []:
+            sim = episode.get("sim") if isinstance(episode, dict) else None
+            at = _point(sim.get("start_at") if isinstance(sim, dict) else None)
+            if at is None:
+                not_known += 1
+            elif found:
+                found[evaluation.area_of(at, *area)] += 1
+        answer = {
+            "dataset": args.dataset,
+            "episodes": row.get("episodes"),
+            "areas": found or "The object always begins in the same place.",
+            "not_known": not_known,
+            "metres": {"ahead": list(area[0]), "left": list(area[1])},
+        }
+        link = f"/#/datasets/{quote(row['dataset_id'], safe='')}"
+        return Answer(answer, link, note=args.dataset)
+
     def dataset_compare(args: Compare) -> Answer:
         among = listed(runtime)
         chosen = [one(name, among) for name in args.datasets]
@@ -527,6 +588,14 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
             Log,
             training_log,
             open_world=True,
+        ),
+        look(
+            "dataset_places",
+            "In how many episodes of a simulated dataset the object began in each part of its "
+            "start area. The parts are those of model_results: compare where a model fails with "
+            "where it saw few episodes. metres: the whole area, for the area of episodes_generate.",
+            OneDataset,
+            dataset_places,
         ),
         look(
             "model_results",

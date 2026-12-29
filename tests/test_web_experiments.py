@@ -11,6 +11,7 @@ import pytest
 from armlab.assistant import experiments, watch
 from armlab.assistant.experiments import Limits, Measure, Scene
 from armlab.jobs import sim_exam, sim_generate
+from armlab.recording import write_sidecar
 from tests import test_web_chat, test_web_chat_cards
 from tests.test_assistant_exams import M1, install_model
 
@@ -314,6 +315,22 @@ def test_no_card_for_a_training_that_the_plan_does_not_allow(lab):
     [reply] = lab.seen("reply")
     assert not reply["ok"] and "no more trainings" in reply["error"]
     assert lab.lab.get(one).steps == []
+
+
+@pytest.mark.parametrize(("turn", "asked"), [(270, 0), (0, 1), (None, 1)])
+def test_no_training_on_episodes_with_the_gripper_turned_otherwise(lab, place, turn, asked):
+    """Its model would see everything turned, and fail every test of the experiment."""
+    folder = place / "pens"
+    folder.mkdir()
+    sim = {"scene": "desk", "scene_id": "s", "gripper_turn": turn}
+    write_sidecar(folder, {"source": "sim", "sim": sim})
+    lab.worker.dataset_path = lambda dataset_id: folder
+    lab.todo([TRAIN])
+    one = lab.going()
+    lab.until(lambda: lab.seen("reply") if lab.woken() else None)
+    [reply] = lab.seen("reply")
+    assert len(lab.lab.get(one).steps) == asked
+    assert reply["ok"] or "gripper" in reply["error"]
 
 
 def test_an_ai_app_cannot_ask_for_a_training_of_an_experiment(lab):
