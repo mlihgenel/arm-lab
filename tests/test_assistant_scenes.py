@@ -52,6 +52,12 @@ class Checker:
         return self.report
 
 
+@pytest.fixture(autouse=True)
+def fast_computer(monkeypatch):
+    """What is said about a scene does not depend on the computer that runs the tests."""
+    monkeypatch.setattr("armlab.sim.scenecheck.FAST_ENOUGH", 0)
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     for name in ("CONFIG", "DATA", "STATE"):

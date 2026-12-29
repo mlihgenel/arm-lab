@@ -2,7 +2,12 @@ import type { Page } from "@playwright/test";
 import { expect, problemsOf, test, type Agent } from "./agent";
 
 test.use({ assistant: true });
-const say = async (page: Page, text: string) => { await page.getByRole("textbox", { name: "Message" }).fill(text); await page.keyboard.press("Enter"); };
+/** As soon as it can be sent: the answer before it is on the page a little earlier than it is over. */
+const say = async (page: Page, text: string) => {
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  await page.keyboard.press("Enter");
+};
 const log = (page: Page) => page.getByRole("log");
 const stop = (page: Page) => page.getByRole("group", { name: "Details" }).getByRole("button", { name: "Stop", exact: true });
 async function open(page: Page, agent: Agent, place = "operate") {

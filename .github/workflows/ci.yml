@@ -100,7 +100,9 @@ jobs:
       - run: uv pip list
       # What docs/install.md says for the simulated arm on a Linux computer without a screen.
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
-      - run: .venv/bin/python -m pytest -q
+      # Without a graphics card it draws too slowly to say anything about rates. The loop rates of
+      # the agent are measured in the job "test".
+      - run: .venv/bin/python -m pytest -q -m "not timing"
 
   # What the README says to type, in a fresh clone and with nothing prepared but uv: the panel starts
   # with the simulated arm. (LeRobot is left to .github/workflows/lerobot.yml; it is large.)

@@ -473,7 +473,7 @@ def test_mujoco_overview_immediate_front_and_sigkill_parent(tmp_path):
     finally:
         arm.disconnect(torque_off=True)
 
-    # Parent killed with SIGKILL -> sim server exits in < 1 s
+    # Parent killed with SIGKILL -> sim server exits by itself
     import signal
 
     pid_file = tmp_path / "server.pid"
@@ -497,7 +497,8 @@ def test_mujoco_overview_immediate_front_and_sigkill_parent(tmp_path):
         t0 = time.monotonic()
         os.kill(parent.pid, signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM)
         parent.wait(timeout=2.0)
-        _wait_until(lambda: not oscompat.pid_alive(srv_pid), timeout=1.0)
+        # A slow computer is still starting it then, and it looks for its parent after that.
+        _wait_until(lambda: not oscompat.pid_alive(srv_pid), timeout=10.0)
         assert time.monotonic() - t0 < 1.0
     finally:
         if parent.poll() is None:
