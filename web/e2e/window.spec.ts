@@ -290,6 +290,8 @@ test("narrow sheet and bubble never cover Stop or Stop and discard at 390x844, 3
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("button", { name: "Start teleop" }).click();
 
+  // Another system draws the same text a little wider: the bar on top must not grow by a line for that.
+  await page.addStyleTag({ content: "* { letter-spacing: 0.25px; }" });
   const sizes = [[390, 844], [390, 450], [320, 360]] as const;
   const dockStop = page.getByRole("group", { name: "Controls" }).getByRole("button", { name: "Stop", exact: true });
   await expect(dockStop).toBeEnabled();
