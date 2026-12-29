@@ -244,6 +244,7 @@ def test_preview_mode_validation(rig):
     assert isinstance(bad, ErrorMsg) and bad.code == ErrorCode.RANGE
 
 
+@pytest.mark.timing
 def test_preview_rate_and_width_change_while_running(rig):
     rig.cmd(C.CONNECT)
     rig.worker.preview_subscribe(lambda: None)  # frames are made only for a viewer

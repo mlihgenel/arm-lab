@@ -24,7 +24,8 @@ export const setSetup = (change: Partial<SetupState>) => useSetup.setState(chang
 export type Entered = Pick<Config, "generation" | "mode" | "setup_cancel" | "setup_profile" | "setup_id">;
 
 let session = 0, keys = 0, setupId: string | undefined;
-export function resetSetup() { session++; useSetup.setState(nothing, true); }
+let unread = new Map<string, () => Promise<void>>(), unreadWhy = "";
+export function resetSetup() { session++; unread = new Map(); unreadWhy = ""; useSetup.setState(nothing, true); }
 
 /** Only the tab in control works on a running setup. */
 export function setupLocked(): boolean {
@@ -43,10 +44,25 @@ async function send<T>(path: string, body: unknown, timeout: number, failed: (wh
     return null;
   }
 }
-async function read<T>(path: string): Promise<T | null> {
+/** `again`: what asks for it once more when it could not be read, see readUnread. */
+async function read<T>(path: string, again: () => Promise<void>): Promise<T | null> {
   const mine = session;
-  const answer = await api<T>(`/api/setup/${path}`, { timeout: 20_000 }).catch((error: Error) => { if (mine === session) setSetup({ error: error.message }); return null; });
-  return mine === session ? answer : null;
+  try {
+    const answer = await api<T>(`/api/setup/${path}`, { timeout: 20_000 });
+    if (mine !== session) return null;
+    unread.delete(path);
+    if (!unread.size && unreadWhy && get().error === unreadWhy) setSetup({ error: "" });
+    return answer;
+  } catch (error) {
+    if (mine !== session) return null;
+    unread.set(path, again); unreadWhy = (error as Error).message;
+    setSetup({ error: unreadWhy });
+    return null;
+  }
+}
+/** A page that is loaded again can ask before the agent has let go of the tab from before: that is refused. */
+export async function readUnread() {
+  if (!setupLocked()) await Promise.all([...unread.values()].map((again) => again()));
 }
 const arm = <K extends "portError" | "ids" | "checks" | "checking" | "checkError" | "writing">(key: K, role: Role, value: SetupState[K][Role]) =>
   setSetup({ [key]: { ...get()[key], [role]: value } } as Partial<SetupState>);
@@ -105,7 +121,7 @@ export async function next() {
 // ---- ports
 const ports = ({ ports: list, roles, pending, removed }: Ports) => setSetup({ ports: list, roles, pending, removed });
 export async function refreshPorts() {
-  const found = await read<Ports>("ports");
+  const found = await read<Ports>("ports", refreshPorts);
   if (found) ports(found);
 }
 /** `removed`: the cable is out; `returned`: it is in again. */
@@ -129,7 +145,7 @@ export async function resetPorts() {
 
 // ---- cameras
 async function loadCameras() {
-  const found = await read<{ found: string[]; hint: string | null; max: number }>("cameras");
+  const found = await read<{ found: string[]; hint: string | null; max: number }>("cameras", loadCameras);
   if (found) setSetup({ known: found.found, cameraHint: found.hint ?? "", most: found.max });
 }
 type Found = Pick<Camera, "name" | "path" | "width" | "height" | "fps" | "image"> & Partial<Pick<Camera, "fourcc" | "label" | "lerobot">>;
@@ -172,7 +188,7 @@ export async function preview(key: number) {
 
 // ---- calibration
 export async function loadFiles() {
-  const files = await read<Files>("calibration");
+  const files = await read<Files>("calibration", loadFiles);
   if (!files) return;
   const { ids } = get();
   setSetup({ files, ids: { follower: ids.follower || files.follower[0] || "follower_arm", leader: ids.leader || files.leader[0] || "leader_arm" } });
@@ -234,7 +250,7 @@ export async function addFolder(path: string): Promise<boolean> {
 // ---- save
 /** The device that uses these arms already is offered first: its other settings stay as they are. */
 async function loadDevices() {
-  const answer = await read<{ devices: Device[]; default: string | null }>("devices");
+  const answer = await read<{ devices: Device[]; default: string | null }>("devices", loadDevices);
   if (!answer) return;
   const devices = answer.devices.filter(({ valid }) => valid), same = devices.find((device) => device.same_arms);
   setSetup({ devices });

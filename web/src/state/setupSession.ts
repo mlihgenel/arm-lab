@@ -5,7 +5,7 @@ import { adoptCalibration, calibrateOnly, resetCalibration } from "./calibrate";
 import { useConfig } from "./config";
 import { every } from "./every";
 import { notify, usePanel, useStatus } from "./panel";
-import { enterSetup, resetSetup, useSetup } from "./setup";
+import { enterSetup, readUnread, resetSetup, useSetup } from "./setup";
 import type { Role } from "./setupRules";
 
 const ADOPT_MS = 2000;
@@ -23,8 +23,9 @@ export function useReadSetup(only?: Role) {
   const [open, operator] = [usePanel(({ link }) => link === "open"), useStatus((status) => status.operator, false)];
   useEffect(() => {
     if (!here || !open) return;
-    void adoptCalibration();
-    return every(ADOPT_MS, adoptCalibration);
+    const look = () => Promise.all([adoptCalibration(), readUnread()]);
+    void look();
+    return every(ADOPT_MS, look);
   }, [here, open, operator]);
 }
 /** When setup is over: Home says what is next. Who leaves another page alone stays on it. */

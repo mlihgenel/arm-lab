@@ -910,6 +910,7 @@ def test_recorded_action_is_what_was_sent_after_the_observation(setup):
             assert names[i + 1] == "write_goal"
 
 
+@pytest.mark.timing
 def test_blocked_preview_encoder_does_not_stall_capture(setup, monkeypatch):
     from armlab import preview
 

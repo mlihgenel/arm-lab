@@ -51,7 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.watch:
             self.connection.settimeout(4)
             with suppress(TimeoutError):
-                self.connection.recv(1)  # nothing more comes: this waits for the end
+                with suppress(ConnectionResetError):  # how a killed process leaves on Windows
+                    self.connection.recv(1)  # nothing more comes: this waits for the end
                 self.server.left.set()
             return
         time.sleep(self.server.delay)
@@ -329,7 +330,7 @@ def test_eof_during_call():
                 send("tools/call", {"name": "sample", "arguments": {}}, id=2)
                 assert server.started.wait(3)
                 process.stdin.close()
-                assert process.wait(timeout=3) == 0
+                assert process.wait(timeout=8) == 0  # before the answer, which takes 10 s
             finally:
                 if process.poll() is None:
                     process.kill()

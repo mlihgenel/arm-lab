@@ -681,6 +681,7 @@ def test_the_preview_changes_without_a_restart(agent, path):
     assert snap.camera.preview_fps == 12.0 and snap.camera.preview_width == 640
 
 
+@pytest.mark.timing
 def test_a_new_record_rate_is_used_by_the_next_recording(agent, path):
     assert isinstance(command(agent, CommandType.CONNECT), Ack)
     worker_before = agent._worker

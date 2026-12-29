@@ -318,7 +318,7 @@ def _take(rig, how="time"):
 @pytest.mark.parametrize("how", ["time", "next", "stop"])
 def test_the_end_of_an_episode_decides(make_rig, cube, how, there, only):
     rig = make_rig()
-    assert isinstance(_start(rig, only, episode_s=0.3 if how == "time" else 1.5), Ack)
+    assert isinstance(_start(rig, only, episode_s=0.3 if how == "time" else 30), Ack)
     cube.seen(rig, True)
     _take(rig, "time" if how == "time" else "next")
     rig.phase("ready")
@@ -358,7 +358,7 @@ def test_a_failed_take_is_repeated_in_a_new_place_until_the_number_is_reached(ma
 
 def test_the_note_goes_when_the_next_take_begins(make_rig, cube):
     rig = make_rig()
-    _start(rig, True, episodes=1)
+    _start(rig, True, episodes=1, episode_s=1.5)
     cube.seen(rig, False)
     _take(rig)
     rig.phase("ready")
@@ -419,7 +419,7 @@ def test_an_answer_that_is_not_yes_or_no_is_a_broken_process():
 
 def test_stopping_with_only_failed_takes_leaves_no_dataset(make_rig, cube):
     rig = make_rig()
-    _start(rig, True, episode_s=1.5)
+    _start(rig, True, episode_s=30)
     cube.seen(rig, False)
     _take(rig, "stop")
     rig.closed()
@@ -434,7 +434,7 @@ def test_failed_takes_leave_the_continued_dataset_as_it_was(make_rig, cube):
     _start(rig, episodes=1)
     _take(rig)
     rig.closed()
-    _start(rig, True, episode_s=1.5, append=True)
+    _start(rig, True, episode_s=30, append=True)
     cube.seen(rig, False)
     _take(rig, "stop")
     rig.closed()

@@ -43,6 +43,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A model no longer misses because the simulated gripper is turned otherwise than in its training: the assistant and **Test in simulation** turn it as the model learned, and **Run** says when it differs and turns it with one button.
 - Simulated objects no longer sink into or pass under the table when pressed, flex in the gripper, or keep rolling from a light touch.
 - When an AI app moved the simulated arm, the camera on the gripper could rub against the shoulder on the way. Such ways are no longer taken.
+- On a Linux computer without a screen, such as a Raspberry Pi or a Jetson over SSH, the cameras of the simulation ended the simulated arm. They are drawn without a window there now, through EGL.
+- A setup page that was loaded again could go on saying "No port yet" until it was loaded once more.
 - Right after the setup of the arms, **Home** could say for up to 30 seconds that the models could not be read, or that nothing is recorded. **Home** and **Datasets** now ask once the change of the device is over.
 
 ## 0.2.0 (2026-12-26)

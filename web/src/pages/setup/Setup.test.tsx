@@ -264,3 +264,15 @@ test("one arm: the page says which one, and begins by a press", async () => {
   await press("Begin");
   expect(agent.posts).toEqual([{ path: "/api/setup/begin", body: undefined }]);
 });
+test("what could not be read while the tab from before still had control is read once this one has it", async () => {
+  for (const path of ["ports", "cameras"]) agent.refuse[`/api/setup/${path}`] = "Another tab has control.";
+  say({ operator: false });
+  await open();
+  await waitFor(() => expect(useSetup.getState().error).toBe("Another tab has control."));
+  expect(useSetup.getState().ports).toEqual([]);
+  agent.refuse = {};
+  say({});
+  await waitFor(() => expect(useSetup.getState().ports).toHaveLength(2));
+  await waitFor(() => expect(useSetup.getState().known).toEqual(["/dev/video0"]));
+  expect(useSetup.getState().error).toBe("");
+});
