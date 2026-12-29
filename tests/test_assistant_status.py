@@ -174,6 +174,8 @@ def test_the_tools_are_exactly_these():
         ("sim_scene_now", "look"),
         ("sim_connect", "act"),
         ("sim_use_scene", "act"),
+        ("sim_try_scene", "act"),
+        ("sim_put_back", "act"),
         ("sim_reset", "act"),
         ("sim_home", "act"),
         ("sim_pick_place", "act"),
@@ -200,6 +202,8 @@ def test_the_tools_are_exactly_these():
         "scene_save",
         "sim_connect",
         "sim_use_scene",
+        "sim_try_scene",
+        "sim_put_back",
         "sim_reset",
         "sim_home",
         "sim_pick_place",
@@ -224,6 +228,8 @@ def test_the_tools_are_exactly_these():
     assert [tool.name for tool in tools if tool.connects] == [
         "sim_connect",
         "sim_use_scene",
+        "sim_try_scene",
+        "sim_put_back",
         "sim_run_model",
     ]
     assert [tool.name for tool in tools if tool.open_world] == ["training_list", "training_log"]

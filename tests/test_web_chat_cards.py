@@ -791,6 +791,14 @@ def test_what_can_connect_the_arm_is_asked_about_before_it_is_connected(lab, arm
     assert arm.moved == 1
 
 
+def test_temporary_scene_tools_can_begin_disconnected(lab, arm):
+    tools = lab.assistant.registry.tools
+    assert tools["sim_try_scene"].connects and tools["sim_put_back"].connects
+    arm.state = State.DISCONNECTED
+    for name in ("sim_try_scene", "sim_put_back"):
+        assert lab.assistant._permission_is_missing(tools[name])
+
+
 def test_an_ai_app_is_not_made_to_wait(lab, arm):
     _, secret = lab.assistant.keys.make("Claude", "act")
     headers, body = {"Authorization": f"Bearer {secret}"}, {"name": "wave", "arguments": {}}

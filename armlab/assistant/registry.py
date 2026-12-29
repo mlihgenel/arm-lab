@@ -76,11 +76,15 @@ class Card:
     body: dict[str, Any]
 
 
-def is_agreed(card: Card) -> None:
+def is_agreed(card: Card | None, *, required: bool = False) -> None:
     """The last look of a tool that begins something, at exactly what it is about to begin.
     ``Changed``: a person said yes to another card than this one."""
     agreed = _agreed.get()
-    if agreed is not None and asdict(card) != {name: agreed[name] for name in asdict(card)}:
+    if required and agreed is None:
+        raise ToolError("A person needs to keep the scene from the card in the panel.")
+    if agreed is not None and (
+        card is None or asdict(card) != {name: agreed[name] for name in asdict(card)}
+    ):
         raise Changed("What this is about was changed meanwhile.")
 
 

@@ -183,6 +183,8 @@ def start(
 ) -> dict[str, Any]:
     """Queue a ``sim_exam`` job; without ``begin`` only give what it would be given.
     ``look`` sees that just before, and may raise. Never requires a live arm to be connected."""
+    if runtime.snapshot().sim_scene_trying:
+        raise Refused("Keep the scene or put it back first.")
     if problem := sim_exam.unavailable():
         raise Missing(problem)
     file = None

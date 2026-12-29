@@ -310,3 +310,21 @@ test("the person can allow connection while the simulation is disconnected", asy
   await userEvent.click(within(asks).getByRole("button", { name: "Allow" }));
   expect(agent.posts.at(-1)!.body).toMatchObject({ type: "assistant_allow", args: { on: true } });
 });
+
+
+test("put back appears only for the latest scene change", async () => {
+  await open([kept({ items: [step({ tool: "sim_try_scene", came: JSON.stringify({ undo: "first" }) }), step({ tool: "sim_use_scene", came: JSON.stringify({ undo: "second" }) })] })]);
+  act(() => statusOf({ sim: true, state: "IDLE", sim_scene_undo: "second" }));
+  expect(screen.getAllByRole("button", { name: "Put it back" })).toHaveLength(1);
+  await press("Put it back");
+  expect(agent.posts.at(-1)).toMatchObject({ path: "/api/target", body: { to: "sim", leave: null, undo: "second" } });
+  act(() => statusOf({ sim: true, state: "IDLE", sim_scene_undo: null }));
+  expect(screen.queryByRole("button", { name: "Put it back" })).toBeNull();
+});
+
+test("keeping a temporary scene asks for a card press", async () => {
+  await open([kept({ items: [step({ tool: "scene_save", card: "k1" })] })], [
+    card({ kind: "scene_change", title: "Keep it as desk", tool: "scene_save", body: { name: "desk", keep: "one", replaces: null } }),
+  ]);
+  expect(screen.getByRole("button", { name: "Keep it as a new scene" })).toBeTruthy();
+});

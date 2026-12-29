@@ -74,6 +74,13 @@ export async function chooseScene(scene: string): Promise<boolean> {
   return true;
 }
 
+/** Restore exactly the scene change still offered by the agent. */
+export async function putSceneBack(undo: string): Promise<boolean> {
+  try { await api("/api/target", { method: "POST", body: { to: "sim", leave: null, undo }, timeout: 15_000 }); }
+  catch (error) { notify({ text: (error as Error).message, source: "target" }); return false; }
+  return true;
+}
+
 export const dismissCommand = (type: CommandType) => dismiss(({ source }) => source === type);
 
 /** Stop what runs; the arm holds its position. Any tab may, also without control. */

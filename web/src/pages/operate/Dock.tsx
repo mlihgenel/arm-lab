@@ -110,7 +110,7 @@ function Switching() {
   const change = useStatus((status) => status.switch, null);
   if (!change) return null;
   const words = text.target;
-  return <p className={css.doing} role="status"><strong>{change.scene ? words.toScene : change.to === "sim" ? words.toSim : words.toReal}</strong>
+  return <p className={css.doing} role="status"><strong>{change.temporary ? words.toTemporary : change.scene ? words.toScene : change.to === "sim" ? words.toSim : words.toReal}</strong>
     <span>{change.step === "starting" && change.scene ? words.startingScene : change.step === "starting" && change.to === "real" ? words.startingReal : words.steps[change.step]}</span></p>;
 }
 

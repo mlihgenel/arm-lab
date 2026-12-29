@@ -249,3 +249,14 @@ test("assistant does not appear in setup wizard or login screen, and never auto-
   expect(screen.queryByRole("button", { name: /assistant/i })).toBeNull();
   expect(useChat.getState()).toBeTruthy();
 });
+
+test.each([1366, 390])("a scene change outside Operate has a live camera and watch link at %i px", async (width) => {
+  setMedia(width, true);
+  setPrefs({ assistantForm: "window" });
+  resetPanel({ sim: true, state: "IDLE", sim_scene: "cube", sim_scene_trying: true, sim_scene_undo: "one", cameras: front });
+  await mount("#/datasets");
+  expect(screen.getByRole("link", { name: "Watch on Operate" })).toHaveAttribute("href", "#/operate");
+  expect(pictures.camera).toHaveBeenCalled();
+  await go("#/operate");
+  expect(screen.queryByRole("link", { name: "Watch on Operate" })).toBeNull();
+});

@@ -168,10 +168,10 @@ export class StageRenderer {
 
   setTries(tries: TryMark[]) { this.tries = tries; this.table?.setTries(tries); this.draw(); }
   /** The simulated table around the arm; null for a real one. */
-  setTable(scene: Scene3d | null) {
+  setTable(scene: Scene3d | null, highlight = false) {
     if (this.table?.scene === scene || (!this.table && !scene)) return;
-    this.table?.dispose();
-    this.table = scene && new Table(scene, () => this.draw());
+    const before = highlight ? this.table?.scene : undefined; this.table?.dispose();
+    this.table = scene && new Table(scene, () => this.draw(), before);
     if (this.table) { this.table.setLook(this.theme); this.table.setTries(this.tries); this.world.add(this.table.root); }
     this.look.setTable(scene !== null);
     this.look.setLight(scene?.light ?? null);

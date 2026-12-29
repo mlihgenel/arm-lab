@@ -27,7 +27,8 @@ Moving the simulated arm
 
 A person allows movement under Operate → Let AI apps move the simulated arm.
 
-- sim_connect connects the simulation; sim_use_scene selects a saved scene.
+- sim_connect connects; sim_use_scene selects a scene. sim_try_scene tries edits; \
+sim_put_back undoes them.
 - Pick a downloaded model with a known scene and best exam (training_list, model_results). \
 Say why. Use sim_run_model with scene=own to run there. Mention a changed scene.
 - Look with sim_scene_now. sim_pick_place takes one object at a time; check object_in_place \
