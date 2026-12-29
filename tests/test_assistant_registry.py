@@ -232,3 +232,10 @@ def test_pictures_require_permission_before_arguments():
     ).reply
     assert ran == [True]
     assert allowed["images"] == [{"mime": "image/jpeg", "data": "AAAA", "label": "0.0 s"}]
+
+
+def test_the_panel_is_told_of_its_own_switch_for_pictures():
+    registry = Registry([tool(run=lambda args: Answer({}), pictures=True)])
+    key = Key("k", "Panel assistant", "act", 1.0, via="panel")
+    error = asyncio.run(registry.call("look_around", {}, key)).reply["error"]
+    assert "Let it see pictures of recordings" in error and "make a key" not in error

@@ -57,6 +57,10 @@ ONLY_PICTURES = (
     "Pictures of recordings are switched off for this key. A person can make a key that "
     "may see them, under Settings, AI apps."
 )
+PANEL_PICTURES = (
+    "Pictures of recordings are switched off for this chat. A person can switch them on under "
+    "Settings, AI apps, Assistant in the panel: Let it see pictures of recordings."
+)
 
 
 @dataclass(frozen=True)
@@ -271,7 +275,7 @@ class Registry:
         if tool.access == "act" and key.access != "act":
             raise ToolError(ONLY_LOOK)
         if tool.pictures and not key.pictures:
-            raise ToolError(ONLY_PICTURES)
+            raise ToolError(PANEL_PICTURES if key.via == "panel" else ONLY_PICTURES)
         tool, args = self._checked(name, arguments)
         if key.via == "panel" and (card := await self.card(name, arguments)) is not None:
             return card
