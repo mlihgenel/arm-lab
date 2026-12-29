@@ -2109,6 +2109,11 @@ def create_app(
             return _json(
                 _error(cmd_id, name, ErrorCode.SCHEMA, "args.assistant is not for clients")
             )
+        for option in ("without_leader", "undo_release"):
+            if option in command.args:
+                return _json(
+                    _error(cmd_id, name, ErrorCode.SCHEMA, f"args.{option} is not for clients")
+                )
         safety_command = command.type in (CommandType.STOP, CommandType.ESTOP)
         if not safety_command and worker.snapshot().worker_stale:
             return _json(

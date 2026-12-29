@@ -20,7 +20,7 @@ from armlab.assistant.registry import Registry
 from armlab.hw.base import JOINTS
 from armlab.jobs.manager import JobManager, Refused
 from armlab.policy import RunnableModel
-from armlab.protocol import Ack, State
+from armlab.protocol import Ack, FailureHint, State
 from armlab.protocol import CommandType as C
 from tests.test_replay import frames, make_set
 from tests.test_sim_recording import SimRig
@@ -1416,3 +1416,145 @@ def test_sim_run_model_scene_now_does_not_ask_permission_when_disconnected(monke
     assert here._permission_is_missing(tool, {"model": MODEL}) is False
     assert here._permission_is_missing(tool, {"model": MODEL, "scene": "now"}) is False
     assert here._permission_is_missing(tool, {"model": MODEL, "scene": "own"}) is True
+
+
+@pytest.mark.parametrize("before", ["leaderless", "disconnected", "error", "connected"])
+def test_panel_undo_preserves_whether_the_physical_leader_was_connected(lab, monkeypatch, before):
+    assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    monkeypatch.setattr(lab.worker.device.teleop, "type", "so101_leader")
+    calls = []
+    original = lab.worker.leader.connect  # the leader of SimRig is a mock
+
+    def connect():
+        calls.append("connect")
+        return original()
+
+    monkeypatch.setattr(lab.worker.leader, "connect", connect)
+    monkeypatch.setattr(lab.worker, "_not_plugged_in", lambda: [])
+    lab.allow()
+    lab.result("sim_use_scene", scene="pencil")
+    assert lab.runtime.snapshot().leader_missing and not calls
+    if before == "disconnected":
+        assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    elif before == "error":
+        assert isinstance(lab.rig.cmd(C.SIM_LEADER), Ack)
+        lab.worker._to_error(FailureHint.SIM_LOST, "sim stopped")
+        lab.rig.until(lambda s: s.state is State.ERROR)
+    elif before == "connected":
+        assert isinstance(lab.rig.cmd(C.SIM_LEADER), Ack)
+        assert not lab.runtime.snapshot().leader_missing
+    calls.clear()
+    snap = lab.runtime.snapshot()
+    lab.runtime.switch_target("sim", None, undo=snap.sim_scene_undo)
+    lab.runtime._switch.join(10)
+    snap = lab.runtime.snapshot()
+    assert snap.switch.step == "done" and snap.state is State.IDLE
+    assert snap.sim_scene == "cube"
+    assert calls == (["connect"] if before == "connected" else [])
+    assert snap.leader_missing == (before != "connected")
+
+
+@pytest.mark.parametrize("change", ["edit", "delete"])
+def test_failed_scene_connect_restores_the_running_revision(lab, monkeypatch, change):
+    from armlab.sim.scenestore import SceneStore
+
+    store = SceneStore()
+    store.copy("cube", "custom")
+    store.copy("pencil", "broken")
+    lab.result("sim_use_scene", scene="custom")
+    old = lab.runtime.snapshot().sim_scene_revision
+    if change == "edit":
+        store.save("custom", store.get("custom").model_copy(update={"title": "Changed"}), old)
+    else:
+        store.file("custom").unlink()
+    original = lab.worker.follower.connect
+
+    def fail():
+        if lab.worker.follower.scene_name == "broken":
+            raise RuntimeError("new scene failed")
+        return original()
+
+    monkeypatch.setattr(lab.worker.follower, "connect", fail)
+    assert "is back" in lab.refused("sim_use_scene", scene="broken")
+    snap = lab.runtime.snapshot()
+    assert snap.state is State.IDLE and snap.sim_scene == "custom"
+    assert snap.sim_scene_revision == old and not snap.sim_scene_trying
+    assert (store.file("custom").exists()) == (change == "edit")
+    if change == "edit":
+        assert store.get("custom").title == "Changed"
+
+
+@pytest.mark.parametrize("old", ["cube", "pencil", "temporary"])
+def test_restore_reconnects_old_scene_even_when_settings_cannot_be_saved(
+    lab, monkeypatch, tmp_path, old
+):
+    from armlab.assistant.scenes import EXAMPLE
+    from armlab.sim import settings
+    from armlab.sim.scenestore import SceneStore
+
+    store = SceneStore()
+    store.copy("pencil", "broken")
+    path = tmp_path / "sim.json"
+    lab.worker._sim_settings_path = path
+    settings.save(path, scene="cube")
+    if old == "pencil":
+        lab.result("sim_use_scene", scene="pencil")
+    elif old == "temporary":
+        lab.result("sim_try_scene", scene=EXAMPLE)
+    before = lab.runtime.snapshot()
+    original_connect, original_save = lab.worker.follower.connect, settings.save
+
+    def fail_connect():
+        if lab.worker.follower.scene_name == "broken":
+            raise RuntimeError("new scene failed")
+        return original_connect()
+
+    def fail_save(path, **changes):
+        if changes.get("scene") == before.sim_scene:
+            raise OSError("disk failure")
+        return original_save(path, **changes)
+
+    monkeypatch.setattr(lab.worker.follower, "connect", fail_connect)
+    monkeypatch.setattr(settings, "save", fail_save)
+    error = lab.refused("sim_use_scene", scene="broken")
+    snap = lab.runtime.snapshot()
+    assert snap.state is State.IDLE and snap.sim_scene == before.sim_scene
+    assert snap.sim_scene_revision == before.sim_scene_revision
+    assert snap.sim_scene_trying == before.sim_scene_trying
+    assert (snap.sim_scene_previous, snap.sim_scene_undo) == (
+        before.sim_scene_previous,
+        before.sim_scene_undo,
+    )
+    assert settings.load(path)["scene"] == "broken"
+    assert "disk failure" in error and "next" in error.lower() and "broken" in error
+
+
+def test_panel_undo_does_not_reconnect_leader_if_arm_fails_before_release(lab, monkeypatch):
+    assert isinstance(lab.rig.cmd(C.DISCONNECT), Ack)
+    monkeypatch.setattr(lab.worker.device.teleop, "type", "so101_leader")
+    monkeypatch.setattr(lab.worker, "_not_plugged_in", lambda: [])
+    lab.allow()
+    lab.result("sim_use_scene", scene="pencil")
+    assert isinstance(lab.rig.cmd(C.SIM_LEADER), Ack)
+    calls = []
+    original_connect = lab.worker.leader.connect
+
+    def connect():
+        calls.append("connect")
+        return original_connect()
+
+    original_step = lab.runtime._switch._step
+
+    def step(name, message=None):
+        original_step(name, message)
+        if name == "releasing":
+            lab.worker._to_error(FailureHint.SIM_LOST, "sim stopped just before release")
+            lab.rig.until(lambda s: s.state is State.ERROR)
+
+    monkeypatch.setattr(lab.worker.leader, "connect", connect)
+    monkeypatch.setattr(lab.runtime._switch, "_step", step)
+    lab.runtime.switch_target("sim", None, undo=lab.runtime.snapshot().sim_scene_undo)
+    lab.runtime._switch.join(10)
+    snap = lab.runtime.snapshot()
+    assert snap.switch.step == "done" and snap.state is State.IDLE
+    assert snap.leader_missing and not calls

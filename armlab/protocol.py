@@ -106,6 +106,18 @@ class Ack(BaseModel):
     t: float = Field(default_factory=time.time)
 
 
+class ReleasedForUndo(Ack):
+    """Internal reply: the simulated arm had its leader when it was released for undo."""
+
+    leader_connected: bool
+
+
+class RestoredScene(Ack):
+    """Internal reply: the previous scene is in memory, but its setting may not be saved."""
+
+    warning: str | None = None
+
+
 class ErrorMsg(BaseModel):
     type: Literal["error"] = "error"
     v: int = SCHEMA_VERSION

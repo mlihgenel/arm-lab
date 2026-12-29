@@ -937,3 +937,42 @@ def test_a_process_that_nobody_waits_for_any_more_ends(monkeypatch):
 
     asyncio.run(leave())
     assert made[0].wait(5) != 0
+
+
+@pytest.mark.parametrize("path", ["/api/chat/stop", "/api/stop"])
+def test_stop_while_resolving_screen_context_costs_nothing(lab, monkeypatch, path):
+    entered, resume = threading.Event(), threading.Event()
+    real = lab.assistant.room._resolve_about
+
+    def slow(about):
+        entered.set()
+        assert resume.wait(5)
+        return real(about)
+
+    monkeypatch.setattr(lab.assistant.room, "_resolve_about", slow)
+    said = []
+    thread = threading.Thread(
+        target=lambda: said.append(
+            lab.post("/api/chat/message", text="Hello", about={"page": "home"})
+        )
+    )
+    thread.start()
+    try:
+        assert entered.wait(5)
+        with httpx.Client(base_url=lab.url, cookies=lab.panel.cookies, trust_env=False) as stopper:
+            assert stopper.post(path, headers=lab.tab).status_code == 200
+    finally:
+        resume.set()
+        thread.join(10)
+    assert said[0].status_code == 200, said[0].text
+    lab.until_done()
+    [turn] = lab.get(f"/api/chat/{said[0].json()['chat']}").json()["turns"]
+    assert turn["how"] == "cancelled"
+    assert lab.now()["month"]["used"] == 0
+    lines = lab.seen("got") if (lab.folder / "seen.jsonl").exists() else []
+    assert "turn" not in [line["type"] for line in lines]
+
+
+def test_invalid_screen_context_releases_the_room(lab):
+    assert lab.post("/api/chat/message", text="Hello", about={"page": "invalid"}).status_code == 400
+    assert lab.ask("Hello")["turns"][0]["how"] == "done"

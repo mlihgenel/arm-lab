@@ -69,7 +69,9 @@ from armlab.protocol import (
     HostStatus,
     JobStatus,
     ModelStatus,
+    ReleasedForUndo,
     ReplayStatus,
+    RestoredScene,
     RestStatus,
     State,
     StatusSnapshot,
@@ -1383,11 +1385,13 @@ class Worker:
         if self._leader_missing and t in (CommandType.TELEOP_START, CommandType.RECORD_START):
             return self._err(cmd, ErrorCode.BUSY, "The leader arm is not connected.")
         if t == CommandType.CONNECT:
-            assistant_without_leader = "assistant" in cmd.args and self.device.teleop.type != "mock"
+            without_leader = (
+                self.device.is_sim
+                and self.device.teleop.type != "mock"
+                and ("assistant" in cmd.args or cmd.args.get("without_leader") is True)
+            )
             connected = (
-                self._do_connect(without_leader=True)
-                if assistant_without_leader
-                else self._do_connect()
+                self._do_connect(without_leader=True) if without_leader else self._do_connect()
             )
             if connected is False:
                 return self._err(cmd, ErrorCode.CANCELLED, "Connect was stopped.")
@@ -1402,6 +1406,16 @@ class Worker:
                         f"park-and-disconnect only from IDLE (state={self._state.value})",
                     )
                 return self._start_rest_move(cmd, then="disconnect")
+            if self.device.is_sim and cmd.args.get("undo_release") is True:
+                leader_connected = (
+                    self._state in (State.IDLE, State.TELEOP)
+                    and self._hw_connected
+                    and not self._leader_missing
+                )
+                self._do_disconnect()
+                return ReleasedForUndo(
+                    id=cmd.id, cmd=cmd.type.value, leader_connected=leader_connected
+                )
             self._do_disconnect()
             return self._ack(cmd)
         if t == CommandType.TELEOP_START:
@@ -2990,21 +3004,26 @@ class Worker:
             restore_trying = bool(cmd.args.get("restore_trying"))
             restore_saved = cmd.args.get("restore_saved")
             try:
-                if restore_trying and isinstance(restore_file, scenefile.SceneFile):
-                    self.follower.set_scene(name, restore_file)
+                if isinstance(restore_file, scenefile.SceneFile):
+                    self.follower.set_scene(name, restore_file, trying=restore_trying)
                 else:
                     self.follower.set_scene(name)
             except ValueError as exc:
                 return self._err(cmd, ErrorCode.RANGE, f"This scene cannot be used. {exc}")
-            if isinstance(restore_saved, str):
-                if failed := self._save_sim(cmd, scene=restore_saved):
-                    return failed
             self._scene_previous = cmd.args.get("restore_previous")
             self._scene_undo = cmd.args.get("restore_undo")
             if self._warning == self._scene_warning:
                 self._warning = None
+            warning = None
+            if isinstance(restore_saved, str):
+                if failed := self._save_sim(cmd, scene=restore_saved):
+                    saved = sim_settings.load(self._sim_settings_path)["scene"]
+                    warning = (
+                        f"Could not save the restored setting: {failed.message}. "
+                        f"Next start will select {saved}."
+                    )
             log.info("simulated scene restored: %s", name)
-            return self._ack(cmd)
+            return RestoredScene(id=cmd.id, cmd=cmd.type.value, warning=warning)
         if draft is not None and (
             "assistant" not in cmd.args or not isinstance(draft, scenefile.SceneFile)
         ):

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from armlab import evaluation, training
 from armlab.agent.conflict import RuntimeConflict
 from armlab.assistant.registry import Answer, Tool, ToolError
+from armlab.jobs import mask_keys
 from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneNotFound, SceneStore
 
@@ -40,7 +41,7 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 
 
 def _safe(value: Any, page: str = "") -> str | None:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or mask_keys(value) != value:
         return None
     # A dataset from the Hub is called "user/name".
     parts = value.split("/", 1) if page == "datasets" else [value]

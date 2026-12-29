@@ -26,11 +26,14 @@ from armlab.protocol import (
     CommandType,
     ErrorCode,
     ErrorMsg,
+    ReleasedForUndo,
+    RestoredScene,
     State,
     StatusSnapshot,
     SwitchStatus,
 )
 from armlab.sim import scenefile
+from armlab.sim import settings as sim_settings
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 
 if TYPE_CHECKING:
@@ -233,6 +236,7 @@ class TargetSwitch:
                 prev_scene = getattr(arm, "scene_name", None)
                 prev_file = getattr(arm, "scene_file", None)
                 prev_trying = bool(getattr(arm, "scene_trying", False))
+                settings_path = getattr(worker, "_sim_settings_path", None)
             if scene is None or draft is not None:
                 state = snap.state
             else:
@@ -259,6 +263,8 @@ class TargetSwitch:
                     if draft is None
                     else None
                 )
+                if draft is None and settings_path is not None:
+                    prev_saved = sim_settings.load(settings_path)["scene"]
                 restore = _Restore(
                     prev_scene,
                     prev_file,
@@ -397,6 +403,7 @@ class TargetSwitch:
         undo: str | None = None,
         restore: _Restore | None = None,
     ) -> None:
+        without_leader = undo is not None
         try:
             selection = (
                 SceneStore().selecting(scene, revision)
@@ -422,7 +429,10 @@ class TargetSwitch:
                         self._step("releasing")
                     else:
                         self._step("releasing")
-                        self._send(CommandType.DISCONNECT, 4 * SETTLE_S)
+                        opts = {"undo_release": True} if undo is not None else {}
+                        reply = self._send(CommandType.DISCONNECT, 4 * SETTLE_S, **opts)
+                        if isinstance(reply, ReleasedForUndo):
+                            without_leader = not reply.leader_connected
                         self._wait(State.DISCONNECTED, set(), SETTLE_S)
                 else:
                     self._step("releasing")
@@ -441,7 +451,8 @@ class TargetSwitch:
                 if to == "sim":
                     self._step("connecting")
                     try:
-                        self._send(CommandType.CONNECT, CONNECT_S)
+                        opts = {"without_leader": True} if without_leader else {}
+                        self._send(CommandType.CONNECT, CONNECT_S, **opts)
                         self._wait(State.IDLE, set(), SETTLE_S)
                     except _Ended as exc:
                         if self._assistant is not None and self._chosen and restore is not None:
@@ -479,7 +490,7 @@ class TargetSwitch:
                 self._send(CommandType.DISCONNECT, 4 * SETTLE_S, restore=True)
                 self._wait(State.DISCONNECTED, set(), SETTLE_S)
             self._step("starting")
-            self._send(
+            reply = self._send(
                 CommandType.SIM_SCENE,
                 SETTLE_S,
                 scene=restore.scene,
@@ -490,6 +501,8 @@ class TargetSwitch:
                 restore_previous=restore.previous,
                 restore_undo=restore.undo,
             )
+            if isinstance(reply, RestoredScene) and reply.warning:
+                cause = f"{cause} {reply.warning}"
             if restore.connected:
                 self._step("connecting")
                 self._send(CommandType.CONNECT, CONNECT_S)
@@ -540,7 +553,7 @@ class TargetSwitch:
             return "The simulation is selected, but not connected."
         return "The simulation is selected."
 
-    def _send(self, kind: CommandType, timeout: float, **args) -> None:
+    def _send(self, kind: CommandType, timeout: float, **args) -> Ack | None:
         with self._lock:  # after `cancel` nothing is sent any more
             self._go_on()
             future = self._sent = self._runtime.submit_for_switch(
@@ -560,6 +573,7 @@ class TargetSwitch:
             if self._assistant is not None or kind is CommandType.SIM_SCENE:
                 raise _Ended(reply.message)
             raise _Ended(self._runtime.snapshot().message or reply.message)
+        return reply
 
     def _wait(self, wanted: State, during: set[State], timeout: float) -> None:
         end = time.monotonic() + timeout

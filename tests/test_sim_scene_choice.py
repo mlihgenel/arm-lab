@@ -120,6 +120,34 @@ def test_the_process_gets_the_scene(monkeypatch):
         arm.set_scene("table")
 
 
+def test_mujoco_reconnects_a_saved_snapshot_after_its_file_is_deleted(tmp_path, monkeypatch):
+    pytest.importorskip("mujoco")
+    from armlab.sim import scenefile
+    from armlab.sim.scenestore import SceneStore
+    from tests.test_sim_server import _sim_arm_with_cameras
+
+    monkeypatch.setenv("ARMLAB_DATA_DIR", str(tmp_path / "data"))
+    store = SceneStore()
+    store.copy("cube", "custom")
+    arm, _ = _sim_arm_with_cameras()
+    arm.set_scene("custom")
+    arm.connect()
+    try:
+        old, info = arm.scene_file, arm.scene_info()
+        assert old is not None
+    finally:
+        arm.disconnect(torque_off=True)
+    store.file("custom").unlink()
+    arm.set_scene("custom", old, trying=False)
+    arm.connect()
+    try:
+        assert arm.scene_revision == scenefile.revision(old) and not arm.scene_trying
+        assert arm.scene_info()["scene_id"] == info["scene_id"]
+        assert not store.file("custom").exists()
+    finally:
+        arm.disconnect(torque_off=True)
+
+
 def test_mujoco_runs_the_chosen_scene():
     pytest.importorskip("mujoco")
     from tests.test_sim_server import _sim_arm_with_cameras

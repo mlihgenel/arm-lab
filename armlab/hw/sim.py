@@ -141,6 +141,7 @@ class SimArm:
         # the file can change while the simulation runs. None for a built-in scene.
         self.scene_file: scenefile.SceneFile | None = None
         self.scene_trying = False
+        self._scene_snapshot = False  # reconnect once using the previous in-memory saved version
 
         self._connected = False
         self._ready = False
@@ -279,12 +280,13 @@ class SimArm:
     # ------------------------------------------------------------------ lifecycle
 
     def connect(self) -> None:
-        if self.scene_trying:
+        if self.scene_trying or self._scene_snapshot:
             with tempfile.TemporaryDirectory(prefix="armlab-scene-") as folder:
                 path = Path(folder) / "scene.yaml"
                 assert self.scene_file is not None
                 path.write_text(scenefile.dump(self.scene_file), encoding="utf-8")
                 self._connect(path)
+            self._scene_snapshot = False
         else:
             self._connect()
 
@@ -586,9 +588,11 @@ class SimArm:
                 self._enqueue_ctrl(protocol.MSG_GRIPPER, {"turn": turn})
                 self._cond.notify_all()
 
-    def set_scene(self, name: str, draft: scenefile.SceneFile | None = None) -> None:
-        """Choose what is on the table, for later connections. ValueError: there is no such
-        scene, or its file cannot be used."""
+    def set_scene(
+        self, name: str, draft: scenefile.SceneFile | None = None, *, trying: bool = True
+    ) -> None:
+        """Choose a scene for later connections. A supplied saved version (trying=False) is used
+        once from memory, even if its file has since changed. ValueError: no usable scene."""
         try:
             file = (
                 draft
@@ -601,7 +605,8 @@ class SimArm:
             if self._proc is not None:
                 raise RuntimeError("the scene cannot change while the sim arm is connected")
             self.scene_name, self.scene_file = name, file
-            self.scene_trying = draft is not None
+            self.scene_trying = draft is not None and trying
+            self._scene_snapshot = draft is not None and not trying
 
     def keep_scene(self, name: str) -> None:
         """The same table is now saved under this name; no physics change."""
