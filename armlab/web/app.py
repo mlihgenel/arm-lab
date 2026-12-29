@@ -1236,11 +1236,14 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         if not isinstance(body["attempt"], str) or not isinstance(body["worked"], bool):
             raise ValueError("body must be {attempt, worked}")
         with runtime.operation() as worker:
-            policy, target = worker.snapshot().policy, _arm_kind(worker.device)
+            snap = worker.snapshot()
+            policy, target = snap.policy, _arm_kind(worker.device)
         if policy.model != run_id or policy.attempt != body["attempt"]:
             raise Refused("Only the last run can be noted.")
         if policy.attempt_by is not None:
             raise Refused("An AI app started this run: it does not count as a try.")
+        if policy.attempt_trying or snap.sim_scene_trying:
+            raise Refused("This run was on a temporary table: it does not count as a try.")
         end = policy.attempt_end
         policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end, target)
         return {}
@@ -1492,7 +1495,13 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             with contextlib.nullcontext() if setup else runtime.operation() as worker:
                 arm = getattr(worker, "follower", None)
                 used = getattr(arm, "scene_file", None) if worker is not None else None
-                running = used if getattr(arm, "scene_name", None) == name else None
+                trying = bool(getattr(arm, "scene_trying", False)) if worker is not None else False
+                running = (
+                    used
+                    if getattr(arm, "scene_name", None) == name
+                    and (revision is not None or not trying)
+                    else None
+                )
             file = (
                 running
                 if running is not None

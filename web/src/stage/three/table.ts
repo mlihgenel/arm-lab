@@ -74,12 +74,17 @@ export class Table {
       this.outlines.push(outline);
       this.marks.add(outline);
     }
-    if (!this.outlines.length) return;
+    if (this.outlines.some((outline) => outline.visible)) this.startOutlineTimer();
+  }
+
+  private startOutlineTimer() {
+    clearTimeout(this.outlineTimer);
     this.outlineTimer = setTimeout(() => { this.clearHighlight(); this.changed(); }, 2000);
   }
 
   private clearHighlight() {
     clearTimeout(this.outlineTimer);
+    this.outlineTimer = undefined;
     for (const outline of this.outlines.splice(0)) { outline.removeFromParent(); outline.dispose(); }
   }
 
@@ -183,7 +188,16 @@ export class Table {
       if (told) place(body, told.slice(0, 3), told.slice(3));
       moved = true;
     }
-    if (moved) for (const outline of this.outlines) { outline.visible = outline.object.visible; outline.update(); }
+    if (moved) {
+      let revealed = false;
+      for (const outline of this.outlines) {
+        const was = outline.visible;
+        outline.visible = outline.object.visible;
+        if (!was && outline.visible) revealed = true;
+        outline.update();
+      }
+      if (revealed) this.startOutlineTimer();
+    }
     return moved;
   }
 

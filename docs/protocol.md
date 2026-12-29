@@ -396,6 +396,7 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
   permission; each new one has another), `moving` (the name of the app that
   moves it now, or null), and of the last movement of one its `call`, how it `ended` (`done`, `stop`,
   `estop`, `problem`) and a `message`. `policy.attempt_by` names the app that started the last run of a model.
+  `policy.attempt_trying` is true when that run began on a temporary table: it is not counted as a try.
 - `leader_missing` is true while the simulated arm is connected without the leader arm of its device,
   because that was not plugged in. Then `joints`, `voltage_v`, `temp_c` and `calibration` have no
   `leader`, `teleop_start` and `record_start` answer `busy`, and `sim_leader` connects the leader

@@ -163,3 +163,29 @@ test("a changed object has a short outline outside recorded pictures", () => {
     expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
   } finally { table.dispose(); vi.useRealTimers(); }
 });
+
+test("movable body highlight starts its 2 s timer only once the body becomes visible", () => {
+  vi.useFakeTimers();
+  const moved: Scene3d = {
+    ...scene,
+    bodies: [{ id: "cube", geoms: [{ shape: "box", size: [0.04, 0.04, 0.04], ...at, color: "#e64033" }] }],
+  };
+  const changed = vi.fn();
+  const table = new Table(moved, changed, scene);
+  try {
+    // Still disconnected / hidden: 5 seconds pass and the outline must NOT have expired yet
+    expect(table.marks.children.filter((one) => one instanceof BoxHelper)).toHaveLength(1);
+    vi.advanceTimersByTime(5000);
+    expect(table.marks.children.filter((one) => one instanceof BoxHelper)).toHaveLength(1);
+
+    // First pose arrives: outline becomes visible and its 2 s countdown starts now
+    table.move({ cube: [0.2, 0, 0.02, 1, 0, 0, 0] });
+    const helper = table.marks.children.find((one) => one instanceof BoxHelper)!;
+    expect(helper.visible).toBe(true);
+    vi.advanceTimersByTime(1900);
+    expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
+    expect(changed).toHaveBeenCalled();
+  } finally { table.dispose(); vi.useRealTimers(); }
+});

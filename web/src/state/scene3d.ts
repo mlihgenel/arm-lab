@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api/http";
+import { api, ApiError } from "../api/http";
 import { useStatus } from "./panel";
 
 type Three = [number, number, number];
@@ -24,16 +24,38 @@ export interface Scene3d {
 }
 
 const RETRY_MS = 3000;
+const MAX_KNOWN = 8;
+const MAX_409_RETRIES = 3;
 const known = new Map<string, Scene3d>();
 const asked = new Map<string, Promise<Scene3d>>();
+const activeKeys = new Map<string, number>();
+const conflicts = new Map<string, number>();
+
+function remember(key: string, scene: Scene3d) {
+  known.delete(key);
+  known.set(key, scene);
+  conflicts.delete(key);
+  if (known.size <= MAX_KNOWN) return;
+  for (const old of known.keys()) {
+    if (known.size <= MAX_KNOWN) break;
+    if (old === key || (activeKeys.get(old) ?? 0) > 0) continue;
+    known.delete(old);
+  }
+}
 
 /** Asked for once; again after a failure. The agent answers with the version that is simulated. */
 function loadScene(name: string, key: string, revision: string | null): Promise<Scene3d> {
   const waiting = asked.get(key);
   if (waiting) return waiting;
   const answer = api<Scene3d>(`/api/scene3d/${encodeURIComponent(name)}${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`).then(
-    (scene) => { known.set(key, scene); return scene; },
-    (error) => { asked.delete(key); throw error; });
+    (scene) => { asked.delete(key); remember(key, scene); return scene; },
+    (error) => {
+      asked.delete(key);
+      if (error instanceof ApiError && error.status === 409) {
+        conflicts.set(key, (conflicts.get(key) ?? 0) + 1);
+      }
+      throw error;
+    });
   asked.set(key, answer);
   return answer;
 }
@@ -45,15 +67,32 @@ export function useScene3d(): Scene3d | null {
   const key = `${name}@${revision ?? ""}`;
   const [, found] = useState<Scene3d>(); // drawn again when it is known
   useEffect(() => {
-    if (!name || known.has(key)) return;
+    if (!name) return;
+    activeKeys.set(key, (activeKeys.get(key) ?? 0) + 1);
+    const cached = known.get(key);
+    if (cached) remember(key, cached);
     let wanted = true;
     let timer: ReturnType<typeof setTimeout>;
-    const load = () => loadScene(name, key, revision).then(
-      (scene) => { if (wanted) found(scene); },
-      () => { if (wanted) timer = setTimeout(load, RETRY_MS); });
-    void load();
-    return () => { wanted = false; clearTimeout(timer); };
+    const load = () => {
+      if ((conflicts.get(key) ?? 0) >= MAX_409_RETRIES) return;
+      void loadScene(name, key, revision).then(
+        (scene) => { if (wanted) found(scene); },
+        (error) => {
+          if (!wanted) return;
+          const code = error instanceof ApiError ? error.status : 0;
+          if (code === 404 || code === 422) return;
+          if (code === 409 && (conflicts.get(key) ?? 0) >= MAX_409_RETRIES) return;
+          timer = setTimeout(load, RETRY_MS);
+        });
+    };
+    if (!cached) void load();
+    return () => {
+      wanted = false;
+      clearTimeout(timer);
+      const next = (activeKeys.get(key) ?? 1) - 1;
+      if (next <= 0) { activeKeys.delete(key); conflicts.delete(key); } else activeKeys.set(key, next);
+    };
   }, [name, key, revision]);
   return name ? known.get(key) ?? null : null;
 }
-export const forgetScenes = () => { known.clear(); asked.clear(); };
+export const forgetScenes = () => { known.clear(); asked.clear(); activeKeys.clear(); conflicts.clear(); };
