@@ -5,6 +5,8 @@ export type BubbleKind = "idle" | "working" | "moving" | "waiting" | "reply";
 export interface BubbleView {
   kind: BubbleKind;
   line: string;
+  /** Stable announcement for screen readers: omits per-second counters. */
+  statusText: string;
   ariaLabel: string;
   dot: boolean;
   busy: boolean;
@@ -61,7 +63,7 @@ export function deriveBubbleState({ turn, sending, justSent, movingArm, cards, u
   const openCard = cards.find(({ outcome, changed }) => outcome === null && !changed);
 
   if (turn?.question) {
-    return { kind: "waiting", line: words.move.title, ariaLabel: words.window.bubbleWaits, dot: true, busy: false, showStop: false, useArmStop: false };
+    return { kind: "waiting", line: words.move.title, statusText: words.move.title, ariaLabel: words.window.bubbleWaits, dot: true, busy: false, showStop: false, useArmStop: false };
   }
 
   if (movingArm) {
@@ -71,6 +73,7 @@ export function deriveBubbleState({ turn, sending, justSent, movingArm, cards, u
     return {
       kind: "moving",
       line: plainText(line),
+      statusText: plainText(base),
       ariaLabel: words.window.bubbleBusy,
       dot: false,
       busy: true,
@@ -82,9 +85,11 @@ export function deriveBubbleState({ turn, sending, justSent, movingArm, cards, u
   if (chatBusy) {
     const active = runningStep(turn?.items);
     const line = turn?.stopping ? words.stopping : active ? words.tool(active.tool, false) : words.thinking;
+    const clean = plainText(line);
     return {
       kind: "working",
-      line: plainText(line),
+      line: clean,
+      statusText: clean,
       ariaLabel: words.window.bubbleBusy,
       dot: false,
       busy: true,
@@ -94,13 +99,14 @@ export function deriveBubbleState({ turn, sending, justSent, movingArm, cards, u
   }
 
   if (openCard) {
-    return { kind: "waiting", line: plainText(openCard.title) || words.waits, ariaLabel: words.window.bubbleWaits, dot: true, busy: false, showStop: false, useArmStop: false };
+    const line = plainText(openCard.title) || words.waits;
+    return { kind: "waiting", line, statusText: line, ariaLabel: words.window.bubbleWaits, dot: true, busy: false, showStop: false, useArmStop: false };
   }
 
   const reply = firstSentence(unread);
   if (reply) {
-    return { kind: "reply", line: reply, ariaLabel: words.window.bubbleReply, dot: true, busy: false, showStop: false, useArmStop: false };
+    return { kind: "reply", line: reply, statusText: reply, ariaLabel: words.window.bubbleReply, dot: true, busy: false, showStop: false, useArmStop: false };
   }
 
-  return { kind: "idle", line: words.window.ask, ariaLabel: words.window.bubbleIdle, dot: false, busy: false, showStop: false, useArmStop: false };
+  return { kind: "idle", line: words.window.ask, statusText: words.window.ask, ariaLabel: words.window.bubbleIdle, dot: false, busy: false, showStop: false, useArmStop: false };
 }

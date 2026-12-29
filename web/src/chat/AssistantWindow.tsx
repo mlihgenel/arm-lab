@@ -1,6 +1,7 @@
 import { GripVertical, History, Minus, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { STAGE_PAGES, type Page } from "../routes";
+import { useViewport } from "../shell/useWidth";
 import { newChat } from "../state/chat";
 import { setPrefs, usePrefs, type WindowRect } from "../state/prefs";
 import { text } from "../text/en";
@@ -9,26 +10,18 @@ import { Assistant } from "./Assistant";
 import { dockAssistant, shrinkAssistant } from "./assistantUi";
 import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
-import { clampWindow, defaultWindow, type Viewport } from "./windowGeometry";
+import { useScreenAbout } from "./screenAbout";
+import { clampWindow, defaultWindow } from "./windowGeometry";
 import css from "./Window.module.css";
 
 const words = text.chat;
 const STEP_PX = 24;
 
-function useViewport(): Viewport {
-  const [size, setSize] = useState<Viewport>(() => ({ w: window.innerWidth, h: window.innerHeight }));
-  useEffect(() => {
-    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return size;
-}
-
 /** Floating desktop assistant window (>= 900 px) and mobile bottom sheet (< 900 px). */
 export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean }) {
   const stage = STAGE_PAGES.includes(page);
   const viewport = useViewport();
+  const screen = useScreenAbout();
   const saved = usePrefs((prefs) => prefs.assistantWindow);
   const [list, setList] = useState(false);
   const [liveRect, setLiveRect] = useState<WindowRect | null>(null);
@@ -44,8 +37,8 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
           <Button size="s" variant="quiet" icon={History} className={css.sheetBtn} aria-label={words.earlier} title={words.earlier} onClick={() => setList(true)} />
           <Button size="s" variant="quiet" icon={Minus} className={css.sheetBtn} aria-label={words.window.shrink} title={words.window.shrink} onClick={shrinkAssistant} />
         </header>
-        <div className={css.body}><Assistant /></div>
-        <Composer />
+        <div className={css.body}><Assistant screen={screen} /></div>
+        <Composer screen={screen} />
         {list && <ChatList onClose={() => setList(false)} />}
       </section>
     );
@@ -107,6 +100,7 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
       <div
         className={css.bar}
         data-drag-bar
+        role="group"
         tabIndex={0}
         aria-label={words.window.move}
         onPointerDown={(event) => start(event, "move")}
@@ -123,8 +117,8 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
         <Button size="s" variant="quiet" icon={Minus} className={css.icon} aria-label={words.window.shrink} title={words.window.shrink} onClick={shrinkAssistant} />
         <Button size="s" variant="quiet" icon={X} className={css.icon} aria-label={words.window.dock} title={words.window.dock} onClick={() => dockAssistant(page)} />
       </div>
-      <div className={css.body}><Assistant /></div>
-      <Composer />
+      <div className={css.body}><Assistant screen={screen} /></div>
+      <Composer screen={screen} />
       <span
         className={css.resize}
         aria-hidden="true"

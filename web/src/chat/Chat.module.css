@@ -12,6 +12,7 @@
 .quiet { color: var(--muted); font-size: 13px; line-height: 18px; }
 .bad { color: var(--stop-text); font-size: 13px; line-height: 18px; }
 .mine { align-self: flex-end; max-width: 85%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 16px 16px 4px 16px; background: var(--inset); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.turnAbout { align-self: flex-end; max-width: 85%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 16px; margin-bottom: -10px; }
 .group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .step { min-width: 0; font-size: 13px; line-height: 18px; }
 .step > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -54,6 +55,11 @@
 .example:disabled { opacity: 0.55; cursor: default; }
 
 .composer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+.about { display: flex; align-items: center; gap: 6px; align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 0 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); font-size: 12px; line-height: 16px; }
+.about > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aboutLabel { color: var(--muted); }
+.about button { display: inline-flex; align-items: center; justify-content: center; padding: 8px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.about button:hover { color: var(--ink); }
 .box { display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 12px; border: 1px solid var(--strong); border-radius: 12px; background: var(--raised); }
 .box:focus-within { border-color: var(--accent); }
 .box textarea { box-sizing: border-box; flex: 1; min-width: 0; min-height: 40px; padding: 10px 0; border: 0; outline: 0; background: none; color: var(--ink); font: 400 14px/20px var(--font); resize: none; }

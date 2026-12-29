@@ -1,10 +1,13 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { api, ApiError, tabToken } from "../api/http";
+import { applyPanelOpen, resetPanelOpen } from "../chat/panelOpen";
 import { text } from "../text/en";
 import { command } from "./arm";
 import { notify, usePanel } from "./panel";
 import { setPrefs, usePrefs } from "./prefs";
+
+export interface AboutPayload { page: string; id?: string; episode?: number }
 
 export type How = "done" | "cancelled" | "limit" | "refused" | "key" | "provider" | "history" | "failed";
 /** Of a card. "starting": it was pressed, and what became of it is not known. */
@@ -16,8 +19,8 @@ export interface Card {
   id: string; kind: "training" | "episodes" | "exam" | "scene_change"; title: string; body: Record<string, unknown>; tool: string; arguments: unknown;
   outcome: Outcome | null; job: string | null; turn: string; changed?: boolean; // what it is about is another one now
 }
-export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[]; over: boolean } // `over`: its end is on the disk
-export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null; sent: string | null }
+export interface KeptTurn { id: string; text: string; t: number; how: How; error: string | null; items: Item[]; over: boolean; about?: AboutPayload | null } // `over`: its end is on the disk
+export interface LiveTurn { chat: string; id: string; text: string; t: number; stopping: boolean; items: Item[]; cards: Record<string, Card>; question: { kind: "move"; tool: string } | null; sent: string | null; about?: AboutPayload | null }
 /** What `/ws/chat` tells: always the whole state. */
 export interface ChatNow {
   setup: "ready" | "not_installed" | "no_key"; model: string; models: string[]; pictures: boolean;
@@ -42,8 +45,9 @@ interface Chat {
   drafts: Record<string, string>; // what was typed in the other chats; "": in a new one
   deciding: string[]; cardWhy: Record<string, string>;
   pressed: Record<string, Pick<Card, "outcome" | "job"> & { at: number }>; // by chat and card, until a later reading is here
+  aboutDismissed: string; // screen context key dismissed with X for the next message
 }
-const nothing: Chat = { now: null, lost: false, chat: null, picked: 0, kept: null, live: null, refused: null, draft: "", sending: "", sendingFrom: 0, sentAs: "", justSent: false, drafts: {}, deciding: [], cardWhy: {}, pressed: {} };
+const nothing: Chat = { now: null, lost: false, chat: null, picked: 0, kept: null, live: null, refused: null, draft: "", sending: "", sendingFrom: 0, sentAs: "", justSent: false, drafts: {}, deciding: [], cardWhy: {}, pressed: {}, aboutDismissed: "" };
 export const useChat = create<Chat>(() => nothing);
 const { setState: set, getState: get } = useChat;
 
@@ -52,7 +56,10 @@ const [SEND_MS, READ_MS, BEGIN_MS] = [30_000, 15_000, 60_000]; // the process of
 const RECONNECT_S = [1, 2, 5];
 let mayFollow = true; // a page that just opened shows the turn that goes on
 let reading = 0;
-export function resetChat() { mayFollow = true; reading++; set(nothing, true); }
+const mySent = new Set<string>(); // sent ids made by this tab only
+const myTurns = new Set<string>(); // turn ids made by this tab only
+export const isMyTurn = (turnId: string, sent?: string | null) => myTurns.has(turnId) || Boolean(sent && mySent.has(sent));
+export function resetChat() { mayFollow = true; reading++; mySent.clear(); myTurns.clear(); resetPanelOpen(); set(nothing, true); }
 
 const open = (outcome: Outcome | null) => outcome === null || outcome === "starting";
 const told = (entry?: Chat["pressed"][string]) => entry && { outcome: entry.outcome, job: entry.job };
@@ -70,7 +77,7 @@ export const sendsHere = ({ sending, sendingFrom, picked }: Chat) => Boolean(sen
 export function shownTurns({ kept, live }: Pick<Chat, "kept" | "live">): ShownTurn[] {
   const turns: ShownTurn[] = kept?.turns ?? [];
   if (!live) return turns;
-  const last = { id: live.id, text: live.text, t: live.t, items: live.items, how: live.how, error: live.error, stopping: live.stopping };
+  const last = { id: live.id, text: live.text, t: live.t, items: live.items, how: live.how, error: live.error, stopping: live.stopping, about: live.about };
   return [...turns.filter(({ id }) => id !== live.id), last]; // in the file it has no end yet
 }
 
@@ -99,6 +106,8 @@ export async function openChat(id: string): Promise<void> {
     // What was asked for after a press says more than the press.
     const pressed = Object.fromEntries(Object.entries(get().pressed).filter(([name, { at }]) => at >= mine || !name.startsWith(nameOf(id, ""))));
     set({ kept, pressed, live: over ? null : live });
+    const latest = kept.turns.at(-1);
+    if (latest && isMyTurn(latest.id)) applyPanelOpen(latest.id, latest.items);
   } catch (error) {
     if (mine !== reading) return;
     if ((error as ApiError).status === 404) show(null);
@@ -114,6 +123,10 @@ function receive(now: ChatNow, first: boolean) {
   const before = get(), { turn, ended } = now;
   set({ now, lost: false });
   const mine = turn !== null && sendsHere(before) && turn.sent === before.sentAs;
+  if (turn && isMyTurn(turn.id, turn.sent)) {
+    myTurns.add(turn.id);
+    applyPanelOpen(turn.id, turn.items);
+  }
   // A page that opens shows what goes on, unless the person has begun something else in it.
   if (turn && before.chat === null && (mine || (mayFollow && !before.sending && !before.draft.trim()))) {
     mayFollow = false;
@@ -183,14 +196,17 @@ const whyNot = (error: unknown) => {
 const TWICE_MS = 500;
 let clicks: ReturnType<typeof setTimeout> | undefined;
 /** Sends a message. If it is not taken, it goes back into the box of its chat. It is never sent again by itself. */
-export async function ask(message: string): Promise<void> {
+export async function ask(message: string, about?: AboutPayload | null): Promise<void> {
   if (get().sending) return;
   const { chat: from, picked } = get(), sentAs = crypto.randomUUID?.() ?? String(Math.random()), typed = get().draft.trim() === message; // not one of the examples
+  mySent.add(sentAs);
   clearTimeout(clicks);
   clicks = setTimeout(() => set({ justSent: false }), TWICE_MS);
-  set({ sending: message, sendingFrom: picked, sentAs, justSent: true, refused: null, ...(typed && { draft: "" }) });
+  set({ sending: message, sendingFrom: picked, sentAs, justSent: true, refused: null, aboutDismissed: "", ...(typed && { draft: "" }) });
   try {
-    const { chat, stopped } = await api<{ chat: string | null; stopped: boolean }>(`${URL}/message`, { method: "POST", body: { text: message, chat: from, sent: sentAs }, timeout: SEND_MS });
+    const body = { text: message, chat: from, sent: sentAs, ...(about ? { about } : null) };
+    const { chat, turn, stopped } = await api<{ chat: string | null; turn?: string; stopped: boolean }>(`${URL}/message`, { method: "POST", body, timeout: SEND_MS });
+    if (turn) myTurns.add(turn);
     if (!stopped && chat && sendsHere(get()) && get().chat !== chat) {
       show(chat, true);
       const { now } = get();

@@ -7,6 +7,7 @@ import { Button } from "../ui";
 import { Card } from "./Card";
 import { Facts, useStepFacts } from "./facts";
 import css from "./Chat.module.css";
+import { useTurnAboutLabel } from "./screenAbout";
 import { Words } from "./Words";
 
 const words = text.chat;
@@ -25,7 +26,7 @@ function useSeconds(on: boolean) {
 function StepRow({ step, over }: { step: Step; over: boolean }) {
   const goes = step.ok === null && !over, failed = step.ok === false;
   const [opened, setOpen] = useState<boolean>();
-  const open = opened ?? (failed && step.tool === "arm_stop"); // the arm may still move: that must not wait for a click
+  const open = opened ?? (step.tool === "panel_open" || (failed && step.tool === "arm_stop")); // keep the page link visible, and never hide an unconfirmed stop
   const waited = useSeconds(goes);
   const facts = useStepFacts(step), link = step.link?.startsWith("/#/") ? step.link.slice(1) : "";
   const more = facts.length > 0 || failed || link !== "";
@@ -86,7 +87,9 @@ export function Turn({ turn, cards, last, asks, chat }: { turn: ShownTurn; cards
   const goes = turn.how === null;
   const placed = new Set(turn.items.map((item) => (item.kind === "step" ? item.card : undefined)));
   const thinks = goes && !asks && !turn.stopping && turn.items.at(-1)?.kind !== "text" && !turn.items.some((item) => item.kind === "step" && item.ok === null);
+  const aboutLabel = useTurnAboutLabel(turn.about);
   return <>
+    {aboutLabel && <span className={css.turnAbout}>{words.aboutChip.prefix} {aboutLabel}</span>}
     <div className={css.mine}><span className="visually-hidden">{words.you}: </span>{turn.text}</div>
     {HIDDEN.test(turn.text) && <p className={css.quiet}>{words.hidden}</p>}
     {turn.items.map((item, i) => {

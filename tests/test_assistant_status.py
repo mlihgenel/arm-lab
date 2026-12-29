@@ -191,7 +191,9 @@ def test_the_tools_are_exactly_these():
         ("propose_training", "act"),
         ("propose_episode_review", "act"),
         ("propose_labels", "act"),
+        ("panel_open", "look"),
     }
+    assert [tool.name for tool in tools if tool.panel_only] == ["panel_open"]
     assert [tool.name for tool in tools if tool.unlimited] == ["arm_stop"]
     assert [tool.name for tool in tools if not tool.read_only] == [
         "arm_stop",

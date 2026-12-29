@@ -93,3 +93,64 @@ def test_each_place_in_the_new_panel_is_there():
 def test_nothing_from_the_old_panel_is_still_missing():
     """The switch to the new panel needs this list empty."""
     assert {a for a, entry in PARITY.items() if "missing" in entry} == set()
+
+
+ASSISTANT_CLASSES = {"assistant", "card", "opens"}
+ALWAYS_OPENS_DIRS = (
+    "pages/settings/",
+    "pages/setup/",
+    "pages/diagnostics/",
+    "state/setup",
+    "state/calibrate",
+)
+ALWAYS_OPENS_ACTIONS = {
+    "estop",
+    "onKey",
+    "changeControl",
+    "changeDevice",
+    "switchSim",
+    "askDisconnect",
+    "confirmDisconnect",
+    "cmd",
+    "runMainAction",
+    "askRestSave",
+    "confirmRestSave",
+    "restGo",
+    "deleteDataset",
+    "deleteConfirm",
+    "deleteEpisodes",
+    "clearEpisodes",
+    "toggleEpisode",
+    "askCancelTraining",
+    "cancelTraining",
+    "cancelJob",
+    "approveTraining",
+    "approveTransfer",
+    "runFix",
+}
+
+
+def test_every_action_has_an_assistant_class():
+    """Every active action in web/parity.json is classified as assistant, card, or opens."""
+    wrong = []
+    for action, entry in PARITY.items():
+        if "where" in entry:
+            if entry.get("by") not in ASSISTANT_CLASSES:
+                wrong.append(f"{action}: missing or invalid 'by' ({entry.get('by')!r})")
+        elif "by" in entry:
+            wrong.append(f"{action}: removed action should not carry 'by'")
+    assert wrong == []
+
+
+def test_dangerous_actions_are_always_opens():
+    """Real arm, E-STOP, control, deletion, calibration, setup, settings, and money/auth approvals
+    stay human-only (`opens`), never `assistant` or `card`."""
+    wrong = []
+    for action, entry in PARITY.items():
+        if "where" not in entry:
+            continue
+        file = entry["where"][0]
+        if action in ALWAYS_OPENS_ACTIONS or file.startswith(ALWAYS_OPENS_DIRS):
+            if entry.get("by") != "opens":
+                wrong.append(f"{action} ({file}): must be 'opens', got {entry.get('by')!r}")
+    assert wrong == []

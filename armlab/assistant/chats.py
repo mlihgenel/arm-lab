@@ -69,9 +69,19 @@ class Chats:
             append_line(self._file(made), {**head, "system": system, "tools": tools})
         return made
 
-    def said(self, chat: str, turn: str, text: str, told: Iterable[str] = ()) -> None:
+    def said(
+        self,
+        chat: str,
+        turn: str,
+        text: str,
+        told: Iterable[str] = (),
+        about: dict[str, Any] | None = None,
+    ) -> None:
         """``told``: the cards whose outcome goes along with it."""
-        self._add(chat, {"kind": "said", "turn": turn, "text": text, "told": list(told)})
+        row: dict[str, Any] = {"kind": "said", "turn": turn, "text": text, "told": list(told)}
+        if about is not None:
+            row["about"] = about
+        self._add(chat, row)
 
     def asked(self, chat: str, turn: str, card: dict[str, Any]) -> None:
         """At once, and not with the end of the turn: a person can decide before that."""
@@ -175,8 +185,10 @@ def _take(chat: Chat, row: dict[str, Any]) -> None:
     """All of a line or, with KeyError, TypeError or ValueError, nothing of it."""
     kind = row["kind"]
     if kind == "said":
-        turn = {"id": row["turn"], "text": _is(str, row["text"]), "t": row["t"]}
+        turn: dict[str, Any] = {"id": row["turn"], "text": _is(str, row["text"]), "t": row["t"]}
         turn["told"] = _is(list, row["told"])
+        if isinstance(row.get("about"), dict):
+            turn["about"] = row["about"]
         # Until its end is read:
         chat.turns.append({**turn, "how": "failed", "error": None, "items": []})
     elif kind == "ended":

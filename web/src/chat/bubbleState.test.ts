@@ -19,7 +19,7 @@ test("five bubble states: idle, working, moving arm, waiting, new reply", () => 
   expect(working).toMatchObject({ kind: "working", line: "Looking at the table", dot: false, busy: true, showStop: true });
 
   const movingOnOther = deriveBubbleState({ turn: live({ items: [step({ tool: "sim_run_model", ok: null, s: null })] }), sending: false, justSent: false, movingArm: "Assistant", cards: [], unread: "", stage: false, elapsedS: 9, durationS: 20 });
-  expect(movingOnOther).toMatchObject({ kind: "moving", line: "Running a model, 9 of 20 s", dot: false, busy: true, showStop: true });
+  expect(movingOnOther).toMatchObject({ kind: "moving", line: "Running a model, 9 of 20 s", statusText: "Running a model", dot: false, busy: true, showStop: true });
 
   const movingOnStage = deriveBubbleState({ turn: live({ items: [step({ tool: "sim_run_model", ok: null, s: null })] }), sending: false, justSent: false, movingArm: "Assistant", cards: [], unread: "", stage: true, elapsedS: 9, durationS: 20 });
   expect(movingOnStage).toMatchObject({ kind: "moving", showStop: false });
