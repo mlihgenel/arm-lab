@@ -110,6 +110,9 @@ export interface StatusSnapshot {
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   sim_scene_revision: string | null;
+  sim_scene_trying: boolean;
+  sim_scene_previous: string | null;
+  sim_scene_undo: string | null;
   sim_success: boolean | null;
   sim_scene_id: string | null;
   sim_seed: number | null;
@@ -177,6 +180,7 @@ export interface SwitchStatus {
   step: "stopping" | "parking" | "releasing" | "starting" | "connecting" | "done" | "failed";
   message: string | null;
   scene: string | null;
+  temporary: boolean;
 }
 export interface HealthSampleStatus {
   age_ms: number | null;
@@ -371,6 +375,9 @@ export interface PanelStatus {
   sim_gripper_turn: number | null;
   sim_scene: string | null;
   sim_scene_revision: string | null;
+  sim_scene_trying: boolean;
+  sim_scene_previous: string | null;
+  sim_scene_undo: string | null;
   sim_success: boolean | null;
   sim_scene_id: string | null;
   sim_seed: number | null;

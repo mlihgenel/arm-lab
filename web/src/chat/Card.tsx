@@ -29,10 +29,10 @@ export function Card({ card, chat }: { card: Shown; chat: string }) {
       <Facts rows={facts} />
       {typeof body.reason === "string" && <p>{body.reason}</p>}
       {outcome === null ? <>
-        <p className={css.quiet}>{changed ? words.changedNow : kind === "training" ? words.price : kind === "scene_change" ? words.replaces : words.free}</p>
+        <p className={css.quiet}>{changed ? words.changedNow : kind === "training" ? words.price : kind === "scene_change" ? (body.keep && !body.replaces ? text.sim.keepNewNote : words.replaces) : words.free}</p>
         <div className={css.buttons}>
           {link ? <a className={css.go} href={trainingLink(card, chat)}>{words.start[kind]}</a>
-            : <Button variant="primary" busy={busy && !training} disabled={changed || training} why={locked} tucked onClick={() => void decide(card.id, "started")}>{words.start[kind]}</Button>}
+            : <Button variant="primary" busy={busy && !training} disabled={changed || training} why={locked} tucked onClick={() => void decide(card.id, "started")}>{kind === "scene_change" && body.keep ? (body.replaces ? text.sim.replace : text.sim.keepNew) : words.start[kind]}</Button>}
           <Button disabled={busy} why={locked} tucked onClick={() => void decide(card.id, "declined")}>{words.notNow}</Button>
         </div>
       </> : <p className={css.outcome} data-tone={outcome === "started" ? "ok" : undefined}><span>{words.outcome[outcome]}</span>

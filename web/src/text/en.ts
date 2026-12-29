@@ -88,7 +88,7 @@ export const text = {
     label: "Arm", sim: "Simulation", real: "Real arm", noArms: "Your arms are not set up", noArmsText: "The setup finds their USB ports and cameras, and calibrates them. You can leave it at any time.", setUp: "Set up your arms", ask: "Switch to simulation?", teleop: "Teleop stops first.",
     rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and switch” it drops where it is: hold it first.",
     parkFirst: "Move to rest and switch", now: "Let go and switch", toSim: "Switching to simulation", toReal: "Switching to the real arm",
-    startingReal: "Getting the real arm ready…", toScene: "Changing the scene", startingScene: "Setting the table…",
+    startingReal: "Getting the real arm ready…", toScene: "Changing the scene", toTemporary: "Changing the table…", startingScene: "Setting the table…",
     steps: {
       stopping: "Stopping teleop…", parking: "Moving to the rest pose…", releasing: "Letting go…",
       starting: "Starting the simulation…", connecting: "Connecting…",
@@ -260,7 +260,7 @@ export const text = {
     },
   },
   sim: {
-    title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
+    title: "Simulated table", trying: "Temporary scene. Keep it or put it back before recording or testing.", putBack: "Put it back", keepNew: "Keep it as a new scene", replace: "Replace", keepNewNote: "Saves this temporary scene in your lab.", watchOnOperate: "Watch on Operate", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
     note: "Reset puts the objects in a new place. “Put the arm back” starts the simulation again. Turn the gripper until it points like your leader.",
     sceneNote: "With another scene the simulated arm connects again.",
     newer: (app: string | null) => `${app ? `${app} changed this scene` : "This scene was changed"}. The arm still has the version before.`, takeNewer: "Use the new version",

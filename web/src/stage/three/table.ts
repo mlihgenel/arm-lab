@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
+  BoxHelper, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
   CylinderGeometry, PlaneGeometry, SphereGeometry, SRGBColorSpace, TextureLoader, type Object3D, type Texture, type Vector3,
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -61,13 +61,40 @@ export class Table {
 
   /** They help the person: a camera does not see them. */
   readonly marks = new Group();
+  private readonly outlines: BoxHelper[] = [];
+  private outlineTimer?: ReturnType<typeof setTimeout>;
 
-  constructor(public scene: Scene3d, private readonly changed: () => void = () => {}) {
+  highlight(ids: string[]) {
+    this.clearHighlight();
+    for (const id of ids) {
+      const group = this.made.get(id)?.group;
+      if (!group) continue;
+      const outline = new BoxHelper(group, MARK);
+      outline.visible = group.visible;
+      this.outlines.push(outline);
+      this.marks.add(outline);
+    }
+    if (!this.outlines.length) return;
+    this.outlineTimer = setTimeout(() => { this.clearHighlight(); this.changed(); }, 2000);
+  }
+
+  private clearHighlight() {
+    clearTimeout(this.outlineTimer);
+    for (const outline of this.outlines.splice(0)) { outline.removeFromParent(); outline.dispose(); }
+  }
+
+  constructor(public scene: Scene3d, private readonly changed: () => void = () => {}, before?: Scene3d) {
     this.update(scene);
     this.drop.rotation.x = Math.PI / 2;
     this.ring.visible = this.drop.visible = false;
     this.marks.add(this.ring, this.drop);
     this.root.add(this.marks);
+    if (before) {
+      const old = new Map([...before.statics, ...before.bodies].map((one) => [one.id, JSON.stringify(one)]));
+      const changed = [...scene.statics, ...scene.bodies].filter((one) => old.get(one.id) !== JSON.stringify(one)).map(({ id }) => id);
+      if (JSON.stringify(before.light) !== JSON.stringify(scene.light) && !changed.includes("table")) changed.push("table");
+      this.highlight(changed);
+    }
   }
 
   /** Another version of the scene. What looks the same stays, with its picture. */
@@ -156,6 +183,7 @@ export class Table {
       if (told) place(body, told.slice(0, 3), told.slice(3));
       moved = true;
     }
+    if (moved) for (const outline of this.outlines) { outline.visible = outline.object.visible; outline.update(); }
     return moved;
   }
 
@@ -197,6 +225,7 @@ export class Table {
   }
 
   dispose() {
+    this.clearHighlight();
     this.gone = true;
     for (const { material } of this.surfaces) material.map?.dispose();
     this.root.removeFromParent();

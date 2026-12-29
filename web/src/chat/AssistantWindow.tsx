@@ -2,6 +2,8 @@ import { GripVertical, History, Minus, Plus, X } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { STAGE_PAGES, type Page } from "../routes";
 import { useViewport } from "../shell/useWidth";
+import { LivePicture } from "../stage/CameraView";
+import { useStatus } from "../state/panel";
 import { newChat } from "../state/chat";
 import { setPrefs, usePrefs, type WindowRect } from "../state/prefs";
 import { text } from "../text/en";
@@ -16,6 +18,16 @@ import css from "./Window.module.css";
 
 const words = text.chat;
 const STEP_PX = 24;
+
+function ScenePreview() {
+  const showing = useStatus((status) => status.sim && status.state !== "DISCONNECTED" && Boolean(status.sim_scene_undo || status.assistant.moving), false);
+  const camera = useStatus((status) => Object.keys(status.cameras).find((name) => status.cameras[name]?.primary) ?? Object.keys(status.cameras)[0], undefined);
+  if (!showing || !camera) return null;
+  return <div className={css.scenePreview}>
+    <div className={css.scenePicture}><LivePicture name={camera} large={false} /></div>
+    <a href="#/operate">{text.sim.watchOnOperate}</a>
+  </div>;
+}
 
 /** Floating desktop assistant window (>= 900 px) and mobile bottom sheet (< 900 px). */
 export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean }) {
@@ -38,6 +50,7 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
           <Button size="s" variant="quiet" icon={Minus} className={css.sheetBtn} aria-label={words.window.shrink} title={words.window.shrink} onClick={shrinkAssistant} />
         </header>
         <div className={css.body}><Assistant screen={screen} /></div>
+        {!stage && <ScenePreview />}
         <Composer screen={screen} />
         {list && <ChatList onClose={() => setList(false)} />}
       </section>
@@ -118,6 +131,7 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
         <Button size="s" variant="quiet" icon={X} className={css.icon} aria-label={words.window.dock} title={words.window.dock} onClick={() => dockAssistant(page)} />
       </div>
       <div className={css.body}><Assistant screen={screen} /></div>
+      {!stage && <ScenePreview />}
       <Composer screen={screen} />
       <span
         className={css.resize}

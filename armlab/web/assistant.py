@@ -80,11 +80,12 @@ def make_tools(
     merger: MergeCheck,
     box: proposals.Proposals,
     stills: Stills,
+    live_checker: SceneCheck | None = None,
 ) -> list[Tool]:
     return [
         *status.tools(runtime, jobs),
-        *scenes.tools(checker, scenes.MadeBy()),
-        *moves.tools(runtime, jobs, planner),
+        *scenes.tools(checker, scenes.MadeBy(), runtime),
+        *moves.tools(runtime, jobs, planner, live_checker or checker),
         *data.tools(runtime, jobs, merger),
         *looks.tools(runtime, stills),
         *episodes.tools(runtime, jobs),
@@ -125,10 +126,13 @@ class Assistant:
         self.proposals = proposals.Proposals(folder / "proposals.json", runtime)
         # Its own ones: they do not end the check of a person.
         scene_check, planner, merger = SceneCheck(), moves.PlanCheck(), MergeCheck()
+        live_checker = SceneCheck()
         stills = Stills(lambda: runtime.recording_dataset() is not None)
-        self._checks = (scene_check, planner, merger, stills)
+        self._checks = (scene_check, planner, merger, stills, live_checker)
         self.registry = Registry(
-            make_tools(runtime, jobs, scene_check, planner, merger, self.proposals, stills)
+            make_tools(
+                runtime, jobs, scene_check, planner, merger, self.proposals, stills, live_checker
+            )
         )
 
         async def stop_arm() -> None:
@@ -232,14 +236,16 @@ class Assistant:
     async def _ask(self, turn: Turn, tool: Tool) -> None:
         """The last look before a tool of the chat does something."""
         if tool.moves:
-            await self.room.may_move(turn, tool.name, self._permission_is_missing)
+            await self.room.may_move(turn, tool.name, lambda: self._permission_is_missing(tool))
         if not self.room.goes_on(turn):
             raise ToolError(NO_TURN)
 
-    def _permission_is_missing(self) -> bool:
+    def _permission_is_missing(self, tool: Tool) -> bool:
         """And a person could give it: with a real arm or a locked one the tool says why not."""
         snap = self.runtime.snapshot()
-        still = snap.state in (State.DISCONNECTED, State.ESTOP)
+        still = snap.state is State.ESTOP or (
+            snap.state is State.DISCONNECTED and not tool.connects
+        )
         return snap.sim and snap.mode == "run" and not still and not snap.assistant.allowed
 
     def _end_panel(self) -> None:

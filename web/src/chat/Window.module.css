@@ -87,3 +87,6 @@
   .come, .once, .eye, .jawGo, .cubeGo, .hop { animation: none; }
   .ring { stroke: var(--accent); stroke-width: 4; }
 }
+
+.scenePreview { display: flex; align-items: center; gap: 12px; padding: 6px 12px; flex-shrink: 0; }
+.scenePicture { width: 120px; height: 74px; position: relative; overflow: hidden; border-radius: 6px; background: var(--surface); }

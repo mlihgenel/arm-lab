@@ -17,6 +17,7 @@ import re
 import shutil
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
@@ -94,6 +95,7 @@ from armlab.recording import (
 )
 from armlab.replay import Planned, Recorded, ReplayRun, ReplayUnsupported
 from armlab.safety import HealthFilter, SafetyEvent, evaluate
+from armlab.sim import scenefile
 from armlab.sim import settings as sim_settings
 from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS, MAX_SEED
 from armlab.state import check_transition, is_allowed, is_valid_transition
@@ -357,6 +359,8 @@ class Worker:
 
         self._hw_connected = False
         self._leader_missing = False  # the simulated arm was connected without its leader
+        self._scene_previous: str | None = None
+        self._scene_undo: str | None = None
         self._release_failed = False
         self._camera_ok = False
         self._camera_problem: str | None = None  # why the camera is not open
@@ -1336,9 +1340,18 @@ class Worker:
 
     def _handle(self, cmd: Command) -> Result:
         if "assistant" not in cmd.args:
+            if cmd.type is CommandType.SIM_SCENE and isinstance(
+                cmd.args.get("keep"), scenefile.SceneFile
+            ):
+                return self._keep_scene(cmd)
+            if cmd.type in (CommandType.CONNECT, CommandType.DISCONNECT, CommandType.SIM_SCENE):
+                self._assisted.withdraw()
             return self._carry_out(cmd)
         if not self.device.is_sim:
             return self._err(cmd, ErrorCode.UNSUPPORTED, assisted.ONLY_SIM)
+        if cmd.type in (CommandType.CONNECT, CommandType.DISCONNECT, CommandType.SIM_SCENE):
+            if why := self.assistant_environment_refusal():
+                return self._err(cmd, ErrorCode.UNSUPPORTED, why)
         panel = self._assisted.panel  # read first: it may close from here on
         why = self._assisted.refusal(
             cmd.type,
@@ -1370,7 +1383,13 @@ class Worker:
         if self._leader_missing and t in (CommandType.TELEOP_START, CommandType.RECORD_START):
             return self._err(cmd, ErrorCode.BUSY, "The leader arm is not connected.")
         if t == CommandType.CONNECT:
-            if self._do_connect() is False:
+            assistant_without_leader = "assistant" in cmd.args and self.device.teleop.type != "mock"
+            connected = (
+                self._do_connect(without_leader=True)
+                if assistant_without_leader
+                else self._do_connect()
+            )
+            if connected is False:
                 return self._err(cmd, ErrorCode.CANCELLED, "Connect was stopped.")
             return self._ack(cmd)
         if t == CommandType.DISCONNECT:
@@ -1531,7 +1550,13 @@ class Worker:
                 return False
         return not self._fast
 
-    def _do_connect(self) -> bool:
+    def assistant_environment_refusal(self) -> str | None:
+        """A connected physical leader is for a person to release."""
+        if self.device.teleop.type != "mock" and self._hw_connected and not self._leader_missing:
+            return "A person must connect or release the real leader."
+        return None
+
+    def _do_connect(self, *, without_leader: bool = False) -> bool:
         """False if a STOP or E-STOP gave the connect up before any hardware was opened."""
         if self._hw_connected:  # reconnect after ERROR(calib_mismatch)
             self._cleanup_hw()
@@ -1552,9 +1577,11 @@ class Worker:
             self._set_state(State.DISCONNECTED)
             return False
         # Nothing can fall or break in the simulation, and the panel can move its arm.
-        self._leader_missing = self.device.is_sim and "leader" in self._not_plugged_in()
+        self._leader_missing = self.device.is_sim and (
+            without_leader or "leader" in self._not_plugged_in()
+        )
         if self._leader_missing:
-            log.info("the leader arm is not plugged in: the simulated arm connects without it")
+            log.info("the simulated arm connects without its leader")
         try:
             # The leader first: configuring the follower releases its torque for a moment, so an
             # arm in the air sags a little. With the leader missing that must not happen, or each
@@ -2564,6 +2591,8 @@ class Worker:
                 return self._err(cmd, ErrorCode.RANGE, f"{name} must be {low:g} to {high:g}")
             values.append(float(value))
         trial, seed = cmd.args.get("trial"), cmd.args.get("seed")
+        if trial is not None and getattr(self.follower, "scene_trying", False):
+            return self._err(cmd, ErrorCode.BUSY, "Keep the scene or put it back before a round.")
         if trial is not None and not (isinstance(trial, str) and TRIAL.fullmatch(trial)):
             return self._err(cmd, ErrorCode.RANGE, "trial must be the id of a round and a number")
         if self._clients == 0:
@@ -2928,19 +2957,60 @@ class Worker:
                 return self._err(cmd, ErrorCode.INTERNAL, f"could not write {path}: {exc}")
         return None
 
+    def _keep_scene(self, cmd: Command) -> Result:
+        draft = cmd.args["keep"]
+        name = cmd.args["scene"]
+        if (
+            not self.device.is_sim
+            or self._state not in (State.IDLE, State.DISCONNECTED)
+            or not getattr(self.follower, "scene_trying", False)
+            or cmd.args.get("undo") != self._scene_undo
+            or self.follower.scene_revision != scenefile.revision(draft)
+        ):
+            return self._err(cmd, ErrorCode.BUSY, assisted.CHANGED)
+        if failed := self._save_sim(cmd, scene=name):
+            return failed
+        self.follower.keep_scene(name)
+        self._scene_previous = self._scene_undo = None
+        self._assisted.withdraw()
+        return self._ack(cmd)
+
     def _sim_scene(self, cmd: Command) -> Result:
         """Choose what is on the simulated table when the arm is next connected, and keep that."""
         if not hasattr(self.follower, "set_scene"):
             return self._err(cmd, ErrorCode.UNSUPPORTED, "Only a simulated arm has scenes.")
         name = cmd.args.get("scene")
         before = self.follower.scene_name
+        draft = cmd.args.get("draft")
+        undo = cmd.args.get("undo")
+        if draft is not None and (
+            "assistant" not in cmd.args or not isinstance(draft, scenefile.SceneFile)
+        ):
+            return self._err(cmd, ErrorCode.RANGE, "Only the assistant can try a checked draft.")
+        if undo is not None and (undo != self._scene_undo or name != self._scene_previous):
+            return self._err(cmd, ErrorCode.BUSY, assisted.CHANGED)
+        was_trying = getattr(self.follower, "scene_trying", False)
+        previous_file = getattr(self.follower, "scene_file", None)
         try:
-            self.follower.set_scene(name)
+            if draft is None:
+                self.follower.set_scene(name)
+            else:
+                self.follower.set_scene(before, draft)
         except ValueError as exc:
             return self._err(cmd, ErrorCode.RANGE, f"This scene cannot be used. {exc}")
-        if failed := self._save_sim(cmd, scene=name):
-            self._use_saved_scene(before)
-            return failed
+        if draft is None:
+            if failed := self._save_sim(cmd, scene=name):
+                if was_trying:
+                    self.follower.set_scene(before, previous_file)
+                else:
+                    self._use_saved_scene(before)
+                return failed
+        if undo is not None or "assistant" not in cmd.args:
+            self._scene_previous = self._scene_undo = None
+        else:
+            if not was_trying or self._scene_previous is None:
+                self._scene_previous = before
+            self._scene_undo = uuid.uuid4().hex
         if self._warning == self._scene_warning:
             self._warning = None
         log.info("simulated scene: %s", name)
@@ -3069,6 +3139,8 @@ class Worker:
         self, cmd: Command, clean: dict | None, error: str | None
     ) -> ErrorMsg | None:
         """What can be told at once, while the arm may still be following the leader."""
+        if getattr(self.follower, "scene_trying", False):
+            return self._err(cmd, ErrorCode.BUSY, "Keep the scene or put it back before recording.")
         if error:
             return self._err(cmd, ErrorCode.RANGE, error)
         assert clean is not None
@@ -4128,6 +4200,9 @@ class Worker:
             sim_gripper_turn=getattr(self.follower, "gripper_turn", None),
             sim_scene=getattr(self.follower, "scene_name", None),
             sim_scene_revision=getattr(self.follower, "scene_revision", None),
+            sim_scene_trying=getattr(self.follower, "scene_trying", False),
+            sim_scene_previous=self._scene_previous,
+            sim_scene_undo=self._scene_undo,
             sim_success=getattr(self.follower, "scene_success", None),
             sim_scene_id=self._scene_id(),
             sim_seed=self._placed_seed(),

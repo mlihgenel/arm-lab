@@ -1247,6 +1247,32 @@
           ],
           "default": null
         },
+        "sim_scene_trying": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sim_scene_previous": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_undo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "sim_success": {
           "anyOf": [
             {
@@ -1489,6 +1515,9 @@
         "sim_gripper_turn",
         "sim_scene",
         "sim_scene_revision",
+        "sim_scene_trying",
+        "sim_scene_previous",
+        "sim_scene_undo",
         "sim_success",
         "sim_scene_id",
         "sim_seed",
@@ -1898,6 +1927,32 @@
           ],
           "default": null
         },
+        "sim_scene_trying": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sim_scene_previous": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sim_scene_undo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "sim_success": {
           "anyOf": [
             {
@@ -2132,6 +2187,9 @@
         "sim_gripper_turn",
         "sim_scene",
         "sim_scene_revision",
+        "sim_scene_trying",
+        "sim_scene_previous",
+        "sim_scene_undo",
         "sim_success",
         "sim_scene_id",
         "sim_seed",
@@ -2210,6 +2268,10 @@
             }
           ],
           "default": null
+        },
+        "temporary": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -2217,7 +2279,8 @@
         "to",
         "step",
         "message",
-        "scene"
+        "scene",
+        "temporary"
       ],
       "type": "object"
     }

@@ -1,4 +1,4 @@
-import { Box3, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
+import { Box3, BoxHelper, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Scene3d } from "../../state/scene3d";
 import { Table } from "./table";
@@ -151,4 +151,15 @@ test("where a test worked and missed lies flat on the table, for the person only
   expect(drawn(table, "missed")).toEqual([]);
   table.setTries([]);
   expect(table.root.getObjectByName("worked")).toBeUndefined();
+});
+
+test("a changed object has a short outline outside recorded pictures", () => {
+  vi.useFakeTimers();
+  const table = new Table(scene);
+  try {
+    table.highlight(["bin"]);
+    expect(table.marks.children.filter((one) => one instanceof BoxHelper)).toHaveLength(1);
+    vi.advanceTimersByTime(2000);
+    expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
+  } finally { table.dispose(); vi.useRealTimers(); }
 });

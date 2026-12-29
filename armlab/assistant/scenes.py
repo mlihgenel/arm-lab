@@ -9,17 +9,29 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab import oscompat
-from armlab.assistant.registry import Answer, Card, Changed, NoArgs, Tool, ToolError, caller
+from armlab.assistant.registry import (
+    Answer,
+    Card,
+    Changed,
+    NoArgs,
+    Tool,
+    ToolError,
+    caller,
+    is_agreed,
+)
 from armlab.jobs import _file_lock
 from armlab.jobs.manager import Refused
 from armlab.sim import scene, scenefile, solids
 from armlab.sim.scenefile import SceneError, SceneFile
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneRow, SceneStore
+
+if TYPE_CHECKING:
+    from armlab.agent.runtime import AgentRuntime
 
 log = logging.getLogger(__name__)
 
@@ -165,6 +177,9 @@ class Draft(BaseModel):
 
 
 class Save(Draft):
+    keep: bool = Field(
+        False, description="Keep the temporary scene using a person’s approval card."
+    )
     name: str = Field(description="1 to 40 of a-z, 0-9 and -, for example red-cube-tray.")
     expected: str | None = Field(
         None,
@@ -320,7 +335,7 @@ def _ready(row: SceneRow) -> bool | None:
     return None if row.check is None else row.check["ok"]
 
 
-def tools(checker: Checker, made: MadeBy) -> list[Tool]:
+def tools(checker: Checker, made: MadeBy, runtime: AgentRuntime | None = None) -> list[Tool]:
     """``checker`` is one of its own: a new check ends the one before, also that of a person."""
     checking = threading.Lock()
 
@@ -393,20 +408,34 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
         return Answer(found, LINK, picture and ("image/jpeg", picture), f"{draft.title}: {note}")
 
     def card(args: Save) -> Card | None:
-        if args.expected is None:
-            return None  # a new one: a scene that is there is never replaced without it
         draft = _valid(args.scene)
-        try:
-            now = scenefile.revision(SceneStore().get(args.name))
-        except SceneError as exc:
-            raise Changed(f"{exc}. Look at scene_list.") from None
-        if now != args.expected:
-            raise Changed(f'The scene "{args.name}" was changed since you read it. Read it again.')
+        snap = runtime.snapshot() if runtime is not None else None
+        live = bool(
+            snap and snap.sim_scene_trying and snap.sim_scene_revision == scenefile.revision(draft)
+        )
+        if args.keep and not live:
+            raise Changed("The temporary scene was changed meanwhile.")
+        if args.expected is None and not live:
+            return None
+        if args.expected is not None:
+            now = _revision(args.name)
+            if now != args.expected:
+                raise Changed(
+                    f'The scene "{args.name}" was changed since you read it. Read it again.'
+                )
         body = {"name": args.name, "scene": scenefile.content(draft), "replaces": args.expected}
-        return Card("scene_change", f'Change the scene "{args.name}"', body)
+        title = f'Change the scene "{args.name}"'
+        if live:
+            body["keep"] = snap.sim_scene_undo
+            title = (
+                f'Keep it as "{args.name}"' if args.expected is None else f'Replace "{args.name}"'
+            )
+        return Card("scene_change", title, body)
 
     def save(args: Save) -> Answer:
         draft, store = _valid(args.scene), SceneStore()
+        approval = card(args)
+        is_agreed(approval, required=bool(approval and approval.body.get("keep")))
         try:
             revision = store.save(args.name, draft, args.expected)
         except SceneError as exc:
@@ -428,6 +457,33 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
                 made.note(args.name, revision, caller.get())
         except OSError as exc:
             log.warning("the maker of a scene could not be noted: %s", exc)
+        if approval is not None and approval.body.get("keep") and runtime is not None:
+            from armlab.protocol import Ack, Command, CommandType
+
+            try:
+                with store.selecting(args.name, revision):
+                    future = runtime.submit(
+                        Command(
+                            type=CommandType.SIM_SCENE,
+                            args={"scene": args.name, "keep": draft, "undo": approval.body["keep"]},
+                        )
+                    )
+                    try:
+                        reply = future.result(5)
+                    except TimeoutError:
+                        future.cancel()
+                        reply = None
+            except (SceneConflict, SceneNotFound, SceneError, OSError):
+                reply = None
+            if not isinstance(reply, Ack):
+                return Answer(
+                    {
+                        "name": args.name,
+                        "revision": revision,
+                        "next": "The scene was saved; select it on Operate.",
+                    },
+                    LINK,
+                )
         kept = store.kept_check(revision)
         ready = None if kept is None else kept["ok"]
         return Answer(
