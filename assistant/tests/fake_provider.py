@@ -16,6 +16,9 @@ depends on words in the last message of the person:
   BREAK       begins an answer and closes the connection
   MOVED       sends to another address
 
+Woken for an experiment it makes one episode, then asks for a training of it, and gives up when the
+person does not want that.
+
 Run it alone for the panel tests: python fake_provider.py <port>"""
 
 import hashlib
@@ -36,6 +39,23 @@ ERRORS = {
     "529": (529, "overloaded_error", "Overloaded"),
     "413": (413, "request_too_large", "Request exceeds the maximum size"),
 }
+
+
+def next_step(said):
+    """What it calls when arm-lab tells it that something happened in an experiment."""
+    found = re.search(r"something happened in experiment (\w+): (.*?)\.\]", said)
+    if not found:
+        return None
+    one, told = {"experiment": found[1]}, found[2]
+    if "started it" in told:
+        made = {"scene": "cube", "name": "made", "episodes": 1, "why": "There are none yet."}
+        return "episodes_generate", {**made, **one}
+    if "step 1 done" in told:
+        about = {"dataset": "made", "steps": 20_000, "reason": "The episodes are ready."}
+        return "propose_training", {**about, **one}
+    if "declined" in told:
+        return "experiment_finish", {"how": "give_up", "why": "It needs a training.", **one}
+    return None
 
 
 def clean(value):
@@ -163,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
         elif not answers_tools(body):
             if "LOOK" in said:
                 calls = [("arm_status", {}), ("scene_list", {})]
+            elif step := next_step(said):
+                calls = [step]
             elif found := re.search(r"TOOL (\w+) ?(\{.*\})?", said, re.S):
                 calls = [(found[1], json.loads(found[2] or "{}"))]
             elif "LATER500" in said:

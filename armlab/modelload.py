@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from armlab import policymodels, recording, training
+from armlab.jobs import ACTIVE
 from armlab.jobs.manager import Refused
 
 if TYPE_CHECKING:
@@ -29,6 +30,24 @@ def trained() -> dict[str, dict]:
 def here(run: dict) -> dict | None:
     found = policymodels.read(run["id"])
     return found if found and found["revision"] == run["output_revision"] else None
+
+
+def download(jobs: JobManager, run_id: str) -> str:
+    """The id of the job that brings a model here. KeyError: there is no such model."""
+    run = trained()[run_id]
+    for record in jobs.store.list():
+        if record["kind"] == "pull_model" and record["state"] in ACTIVE:
+            if (record.get("params") or {}).get("id") == run_id:
+                raise Refused("This model is being downloaded already.")
+    spec = run["spec"]
+    params = {
+        "id": run_id,
+        "repo": spec["output"],
+        "revision": run["output_revision"],
+        "dataset": spec["dataset"],
+        "dataset_revision": spec["revision"],
+    }
+    return jobs.submit("pull_model", None, params)["id"]
 
 
 def load(

@@ -12,6 +12,10 @@
 .quiet { color: var(--muted); font-size: 13px; line-height: 18px; }
 .bad { color: var(--stop-text); font-size: 13px; line-height: 18px; }
 .mine { align-self: flex-end; max-width: 85%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 16px 16px 4px 16px; background: var(--inset); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.woken { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 13px; line-height: 18px; }
+.woken svg { flex: none; }
+.woken a, .card a.other { color: var(--accent-text); font-weight: 600; }
+.card a.other { align-self: center; padding: 0 8px; font-size: 14px; }
 .turnAbout { align-self: flex-end; max-width: 85%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 16px; margin-bottom: -10px; }
 .group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .step { min-width: 0; font-size: 13px; line-height: 18px; }

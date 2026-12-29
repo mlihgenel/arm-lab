@@ -287,8 +287,13 @@ def preview(
 
 
 def start(
-    path: Path | None, options: dict[str, Any], approval: str, parent: str | None = None
+    path: Path | None,
+    options: dict[str, Any],
+    approval: str,
+    parent: str | None = None,
+    card: str | None = None,
 ) -> dict[str, Any]:
+    """``card``: the one in a chat with which a person approved it, to find it again by."""
     store = RunStore()
     with store.lock() as free:
         if not free:
@@ -309,6 +314,7 @@ def start(
             minutes=plan["minutes"],
             max_usd=plan["max_usd"],
             price=plan["usd_per_minute"],
+            card=card,
         )
         try:
             remote = hfjobs.submit(

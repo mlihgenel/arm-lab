@@ -363,6 +363,7 @@ def serve_runtime(
 
     def on_started() -> None:
         nonlocal key_written
+        app.state.assistant.port = port  # from now on its process can call the tools
         if stop_token is not None:
             from armlab.cli.daemon import pid_file
 

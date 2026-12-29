@@ -477,33 +477,38 @@ def scene_start_area(
     return span(target.start.x), span(target.start.y)
 
 
-def by_area(
-    round_: Round,
-    x: tuple[float, float],
-    y: tuple[float, float],
-    *,
-    model: str | None = None,
-) -> dict[str, dict[str, int]]:
-    """Counted tries split across the start area (four quarters, or two halves if one axis is
-    fixed). Pass ``model`` to count only that model's tries.
+Span = tuple[float, float]
 
-    Coordinates follow the scene frame (arm at x=0, y=0; +x away from the arm, +y to its left):
-    ``x >= mid_x`` is ``back`` (else ``front``), and ``y >= mid_y`` is ``left`` (else ``right``).
-    Tries without ``start_at`` are skipped. A fixed start place returns an empty dict.
-    """
+
+def areas(x: Span, y: Span) -> tuple[str, ...]:
+    """The four quarters of a start area, or two halves if one axis is fixed; none if both are."""
     if x[0] > x[1] or y[0] > y[1]:
         raise ValueError("start area bounds must be ordered")
-    x_fixed, y_fixed = x[0] == x[1], y[0] == y[1]
-    if x_fixed and y_fixed:
+    if x[0] == x[1]:
+        return () if y[0] == y[1] else ("left", "right")
+    return ("back", "front") if y[0] == y[1] else QUARTERS
+
+
+def area_of(at: tuple[float, float], x: Span, y: Span) -> str:
+    """Coordinates follow the scene frame (arm at x=0, y=0; +x away from the arm, +y to its left):
+    ``x >= mid_x`` is ``back`` (else ``front``), and ``y >= mid_y`` is ``left`` (else ``right``)."""
+    ahead = "back" if at[0] >= (x[0] + x[1]) / 2 else "front"
+    side = "left" if at[1] >= (y[0] + y[1]) / 2 else "right"
+    if x[0] == x[1]:
+        return side
+    return ahead if y[0] == y[1] else f"{ahead} {side}"
+
+
+def by_area(
+    round_: Round, x: Span, y: Span, *, model: str | None = None
+) -> dict[str, dict[str, int]]:
+    """Counted tries split across the start area. Pass ``model`` to count only that model's tries.
+
+    Tries without ``start_at`` are skipped. A fixed start place returns an empty dict.
+    """
+    found = {name: {"worked": 0, "total": 0} for name in areas(x, y)}
+    if not found:
         return {}
-    mid_x, mid_y = (x[0] + x[1]) / 2, (y[0] + y[1]) / 2
-    if x_fixed:
-        keys: tuple[str, ...] = ("left", "right")
-    elif y_fixed:
-        keys = ("back", "front")
-    else:
-        keys = QUARTERS
-    found = {name: {"worked": 0, "total": 0} for name in keys}
     known = counted(round_)
     for item in round_.plan:
         if model is not None and item.model != model:
@@ -511,13 +516,7 @@ def by_area(
         row = known.get(item.n)
         if row is None or row.start_at is None:
             continue
-        px, py = row.start_at
-        if x_fixed:
-            area = "left" if py >= mid_y else "right"
-        elif y_fixed:
-            area = "back" if px >= mid_x else "front"
-        else:
-            area = f"{'back' if px >= mid_x else 'front'} {'left' if py >= mid_y else 'right'}"
+        area = area_of(row.start_at, x, y)
         found[area]["total"] += 1
         found[area]["worked"] += bool(row.worked)
     return found

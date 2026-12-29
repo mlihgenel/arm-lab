@@ -1,11 +1,12 @@
 import { Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { answerMove, ask, cardsOf, newChat, useChat, type Card as CardShown, type ShownTurn, type Step } from "../state/chat";
+import { answerMove, ask, cardsOf, experimentOf, newChat, useChat, type Card as CardShown, type ShownTurn, type Step } from "../state/chat";
 import { putSceneBack } from "../state/arm";
 import { useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import { Card } from "./Card";
+import { Woken } from "./Experiment";
 import { Facts, useStepFacts } from "./facts";
 import css from "./Chat.module.css";
 import { useTurnAboutLabel } from "./screenAbout";
@@ -99,7 +100,7 @@ export function Turn({ turn, cards, last, asks, chat }: { turn: ShownTurn; cards
   const aboutLabel = useTurnAboutLabel(turn.about);
   return <>
     {aboutLabel && <span className={css.turnAbout}>{words.aboutChip.prefix} {aboutLabel}</span>}
-    <div className={css.mine}><span className="visually-hidden">{words.you}: </span>{turn.text}</div>
+    {experimentOf(turn.text) ? <Woken message={turn.text} /> : <div className={css.mine}><span className="visually-hidden">{words.you}: </span>{turn.text}</div>}
     {HIDDEN.test(turn.text) && <p className={css.quiet}>{words.hidden}</p>}
     {turn.items.map((item, i) => {
       if (item.kind === "text") return <Words key={i} text={item.text} />;

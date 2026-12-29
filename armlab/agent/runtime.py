@@ -83,7 +83,7 @@ class AgentRuntime:
         self._stranded: Worker | None = None
         self._estop_pending = False
         self._generation = 0
-        self._person_stops = 0
+        self._person_stops = self._person_estops = 0
         self._datasets_generation = 0
         self._device_revision = self._current_device_revision(entry)
         self._saved: tuple[dict, dict] | None = None
@@ -470,9 +470,15 @@ class AgentRuntime:
         """How often a person pressed Stop or E-STOP, whatever arm or setup was open then."""
         return self._person_stops
 
+    @property
+    def person_estops(self) -> int:
+        """How many of them were an E-STOP."""
+        return self._person_estops
+
     def request_estop(self, cmd_id: str) -> Future:
         with self._lock:
             self._person_stops += 1
+            self._person_estops += 1
         self._switch.cancel("Emergency stop.")
         return self._safety_request(cmd_id, estop=True)
 

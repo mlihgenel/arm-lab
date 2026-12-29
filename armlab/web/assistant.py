@@ -23,6 +23,7 @@ from armlab.assistant import (
     data,
     episodes,
     exams,
+    experimenting,
     instructions,
     looks,
     moves,
@@ -32,13 +33,15 @@ from armlab.assistant import (
     status,
 )
 from armlab.assistant.calls import CallLog, Limits
+from armlab.assistant.experiments import Experiments
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool, ToolError
 from armlab.assistant.room import Room, Turn
+from armlab.assistant.watch import Watch, go_on, watching
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Command, CommandType, State
 from armlab.stills import Stills
-from armlab.web import chat
+from armlab.web import chat, experiments
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
 
@@ -50,7 +53,6 @@ _NO_STORE = {"Cache-Control": "no-store"}
 GONE = "The app went away, so it was ended."
 DELETED = "Its key was deleted, so it was ended."
 NO_TURN = "The person stopped this, or its turn is over."
-NO_CARD = "The card could not be shown. Nothing has begun."
 NO_KEY = "This key does not work here. A person can make one in the panel, under Settings, AI apps."
 
 
@@ -81,6 +83,7 @@ def make_tools(
     box: proposals.Proposals,
     stills: Stills,
     live_checker: SceneCheck | None = None,
+    lab: Experiments | None = None,
 ) -> list[Tool]:
     return [
         *status.tools(runtime, jobs),
@@ -88,9 +91,10 @@ def make_tools(
         *moves.tools(runtime, jobs, planner, live_checker or checker),
         *data.tools(runtime, jobs, merger),
         *looks.tools(runtime, stills),
-        *episodes.tools(runtime, jobs),
-        *exams.tools(runtime, jobs),
-        *proposals.tools(box),
+        *episodes.tools(runtime, jobs, lab),
+        *exams.tools(runtime, jobs, lab),
+        *proposals.tools(box, lab),
+        *([] if lab is None else experimenting.tools(runtime, jobs, lab)),
         *screen.tools(runtime, jobs),
     ]
 
@@ -118,7 +122,7 @@ async def _while_there(
 
 class Assistant:
     def __init__(self, runtime: AgentRuntime, jobs: JobManager | None) -> None:
-        self.runtime = runtime
+        self.runtime, self._jobs = runtime, jobs
         folder = paths.state_dir() / "assistant"
         self.keys = KeyStore(folder / "keys.json")
         self.calls = CallLog(folder / "calls.jsonl")
@@ -127,11 +131,23 @@ class Assistant:
         # Its own ones: they do not end the check of a person.
         scene_check, planner, merger = SceneCheck(), moves.PlanCheck(), MergeCheck()
         live_checker = SceneCheck()
+        self.experiments = Experiments(folder / "experiments")
+        self.port: int | None = None  # where this agent listens, when it does
+        self._watch: Watch | None = None
+        self._watching: asyncio.Task[None] | None = None
         stills = Stills(lambda: runtime.recording_dataset() is not None)
         self._checks = (scene_check, planner, merger, stills, live_checker)
         self.registry = Registry(
             make_tools(
-                runtime, jobs, scene_check, planner, merger, self.proposals, stills, live_checker
+                runtime,
+                jobs,
+                scene_check,
+                planner,
+                merger,
+                self.proposals,
+                stills,
+                live_checker,
+                self.experiments,
             )
         )
 
@@ -143,13 +159,37 @@ class Assistant:
         stops = lambda: runtime.person_stops  # noqa: E731
         resolve_about = partial(screen.resolve_about, runtime=runtime, jobs=jobs)
         self.room = Room(
-            folder, self.keys, self.registry, stops, stop_arm, self._end_panel, resolve_about
+            folder,
+            self.keys,
+            self.registry,
+            stops,
+            stop_arm,
+            self._end_panel,
+            resolve_about,
+            self.experiments,
+            lambda: runtime.person_estops,
         )
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
         self._told: set[str] = set()  # keys whose too many calls are noted already
 
+    def open(self) -> None:
+        """In the event loop, once: from now on experiments go on by themselves."""
+        if self._jobs is None:
+            return
+        watch = self._watch = watching(self.experiments, self._jobs, self.room)
+
+        def url() -> str | None:
+            return None if self.port is None else f"http://127.0.0.1:{self.port}"
+
+        self._watching = asyncio.create_task(go_on(watch, self.experiments, self.room, url))
+
     async def close(self) -> None:
+        watching, self._watching = self._watching, None
+        if self._watch is not None and watching is not None:
+            self._watch.close()
+            watching.cancel()
+            await asyncio.wait({watching})
         await self.room.close()
         for check in self._checks:
             check.close()
@@ -190,8 +230,9 @@ class Assistant:
             if isinstance(reply, _Answered):
                 outcome = reply.outcome
                 card = outcome.card
-                if card is not None and not await self.room.show(step, name, arguments, card):
-                    outcome = Outcome({"ok": False, "error": NO_CARD}, NO_CARD)
+                why = None if card is None else await self.room.show(step, name, arguments, card)
+                if why is not None:
+                    outcome = Outcome({"ok": False, "error": why}, why)
                     return _reply(outcome.reply)
             else:
                 outcome = Outcome(json.loads(reply.body), "")
@@ -374,4 +415,5 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         return _reply({"ok": True}) if gone else _refuse("It is no longer there.", 404)
 
     chat.add_routes(app, here.room, _object, _reply)
+    experiments.add_routes(app, here.experiments, here.room, _reply)
     return here

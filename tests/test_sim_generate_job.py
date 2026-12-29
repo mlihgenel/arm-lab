@@ -233,6 +233,19 @@ def test_only_tries_in_a_row_are_hopeless(fake, ctx, tmp_path):
     assert end.result["tries"] == 300 and end.result["episodes"] == 20
 
 
+def test_a_few_episodes_do_not_fail_by_bad_luck(fake, ctx, tmp_path):
+    fake.bad = {seed: "plan" for seed in range(1000, 1010)}
+    end = sim_generate.run(own_request(tmp_path, episodes=1), ctx)
+    assert (end["episodes"], end["tries"]) == (1, 11)
+
+
+def test_no_try_of_a_few_episodes_reaches_the_places_of_exams(device):
+    last = sim_generate.EXAM_FROM - sim_generate.HOPELESS
+    assert asked(device, episodes=1, seed=last)["seed"] == last
+    with pytest.raises(ValueError, match="seed"):
+        asked(device, episodes=1, seed=last + 1)
+
+
 # ---------------------------------------------------------------- what a job is asked to do
 
 
@@ -316,7 +329,7 @@ def test_too_many_refusals_end_the_job_with_what_there_is(fake, ctx, tmp_path):
     fake.bad = {seed: "task" for seed in range(1001, 1100)}
     end = stopped(request(tmp_path), ctx)
     assert end.state == "failed" and "Not finished" in str(end)
-    assert "1 of 3 episodes, 9 tries" in str(end)
+    assert "1 of 3 episodes, 20 tries" in str(end)
     assert read_sidecar(tmp_path / "made")["recording_status"] == "complete"
 
 

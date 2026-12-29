@@ -1,5 +1,5 @@
 export const trainingText = {
-  views: { runs: "Trainings", models: "Models" }, view: "Trainings or models", new: "New training", back: "All trainings",
+  views: { runs: "Trainings", models: "Models", experiments: "Experiments" }, view: "Trainings, models or experiments", new: "New training", back: "All trainings",
   list: "Trainings", about: "Trainings run at Hugging Face and go on when the panel or this computer is closed.",
   empty: "No trainings yet", emptyText: "Start one with a dataset that is on Hugging Face.",
   noModels: "No models yet. A finished training shows up here, and one that was cut off after a checkpoint.",

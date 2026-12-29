@@ -93,13 +93,19 @@ def facts(config: dict[str, Any], data: Path) -> dict[str, Any]:
 def recorded_turn(side: dict[str, Any]) -> int | None:
     """How the simulated gripper sat on its wrist in the episodes, in degrees. Its camera turns
     with it and the joint values do not say so. None: real ones, unknown, or not all the same."""
+    turns = {known_turn(sim.get("gripper_turn")) for sim in recorded_sims(side)}
+    return turns.pop() if len(turns) == 1 else None
+
+
+def recorded_sims(side: dict[str, Any]) -> list[dict[str, Any]]:
+    """What each part of a dataset says of its simulation; {} for a part that says nothing."""
     merged = side.get("merged")
     parts = merged.get("sources") if isinstance(merged, dict) else [side]
-    turns = set()
+    found = []
     for part in parts if isinstance(parts, list) else []:
         sim = part.get("sim") if isinstance(part, dict) and part.get("source") == "sim" else None
-        turns.add(known_turn(sim.get("gripper_turn") if isinstance(sim, dict) else None))
-    return turns.pop() if len(turns) == 1 else None
+        found.append(sim if isinstance(sim, dict) else {})
+    return found
 
 
 def known_turn(value: Any) -> int | None:

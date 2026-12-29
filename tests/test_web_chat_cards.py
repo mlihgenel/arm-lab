@@ -21,7 +21,7 @@ from armlab.jobs import sim_exam, sim_generate
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import AssistantStatus, State, StatusSnapshot
 from armlab.sim import scenefile
-from armlab.sim.scenestore import SceneStore
+from armlab.sim.scenestore import SceneConflict, SceneStore
 from tests import test_web_chat
 from tests.test_assistant_exams import M1, install_model
 from tests.training_fixture import make_training
@@ -50,7 +50,8 @@ class Lab(test_web_chat.Lab):
             }
         ]
         self.store = SceneStore()
-        self.store.save("desk", OWN, None)
+        with contextlib.suppress(SceneConflict):  # an agent that starts again
+            self.store.save("desk", OWN, None)
 
     def no_folder(self, dataset_id):
         raise FileNotFoundError(dataset_id)
@@ -152,9 +153,11 @@ def paid(lab, monkeypatch):
         fails = None
 
     made = Paid()
+    made.cards = []
 
-    def start(path, options, approval, parent=None):
+    def start(path, options, approval, parent=None, card=None):
         made.append(parent or path.name)
+        made.cards.append(card)
         if made.fails is not None:
             raise made.fails
         return make_training(f"{len(made):012x}")
@@ -189,10 +192,10 @@ def test_two_approvals_at_once_pay_once(lab, paid, monkeypatch):
     chat, card = of_pens(lab)
     began, go_on, start = threading.Event(), threading.Event(), trainruns.start
 
-    def slow(*args):
+    def slow(*args, **fields):
         began.set()
         go_on.wait(8)
-        return start(*args)
+        return start(*args, **fields)
 
     monkeypatch.setattr(trainruns, "start", slow)
     codes = []
@@ -805,3 +808,10 @@ def test_an_ai_app_is_not_made_to_wait(lab, arm):
     began = time.monotonic()
     httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body, trust_env=False)
     assert time.monotonic() - began < 2 and arm.moved == 1
+
+
+def test_the_training_says_which_card_it_is_of(lab, paid):
+    """So that it is found again when the agent ends before the card says so."""
+    chat, card = of_pens(lab)
+    assert pay(lab, chat, card).status_code == 202
+    assert paid.cards == [card["id"]]

@@ -145,6 +145,64 @@ def test_what_was_not_noted_is_not_known(lab):
     assert found["checked_while_recording"] is False
 
 
+# The red cube of this scene begins between 0.16 and 0.26 m ahead and -0.12 and 0.02 m to the left.
+STARTS = [[0.25, 0.0], [0.24, -0.02], [0.17, -0.1]]
+
+
+def simulated(root, starts, **sim):
+    rows = [
+        {"index": i, "source": "sim", "sim": {"seed": i, **({"start_at": at} if at else {})}}
+        for i, at in enumerate(starts)
+    ]
+    about = {"scene": "desk", "scene_id": "s", "gripper_turn": 270, "file": EXAMPLE, **sim}
+    note_in(root, source="sim", sim=about, episodes=rows)
+
+
+def test_where_the_object_began_in_the_episodes(lab):
+    simulated(make_dataset(lab.sets / "made"), STARTS)
+    found = lab.ask("dataset_places", dataset="made")
+    assert found["areas"] == {
+        "back left": 2, "back right": 0, "front left": 0, "front right": 1
+    }  # fmt: skip
+    assert found["not_known"] == 0 and found["episodes"] == 3
+    assert found["metres"]["ahead"] == [0.16, 0.26] and found["metres"]["left"] == [-0.12, 0.02]
+
+
+def test_episodes_that_do_not_say_where_are_counted_apart(lab):
+    simulated(make_dataset(lab.sets / "made"), [STARTS[0], None, ["x", None]])
+    found = lab.ask("dataset_places", dataset="made")
+    assert sum(found["areas"].values()) == 1 and found["not_known"] == 2
+
+
+def test_episodes_of_which_nothing_is_noted_are_not_known_either(lab):
+    root = make_dataset(lab.sets / "made")
+    simulated(root, STARTS)
+    rows = read_sidecar(root)["episodes"]
+    note_in(root, episodes=[rows[0]])
+    found = lab.ask("dataset_places", dataset="made")
+    assert (sum(found["areas"].values()), found["not_known"]) == (1, 2)
+    note_in(root, episodes=[rows[0], rows[0]])  # one episode is counted once
+    found = lab.ask("dataset_places", dataset="made")
+    assert (sum(found["areas"].values()), found["not_known"]) == (1, 2)
+
+
+def test_a_merged_dataset_of_one_scene_has_places_too(lab):
+    root = make_dataset(lab.sets / "both")
+    simulated(root, STARTS)
+    sim = read_sidecar(root)["sim"]
+    parts = [{"name": name, "source": "sim", "sim": sim} for name in ("a", "b")]
+    note_in(root, sim=None, merged={"sources": parts})
+    assert lab.ask("dataset_places", dataset="both")["areas"]["back left"] == 2
+    parts[1]["sim"] = {**sim, "file": None, "scene": "cube"}
+    note_in(root, merged={"sources": parts})
+    assert "more than one" in lab.refused("dataset_places", dataset="both")
+
+
+def test_a_dataset_of_the_real_arm_has_no_known_places(lab):
+    make_dataset(lab.sets / "pens")
+    assert "simulated" in lab.refused("dataset_places", dataset="pens")
+
+
 def test_the_links_open_the_place_in_the_panel(lab):
     make_dataset(lab.sets / "pens")
     assert lab.reply("dataset_list")["link"] == "/#/datasets"

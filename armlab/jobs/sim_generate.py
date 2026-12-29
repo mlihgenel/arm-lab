@@ -53,6 +53,11 @@ TASKS = {"pencil": "put the pencil in the holder", "cube": "put the cube in the 
 CONNECTED = "waiting: an arm is connected"
 
 
+def most_tries(episodes: int) -> int:
+    """With a few episodes, bad luck alone would end the job."""
+    return max(HOPELESS, TRIES * episodes)
+
+
 def arm_connected(port: int) -> bool:
     """Whether a running agent has an arm, real or simulated. One that does not answer may."""
     from armlab.cli import daemon
@@ -94,7 +99,7 @@ def request(
         raise ValueError("Invalid dataset name.")
     if not 1 <= episodes <= MAX_EPISODES:
         raise ValueError(f"The number of episodes must be from 1 to {MAX_EPISODES}.")
-    highest = EXAM_FROM - TRIES * episodes
+    highest = EXAM_FROM - most_tries(episodes)
     if not 0 <= seed <= highest:
         raise ValueError(f"The seed must be from 0 to {highest}.")
     if variation not in scenebuild.VARIATIONS:
@@ -349,7 +354,7 @@ def run(params: dict, ctx) -> dict:
     )
     state, why, worked = "done", None, 0.0
     try:
-        while dataset.saved < wanted and tries < TRIES * wanted:
+        while dataset.saved < wanted and tries < most_tries(wanted):
             phase = _summary(dataset.saved, wanted, tries, refused)
             if dataset.saved >= TIMED:
                 phase += ", " + _left(worked / dataset.saved * (wanted - dataset.saved))

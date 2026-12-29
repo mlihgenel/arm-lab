@@ -269,6 +269,15 @@ def test_a_second_click_does_not_start_a_second_job(data, cloud):
     assert len(cloud.submitted) == 1
 
 
+def test_the_card_of_a_chat_is_in_the_record_before_anything_is_paid_for(data, cloud, monkeypatch):
+    seen = []
+    submit = hfjobs.submit
+    look = lambda **job: seen.extend(training.RunStore().list()) or submit(**job)  # noqa: E731
+    monkeypatch.setattr(hfjobs, "submit", look)
+    trainruns.start(data, OPTIONS, trainruns.preview(data, OPTIONS)["approval"], card="c1")
+    assert [run["card"] for run in seen] == ["c1"]
+
+
 def test_two_starts_at_once_send_one_job(data, cloud):
     approval = trainruns.preview(data, OPTIONS)["approval"]
     inner = []

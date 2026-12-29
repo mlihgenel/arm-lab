@@ -374,6 +374,8 @@ async def _watch_event_loop_lag() -> None:
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI):
     task = asyncio.create_task(_watch_event_loop_lag())
+    if (assistant := getattr(app.state, "assistant", None)) is not None:
+        assistant.open()
     try:
         yield
     finally:
@@ -1217,19 +1219,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         return {"models": rows}
 
     def download(run_id: str) -> dict:
-        run = modelload.trained()[run_id]
-        last = downloads().get(run_id)
-        if last and last["state"] in ("queued", "running"):
-            raise Refused("This model is being downloaded already.")
-        spec = run["spec"]
-        params = {
-            "id": run_id,
-            "repo": spec["output"],
-            "revision": run["output_revision"],
-            "dataset": spec["dataset"],
-            "dataset_revision": spec["revision"],
-        }
-        return {"job": jobs.submit("pull_model", None, params)["id"]}
+        return {"job": modelload.download(jobs, run_id)}
 
     def load(run_id: str) -> dict:
         modelload.load(runtime, jobs, run_id)
@@ -1801,7 +1791,8 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
 
         def start() -> dict:
             path = dataset_path(body)
-            run = trainruns.start(path, body["options"], approval, body.get("parent"))
+            of = {"card": card["id"]} if card else {}
+            run = trainruns.start(path, body["options"], approval, body.get("parent"), **of)
             log.info("training %s started: %s", run["id"], run["state"])
             made["run"] = run["id"]
             return {"run": trainruns.public(run)}

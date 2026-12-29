@@ -248,8 +248,8 @@ says why the last one did.
   movements; in a scene of yours the path is planned anew within a time limit, so another computer
   may choose a different way.
 - An episode is kept only if the object ends in its container, the movement and the physics are
-  plausible, and the object is in the first picture. After three tries per wanted episode the job
-  stops as failed, and the dataset keeps what there is.
+  plausible, and the object is in the first picture. After three tries per wanted episode (at
+  least 20 in all) the job stops as failed, and the dataset keeps what there is.
 - The gripper is turned as saved with **Turn gripper 90°**; `--gripper-turn` changes it for this dataset.
   The cameras, their size and the dataset folder are the device's (`--device`).
 - **Cancel job**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
@@ -1015,9 +1015,35 @@ is there. The job is under **Activity**, where you can cancel it, and waits whil
 
 An app with **Look and act** can start an [automatic simulated test](#test-models-automatically-in-simulation)
 for one or two downloaded models (`model_exam`), one test job at a time. It does not move the arm on
-**Operate**, waits while an arm is connected, and cannot choose test seeds or start a final test. The
-app follows progress with `job_read` and reads the finished round (without raw seeds) through
+**Operate**, waits while an arm is connected, and cannot choose test seeds or start a final test outside
+[an experiment](#let-it-run-an-experiment). The app follows progress with `job_read` and reads the finished round (without raw seeds) through
 `model_results`. Simulated results say nothing about the real arm.
+
+### Let it run an experiment
+
+*"Teach the arm to put the red cube in the tray. It should work 16 times out of 20."*
+
+An experiment goes from a goal to a model that reaches it, over hours or days, in simulation only. The
+assistant in the panel suggests a plan as a card: the goal, the scene, how many places have to work, and
+the most it may use. **Start the experiment** lets it begin. Within the plan it then makes episodes, joins
+its own datasets and tests its models without asking again. Between two steps nobody is asked and nothing
+is paid; when a step is over, the assistant wakes up, reads the result and begins the next one.
+
+- **Each training waits for you.** Its card opens the form with the price, and you approve it there.
+- **The most it may use:** 500 episodes, 3 trainings, $2 for the assistant's own answers and 7 days, or
+  less if the plan says so. Trainings have a price of their own. At a limit it pauses.
+- **The end:** one last test of the best model at 50 places that no model of the experiment was tested at.
+  arm-lab counts the results; the assistant's words are its opinion. This test is made only once.
+- **Pause**, **Go on** and **End it** are on the page of the experiment and in its chat. An **E-STOP**, or
+  Stop in the chat, pauses it too. The Stop of the arm does so only while the assistant is at work. A job
+  or a training that runs goes on: cancel it under **Activity** or **Training**.
+- It also pauses after three steps in a row that did not work, and when the scene or the turn of the
+  gripper is another one than in the plan.
+
+See it under **Training → Experiments**: the steps with their results, the tests against the goal, where
+the best model works, and what is left. On other pages a message says when it waits for you or is over.
+Only one experiment goes on at a time. A connected AI app can suggest a plan too; once you start it, the
+assistant in the panel carries it out. The app can do steps of it as well, but cannot ask for a training.
 
 ## Measuring control-loop timing (`armlab benchmark`)
 
