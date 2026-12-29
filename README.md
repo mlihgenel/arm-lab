@@ -30,7 +30,8 @@
 arm-lab is a small program for the computer that your [SO-101](https://github.com/TheRobotStudio/SO-ARM100)
 arms are plugged into. It opens a panel in your browser, on the same computer or on your laptop over SSH.
 You show the arm a task, it records what you do as a [LeRobot](https://github.com/huggingface/lerobot) dataset,
-a model learns from it, and the model drives the arm.
+a model learns from it, and the model drives the arm. With the simulated arm you can also
+just [ask an assistant](#or-just-ask) for it.
 
 The project is young (alpha): commands and files may still change between versions.
 
@@ -82,6 +83,33 @@ about 80 MB.
 See the arm in 3D from every side, with the pictures of its cameras and the values of its joints. The emergency stop
 is on every page, and the Space key presses it.
 
+## Or just ask
+
+Write what you want, in your own words and your own language. An assistant beside the 3D view does it with the
+simulated arm:
+
+- *"Put the cube in the tray."* The arm does it in front of you, and **Stop** ends it.
+- *"Build a table with a small hammer and a tray."* It checks that the arm can do the task, corrects what does not
+  fit, and saves the scene.
+- *"Is this dataset ready to train? Why did my last test miss?"* It reads your datasets, trainings and results.
+- *"Teach the arm to put the red cube in the tray. It should work 16 times out of 20."* It plans an experiment, makes
+  the episodes, tests the models and goes on by itself, for days if needed. You approve the plan, and the price of
+  every training.
+
+There are two ways to have it:
+
+- **In the panel:** `.venv/bin/armlab assistant setup` installs it and asks for an API key of
+  [Anthropic](https://platform.claude.com/). **Its answers cost money.** It stops at the most you allow a month, $10
+  at first. [More about it](docs/usage.md#the-assistant-in-the-panel)
+- **In the AI app that you already use:** Claude Code, Claude Desktop or Codex, through
+  [MCP](https://modelcontextprotocol.io), without another key. Open **Settings → AI apps**, press **Make a key**, and
+  run the command that is shown there; it needs [uv](https://docs.astral.sh/uv/). An app cannot start a training.
+  [How to connect it](docs/usage.md#connect-an-ai-app)
+
+**Neither of them ever moves a real arm.** The simulated one moves only after you allow it. They cannot delete, upload
+or spend on a training by themselves. What they read goes to the company behind the model. Pictures of your recordings
+go there only if you switch that on; live camera pictures and whole videos never do.
+
 ## More pages
 
 <table>
@@ -92,24 +120,6 @@ is on every page, and the Space key presses it.
 </table>
 
 [docs/usage.md](docs/usage.md) describes every page. Much of it works in the terminal too: `armlab --help`.
-
-## Ask Claude or Codex about it
-
-Connect the AI app that you already use, through [MCP](https://modelcontextprotocol.io): Claude Code, Claude
-Desktop or Codex. Then ask it, for example:
-
-- *"Build a table with a small hammer and a tray, the hammer goes into the tray."* It checks that the arm can do
-  it, corrects what does not fit, and saves the scene.
-- *"Put the cube in the bin."* The simulated arm does it, once you allow that on **Operate**, and **Stop** ends it.
-- *"Is this dataset ready to train? Which model is better?"* It reads your datasets, trainings and results, and can
-  leave a suggestion for you to decide.
-
-Open **Settings → AI apps**, press **Make a key**, and run the command that is shown there. You need
-[uv](https://docs.astral.sh/uv/).
-
-**An app never moves a real arm.** It cannot delete, upload, change settings or spend money either. What it reads
-goes to the company behind the app; camera pictures and recorded videos never do.
-[How to connect it, and what it can do](docs/usage.md#connect-an-ai-app).
 
 ## With real arms
 
@@ -169,6 +179,7 @@ a one-time link. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 - [Install](docs/install.md): every system, existing LeRobot environments, Jetson, calibration
 - [Usage](docs/usage.md): every page, recording, simulation, training, running models
+- [The assistant](docs/usage.md#the-assistant-in-the-panel) in the panel, and [experiments](docs/usage.md#let-it-run-an-experiment) that it runs
 - [AI apps](docs/usage.md#connect-an-ai-app): connect Claude or Codex; the [MCP server](mcp-bridge/README.md) behind it
 - [Remote devices](docs/remote.md): SSH, starting at boot
 - [Configuration](docs/configuration.md): device files, safety limits, scenes
