@@ -450,7 +450,10 @@ def test_few_tries_are_called_few(lab):
     note_tries(A, "real", [True] * 5 + [False] * 7)
     note_tries(A, "sim", [True] * 20)
     (model,) = lab.ask("model_results")["models"]
-    assert model.keys() == {"id", "dataset", "steps", "downloaded", "tries"}
+    assert model.keys() == {
+        "id", "dataset", "simulated_episodes", "steps", "downloaded", "tries",
+    }  # fmt: skip
+    assert model["simulated_episodes"] is None  # that dataset is not here
     rows = {row["arm"]: row for row in model["tries"]}
     assert rows["real"] == {
         "arm": "real",

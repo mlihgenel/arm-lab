@@ -626,7 +626,7 @@ class Generator:
         """What the gripper camera sees in every frame; ``Rejected`` at the first unusable one."""
         self.dress(take.values)
         if self._target_share(take.poses[0]) < MIN_TARGET_SHARE:
-            raise Rejected("picture", "the target is not in the first picture")
+            raise Rejected("unseen", "the target is not in the first picture")
         check = PictureCheck()
         for pose, joints in zip(take.poses, take.states, strict=True):
             self.between()

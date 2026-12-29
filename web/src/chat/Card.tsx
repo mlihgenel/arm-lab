@@ -12,6 +12,9 @@ export function trainingLink({ id, body }: Shown, chat: string) {
   return `#/training/new/${kind}/${encodeURIComponent(from)}/chat-${chat}-${id}`;
 }
 
+/** What to know before saying yes. It stops nothing. */
+export const Warnings = ({ of }: { of: string[] | undefined }) => (of?.length ? <div className={css.warnings}><strong>{words.warnings}</strong><ul aria-label={words.warnings}>{of.map((one) => <li key={one}>{one}</li>)}</ul></div> : null);
+
 /** What the assistant wants to begin. It begins only when a person presses it here. */
 export function Card({ card, chat }: { card: Shown; chat: string }) {
   const { operator } = useSession();
@@ -28,6 +31,7 @@ export function Card({ card, chat }: { card: Shown; chat: string }) {
       <strong>{card.title}</strong>
       <Facts rows={facts} />
       {typeof body.reason === "string" && <p>{body.reason}</p>}
+      {outcome === null && <Warnings of={card.warnings} />}
       {outcome === null ? <>
         <p className={css.quiet}>{changed ? words.changedNow : kind === "training" ? words.price : kind === "experiment" ? words.plan : kind === "scene_change" ? (body.keep && !body.replaces ? text.sim.keepNewNote : words.replaces) : words.free}</p>
         <div className={css.buttons}>

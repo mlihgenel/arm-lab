@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Warnings } from "../../chat/Card";
 import { go } from "../../routes";
 import { dismissProposal, useAssistantList, type Proposal } from "../../state/assistant";
 import { readCard, trainingSource } from "../../state/chat";
@@ -54,7 +55,7 @@ const isFrom = (kind: Kind, id: string, body: Proposal) => { const [one, from] =
 
 /** The usual form with what stands on a card of the chat. */
 function FromCard({ kind, id, chat, card }: { kind: Kind; id: string; chat: string; card: string }) {
-  const [first, setFirst] = useState<{ suggested: Suggestion | null; reason: string } | null>(null);
+  const [first, setFirst] = useState<{ suggested: Suggestion | null; reason: string; warnings?: string[] } | null>(null);
   useEffect(() => {
     let on = true;
     const none = () => { if (on) setFirst({ suggested: null, reason: "" }); };
@@ -63,13 +64,14 @@ function FromCard({ kind, id, chat, card }: { kind: Kind; id: string; chat: stri
       if (!found || found.kind !== "training" || found.outcome !== null || found.changed) { none(); return; }
       const body = found.body as unknown as Proposal, { steps, batch_size, dataset_id, reason } = body;
       if (!isFrom(kind, id, body)) { none(); return; }
-      setFirst({ suggested: { steps, batch_size, dataset_id, card: { chat, id: card } }, reason });
+      setFirst({ suggested: { steps, batch_size, dataset_id, card: { chat, id: card } }, reason, warnings: found.warnings });
     }, none);
     return () => { on = false; };
   }, [kind, id, chat, card]);
   if (!first) return <p className={css.hint} role="status">{text.training.loading}</p>;
-  const { suggested, reason } = first;
+  const { suggested, reason, warnings } = first;
   return <><p className={suggested ? css.hint : css.warn} role="status">{suggested ? text.chat.card.filled(reason) : text.chat.card.gone}</p>
+    {suggested && <Warnings of={warnings} />}
     <From kind={kind} id={id} suggested={suggested ?? undefined} /></>;
 }
 

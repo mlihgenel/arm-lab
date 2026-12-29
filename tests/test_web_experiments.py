@@ -13,6 +13,7 @@ from armlab.assistant import experiments, watch
 from armlab.assistant.experiments import Limits, Measure, Scene
 from armlab.jobs import sim_exam, sim_generate
 from armlab.recording import write_sidecar
+from armlab.sim import scenefile
 from tests import test_web_chat, test_web_chat_cards
 from tests.test_assistant_exams import M1, bring_model, install_model
 from tests.training_fixture import make_training
@@ -29,6 +30,8 @@ class Lab(test_web_chat_cards.Lab):
     def __init__(self, folder):
         super().__init__(folder)
         self.lab = self.assistant.experiments
+        desk = scenefile.revision(test_web_chat_cards.OWN)
+        self.store.keep_check(desk, {"ok": True, "problems": [], "view": None})
         self.assistant.port = self.server.servers[0].sockets[0].getsockname()[1]
 
     def todo(self, *wakes):

@@ -91,7 +91,7 @@ TABLE = "the table or what is on it"
 PHYSICS = "only how arm-lab simulates it: the table is the same"
 
 
-def _recordings(run: dict, rows: list[dict]) -> tuple[dict, dict] | None:
+def recordings(run: dict, rows: list[dict]) -> tuple[dict, dict] | None:
     """The row and the sidecar of the simulated dataset that the model learned from."""
     found = [row for row in rows if row["name"] == run.get("dataset")]
     if len(found) != 1 or found[0].get("source") != "sim":
@@ -112,7 +112,7 @@ def gripper_turn(run: dict, rows: list[dict]) -> int | None:
     found = here(run)
     if found is not None and "gripper_turn" in found:
         return policymodels.known_turn(found["gripper_turn"])
-    data = _recordings(run, rows)  # a model that was downloaded before this was noted
+    data = recordings(run, rows)  # a model that was downloaded before this was noted
     return None if data is None else policymodels.recorded_turn(data[1])
 
 
@@ -123,7 +123,7 @@ def training_scene(
     from armlab.sim import scene, scenebuild
     from armlab.sim.scenestore import SceneNotFound, SceneStore
 
-    data = _recordings(run, rows)
+    data = recordings(run, rows)
     name = None if data is None else data[0].get("sim_scene")
     if data is None or not name:
         return Learned()

@@ -46,6 +46,7 @@ GATES = {
     "task": "not in its container at the end",
     "motion": "motion check",
     "physics": "impossible physics",
+    "unseen": "not seen by the gripper camera at the start",
     "picture": "picture check",
     "copy": "same motion twice",
 }

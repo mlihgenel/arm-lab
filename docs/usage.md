@@ -248,7 +248,7 @@ says why the last one did.
   movements; in a scene of yours the path is planned anew within a time limit, so another computer
   may choose a different way.
 - An episode is kept only if the object ends in its container, the movement and the physics are
-  plausible, and the object is in the first picture. After three tries per wanted episode (at
+  plausible, and the object is in the first picture of the gripper camera. After three tries per wanted episode (at
   least 20 in all) the job stops as failed, and the dataset keeps what there is.
 - The gripper is turned as saved with **Turn gripper 90°**; `--gripper-turn` changes it for this dataset.
   The cameras, their size and the dataset folder are the device's (`--device`).
@@ -1029,6 +1029,8 @@ the most it may use. **Start the experiment** lets it begin. Within the plan it 
 its own datasets and tests its models without asking again. Between two steps nobody is asked and nothing
 is paid; when a step is over, the assistant wakes up, reads the result and begins the next one.
 
+- **Good to know first** stands on the card of a plan or a training that may well fail: few episodes, with
+  what earlier models did, or a start area that the gripper camera does not see all of. It stops nothing.
 - **Each training waits for you.** Its card opens the form with the price, and you approve it there.
 - **The most it may use:** 500 episodes, 3 trainings, $2 for the assistant's own answers and 7 days, or
   less if the plan says so. Trainings have a price of their own. At a limit it pauses.

@@ -205,6 +205,17 @@ test("the card of a chat fills in the form, and is what is paid for", async () =
   expect(to("start")).toHaveLength(1);
   expect(to("start")[0]!.body).toMatchObject({ approval: "yes-1", card: { chat: "c1", id: "k1" } }); // the agent notes it, before anything is paid
 });
+test("the form says what the card says is good to know first", async () => {
+  withCard({ warnings: ["It learns from 50 episodes."] });
+  await open(fromCard);
+  expect((await screen.findByRole("list", { name: "Good to know first" })).textContent).toBe("It learns from 50 episodes.");
+});
+test("a card that is no longer open warns of nothing", async () => {
+  withCard({ outcome: "declined", warnings: ["It learns from 50 episodes."] });
+  await open(fromCard);
+  expect(await screen.findByText("This card is no longer open. The form has the usual values.")).toBeTruthy();
+  expect(screen.queryByText("It learns from 50 episodes.")).toBeNull();
+});
 test("a card that was paid for meanwhile starts nothing, and says so", async () => {
   withCard();
   others["/api/training/start"] = () => json({ ok: false, code: "decided", error: "This card was decided already." }, 409);

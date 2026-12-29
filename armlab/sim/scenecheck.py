@@ -19,12 +19,13 @@ from typing import Any, NamedTuple
 
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
-from armlab.sim import scene, scenebuild, scenefile, solids, units
+from armlab.sim import gripperview, scene, scenebuild, scenefile, solids, units
 from armlab.sim.scenefile import Object, SceneFile
 
 log = logging.getLogger("armlab.sim.scenecheck")
 
 SEEDS = 60  # episodes for which places are looked for
+VIEW_SEEDS = 160  # and for the gripper camera: a look costs little, and an edge needs many
 NEVER = 5  # seeds without room at the beginning: more will not have any either
 ROOM = 0.8  # of them must have room: a reset gives up after three seeds in a row without
 REACHED = 0.9  # of them must be in reach; the rest is only a warning
@@ -45,6 +46,7 @@ MOST_GRIPS, OTHER_WAY_DEG = 10, 40  # ways to hold an object of parts
 TOUCH_M = 0.0005  # parts that are not farther from each other hold together
 SIZE = (640, 480)
 MIN_SHARE = 0.0005  # of the picture, as for generated episodes
+VIEW_SIZE, MARGIN_DEG = (320, 240), 3.0  # to the end of a joint, as the safety settings have it
 # Of 255. In the studio the table and what is on it have about 150. A dark table is as it was asked
 # for, while the things on it have more than THINGS_DARK in their strongest colour.
 DARK, THINGS_DARK, WHITE, MOST_WHITE = 35, 28, 250, 0.3
@@ -437,6 +439,63 @@ class Room:
         ]
         return Looked([*hidden, *lit], _jpeg(picture), _jpeg(closer[0]) if closer else None, speed)
 
+    def sees(self, begins: list[dict[str, scenebuild.Place]], turn: int) -> list[bool]:
+        """Whether the target is in the picture of the gripper camera as an episode begins, with
+        the gripper turned like this. The other cameras do not count: a generated episode has none.
+        Its arm begins a little elsewhere each time, so near the edge of the picture it can differ.
+        """
+        from armlab.motion import clip
+        from armlab.sim import generate
+
+        mj, m, d, np = self.mj, self.model, self.data, self.np
+        radians = scene.joint_limits(m)
+        start, _ = clip(generate.START, units.limits_to_arm_units(radians, MARGIN_DEG))
+        body, target = m.body("gripper"), m.body(scenebuild.item(self.target.id)).id
+        straight, found = body.quat.copy(), []
+        renderer = mj.Renderer(m, height=VIEW_SIZE[1], width=VIEW_SIZE[0])
+        try:
+            scene.turn_gripper(m, straight, turn)
+            mj.mj_resetData(m, d)
+            d.qpos[self.qpos] = [units.to_radians(j, start[j], radians[j]) for j in JOINTS]
+            scene.rise_from_table(m, d, self.is_arm, generate.SETTLE_S)
+            here = np.array(d.qpos[self.qpos])
+            renderer.enable_segmentation_rendering()
+            for places in begins:
+                mj.mj_resetData(m, d)
+                d.qpos[self.qpos] = here
+                for part in self.file.objects:
+                    self._put(d, part, places[part.id])
+                mj.mj_forward(m, d)
+                renderer.update_scene(d, camera=generate.CAMERA)
+                seen = renderer.render()
+                geoms = seen[..., 0][seen[..., 1] == int(mj.mjtObj.mjOBJ_GEOM)]
+                share = (m.geom_bodyid[geoms] == target).sum() / (VIEW_SIZE[0] * VIEW_SIZE[1])
+                found.append(bool(share >= MIN_SHARE))
+        finally:
+            renderer.close()
+            scene.turn_gripper(m, straight, 0)
+        return found
+
+    def view(self) -> dict[str, Any] | None:
+        """From where in its start area the target is seen, for each turn of the gripper."""
+        begins = []
+        for seed in range(VIEW_SEEDS):
+            with contextlib.suppress(scenebuild.NoPlace):
+                begins.append(scenebuild.places(self.file, seed))
+        if not begins:
+            return None
+        rows = []
+        for turn in scene.GRIPPER_TURNS:
+            seen = self.sees(begins, turn)
+            points = [
+                (*places[self.target.id][:2], sees)
+                for places, sees in zip(begins, seen, strict=True)
+            ]
+            part = gripperview.seen_part(points)
+            x, y = (None, None) if part is None else (_inside(span) for span in part)
+            rows.append({"turn": turn, "share": round(sum(seen) / len(seen), 3), "x": x, "y": y})
+        return {"object": self.target.id, "turns": rows}
+
     def _lit(self, renderer: Any, camera: str, picture: Any) -> list[dict[str, Any]]:
         """Whether the light shows what is on the table."""
         renderer.enable_segmentation_rendering()
@@ -500,6 +559,12 @@ class Room:
         return round(steps * self.model.opt.timestep / statistics.median(took), 2)
 
 
+def _inside(span: tuple[float, float]) -> list[float]:
+    """In whole millimetres, and not beyond it."""
+    low, high = math.ceil(span[0] * 1000 - 1e-6), math.floor(span[1] * 1000 + 1e-6)
+    return [low / 1000, high / 1000] if low <= high else [round(at, 4) for at in span]
+
+
 class Looked(NamedTuple):
     problems: list[dict[str, Any]]
     picture: str
@@ -522,7 +587,7 @@ def check(file: SceneFile) -> dict[str, Any]:
     room = Room(file)
     begins, problems = room.begins()
     reach_map: list[dict[str, Any]] = []
-    picture, closer, speed = None, None, None
+    picture, closer, speed, view = None, None, None, None
     target, into = room.target.id, room.into.id
     problems += room.apart()
     if begins:
@@ -555,6 +620,12 @@ def check(file: SceneFile) -> dict[str, Any]:
             if speed < FAST_ENOUGH:
                 why = "This computer may be too slow for this scene with two cameras."
                 problems.append(_problem("speed", None, why, False))
+            try:
+                view = room.view()
+            except Exception as exc:  # noqa: BLE001 - what was found before stays
+                log.warning("no look through the gripper camera: %s", exc)
+                why = "What the gripper camera sees could not be checked on this computer."
+                problems.append(_problem("pictures", None, why, False))
     return {
         "ok": not any(problem["blocking"] for problem in problems),
         "problems": problems,
@@ -562,6 +633,7 @@ def check(file: SceneFile) -> dict[str, Any]:
         "speed": speed,
         "picture": picture,
         "closer": closer,
+        "view": view,
     }
 
 

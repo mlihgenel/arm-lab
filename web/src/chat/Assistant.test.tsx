@@ -158,6 +158,16 @@ test("a card about something that has changed cannot be started, only put away",
   expect(posts()).toEqual([["/c1/cards/k1", { outcome: "declined"}]]);
 });
 
+test("what is good to know first stands on a card until it is decided", async () => {
+  const warnings = ["It learns from 50 episodes.", "The gripper camera does not see it from 28 % of its start area."];
+  await open([kept()], [card({ warnings }), card({ id: "k2", title: "Another", outcome: "started", job: "j1", warnings }), card({ id: "k3", title: "Without" })]);
+  const lists = screen.getAllByRole("list", { name: "Good to know first" });
+  expect(lists).toHaveLength(1);
+  expect(screen.getAllByText("Good to know first")).toHaveLength(1); // for the eyes too
+  expect(within(lists[0]!).getAllByRole("listitem").map((one) => one.textContent)).toEqual(warnings);
+  expect(within(screen.getByRole("group", { name: 'Make 40 episodes of "red-cube"' })).getByRole("button", { name: "Start" })).toBeEnabled(); // it stops nothing
+});
+
 test("a paid training leads to its price, and nothing starts here", async () => {
   const body = { dataset: "far-cubes", dataset_id: "d 1", continue_from: null, steps: 40000, batch_size: null, size: [240, 100], reason: "Far cubes were missed." };
   await open([kept()], [card({ kind: "training", title: 'Train on "far-cubes"', body })]);

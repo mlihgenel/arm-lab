@@ -81,7 +81,7 @@ export const chatText = {
     variety: { place: "Places and speed", look: "Also camera, light and colours", all: "Also friction and weight" } as Record<string, string>,
     plan: "It makes episodes and tests by itself. Before each training it shows you the price and waits.",
     free: "Runs on this computer and costs nothing.", price: "Nothing starts before you approve the price.", replaces: "The scene of now is replaced.",
-    filled: (reason: string) => `From the chat: ${reason} Nothing starts before you approve the price.`, gone: "This card is no longer open. The form has the usual values.",
+    filled: (reason: string) => `From the chat: ${reason} Nothing starts before you approve the price.`, gone: "This card is no longer open. The form has the usual values.", warnings: "Good to know first",
   },
   ended: {
     cancelled: "You stopped it. It goes on only when you say so.", refused: "The model did not answer this request. Ask it in another way.",

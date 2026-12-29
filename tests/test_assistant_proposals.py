@@ -66,6 +66,35 @@ def test_a_suggested_training_waits_for_a_person(lab, monkeypatch):
     assert reply["link"] == f"/#/training/new/dataset/id-pens/{found['id']}"
 
 
+@pytest.mark.parametrize(
+    "changes, warned",
+    [
+        ({"source": "sim", "episodes": 50}, True),
+        ({"source": "sim", "episodes": 199}, True),
+        ({"source": "sim", "episodes": 200}, False),
+        ({"source": "real", "episodes": 30}, False),  # nobody measured these
+        ({"episodes": 30}, False),
+        ({"source": "sim", "episodes": None}, False),
+    ],
+)
+def test_a_training_on_few_simulated_episodes_says_so(lab, tmp_path, changes, warned):
+    lab.rows.append(row("made", path=str(tmp_path), **changes))
+    asked = {"dataset": "made", "steps": 20_000, "reason": WHY}
+    card = asyncio.run(lab.registry.card("propose_training", asked))
+    assert bool(card.warnings) is warned
+    if warned:
+        assert f"from {changes['episodes']} episodes" in card.warnings[0]
+    told = lab.reply("propose_training", **asked)["result"]
+    assert told.get("warnings", []) == [*card.warnings]
+
+
+def test_going_on_with_a_model_is_not_a_new_one(lab):
+    make_training(RUN)
+    lab.rows.append(row("made", source="sim", episodes=20))
+    asked = {"dataset": "made", "continue_from": RUN, "steps": 9000, "reason": WHY}
+    assert asyncio.run(lab.registry.card("propose_training", asked)).warnings == ()
+
+
 def test_going_on_with_a_training_and_new_data_for_a_model(lab):
     make_training(RUN)
     one = lab.reply("propose_training", continue_from=RUN, steps=60_000, reason=WHY)

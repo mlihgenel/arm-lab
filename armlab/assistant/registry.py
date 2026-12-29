@@ -74,6 +74,13 @@ class Card:
     kind: Literal["training", "episodes", "exam", "scene_change", "experiment"]
     title: str
     body: dict[str, Any]
+    warnings: tuple[str, ...] = ()  # to know before saying yes; no part of what is agreed to
+
+    def same(self, kept: dict[str, Any]) -> bool:
+        """Whether ``kept`` is this card. Another warning does not make it another one."""
+        return {"kind": self.kind, "title": self.title, "body": self.body} == {
+            name: kept.get(name) for name in ("kind", "title", "body")
+        }
 
 
 def has_agreed() -> bool:
@@ -87,9 +94,7 @@ def is_agreed(card: Card | None, *, required: bool = False) -> None:
     agreed = _agreed.get()
     if required and agreed is None:
         raise ToolError("A person needs to keep the scene from the card in the panel.")
-    if agreed is not None and (
-        card is None or asdict(card) != {name: agreed[name] for name in asdict(card)}
-    ):
+    if agreed is not None and (card is None or not card.same(agreed)):
         raise Changed("What this is about was changed meanwhile.")
 
 
@@ -136,6 +141,13 @@ WAITS = {
     "next": "A card with this is in the chat now. Nothing has begun: the person decides on the "
     "card, and you hear of it with their next message. Say in one sentence what the card is for.",
 }
+WARNED = " Then tell each of the warnings in plain words, before they decide."
+
+
+def _waits(card: Card) -> dict[str, Any]:
+    if not card.warnings:
+        return WAITS
+    return {**WAITS, "next": WAITS["next"] + WARNED, "warnings": [*card.warnings]}
 
 
 async def _go_on(tool: Tool) -> None:
@@ -233,7 +245,13 @@ class Registry:
             log.exception("the tool %r of an AI app failed", name)
             return Outcome({"ok": False, "error": FAILED}, FAILED)
         if isinstance(answer, Card):
-            shown = {"ok": True, "result": WAITS, "link": None, "image": None, "images": []}
+            shown = {
+                "ok": True,
+                "result": _waits(answer),
+                "link": None,
+                "image": None,
+                "images": [],
+            }
             return Outcome(shown, _hide(f"card: {answer.title}", places), answer)
         reply = {
             "ok": True,
