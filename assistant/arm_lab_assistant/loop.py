@@ -29,6 +29,10 @@ from arm_lab_assistant.tools import Agent, LabTool  # noqa: E402
 MAX_TOKENS = 8000  # of one answer, with its thinking
 SILENT_S = 60.0
 BYTES_PER_TOKEN = 2  # fewer than any text here has: what is put aside must not be too little
+PATCH, MOST_PATCHES = (
+    28,
+    4784,
+)  # a picture costs one token for each 28x28 pixels, and no more than that
 KINDS = {
     "input": "input_tokens",
     "cache_read": "cache_read_input_tokens",
@@ -57,6 +61,40 @@ def unpack(value: Any) -> Any:
             return base64.b64decode(value["__bytes__"])
         return {key: unpack(item) for key, item in value.items()}
     return [unpack(item) for item in value] if isinstance(value, list) else value
+
+
+def _size(picture: bytes) -> tuple[int, int] | None:
+    """Width and height, as its head says. None: it cannot be read here."""
+    if picture.startswith(b"\x89PNG\r\n\x1a\n") and len(picture) >= 24:
+        return int.from_bytes(picture[16:20]), int.from_bytes(picture[20:24])
+    at = 2 if picture.startswith(b"\xff\xd8") else len(picture)
+    while at + 9 <= len(picture) and picture[at] == 0xFF:
+        kind, length = picture[at + 1], int.from_bytes(picture[at + 2 : at + 4])
+        if 0xC0 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC):
+            return int.from_bytes(picture[at + 7 : at + 9]), int.from_bytes(
+                picture[at + 5 : at + 7]
+            )
+        if length < 2:
+            break
+        at += 2 + length
+    return None
+
+
+def _pictures(content: Any) -> tuple[int, int]:
+    """Of the blocks of a message: the bytes that its pictures take, and the most tokens that they
+    cost. Only where a picture can stand; what the model wrote for a tool is text."""
+    bytes_, tokens = 0, 0
+    for block in content if isinstance(content, list) else []:
+        if block["type"] == "tool_result":
+            inside = _pictures(block["content"])
+            bytes_, tokens = bytes_ + inside[0], tokens + inside[1]
+        elif block["type"] == "image":
+            data, most = block["source"]["data"], MOST_PATCHES
+            if (size := _size(base64.b64decode(data))) is not None and all(size):
+                width, height = (-(-side // PATCH) for side in size)
+                most = min(most, width * height)
+            bytes_, tokens = bytes_ + len(data), tokens + most
+    return bytes_, tokens
 
 
 def _was_refused(response: httpx2.Response) -> bool:
@@ -94,6 +132,8 @@ class Model(AnthropicModel):
         request = super().format_request(*args, **kwargs)
         for tool in request.get("tools") or []:  # Strands adds fields to the schemas
             tool["input_schema"] = self._turn.schemas[tool["name"]]
+        found = [_pictures(message["content"]) for message in request["messages"]]
+        self._turn.pictures = sum(size for size, _ in found), sum(cost for _, cost in found)
         return request
 
     def format_chunk(self, event: dict[str, Any]) -> Any:
@@ -112,6 +152,7 @@ class Turn:
         self._seq = self._requests = 0
         self._answer: asyncio.Future[str | None] | None = None  # to the last request for money
         self._open = False  # what the last request cost is not known yet
+        self.pictures = 0, 0  # of the request that comes now: their bytes and tokens
 
     def number(self) -> int:
         self._seq += 1
@@ -121,7 +162,9 @@ class Turn:
         """Wait until the agent has noted the most that a request of so many bytes can cost: as if
         nothing were kept from before and the answer were the longest."""
         dearest = max(self._prices["input"], self._prices["cache_write"])
-        most = (size / BYTES_PER_TOKEN * dearest + MAX_TOKENS * self._prices["output"]) / 1e6
+        in_bytes, in_tokens = self.pictures
+        tokens = (size - in_bytes) / BYTES_PER_TOKEN + in_tokens
+        most = (tokens * dearest + MAX_TOKENS * self._prices["output"]) / 1e6
         self._requests += 1
         self._open = True
         self._answer = asyncio.get_running_loop().create_future()
