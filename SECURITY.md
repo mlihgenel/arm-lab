@@ -39,7 +39,8 @@ Examples of issues that belong in private security reports:
   100 episodes with one call), or reading folders, destinations or approvals of a job
 - An AI app starting more than one simulated test at a time, choosing test seeds, running a final
   test, or reading raw test seeds or file paths from job or round results
-- An AI app moving a real arm in any way, or the simulated one while no person allows it in the panel
+- An AI app moving, connecting or releasing a real arm in any way (also a real leader of the simulated
+  arm), or doing so with the simulated one while no person allows it in the panel
 - The key of the model provider for the assistant in the panel being told by a route, a log or a chat, or
   accepted over HTTP
 - The assistant in the panel starting what a card asks about without a person who presses it, or something
