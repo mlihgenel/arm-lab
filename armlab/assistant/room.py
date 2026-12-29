@@ -486,6 +486,10 @@ class Room:
         except (OSError, KeyError, ValueError) as exc:  # the watch reads the card
             log.warning("a step was not given back: %s", exc)
 
+    def pressing(self, chat: str, card: str) -> bool:
+        """Whether something is decided about this card just now. Any thread may ask."""
+        return (chat, card) in self._deciding
+
     @contextlib.asynccontextmanager
     async def _one_press(self, chat: str, card: str) -> AsyncIterator[dict[str, Any]]:
         """The card, while nothing else is decided about it."""
@@ -610,7 +614,7 @@ class Room:
     # ------------------------------------------------------------------ what the assistant does
 
     def goes_on(self, turn: Turn) -> bool:
-        return self.turn is turn and not turn.stopping and not turn.over
+        return self.turn is turn and not turn.stopping and not turn.over and not self._stopped(turn)
 
     def enter(self, name: str, arguments: Any, seq: Any, of: Any) -> dict[str, Any] | None:
         """A step of the turn ``of`` begins. None: that turn does not go on."""

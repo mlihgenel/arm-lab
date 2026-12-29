@@ -39,11 +39,14 @@ class Watch:
         download: Callable[[str], str],  # begins the job that brings a model
         scores: Callable[[str], dict[str, tuple[int, int]]],  # of a round
         tried: Callable[[str], int | None],  # places by the job of an exam; None: nobody knows
+        pressing: Callable[[str, str], bool],  # whether a card of a chat is being decided now
+        runs: Callable[[], tuple[list[dict[str, Any]], list[str]]],  # trainings; unreadable ones
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._lab, self._jobs, self._chats, self._clock = experiments, jobs, chats, clock
         self._refresh, self._model_here = refresh, model_here
         self._download, self._scores, self._tried = download, scores, tried
+        self._pressing, self._runs = pressing, runs
         self._closed = False
 
     def close(self) -> None:
@@ -75,27 +78,37 @@ class Watch:
             (one, step)
             for one in rows
             for step in one.steps
-            if step.ended_at is None or _may_come(step)
+            if step.ended_at is None or step.gave_up
         ]
 
     def _card(self, one: Experiment, step: Step) -> None:
         try:
             card = self._chats.read(step.chat or "").cards[step.card or ""]
         except KeyError:  # its chat was deleted: nobody can press it any more
-            if step.state == "asked":
-                self._lab.finish(one.id, step.n, "declined")
-            return  # else it was pressed, and may have been paid for
+            self._lab.finish(one.id, step.n, "declined", only="asked")
+            self._look_for_it(one, step)
+            return
         if card["outcome"] == "started" and card["job"]:
             kind = "training" if step.kind == "training" else "job"
             self._lab.began(one.id, step.n, **{kind: card["job"]})
         elif card["outcome"] == "starting":
             if step.state == "asked":  # the agent ended just then
                 self._lab.began(one.id, step.n)
-        elif card["outcome"] is None:
-            if step.state == "running":
-                self._lab.unpaid(one.id, card["id"])
+            self._look_for_it(one, step)
         elif card["outcome"] in ("declined", "changed"):
             self._lab.finish(one.id, step.n, "declined")
+
+    def _look_for_it(self, one: Experiment, step: Step) -> None:
+        """Its card was pressed, and does not say what came of it: the agent ended just then, or
+        its chat was deleted. The record of a training is written before it is paid for."""
+        if step.kind != "training" or self._pressing(step.chat or "", step.card or ""):
+            return
+        runs, broken = self._runs()
+        found = next((run for run in runs if run.get("card") == step.card), None)
+        if found is not None:
+            self._lab.began(one.id, step.n, training=found["id"])
+        elif not broken:
+            self._lab.finish(one.id, step.n, "failed", result={"training": None, "model": None})
 
     def _job(self, one: Experiment, step: Step) -> None:
         if step.job is None:
@@ -104,8 +117,6 @@ class Watch:
                 if step.ended_at is None and self._clock() - step.began_at > BEGINS_S:
                     self._lab.finish(one.id, step.n, "failed", result={"job": None})
                 return
-            if step.ended_at is not None:
-                self._lab.revive(one.id, step.n, found["id"])
             self._lab.began(one.id, step.n, job=found["id"])
         else:
             try:
@@ -127,6 +138,8 @@ class Watch:
             result |= self._round(came.get("round"))
         elif step.kind in ("exam", "final_exam"):
             result["tried"] = self._tried(found["id"])
+        if self._closed:
+            return
         how = "done" if done else "failed"
         self._lab.finish(one.id, step.n, how, made=made, result=result)
 
@@ -153,10 +166,13 @@ class Watch:
             return
         result = {"training": run["state"], "model": name}
         if run["output_state"] == "verified":
-            if self._model_here(run):
+            here = self._model_here(run)
+            jobs = [job for job in self._jobs.list() if _brings(job, name)]
+            if self._closed:
+                return
+            if here:
                 self._lab.finish(one.id, step.n, "done", result=result)
                 return
-            jobs = [job for job in self._jobs.list() if _brings(job, name)]
             if any(job["state"] in ACTIVE for job in jobs):
                 return
             if len(jobs) < DOWNLOADS:
@@ -166,11 +182,6 @@ class Watch:
                     log.warning("a model could not be downloaded: %s", type(exc).__name__)
                 return
         self._lab.finish(one.id, step.n, "failed", result=result | {"model": None})
-
-
-def _may_come(step: Step) -> bool:
-    """It was given up because its job was never seen."""
-    return step.state == "failed" and step.job is None and step.result == {"job": None}
 
 
 def _belongs(job: dict[str, Any], one: Experiment, step: Step) -> bool:
@@ -194,16 +205,19 @@ def tried_of(job: str) -> int | None:
     return len(evaluation.counted(found))
 
 
-def watching(lab: Experiments, jobs: JobManager, chats: Chats) -> Watch:
+def watching(lab: Experiments, jobs: JobManager, room: Room) -> Watch:
+    trainings = training.RunStore()
     return Watch(
         lab,
         jobs.store,
-        chats,
+        room.chats,
         refresh=trainruns.refresh,
         model_here=lambda run: modelload.here(run) is not None,
         download=lambda run_id: modelload.download(jobs, run_id),
         scores=lambda name: scores_of(name),
         tried=tried_of,
+        pressing=room.pressing,
+        runs=lambda: (trainings.list(), trainings.unreadable()),
     )
 
 
@@ -220,20 +234,28 @@ async def go_on(watch: Watch, lab: Experiments, room: Room, url: Callable[[], st
 
     halts = room.halts()
 
-    async def wake() -> None:
+    def halt() -> None:
+        """A person stopped all while nobody was at work."""
         nonlocal halts
-        if (now := room.halts()) != halts:  # a person stopped all while nobody was at work
-            why = "estop" if now[0] != halts[0] else "stopped"
-            await asyncio.to_thread(lab.halt, why)
+        if (now := room.halts()) != halts:
+            lab.halt("estop" if now[0] != halts[0] else "stopped")
             halts = now
+
+    async def wake() -> None:
+        if room.halts() != halts:
+            await asyncio.to_thread(halt)
         address = url()
         if address is None or not room.free:
             return
-        if (name := await asyncio.to_thread(lab.to_wake)) is not None:
+        name = await asyncio.to_thread(lab.to_wake)
+        if name is not None and room.halts() == halts:  # else the next look comes first to that
             await room.wake(name, address)
 
-    await asyncio.gather(
-        again(JOBS_S, lambda: asyncio.to_thread(watch.jobs)),
-        again(TRAININGS_S, lambda: asyncio.to_thread(watch.trainings)),
-        again(WAKES_S, wake),
-    )
+    try:
+        await asyncio.gather(
+            again(JOBS_S, lambda: asyncio.to_thread(watch.jobs)),
+            again(TRAININGS_S, lambda: asyncio.to_thread(watch.trainings)),
+            again(WAKES_S, wake),
+        )
+    finally:  # an E-STOP and then the end of the agent: the next one must not go on
+        halt()

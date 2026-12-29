@@ -1791,7 +1791,9 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
 
         def start() -> dict:
             path = dataset_path(body)
-            run = trainruns.start(path, body["options"], approval, body.get("parent"))
+            run = trainruns.start(
+                path, body["options"], approval, body.get("parent"), card and card["id"]
+            )
             log.info("training %s started: %s", run["id"], run["state"])
             made["run"] = run["id"]
             return {"run": trainruns.public(run)}

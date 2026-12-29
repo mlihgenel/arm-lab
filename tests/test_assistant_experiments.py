@@ -626,7 +626,7 @@ def test_an_exam_that_comes_late_does_not_change_the_model_of_the_last_one(lab):
     late = begin(lab, one, "exam")
     lab.finish(one, late, "failed", result={"job": None})
     n = begin(lab, one, "final_exam")
-    lab.revive(one, late, "j9")
+    lab.began(one, late, job="j9")
     lab.finish(one, late, "done", result={"round": "r2", "scores": {OLD: [15, 20], NEW: [20, 20]}})
     lab.finish(one, n, "done", result={"round": "r3", "scores": {OLD: [45, 50]}})
     assert (lab.get(one).end, lab.get(one).best.model) == ("reached", OLD)
@@ -644,14 +644,16 @@ def test_a_training_is_paid_for_only_as_a_step_that_waits(lab):
     lab.pay(one, "c1")
     now = lab.get(one)
     assert (now.steps[0].state, now.state, now.left()["trainings"]) == ("running", "waiting_job", 2)
-    with pytest.raises(NotNow):
-        lab.pay(one, "c1")
+    lab.pay(one, "c1")  # the agent ended before the card said so; the card lets nobody pay twice
+    assert lab.get(one).left()["trainings"] == 2
     lab.unpaid(one, "c1")  # surely nothing began
     assert (lab.get(one).steps[0].state, lab.get(one).left()["trainings"]) == ("asked", 3)
     lab.pay(one, "c1")
     lab.began(one, n, training="r1")
     lab.unpaid(one, "c1")
     assert lab.get(one).steps[0].state == "running"
+    with pytest.raises(NotNow):
+        lab.pay(one, "c1")
 
 
 def test_no_training_is_paid_for_after_a_pause_the_last_day_or_the_end(lab, clock):
@@ -676,11 +678,11 @@ def test_a_job_that_was_given_up_and_comes_after_all_counts(lab):
     n = begin(lab, one)
     lab.finish(one, n, "failed", result={"job": None})
     assert lab.get(one).left()["episodes"] == 0  # nobody knows that it will never begin
-    lab.revive(one, n, "j1")
+    lab.began(one, n, job="j1")
     step = lab.get(one).steps[0]
     assert (step.state, step.job, step.ended_at, step.result) == ("running", "j1", None, None)
     assert lab.finish(one, n, "done", made=40)
-    lab.revive(one, n, "j1")
+    lab.began(one, n, job="j1")
     assert lab.get(one).steps[0].state == "done"
 
 
@@ -752,6 +754,9 @@ def test_a_damaged_record_stands_in_the_way_until_a_person_puts_it_aside(lab):
         plan(lab)
     lab.put_aside(one)
     assert lab.all() == ([], []) and [f.read_text() for f in lab.folder.glob("*.damaged")] == ["{"]
+    file.write_text("[")
+    lab.put_aside(one)  # in the same second: the first one is not written over
+    assert sorted(f.read_text() for f in lab.folder.glob("*.damaged")) == ["[", "{"]
     going(lab)
     with pytest.raises(NotNow):
         lab.put_aside(lab.current().id)  # one that can be read is ended, not hidden
@@ -775,3 +780,24 @@ def test_numbers_that_cannot_be_are_damage(lab, change):
     file.write_text(json.dumps(json.loads(file.read_text()) | change))
     with pytest.raises(ValueError):
         lab.get(one)
+
+
+def test_only_the_training_of_this_card_is_paid_for(lab):
+    one = going(lab)
+    lab.finish(one, asked(lab, one, "c1"), "declined")
+    asked(lab, one, "c2")
+    with pytest.raises(NotNow):
+        lab.pay(one, "c1")
+    with pytest.raises(NotNow):
+        lab.pay(one, "c3")
+    lab.pay(one, "c2")
+    assert [step.state for step in lab.get(one).steps] == ["declined", "running"]
+
+
+def test_a_job_that_was_there_and_is_gone_is_over(lab):
+    one = going(lab)
+    n = begin(lab, one)
+    lab.began(one, n, job="j1")
+    lab.finish(one, n, "failed", result={"job": None})
+    lab.began(one, n, job="j1")
+    assert lab.get(one).steps[0].state == "failed"

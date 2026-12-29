@@ -153,9 +153,11 @@ def paid(lab, monkeypatch):
         fails = None
 
     made = Paid()
+    made.cards = []
 
-    def start(path, options, approval, parent=None):
+    def start(path, options, approval, parent=None, card=None):
         made.append(parent or path.name)
+        made.cards.append(card)
         if made.fails is not None:
             raise made.fails
         return make_training(f"{len(made):012x}")
@@ -806,3 +808,10 @@ def test_an_ai_app_is_not_made_to_wait(lab, arm):
     began = time.monotonic()
     httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body, trust_env=False)
     assert time.monotonic() - began < 2 and arm.moved == 1
+
+
+def test_the_training_says_which_card_it_is_of(lab, paid):
+    """So that it is found again when the agent ends before the card says so."""
+    chat, card = of_pens(lab)
+    assert pay(lab, chat, card).status_code == 202
+    assert paid.cards == [card["id"]]

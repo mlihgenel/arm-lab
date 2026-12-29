@@ -11,6 +11,7 @@ import contextlib
 import json
 import logging
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -110,6 +111,16 @@ class Step(_Strict):
     training: str | None = None
     result: dict[str, Any] | None = None  # by the code
     why: Words | None = None  # by the app
+
+    @property
+    def gave_up(self) -> bool:
+        """Its job was never seen. It may come yet."""
+        return self.state == "failed" and self.job is None and self.result == {"job": None}
+
+    @property
+    def unpaid(self) -> bool:
+        """As far as it is known here; its card says more."""
+        return self.state in ("asked", "running") and self.training is None
 
 
 class Note(_Strict):
@@ -260,7 +271,9 @@ class Experiments:
                 self.get(name)
             except (ValueError, RecursionError):
                 file = self._file(name)
-                file.replace(file.with_suffix(f".{int(self._clock())}.damaged"))
+                file.replace(
+                    file.with_suffix(f".{int(self._clock())}-{secrets.token_hex(3)}.damaged")
+                )
                 return
         raise NotNow("This record can be read. End the experiment instead.")
 
@@ -361,6 +374,8 @@ class Experiments:
             raise ValueError("not a link of a step")
         with self._change(name) as one:
             step = self._step(one, n)
+            if "job" in links and step.gave_up:  # it is there after all
+                step.ended_at, step.result = None, None
             if step.ended_at is None:
                 step.state = "running"
             for key, value in links.items():
@@ -368,12 +383,13 @@ class Experiments:
 
     def pay(self, name: str, card: str) -> None:
         """Just before the training of this card is paid for. From here on it counts as begun,
-        until ``unpaid`` says that it surely was not. NotNow: it must not begin."""
+        until ``unpaid``. NotNow: it must not begin. That nobody pays twice with one card is up
+        to the card: a step that was put aside before the agent ended can be paid for after it."""
         late = False
         with self._change(name) as one:
             self._may_go_on(one)
-            step = next((s for s in one.steps if s.card == card and s.state == "asked"), None)
-            if step is None or step.kind != "training":
+            step = next((s for s in one.steps if s.card == card), None)
+            if step is None or step.kind != "training" or not step.unpaid:
                 raise NotNow(NO_STEP)
             if late := self._is_late(one):
                 one.paused = "limit"
@@ -383,17 +399,11 @@ class Experiments:
             raise NotNow(LATE)
 
     def unpaid(self, name: str, card: str) -> None:
+        """Only for who called ``pay``, and knows that nothing began."""
         with self._change(name) as one:
             for step in one.steps:
                 if step.card == card and step.state == "running" and step.training is None:
                     step.state = "asked"
-
-    def revive(self, name: str, n: int, job: str) -> None:
-        """The job of a step that was given up is there after all."""
-        with self._change(name) as one:
-            step = self._step(one, n)
-            if step.state == "failed" and step.job is None:
-                step.state, step.job, step.ended_at, step.result = "running", job, None, None
 
     def drop(self, name: str, n: int) -> None:
         """Its work could not even be asked for: as if it had not been tried."""
@@ -408,11 +418,13 @@ class Experiments:
         *,
         made: int | None = None,
         result: dict[str, Any] | None = None,
+        only: Literal["asked"] | None = None,
     ) -> bool:
-        """False: that was known already. An exam says ``result["scores"]``."""
+        """False: that was known already, or it is not ``only`` asked for any more. An exam
+        says ``result["scores"]``."""
         with self._change(name) as one:
             step = self._step(one, n)
-            if step.ended_at is not None:
+            if step.ended_at is not None or only not in (None, step.state):
                 return False
             step.state, step.ended_at = how, self._clock()
             step.made, step.result = made, result

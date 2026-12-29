@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from armlab.assistant import watch
@@ -28,6 +30,7 @@ class World:
         self.jobs, self.chats = Store(folder / "jobs"), Chats(folder / "chats")
         self.runs, self.asked, self.downloads = {}, [], []
         self.here, self.scores, self.tried = set(), {}, 3
+        self.pressing, self.records = set(), ([], [])
         self.restart()
 
     def restart(self):
@@ -41,6 +44,8 @@ class World:
             download=self.download,
             scores=lambda name: self.scores[name],
             tried=lambda job: self.tried,
+            pressing=lambda chat, card: (chat, card) in self.pressing,
+            runs=lambda: self.records,
             clock=self.clock,
         )
 
@@ -216,6 +221,7 @@ def test_a_card_that_waits(world):
     chat = card(world, one)
     world.watch.jobs()
     assert world.lab.get(one).state == "waiting_person"
+    world.pressing.add((chat, "c1"))
     world.chats.decided(chat, "c1", "starting")  # nobody can tell yet whether it was paid
     world.watch.jobs()
     assert world.lab.get(one).state == "waiting_job"
@@ -229,6 +235,7 @@ def test_a_card_that_waits(world):
 def test_what_became_of_a_card_is_known_later(world):
     one = world.going()
     chat = card(world, one)
+    world.pressing.add((chat, "c1"))
     world.chats.decided(chat, "c1", "starting")
     world.watch.jobs()
     world.chats.decided(chat, "c1", "started", "run1", was="starting")
@@ -236,15 +243,67 @@ def test_what_became_of_a_card_is_known_later(world):
     assert (world.last(one).state, world.last(one).training) == ("running", "run1")
 
 
-def test_a_card_that_began_nothing_after_all_waits_again(world):
+def test_the_watch_never_gives_a_paid_training_back(world):
+    """The card says nothing for a moment after the experiment put the training aside."""
     one = world.going()
     chat = card(world, one)
+    world.pressing.add((chat, "c1"))
+    world.lab.pay(one, "c1")
+    world.watch.jobs()
+    assert world.lab.get(one).left()["trainings"] == 2
     world.chats.decided(chat, "c1", "starting")
+    world.chats.decided(chat, "c1", "started", "run1", was="starting")
+    world.pressing.clear()
+    world.chats.delete(chat)
+    world.records = ([{"id": "run1", "card": "c1"}], [])
     world.watch.jobs()
-    world.chats.decided(chat, "c1", None, was="starting")
+    assert (world.last(one).state, world.last(one).training) == ("running", "run1")
+    assert world.lab.get(one).left()["trainings"] == 2
+
+
+def test_a_chat_that_is_deleted_after_the_payment_does_not_decline_it(world, monkeypatch):
+    one = world.going()
+    chat = card(world, one)
+    before = world.watch._open()  # how it was when the look began
+    world.pressing.add((chat, "c1"))
+    world.lab.pay(one, "c1")
+    world.chats.delete(chat)
+    monkeypatch.setattr(world.watch, "_open", lambda: before)
     world.watch.jobs()
-    assert world.lab.get(one).state == "waiting_person"
-    assert world.lab.get(one).left()["trainings"] == 3
+    assert world.last(one).state == "running"
+    assert world.lab.get(one).left()["trainings"] == 2
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_training_that_was_started_just_before_a_crash_is_found_by_its_card(world, deleted):
+    one = world.going()
+    chat = card(world, one)
+    world.lab.pay(one, "c1")
+    world.chats.decided(chat, "c1", "starting")
+    if deleted:
+        world.chats.delete(chat)
+    world.records = ([{"id": "old", "card": None}, {"id": "run7", "card": "c1"}, {"id": "x"}], [])
+    world.watch.jobs()
+    assert (world.last(one).state, world.last(one).training) == ("running", "run7")
+
+
+def test_a_training_of_which_there_is_no_record_does_not_hold_the_experiment_up(world):
+    """Its record is written before anything is paid for. The training counts all the same."""
+    one = world.going()
+    chat = card(world, one)
+    world.lab.pay(one, "c1")
+    world.chats.decided(chat, "c1", "starting")
+    world.pressing.add((chat, "c1"))
+    world.watch.jobs()
+    assert world.last(one).state == "running"  # it is being started
+    world.pressing.clear()
+    world.records = ([], ["damaged"])
+    world.watch.jobs()
+    assert world.last(one).state == "running"  # that one may be it
+    world.records = ([], [])
+    world.watch.jobs()
+    assert world.last(one).state == "failed"
+    assert world.lab.get(one).left()["trainings"] == 2
 
 
 @pytest.mark.parametrize("outcome", ["declined", "changed"])
@@ -385,3 +444,83 @@ def test_after_the_agent_closed_nothing_is_begun_or_noted(world):
     world.watch.trainings()
     world.watch.jobs()
     assert world.asked == ["t9"]
+
+
+def test_a_model_is_not_downloaded_after_the_agent_closed(world):
+    one = training(world)
+    world.runs["t9"] = {"id": "t9", "state": "done", "output_state": "verified"}
+
+    def closes(run):  # it looks at the disk while the agent ends
+        world.watch.close()
+        return False
+
+    world.watch._model_here = closes
+    world.watch.trainings()
+    assert world.downloads == [] and world.last(one).state == "running"
+
+
+def test_a_job_that_was_told_late_is_followed_to_its_end(world):
+    """The tool itself names the job after the watch had given it up."""
+    one = world.going()
+    n = world.step(one)
+    world.clock.now += watch.BEGINS_S + 1
+    world.watch.jobs()
+    job = world.job(one, n)
+    world.lab.began(one, n, job=job["id"])
+    assert world.last(one).state == "running"
+    world.ends(job, "done", {"episodes": 10})
+    world.watch.jobs()
+    assert (world.last(one).state, world.last(one).made) == ("done", 10)
+
+
+# ------------------------------------------------------------------ stops
+
+
+class Quiet:
+    """A room and a record of which only the order counts."""
+
+    def __init__(self):
+        self.now, self.free, self.did = (0, 0), True, []
+
+    def halts(self):
+        return self.now
+
+    def halt(self, why):
+        self.did.append(why)
+
+    def to_wake(self):
+        self.now = (self.now[0] + (not self.did), 0)  # an E-STOP while it reads the disk
+        return "one"
+
+    async def wake(self, name, url):
+        self.did.append(name)
+
+
+def test_an_e_stop_just_before_a_wake_comes_first(world, monkeypatch):
+    monkeypatch.setattr(watch, "WAKES_S", 0.01)
+    both = Quiet()
+
+    async def some_time():
+        going = asyncio.create_task(watch.go_on(world.watch, both, both, lambda: "url"))
+        while len(both.did) < 2:
+            await asyncio.sleep(0.005)
+        going.cancel()
+
+    asyncio.run(asyncio.wait_for(some_time(), 5))
+    assert both.did[:2] == ["estop", "one"]
+
+
+def test_an_e_stop_just_before_the_agent_ends_is_kept(world, monkeypatch):
+    monkeypatch.setattr(watch, "WAKES_S", 60)
+    both = Quiet()
+    both.free = False
+
+    async def some_time():
+        going = asyncio.create_task(watch.go_on(world.watch, both, both, lambda: "url"))
+        await asyncio.sleep(0.05)
+        both.now = (1, 0)
+        going.cancel()
+        await asyncio.wait({going})
+
+    asyncio.run(some_time())
+    assert both.did == ["estop"]

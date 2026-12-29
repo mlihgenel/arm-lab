@@ -177,7 +177,7 @@ class Assistant:
         """In the event loop, once: from now on experiments go on by themselves."""
         if self._jobs is None:
             return
-        watch = self._watch = watching(self.experiments, self._jobs, self.room.chats)
+        watch = self._watch = watching(self.experiments, self._jobs, self.room)
 
         def url() -> str | None:
             return None if self.port is None else f"http://127.0.0.1:{self.port}"
@@ -188,6 +188,7 @@ class Assistant:
         if self._watch is not None and self._watching is not None:
             self._watch.close()
             self._watching.cancel()
+            await asyncio.wait({self._watching})
         await self.room.close()
         for check in self._checks:
             check.close()
