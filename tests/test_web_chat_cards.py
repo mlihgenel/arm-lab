@@ -192,10 +192,10 @@ def test_two_approvals_at_once_pay_once(lab, paid, monkeypatch):
     chat, card = of_pens(lab)
     began, go_on, start = threading.Event(), threading.Event(), trainruns.start
 
-    def slow(*args):
+    def slow(*args, **fields):
         began.set()
         go_on.wait(8)
-        return start(*args)
+        return start(*args, **fields)
 
     monkeypatch.setattr(trainruns, "start", slow)
     codes = []

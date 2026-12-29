@@ -185,10 +185,11 @@ class Assistant:
         self._watching = asyncio.create_task(go_on(watch, self.experiments, self.room, url))
 
     async def close(self) -> None:
-        if self._watch is not None and self._watching is not None:
+        watching, self._watching = self._watching, None
+        if self._watch is not None and watching is not None:
             self._watch.close()
-            self._watching.cancel()
-            await asyncio.wait({self._watching})
+            watching.cancel()
+            await asyncio.wait({watching})
         await self.room.close()
         for check in self._checks:
             check.close()

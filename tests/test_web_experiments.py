@@ -403,7 +403,7 @@ def test_a_training_that_surely_did_not_begin_can_be_tried_again(lab, paid, monk
 
     start = trainruns.start
 
-    def refuse(*args):
+    def refuse(*args, **fields):
         raise ValueError("The price changed.")
 
     monkeypatch.setattr(trainruns, "start", refuse)
@@ -478,10 +478,10 @@ def test_two_panels_on_one_computer_pay_for_a_card_once(lab, place, paid, monkey
     try:
         start, reached, goes = trainruns.start, threading.Event(), threading.Event()
 
-        def slow(*args):
+        def slow(*args, **fields):
             reached.set()
             assert goes.wait(10)
-            return start(*args)
+            return start(*args, **fields)
 
         monkeypatch.setattr(trainruns, "start", slow)
         replies = []
