@@ -402,8 +402,16 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         shown = []
         scene_ids: dict[str, str | None] = {}
         for run in runs[:MOST_TRAININGS]:
-            scene, changed = modelload.training_scene(run, rows, scene_ids)
-            shown.append({**_training(run), "scene": scene, "scene_changed": changed})
+            learned = modelload.training_scene(run, rows, scene_ids)
+            shown.append(
+                {
+                    **_training(run),
+                    "scene": learned.scene,
+                    "scene_changed": learned.changed,
+                    "what_changed": learned.what,
+                    "gripper_turn": modelload.gripper_turn(run, rows),
+                }
+            )
         unread = len(store.unreadable())  # a paid job may be behind each
         answer = {"total": len(runs), "unreadable": unread, "trainings": shown}
         return Answer(answer, "/#/training")

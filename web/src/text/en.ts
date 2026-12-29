@@ -208,6 +208,7 @@ export const text = {
     downloadFailed: (why: string) => `The download did not finish: ${why || "it stopped unexpectedly"}`, failed: (why: string) => `The model stopped: ${why}`,
     calibration: "The follower was calibrated again after these recordings, so the model would aim at the wrong places. Record and train again with this calibration.",
     camera: "A camera sends no pictures. Check its cable.",
+    turned: (then: number, now: number) => `This model learned with the gripper turned ${then}°, and now it is turned ${now}°. Its camera turns with it, so the model sees everything turned and misses.`, turnIt: (turn: number) => `Turn it to ${turn}°`,
     unchecked: "The recordings do not say how the arm was calibrated. If it was calibrated since, the model aims at the wrong places.",
     safeTitle: "Is the space around the arm free?", safe: "The arm will move by itself. Keep the space around it free and the power plug in reach.", safeYes: "Yes, move the arm",
     ended: {

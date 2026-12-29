@@ -107,6 +107,7 @@ def every_command(rig):
         (C.DISCONNECT, {}),
         (C.SIM_SCENE, {"scene": "pencil"}),
         (C.SIM_RESET, {}),
+        (C.SIM_GRIPPER, {"turn": 90}),
         (C.REST_GO, {}),
         (C.SIM_PLAY, {"plan": plan(rig)}),
         (C.REPLAY_HOME, {"replay": episode}),

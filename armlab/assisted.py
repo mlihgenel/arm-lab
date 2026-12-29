@@ -20,6 +20,7 @@ COMMANDS = frozenset(
         C.DISCONNECT,
         C.SIM_SCENE,
         C.SIM_RESET,
+        C.SIM_GRIPPER,
         C.REST_GO,
         C.SIM_PLAY,
         C.REPLAY_HOME,

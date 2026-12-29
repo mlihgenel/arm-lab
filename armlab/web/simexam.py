@@ -167,6 +167,23 @@ def _training_exam_seeds(
     return counts
 
 
+def _gripper_turn(runtime: AgentRuntime, models: Sequence[str]) -> int | None:
+    """As the models learned it; None: nobody knows. A model that sees everything turned fails
+    for no reason of its own, and every model of a round gets the same table."""
+    known = modelload.trained()
+    try:
+        rows = runtime.datasets()
+    except (RuntimeConflict, OSError, RuntimeError):
+        rows = []
+    runs = [known[mid] for mid in models if isinstance(mid, str) and mid in known]
+    turns = {modelload.gripper_turn(run, rows) for run in runs} - {None}
+    if len(turns) > 1:
+        raise Refused(
+            "These models learned with the gripper turned differently. Test them one at a time."
+        )
+    return turns.pop() if turns else None
+
+
 def start(
     runtime: AgentRuntime,
     jobs: JobManager,
@@ -204,6 +221,7 @@ def start(
     chosen_seconds = _default_seconds(matched) if seconds is None else seconds
     chosen_look = sim_exam.DEFAULT_LOOK_S if look_every_s is None else look_every_s
     seen_seeds = _training_exam_seeds(models, matched)
+    learned = _gripper_turn(runtime, models)
     with runtime.operation() as worker:
         device = getattr(worker, "device", None)
         if device is None:
@@ -223,7 +241,7 @@ def start(
             seconds=chosen_seconds,
             look_every_s=chosen_look,
             final=final,
-            gripper_turn=turn["gripper_turn"],
+            gripper_turn=turn["gripper_turn"] if learned is None else learned,
             port=port,
             safety=safety,
             training_exam_seeds=seen_seeds,

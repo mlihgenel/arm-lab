@@ -8,15 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from armlab import episodes, evaluation, hfjobs, policymodels, training, trainruns
+from armlab import episodes, evaluation, hfjobs, modelload, policymodels, training, trainruns
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import data
 from armlab.assistant.keys import Key
 from armlab.assistant.registry import Registry
+from armlab.assistant.scenes import EXAMPLE
 from armlab.jobs import Store
 from armlab.jobs.manager import JobManager
 from armlab.protocol import StatusSnapshot
 from armlab.recording import list_datasets, read_sidecar, write_sidecar
+from armlab.sim import scenebuild, scenefile
 from armlab.web.mergecheck import MergeCheck
 from armlab.worker import Worker
 from tests.episode_fixture import make_dataset
@@ -247,7 +249,7 @@ def test_a_training_has_exactly_these_fields(lab, offline):
     assert row.keys() == set(
         "id dataset state message step steps started_from hours hours_left cost_usd most_usd "
         "late loss loss_step loss_broken model created_at finished_at checked_at not_checked "
-        "from_another_computer scene scene_changed".split()
+        "from_another_computer scene scene_changed what_changed gripper_turn".split()
     )
     assert (row["dataset"], row["state"], row["step"], row["steps"]) == (
         "pencil",
@@ -540,6 +542,55 @@ def test_training_scene_not_changed_or_dataset_deleted(lab, offline):
     shutil.rmtree(set_path)
     (row,) = lab.ask("training_list")["trainings"]
     assert row["scene"] is None and row["scene_changed"] is None
+
+
+def test_what_changed_in_a_scene_since_the_training(lab, offline):
+    from armlab.sim.scenestore import SceneStore
+
+    file = scenefile.validate(EXAMPLE)
+    SceneStore().save("desk", file, None)
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    recorded = scenefile.content(file) | {"title": "Another title"}
+
+    def row(**sim):
+        note_in(lab.sets / "pencil", source="sim", sim={"scene": "desk", "scene_id": "old", **sim})
+        return lab.ask("training_list")["trainings"][0]
+
+    assert row(file=recorded)["what_changed"] == modelload.PHYSICS  # a title is not seen
+    recorded["table"] = {**recorded["table"], "size": [0.7, 0.7]}
+    assert row(file=recorded)["what_changed"] == modelload.TABLE
+    assert row(file={"version": 99})["what_changed"] is None  # changed, but nobody can say what
+    assert row()["what_changed"] is None
+    same = scenebuild.UserTable(SceneStore().get("desk")).scene_id()
+    found = row(file=recorded, scene_id=same)
+    assert found["scene_changed"] is False and found["what_changed"] is None
+
+
+def test_a_built_in_scene_changes_only_with_arm_lab(lab, offline):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil", "scene_id": "old"})
+    assert lab.ask("training_list")["trainings"][0]["what_changed"] == modelload.PHYSICS
+
+
+def test_the_turn_of_the_gripper_that_a_model_learned(lab, offline, monkeypatch):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil", "gripper_turn": 270})
+    run = training.RunStore().get(A)
+    rows = lab.runtime.datasets()
+    assert modelload.gripper_turn(run, rows) == 270  # downloaded before this was noted, or not yet
+    assert lab.ask("training_list")["trainings"][0]["gripper_turn"] == 270
+    noted = {"revision": run["output_revision"], "gripper_turn": 90}
+    monkeypatch.setattr(policymodels, "read", lambda run_id: noted)
+    assert modelload.gripper_turn(run, rows) == 90  # of the very data it learned from
+    noted["gripper_turn"] = None
+    assert modelload.gripper_turn(run, rows) is None
+    noted["gripper_turn"] = "90"
+    assert modelload.gripper_turn(run, rows) is None
+    del noted["gripper_turn"]
+    assert modelload.gripper_turn(run, []) is None
 
 
 def test_new_dataset_with_same_name_does_not_identify_training_scene(lab, offline):

@@ -99,7 +99,7 @@ export const chatText = {
   setup: {
     not_installed: { title: "The assistant is not installed", text: "Run this in a terminal on the computer of the arm. Or connect your own Claude or Codex, at no extra cost." },
     no_key: { title: "No key for Anthropic was found", text: "Run this in a terminal on the computer of the arm. It asks for the key there; this panel never does." },
-    command: "armlab assistant setup", app: "Connect an AI app",
+    command: "armlab assistant setup", newKey: "armlab assistant setup --new-key", app: "Connect an AI app",
   },
   viewer: { title: "Another tab has control", text: "You can read here. Take control to write.", take: "Take control" },
   list: { title: "Earlier chats", empty: "No chats yet.", remove: (title: string) => `Delete “${title}”`, sure: "Delete this chat?", gone: "What it started stays: datasets, trainings and scenes.", yes: "Delete", cancel: "Cancel", close: "Close", failed: "The list could not be read." },
