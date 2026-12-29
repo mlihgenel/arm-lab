@@ -1,5 +1,6 @@
 import { Square } from "lucide-react";
 import { useState } from "react";
+import { AskAbout } from "../../chat/AskAbout";
 import { useSession } from "../../state/panel";
 import { isActive, readLog, stopTraining, useReadMetrics, useTraining, type Metrics, type Run } from "../../state/training";
 import { health, isModel, noteOf, originOf, problemOf, progressOf, recentTime, shareOf } from "../../state/trainingRules";
@@ -36,6 +37,7 @@ export function RunDetail({ run }: { run: Run }) {
     <article className={css.panel}>
       <header className={css.line}>
         <h2>{run.dataset}</h2><StatusDot tone={how.tone} label={words.states[run.state] ?? run.state} />
+        <AskAbout message={text.chat.about.training(run.dataset ?? run.output)} />
         {canStop && <span className={css.end}><Button variant="danger" size="s" icon={Square} why={operator ? undefined : words.viewOnly} tucked onClick={() => setAsking(true)}>{words.stop}</Button></span>}
       </header>
       {how.bar ? <Progress value={how.value} label={how.text} /> : <p className={css.big}>{how.text}</p>}

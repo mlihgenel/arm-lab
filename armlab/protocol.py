@@ -106,6 +106,18 @@ class Ack(BaseModel):
     t: float = Field(default_factory=time.time)
 
 
+class ReleasedForUndo(Ack):
+    """Internal reply: the simulated arm had its leader when it was released for undo."""
+
+    leader_connected: bool
+
+
+class RestoredScene(Ack):
+    """Internal reply: the previous scene is in memory, but its setting may not be saved."""
+
+    warning: str | None = None
+
+
 class ErrorMsg(BaseModel):
     type: Literal["error"] = "error"
     v: int = SCHEMA_VERSION
@@ -217,6 +229,7 @@ class ModelStatus(BaseModel):
     attempt_trial: str | None = None
     attempt_seed: int | None = None  # where the simulated objects were
     attempt_by: str | None = None  # the AI app that asked for it; None: a person did
+    attempt_trying: bool = False  # true when the run started on a temporary simulated table
 
 
 class ReplayStatus(BaseModel):
@@ -308,6 +321,7 @@ class SwitchStatus(BaseModel):
     step: Literal["stopping", "parking", "releasing", "starting", "connecting", "done", "failed"]
     message: str | None = None  # why it failed
     scene: str | None = None  # the arm stays the simulated one and gets this scene
+    temporary: bool = False  # a checked copy will be on the table
 
 
 class StatusSnapshot(BaseModel):
@@ -325,6 +339,9 @@ class StatusSnapshot(BaseModel):
     sim_gripper_turn: int | None = None  # degrees; None with a real arm
     sim_scene: str | None = None  # "cube", "pencil" or a scene of the user; None with a real arm
     sim_scene_revision: str | None = None  # version of the user's scene that is used
+    sim_scene_trying: bool = False
+    sim_scene_previous: str | None = None
+    sim_scene_undo: str | None = None
     # Whether the simulated object is in its place now; None with a real arm or when not known
     sim_success: bool | None = None
     sim_scene_id: str | None = None  # changes with everything that is in the scene

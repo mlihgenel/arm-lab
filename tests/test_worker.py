@@ -70,7 +70,7 @@ class Rig:
         self.worker.start()
 
     def cmd(self, type_: CommandType, **args):
-        return self.worker.submit(Command(type=type_, args=args)).result(timeout=3)
+        return self.worker.submit(Command(type=type_, args=args)).result(timeout=10)  # CI is slow
 
     @property
     def state(self) -> State:

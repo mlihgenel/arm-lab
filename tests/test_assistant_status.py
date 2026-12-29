@@ -157,10 +157,13 @@ def test_the_tools_are_exactly_these():
     """A new tool is a decision: what it opens is written in SECURITY.md."""
     runtime = AgentRuntime(FakeWorker())
     box = Proposals(paths.state_dir() / "proposals.json", runtime)
+    from armlab.assistant.experiments import Experiments
     from armlab.stills import Stills
 
     tools = assistant.make_tools(
-        runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box, Stills(lambda: False)
+        *(runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box, Stills(lambda: False)),
+        SceneCheck(),
+        Experiments(paths.state_dir() / "experiments"),
     )
     assert {(tool.name, tool.access) for tool in tools} == {
         ("arm_status", "look"),
@@ -172,6 +175,10 @@ def test_the_tools_are_exactly_these():
         ("scene_check", "look"),
         ("scene_save", "act"),
         ("sim_scene_now", "look"),
+        ("sim_connect", "act"),
+        ("sim_use_scene", "act"),
+        ("sim_try_scene", "act"),
+        ("sim_put_back", "act"),
         ("sim_reset", "act"),
         ("sim_home", "act"),
         ("sim_pick_place", "act"),
@@ -179,8 +186,12 @@ def test_the_tools_are_exactly_these():
         ("sim_run_model", "act"),
         ("dataset_list", "look"),
         ("dataset_episodes", "look"),
+        ("dataset_places", "look"),
         ("episode_look", "look"),
         ("dataset_compare", "look"),
+        ("episodes_generate", "act"),
+        ("job_read", "look"),
+        ("model_exam", "act"),
         ("training_list", "look"),
         ("training_progress", "look"),
         ("training_log", "look"),
@@ -188,19 +199,36 @@ def test_the_tools_are_exactly_these():
         ("propose_training", "act"),
         ("propose_episode_review", "act"),
         ("propose_labels", "act"),
+        ("experiment_propose", "act"),
+        ("experiment_read", "look"),
+        ("experiment_note", "act"),
+        ("experiment_finish", "act"),
+        ("datasets_merge", "act"),
+        ("panel_open", "look"),
     }
+    assert [tool.name for tool in tools if tool.panel_only] == ["panel_open"]
     assert [tool.name for tool in tools if tool.unlimited] == ["arm_stop"]
     assert [tool.name for tool in tools if not tool.read_only] == [
         "arm_stop",
         "scene_save",
+        "sim_connect",
+        "sim_use_scene",
+        "sim_try_scene",
+        "sim_put_back",
         "sim_reset",
         "sim_home",
         "sim_pick_place",
         "sim_replay",
         "sim_run_model",
+        "episodes_generate",
+        "model_exam",
         "propose_training",
         "propose_episode_review",
         "propose_labels",
+        "experiment_propose",
+        "experiment_note",
+        "experiment_finish",
+        "datasets_merge",
     ]
     assert [tool.name for tool in tools if tool.pictures] == ["episode_look", "propose_labels"]
     # What may ask the person first. Stop is not among them although it ends a take, as the button
@@ -208,7 +236,16 @@ def test_the_tools_are_exactly_these():
     assert [tool.name for tool in tools if tool.destructive] == ["scene_save", "sim_reset"]
     assert [tool.name for tool in tools if tool.idempotent and not tool.read_only] == [
         "arm_stop",
+        "sim_connect",
+        "sim_use_scene",
         "sim_home",
+    ]
+    assert [tool.name for tool in tools if tool.connects] == [
+        "sim_connect",
+        "sim_use_scene",
+        "sim_try_scene",
+        "sim_put_back",
+        "sim_run_model",
     ]
     assert [tool.name for tool in tools if tool.open_world] == ["training_list", "training_log"]
     assert "discarded" in next(tool.description for tool in tools if tool.name == "arm_stop")

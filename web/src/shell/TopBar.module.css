@@ -1,10 +1,12 @@
-.bar { position: sticky; top: 0; z-index: 10; box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 80px; padding: 16px 20px; background: var(--bg); }
+.bar { position: sticky; top: 0; z-index: 30; box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 80px; padding: 16px 20px; background: var(--bg); }
 .bar h1 { margin: 0; font-size: 26px; font-weight: 600; line-height: 32px; letter-spacing: -0.04em; }
 .space { flex: 1; }
 .bar > :last-child { flex: none; } /* whatever the others need, E-STOP stays in its corner */
 .icon { padding: 0 12px; }
 .recording { padding: 8px 14px; border: 1px solid var(--stop); border-radius: var(--radius-control); background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .group { min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 3px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.askTop { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.askTop:hover { border-color: var(--strong); }
 .connection { padding: 0 12px; }
 .other { padding: 0 12px; color: var(--muted); font-size: 13px; }
 
@@ -12,7 +14,7 @@
 .bar[data-floating] > * { pointer-events: auto; }
 .bar[data-floating] > .space { pointer-events: none; }
 .bar[data-floating] h1 { box-sizing: border-box; display: flex; align-items: center; height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass); font-size: 20px; }
-.bar[data-floating] .group { background: var(--glass); }
+.bar[data-floating] .group, .bar[data-floating] .askTop { background: var(--glass); }
 
 @media (max-width: 1199px) {
   .bar[data-floating] h1 { position: absolute; clip-path: inset(50%); }
@@ -29,4 +31,14 @@
 @media (max-width: 599px) {
   .group { gap: 0; }
   .group button, .connection { padding-inline: 8px; }
+}
+@media (max-width: 899px) and (max-height: 460px) {
+  .bar { min-height: 44px; padding: 4px 10px; gap: 2px 6px; }
+  .bar h1 { font-size: 16px; line-height: 24px; }
+  .group { min-height: 32px; padding: 2px; }
+  .group button, .connection, .other { min-height: 28px; height: 28px; padding-block: 0; }
+  .recording { padding: 4px 10px; }
+}
+@media (max-width: 599px) and (max-height: 460px) {
+  .group button, .connection { padding-inline: 4px; } /* a second line would push Stop out of view beside the assistant */
 }

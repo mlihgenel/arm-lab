@@ -91,6 +91,37 @@ def test_the_calibration_of_older_recordings_is_found_too(tmp_path):
     assert policymodels.facts(config(), data)["calibration"] == "c" * 64
 
 
+def turned(turn, **more):
+    return {"source": "sim", "sim": {"scene": "cube", "gripper_turn": turn}, **more}
+
+
+@pytest.mark.parametrize(
+    ("side", "expected"),
+    [
+        (turned(270), 270),
+        (turned(0), 0),
+        (turned(45), None),
+        (turned(True), None),
+        ({"source": "sim", "sim": {"scene": "cube"}}, None),
+        ({"source": "sim", "sim": "cube"}, None),
+        ({"source": "real"}, None),
+        ({}, None),
+        ({"source": "sim", "merged": {"sources": [turned(90), turned(90)]}}, 90),
+        ({"source": "sim", "merged": {"sources": [turned(90), turned(270)]}}, None),
+        ({"source": "mixed", "merged": {"sources": [turned(90), {"source": "real"}]}}, None),
+        ({"source": "sim", "merged": {"sources": []}}, None),
+        ({"source": "sim", "merged": {"sources": "x"}}, None),
+    ],
+)
+def test_how_the_simulated_gripper_was_turned_in_the_recordings(tmp_path, side, expected):
+    assert policymodels.recorded_turn(side) == expected
+    data = dataset(tmp_path / "d")
+    if side.get("source") != "mixed":  # that one has to say more about its episodes
+        side = {"calibration": {"follower": "c" * 64}, **side}
+        (data / "meta/armlab.json").write_text(json.dumps(side))
+        assert policymodels.facts(config(), data)["gripper_turn"] == expected
+
+
 SWAPPED = {"dtype": "float32", "names": [NAMES[1], NAMES[0], *NAMES[2:]], "shape": [6]}
 
 

@@ -451,3 +451,14 @@ def test_panel_receives_labels_and_their_stale_state(lab):
     row["frames"] = 901
     (stale,) = panel.get("/api/assistant/proposals").json()["proposals"]
     assert stale["labels"] == wanted and stale["problem"]
+
+
+def test_external_app_cannot_connect_or_switch_a_real_arm(lab):
+    panel, outside, worker = lab
+    with_key = key(panel, access="act")
+    before = list(worker.calls)
+    for name, args in (("sim_connect", {}), ("sim_use_scene", {"scene": "pencil"})):
+        answer = call(outside, with_key, name, args).json()
+        assert answer["ok"] is False
+        assert "simulated arm" in answer["error"]
+    assert worker.calls == before

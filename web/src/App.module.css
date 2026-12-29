@@ -1,3 +1,18 @@
 .app { display: flex; min-height: 100vh; }
+.workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .main { position: relative; flex: 1; min-width: 0; }
-@media (max-width: 599px) { .app { display: block; padding-bottom: 64px; } }
+.scroll { display: contents; }
+.main:has(~ [data-room]) { padding-bottom: 96px; } /* what is at the end can be scrolled out from under the bubble */
+.app:has([data-sheet]), .app:has([data-narrow][data-stage]) { height: 100dvh; min-height: 0; overflow: hidden; }
+.workspace:has([data-sheet]), .workspace:has([data-narrow][data-stage]) { height: 100%; min-height: 0; overflow: hidden; }
+.workspace:has([data-sheet]) > .main, .workspace:has([data-narrow][data-stage]) > .main {
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden;
+}
+.workspace:has([data-sheet]) > .main > .scroll, .workspace:has([data-narrow][data-stage]) > .main > .scroll {
+  display: block; flex: 1 1 0; min-height: 0; overflow-y: auto;
+}
+@media (max-width: 599px) {
+  .app { display: block; padding-bottom: 64px; }
+  .app:has([data-sheet]) { display: flex; flex-direction: column; padding-bottom: 0; }
+  .app:has([data-narrow][data-stage]) { display: flex; flex-direction: column; box-sizing: border-box; padding-bottom: 60px; }
+}

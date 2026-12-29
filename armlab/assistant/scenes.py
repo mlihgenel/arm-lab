@@ -9,17 +9,29 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab import oscompat
-from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError, caller
+from armlab.assistant.registry import (
+    Answer,
+    Card,
+    Changed,
+    NoArgs,
+    Tool,
+    ToolError,
+    caller,
+    is_agreed,
+)
 from armlab.jobs import _file_lock
 from armlab.jobs.manager import Refused
-from armlab.sim import scene, scenefile, solids
+from armlab.sim import gripperview, scene, scenefile, settings, solids
 from armlab.sim.scenefile import SceneError, SceneFile
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneRow, SceneStore
+
+if TYPE_CHECKING:
+    from armlab.agent.runtime import AgentRuntime
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +47,7 @@ EXAMPLE = {
             "id": "cube",
             "shape": "box",
             "size": [0.03, 0.03, 0.03],
-            "mass": 0.02,
+            "mass": 0.03,
             "color": "#e64033",
             "start": {"x": [0.16, 0.26], "y": [-0.12, 0.02], "turn": [-180, 180]},
         }
@@ -120,7 +132,7 @@ class MadeBy:
 
     def _read(self) -> dict[str, dict[str, str]]:
         try:
-            found = json.loads(self._file().read_text(encoding="utf-8"))
+            found = json.loads(oscompat.read_text(self._file()))
         except (OSError, ValueError, RecursionError):
             return {}
         rows = found.items() if isinstance(found, dict) else ()
@@ -165,6 +177,9 @@ class Draft(BaseModel):
 
 
 class Save(Draft):
+    keep: bool = Field(
+        False, description="Keep the temporary scene using a person’s approval card."
+    )
     name: str = Field(description="1 to 40 of a-z, 0-9 and -, for example red-cube-tray.")
     expected: str | None = Field(
         None,
@@ -183,7 +198,8 @@ STEPS = [
     "Tell the person when you changed something that they asked for, such as a size, and why.",
     "Save it with scene_save under a new name; a key that may only look cannot. Ask before you "
     "replace a scene that is there.",
-    "Say where it is: the person chooses it on the Operate page and records with the leader arm.",
+    "Say where it is: the person chooses it on the Operate page and records with the leader arm, "
+    "or the simulated arm makes episodes by itself: Make episodes on the Scenes page.",
 ]
 CHECK_SAYS = {
     "overlap": "Things stand in each other, over the edge, or where the arm rests. Move the "
@@ -191,15 +207,18 @@ CHECK_SAYS = {
     "settle": "It moves or falls over by itself. Make it lower or wider.",
     "reach": "The arm does not get to all of the start area. Move the area into reachable_x_m and "
     "reachable_y_m, then make it smaller.",
-    "grip": "It cannot be lifted. Give it a part that is less than 0.05 wide and at least 0.008 "
-    "high, near its middle, with room beside it for the fingers.",
+    "grip": "It cannot be lifted. Give it a part that is less than 0.05 wide, near "
+    "its middle, with room beside it for the fingers.",
     "apart": "Some parts of an object do not touch the others. It does not block. Move them "
     "together, unless it is meant.",
     "target": "The arm does not get over the container. Move it closer or make it lower.",
     "fit": "The object does not fit in the container. Make the container larger, then the object "
     "smaller.",
-    "visible": "The camera hardly sees it. It does not block. Offer the view from the side or the "
-    "top.",
+    "visible": "The scene camera hardly sees it. It does not block. Offer the view from the side "
+    "or the top.",
+    "unseen": "The gripper camera does not see it from everywhere when an episode begins. It does "
+    "not block, but a model never learns those places and its tests ask for them. Make the start "
+    "area as small as seen_from_x_m and seen_from_y_m say. Another camera_from does not help.",
     "light": "The pictures are too dark or too bright. It does not block. Change level or around.",
     "pictures": "This computer could not make pictures. Tell the person and leave the scene as it "
     "is.",
@@ -276,6 +295,11 @@ def _shapes() -> dict[str, Any]:
             "example": LIGHT_EXAMPLE,
         },
         "camera_from": ["behind", "side", "top"],
+        "cameras": "The arm has a camera on its gripper and there is a scene camera beside the "
+        "table. Episodes that the simulated arm makes by itself have only the picture of the "
+        "gripper camera, and so have the models of them. camera_from is only the scene camera: "
+        "people see it, and it is recorded when a person records with two cameras. To change it "
+        "does nothing for a model of made episodes.",
         "start": "x, y and turn are one number, or [from, to]: then every episode draws a new "
         "place from there.",
         "most_objects": scenefile.MAX_PARTS,
@@ -296,14 +320,16 @@ def _span(values: list[float]) -> list[float] | None:
     return [min(values), max(values)] if values else None
 
 
-def _told(report: dict[str, Any]) -> dict[str, Any]:
-    """The report without its hundreds of points: only where the reachable ones lie."""
+def _told(report: dict[str, Any], turn: int) -> dict[str, Any]:
+    """The report without its hundreds of points: only where the reachable ones lie. ``turn``: how
+    the gripper is turned now."""
     points = report["reach_map"]
     good = [point for point in points if point["ok"]]
     speed = report["speed"]
     return {
         "ok": report["ok"],
-        "problems": report["problems"],
+        "problems": gripperview.shown(report, turn)["problems"],
+        "gripper_camera": gripperview.told(report, turn),
         "reach": round(len(good) / len(points), 2) if points else None,
         "reachable_x_m": _span([point["x"] for point in good]),
         "reachable_y_m": _span([point["y"] for point in good]),
@@ -319,7 +345,7 @@ def _ready(row: SceneRow) -> bool | None:
     return None if row.check is None else row.check["ok"]
 
 
-def tools(checker: Checker, made: MadeBy) -> list[Tool]:
+def tools(checker: Checker, made: MadeBy, runtime: AgentRuntime | None = None) -> list[Tool]:
     """``checker`` is one of its own: a new check ends the one before, also that of a person."""
     checking = threading.Lock()
 
@@ -385,14 +411,52 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
             SceneStore().keep_check(revision, report)
         except OSError as exc:
             log.warning("the check of a scene could not be kept: %s", exc)
-        found = {**_told(report), "revision": revision}
+        turn = settings.gripper_turn(None if runtime is None else runtime.entry)
+        found = {**_told(report, turn), "revision": revision}
         picture = report.get("closer") or report["picture"]
         blocking = sum(problem["blocking"] for problem in report["problems"])
         note = "no problems" if report["ok"] else f"{blocking} to solve"
         return Answer(found, LINK, picture and ("image/jpeg", picture), f"{draft.title}: {note}")
 
+    def card(args: Save) -> Card | None:
+        draft = _valid(args.scene)
+        store = SceneStore()
+        try:
+            path = store.file(args.name)
+        except SceneError as exc:
+            raise ToolError(f"{exc}. Choose another name.") from None
+        if args.expected is None and (path.is_file() or path.is_symlink()):
+            raise ToolError(
+                f'There is already a scene "{args.name}". To change it, read it with scene_read, '
+                "ask the person, and give its revision as expected. Otherwise choose another name."
+            )
+        snap = runtime.snapshot() if runtime is not None else None
+        live = bool(
+            snap and snap.sim_scene_trying and snap.sim_scene_revision == scenefile.revision(draft)
+        )
+        if args.keep and not live:
+            raise Changed("The temporary scene was changed meanwhile.")
+        if args.expected is None and not live:
+            return None
+        if args.expected is not None:
+            now = _revision(args.name)
+            if now != args.expected:
+                raise Changed(
+                    f'The scene "{args.name}" was changed since you read it. Read it again.'
+                )
+        body = {"name": args.name, "scene": scenefile.content(draft), "replaces": args.expected}
+        title = f'Change the scene "{args.name}"'
+        if live:
+            body["keep"] = snap.sim_scene_undo
+            title = (
+                f'Keep it as "{args.name}"' if args.expected is None else f'Replace "{args.name}"'
+            )
+        return Card("scene_change", title, body)
+
     def save(args: Save) -> Answer:
         draft, store = _valid(args.scene), SceneStore()
+        approval = card(args)
+        is_agreed(approval, required=bool(approval and approval.body.get("keep")))
         try:
             revision = store.save(args.name, draft, args.expected)
         except SceneError as exc:
@@ -404,7 +468,8 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
                 if args.expected is None
                 else "Read it again, and ask the person before you change it."
             )
-            raise ToolError(f"{exc}. {how}") from None
+            error = ToolError if args.expected is None else Changed
+            raise error(f"{exc}. {how}") from None
         except OSError as exc:
             why = exc.strerror or "disk error"
             raise ToolError(f"The scene could not be saved: {why}.") from None
@@ -413,6 +478,33 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
                 made.note(args.name, revision, caller.get())
         except OSError as exc:
             log.warning("the maker of a scene could not be noted: %s", exc)
+        if approval is not None and approval.body.get("keep") and runtime is not None:
+            from armlab.protocol import Ack, Command, CommandType
+
+            try:
+                with store.selecting(args.name, revision):
+                    future = runtime.submit(
+                        Command(
+                            type=CommandType.SIM_SCENE,
+                            args={"scene": args.name, "keep": draft, "undo": approval.body["keep"]},
+                        )
+                    )
+                    try:
+                        reply = future.result(5)
+                    except TimeoutError:
+                        future.cancel()
+                        reply = None
+            except (SceneConflict, SceneNotFound, SceneError, OSError):
+                reply = None
+            if not isinstance(reply, Ack):
+                return Answer(
+                    {
+                        "name": args.name,
+                        "revision": revision,
+                        "next": "The scene was saved; select it on Operate.",
+                    },
+                    LINK,
+                )
         kept = store.kept_check(revision)
         ready = None if kept is None else kept["ok"]
         return Answer(
@@ -449,8 +541,9 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
         Tool(
             "scene_check",
             "Try a scene in the simulation without saving it: does everything stand, does the arm "
-            "reach and lift the object, does it fit in the container. Gives the problems, where "
-            "the arm reaches, and a picture. Takes up to two minutes.",
+            "reach and lift the object, does it fit in the container, and does the gripper camera "
+            "see it. Gives the problems, where the arm reaches, and a picture. Takes up to two "
+            "minutes.",
             Draft,
             "look",
             check,
@@ -464,5 +557,6 @@ def tools(checker: Checker, made: MadeBy) -> list[Tool]:
             save,
             read_only=False,
             destructive=True,
+            card=card,
         ),
     ]

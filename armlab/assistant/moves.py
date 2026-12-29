@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import math
 import threading
 import time
@@ -19,15 +20,17 @@ import anyio.to_thread
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from armlab import assisted, modelload, oscompat
+from armlab import assisted, modelload, oscompat, policymodels
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError, caller
+from armlab.assistant.scenes import Draft, _valid
 from armlab.hw.base import JOINTS
 from armlab.jobs.manager import Refused
 from armlab.protocol import Ack, Command, State, StatusSnapshot
 from armlab.protocol import CommandType as C
 from armlab.replay import Planned
-from armlab.sim import scenefile
-from armlab.sim.scenestore import SceneStore
+from armlab.sim import gripperview, scenefile
+from armlab.sim import scene as simscene
+from armlab.sim.scenestore import SceneNotFound, SceneStore
 from armlab.web.mergecheck import OneCheck
 
 if TYPE_CHECKING:
@@ -48,14 +51,20 @@ LOOK_S = 0.1
 STILL_S = 1.5  # until an object that was let go lies still
 
 NOT_SIM = "This lab uses a real arm or the demo now, or the simulated arm is not connected. " + (
-    "An AI app can only move the simulated arm. A person chooses and connects it on Operate."
+    "An AI app can only move the simulated arm. A person selects it on Operate; "
+    "use sim_connect to connect it."
 )
 NO_REST = "This arm has no rest pose yet. A person saves one on the Operate page."
 NOT_KNOWN = "Something else changed the arm or the table right after. Look at sim_scene_now."
 ONE = "Another movement was asked for and is not finished. Wait for its answer first."
 SLOW = "The arm did not finish in time, so it was stopped. Look at arm_status."
+IN_THE_WAY = (
+    "The arm did not get to where this model starts: something on the table may be in its way. "
+    "sim_reset puts the objects in new places. Then run the model again."
+)
+ARRIVED_S = 1.0  # until the status shows it
 SILENT = "The control loop does not answer. A person has to look at the arm."
-CHANGED = "The arm or its scene was changed meanwhile. Look again."
+CHANGED = assisted.CHANGED
 ASK = "Tell the person how it ended, and ask before you move the arm again."
 
 
@@ -79,9 +88,15 @@ class Replay(BaseModel):
     episode: int = Field(ge=1, description="Counted from 1, as in the panel.")
 
 
+class UseScene(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scene: str
+
+
 class RunModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str = Field(description="Id of its training.")
+    scene: Literal["now", "own"] = "now"
     seconds: float = Field(20, ge=1, le=LONGEST_RUN_S, allow_inf_nan=False)
 
 
@@ -94,13 +109,27 @@ class End(NamedTuple):
 class Try:
     """One call of a tool: every step of it knows of the same stops and the same arm."""
 
-    def __init__(self, runtime: AgentRuntime) -> None:
+    def __init__(self, runtime: AgentRuntime, *, environment: bool = False) -> None:
+        self._commands = runtime.person_commands
+        self._person_stops = runtime.person_stops
+        self._interruptions = runtime.interruptions
+        self._gone = threading.Event()
         snap = runtime.snapshot()
-        if not snap.sim or snap.mode != "run" or snap.state is State.DISCONNECTED:
+        if (
+            not snap.sim
+            or snap.mode != "run"
+            or (snap.state is State.DISCONNECTED and not environment)
+        ):
             raise ToolError(NOT_SIM)
-        if not snap.assistant.allowed:
+        if not snap.assistant.allowed or not snap.clients:
             raise ToolError(assisted.NOT_ALLOWED)
-        if snap.state is not State.IDLE:
+        if snap.worker_stale:
+            raise ToolError(SILENT)
+        if snap.transitioning or (snap.switch and snap.switch.step not in ("done", "failed")):
+            raise ToolError(assisted.BUSY)
+        if snap.state is not State.IDLE and not (environment and snap.state is State.DISCONNECTED):
+            raise ToolError(assisted.BUSY)
+        if environment and (runtime.commands_running() or snap.policy.state == "loading"):
             raise ToolError(assisted.BUSY)
         self._runtime, self._stops, self._arm = runtime, snap.stops, snap.generation
         self._grant = snap.assistant.grant
@@ -121,9 +150,39 @@ class Try:
                 raise ToolError(late)
             await asyncio.sleep(LOOK_S)
 
+    def known(self, call: str) -> dict[str, Any]:
+        return {
+            "assistant": {"name": caller.get(), "call": call},
+            "stops": self._stops,
+            "grant": self._grant,
+            "person_commands": self._commands,
+            "generation": self._arm,
+            "person_stops": self._person_stops,
+            "interruptions": self._interruptions,
+        }
+
+    def check(self) -> None:
+        if self._gone.is_set():
+            raise ToolError(assisted.GONE)
+        snap = self._runtime.snapshot()
+        if snap.generation != self._arm or snap.mode != "run" or not snap.sim:
+            raise ToolError(CHANGED)
+        if (
+            snap.stops != self._stops
+            or self._runtime.person_stops != self._person_stops
+            or self._runtime.interruptions != self._interruptions
+        ):
+            raise ToolError(assisted.STOPPED)
+        if not snap.assistant.allowed or not snap.clients:
+            raise ToolError(assisted.NOT_ALLOWED)
+        if snap.assistant.grant != self._grant:
+            raise ToolError(assisted.OTHER_GRANT)
+        if self._runtime.person_commands != self._commands:
+            raise ToolError(CHANGED)
+
     async def ask(self, cmd: C, call: str, /, **args: Any) -> None:
-        who = {"name": caller.get(), "call": call}
-        known = {"assistant": who, "stops": self._stops, "grant": self._grant}
+        self.check()
+        known = self.known(call)
         command = Command(type=cmd, args={**args, **known})
         future = asyncio.wrap_future(self._runtime.submit(command))
         try:
@@ -197,18 +256,25 @@ def name(now: dict[str, Any], part: str) -> str:
 
 
 class Moves:
-    def __init__(self, runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> None:
+    def __init__(
+        self, runtime: AgentRuntime, jobs: JobManager | None, planner: Any, checker: Any = None
+    ) -> None:
         self._runtime, self._jobs, self._planner = runtime, jobs, planner
+        self._checker = checker
         self._one = False  # used in the event loop only
         self._threads = anyio.CapacityLimiter(THREADS)
 
     @contextlib.asynccontextmanager
-    async def _begin(self) -> AsyncIterator[Try]:
+    async def _begin(self, *, environment: bool = False) -> AsyncIterator[Try]:
         if self._one:
             raise ToolError(ONE)
         self._one = True
         try:
-            yield Try(self._runtime)
+            moving = Try(self._runtime, environment=environment)
+            try:
+                yield moving
+            finally:
+                moving._gone.set()
         finally:
             self._one = False
 
@@ -263,6 +329,11 @@ class Moves:
         snap = self._runtime.snapshot()
         found = {
             "scene": now["scene"],
+            "content": {
+                **scenefile.content(file),
+                **({"look": "studio"} if now["file"] is None else {}),
+            },
+            "trying": snap.sim_scene_trying,
             "state": snap.state.value,
             "ai_apps_may_move": snap.assistant.allowed,
             "objects": _things(now, file),
@@ -274,6 +345,132 @@ class Moves:
             "object_in_place": snap.sim_success,
         }
         return Answer(found, LINK)
+
+    async def _switch(
+        self,
+        moving: Try,
+        scene: str | None,
+        *,
+        draft: scenefile.SceneFile | None = None,
+        undo: str | None = None,
+    ) -> dict[str, Any]:
+        moving.check()
+        snap = self._runtime.snapshot()
+        if (
+            draft is not None
+            and snap.state is State.IDLE
+            and snap.sim_scene_revision == scenefile.revision(draft)
+        ):
+            return {"already": True, "scene": snap.sim_scene}
+        if (
+            draft is None
+            and undo is None
+            and snap.state is State.IDLE
+            and (scene is None or (snap.sim_scene == scene and not snap.sim_scene_trying))
+        ):
+            if scene is None or scene in simscene.SCENES:
+                return {"already": True, "scene": snap.sim_scene}
+
+            def revision() -> str:
+                try:
+                    return scenefile.revision(SceneStore().get(scene))
+                except (SceneNotFound, ValueError) as exc:
+                    raise ToolError(f"This scene cannot be used. {exc}") from None
+
+            saved = await self._off(revision)
+            moving.check()
+            if saved == snap.sim_scene_revision:
+                return {"already": True, "scene": scene}
+        call = uuid.uuid4().hex
+        ended = False
+        try:
+            switch = await self._off(
+                functools.partial(
+                    self._runtime.switch_target,
+                    "sim",
+                    None,
+                    scene,
+                    assistant=moving.known(call),
+                    gone=moving._gone,
+                    draft=draft,
+                    undo=undo,
+                )
+            )
+            snap = await moving.until(
+                lambda s: (
+                    s.switch is None or s.switch.id != switch or s.switch.step in ("done", "failed")
+                ),
+                75,
+                SLOW,
+            )
+            ended = True
+            if snap.switch is None or snap.switch.id != switch:
+                raise ToolError(CHANGED)
+            if snap.switch.step != "done":
+                raise ToolError(snap.switch.message or SLOW)
+            moving.check()
+            return {"already": False, "scene": snap.sim_scene, "undo": snap.sim_scene_undo}
+        finally:
+            if not ended:
+                moving._gone.set()
+                self._runtime.assistant_gone(call)
+
+    async def connect(self, args: NoArgs) -> Answer:
+        async with self._begin(environment=True) as moving:
+            return Answer(await self._switch(moving, None), LINK)
+
+    async def use_scene(self, args: UseScene) -> Answer:
+        async with self._begin(environment=True) as moving:
+            return Answer(await self._switch(moving, args.scene), LINK)
+
+    async def try_scene(self, args: Draft) -> Answer:
+        async with self._begin(environment=True) as moving:
+            draft = _valid(args.scene)
+            snap = self._runtime.snapshot()
+            if snap.state is State.IDLE and snap.sim_scene_revision == scenefile.revision(draft):
+                return Answer({"already": True, "scene": snap.sim_scene}, LINK)
+            if self._checker is None:
+                raise ToolError("This arm-lab cannot check scenes.")
+            checking = asyncio.create_task(
+                self._off(
+                    self._checker.run, {"scene": scenefile.content(draft)}, moving._gone.is_set
+                )
+            )
+            try:
+                while not checking.done():
+                    await asyncio.wait({checking}, timeout=LOOK_S)
+                    moving.check()
+                report = await checking
+            finally:
+                if not checking.done():
+                    moving._gone.set()
+                    self._checker.close()
+                    checking.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await checking
+            moving.check()
+            if not report["ok"]:
+                problem = next(
+                    (p.get("message", "") for p in report["problems"] if p.get("blocking")), ""
+                )
+                raise ToolError(
+                    f"The scene did not pass its check. {problem} "
+                    "Correct it with scene_check first."
+                )
+            await self._off(SceneStore().keep_check, scenefile.revision(draft), report)
+            result = await self._switch(moving, snap.sim_scene, draft=draft)
+            shown = gripperview.shown(report, snap.sim_gripper_turn or 0)["problems"]
+            warnings = [p.get("message", "")[:200] for p in shown[:3]]
+            return Answer({**result, "trying": True, "warnings": warnings}, LINK)
+
+    async def put_back(self, args: NoArgs) -> Answer:
+        async with self._begin(environment=True) as moving:
+            snap = self._runtime.snapshot()
+            if snap.sim_scene_undo is None:
+                raise ToolError("There is no scene change to put back.")
+            return Answer(
+                await self._switch(moving, snap.sim_scene_previous, undo=snap.sim_scene_undo), LINK
+            )
 
     async def reset(self, args: NoArgs) -> Answer:
         async with self._begin() as moving:
@@ -384,14 +581,52 @@ class Moves:
                 result.update(await self._in_place(moving))
             return Answer(result, LINK, note=f"{args.dataset}, {args.episode}: {end.how}")
 
+    async def _turn_for(self, moving: Try, model: str) -> dict[str, Any]:
+        """The camera sits on the gripper: turned otherwise than in the training, the model sees
+        everything turned and misses."""
+
+        def learned() -> int | None:
+            run = modelload.trained().get(model)
+            return None if run is None else modelload.gripper_turn(run, self._runtime.datasets())
+
+        wanted = await self._off(learned)
+        before = self._runtime.snapshot().sim_gripper_turn
+        if wanted is None or before is None or wanted == before:
+            return {}
+        await moving.ask(C.SIM_GRIPPER, uuid.uuid4().hex, turn=wanted)
+        await moving.until(lambda s: s.sim_gripper_turn == wanted, ACCEPT_S, SILENT)
+        return {"gripper_turned": {"from": before, "to": wanted}}
+
     async def run_model(self, args: RunModel) -> Answer:
-        async with self._begin() as moving:
+        async with self._begin(environment=args.scene == "own") as moving:
             jobs = self._jobs
             if jobs is None:
                 raise ToolError("This arm-lab cannot run models.")
+            if args.scene == "own":
+
+                def own_scene() -> modelload.Learned:
+                    if args.model == policymodels.PRACTICE:
+                        return modelload.Learned()
+                    run = modelload.trained()[args.model]
+                    found = modelload.here(run)
+                    if found is None:
+                        raise ToolError("Download this model first.")
+                    with self._runtime.operation() as worker:
+                        if problems := policymodels.device_problems(found, worker.device):
+                            raise ToolError(problems[0])
+                    return modelload.training_scene(run, self._runtime.datasets())
+
+                learned = await self._off(own_scene)
+                if learned.scene is None:
+                    raise ToolError(
+                        "The model's training scene is unknown. Ask which scene to use."
+                    )
+                await self._switch(moving, learned.scene)
             snap = self._runtime.snapshot()
             if snap.policy.model != args.model or snap.policy.state != "ready":
-                await self._off(modelload.load, self._runtime, jobs, args.model)
+                moving.check()
+                await self._off(modelload.load, self._runtime, jobs, args.model, moving.check)
+                moving.check()
                 seen = self._runtime.snapshot().seq
                 snap = await moving.until(
                     lambda s: s.seq > seen + 1 and s.policy.state != "loading",
@@ -402,10 +637,12 @@ class Moves:
                 raise ToolError(CHANGED)
             if snap.policy.state != "ready":
                 raise ToolError(f"The model could not be loaded: {snap.policy.message}")
+            turned = await self._turn_for(moving, args.model)
             if not snap.policy.at_start:
                 end = await moving.move(C.POLICY_HOME, HOME_S, model=args.model)
                 if end.how != "done":
                     return Answer({"model": args.model, **_told(end)}, "/#/run", note=end.how)
+                await moving.until(lambda s: s.policy.at_start, ARRIVED_S, IN_THE_WAY)
             end = await moving.move(
                 C.POLICY_START,
                 args.seconds + MORE_S,
@@ -421,14 +658,21 @@ class Moves:
                 "seed": ran.attempt_seed,
                 "object_in_place": None,
             }
+            if args.scene == "own":
+                result.update(
+                    scene=learned.scene, scene_changed=learned.changed, what_changed=learned.what
+                )
+            result.update(turned)
             if end.how == "done":
                 result.update(await self._in_place(moving))
             return Answer(result, "/#/run", note=f"model {args.model}: {end.how}")
 
 
-def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[Tool]:
+def tools(
+    runtime: AgentRuntime, jobs: JobManager | None, planner: Any, checker: Any = None
+) -> list[Tool]:
     """``planner``: a ``PlanCheck`` of its own, or what answers in its place."""
-    moves = Moves(runtime, jobs, planner)
+    moves = Moves(runtime, jobs, planner, checker)
 
     def moving(tool: str, about: str, args: type[BaseModel], run: Any, **effects: bool) -> Tool:
         return Tool(tool, about, args, "act", run, read_only=False, moves=True, **effects)
@@ -442,6 +686,37 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             NoArgs,
             "look",
             moves.scene_now,
+        ),
+        moving(
+            "sim_connect",
+            "Connect the selected simulated arm.",
+            NoArgs,
+            moves.connect,
+            idempotent=True,
+            connects=True,
+        ),
+        moving(
+            "sim_use_scene",
+            "Choose a scene and reconnect the simulated arm.",
+            UseScene,
+            moves.use_scene,
+            idempotent=True,
+            connects=True,
+        ),
+        moving(
+            "sim_try_scene",
+            "Check a scene and put a temporary copy on the simulated table. Use sim_scene_now "
+            "for the current content. Keep it with scene_save and keep=true, or put it back.",
+            Draft,
+            moves.try_scene,
+            connects=True,
+        ),
+        moving(
+            "sim_put_back",
+            "Restore the scene before the assistant changed it.",
+            NoArgs,
+            moves.put_back,
+            connects=True,
         ),
         moving(
             "sim_reset",
@@ -479,8 +754,13 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             "sim_run_model",
             "Let a trained model move the simulated arm, at most 60 seconds, and say whether the "
             "object is in its place at the end. The model has to be downloaded already. One run "
-            "says little: this is no evaluation.",
+            "says little: this is no evaluation. Use scene=own to select its known training scene "
+            "and connect before running. A null scene_changed means the scene identities "
+            "could not be compared; what_changed says whether the table changed or only the "
+            "physics. The gripper is first turned as in the training when that is known; "
+            "gripper_turned says so: tell the person.",
             RunModel,
             moves.run_model,
+            connects=True,
         ),
     ]

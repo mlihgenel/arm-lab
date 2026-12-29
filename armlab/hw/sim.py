@@ -14,6 +14,7 @@ import math
 import os
 import random
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -139,6 +140,8 @@ class SimArm:
         # The user's scene as it was read when it was chosen or, later, when the arm connected:
         # the file can change while the simulation runs. None for a built-in scene.
         self.scene_file: scenefile.SceneFile | None = None
+        self.scene_trying = False
+        self._scene_snapshot = False  # reconnect once using the previous in-memory saved version
 
         self._connected = False
         self._ready = False
@@ -277,6 +280,17 @@ class SimArm:
     # ------------------------------------------------------------------ lifecycle
 
     def connect(self) -> None:
+        if self.scene_trying or self._scene_snapshot:
+            with tempfile.TemporaryDirectory(prefix="armlab-scene-") as folder:
+                path = Path(folder) / "scene.yaml"
+                assert self.scene_file is not None
+                path.write_text(scenefile.dump(self.scene_file), encoding="utf-8")
+                self._connect(path)
+            self._scene_snapshot = False
+        else:
+            self._connect()
+
+    def _connect(self, temporary: Path | None = None) -> None:
         with self._lock:
             if self._proc is not None:
                 raise RuntimeError("sim arm is already connected")
@@ -307,7 +321,15 @@ class SimArm:
             self.dup_frames = 0
 
         user_scene = []
-        if self.scene_file is not None:
+        if temporary is not None:
+            assert self.scene_file is not None
+            user_scene = [
+                "--scene-file",
+                str(temporary),
+                "--scene-revision",
+                scenefile.revision(self.scene_file),
+            ]
+        elif self.scene_file is not None:
             store = SceneStore()
             try:
                 self.scene_file = store.get(self.scene_name)
@@ -566,23 +588,37 @@ class SimArm:
                 self._enqueue_ctrl(protocol.MSG_GRIPPER, {"turn": turn})
                 self._cond.notify_all()
 
-    def set_scene(self, name: str) -> None:
-        """Choose what is on the table, for later connections. ValueError: there is no such
-        scene, or its file cannot be used."""
+    def set_scene(
+        self, name: str, draft: scenefile.SceneFile | None = None, *, trying: bool = True
+    ) -> None:
+        """Choose a scene for later connections. A supplied saved version (trying=False) is used
+        once from memory, even if its file has since changed. ValueError: no usable scene."""
         try:
-            file = None if name in scene.SCENES else SceneStore().get(name)
+            file = (
+                draft
+                if draft is not None
+                else (None if name in scene.SCENES else SceneStore().get(name))
+            )
         except SceneNotFound as exc:
             raise ValueError(str(exc)) from None
         with self._lock:
             if self._proc is not None:
                 raise RuntimeError("the scene cannot change while the sim arm is connected")
             self.scene_name, self.scene_file = name, file
+            self.scene_trying = draft is not None and trying
+            self._scene_snapshot = draft is not None and not trying
+
+    def keep_scene(self, name: str) -> None:
+        """The same table is now saved under this name; no physics change."""
+        with self._lock:
+            self.scene_name = name
+            self.scene_trying = False
 
     def reset_scene(self, seed: int | None = None) -> int:
         """Put the cube in the place of ``seed`` (random without one); the arm does not move.
         Returns the seed asked for: ``scene_seed`` is a later one if the arm was in the way."""
         if seed is None:
-            seed = random.SystemRandom().randint(0, scene.MAX_SEED)
+            seed = scene.any_seed(random.SystemRandom())
         elif type(seed) is not int or not 0 <= seed <= scene.MAX_SEED:
             raise ValueError(f"seed must be an integer from 0 to {scene.MAX_SEED}, got {seed!r}")
         self._require_alive()

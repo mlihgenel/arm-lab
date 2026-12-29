@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { useKeepPage } from "../../chat/panelOpen";
 import { deleteKey, makeKey, useAssistantList, type Access, type AppKey } from "../../state/assistant";
 import { useStatus } from "../../state/panel";
 import { text } from "../../text/en";
 import { Button, Dialog, Field, Panel, Segmented } from "../../ui";
+import { PanelAssistant } from "./PanelAssistant";
 import css from "./Settings.module.css";
 
 const words = text.settings.assistant;
@@ -50,6 +52,7 @@ export function Assistant({ operator }: { operator: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const disabled = !operator || busy;
+  useKeepPage(Boolean(name || access !== "look" || pictures || busy || (made && operator)));
   async function change(remove?: AppKey) {
     if (disabled) return;
     setBusy(true); setError(""); setAsking(null);
@@ -65,6 +68,7 @@ export function Assistant({ operator }: { operator: boolean }) {
     finally { setBusy(false); reload(); }
   }
   return <>
+    <PanelAssistant />
     <Panel title={words.title}>
       <p>{words.reads}</p>
       <p className={css.hint}>{words.stop}</p>

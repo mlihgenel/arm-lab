@@ -315,3 +315,15 @@ test("without a graphics card the light from around, which takes seconds, is onl
   expect(lit).toEqual(["dark", "light"]);
   studio.mockRestore();
 });
+
+test("the places of a test stay when another version of the table is set", () => {
+  const { renderer } = filming();
+  const seen = () => (renderer as unknown as { table: { marks: Object3D } }).table.marks.getObjectByName("missed");
+  renderer.setTries([{ at: [0.2, 0], worked: false }]); // the table is not there yet
+  renderer.setTable({ scene: "cube", statics: [], bodies: [] });
+  expect(seen()).toBeTruthy();
+  renderer.setTable({ scene: "cube", statics: [], bodies: [] });
+  expect(seen()).toBeTruthy();
+  renderer.setTries([]);
+  expect(seen()).toBeUndefined();
+});

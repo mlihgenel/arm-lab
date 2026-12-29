@@ -13,7 +13,7 @@ import { CameraStrip } from "./CameraStrip";
 import { Stage } from "./Stage";
 
 vi.mock("./loadRenderer", () => ({ loadRenderer: vi.fn() }));
-const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn(), film: vi.fn() };
+const renderer = { attach: vi.fn(), detach: vi.fn(), setSafeArea: vi.fn(), setView: vi.fn(), setLive: vi.fn(), key: vi.fn(() => false), setJoints: vi.fn(), setTable: vi.fn(), turnGripper: vi.fn(), film: vi.fn(), setTries: vi.fn() };
 const wrist = { wrist: { primary: false, age_ms: 10, problem: null, ready: true, preview_fps: null, source: null, size: null } };
 let watch: ReturnType<typeof vi.spyOn>;
 let shown: Set<string>;
@@ -41,7 +41,7 @@ const main = () => screen.getByRole("region", { name: "Main view" });
 const described = { scene: "cube", statics: [], bodies: [], cameras: {} };
 const scenes = (answer: () => Response = () => json(described)) => {
   const fetch = vi.fn<(path: string) => Promise<Response>>(async () => answer());
-  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("fetch", (path: string) => (path.startsWith("/api/scene3d/") ? fetch(path) : Promise.resolve(json({ rounds: [] })))); // the last test is asked for too
   return fetch;
 };
 test.each([
@@ -299,4 +299,82 @@ test("only the arm itself is drawn, not a second one where the leader is", async
   await open();
   act(() => tell({ follower: { a: 1 }, leader: { a: 90 }, objects: { cube: [1] } }));
   expect(renderer.setJoints.mock.lastCall![0]).toEqual({ follower: { a: 1 }, leader: {}, objects: { cube: [1] } });
+});
+
+test("scene3d stops retrying on 404/422, caps 409 retries, bounds cache, and keeps table on Put it back", async () => {
+  vi.useFakeTimers();
+
+  // 1. 404 and 422 do not retry
+  for (const code of [404, 422]) {
+    forgetScenes();
+    const fetch = scenes(() => new Response(JSON.stringify({ error: "bad" }), { status: code }));
+    resetPanel({ sim: true, sim_scene: `missing-${code}`, cameras: front });
+    const view = render(page());
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(fetch, `status ${code} retries`).toHaveBeenCalledTimes(1);
+    view.unmount();
+  }
+
+  // 2. 409 retries at most a few times until status changes
+  forgetScenes();
+  const fetch409 = scenes(() => new Response(JSON.stringify({ error: "changed" }), { status: 409 }));
+  resetPanel({ sim: true, sim_scene: "desk", sim_scene_revision: "old", cameras: front });
+  const v409 = render(page());
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(fetch409.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(fetch409.mock.calls.length).toBeLessThanOrEqual(4);
+  v409.unmount();
+
+  // 3. Cache is bounded (evicts oldest non-active entries and re-fetches them if visited again)
+  forgetScenes();
+  const fetchCap = scenes(() => json({ ...described, scene: "cube" }));
+  resetPanel({ sim: true, sim_scene: "cube", sim_scene_revision: "r0", cameras: front });
+  const vCap = render(page());
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  for (let i = 1; i <= 10; i++) {
+    await act(async () => {
+      usePanel.setState({ status: status({ sim: true, sim_scene: "cube", sim_scene_revision: `r${i}`, cameras: front }) });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+  const callsAfter10 = fetchCap.mock.calls.length;
+  // Revisiting evicted r0 triggers a fresh fetch (proving both known cap and asked cleanup!)
+  await act(async () => {
+    usePanel.setState({ status: status({ sim: true, sim_scene: "cube", sim_scene_revision: "r0", cameras: front }) });
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(fetchCap.mock.calls.length).toBe(callsAfter10 + 1);
+  vCap.unmount();
+
+  // 4. Put it back keeps the previous table drawn while the original scene loads
+  forgetScenes();
+  const tempScene = { ...described, scene: "cube", statics: [{ id: "wall", pos: [0, 0, 0], quat: [1, 0, 0, 0], geoms: [] }] };
+  const fetchBack = scenes(() => json(tempScene));
+  resetPanel({ sim: true, sim_scene: "cube", sim_scene_revision: "tmp1", sim_scene_trying: true, sim_scene_undo: "u1", cameras: front });
+  const vBack = render(page());
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  renderer.setTable.mockClear();
+  let resolveOriginal: (r: Response) => void = () => {};
+  fetchBack.mockImplementation(() => new Promise((done) => { resolveOriginal = done; }));
+  await act(async () => {
+    usePanel.setState({
+      status: status({
+        sim: true,
+        sim_scene: "cube",
+        sim_scene_revision: null,
+        sim_scene_trying: false,
+        sim_scene_undo: null,
+        switch: { id: "sw1", to: "sim", step: "connecting", scene: "cube", temporary: false, message: null },
+        cameras: front,
+      }),
+    });
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(renderer.setTable).not.toHaveBeenCalledWith(null);
+  await act(async () => {
+    resolveOriginal(json(described));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(renderer.setTable).toHaveBeenLastCalledWith(described);
+  vBack.unmount();
 });

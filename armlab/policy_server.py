@@ -26,6 +26,7 @@ import numpy as np
 HEADER = struct.Struct("<I")
 MAX_JSON = 1 << 20
 FAULTS = frozenset({"policy_dies", "policy_hangs", "policy_nan", "policy_slow"})
+NEEDED = ("lerobot", "torch")
 log = logging.getLogger("armlab.policy")
 
 
@@ -108,6 +109,14 @@ def _images(message: dict[str, Any], data: bytes) -> tuple[np.ndarray, dict[str,
     return state, images
 
 
+def why_not_loaded(exc: Exception) -> str:
+    if isinstance(exc, ModuleNotFoundError) and (exc.name or "").split(".")[0] in NEEDED:
+        from armlab.hw.lerobot_compat import INSTALL_HINT
+
+        return f"LeRobot is missing where arm-lab runs, and trained models need it: {INSTALL_HINT}"
+    return f"{type(exc).__name__}: {exc}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model")
@@ -133,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         warm_s = _warm_up(policy, args.joints)
     except Exception as exc:  # noqa: BLE001 - whatever it is, the panel has to show it
         log.exception("the model could not be loaded")
-        send(replies, {"type": "failed", "message": f"{type(exc).__name__}: {exc}"})
+        send(replies, {"type": "failed", "message": why_not_loaded(exc)})
         return 1
     log.info("model ready on %s (first answers took %.1f s)", policy.device, warm_s)
     send(

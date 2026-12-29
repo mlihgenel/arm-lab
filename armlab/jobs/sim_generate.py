@@ -1,4 +1,7 @@
-"""Make a dataset of simulated episodes with the scripted expert (``armlab sim generate``).
+"""Make a dataset of simulated episodes (``armlab sim generate`` and the Scenes page).
+
+In a built-in scene the scripted expert moves the arm; in one of the user, a way that was looked
+for in the physics of every episode (``armlab.sim.pickplace``).
 
 The dataset is written like a recording: every saved episode is on the disk before the next one
 begins, and until it is closed its record says ``in_progress``. So it keeps its episodes when the
@@ -19,29 +22,41 @@ from pathlib import Path
 from typing import Any
 
 from armlab import __version__, dataset_import, recording
-from armlab.config import ArmConfig, CameraConfig, RecordConfig
+from armlab.config import ArmConfig, CameraConfig, DeviceConfig, RecordConfig, SafetyConfig
 from armlab.hw import lerobot_compat
 from armlab.hw.base import JOINTS
-from armlab.jobs import Stopped
+from armlab.jobs import Stopped, lock_dataset
+from armlab.sim import scenebuild, scenefile
+from armlab.sim.scene import EXAM_FROM, GRIPPER_TURNS
+from armlab.sim.scenebuild import Area
+from armlab.sim.scenefile import SceneFile
 
 log = logging.getLogger(__name__)
 
+MAX_EPISODES = 500
 TRIES = 3  # at most, per wanted episode
+HOPELESS = 20  # tries in a row without an episode: nor will the next ones have one
 LOOK_S = 1.0  # how often the job looks whether an arm was connected
 WAIT_S = 2.0
 EPISODE_BYTES = 1_500_000  # a finished 640x480 episode takes about 1 MB
-LONGEST_S = 20.0
+LONGEST_S = 25.0
 TIMED = 3  # episodes before the time left is estimated
 GATES = {
     "plan": "no way to grasp it",
     "task": "not in its container at the end",
     "motion": "motion check",
     "physics": "impossible physics",
+    "unseen": "not seen by the gripper camera at the start",
     "picture": "picture check",
     "copy": "same motion twice",
 }
 TASKS = {"pencil": "put the pencil in the holder", "cube": "put the cube in the bin"}
 CONNECTED = "waiting: an arm is connected"
+
+
+def most_tries(episodes: int) -> int:
+    """With a few episodes, bad luck alone would end the job."""
+    return max(HOPELESS, TRIES * episodes)
 
 
 def arm_connected(port: int) -> bool:
@@ -53,6 +68,97 @@ def arm_connected(port: int) -> bool:
     if status is None:
         return info is not None
     return status.get("state") not in (None, "DISCONNECTED")
+
+
+def unavailable() -> str | None:
+    """What has to be installed first."""
+    from armlab import config
+    from armlab.hw import lerobot_compat
+
+    if not config.sim_available():
+        return config.SIM_INSTALL
+    return lerobot_compat.problem(lerobot_compat.installed_version())
+
+
+def request(
+    device: DeviceConfig,
+    *,
+    name: str,
+    scene: str,
+    file: SceneFile | None,
+    episodes: int,
+    variation: str,
+    seed: int,
+    gripper_turn: int,
+    port: int,
+    task: str | None = None,
+    area: Area | None = None,
+) -> dict[str, Any]:
+    """What the job needs to know, with the scene as it is now. ``ValueError`` or another one with
+    a sentence for the user: it cannot be made. ``file``: None for a built-in scene."""
+    if not recording.NAME_RE.fullmatch(name):
+        raise ValueError("Invalid dataset name.")
+    if not 1 <= episodes <= MAX_EPISODES:
+        raise ValueError(f"The number of episodes must be from 1 to {MAX_EPISODES}.")
+    highest = EXAM_FROM - most_tries(episodes)
+    if not 0 <= seed <= highest:
+        raise ValueError(f"The seed must be from 0 to {highest}.")
+    if variation not in scenebuild.VARIATIONS:
+        raise ValueError(f"The variation must be one of {', '.join(scenebuild.VARIATIONS)}.")
+    if gripper_turn not in GRIPPER_TURNS:
+        raise ValueError(f"The gripper turn must be one of {GRIPPER_TURNS}.")
+    if area is not None:
+        scenebuild.check_area(area, file)
+    if file is None:
+        task = task or TASKS[scene]
+    elif task not in (None, file.task.text):
+        raise ValueError(f'the scene says what the task is: "{file.task.text}"')
+    else:
+        task = file.task.text
+    if not device.cameras:
+        raise ValueError("the device has no camera")
+    if not any(c.path == "sim://gripper" for c in device.cameras.values()):
+        raise ValueError("generating needs the camera on the gripper (path sim://gripper)")
+    if device.loop.record_hz != 30 or device.loop.teleop_hz != 60:
+        raise ValueError("generating needs loop.teleop_hz 60 and loop.record_hz 30")
+    root = Path(device.datasets.write_root).expanduser().resolve()
+    sizes = [(camera.width, camera.height) for camera in device.cameras.values()]
+    total = room_for(episodes, len(sizes))
+    free = recording.free_bytes(root)
+    if free is not None and free < total:
+        raise ValueError(
+            f"not enough disk space: about {total / 1e6:.0f} MB for {episodes} episodes, "
+            f"{free / 1e6:.0f} MB free"
+        )
+    if short := recording.disk_shortfall(root, recording.episode_bytes(sizes, 30, LONGEST_S)):
+        raise ValueError(short)
+    with lock_dataset(root / name):
+        clear_leftover(root / name)
+        dataset_import.check_target(root, name)
+    return {
+        "name": name,
+        "write_root": str(root),
+        "device": device.name,
+        "scene": scene,
+        "file": None if file is None else scenefile.content(file),
+        "area": None if area is None else {"x": list(area.x), "y": list(area.y)},
+        "variation": variation,
+        "gripper_turn": gripper_turn,
+        "episodes": episodes,
+        "seed": seed,
+        "task": task,
+        "fps": 30,
+        "robot": device.robot.model_dump(mode="json"),
+        "cameras": {n: c.model_dump(mode="json") for n, c in device.cameras.items()},
+        "record": device.record.model_dump(mode="json"),
+        "joint_margin_deg": SafetyConfig().joint_margin_deg,
+        "port": port,
+    }
+
+
+def room_for(episodes: int, cameras: int) -> int:
+    """About how many bytes they take."""
+    return episodes * EPISODE_BYTES * cameras
 
 
 def clear_leftover(path: Path) -> None:
@@ -85,6 +191,7 @@ class _Dataset:
         self._params, self.path, self.sidecar = params, path, sidecar
         self._ds: recording.DatasetBackend | None = None
         self._broken = False
+        self._pending: dict[str, Any] | None = None
         self.saved = 0
 
     def _write(self, status: str) -> None:
@@ -106,10 +213,12 @@ class _Dataset:
 
     def save(self, row: dict[str, Any]) -> None:
         assert self._ds is not None
+        self._pending = {"index": self.saved, **row}
         self._broken = True  # until it is certain that the episode is there
         self._ds.save_episode()
         self._broken = False
-        self.sidecar["episodes"].append({"index": self.saved, **row})
+        self.sidecar["episodes"].append(self._pending)
+        self._pending = None
         self.saved += 1
         self._write("in_progress")
 
@@ -135,6 +244,9 @@ class _Dataset:
                 return None
             status = "incomplete" if kept is None else "repaired"
             if kept is not None:
+                if self._pending is not None and kept == self.saved + 1:
+                    self.sidecar["episodes"].append(self._pending)
+                self._pending = None
                 self.saved = kept
                 self.sidecar["episodes"] = self.sidecar["episodes"][:kept]
         self._write(status)
@@ -166,10 +278,8 @@ def _summary(saved: int, wanted: int, tries: int, refused: Counter) -> str:
 def _sidecar(params: dict) -> dict[str, Any]:
     import mujoco
 
-    from armlab.sim import scene
-
-    name = params["scene"]
-    scene_id = scene.compute_scene_id(scene=name)
+    name, file = params["scene"], _file(params)
+    scene_id = scenebuild.setup(name, file).scene_id()
     side = recording.new_sidecar(
         params["task"],
         params["device"],
@@ -181,15 +291,21 @@ def _sidecar(params: dict) -> dict[str, Any]:
             "scene_id": scene_id,
             "mujoco": mujoco.__version__,
             "gripper_turn": params["gripper_turn"],
-            "method": "scripted",
+            "method": "scripted" if file is None else "planned",
             "variation": params["variation"],
+            **({} if file is None else {"file": params["file"]}),
         },
     )
-    return {**side, "generated": {"seed": params["seed"]}, "episodes": []}
+    area = {"area": params["area"]} if params.get("area") else {}
+    return {**side, "generated": {"seed": params["seed"], **area}, "episodes": []}
+
+
+def _file(params: dict) -> SceneFile | None:
+    content = params.get("file")
+    return None if content is None else scenefile.validate(content)
 
 
 def run(params: dict, ctx) -> dict:
-    from armlab.sim import scene
     from armlab.sim.generate import CAMERA, Generator, Rejected
 
     root, name = Path(params["write_root"]).expanduser().resolve(), params["name"]
@@ -198,13 +314,15 @@ def run(params: dict, ctx) -> dict:
     root.mkdir(parents=True, exist_ok=True)
     wanted = params["episodes"]
     sizes = {name: (c["width"], c["height"]) for name, c in params["cameras"].items()}
-    views = {name: scene.RECORDED_CAMERAS[c["path"]] for name, c in params["cameras"].items()}
+    file, area = _file(params), params.get("area")
+    sources = scenebuild.setup(params["scene"], file).cameras
+    views = {name: sources[c["path"]] for name, c in params["cameras"].items()}
     on_gripper = next(name for name, view in views.items() if view == CAMERA)
     others = [name for name in views if name != on_gripper]
     cancelled: threading.Event = ctx.stop_when_asked()
     refused: Counter = Counter()
     dataset = _Dataset(params, root / name, _sidecar(params))
-    tries, phase, looked = 0, "starting", -math.inf
+    tries, in_vain, phase, looked = 0, 0, "starting", -math.inf
 
     def progress(text: str) -> None:
         ctx.progress(dataset.saved / wanted, text)
@@ -226,6 +344,8 @@ def run(params: dict, ctx) -> dict:
     maker = Generator(
         scene=params["scene"],
         variation=params["variation"],
+        file=file,
+        area=None if area is None else Area(tuple(area["x"]), tuple(area["y"])),
         gripper_turn=params["gripper_turn"],
         size=sizes[on_gripper],
         other_sizes=[sizes[name] for name in others],
@@ -235,7 +355,7 @@ def run(params: dict, ctx) -> dict:
     )
     state, why, worked = "done", None, 0.0
     try:
-        while dataset.saved < wanted and tries < TRIES * wanted:
+        while dataset.saved < wanted and tries < most_tries(wanted):
             phase = _summary(dataset.saved, wanted, tries, refused)
             if dataset.saved >= TIMED:
                 phase += ", " + _left(worked / dataset.saved * (wanted - dataset.saved))
@@ -258,13 +378,18 @@ def run(params: dict, ctx) -> dict:
                     dataset.add(pictures, at, sent)
             except Rejected as exc:
                 refused[exc.gate] += 1
+                in_vain += 1
+                last = str(exc)
                 dataset.discard()
                 ctx.log(f"seed {seed}: not kept ({exc.gate}): {exc}")
             else:
                 dataset.save(_row(take, params["fps"]))
                 maker.keep(take)
+                in_vain = 0
                 ctx.log(f"seed {seed}: episode {dataset.saved}, {len(take.actions)} frames")
             worked += time.monotonic() - began
+            if in_vain == HOPELESS:
+                raise Stopped("failed", f"Not finished: {HOPELESS} tries in a row failed. {last}")
         if dataset.saved < wanted:
             state, why = "failed", "Not finished: too many tries were not usable."
     except Stopped as exc:
@@ -306,6 +431,7 @@ def _row(take, fps: int) -> dict[str, Any]:
             "seed": take.place,
             "success": True,
             "episode_seed": take.seed,
+            "start_at": list(take.start_at),  # where the target lay, in metres on the table
             "variation": take.values,
         },
     }

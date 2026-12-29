@@ -1,4 +1,4 @@
-import { Box3, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
+import { Box3, BoxHelper, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3 } from "three";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Scene3d } from "../../state/scene3d";
 import { Table } from "./table";
@@ -130,4 +130,109 @@ test("the table of a scene with its own light keeps its colour in the dark look"
   expect(color()).not.toBe("f5f5f5");
   table.update({ ...scene, light });
   expect(color()).toBe("f5f5f5");
+});
+
+const drawn = (table: Table, name: string) => {
+  const mesh = table.root.getObjectByName(name) as InstancedMesh | undefined;
+  return Array.from({ length: mesh?.count ?? 0 }, (_, i) => { const at = new Matrix4(); mesh!.getMatrixAt(i, at); return new Vector3().setFromMatrixPosition(at).toArray().map((side) => Number(side.toFixed(3))); });
+};
+test("where a test worked and missed lies flat on the table, for the person only", () => {
+  const table = new Table(scene);
+  table.setTries([{ at: [0.2, 0.1], worked: true }, { at: [0.25, -0.1], worked: false }, { at: [0.3, 0], worked: false }]);
+  expect(drawn(table, "worked")).toEqual([[0.2, 0.1, 0.002]]);
+  expect(drawn(table, "missed")).toEqual([[0.25, -0.1, 0.002], [0.3, 0, 0.002]]);
+  expect(table.marks.getObjectByName("missed")).toBeTruthy(); // the group that no camera sees
+  const old = table.root.getObjectByName("worked") as InstancedMesh, freed = vi.spyOn(old.geometry, "dispose"), gone = vi.fn();
+  old.addEventListener("dispose", gone); // its places are in a buffer of their own
+  table.setTries([{ at: [0.2, 0], worked: true }]);
+  expect(freed).toHaveBeenCalledOnce();
+  expect(gone).toHaveBeenCalledOnce();
+  expect(drawn(table, "worked")).toEqual([[0.2, 0, 0.002]]);
+  expect(drawn(table, "missed")).toEqual([]);
+  table.setTries([]);
+  expect(table.root.getObjectByName("worked")).toBeUndefined();
+});
+
+test("a changed object has a short outline outside recorded pictures", () => {
+  vi.useFakeTimers();
+  const table = new Table(scene);
+  try {
+    table.highlight(["bin"]);
+    expect(table.marks.children.filter((one) => one instanceof BoxHelper)).toHaveLength(1);
+    vi.advanceTimersByTime(2000);
+    expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
+  } finally { table.dispose(); vi.useRealTimers(); }
+});
+
+test("movable body highlight starts its 2 s timer only once the body becomes visible", () => {
+  vi.useFakeTimers();
+  const moved: Scene3d = {
+    ...scene,
+    bodies: [{ id: "cube", geoms: [{ shape: "box", size: [0.04, 0.04, 0.04], ...at, color: "#e64033" }] }],
+  };
+  const changed = vi.fn();
+  const table = new Table(moved, changed, scene);
+  try {
+    // Still disconnected / hidden: 5 seconds pass and the outline must NOT have expired yet
+    expect(table.marks.children.filter((one) => one instanceof BoxHelper)).toHaveLength(1);
+    vi.advanceTimersByTime(5000);
+    expect(table.marks.children.filter((one) => one instanceof BoxHelper)).toHaveLength(1);
+
+    // First pose arrives: outline becomes visible and its 2 s countdown starts now
+    table.move({ cube: [0.2, 0, 0.02, 1, 0, 0, 0] });
+    const helper = table.marks.children.find((one) => one instanceof BoxHelper)!;
+    expect(helper.visible).toBe(true);
+    vi.advanceTimersByTime(1900);
+    expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
+    expect(changed).toHaveBeenCalled();
+  } finally { table.dispose(); vi.useRealTimers(); }
+});
+
+test("mixed static and movable highlights time out independently from when each becomes visible", () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  const table = new Table(scene, changed);
+  try {
+    table.highlight(["bin", "cube"]);
+    const helpers = () => table.marks.children.filter((one): one is BoxHelper => one instanceof BoxHelper);
+    expect(helpers()).toHaveLength(2);
+    expect(helpers().filter((one) => one.visible)).toHaveLength(1);
+
+    // At 2 s, bin clears while hidden cube keeps its helper
+    vi.advanceTimersByTime(2000);
+    expect(helpers()).toHaveLength(1);
+    expect(helpers()[0]!.visible).toBe(false);
+
+    // At 3 s, cube receives its first live pose -> its own 2 s countdown starts now
+    vi.advanceTimersByTime(1000);
+    table.move({ cube: [0.2, 0, 0.02, 1, 0, 0, 0] });
+    expect(helpers()).toHaveLength(1);
+    expect(helpers()[0]!.visible).toBe(true);
+
+    vi.advanceTimersByTime(1900);
+    expect(helpers()).toHaveLength(1);
+    vi.advanceTimersByTime(100);
+    expect(helpers()).toHaveLength(0);
+  } finally { table.dispose(); vi.useRealTimers(); }
+});
+
+test("a hidden highlight that never appears is disposed when the table updates or disposes", () => {
+  const table = new Table(scene);
+  table.highlight(["cube"]);
+  const helper = table.marks.children.find((one): one is BoxHelper => one instanceof BoxHelper)!;
+  const freed = vi.spyOn(helper, "dispose");
+  // Removing the body in update() disposes its hidden outline
+  table.update({ ...scene, bodies: [] });
+  expect(freed).toHaveBeenCalledOnce();
+  expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
+
+  // Dispose also cleans up a never-visible outline
+  const table2 = new Table(scene);
+  table2.highlight(["cube"]);
+  const helper2 = table2.marks.children.find((one): one is BoxHelper => one instanceof BoxHelper)!;
+  const freed2 = vi.spyOn(helper2, "dispose");
+  table2.dispose();
+  expect(freed2).toHaveBeenCalledOnce();
 });

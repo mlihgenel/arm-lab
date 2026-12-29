@@ -669,3 +669,25 @@ def test_hub_check_requires_operator(worker):
         with socket_for(c, owner):
             viewer = tab(c)
             assert c.post("/api/datasets/demo/hub-check", headers=viewer).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "kind, option", [("connect", "without_leader"), ("disconnect", "undo_release")]
+)
+def test_client_cannot_supply_internal_undo_connection_option(client, worker, kind, option):
+    reply = client.post("/api/cmd", json={"type": kind, "args": {option: True}}).json()
+    assert reply["code"] == "schema"
+    assert not worker.submitted
+
+
+def test_status_socket_does_not_dispatch_internal_undo_options(worker, monkeypatch):
+    monkeypatch.setattr(webapp, "PUSH_INTERVAL_S", 0.02)
+    with TestClient(
+        webapp.create_app(worker, sessions=None), base_url="http://localhost"
+    ) as client:
+        with client.websocket_connect("/ws", headers={"host": "localhost"}) as ws:
+            assert ws.receive_json()["type"] == "status"
+            ws.send_json({"type": "connect", "args": {"without_leader": True}})
+            ws.send_json({"type": "disconnect", "args": {"undo_release": True}})
+            assert ws.receive_json()["type"] == "status"
+    assert not worker.submitted

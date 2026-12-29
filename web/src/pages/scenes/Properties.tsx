@@ -1,5 +1,6 @@
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useKeepPage } from "../../chat/panelOpen";
 import { text } from "../../text/en";
 import { Button, Field, NumberField, Panel, Segmented } from "../../ui";
 import { CONTAINERS, LARGEST, MATERIALS, OBJECTS, SMALLEST, TABLE, type ContainerPart, type Material, type SceneFile, type Size, type ThingPart, type View } from "./catalog";
@@ -15,6 +16,7 @@ const options = (labels: Record<string, string>) => Object.entries(labels).map((
 
 function Name({ scene, id }: { scene: SceneFile; id: string }) {
   const [name, setName] = useState(id);
+  useKeepPage(name !== id);
   const problem = nameProblem(scene, id, name);
   const take = () => {
     if (problem) { setName(id); return; }

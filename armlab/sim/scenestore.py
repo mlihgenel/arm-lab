@@ -24,7 +24,7 @@ from armlab.sim import scenefile
 from armlab.sim.scenefile import SceneError, SceneFile
 
 TRASH, CHECKS = ".trash", ".checks"
-CHECK_VERSION = 1  # another number when ``scenecheck`` judges differently: old answers end
+CHECK_VERSION = 2  # another number when ``scenecheck`` judges differently: old answers end
 
 
 class SceneNotFound(LookupError):
@@ -45,7 +45,7 @@ class SceneRow:
     revision: str | None = None  # None: the file cannot be used
     problem: str | None = None
     modified: float | None = None  # seconds since 1970; None: built in
-    check: dict[str, Any] | None = None  # ``ok`` and ``problems``; None: not checked
+    check: dict[str, Any] | None = None  # ``ok``, ``problems`` and ``view``; None: not checked
 
 
 def _hex(rgba: tuple[float, ...]) -> str:
@@ -163,6 +163,17 @@ class SceneStore:
     def get(self, name: str) -> SceneFile:
         return _built_in(name) if name in built_in.SCENES else read_scene(self._path(name))
 
+    @contextmanager
+    def selecting(self, name: str, expected: str) -> Iterator[None]:
+        """Keep a checked scene available while the simulated arm changes to it."""
+        if name in built_in.SCENES:
+            yield
+            return
+        with _file_lock(self.folder / ".lock", blocking=False) as locked:
+            if not locked or scenefile.revision(self.get(name)) != expected:
+                raise SceneConflict(f'The scene "{name}" changed meanwhile. Look again.')
+            yield
+
     def save(self, name: str, scene: SceneFile, expected: str | None) -> str:
         """Store ``scene`` and return its revision. ``expected`` is the revision that was edited,
         or None for a new scene; ``SceneConflict`` if something else is stored now."""
@@ -198,12 +209,16 @@ class SceneStore:
 
     def keep_check(self, revision: str, report: dict[str, Any]) -> None:
         kept = {"version": CHECK_VERSION, "ok": report["ok"], "problems": report["problems"]}
+        if "view" in report:
+            kept["view"] = report["view"]
         path = self._check_path(revision)
         path.parent.mkdir(parents=True, exist_ok=True)
         oscompat.atomic_write_text(path, json.dumps(kept))
 
     def kept_check(self, revision: str) -> dict[str, Any] | None:
-        """What the check said about this version of a scene; None: it was not checked."""
+        """What the check said about this version of a scene; None: it was not checked. For a
+        reader, ``gripperview.shown`` adds what its ``view`` means. Without ``view`` the check is
+        from before it looked through the gripper camera."""
         try:
             kept = json.loads(self._check_path(revision).read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
@@ -213,7 +228,10 @@ class SceneStore:
         ok, problems = kept.get("ok"), kept.get("problems")
         if not isinstance(ok, bool) or not isinstance(problems, list):
             return None
-        return {"ok": ok, "problems": [p for p in problems if isinstance(p, dict)]}
+        found = {"ok": ok, "problems": [p for p in problems if isinstance(p, dict)]}
+        if "view" in kept:
+            found["view"] = kept["view"] if isinstance(kept["view"], dict) else None
+        return found
 
     def _check_path(self, revision: str) -> Path:
         return self.folder / CHECKS / f"{revision}.json"

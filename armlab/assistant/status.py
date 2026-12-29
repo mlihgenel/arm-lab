@@ -16,9 +16,9 @@ if TYPE_CHECKING:
     from armlab.jobs.manager import JobManager
 
 STOP_S = 2.0
-NO_STOP = (
-    "arm-lab did not confirm the stop. Tell the person to press E-STOP in the panel (space bar) "
-    "or to cut the power of the arm."
+NO_STOP = (  # The panel shows these words too: the assistant may be gone before it can say them.
+    "arm-lab did not confirm the stop. The person must press E-STOP in the panel (space bar) "
+    "or cut the power of the arm now."
 )
 JOBS = {
     "import_hub": "Downloading a dataset from Hugging Face",
@@ -29,6 +29,7 @@ JOBS = {
     "hub_push": "Sending {} to Hugging Face",
     "ssh_send": "Copying {} to another computer",
     "sim_generate": "Generating simulated episodes for {}",
+    "sim_exam": "Testing a model in simulation",
 }
 
 
@@ -134,7 +135,8 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
         Tool(
             "lab_overview",
             "What this lab has: how many datasets, recorded episodes, trained models that are "
-            "ready and simulated scenes, what is running now, and the free disk space.",
+            "ready and simulated scenes, what is running now, and the free disk space. Background "
+            "episode generation and simulation tests do not move the arm on Operate.",
             NoArgs,
             "look",
             lab_overview,

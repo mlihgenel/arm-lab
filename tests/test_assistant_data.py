@@ -8,15 +8,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from armlab import episodes, evaluation, hfjobs, policymodels, training, trainruns
+from armlab import episodes, evaluation, hfjobs, modelload, policymodels, training, trainruns
 from armlab.agent.runtime import AgentRuntime
 from armlab.assistant import data
 from armlab.assistant.keys import Key
 from armlab.assistant.registry import Registry
+from armlab.assistant.scenes import EXAMPLE
 from armlab.jobs import Store
 from armlab.jobs.manager import JobManager
 from armlab.protocol import StatusSnapshot
 from armlab.recording import list_datasets, read_sidecar, write_sidecar
+from armlab.sim import scenebuild, scenefile
 from armlab.web.mergecheck import MergeCheck
 from armlab.worker import Worker
 from tests.episode_fixture import make_dataset
@@ -143,6 +145,64 @@ def test_what_was_not_noted_is_not_known(lab):
     assert found["checked_while_recording"] is False
 
 
+# The red cube of this scene begins between 0.16 and 0.26 m ahead and -0.12 and 0.02 m to the left.
+STARTS = [[0.25, 0.0], [0.24, -0.02], [0.17, -0.1]]
+
+
+def simulated(root, starts, **sim):
+    rows = [
+        {"index": i, "source": "sim", "sim": {"seed": i, **({"start_at": at} if at else {})}}
+        for i, at in enumerate(starts)
+    ]
+    about = {"scene": "desk", "scene_id": "s", "gripper_turn": 270, "file": EXAMPLE, **sim}
+    note_in(root, source="sim", sim=about, episodes=rows)
+
+
+def test_where_the_object_began_in_the_episodes(lab):
+    simulated(make_dataset(lab.sets / "made"), STARTS)
+    found = lab.ask("dataset_places", dataset="made")
+    assert found["areas"] == {
+        "back left": 2, "back right": 0, "front left": 0, "front right": 1
+    }  # fmt: skip
+    assert found["not_known"] == 0 and found["episodes"] == 3
+    assert found["metres"]["ahead"] == [0.16, 0.26] and found["metres"]["left"] == [-0.12, 0.02]
+
+
+def test_episodes_that_do_not_say_where_are_counted_apart(lab):
+    simulated(make_dataset(lab.sets / "made"), [STARTS[0], None, ["x", None]])
+    found = lab.ask("dataset_places", dataset="made")
+    assert sum(found["areas"].values()) == 1 and found["not_known"] == 2
+
+
+def test_episodes_of_which_nothing_is_noted_are_not_known_either(lab):
+    root = make_dataset(lab.sets / "made")
+    simulated(root, STARTS)
+    rows = read_sidecar(root)["episodes"]
+    note_in(root, episodes=[rows[0]])
+    found = lab.ask("dataset_places", dataset="made")
+    assert (sum(found["areas"].values()), found["not_known"]) == (1, 2)
+    note_in(root, episodes=[rows[0], rows[0]])  # one episode is counted once
+    found = lab.ask("dataset_places", dataset="made")
+    assert (sum(found["areas"].values()), found["not_known"]) == (1, 2)
+
+
+def test_a_merged_dataset_of_one_scene_has_places_too(lab):
+    root = make_dataset(lab.sets / "both")
+    simulated(root, STARTS)
+    sim = read_sidecar(root)["sim"]
+    parts = [{"name": name, "source": "sim", "sim": sim} for name in ("a", "b")]
+    note_in(root, sim=None, merged={"sources": parts})
+    assert lab.ask("dataset_places", dataset="both")["areas"]["back left"] == 2
+    parts[1]["sim"] = {**sim, "file": None, "scene": "cube"}
+    note_in(root, merged={"sources": parts})
+    assert "more than one" in lab.refused("dataset_places", dataset="both")
+
+
+def test_a_dataset_of_the_real_arm_has_no_known_places(lab):
+    make_dataset(lab.sets / "pens")
+    assert "simulated" in lab.refused("dataset_places", dataset="pens")
+
+
 def test_the_links_open_the_place_in_the_panel(lab):
     make_dataset(lab.sets / "pens")
     assert lab.reply("dataset_list")["link"] == "/#/datasets"
@@ -247,7 +307,7 @@ def test_a_training_has_exactly_these_fields(lab, offline):
     assert row.keys() == set(
         "id dataset state message step steps started_from hours hours_left cost_usd most_usd "
         "late loss loss_step loss_broken model created_at finished_at checked_at not_checked "
-        "from_another_computer".split()
+        "from_another_computer scene scene_changed what_changed gripper_turn".split()
     )
     assert (row["dataset"], row["state"], row["step"], row["steps"]) == (
         "pencil",
@@ -390,7 +450,10 @@ def test_few_tries_are_called_few(lab):
     note_tries(A, "real", [True] * 5 + [False] * 7)
     note_tries(A, "sim", [True] * 20)
     (model,) = lab.ask("model_results")["models"]
-    assert model.keys() == {"id", "dataset", "steps", "downloaded", "tries"}
+    assert model.keys() == {
+        "id", "dataset", "simulated_episodes", "steps", "downloaded", "tries",
+    }  # fmt: skip
+    assert model["simulated_episodes"] is None  # that dataset is not here
     rows = {row["arm"]: row for row in model["tries"]}
     assert rows["real"] == {
         "arm": "real",
@@ -433,6 +496,7 @@ def test_a_blind_round_names_no_model_and_no_result(lab):
         "id": round_.id,
         "title": "A or B",
         "arm": "real",
+        "by": "person",
         "created_at": round_.created_at,
         "blind": True,
         "left": 5,
@@ -495,3 +559,136 @@ def test_it_needs_no_lerobot_and_loads_nothing_heavy():
     import subprocess
 
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize("source, expected", [("sim", "pencil"), ("real", None), ("mixed", None)])
+def test_training_scene_from_local_dataset(lab, offline, source, expected):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source=source, sim={"scene": "pencil", "scene_id": "old"})
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] == expected
+    assert row["scene_changed"] is (True if expected else None)
+
+
+@pytest.mark.parametrize(
+    "scenes,expected",
+    [
+        (["pencil", "pencil"], "pencil"),
+        (["cube", "pencil"], None),
+    ],
+)
+def test_training_scene_from_merged_dataset(lab, offline, scenes, expected):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    parts = [{"source": "sim", "sim": {"scene": name, "scene_id": "old"}} for name in scenes]
+    note_in(lab.sets / "pencil", source="sim", merged={"sources": parts})
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] == expected
+
+
+def test_training_scene_not_changed_or_dataset_deleted(lab, offline):
+    from armlab.sim.scene import compute_scene_id
+
+    make_training(A)
+    set_path = lab.sets / "pencil"
+    make_dataset(set_path)
+    note_in(
+        set_path,
+        source="sim",
+        sim={"scene": "pencil", "scene_id": compute_scene_id(scene="pencil")},
+    )
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] == "pencil" and row["scene_changed"] is False
+    shutil.rmtree(set_path)
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] is None and row["scene_changed"] is None
+
+
+def test_what_changed_in_a_scene_since_the_training(lab, offline):
+    from armlab.sim.scenestore import SceneStore
+
+    file = scenefile.validate(EXAMPLE)
+    SceneStore().save("desk", file, None)
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    recorded = scenefile.content(file) | {"title": "Another title"}
+
+    def row(**sim):
+        note_in(lab.sets / "pencil", source="sim", sim={"scene": "desk", "scene_id": "old", **sim})
+        return lab.ask("training_list")["trainings"][0]
+
+    assert row(file=recorded)["what_changed"] == modelload.PHYSICS  # a title is not seen
+    recorded["table"] = {**recorded["table"], "size": [0.7, 0.7]}
+    assert row(file=recorded)["what_changed"] == modelload.TABLE
+    assert row(file={"version": 99})["what_changed"] is None  # changed, but nobody can say what
+    assert row()["what_changed"] is None
+    same = scenebuild.UserTable(SceneStore().get("desk")).scene_id()
+    found = row(file=recorded, scene_id=same)
+    assert found["scene_changed"] is False and found["what_changed"] is None
+
+
+def test_a_built_in_scene_changes_only_with_arm_lab(lab, offline):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil", "scene_id": "old"})
+    assert lab.ask("training_list")["trainings"][0]["what_changed"] == modelload.PHYSICS
+
+
+def test_the_turn_of_the_gripper_that_a_model_learned(lab, offline, monkeypatch):
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil", "gripper_turn": 270})
+    run = training.RunStore().get(A)
+    rows = lab.runtime.datasets()
+    assert modelload.gripper_turn(run, rows) == 270  # downloaded before this was noted, or not yet
+    assert lab.ask("training_list")["trainings"][0]["gripper_turn"] == 270
+    noted = {"revision": run["output_revision"], "gripper_turn": 90}
+    monkeypatch.setattr(policymodels, "read", lambda run_id: noted)
+    assert modelload.gripper_turn(run, rows) == 90  # of the very data it learned from
+    noted["gripper_turn"] = None
+    assert modelload.gripper_turn(run, rows) is None
+    noted["gripper_turn"] = "90"
+    assert modelload.gripper_turn(run, rows) is None
+    del noted["gripper_turn"]
+    assert modelload.gripper_turn(run, []) is None
+
+
+def test_new_dataset_with_same_name_does_not_identify_training_scene(lab, offline):
+    make_training(A, created_at="2025-01-01T00:00:00")
+    make_dataset(lab.sets / "pencil")
+    note_in(
+        lab.sets / "pencil", source="sim", sim={"scene": "pencil"}, created_at="2026-01-01T00:00:00"
+    )
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] is None and row["scene_changed"] is None
+
+
+def test_scene_identity_is_calculated_once_for_multiple_trainings(lab, offline, monkeypatch):
+    from armlab.sim.scenebuild import BuiltInTable
+
+    make_training(A)
+    make_training(B)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil", "scene_id": "old"})
+    called = []
+    old = BuiltInTable.scene_id
+
+    def count(table):
+        called.append(table.name)
+        return old(table)
+
+    monkeypatch.setattr(BuiltInTable, "scene_id", count)
+    assert len(lab.ask("training_list")["trainings"]) == 2
+    assert called == ["pencil"]
+
+
+def test_a_trashed_dataset_has_no_training_scene(lab, offline):
+    from armlab.recording import trash_dataset
+
+    make_training(A)
+    make_dataset(lab.sets / "pencil")
+    note_in(lab.sets / "pencil", source="sim", sim={"scene": "pencil"})
+    trash_dataset(lab.sets, "pencil")
+    (row,) = lab.ask("training_list")["trainings"]
+    assert row["scene"] is None

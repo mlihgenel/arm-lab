@@ -7,6 +7,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -159,6 +160,7 @@ def test_the_check_is_short_and_shows_a_picture(lab, store):
         "reach": 0.5,
         "reachable_x_m": [0.12, 0.31],
         "reachable_y_m": [-0.1, 0.18],
+        "gripper_camera": None,
         "speed": 4.1,
         "revision": scenefile.revision(scenefile.validate(DESK)),
     }
@@ -359,6 +361,36 @@ def test_a_damaged_list_of_makers_does_not_matter(lab, store, text):
     assert json.loads((store.folder / scenes.MADE).read_text(encoding="utf-8"))["two"]
 
 
+def test_the_check_says_what_the_gripper_camera_sees_as_it_is_turned(store):
+    from armlab import paths
+    from armlab.sim import settings
+
+    row = {"turn": 270, "share": 0.72, "x": [0.18, 0.22], "y": [-0.12, 0.0]}
+    straight = {"turn": 0, "share": 1.0, "x": [0.18, 0.26], "y": [-0.12, 0.0]}
+    view = {"object": "block", "turns": [straight, row]}
+    checker = Checker({**REPORT, "ok": True, "problems": [], "view": view})
+    entry = paths.resolve_device("sim")
+    runtime = SimpleNamespace(entry=entry)
+    registry = Registry(scenes.tools(checker, scenes.MadeBy(), runtime))
+
+    def ask():
+        key = Key("k1", "Claude", "act", 1.0)
+        return asyncio.run(registry.call("scene_check", {"scene": DESK}, key)).reply["result"]
+
+    assert ask()["problems"] == [] and ask()["gripper_camera"]["seen_share"] == 1.0
+    settings.save(paths.sim_settings_file(entry), gripper_turn=270)
+    found = ask()
+    assert [p["code"] for p in found["problems"]] == ["unseen"] and found["ok"] is True
+    assert found["gripper_camera"] == {
+        "gripper_turn": 270,
+        "seen_share": 0.72,
+        "seen_from_x_m": [0.18, 0.22],
+        "seen_from_y_m": [-0.12, 0.0],
+    }
+    guide = scenes._shapes()
+    assert "unseen" in guide["what_a_check_says"] and "gripper" in guide["cameras"]
+
+
 def test_the_guidance_knows_every_kind_of_problem(lab):
     """It comes with scene_shapes: apps cut long instructions, and never cut an answer this size."""
     source = (Path(scenefile.__file__).parent / "scenecheck.py").read_text(encoding="utf-8")
@@ -366,3 +398,35 @@ def test_the_guidance_knows_every_kind_of_problem(lab):
     assert len(codes) >= 8
     guide = lab[0]("scene_shapes")["result"]["what_a_check_says"]
     assert codes - guide.keys() == set()
+
+
+def test_scene_save_card_rejects_invalid_or_existing_name_before_showing(store):
+    from armlab.agent.runtime import AgentRuntime
+    from armlab.protocol import State, StatusSnapshot
+
+    store.save("desk", scenefile.validate(DESK), None)
+    draft = {**DESK, "title": "Edited"}
+    rev = scenefile.revision(scenefile.validate(draft))
+    worker = FakeWorker()
+    worker.snapshot = lambda: StatusSnapshot(
+        sim=True,
+        state=State.IDLE,
+        sim_scene="cube",
+        sim_scene_revision=rev,
+        sim_scene_trying=True,
+        sim_scene_previous="cube",
+        sim_scene_undo="tok1",
+    )
+    registry = Registry(scenes.tools(Checker(), scenes.MadeBy(), AgentRuntime(worker)))
+    panel = Key("panel", "Assistant", "act", 1.0, via="panel")
+
+    bad = asyncio.run(
+        registry.call("scene_save", {"name": "BAD NAME!!", "scene": draft, "keep": True}, panel)
+    )
+    assert bad.card is None and bad.reply["ok"] is False
+
+    existing = asyncio.run(
+        registry.call("scene_save", {"name": "desk", "scene": draft, "keep": True}, panel)
+    )
+    assert existing.card is None and existing.reply["ok"] is False
+    assert "already" in existing.reply["error"].lower()

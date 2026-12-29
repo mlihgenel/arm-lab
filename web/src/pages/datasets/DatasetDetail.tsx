@@ -1,5 +1,6 @@
 import { CircleDot, Copy, Cpu, Eye, Play, RefreshCw, Scissors, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
+import { AskAbout } from "../../chat/AskAbout";
 import { go } from "../../routes";
 import {
   blockedWhy,
@@ -198,6 +199,7 @@ export function DatasetDetail({ row, remove, onDeleted }: Props) {
         >
           {words.deleteEpisodes}
         </Button>
+        <AskAbout message={text.chat.about.dataset(row.name)} />
       </div>
 
       {row.hub_revision && row.revision_status === "local_changes" && (

@@ -16,7 +16,7 @@ import math
 import random
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from armlab.sim import scene, scenefile, scenelook, solids
 from armlab.sim.scenefile import Container, Object, SceneFile
@@ -35,6 +35,7 @@ APART = 0.005  # between any two things when an episode begins
 FINGERS = 0.025  # room for the gripper between the object to move and a container
 TRIES, STARTS = 100, 5  # the arm is not simulated while a place is looked for
 MANY_CONTACTS = "128M"  # MuJoCo ends the process when it runs out of memory for them
+VARIATIONS = ("place", "look", "all")  # of generated episodes; each adds to the one before
 FULL = 3  # seeds in a row without a place: there is hardly any room
 
 
@@ -83,6 +84,34 @@ class BuiltInTable:
 
 
 # ---------------------------------------------------------------- places
+
+
+class Area(NamedTuple):
+    """A part of where the object of the task may begin, in metres on the table."""
+
+    x: tuple[float, float]
+    y: tuple[float, float]
+
+
+MIN_AREA_SHARE = 0.02
+
+
+def check_area(area: Area, file: SceneFile | None) -> None:
+    if file is None:
+        raise ValueError("only a scene of the user has an area to choose a part of")
+    start = next(part for part in file.objects if part.id == file.task.put).start
+    share = 1.0
+    for axis, (low, high), whole in zip("xy", area, (start.x, start.y), strict=True):
+        least, most = whole if isinstance(whole, tuple) else (whole, whole)
+        if not least <= low <= high <= most:
+            raise ValueError(
+                f"the area must be inside the start area: {axis} from {least:g} to {most:g}"
+            )
+        span = most - least
+        if span > 0:
+            share *= (high - low) / span
+    if share < MIN_AREA_SHARE - 1e-9:
+        raise ValueError("the area is too small: it must cover at least 2% of the start area")
 
 
 def item(name: str) -> str:
@@ -357,6 +386,7 @@ def build_user_scene_xml(
         _add_container(worldbody, container)
     for part in file.objects:
         _add_object(asset, worldbody, part)
+    scene.firm_contact(root)
     return ET.tostring(root, encoding="unicode")
 
 

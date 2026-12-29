@@ -11,7 +11,7 @@ import { dismiss, notify, useDeviceReady, usePanel, useStatus } from "./panel";
 /** A finished training whose model can drive the arm, or the practice model of the mock arm (no dataset). */
 export interface Model {
   id: string; dataset: string | null; steps: number | null; finished_at: string | null;
-  downloaded: boolean; problem: string | null; calibration_known: boolean;
+  downloaded: boolean; problem: string | null; calibration_known: boolean; gripper_turn?: number | null;
   job: { id: string; state: string; progress: number | null; message: string } | null;
   tries: { id: string; worked: boolean; target?: string }[];
 }

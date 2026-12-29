@@ -11,7 +11,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from armlab import calibfiles, config, paths, settings
+from armlab import assisted, calibfiles, config, paths, settings
 from armlab.agent.conflict import OperationRunning, RuntimeConflict
 from armlab.agent.switch import TargetSwitch
 from armlab.config import SIM_INSTALL, SafetyConfig, selected_device
@@ -83,6 +83,7 @@ class AgentRuntime:
         self._stranded: Worker | None = None
         self._estop_pending = False
         self._generation = 0
+        self._person_stops = self._person_estops = 0
         self._datasets_generation = 0
         self._device_revision = self._current_device_revision(entry)
         self._saved: tuple[dict, dict] | None = None
@@ -333,12 +334,24 @@ class AgentRuntime:
         with self.operation(setup=True) as wizard:
             return getattr(wizard, method)(*args)
 
-    def switch_target(self, to: str, leave: str | None, scene: str | None = None) -> str:
+    def switch_target(
+        self,
+        to: str,
+        leave: str | None,
+        scene: str | None = None,
+        *,
+        assistant: dict | None = None,
+        gone: threading.Event | None = None,
+        draft=None,
+        undo: str | None = None,
+    ) -> str:
         """Go to the simulated or the real arm: park, let go, change. With ``scene`` the simulated
         arm gets another scene. Progress is in the status."""
-        if scene is None:
+        if scene is None and assistant is None and undo is None:
             self._require_managed()
-        return self._switch.start(to, leave, scene)
+        return self._switch.start(
+            to, leave, scene, assistant=assistant, gone=gone, draft=draft, undo=undo
+        )
 
     def submit(self, cmd: Command) -> Future:
         if (future := self._switch.admit(cmd)) is not None:
@@ -347,6 +360,14 @@ class AgentRuntime:
         return self._completed(
             ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=message)
         )
+
+    @property
+    def person_commands(self) -> int:
+        return self._switch.commands
+
+    @property
+    def interruptions(self) -> int:
+        return self._switch.interruptions
 
     def commands_running(self) -> bool:
         with self._lock:
@@ -361,6 +382,18 @@ class AgentRuntime:
                 return self._completed(
                     ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=str(exc))
                 )
+            if "assistant" in cmd.args and "person_stops" in cmd.args:
+                why = None
+                if cmd.args["person_stops"] != self._person_stops:
+                    why = assisted.STOPPED
+                elif cmd.args.get("generation") != self._generation:
+                    why = assisted.CHANGED
+                elif not self._clients:
+                    why = assisted.NOT_ALLOWED
+                if why is not None:
+                    return self._completed(
+                        ErrorMsg(id=cmd.id, cmd=cmd.type.value, code=ErrorCode.BUSY, message=why)
+                    )
             self._commands = {fut for fut in self._commands if not fut.done()}
             future = self._worker.submit(cmd)
             if not future.done():
@@ -432,17 +465,33 @@ class AgentRuntime:
         """A stop that belongs to the switch itself, and does not give it up."""
         return self._safety_request(cmd_id, estop=False)
 
+    @property
+    def person_stops(self) -> int:
+        """How often a person pressed Stop or E-STOP, whatever arm or setup was open then."""
+        return self._person_stops
+
+    @property
+    def person_estops(self) -> int:
+        """How many of them were an E-STOP."""
+        return self._person_estops
+
     def request_estop(self, cmd_id: str) -> Future:
+        with self._lock:
+            self._person_stops += 1
+            self._person_estops += 1
         self._switch.cancel("Emergency stop.")
         return self._safety_request(cmd_id, estop=True)
 
     def request_stop(self, cmd_id: str, *, person: bool = True) -> Future:
         """``person``: False when an AI app asked for it."""
+        with self._lock:
+            self._person_stops += person
         self._switch.cancel("Stopped.")
         return self._safety_request(cmd_id, estop=False, person=person)
 
     def assistant_gone(self, call: str) -> None:
         """Nobody waits for this call of an AI app any more."""
+        self._switch.cancel("Nobody waits for this call any more.", call=call)
         with self._lock:
             if self._wizard is None:
                 self._worker.assistant_gone(call)

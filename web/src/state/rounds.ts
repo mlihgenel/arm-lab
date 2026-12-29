@@ -5,6 +5,7 @@ import type { PanelStatus } from "../api/types.gen";
 import { go, useRoute } from "../routes";
 import { text } from "../text/en";
 import { nextStep, type Step } from "./models";
+import { loadJobs } from "./jobs";
 import { dismiss, notify, usePanel } from "./panel";
 import { sceneTitle } from "./scenes";
 
@@ -14,22 +15,30 @@ export interface Item { n: number; model: string; place: number; seed: number | 
 /** One run. `worked` null: it does not count, the same try comes again. */
 export interface Try {
   n: number; attempt: string; worked: boolean | null; why: Why | null; note: string | null; seconds: number | null;
-  end: "time" | "stop" | "estop" | "problem" | null; seed: number | null; auto: boolean; at: string;
+  end: "time" | "stop" | "estop" | "problem" | null; seed: number | null; start_at?: [number, number] | null; auto: boolean; at: string;
 }
 export type Target = "real" | "sim" | "mock";
 export interface Round {
-  id: string; title: string; target: Target; created_at: string; closed_at: string | null; seconds: number; look_every_s: number;
+  id: string; title: string; target: Target; by?: "person" | "exam"; created_at: string; closed_at: string | null; seconds: number; look_every_s: number;
   blind: boolean; scene: { name: string; scene_id: string; gripper_turn: number } | null;
+  answer_ms?: number | null; job?: string | null; final?: boolean;
+  max_speed?: number | null; joint_margin_deg?: number | null;
+  start_area?: [[number, number], [number, number]] | null;
+  training_exam_seeds?: Record<string, number | null> | null;
   models: string[]; names: Record<string, string>; places: number[]; plan: Item[]; tries: Try[];
 }
+export type AreaCounts = Record<string, { worked: number; total: number }>;
 export interface Report {
-  models: { model: string; worked: number; total: number; low: number; high: number; median_s: number | null; why: Partial<Record<Why, number>> }[];
+  models: { model: string; worked: number; total: number; low: number; high: number; median_s: number | null; why: Partial<Record<Why, number>>; unseen?: { worked: number; total: number } | null }[];
   compare: { better: number[]; worse: number[]; same: number; other_place: number; p: number } | null;
   few: boolean; left: number;
+  areas?: Record<string, AreaCounts> | null;
+  fixed_start?: boolean;
 }
 /** `results`: per model; null while a blind round goes on. */
 export interface RoundRow {
-  id: string; title: string; target: Target; created_at: string; closed_at: string | null; models: number; done: number; total: number;
+  id: string; title: string; target: Target; by?: "person" | "exam"; final?: boolean; created_at: string; closed_at: string | null; models: number;
+  model_names?: string[] | null; done: number; total: number;
   results?: Record<string, { worked: number; total: number }> | null;
 }
 
@@ -103,6 +112,18 @@ export async function makeRound(spec: NewRound): Promise<string> {
   } catch (error) { return (error as Error).message; }
 }
 
+export interface NewExam { models: string[]; scene: string; places: number; seconds?: number; look_every_s?: number; final?: boolean }
+/** Queues an automatic simulated exam and opens its Activity page. Returns an error string, or "". */
+export async function startExam(spec: NewExam): Promise<string> {
+  try {
+    const { id } = await api<{ id: string }>("/api/evaluations/exam", { method: "POST", body: spec, timeout: 30_000 });
+    void loadJobs();
+    notify({ tone: "ok", text: text.exam.started, source: "round" });
+    go(`activity/${encodeURIComponent(id)}`);
+    return "";
+  } catch (error) { return (error as Error).message; }
+}
+
 /** What a model is called. A blind round tells its name only when it is over. */
 export function label(round: Round, model: string): string {
   const number = text.round.model(round.models.indexOf(model) + 1);
@@ -123,6 +144,11 @@ export function pendingRun(round: Round, status: PanelStatus | null) {
   return { n, attempt: policy.attempt, end: policy.attempt_end ?? null, seconds: policy.attempt_s ?? 0, message: policy.message ?? "" };
 }
 
+type SceneNow = Pick<PanelStatus, "sim_scene" | "sim_scene_id" | "sim_gripper_turn">;
+/** Also one of the same name with something else in it. */
+export const isOtherScene = (scene: NonNullable<Round["scene"]>, now: SceneNow) =>
+  now.sim_scene !== scene.name || now.sim_gripper_turn !== scene.gripper_turn || (now.sim_scene_id ?? scene.scene_id) !== scene.scene_id;
+
 /** Why a result would not belong to the others now; "" if it would. */
 export function obstacle(round: Round, status: PanelStatus): string {
   const words = text.round;
@@ -130,8 +156,7 @@ export function obstacle(round: Round, status: PanelStatus): string {
   if (round.target !== here) return round.target === "sim" ? words.needsSim : round.target === "mock" ? words.needsMock : words.needsReal;
   const { scene } = round;
   if (!scene) return "";
-  const other = status.sim_scene !== scene.name || status.sim_gripper_turn !== scene.gripper_turn || (status.sim_scene_id ?? scene.scene_id) !== scene.scene_id;
-  return other ? words.otherScene(sceneTitle(scene.name), scene.gripper_turn) : "";
+  return isOtherScene(scene, status) ? words.otherScene(sceneTitle(scene.name), scene.gripper_turn) : "";
 }
 
 /** The steps of a free try, and one more in the simulation: put the object in the place of the try. */

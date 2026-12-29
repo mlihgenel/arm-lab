@@ -51,12 +51,13 @@ from armlab import (
     trainruns,
 )
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.room import Refused as AssistantRefused
 from armlab.assistant.scenes import MadeBy
 from armlab.cli.daemon import STOP_TOKEN_HEADER
 from armlab.config import DeviceConfig, SafetyConfig
 from armlab.dataset_revision import commit_id
 from armlab.datasetsummary import DatasetSummary
-from armlab.jobs import busy_dataset, mask, mask_job
+from armlab.jobs import DatasetBusy, busy_dataset, mask, mask_job
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import (
     SCHEMA_VERSION,
@@ -77,14 +78,15 @@ from armlab.recording import DatasetConflict
 from armlab.replay import ReplayUnsupported
 from armlab.robots import SO101
 from armlab.setupmode import Wizard, WizardError
-from armlab.sim import scenefile
+from armlab.sim import gripperview, scenefile
+from armlab.sim import settings as sim_settings
 from armlab.sim.scene import SCENES
 from armlab.sim.scene3d import describe
 from armlab.sim.scenefile import SceneError
 from armlab.sim.scenestore import SceneConflict, SceneNotFound, SceneStore
 from armlab.takepreview import pack
 from armlab.targets import load_targets, targets_file
-from armlab.web import assistant, episodes, live, page
+from armlab.web import assistant, chat, episodes, live, page, simepisodes, simexam
 from armlab.web.doctor import DoctorCache
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
@@ -373,13 +375,17 @@ async def _watch_event_loop_lag() -> None:
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI):
     task = asyncio.create_task(_watch_event_loop_lag())
+    if (assistant := getattr(app.state, "assistant", None)) is not None:
+        assistant.open()
     try:
         yield
     finally:
         task.cancel()
-        for name in ("merge_check", "scene_check", "clips", "dataset_summary", "assistant"):
+        for name in ("merge_check", "scene_check", "clips", "dataset_summary"):
             if (check := getattr(app.state, name, None)) is not None:
                 check.close()
+        if (assistant := getattr(app.state, "assistant", None)) is not None:
+            await assistant.close()
         app.state.hub_login.cancel()  # a code approved after this saves nothing
         if app.state.panel_sessions is not None:
             app.state.panel_sessions.clear()
@@ -470,8 +476,10 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             body = None
         if (
             not isinstance(body, dict)
-            or body.keys() - {"scene"} != {"to", "leave"}
+            or body.keys() - {"scene", "undo"} != {"to", "leave"}
             or not isinstance(body.get("scene", ""), str)
+            or not isinstance(body.get("undo", ""), str)
+            or ("undo" in body and (body.get("to") != "sim" or "scene" in body))
             or body["to"] not in ("sim", "real")
             or body["leave"] not in ("rest", "release", None)
         ):
@@ -479,7 +487,11 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             return _json({"ok": False, "error": error}, 400)
         try:
             found = await run_in_threadpool(
-                runtime.switch_target, body["to"], body["leave"], body.get("scene")
+                runtime.switch_target,
+                body["to"],
+                body["leave"],
+                body.get("scene"),
+                undo=body.get("undo"),
             )
         except RuntimeConflict as exc:
             code = getattr(exc, "code", "unavailable")
@@ -820,11 +832,13 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
                 row[key] = (
                     mask_job(value, record, jobs.store.folder) if isinstance(value, str) else value
                 )
-            # the one part of a result the panel needs: which commit an upload created
+            # the parts of a result the panel needs: upload commit, or exam round
             result = record.get("result")
             row["revision"] = (
                 commit_id(result.get("revision")) if isinstance(result, dict) else None
             )
+            round_id = result.get("round") if isinstance(result, dict) else None
+            row["round"] = round_id if isinstance(round_id, str) else None
             # and the one part of a request: which dataset to open; never its path or target
             params = record.get("params")
             dataset_id = params.get("dataset_id") if isinstance(params, dict) else None
@@ -904,6 +918,28 @@ def _add_job_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> No
         except ReviewAgain as exc:
             return reply(409, error=str(exc), review=True)
         except (Refused, DatasetConflict, RuntimeConflict) as exc:
+            return reply(409, error=str(exc))
+        return reply(202, id=record["id"])
+
+    @app.post("/api/sim/episodes")
+    async def make_episodes(request: Request) -> JSONResponse:
+        """Simulated episodes of a scene, made by a job without a person."""
+        try:
+            body = _parse_json(await request.body())
+            kinds = {"name": str, "scene": str, "episodes": int, "variation": str}
+            if not isinstance(body, dict) or body.keys() - {"seed"} != kinds.keys():
+                raise ValueError("body must be {name, scene, episodes, variation, seed?}")
+            for key, kind in {**kinds, "seed": int}.items():
+                if key in body and type(body[key]) is not kind:
+                    raise ValueError(f"{key} must be a {'whole number' if kind is int else 'text'}")
+            record = await run_in_threadpool(
+                simepisodes.start, runtime, jobs, request.scope["server"][1], **body
+            )
+        except simepisodes.Missing as exc:
+            return reply(503, error=str(exc))
+        except (ValueError, OSError) as exc:
+            return reply(400, error=str(exc))
+        except (Refused, DatasetBusy, RuntimeConflict) as exc:
             return reply(409, error=str(exc))
         return reply(202, id=record["id"])
 
@@ -1103,6 +1139,13 @@ def _arm_kind(device: DeviceConfig) -> str:
     return "sim" if device.is_sim else "mock" if device.is_mock else "real"
 
 
+def _datasets_or_none(runtime: AgentRuntime) -> list[dict]:
+    try:
+        return runtime.datasets()
+    except (RuntimeConflict, RuntimeError, OSError):
+        return []
+
+
 def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     """Trained models that this arm can run. Only the control thread moves the arm: these routes
     fetch a model, hand its process to the worker, and note how a try went."""
@@ -1134,6 +1177,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         with runtime.operation() as worker:
             device = worker.device
         rows, pulled = [], downloads()
+        sets = _datasets_or_none(runtime) if device.is_sim else []
         for run_id, run in modelload.trained().items():
             found, job = modelload.here(run), pulled.get(run_id)
             problems = policymodels.device_problems(found, device) if found else []
@@ -1146,6 +1190,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "downloaded": found is not None,
                     "problem": problems[0] if problems else None,
                     "calibration_known": not found or found["calibration"] is not None,
+                    "gripper_turn": modelload.gripper_turn(run, sets) if found else None,
                     "job": job
                     and {
                         **{k: job.get(k) for k in ("id", "state", "progress")},
@@ -1164,6 +1209,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "downloaded": True,
                     "problem": None,
                     "calibration_known": True,
+                    "gripper_turn": None,
                     "job": None,
                     "tries": policymodels.tries(policymodels.PRACTICE),
                 }
@@ -1174,19 +1220,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         return {"models": rows}
 
     def download(run_id: str) -> dict:
-        run = modelload.trained()[run_id]
-        last = downloads().get(run_id)
-        if last and last["state"] in ("queued", "running"):
-            raise Refused("This model is being downloaded already.")
-        spec = run["spec"]
-        params = {
-            "id": run_id,
-            "repo": spec["output"],
-            "revision": run["output_revision"],
-            "dataset": spec["dataset"],
-            "dataset_revision": spec["revision"],
-        }
-        return {"job": jobs.submit("pull_model", None, params)["id"]}
+        return {"job": modelload.download(jobs, run_id)}
 
     def load(run_id: str) -> dict:
         modelload.load(runtime, jobs, run_id)
@@ -1203,11 +1237,14 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         if not isinstance(body["attempt"], str) or not isinstance(body["worked"], bool):
             raise ValueError("body must be {attempt, worked}")
         with runtime.operation() as worker:
-            policy, target = worker.snapshot().policy, _arm_kind(worker.device)
+            snap = worker.snapshot()
+            policy, target = snap.policy, _arm_kind(worker.device)
         if policy.model != run_id or policy.attempt != body["attempt"]:
             raise Refused("Only the last run can be noted.")
         if policy.attempt_by is not None:
             raise Refused("An AI app started this run: it does not count as a try.")
+        if policy.attempt_trying or snap.sim_scene_trying:
+            raise Refused("This run was on a temporary table: it does not count as a try.")
         end = policy.attempt_end
         policymodels.note(run_id, body["attempt"], body["worked"], policy.attempt_s, end, target)
         return {}
@@ -1260,7 +1297,22 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
             return reply(409, error=str(exc))
 
     def shown(round_: evaluation.Round) -> dict:
-        return {"round": round_.model_dump(mode="json"), "report": evaluation.report(round_)}
+        rep = evaluation.report(round_)
+        if round_.start_area is not None:
+            x_bounds, y_bounds = round_.start_area
+            fixed_start = x_bounds[0] == x_bounds[1] and y_bounds[0] == y_bounds[1]
+            has_start_at = any(t.start_at is not None for t in evaluation.counted(round_).values())
+            rep = {
+                **rep,
+                "fixed_start": fixed_start,
+                "areas": None
+                if (fixed_start or not has_start_at)
+                else {
+                    mid: evaluation.by_area(round_, x_bounds, y_bounds, model=mid)
+                    for mid in round_.models
+                },
+            }
+        return {"round": round_.model_dump(mode="json"), "report": rep}
 
     def fields(body: Any, allowed: set[str]) -> dict[str, Any]:
         if not isinstance(body, dict):
@@ -1273,6 +1325,8 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         if not worker.device.is_sim:
             return None
         snap = worker.snapshot()
+        if snap.sim_scene_trying:
+            raise Refused("Keep the scene or put it back before a round.")
         if snap.sim_scene_id is None:
             return None
         return {
@@ -1287,9 +1341,13 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
             "rounds": [
                 {
                     **r.model_dump(
-                        mode="json", include={"id", "title", "target", "created_at", "closed_at"}
+                        mode="json",
+                        include={"id", "title", "target", "by", "final", "created_at", "closed_at"},
                     ),
                     "models": len(r.models),
+                    "model_names": None
+                    if (r.blind and not r.closed_at)
+                    else [r.names[m] for m in r.models],
                     "done": len(evaluation.counted(r)),
                     "total": len(r.plan),
                     "results": evaluation.results(r),
@@ -1322,8 +1380,11 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         return shown(evaluation.create(spec))
 
     def note(round_id: str, body: Any) -> dict:
+        round_ = evaluation.read(round_id)
+        if round_.by == "exam":
+            raise Refused("This round is tested by itself and cannot be changed.")
         values = dict(fields(body, {"n", "attempt", "worked", "why", "note", "auto"}))
-        round_, n = evaluation.read(round_id), values.pop("n", None)
+        n = values.pop("n", None)
         if type(n) is not int or not 0 <= n < len(round_.plan):
             raise ValueError("The round has no such try.")
         for name, fits in (("worked", (bool, type(None))), ("auto", (bool,))):
@@ -1360,6 +1421,12 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         )
         return shown(round_)
 
+    def close(round_id: str) -> dict:
+        round_ = evaluation.read(round_id)
+        if round_.by == "exam":
+            raise Refused("This round is tested by itself and cannot be closed here.")
+        return shown(evaluation.close(round_id))
+
     @app.get("/api/evaluations")
     async def list_evaluations() -> JSONResponse:
         return await answer(listed)
@@ -1368,6 +1435,40 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
     async def create_evaluation(request: Request) -> JSONResponse:
         raw = await request.body()
         return await answer(lambda: create(_parse_json(raw)), 201)
+
+    @app.post("/api/evaluations/exam")
+    async def create_exam(request: Request) -> JSONResponse:
+        """Queue an automatic simulation exam for one or two trained models."""
+        try:
+            body = fields(
+                _parse_json(await request.body()),
+                {"models", "scene", "places", "seconds", "look_every_s", "final"},
+            )
+            models, scene = body.get("models"), body.get("scene")
+            if not isinstance(models, list) or not isinstance(scene, str) or not scene:
+                raise ValueError("models and scene are required")
+            record = await run_in_threadpool(
+                simexam.start,
+                runtime,
+                jobs,
+                request.scope["server"][1],
+                models=models,
+                scene=scene,
+                places=body.get("places", 20),
+                seconds=body.get("seconds"),
+                look_every_s=body.get("look_every_s"),
+                final=body.get("final", False),
+            )
+        except simexam.Missing as exc:
+            return reply(503, error=str(exc))
+        except KeyError as exc:
+            missing = "model" if str(exc.args[0]).startswith("model ") else "round"
+            return reply(404, error=f"There is no such {missing}.")
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except (Refused, RuntimeConflict, RuntimeError, OSError) as exc:
+            return reply(409, error=str(exc))
+        return reply(202, id=record["id"])
 
     @app.get("/api/evaluations/{round_id}")
     async def read_evaluation(round_id: str) -> JSONResponse:
@@ -1380,30 +1481,43 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
 
     @app.post("/api/evaluations/{round_id}/close")
     async def close_evaluation(round_id: str) -> JSONResponse:
-        return await answer(lambda: shown(evaluation.close(round_id)))
+        return await answer(lambda: close(round_id))
 
 
 def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     """The simulated scenes: files of the user beside the built-in ones. They need no arm."""
 
     @app.get("/api/scene3d/{name}")
-    async def scene3d(name: str) -> JSONResponse:
+    async def scene3d(name: str, revision: str | None = None) -> JSONResponse:
         def drawn() -> dict[str, Any]:
-            if name in SCENES:
-                return describe(name)
             # What the simulation has, although the file may have been changed since. In setup
             # mode there is none.
             setup = runtime.mode_info()["setup"]
             with contextlib.nullcontext() if setup else runtime.operation() as worker:
                 arm = getattr(worker, "follower", None)
                 used = getattr(arm, "scene_file", None) if worker is not None else None
-                running = used if getattr(arm, "scene_name", None) == name else None
-            return describe(name, running or SceneStore().get(name))
+                trying = bool(getattr(arm, "scene_trying", False)) if worker is not None else False
+                running = (
+                    used
+                    if getattr(arm, "scene_name", None) == name
+                    and (revision is not None or not trying)
+                    else None
+                )
+            file = (
+                running
+                if running is not None
+                else (None if name in SCENES else SceneStore().get(name))
+            )
+            if revision is not None and (file is None or scenefile.revision(file) != revision):
+                raise SceneConflict("The scene changed meanwhile.")
+            return describe(name, file)
 
         try:
             return _json(await run_in_threadpool(drawn))
         except SceneNotFound as exc:
             return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneConflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
         except SceneError as exc:
             return _json({"ok": False, "error": str(exc)}, 422)
 
@@ -1412,7 +1526,15 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
         def read() -> list[dict[str, Any]]:
             rows = SceneStore().list()
             makers = MadeBy().all(rows)
-            return [{**dataclasses.asdict(row), "made_by": makers.get(row.name)} for row in rows]
+            turn = sim_settings.gripper_turn(runtime.entry)
+            return [
+                {
+                    **dataclasses.asdict(row),
+                    "check": row.check and gripperview.shown(row.check, turn),
+                    "made_by": makers.get(row.name),
+                }
+                for row in rows
+            ]
 
         return _json({"scenes": await run_in_threadpool(read)})
 
@@ -1431,7 +1553,7 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
                 SceneStore().keep_check(scenefile.revision(scene), report)
             except OSError as exc:
                 log.warning("the check of a scene could not be kept: %s", exc)
-            return report
+            return gripperview.shown(report, sim_settings.gripper_turn(runtime.entry))
 
         try:
             report = await run_in_threadpool(check, _parse_json(await request.body()))
@@ -1597,7 +1719,7 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
         body = _parse_json(await request.body())
         if not isinstance(body, dict):
             raise ValueError
-        extra = body.keys() - {"options", *more}
+        extra = body.keys() - {"options", *more, *(("card",) if more else ())}
         if not {"options", *more} <= body.keys() or extra not in (
             {"dataset"},
             {"dataset", "dataset_id"},
@@ -1663,19 +1785,47 @@ def _add_training_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) 
     async def start_training(request: Request) -> JSONResponse:
         try:
             body = await training_request(request, "approval")
-            approval = body["approval"]
+            approval, card = body["approval"], body.get("card")
             if not isinstance(approval, str) or not re.fullmatch(r"[0-9a-f]{64}", approval):
+                raise ValueError
+            if card is not None and (
+                not isinstance(card, dict)
+                or card.keys() != {"chat", "id"}
+                or not all(isinstance(value, str) for value in card.values())
+            ):
                 raise ValueError
         except ValueError:
             return reply(400, error="review the training before approving it")
+        made: dict[str, Any] = {"run": None, "reply": None}
 
         def start() -> dict:
             path = dataset_path(body)
-            run = trainruns.start(path, body["options"], approval, body.get("parent"))
+            of = {"card": card["id"]} if card else {}
+            run = trainruns.start(path, body["options"], approval, body.get("parent"), **of)
             log.info("training %s started: %s", run["id"], run["state"])
+            made["run"] = run["id"]
             return {"run": trainruns.public(run)}
 
-        return await answer(start, 202)
+        async def begin() -> tuple[Any, str | None]:
+            made["reply"] = await answer(start, 202)
+            if made["run"] is not None:
+                return "started", made["run"]
+            return ("starting" if made["reply"].status_code >= 500 else None), None
+
+        if card is None:
+            return await answer(start, 202)
+        source = body.get("dataset_id") if "dataset" in body else None, body.get("parent")
+        try:
+            await app.state.assistant.room.train(card["chat"], card["id"], source, begin)
+        except AssistantRefused as exc:
+            return reply(409, error=str(exc), code=exc.code)
+        except ValueError as exc:
+            return reply(400, error=str(exc))
+        except KeyError:
+            return reply(404, error="This chat is no longer there.")
+        except OSError as exc:
+            return reply(500, error=f"Nothing was started: {exc.strerror or 'disk error'}.")
+        return made["reply"]
 
     @app.post("/api/training/refresh")
     async def refresh_trainings(request: Request) -> JSONResponse:
@@ -1969,6 +2119,11 @@ def create_app(
             return _json(
                 _error(cmd_id, name, ErrorCode.SCHEMA, "args.assistant is not for clients")
             )
+        for option in ("without_leader", "undo_release"):
+            if option in command.args:
+                return _json(
+                    _error(cmd_id, name, ErrorCode.SCHEMA, f"args.{option} is not for clients")
+                )
         safety_command = command.type in (CommandType.STOP, CommandType.ESTOP)
         if not safety_command and worker.snapshot().worker_stale:
             return _json(
@@ -2242,6 +2397,21 @@ def create_app(
         await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
         await live.serve_live(ws, runtime, allowed=allowed)
 
+    @app.websocket("/ws/chat")
+    async def chat_endpoint(ws: WebSocket) -> None:
+        entry = await _socket_tab(ws, sessions)
+        if entry is None:
+            return
+        tab, token = entry
+
+        def allowed() -> bool:
+            return sessions is None or (
+                tab is not None and sessions.tab(token, tab.browser) is not None
+            )
+
+        await ws.accept(subprotocol=SUBPROTOCOL if tab is not None else None)
+        await chat.serve_chat(ws, app.state.assistant.room, allowed)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         nonlocal clients
@@ -2376,6 +2546,7 @@ def create_app(
                 "/api/cmd",
                 "/api/estop",
                 "/api/stop",
+                "/api/chat/stop",
                 "/api/session/take",
                 "/api/doctor",
             ):

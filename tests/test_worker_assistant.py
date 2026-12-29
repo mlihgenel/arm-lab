@@ -103,7 +103,11 @@ def every_command(rig):
     load_model(rig)
     run = {"model": MODEL, "seconds": 5, "look_every_s": 2.8}
     return [
+        (C.CONNECT, {}),
+        (C.DISCONNECT, {}),
+        (C.SIM_SCENE, {"scene": "pencil"}),
         (C.SIM_RESET, {}),
+        (C.SIM_GRIPPER, {"turn": 90}),
         (C.REST_GO, {}),
         (C.SIM_PLAY, {"plan": plan(rig)}),
         (C.REPLAY_HOME, {"replay": episode}),
@@ -217,7 +221,7 @@ def test_it_needs_an_open_panel(rig):
 def test_every_other_command_is_refused(rig):
     allow(rig)
     others = set(C) - assisted.COMMANDS - {C.STOP, C.ESTOP}
-    assert {C.SIM_JOINTS, C.DISCONNECT, C.ESTOP_RESET, C.ASSISTANT_ALLOW} <= others
+    assert {C.SIM_JOINTS, C.ESTOP_RESET, C.ASSISTANT_ALLOW} <= others
     for command in others:
         assert isinstance(ask(rig, command, on=True), ErrorMsg)
     assert rig.snap().state is State.IDLE
@@ -514,3 +518,60 @@ def test_two_agents_or_arms_never_give_the_same_permission():
     one.allow()
     two.allow()
     assert one.grant != two.grant
+
+
+def test_real_backend_never_opens_for_assistant_connect(monkeypatch):
+    rig = Rig()
+    calls = []
+    try:
+        monkeypatch.setattr(type(rig.worker.device), "is_mock", property(lambda self: False))
+        monkeypatch.setattr(rig.follower, "connect", lambda: calls.append("follower"))
+        rig.worker.set_clients(1)
+        rig.worker._assisted.allowed = True
+        assert why(rig.cmd(C.CONNECT, assistant=ASKED, stops=0)) == assisted.ONLY_SIM
+        assert calls == []
+    finally:
+        rig.close()
+
+
+def test_sim_connect_never_opens_a_physical_leader(rig, monkeypatch):
+    assert isinstance(rig.cmd(C.DISCONNECT), Ack)
+    assert isinstance(allow(rig), Ack)
+    calls = []
+    monkeypatch.setattr(rig.worker.device.teleop, "type", "so101_leader")
+    monkeypatch.setattr(rig.worker.leader, "connect", lambda: calls.append("leader"))
+    monkeypatch.setattr(rig.worker, "_not_plugged_in", lambda: [])
+    assert isinstance(ask(rig, C.CONNECT), Ack)
+    assert rig.snap().leader_missing and rig.snap().state is State.IDLE
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        State.RECORDING,
+        State.RESETTING,
+        State.SAVING,
+        State.POLICY,
+        State.REPLAY,
+        State.PARKING,
+        State.CONNECTING,
+        State.TELEOP,
+        State.ESTOP,
+    ],
+)
+@pytest.mark.parametrize("command", [C.CONNECT, C.DISCONNECT, C.SIM_SCENE])
+def test_environment_commands_are_refused_in_busy_or_locked_control_states(state, command):
+    permission = assisted.Assisted()
+    permission.allow()
+    assert (
+        permission.refusal(
+            command,
+            {"assistant": ASKED, "stops": 0, "grant": permission.grant},
+            state=state,
+            stops=0,
+            clients=1,
+            now=time.perf_counter(),
+        )
+        == assisted.BUSY
+    )

@@ -1,5 +1,6 @@
 import { activityText } from "./activity";
 import { assistantText } from "./assistant";
+import { chatText } from "./chat";
 import { datasetsText } from "./datasets";
 import { diagnosticsText } from "./diagnostics";
 import { settingsText } from "./settings";
@@ -7,12 +8,15 @@ import { setupText } from "./setup";
 import { homeText } from "./home";
 import { trainingText } from "./training";
 import { episodes } from "./episodes";
+import { examText } from "./exam";
+import { experimentsText } from "./experiments";
 
 // Every word of the panel. Components have no text of their own.
 export const text = {
   episodes,
+  exam: examText, experiments: experimentsText,
   diagnostics: diagnosticsText,
-  assistant: assistantText,
+  assistant: assistantText, chat: chatText,
   setup: setupText,
   title: "arm-lab", recordingTitle: "● REC",
   pages: {
@@ -72,6 +76,7 @@ export const text = {
     no3d: "The 3D view is not available in this browser.", loading: "Loading the 3D view…",
     keys: "3D view of the arm. Arrow keys turn it, Shift and an arrow slide it, plus and minus zoom.",
     hint: "Drag to turn · Shift-drag to slide · Scroll to zoom", hintTouch: "Drag to turn · Two fingers to slide and zoom",
+    test: { title: (places: number) => `Last test, ${places} ${places === 1 ? "place" : "places"}`, worked: (n: number) => `${n} worked`, missed: (n: number) => `${n} missed`, clear: "Clear the marks" },
   },
   camera: {
     connect: "Connect the arm to see this camera.", off: "The live view is off.", waiting: "Waiting for a picture…",
@@ -84,7 +89,7 @@ export const text = {
     label: "Arm", sim: "Simulation", real: "Real arm", noArms: "Your arms are not set up", noArmsText: "The setup finds their USB ports and cameras, and calibrates them. You can leave it at any time.", setUp: "Set up your arms", ask: "Switch to simulation?", teleop: "Teleop stops first.",
     rest: "The arm moves to its rest pose, then lets go. Keep the area around it clear. With “Let go and switch” it drops where it is: hold it first.",
     parkFirst: "Move to rest and switch", now: "Let go and switch", toSim: "Switching to simulation", toReal: "Switching to the real arm",
-    startingReal: "Getting the real arm ready…", toScene: "Changing the scene", startingScene: "Setting the table…",
+    startingReal: "Getting the real arm ready…", toScene: "Changing the scene", toTemporary: "Changing the table…", startingScene: "Setting the table…",
     steps: {
       stopping: "Stopping teleop…", parking: "Moving to the rest pose…", releasing: "Letting go…",
       starting: "Starting the simulation…", connecting: "Connecting…",
@@ -204,6 +209,7 @@ export const text = {
     downloadFailed: (why: string) => `The download did not finish: ${why || "it stopped unexpectedly"}`, failed: (why: string) => `The model stopped: ${why}`,
     calibration: "The follower was calibrated again after these recordings, so the model would aim at the wrong places. Record and train again with this calibration.",
     camera: "A camera sends no pictures. Check its cable.",
+    turned: (then: number, now: number) => `This model learned with the gripper turned ${then}°, and now it is turned ${now}°. Its camera turns with it, so the model sees everything turned and misses.`, turnIt: (turn: number) => `Turn it to ${turn}°`,
     unchecked: "The recordings do not say how the arm was calibrated. If it was calibrated since, the model aims at the wrong places.",
     safeTitle: "Is the space around the arm free?", safe: "The arm will move by itself. Keep the space around it free and the power plug in reach.", safeYes: "Yes, move the arm",
     ended: {
@@ -256,7 +262,7 @@ export const text = {
     },
   },
   sim: {
-    title: "Simulated table", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
+    title: "Simulated table", trying: "Temporary scene. Keep it or put it back before recording or testing.", putBack: "Put it back", keepNew: "Keep it as a new scene", replace: "Replace", keepNewNote: "Saves this temporary scene in your lab.", watchOnOperate: "Watch on Operate", scene: "Scene", scenes: { cube: "Cube", pencil: "Pencil" } as Record<string, string>, reset: "Reset scene", restart: "Put the arm back", stuck: "The arm is stuck on something. Put it back, or lift the hand first.", turn: "Turn gripper 90°",
     note: "Reset puts the objects in a new place. “Put the arm back” starts the simulation again. Turn the gripper until it points like your leader.",
     sceneNote: "With another scene the simulated arm connects again.",
     newer: (app: string | null) => `${app ? `${app} changed this scene` : "This scene was changed"}. The arm still has the version before.`, takeNewer: "Use the new version",
@@ -311,6 +317,21 @@ export const text = {
     trashUsed: "It is in use now: the next time the arm connects, another scene must be chosen.",
     failed: "The scenes could not be read", again: "Try again",
     gate: "Scene check", gateOpen: "Open scene",
+    make: {
+      open: "Make episodes", title: (scene: string) => `Make episodes: ${scene}`, start: "Start",
+      name: "New dataset", letters: "Use a–z, 0–9, - and _, at most 64.", taken: "There is a dataset with this name already.",
+      count: "Episodes", variation: "What changes from one to the next",
+      variations: { all: "Everything", look: "Places and look", place: "Only places" },
+      notes: {
+        all: "Places, speed, camera, light, colours, friction and weight.",
+        look: "Places, speed, camera, light and colours.",
+        place: "Places and speed.",
+      },
+      note: "The arm does the task by itself in a simulation of its own. Only episodes that work are kept.",
+      waits: "It waits until the arm is disconnected.",
+      fails: "Its check says that the task cannot be done.",
+      started: (name: string) => `${name} is being made.`,
+    },
   },
   replay: {
     title: (name: string, episode: number) => `Replay ${name}, episode ${episode}`, close: "Close replay",

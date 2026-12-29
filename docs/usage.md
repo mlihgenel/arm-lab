@@ -222,25 +222,34 @@ of episodes you asked for is reached.
 
 ### Make episodes without a person
 
-A program can do the task instead of you, faster than in real time, and make a new dataset:
+The simulated arm can do the task by itself, faster than in real time, and make a new dataset: press
+**Make episodes** at a scene on the **Scenes** page, or use a terminal:
 
 ```bash
 armlab sim generate --name <new name> --episodes 60 --seed 1                 # pencil and holder
 armlab sim generate --name <new name> --episodes 60 --seed 1 --scene cube
+armlab sim generate --name <new name> --episodes 60 --scene <a scene of yours>
 ```
 
-It needs LeRobot and the simulation packages, and works with the two built-in scenes. Disconnect the arm
-first. The work is a background job:
-the terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
+It needs LeRobot and the simulation packages. The work is a background job in a simulation of its own: the
+arm on **Operate** does not move. Before the command in the terminal, disconnect the arm; from the
+panel the job waits until it is. The terminal and the **Activity** page show how many episodes there are, how many tries were kept, why
 the others were not and, after three episodes, about how long it still takes. An episode takes about
-6 s and 1 MB on a MacBook Air M1.
+6 s and 1 MB for each camera on a MacBook Air M1.
+
+In a scene of yours the way is looked for anew in every episode, with the weight and friction of that
+episode, and tried before it is recorded. Your lamps and colours only change a little, and the dataset
+keeps a copy of the scene as it was when you started the job. If 20 tries in a row fail, the job ends and
+says why the last one did.
 
 - Each episode has another place and speed. `--variation all` (the default) also changes the camera's
   position a little, light, colours, friction and weight; `look` leaves out friction and weight, and
-  `place` changes only place and speed. The same options and seed make the same movements.
+  `place` changes only place and speed. In built-in scenes the same options and seed make the same
+  movements; in a scene of yours the path is planned anew within a time limit, so another computer
+  may choose a different way.
 - An episode is kept only if the object ends in its container, the movement and the physics are
-  plausible, and the object is in the first picture. After three tries per wanted episode the job
-  stops as failed, and the dataset keeps what there is.
+  plausible, and the object is in the first picture of the gripper camera. After three tries per wanted episode (at
+  least 20 in all) the job stops as failed, and the dataset keeps what there is.
 - The gripper is turned as saved with **Turn gripper 90°**; `--gripper-turn` changes it for this dataset.
   The cameras, their size and the dataset folder are the device's (`--device`).
 - **Cancel job**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
@@ -685,6 +694,26 @@ only a hint. **Export CSV** and **Export JSON** save the round; the original is 
 `evaluations` in the state folder. A simulated round belongs to its scene: after a change of the
 scene or of the gripper's turn it cannot go on until that is changed back.
 
+#### Test models automatically in simulation
+
+Press **Test in simulation** on the **Run** page or on a finished model's page to test one or two
+downloaded models automatically in the background:
+
+- Choose a built-in or user scene, one or two downloaded models, and how many starting places each
+  model gets (default 20, up to 50).
+- The test runs as a background job under **Activity**, without connecting to or moving the arm on
+  **Operate**. While any arm is connected, the job waits and resumes once it is disconnected.
+- Development tests always use the same fixed sequence of places from a dedicated test range (only
+  final tests draw 50 fresh places), on a steady virtual clock with a fixed 100 ms simulated answer
+  delay so runs and computers stay comparable.
+- The finished round is marked **Tested automatically** and cannot be edited or driven from the
+  live dock. When the scene varies the starting position, the report breaks results down by starting
+  area for each model; if a job is cancelled or stops early, completed tries are kept and marked
+  **Not finished** without a comparison verdict. It also says in how many tries the object was not
+  in the first picture, where a model cannot see what to take.
+- Automatic test tries are kept separate from a person's tries on the arm, and success in simulation
+  does not tell whether a model works on a real arm.
+
 ### Copy to another computer over SSH
 
 For your own GPU machine. Describe it once in `targets.yaml` and set up a key login from the
@@ -818,6 +847,44 @@ parks the arm first when a valid rest pose is saved; without one, the arm is hel
 asks the agent over its local API, so this works the same on Linux, macOS and Windows. Do not kill the process
 yourself (SIGKILL, Task Manager's "End task") while an arm is powered: it then exits without parking.
 
+## The assistant in the panel
+
+Tell the arm what to do, and see it do it: **Operate**, **Record** and **Run** have the tabs **Assistant**
+and **Controls** on the right. *"Put the cube in the tray."* *"Why did my last test miss?"* *"Make 50 more
+episodes where it missed."*
+
+1. Run `armlab assistant setup` on the computer where arm-lab runs. It installs the assistant and asks for
+   an API key of [Anthropic](https://platform.claude.com/), which costs money by use. The key stays on that
+   computer; the panel never shows it or asks for it. `armlab assistant setup --new-key` replaces it.
+2. Open **Operate**. The box at the bottom stays under both tabs. With the panel hidden, one line at the
+   bottom right opens it again.
+
+- **It moves only the simulated arm, and only after you allow it.** It asks in the chat; the switch is
+  also under **Controls**. **Stop** in the chat ends its answer and what it moves, and so does writing
+  "stop". While it moves the arm, Space in an empty box is the E-STOP; in a box with text press Escape first.
+- **Cards wait for you.** New episodes, tests, changes of a scene and trainings do not begin before you
+  press the button. **See the price** on the card of a training opens the usual form: it starts only
+  when you approve the price there.
+- **Steps can be opened** to see what they were about, or why one did not work.
+- **Never write a key or a password into the chat.** Keys of Hugging Face, Anthropic, OpenAI and arm-lab that
+  are pasted anyway are taken out before anything is kept or sent; make a new one all the same.
+- **Ask the assistant** at a dataset, a training or a round writes a question into a new chat. You send it.
+- **Open in a window** takes the chat out of the panel, so that it stays with you on every page. Pull it by its
+  title, change its size at the corner; a double click on the title puts it back in its first place. **Make it
+  small** leaves a bubble that shows what the assistant does or asks. **Put it back in the panel** ends the window.
+  On a phone the bubble opens the chat from below.
+- **About: …** over the message box names what is open on the page: a dataset, an episode, a training, a scene or a
+  test. It goes along with your message, so "is this ready to train?" is enough; only its page and name are sent,
+  never what stands on the screen. **×** leaves it out of the next message.
+- Ask it to open a page, such as "open my last training". It opens in your tab only, and never while something there
+  is not saved or a recording goes on: then the link stays in the chat.
+- Chats are kept on the computer of the agent. **Earlier chats** opens and deletes them.
+
+**Settings → AI apps → Assistant in the panel** has the model, the most it may cost a month ($10 at first)
+and whether it may see pictures of recordings (off at first). The sum in the chat is an estimate from the
+prices of the day named there; the bill of Anthropic counts. What you write and what the tools answer goes to
+Anthropic, as described under [Connect an AI app](#connect-an-ai-app).
+
 ## Connect an AI app
 
 Your own Claude Code, Claude Desktop or Codex can look at arm-lab and build simulated scenes for you:
@@ -852,6 +919,8 @@ version**.
 | Stop the arm (**Stop**, not the E-STOP) | Move single joints, or the simulated arm when you did not allow it |
 | Move the simulated arm while you allow it | |
 | Suggest a training or episodes to look at, for you to decide | |
+| Make new datasets of simulated episodes | |
+| Test downloaded models automatically in simulation | |
 
 What a tool answers goes to the company behind your AI app: the names of datasets, scenes and tasks,
 numbers, the notes of your tries, the log of a training when it asks for it, and pictures of the simulation.
@@ -884,18 +953,28 @@ new list of tools.
 
 *"Put the cube in the bin."* *"Play episode 3 of pick-cube."* *"Run my last model for 20 seconds."*
 
-Connect the simulated arm and switch on **Operate → AI apps → Let AI apps move the simulated arm**. The
+Select the simulation and switch on **Operate → AI apps → Let AI apps move the simulated arm**. The
 switch is there once a key may **Look and act**. While an app moves the arm, every page says which one,
 with a **Stop** beside it.
 
+- Ask to change the light or add an obstacle to the live table. The assistant checks a temporary
+  copy before showing it. Use **Put it back**, or approve its card to keep the scene. Recording and
+  testing require a saved scene.
 - Putting something away is worked out for how the table is now, and tried in the simulation first. When
   no way works, the arm stays still and the app says why. It takes 10 to 40 seconds. Thin things, such as
   the pencil, now and then still fall beside the container; the app sees that and says so.
-- **You go first.** It moves only when the arm is connected and does nothing else. After you press
+- An app can connect the selected simulation, switch to a saved scene, and run a downloaded model in
+  the scene where it was trained, when the training scene is known. For example, ask it to "pick my best
+  downloaded model and run it in its own scene". It connects without a physical leader; a person can add the leader
+  later. Only a person releases a connected physical leader.
+- Before a model runs, the gripper is turned as it was in the model's training, when that is known: its
+  camera turns with it. The app says when it turned it.
+- **You go first.** It begins only when the arm does nothing else. After you press
   **Stop** it has to wait 20 seconds and to ask you.
 - What it began before you switched it off does not go on when you switch it on again.
 - The switch goes off when your tab closes or gives up control, at an E-STOP, when you start a round of
-  tries, and when you change to another arm. The arm also stops when the app is closed or cancels.
+  tries, and when you connect, release or change the arm or its scene yourself. The same permission
+  lasts across a scene change started by the app. The arm also stops when the app is closed or cancels.
 - A model that an app runs is no try: **Run** does not ask you whether it worked.
 
 A real arm is never moved by an app, whatever the switch says.
@@ -922,8 +1001,51 @@ saw. Find the suggestions on **Home**, under **Training**, and on the episodes t
 the dataset, delete takes or start training. The app can be wrong, so check some of the episodes
 it calls completed too. You decide. **Dismiss** removes the suggestions and their episode marks.
 
-New scenes are recorded with the leader arm. [Making episodes without a person](#make-episodes-without-a-person)
-works only in the built-in scenes.
+### Have it make episodes in the simulation
+
+*"Make 50 episodes of the red cube scene."* *"Make 30 more where the cube starts on the left."*
+
+An app with **Look and act** can start [making episodes](#make-episodes-without-a-person) as a new dataset,
+at most 100 at a time, in the whole start area of a scene or in a part of it. It never adds to a dataset that
+is there. The job is under **Activity**, where you can cancel it, and waits while an arm is connected.
+
+### Have it test models in simulation
+
+*"Test my last two models on the cube scene."* *"Run a 20-place test on my desk scene."*
+
+An app with **Look and act** can start an [automatic simulated test](#test-models-automatically-in-simulation)
+for one or two downloaded models (`model_exam`), one test job at a time. It does not move the arm on
+**Operate**, waits while an arm is connected, and cannot choose test seeds or start a final test outside
+[an experiment](#let-it-run-an-experiment). The app follows progress with `job_read` and reads the finished round (without raw seeds) through
+`model_results`. Simulated results say nothing about the real arm.
+
+### Let it run an experiment
+
+*"Teach the arm to put the red cube in the tray. It should work 16 times out of 20."*
+
+An experiment goes from a goal to a model that reaches it, over hours or days, in simulation only. The
+assistant in the panel suggests a plan as a card: the goal, the scene, how many places have to work, and
+the most it may use. **Start the experiment** lets it begin. Within the plan it then makes episodes, joins
+its own datasets and tests its models without asking again. Between two steps nobody is asked and nothing
+is paid; when a step is over, the assistant wakes up, reads the result and begins the next one.
+
+- **Good to know first** stands on the card of a plan or a training that may well fail: few episodes, with
+  what earlier models did, or a start area that the gripper camera does not see all of. It stops nothing.
+- **Each training waits for you.** Its card opens the form with the price, and you approve it there.
+- **The most it may use:** 500 episodes, 3 trainings, $2 for the assistant's own answers and 7 days, or
+  less if the plan says so. Trainings have a price of their own. At a limit it pauses.
+- **The end:** one last test of the best model at 50 places that no model of the experiment was tested at.
+  arm-lab counts the results; the assistant's words are its opinion. This test is made only once.
+- **Pause**, **Go on** and **End it** are on the page of the experiment and in its chat. An **E-STOP**, or
+  Stop in the chat, pauses it too. The Stop of the arm does so only while the assistant is at work. A job
+  or a training that runs goes on: cancel it under **Activity** or **Training**.
+- It also pauses after three steps in a row that did not work, and when the scene or the turn of the
+  gripper is another one than in the plan.
+
+See it under **Training → Experiments**: the steps with their results, the tests against the goal, where
+the best model works, and what is left. On other pages a message says when it waits for you or is over.
+Only one experiment goes on at a time. A connected AI app can suggest a plan too; once you start it, the
+assistant in the panel carries it out. The app can do steps of it as well, but cannot ask for a training.
 
 ## Measuring control-loop timing (`armlab benchmark`)
 

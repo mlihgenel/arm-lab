@@ -1,6 +1,6 @@
 // An agent of its own for a test: mock device, temporary folders, a free port.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,9 +19,10 @@ function freePort(): Promise<number> {
 
 export class Agent {
   private process?: ChildProcess;
+  private provider?: ChildProcess;
   private readonly home = mkdtempSync(join(tmpdir(), "armlab-e2e-"));
-  private readonly env = {
-    ...process.env, ARMLAB_CONFIG_DIR: join(this.home, "config"),
+  private readonly env: NodeJS.ProcessEnv = {
+    ...process.env, ANTHROPIC_API_KEY: "", ARMLAB_CONFIG_DIR: join(this.home, "config"),
     ARMLAB_DATA_DIR: join(this.home, "data"), ARMLAB_STATE_DIR: join(this.home, "state"),
     HF_HOME: join(this.home, "hf"), HF_TOKEN: "", HUGGING_FACE_HUB_TOKEN: "", // never the login of this computer
   };
@@ -47,6 +48,22 @@ export class Agent {
     }
     throw new Error("the agent did not start");
   }
+  /** The assistant of the panel, with a stand-in for the provider: assistant/tests/fake_provider.py
+   * says which words do what. Before start(). False without the packages of assistant/. */
+  async assistant(): Promise<boolean> {
+    const folder = join(import.meta.dirname, "../../assistant"), packages = join(folder, ".venv");
+    if (!existsSync(packages)) return false;
+    mkdirSync(join(this.home, "state/assistant"), { recursive: true });
+    symlinkSync(packages, join(this.home, "state/assistant/env"));
+    const python = join(dirname(bin), "python"), port = await freePort();
+    execFileSync(python, ["-c", "from armlab.assistant import setup; setup.mark_installed(setup.source()); setup.save_key('sk-ant-none')"], { env: this.env });
+    this.provider = spawn(python, [join(folder, "tests/fake_provider.py"), `${port}`], { stdio: ["ignore", "pipe", "ignore"] });
+    await new Promise((resolve) => this.provider!.stdout!.once("data", resolve));
+    this.env.ARMLAB_ASSISTANT_URL = `http://127.0.0.1:${port}`;
+    return true;
+  }
+  /** Ends the process of the assistant as a crash would. */
+  crashAssistant() { execFileSync("pkill", ["-KILL", "-P", `${this.process!.pid}`, "-f", "arm_lab_assistant"]); }
   signal(name: NodeJS.Signals) { this.process!.kill(name); }
   async kill() {
     const { process } = this;
@@ -89,17 +106,20 @@ export class Agent {
     writeFileSync(join(dir, `${record.id}.json`), JSON.stringify(record));
     if (log) writeFileSync(join(dir, `${record.id}.log`), log);
   }
-  clean() { rmSync(this.home, { recursive: true, force: true }); }
+  clean() { this.provider?.kill("SIGKILL"); rmSync(this.home, { recursive: true, force: true }); }
 }
 
 /** `fault`: what the mock device does wrong. `cameras`: the ones after front. `fresh`:
- * no device yet: the agent runs its simulated arm, and a setup finds made-up arms (test.use). */
-export const test = base.extend<{ agent: Agent; fault: string; cameras: string[]; fresh: boolean }>({
+ * no device yet: the agent runs its simulated arm, and a setup finds made-up arms.
+ * `assistant`: the one of the panel is set up (test.use). */
+export const test = base.extend<{ agent: Agent; fault: string; cameras: string[]; fresh: boolean; assistant: boolean }>({
+  assistant: [false, { option: true }],
   fresh: [false, { option: true }],
   cameras: [[], { option: true }],
   fault: ["", { option: true }],
-  agent: async ({ fault, cameras, fresh }, provide, info) => {
+  agent: async ({ fault, cameras, fresh, assistant }, provide, info) => {
     const agent = new Agent(await freePort(), fault ? ["--mock-fault", fault] : [], cameras, fresh ? ["--mock-setup"] : undefined);
+    if (assistant && !(await agent.assistant())) info.skip(true, "needs `uv sync` in assistant/");
     await agent.start();
     await provide(agent);
     await agent.kill();

@@ -173,6 +173,9 @@ moves arms.
   which the tool began (`grant`: each time a person switches it on, it gets a new number). A tool that is too late is refused.
   Each step of a tool has an id. When the app goes away, the bridge closes its connection, the tool is
   cancelled, and the control thread stops what that id moves, or refuses it when it still waits in line.
+  The tools that connect the simulated arm and select a scene use the existing target switch. Its release,
+  scene and connect commands carry the same permission and stop count. A person can interrupt any step.
+  The selected scene is checked again before release, while edits through the scene store are excluded.
 - **`sim_pick_place` plays a plan and does not improvise.** A process of its own
   (`armlab/sim/pickplace.py`) looks for grips and places to let go, plays each way in the physics of the
   scene with the speed and limits of the agent, and repeats it 12 times with small differences. It takes
@@ -184,6 +187,34 @@ moves arms.
   are kept here too, separate from the dataset, and merged under the same file lock.
 - Checking a scene is a process of its own with low priority, as in the panel. The app has its own checker,
   so it does not end the check of a person.
+
+## The assistant in the panel
+
+The chat of the panel uses the same tools, with a model that the person pays for with a key of their
+own. `armlab assistant setup` installs it.
+
+- **It is a process of its own, in an environment of its own** (`assistant/`): the packages of the
+  provider never meet those of LeRobot, and when it hangs or breaks the arm does not notice. It keeps
+  nothing. The agent gives it the key of the provider on stdin and a key for the tools that ends with
+  it; no route takes or tells the key of the provider.
+- **The agent does not believe it** (`armlab/assistant/room.py`). Steps are noted where the calls
+  arrive, and what it says is checked line by line.
+- **Money is put aside first** (`armlab/assistant/spending.py`). Before each request the most that it
+  can cost, by an estimate from its size, is written to the disk, under a file lock that two agents of a
+  computer share; the true cost replaces it afterwards. What is put aside never passes the monthly
+  limit. The limit of a turn is softer: the request that passes it is the last one.
+- **A card asks before anything begins.** Making episodes, testing models, replacing a scene and
+  training wait for a person. The press is on the disk before it begins, so nothing begins twice.
+  Just before, the card is made again from the very parameters that the job gets, and must be
+  equal. A training starts only where the panel shows its price.
+- **Stop is short.** It ends the calls of the turn in the agent, without waiting for the process, and
+  the process if it does not listen. Whoever stops the arm also ends the turn. The word alone is
+  enough: "stop" is never sent to a model.
+- **Files are read and written in threads**, because E-STOP comes through the same event loop. A disk
+  that hangs ends the turn as not saved, and the chat goes on.
+- **A chat is a file to which lines are only added** (`armlab/assistant/chats.py`). The provider binds
+  the model's thinking to everything before it: a changed letter would end the chat, so the messages are kept
+  as they came, together with the guidance and the tools of its first day.
 
 ## Trained models
 

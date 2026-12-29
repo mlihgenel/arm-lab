@@ -36,6 +36,22 @@ jobs:
       - run: uv pip install . pytest
       - run: uv run --no-sync python -m pytest -q
 
+  assistant:
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '{"os":["ubuntu-latest","windows-latest"]}') || '{"os":["ubuntu-latest"]}') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: assistant
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest -q
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -152,6 +168,8 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      - run: uv sync --frozen # the browser tests of the chat run the assistant itself
+        working-directory: assistant
       - run: npx playwright install --with-deps chromium
         working-directory: web
       - run: npm run e2e

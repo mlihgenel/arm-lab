@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api/http";
+import { api, ApiError } from "../api/http";
 import { useStatus } from "./panel";
 
 type Three = [number, number, number];
@@ -24,36 +24,90 @@ export interface Scene3d {
 }
 
 const RETRY_MS = 3000;
+const MAX_KNOWN = 8;
+const MAX_409_RETRIES = 3;
 const known = new Map<string, Scene3d>();
 const asked = new Map<string, Promise<Scene3d>>();
+const activeKeys = new Map<string, number>();
+const conflicts = new Map<string, number>();
+const failed = new Set<string>();
+
+function remember(key: string, scene: Scene3d) {
+  known.delete(key);
+  known.set(key, scene);
+  conflicts.delete(key);
+  failed.delete(key);
+  if (known.size <= MAX_KNOWN) return;
+  for (const old of known.keys()) {
+    if (known.size <= MAX_KNOWN) break;
+    if (old === key || (activeKeys.get(old) ?? 0) > 0) continue;
+    known.delete(old);
+  }
+}
 
 /** Asked for once; again after a failure. The agent answers with the version that is simulated. */
-function loadScene(name: string, key: string): Promise<Scene3d> {
+function loadScene(name: string, key: string, revision: string | null): Promise<Scene3d> {
   const waiting = asked.get(key);
   if (waiting) return waiting;
-  const answer = api<Scene3d>(`/api/scene3d/${encodeURIComponent(name)}`).then(
-    (scene) => { known.set(key, scene); return scene; },
-    (error) => { asked.delete(key); throw error; });
+  const answer = api<Scene3d>(`/api/scene3d/${encodeURIComponent(name)}${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`).then(
+    (scene) => { asked.delete(key); remember(key, scene); return scene; },
+    (error) => {
+      asked.delete(key);
+      if ((activeKeys.get(key) ?? 0) > 0 && error instanceof ApiError) {
+        if (error.status === 404 || error.status === 422) failed.add(key);
+        else if (error.status === 409) {
+          const count = (conflicts.get(key) ?? 0) + 1;
+          conflicts.set(key, count);
+          if (count >= MAX_409_RETRIES) failed.add(key);
+        }
+      }
+      throw error;
+    });
   asked.set(key, answer);
   return answer;
 }
 
-/** The scene on the simulated table; null for a real arm and until it is known. */
-export function useScene3d(): Scene3d | null {
+/** The scene on the simulated table and whether loading it terminally failed (404/422 or exhausted 409). */
+export function useScene3dLoad(): { scene: Scene3d | null; failed: boolean } {
   const name = useStatus((status) => (status.sim ? status.sim_scene : null), null);
   const revision = useStatus((status) => status.sim_scene_revision, null);
   const key = `${name}@${revision ?? ""}`;
-  const [, found] = useState<Scene3d>(); // drawn again when it is known
+  const [, bump] = useState(0); // drawn again when the scene arrives or terminally fails
   useEffect(() => {
-    if (!name || known.has(key)) return;
+    if (!name) return;
+    activeKeys.set(key, (activeKeys.get(key) ?? 0) + 1);
+    const cached = known.get(key);
+    if (cached) remember(key, cached);
     let wanted = true;
     let timer: ReturnType<typeof setTimeout>;
-    const load = () => loadScene(name, key).then(
-      (scene) => { if (wanted) found(scene); },
-      () => { if (wanted) timer = setTimeout(load, RETRY_MS); });
-    void load();
-    return () => { wanted = false; clearTimeout(timer); };
-  }, [name, key]);
-  return name ? known.get(key) ?? null : null;
+    const load = () => {
+      if ((conflicts.get(key) ?? 0) >= MAX_409_RETRIES) {
+        failed.add(key);
+        if (wanted) bump((n) => n + 1);
+        return;
+      }
+      void loadScene(name, key, revision).then(
+        () => { if (wanted) bump((n) => n + 1); },
+        (error) => {
+          if (!wanted) return;
+          const code = error instanceof ApiError ? error.status : 0;
+          if (code === 404 || code === 422 || (code === 409 && (conflicts.get(key) ?? 0) >= MAX_409_RETRIES)) {
+            bump((n) => n + 1);
+            return;
+          }
+          timer = setTimeout(load, RETRY_MS);
+        });
+    };
+    if (!cached) void load();
+    return () => {
+      wanted = false;
+      clearTimeout(timer);
+      const next = (activeKeys.get(key) ?? 1) - 1;
+      if (next <= 0) { activeKeys.delete(key); conflicts.delete(key); failed.delete(key); } else activeKeys.set(key, next);
+    };
+  }, [name, key, revision]);
+  return name ? { scene: known.get(key) ?? null, failed: failed.has(key) } : { scene: null, failed: false };
 }
-export const forgetScenes = () => { known.clear(); asked.clear(); };
+/** The scene on the simulated table; null for a real arm and until it is known. */
+export const useScene3d = (): Scene3d | null => useScene3dLoad().scene;
+export const forgetScenes = () => { known.clear(); asked.clear(); activeKeys.clear(); conflicts.clear(); failed.clear(); };

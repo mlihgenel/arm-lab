@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { go } from "../../routes";
 import { loadModels, useModels } from "../../state/models";
 import { usePanel, useSession } from "../../state/panel";
@@ -7,6 +7,7 @@ import { useModelNow, useTraining, type Run } from "../../state/training";
 import { finished, lacks, originOf, recentTime } from "../../state/trainingRules";
 import { text } from "../../text/en";
 import { Button, StatusDot } from "../../ui";
+import { ExamDialog } from "../run/ExamDialog";
 import { Facts } from "./RunDetail";
 import css from "./Training.module.css";
 
@@ -15,7 +16,9 @@ export function ModelDetail({ run }: { run: Run }) {
   useModelNow(run.id);
   const now = useTraining((training) => training.now);
   const parent = useTraining(({ runs }) => (run.parent_model ? runs.find(({ output }) => output === run.parent_model) : undefined));
+  const models = useModels((state) => state.rows);
   const { operator } = useSession();
+  const [testing, setTesting] = useState(false);
   const done = finished(run), id = encodeURIComponent(run.id), facts = words.facts;
   const why = (kind: "resume" | "finetune") => (operator ? lacks(run, now, kind) : words.viewOnly) || undefined;
   return (
@@ -23,9 +26,11 @@ export function ModelDetail({ run }: { run: Run }) {
       <header className={css.line}><h2 className={css.name}>{run.output}</h2><StatusDot tone={done ? "ok" : "off"} label={done ? words.model.finished : words.model.cut(run.checkpoint_step ?? 0)} /></header>
       <div className={css.actions}>
         {done && <Button variant="primary" onClick={() => go(`run/${id}`)}>{words.model.run}</Button>}
+        {done && <Button why={!operator ? words.viewOnly : undefined} onClick={() => setTesting(true)}>{text.exam.button}</Button>}
         <Button why={why("resume")} onClick={() => go(`training/new/resume/${id}`)}>{words.model.further}</Button>
         <Button why={why("finetune")} tucked={why("finetune") === why("resume")} onClick={() => go(`training/new/finetune/${id}`)}>{words.model.other}</Button>
       </div>
+      {testing && <ExamDialog rows={models ?? []} initialModel={run.id} onClose={() => setTesting(false)} />}
       <Results id={run.id} />
       <section className={css.section}>
         <h3>{words.details}</h3>
@@ -58,7 +63,7 @@ function Results({ id }: { id: string }) {
         : models && <p className={css.hint}>{words.model.noTries}</p>}
       <h3>{words.model.rounds}</h3>
       {its.length ? <ul className={css.rounds}>{its.map((round) => <li key={round.id}><a href={`#/run/round/${encodeURIComponent(round.id)}`}>{round.title}</a>
-        <span className={css.hint}>{text.run.scores[round.target]}</span><span>{text.round.row(round.result.worked, round.result.total)}</span></li>)}</ul>
+        <span className={css.hint}>{text.run.scores[round.target]}{round.by === "exam" && ` · ${text.exam.auto}`}</span><span>{text.round.row(round.result.worked, round.result.total)}</span></li>)}</ul>
         : rounds && <p className={css.hint}>{words.model.noRounds}</p>}
       {(failed || roundsFailed) && <p className={css.bad} role="status">{words.model.resultsOld}</p>}
     </section>

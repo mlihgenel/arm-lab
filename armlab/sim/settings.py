@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from armlab import oscompat
+from armlab import oscompat, paths
 from armlab.sim.scene import DEFAULT_SCENE, GRIPPER_TURNS
 from armlab.sim.scenefile import ID
 
@@ -31,6 +31,11 @@ def load(path: Path | None) -> dict[str, Any]:
         "gripper_turn": turn if type(turn) is int and turn in GRIPPER_TURNS else 0,
         "scene": scene if isinstance(scene, str) and ID.fullmatch(scene) else DEFAULT_SCENE,
     }
+
+
+def gripper_turn(entry: paths.DeviceEntry | None) -> int:
+    """How the gripper of the simulated arm of this device is turned."""
+    return load(None if entry is None else paths.sim_settings_file(entry))["gripper_turn"]
 
 
 def save(path: Path, **changes: Any) -> None:

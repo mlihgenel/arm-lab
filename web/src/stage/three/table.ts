@@ -1,8 +1,10 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
-  CylinderGeometry, SphereGeometry, SRGBColorSpace, TextureLoader, type Object3D, type Texture, type Vector3,
+  BoxHelper, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, RingGeometry,
+  CylinderGeometry, PlaneGeometry, SphereGeometry, SRGBColorSpace, TextureLoader, type Object3D, type Texture, type Vector3,
 } from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import type { TryMark } from "../../state/lastTest";
 import type { Geom, Scene3d } from "../../state/scene3d";
 import { creased } from "./arm";
 import { LOOKS, type Theme } from "./look";
@@ -14,6 +16,8 @@ const DARK_TABLE = new Color(0.25, 0.262, 0.29); // what the dark look leaves of
 const ROUNDING = 0.07; // of the shortest side
 const MARK = 0xff7a2f;
 const MARK_LIFT = 0.0015;
+const TRY_LIFT = 0.002;
+const TRIES = { worked: 0x1f9d63, missed: 0xd6401a }; // each has its own form too
 
 function geometry(geom: Geom, loose: boolean): BufferGeometry {
   if (geom.shape === "box") {
@@ -34,6 +38,7 @@ const place = (node: Object3D, [x, y, z]: number[], [w, i, j, k]: number[]) => {
 
 const dropped = (root: Object3D) => root.traverse((node) => {
   if (!(node instanceof Mesh)) return;
+  if (node instanceof InstancedMesh) node.dispose();
   node.geometry.dispose();
   for (const material of [node.material].flat()) material.dispose();
 });
@@ -56,13 +61,53 @@ export class Table {
 
   /** They help the person: a camera does not see them. */
   readonly marks = new Group();
+  private readonly outlines: { helper: BoxHelper; timer?: ReturnType<typeof setTimeout> }[] = [];
 
-  constructor(public scene: Scene3d, private readonly changed: () => void = () => {}) {
+  highlight(ids: string[]) {
+    this.clearHighlight();
+    for (const id of ids) {
+      const group = this.made.get(id)?.group;
+      if (!group) continue;
+      const helper = new BoxHelper(group, MARK);
+      helper.visible = group.visible;
+      const entry: { helper: BoxHelper; timer?: ReturnType<typeof setTimeout> } = { helper };
+      this.outlines.push(entry);
+      this.marks.add(helper);
+      if (helper.visible) this.startOutlineTimer(entry);
+    }
+  }
+
+  private startOutlineTimer(entry: { helper: BoxHelper; timer?: ReturnType<typeof setTimeout> }) {
+    if (entry.timer) return;
+    entry.timer = setTimeout(() => {
+      const at = this.outlines.indexOf(entry);
+      if (at >= 0) this.outlines.splice(at, 1);
+      entry.helper.removeFromParent();
+      entry.helper.dispose();
+      this.changed();
+    }, 2000);
+  }
+
+  private clearHighlight() {
+    for (const entry of this.outlines.splice(0)) {
+      clearTimeout(entry.timer);
+      entry.helper.removeFromParent();
+      entry.helper.dispose();
+    }
+  }
+
+  constructor(public scene: Scene3d, private readonly changed: () => void = () => {}, before?: Scene3d) {
     this.update(scene);
     this.drop.rotation.x = Math.PI / 2;
     this.ring.visible = this.drop.visible = false;
     this.marks.add(this.ring, this.drop);
     this.root.add(this.marks);
+    if (before) {
+      const old = new Map([...before.statics, ...before.bodies].map((one) => [one.id, JSON.stringify(one)]));
+      const changed = [...scene.statics, ...scene.bodies].filter((one) => old.get(one.id) !== JSON.stringify(one)).map(({ id }) => id);
+      if (JSON.stringify(before.light) !== JSON.stringify(scene.light) && !changed.includes("table")) changed.push("table");
+      this.highlight(changed);
+    }
   }
 
   /** Another version of the scene. What looks the same stays, with its picture. */
@@ -82,6 +127,13 @@ export class Table {
   }
   private remove(id: string) {
     const { group } = this.made.get(id)!;
+    for (let i = this.outlines.length - 1; i >= 0; i--) {
+      if (this.outlines[i]!.helper.object !== group) continue;
+      const [gone] = this.outlines.splice(i, 1);
+      clearTimeout(gone!.timer);
+      gone!.helper.removeFromParent();
+      gone!.helper.dispose();
+    }
     for (const table of this.surfaces.filter((one) => one.id === id)) { table.material.map?.dispose(); this.surfaces.splice(this.surfaces.indexOf(table), 1); }
     group.removeFromParent();
     dropped(group);
@@ -151,6 +203,14 @@ export class Table {
       if (told) place(body, told.slice(0, 3), told.slice(3));
       moved = true;
     }
+    if (moved) {
+      for (const entry of this.outlines) {
+        const was = entry.helper.visible;
+        entry.helper.visible = entry.helper.object.visible;
+        if (!was && entry.helper.visible) this.startOutlineTimer(entry);
+        entry.helper.update();
+      }
+    }
     return moved;
   }
 
@@ -165,6 +225,22 @@ export class Table {
     this.drop.scale.y = Math.max(height, 0.001);
   }
 
+  /** Where the object lay in each try of a test, and whether it worked. */
+  setTries(tries: TryMark[]) {
+    for (const [name, color] of Object.entries(TRIES)) {
+      const old = this.marks.getObjectByName(name);
+      if (old) { old.removeFromParent(); dropped(old); }
+      const places = tries.filter(({ worked }) => worked === (name === "worked"));
+      if (!places.length) continue;
+      const stroke = () => new PlaneGeometry(0.0145, 0.0032);
+      const form = name === "worked" ? new CircleGeometry(0.0055, 24) : mergeGeometries([stroke().rotateZ(Math.PI / 4), stroke().rotateZ(-Math.PI / 4)]);
+      const mesh = new InstancedMesh(form, new MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }), places.length);
+      mesh.name = name;
+      places.forEach(({ at: [x, y] }, i) => mesh.setMatrixAt(i, new Matrix4().makeTranslation(x, y, TRY_LIFT)));
+      this.marks.add(mesh);
+    }
+  }
+
   /** In the dark look the table gets darker too, unless the scene brings its own light. */
   setLook(theme: Theme) {
     this.theme = theme;
@@ -176,6 +252,7 @@ export class Table {
   }
 
   dispose() {
+    this.clearHighlight();
     this.gone = true;
     for (const { material } of this.surfaces) material.map?.dispose();
     this.root.removeFromParent();

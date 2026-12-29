@@ -17,10 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab import episodes, evaluation, hfjobs, modelload, policymodels, training, trainruns
 from armlab.agent.conflict import RuntimeConflict
+from armlab.assistant import advice
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError
 from armlab.jobs import busy_dataset, mask
 from armlab.jobs.manager import Refused
-from armlab.recording import DatasetConflict
+from armlab.recording import DatasetConflict, read_sidecar
+from armlab.sim import scenefile
 
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
@@ -44,6 +46,7 @@ NO_DATASET = "There is no such dataset. Ask dataset_list for the names."
 SAME_NAME = "Several datasets have the same name in different folders. A person has to look."
 NOT_NOW = "The setup is open or the arm is being changed: the datasets are not known now."
 UNREADABLE = "This dataset could not be read. A person can look at it on the Datasets page."
+NO_PLACES = "Only simulated episodes say where the object began."
 NO_TRAINING = "There is no such training. Ask training_list for the ids."
 NO_LOG = "There is no log: this training never reached a computer that runs it."
 BLIND = (
@@ -66,6 +69,10 @@ class Episodes(_Args):
     page: int = Field(default=1, ge=1, description=f"{PAGE} episodes a page.")
 
 
+class OneDataset(_Args):
+    dataset: str = Field(max_length=200, description="The name from dataset_list.")
+
+
 class Compare(_Args):
     datasets: list[str] = Field(min_length=2, max_length=10, description="Names of dataset_list.")
 
@@ -76,6 +83,25 @@ class OneTraining(_Args):
 
 class Log(OneTraining):
     lines: int = Field(default=80, ge=1, le=300, description="How many of the last lines.")
+
+
+def _start_area(sim: dict[str, Any]) -> tuple[evaluation.Span, evaluation.Span] | None:
+    """Where the object of its scene may begin. Built-in scenes are recorded without a file."""
+    file = sim.get("file")
+    scene = None if file is None else scenefile.validate(file)
+    return evaluation.scene_start_area(str(sim.get("scene")), scene)
+
+
+def _rows(value: Any) -> list[dict[str, Any]]:
+    return [one for one in value if isinstance(one, dict)] if isinstance(value, list) else []
+
+
+def _point(value: Any) -> tuple[float, float] | None:
+    if not isinstance(value, list | tuple) or len(value) != 2:
+        return None
+    if not all(isinstance(n, int | float) and not isinstance(n, bool) for n in value):
+        return None
+    return (value[0], value[1]) if all(map(math.isfinite, value)) else None
 
 
 @contextmanager
@@ -202,17 +228,19 @@ def _tries(tries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _round(round_: evaluation.Round) -> dict[str, Any]:
     known = evaluation.counted(round_)
-    about = {
+    about: dict[str, Any] = {
         "id": round_.id,
         "title": round_.title,
         "arm": round_.target,
+        "by": round_.by,
         "created_at": round_.created_at,
     }
     if evaluation.results(round_) is None:
         left = len(round_.plan) - len(known)
         return {**about, "blind": True, "left": left, "note": BLIND}
     found, names = evaluation.report(round_), round_.names
-    compared = found["compare"]
+    unfinished_exam = round_.by == "exam" and found["left"] > 0
+    compared = None if unfinished_exam else found["compare"]
     failed = [
         {
             "name": names[item.model],
@@ -223,23 +251,59 @@ def _round(round_: evaluation.Round) -> dict[str, Any]:
         for item in round_.plan
         if item.n in known and not known[item.n].worked
     ]
+    extra: dict[str, Any] = {}
+    if round_.by == "exam":
+        extra["final"] = round_.final
+        extra["answer_ms"] = round_.answer_ms
+        if round_.scene is not None:
+            extra["scene"] = round_.scene.name
+    area_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
+    if round_.start_area is not None:
+        x_bounds, y_bounds = round_.start_area
+        fixed_start = x_bounds[0] == x_bounds[1] and y_bounds[0] == y_bounds[1]
+        has_start_at = any(t.start_at is not None for t in known.values())
+        if fixed_start:
+            extra["fixed_start"] = True
+            extra["note"] = "The object always begins in the same place."
+        elif has_start_at:
+            extra["fixed_start"] = False
+            area_bounds = (x_bounds, y_bounds)
+    model_rows = []
+    for row in found["models"]:
+        entry: dict[str, Any] = {
+            "model": row["model"],
+            "name": names[row["model"]],
+            "worked": row["worked"],
+            "total": row["total"],
+            "between_percent": _between(row["low"], row["high"]),
+            "why_not": row["why"],
+        }
+        if round_.by != "exam":
+            entry["median_seconds"] = row["median_s"]
+        if area_bounds is not None:
+            entry["areas"] = evaluation.by_area(
+                round_, area_bounds[0], area_bounds[1], model=row["model"]
+            )
+        if row["unseen"] is not None:
+            entry["object_not_in_first_picture"] = row["unseen"]
+        if round_.by == "exam":
+            seen = (round_.training_exam_seeds or {}).get(row["model"])
+            entry["training_test_places"] = seen
+            if seen is None:
+                entry["training_test_note"] = "Training data was not checked for test-range places."
+            elif seen > 0:
+                entry["training_test_note"] = (
+                    f"{seen} training episode(s) used places from the test range."
+                )
+        model_rows.append(entry)
     return {
         **about,
         "blind": False,
         "left": found["left"],
+        "finished": found["left"] == 0,
         "few": found["few"],
-        "models": [
-            {
-                "model": row["model"],
-                "name": names[row["model"]],
-                "worked": row["worked"],
-                "total": row["total"],
-                "between_percent": _between(row["low"], row["high"]),
-                "median_seconds": row["median_s"],
-                "why_not": row["why"],
-            }
-            for row in found["models"]
-        ],
+        **extra,
+        "models": model_rows,
         "failed": failed[:MOST_FAILED],
         "compared": compared
         and {
@@ -317,6 +381,49 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         link = f"/#/datasets/{quote(row['dataset_id'], safe='')}"
         return Answer(answer, link, note=args.dataset)
 
+    def dataset_places(args: OneDataset) -> Answer:
+        row = one(args.dataset, listed(runtime))
+        try:
+            with _told():
+                side = read_sidecar(runtime.dataset_path(row["dataset_id"]))
+        except (OSError, ValueError):
+            raise ToolError(UNREADABLE) from None
+        merged = side.get("merged")
+        parts = merged.get("sources") if isinstance(merged, dict) else [side]
+        sims = [part.get("sim") if isinstance(part, dict) else None for part in parts or []]
+        if not sims or not all(isinstance(sim, dict) for sim in sims):
+            raise ToolError(NO_PLACES)
+        try:
+            bounds = {_start_area(sim) for sim in sims}
+        except (ValueError, TypeError, KeyError):
+            raise ToolError(UNREADABLE) from None
+        if len(bounds) > 1:
+            raise ToolError("Its episodes are of more than one scene.")
+        area = bounds.pop()
+        if area is None:
+            raise ToolError(NO_PLACES)
+        found = dict.fromkeys(evaluation.areas(*area), 0)
+        rows = [one for one in _rows(side.get("episodes")) if type(one.get("index")) is int]
+        begins = {
+            one["index"]: _point(sim.get("start_at"))
+            for one in rows
+            for sim in _rows([one.get("sim")])
+        }
+        known = [at for at in begins.values() if at is not None]
+        for at in known if found else []:
+            found[evaluation.area_of(at, *area)] += 1
+        there = row.get("episodes")
+        not_known = max(0, (there if type(there) is int else len(rows)) - len(known))
+        answer = {
+            "dataset": args.dataset,
+            "episodes": row.get("episodes"),
+            "areas": found or "The object always begins in the same place.",
+            "not_known": not_known,
+            "metres": {"ahead": list(area[0]), "left": list(area[1])},
+        }
+        link = f"/#/datasets/{quote(row['dataset_id'], safe='')}"
+        return Answer(answer, link, note=args.dataset)
+
     def dataset_compare(args: Compare) -> Answer:
         among = listed(runtime)
         chosen = [one(name, among) for name in args.datasets]
@@ -360,7 +467,20 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         for run in [r for r in runs if r["state"] not in training.FINISHED][:ASK_ABOUT]:
             trainruns.refresh(run["id"])  # what fails is in "not_checked"
         runs = store.list()
-        shown = [_training(run) for run in runs[:MOST_TRAININGS]]
+        rows = runtime.datasets()
+        shown = []
+        scene_ids: dict[str, str | None] = {}
+        for run in runs[:MOST_TRAININGS]:
+            learned = modelload.training_scene(run, rows, scene_ids)
+            shown.append(
+                {
+                    **_training(run),
+                    "scene": learned.scene,
+                    "scene_changed": learned.changed,
+                    "what_changed": learned.what,
+                    "gripper_turn": modelload.gripper_turn(run, rows),
+                }
+            )
         unread = len(store.unreadable())  # a paid job may be behind each
         answer = {"total": len(runs), "unreadable": unread, "trainings": shown}
         return Answer(answer, "/#/training")
@@ -392,10 +512,12 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         return Answer(answer, f"/#/training/run/{run['id']}", note=run["dataset"])
 
     def model_results(args: NoArgs) -> Answer:
+        rows = listed(runtime)
         models = [
             {
                 "id": run_id,
                 "dataset": run["dataset"],
+                "simulated_episodes": advice.episodes_of(run, rows),
                 "steps": run["spec"]["steps"],
                 "downloaded": modelload.here(run) is not None,
                 "tries": policymodels.tries(run_id),
@@ -478,12 +600,24 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
             open_world=True,
         ),
         look(
+            "dataset_places",
+            "In how many episodes of a simulated dataset the object began in each part of its "
+            "start area. The parts are those of model_results: compare where a model fails with "
+            "where it saw few episodes. metres: the whole area, for the area of episodes_generate.",
+            OneDataset,
+            dataset_places,
+        ),
+        look(
             "model_results",
-            "How often each trained model worked, and the rounds of tries that compare models, "
-            "with what failed, at which place and why (reach, grip, drop, miss, help, other). "
-            "between_percent is where the true rate probably lies. few: too few tries for a firm "
-            f"statement (less than {evaluation.FEW}). chance_percent: how often a difference like "
-            "this comes about by luck.",
+            "How often each trained model worked in a person's tries, and the rounds of tries "
+            "(by person or automatic simulation exam), with what failed, at which place, by area "
+            "of the start space, and why (reach, grip, drop, miss, help, other). between_percent "
+            "is where the true rate probably lies. few: too few tries for a firm statement (less "
+            f"than {evaluation.FEW}). simulated_episodes: how many it learned from, if known. "
+            "object_not_in_first_picture: tries that began where the cameras of the model do not "
+            "see the object; made episodes never begin there. chance_percent: how often a "
+            "difference like this comes about by luck. Simulated exams say nothing about the "
+            "real arm.",
             NoArgs,
             model_results,
         ),

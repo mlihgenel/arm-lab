@@ -230,6 +230,18 @@ def test_estop_between_workers_survives_setup_and_cancel(runtime, monkeypatch):
     assert not runtime._worker.follower.connected
 
 
+def test_the_stops_of_persons_are_counted_through_every_arm_and_setup(runtime):
+    """The number never falls: somebody may compare it with an older one."""
+    runtime.request_stop("setup", person=False).result(1)
+    assert runtime.person_stops == 0, "an assistant, while the setup is open"
+    runtime.request_stop("setup").result(1)
+    runtime.save(SAVE)
+    assert runtime.person_stops == 1, "another worker"
+    runtime.request_stop("own", person=False).result(1)
+    runtime.request_estop("person").result(1)
+    assert runtime.person_stops == 2
+
+
 def test_failed_construction_keeps_saved_profile_and_can_retry(runtime, monkeypatch):
     build = runtime._build_worker
 

@@ -1,7 +1,7 @@
 {
  "cube": {
-  "scene_id": "c2e48b494c6ae0b7",
-  "xml_sha256": "366675ff2e17c9a65a0b3086937225e8e06c4c02e17bef36dea05307bd6c53b7",
+  "scene_id": "1e521e1fdc4e0b73",
+  "xml_sha256": "a5b3fba12826644d477a4c704e77a15a789c55d2ef0cf23c70d45d1926dff1eb",
   "places": [
    [
     0.23977484069825628,
@@ -106,8 +106,8 @@
   ]
  },
  "pencil": {
-  "scene_id": "9f385286f8e5cb3b",
-  "xml_sha256": "f16295613b1b3de60dd3951b86d4c42f6beadd94a1e9f87126941ea39a19b656",
+  "scene_id": "96a7b8bb54ceec61",
+  "xml_sha256": "8995ca20b234e0cf06cf47221173a6ce96d2b5e483047ffc70a551aab730548a",
   "places": [
    [
     0.17083751254394453,

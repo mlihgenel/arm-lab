@@ -57,11 +57,11 @@ class ContainerShape:
 
 
 OBJECTS = {
-    "box": ObjectShape((0.03, 0.03, 0.03), 0.01, 0.30, 0.02, "#e64033"),
+    "box": ObjectShape((0.03, 0.03, 0.03), 0.01, 0.30, 0.03, "#e64033"),
     "cylinder": ObjectShape((0.03, 0.03, 0.05), 0.01, 0.30, 0.03, "#3f9f8c", round=2),
     "sphere": ObjectShape((0.04, 0.04, 0.04), 0.01, 0.15, 0.02, "#f0b429", round=3),
     # Its form and the friction that lets the gripper hold it were tuned for this size.
-    "pencil": ObjectShape((0.14, 0.016, 0.016), 0.01, 0.15, 0.015, "#141417", fixed=True),
+    "pencil": ObjectShape((0.14, 0.016, 0.016), 0.01, 0.15, 0.02, "#141417", fixed=True),
     "cone": ObjectShape((0.04, 0.04, 0.05), 0.01, 0.30, 0.02, "#e07a2f", round=2),
     "wedge": ObjectShape((0.06, 0.03, 0.03), 0.01, 0.30, 0.02, "#6f8fd6"),
     "triangle": ObjectShape((0.04, 0.04, 0.03), 0.01, 0.30, 0.02, "#8a6fd1"),

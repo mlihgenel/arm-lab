@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "arm-lab-assistant"
+version = "0.1.0"
+description = "The assistant in the arm-lab panel: one process that talks to the model provider"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+# Exactly this version: loop.py overrides two methods of it that are not public.
+dependencies = ["strands-agents[anthropic]==1.71.0"]
+
+[project.scripts]
+arm-lab-assistant = "arm_lab_assistant.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# uv builds a local copy once and keeps it: also a change of the code has to build it again.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "arm_lab_assistant/**/*.py" }]

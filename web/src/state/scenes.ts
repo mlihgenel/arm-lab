@@ -4,6 +4,7 @@ import { api } from "../api/http";
 import type { PanelStatus } from "../api/types.gen";
 import { text } from "../text/en";
 import { every } from "./every";
+import { loadJobs } from "./jobs";
 import { notify, usePanel, useStatus } from "./panel";
 
 export interface Problem { code: string; object: string | null; message: string; blocking: boolean }
@@ -69,6 +70,13 @@ async function change(work: () => Promise<unknown>): Promise<boolean> {
 const post = (name: string, what: string) => api(`/api/scenes/${encodeURIComponent(name)}/${what}`, { method: "POST" });
 export const copyScene = (name: string) => change(() => post(name, "copy"));
 export const trashScene = (name: string) => change(async () => { await post(name, "trash"); forgetDraft(name); });
+
+export type Variation = "place" | "look" | "all";
+/** Have a job make a new dataset of a scene. Throws what the agent says against it. */
+export async function makeEpisodes(asked: { name: string; scene: string; episodes: number; variation: Variation }) {
+  await api("/api/sim/episodes", { method: "POST", body: asked, timeout: 30_000 });
+  void loadJobs();
+}
 
 /** What a check found. `picture`: what the second camera sees, a JPEG in base64. */
 export interface Report { ok: boolean; problems: Problem[]; picture?: string | null }
