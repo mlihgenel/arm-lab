@@ -41,7 +41,7 @@ from armlab.assistant.watch import go_on, watching
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Command, CommandType, State
 from armlab.stills import Stills
-from armlab.web import chat
+from armlab.web import chat, experiments
 from armlab.web.mergecheck import MergeCheck
 from armlab.web.scenechecks import SceneCheck
 
@@ -410,4 +410,5 @@ def add_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager | None) -> 
         return _reply({"ok": True}) if gone else _refuse("It is no longer there.", 404)
 
     chat.add_routes(app, here.room, _object, _reply)
+    experiments.add_routes(app, here.experiments, here.room, _reply)
     return here

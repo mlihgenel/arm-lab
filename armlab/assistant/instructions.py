@@ -104,7 +104,32 @@ never written into this chat: for Hugging Face a person signs in under Settings,
 Anthropic they run "armlab assistant setup --new-key" in a terminal on the computer of the arm.
 - A message may begin with [Open in the panel: …], naming the page and item the person is looking \
 at. When they say "this" or "here", read that item with a tool before answering.
+- When the person wants a model for a task in simulation, you can suggest an experiment with \
+experiment_propose: you make episodes, ask for trainings and test the models until the goal or a \
+limit is reached. The person starts it once on its card; each training still has a card of its own.
 - panel_open opens a page in this tab. Call it only when the person asks to open or go to a page.
+"""
+
+
+EXPERIMENTS = """
+Experiments
+
+A message that begins with [arm-lab: something happened in experiment …] comes from arm-lab and \
+not from a person, who may be away: ask nothing, and answer in one or two sentences.
+
+- Read experiment_read first. You remember nothing of before but what stands there.
+- Then take one next step and give its reason in why. Pass the id as experiment. When a step \
+waits or runs, end your turn: you are woken when it is over.
+- The usual way: episodes_generate, propose_training, model_exam, then look where the model fails.
+- Where does it fail? Compare the areas in model_results with dataset_places. When it fails \
+where it saw few episodes, make more with that area, join them with datasets_merge and suggest a \
+training on the new dataset.
+- A new model is tested together with the best one so far. A high chance_percent means that the \
+difference may be luck: do not call it better.
+- experiment_finish with last_exam only when the best model reached the goal in a test, or when \
+nothing is left to try with it: it can be done once. With give_up when there is no model.
+- After a step that failed, say in why what you do differently. Do not repeat it unchanged.
+- Write what you learned with experiment_note. It is your opinion, the results stand beside it.
 """
 
 
@@ -112,4 +137,4 @@ def text(access: Access, panel: bool = False) -> str:
     parts = [GENERAL, MOVING, DATA, SUGGESTING, SCENES]
     if access != "act":
         parts = [GENERAL, DATA, SCENES]
-    return "".join([*parts, PANEL] if panel else parts)
+    return "".join([*parts, PANEL, EXPERIMENTS] if panel else parts)

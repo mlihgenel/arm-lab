@@ -33,6 +33,12 @@ const tools: Record<string, [string, string]> = {
   training_list: ["Reading the trainings", "Read the trainings"],
   training_log: ["Reading the log of a training", "Read the log of a training"],
   training_progress: ["Reading how a training goes", "Read how a training goes"],
+  dataset_places: ["Counting where episodes began", "Counted where episodes began"],
+  datasets_merge: ["Preparing to join datasets", "Prepared to join datasets"],
+  experiment_propose: ["Planning an experiment", "Planned an experiment"],
+  experiment_read: ["Reading the experiment", "Read the experiment"],
+  experiment_note: ["Writing down what it learned", "Wrote down what it learned"],
+  experiment_finish: ["Ending the experiment", "Ended the experiment"],
   panel_open: ["Opening a page", "Opened a page"],
 };
 const usd = (value: number) => `$${value.toFixed(2)}`;

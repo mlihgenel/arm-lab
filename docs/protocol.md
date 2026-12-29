@@ -166,6 +166,9 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 | POST | `/api/chat/{id}/cards/{card}` | `{outcome: "started" or "declined"}` -> `{card}`. A training is not started here but with `/api/training/start`, where its price is approved |
 | POST | `/api/chat/settings` | Any of `{model, monthly_usd, pictures}` -> the state |
 | POST | `/api/chat/{id}/delete` | Delete a chat |
+| GET | `/api/experiments` | `{experiments: [{id, state, goal, by, created_at, started_at, ended_at, end, paused}], unreadable: [id]}`. `state`: `planned`, `working`, `waiting_job`, `waiting_person`, `paused` or `ended` |
+| GET | `/api/experiments/{id}` | `{experiment}`: the plan, the steps with their results, the notes of the assistant, `best`, what is `left` of the limits, and `names` of the models; 404 when it is not there |
+| POST | `/api/experiments/{id}/{what}` | `what` is `start` (a plan), `pause`, `go_on` or `end` -> `{experiment}`; 409 says why not now. `pause` and `end` also stop the assistant if it works for this experiment. A job or a training that runs goes on |
 | GET | `/api/scenes` | The simulated scenes: `name`, `title`, `task`, `builtin`, `revision`, `modified`, `made_by` (the key of the AI app that saved this version, or null), `check` (`ok` and `problems` of the last check of this version, or null) and, for a file that cannot be used, `problem` |
 | POST | `/api/scenes/check` | `{scene}`, saved or not: tries it in a simulation of its own. `report` has `ok`, `problems` (`code`, `object`, `message`, `blocking`), `reach_map`, `speed`, `picture` (JPEG, base64) and `closer` (the same with near views of objects made of parts, or null). A newer check ends the one before (409); 503 without MuJoCo |
 | GET | `/api/scenes/{name}` | `{name, builtin, scene, revision, made_by}`; 404 unknown, 422 a file that cannot be used |
