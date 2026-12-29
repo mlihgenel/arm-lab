@@ -8,12 +8,14 @@ import time
 
 import pytest
 
+from armlab import training, trainruns
 from armlab.assistant import experiments, watch
 from armlab.assistant.experiments import Limits, Measure, Scene
 from armlab.jobs import sim_exam, sim_generate
 from armlab.recording import write_sidecar
 from tests import test_web_chat, test_web_chat_cards
-from tests.test_assistant_exams import M1, install_model
+from tests.test_assistant_exams import M1, bring_model, install_model
+from tests.training_fixture import make_training
 
 place, paid = test_web_chat.place, test_web_chat_cards.paid
 PLAN = {"goal": "Teach it the cube", "scene": "desk", "wanted": 16}
@@ -67,6 +69,9 @@ class Lab(test_web_chat_cards.Lab):
     def woken(self):
         file = self.folder / "seen.jsonl"
         return self.seen("woken") if file.exists() else []
+
+    def running(self):
+        return [row["kind"] for row in self.manager.store.list() if row["state"] == "queued"]
 
     def ends(self, state="done", **result):
         """The job that runs now."""
@@ -122,6 +127,116 @@ def test_from_the_plan_to_the_result_with_one_press(lab, monkeypatch):
     time.sleep(0.2)
     assert len(lab.woken()) == 4  # each event once, and nobody after the end
     assert all(one in text for text in lab.woken())
+
+
+def test_two_rounds_with_paid_trainings_and_a_restart_up_to_the_last_exam(make, place, monkeypatch):
+    """The whole way with what a person does in it: only two cards of trainings are pressed."""
+    first, second = names = ["222222222222", "333333333333"]
+    scores, paid = {}, []
+    store, folder = training.RunStore(), place / "datasets"
+
+    def start(path, options, approval, parent=None, card=None):
+        paid.append((path.name, card))
+        return make_training(
+            names[len(paid) - 1], path.name, state="running", output_state="pending"
+        )
+
+    monkeypatch.setattr(trainruns, "start", start)
+    monkeypatch.setattr(trainruns, "refresh", store.get)
+    monkeypatch.setattr(watch, "scores_of", lambda name: scores[name])
+
+    def panel():
+        lab = make()
+        lab.datasets = [recorded(name) for name in made]
+        lab.worker.dataset_path = lambda dataset: folder / dataset.removeprefix("id-")
+        lab.worker.job_params = lambda kind, name, params: {"name": name, "path": f"/data/{name}"}
+        return lab
+
+    def recorded(name):
+        return {
+            "name": name,
+            "dataset_id": f"id-{name}",
+            "path": str(folder / name),
+            "episodes": 40,
+            "frames": 900,
+            "linked": False,
+        }
+
+    made: list[str] = []
+
+    def job(lab, kind, **result):
+        lab.until(lambda: kind in lab.running())
+        assert lab.running() == [kind]
+        if kind in ("sim_generate", "merge_datasets"):
+            made.append(result.pop("dataset"))
+            (folder / made[-1]).mkdir(parents=True)
+            lab.datasets = [recorded(name) for name in made]
+        lab.ends(**result)
+
+    def pays(lab, dataset):
+        lab.until(lambda: lab.lab.get(one).state == "waiting_person")
+        step = lab.lab.get(one).steps[-1]
+        about = {"dataset": dataset, "dataset_id": f"id-{dataset}"}
+        body = {
+            **test_web_chat_cards.APPROVED,
+            **about,
+            "card": {"chat": step.chat, "id": step.card},
+        }
+        lab.until_done()
+        reply = lab.panel.post("/api/training/start", headers=lab.tab, json=body)
+        assert reply.status_code == 202, reply.text
+
+    def trained(lab, name):
+        store.change(name, state="done", output_state="verified", output_revision="rev111111111")
+        lab.until(lambda: "pull_model" in lab.running())
+        bring_model(name)
+        lab.ends()
+
+    lab = panel()
+    more = ["episodes_generate", {"scene": "desk", "name": "more", "episodes": 40}]
+    both = ["datasets_merge", {"datasets": ["made", "more"], "name": "both"}]
+    lab.todo(
+        [MAKE],
+        [["propose_training", {"dataset": "made", "steps": 40000, "reason": "40 are ready."}]],
+        [["model_exam", {"scene": "desk", "models": [first]}]],
+        [more],
+        [both],
+        [["propose_training", {"dataset": "both", "steps": 40000, "reason": "80 are ready."}]],
+        [["model_exam", {"scene": "desk", "models": [first, second]}]],
+        [LAST],
+        [["experiment_note", {"text": "It works."}]],
+    )
+    one = lab.start()
+    job(lab, "sim_generate", dataset="made", episodes=40)
+    pays(lab, "made")
+    lab.close()  # the computer goes off while the training runs
+    lab = panel()
+    trained(lab, first)
+    scores["r1"] = {first: (9, 20)}
+    job(lab, "sim_exam", round="r1")
+    job(lab, "sim_generate", dataset="more", episodes=40)
+    job(lab, "merge_datasets", dataset="both")
+    pays(lab, "both")
+    trained(lab, second)
+    scores["r2"] = {first: (8, 20), second: (17, 20)}
+    job(lab, "sim_exam", round="r2")
+    scores["r3"] = {second: (44, 50)}
+    job(lab, "sim_exam", round="r3")
+    lab.until(lambda: lab.lab.get(one).notes)
+    lab.until_done()
+
+    now = lab.lab.get(one)
+    assert (now.state, now.end) == ("ended", "reached")
+    assert (now.best.model, now.best.worked, now.best.total) == (second, 17, 20)
+    assert [(step.kind, step.state) for step in now.steps] == [
+        (kind, "done")
+        for kind in ("episodes", "training", "exam", "episodes", "merge")
+        + ("training", "exam", "final_exam")
+    ]
+    assert [name for name, _ in paid] == ["made", "both"]
+    assert [card for _, card in paid] == [now.steps[1].card, now.steps[5].card]
+    assert now.left()["episodes"] == 420 and now.left()["trainings"] == 1
+    assert len(lab.woken()) == 9  # each event once, also over the restart
 
 
 def test_each_wake_is_a_new_and_short_chat(lab):
