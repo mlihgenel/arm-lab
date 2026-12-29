@@ -1,6 +1,8 @@
 """The chats of the panel: only added to, so that the provider takes the old thinking back."""
 
 import json
+import os
+import time
 
 import pytest
 
@@ -99,6 +101,10 @@ def test_the_list_has_the_newest_first_and_leaves_out_what_is_no_chat(chats, tmp
     first, second = new(chats), new(chats)
     chats.said(first, "t1", "first")
     chats.said(second, "t1", "second")
+    for age, chat in ((20, first), (10, second)):  # files written at once can have the same time
+        then = time.time() - age
+        os.utime(tmp_path / "chats" / f"{chat}.jsonl", (then, then))
+    assert [row["id"] for row in chats.list()] == [second, first]
     chats.said(first, "t2", "again")
     (tmp_path / "chats" / "abcdefabcdef.jsonl").write_text("not a chat\n")
     (tmp_path / "chats" / "notes.txt").write_text("x")
