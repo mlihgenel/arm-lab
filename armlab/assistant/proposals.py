@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from armlab import evaluation, oscompat, training
 from armlab.assistant.data import NO_DATASET, NO_TRAINING, SAME_NAME, UNREADABLE, listed
+from armlab.assistant.experiments import OVER, Experiments, doing
 from armlab.assistant.registry import Answer, Card, Tool, ToolError, caller
 from armlab.jobs import _file_lock, mask_paths
 
@@ -38,6 +39,7 @@ LABELS_NEXT = (
     "A person finds the suggestions on Home, under Training and on the episodes themselves, "
     "and decides."
 )
+ONLY_PANEL = "Only the assistant of the panel can ask for a training of an experiment."
 NO_MODEL = "This training left no model to go on from."
 
 Text = Annotated[str, Field(min_length=1, max_length=200)]
@@ -94,6 +96,7 @@ class SuggestTraining(_Args):
     )
     steps: int = Field(ge=1, le=500_000, description="In all, also when it goes on.")
     batch_size: int | None = Field(default=None, ge=1, le=256)
+    experiment: str | None = Field(None, description="Its id, for a step of an experiment.")
 
 
 class SuggestEpisodes(_Args):
@@ -270,7 +273,7 @@ class Proposals:
         oscompat.atomic_write_text(self.file, text)
 
 
-def tools(box: Proposals) -> list[Tool]:
+def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
     def dataset(name: str) -> dict[str, Any]:
         found = [row for row in box.datasets() if row["name"] == name and not row.get("linked")]
         if not found:
@@ -308,9 +311,17 @@ def tools(box: Proposals) -> list[Tool]:
         what = f'on "{args.dataset}"' if args.dataset else "for longer"
         if args.continue_from:
             what = f"{named_model(args.continue_from)} {what}"
-        return Card("training", f"Train {what}", {**fields, "reason": plain(args.reason)})
+        body = {**fields, "reason": plain(args.reason)}
+        if args.experiment is not None:
+            body["experiment"] = args.experiment
+            with doing(lab, args.experiment, "training") as step:  # is it there?
+                if step.one.end is not None:
+                    raise ToolError(OVER)
+        return Card("training", f"Train {what}", body)
 
     def training_(args: SuggestTraining) -> Answer:
+        if args.experiment is not None:  # its card is where a person decides
+            raise ToolError(ONLY_PANEL)
         fields = training_fields(args)
         about = args.dataset or named_model(args.continue_from)
         return told(box.add("training", args.reason, **fields), f"{about}, {args.steps} steps")

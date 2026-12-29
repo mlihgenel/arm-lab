@@ -3,20 +3,24 @@ so that no model is asked while nothing happens, and the panel does not have to 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from armlab import training
+from armlab import evaluation, modelload, training, trainruns
 from armlab.assistant.chats import Chats
 from armlab.assistant.experiments import Experiment, Experiments, Step
+from armlab.assistant.room import Room
 from armlab.jobs import ACTIVE, Store
+from armlab.jobs.manager import JobManager
 
 log = logging.getLogger(__name__)
 
 BEGINS_S = 60.0  # for a job to be there after its step was noted
 DOWNLOADS = 3  # of one model
+JOBS_S, TRAININGS_S, WAKES_S = 2.0, 60.0, 1.0  # between two looks
 Run = dict[str, Any]
 
 
@@ -141,3 +145,45 @@ def _belongs(job: dict[str, Any], one: Experiment, step: Step) -> bool:
 
 def _brings(job: dict[str, Any], run_id: str) -> bool:
     return job["kind"] == "pull_model" and (job.get("params") or {}).get("id") == run_id
+
+
+def scores_of(round_id: str) -> dict[str, tuple[int, int]]:
+    found = evaluation.results(evaluation.read(round_id)) or {}
+    return {model: (row["worked"], row["total"]) for model, row in found.items()}
+
+
+def watching(lab: Experiments, jobs: JobManager, chats: Chats) -> Watch:
+    return Watch(
+        lab,
+        jobs.store,
+        chats,
+        refresh=trainruns.refresh,
+        model_here=lambda run: modelload.here(run) is not None,
+        download=lambda run_id: modelload.download(jobs, run_id),
+        scores=lambda name: scores_of(name),
+    )
+
+
+async def go_on(watch: Watch, lab: Experiments, room: Room, url: Callable[[], str | None]) -> None:
+    """As long as the agent runs. Hugging Face may be slow, and nothing else waits for it."""
+
+    async def again(seconds: float, work: Callable[[], Awaitable[Any]]) -> None:
+        while True:
+            try:
+                await work()
+            except Exception:
+                log.exception("the watch over the experiments failed; it goes on")
+            await asyncio.sleep(seconds)
+
+    async def wake() -> None:
+        address = url()
+        if address is None or not room.free:
+            return
+        if (name := await asyncio.to_thread(lab.to_wake)) is not None:
+            await room.wake(name, address)
+
+    await asyncio.gather(
+        again(JOBS_S, lambda: asyncio.to_thread(watch.jobs)),
+        again(TRAININGS_S, lambda: asyncio.to_thread(watch.trainings)),
+        again(WAKES_S, wake),
+    )

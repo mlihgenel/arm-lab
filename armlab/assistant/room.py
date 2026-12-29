@@ -23,6 +23,7 @@ from typing import Any
 from armlab import oscompat
 from armlab.assistant import instructions, screen, setup, spending
 from armlab.assistant.chats import Chat, Chats, How
+from armlab.assistant.experiments import Experiments, NotNow
 from armlab.assistant.keys import PANEL_NAME, KeyStore
 from armlab.assistant.process import Process
 from armlab.assistant.registry import FAILED, Card, Changed, Outcome, Registry, ToolError, Unsure
@@ -72,11 +73,22 @@ WHY_NOT = {
 
 
 DECIDED = "This card was decided already."
+NO_CARD = "The card could not be shown. Nothing has begun."
 UNSURE = "It may have begun all the same: look at Activity before you ask for it again."
 CHANGED = "It did not start: what it is about was changed meanwhile."
 NOT_NOW = "The person does not want the arm to move now. Do not ask again before they say so."
 NO_ANSWER = "Nobody answered whether the arm may move. Say that it waits for the person."
 OVER = "The person stopped this, or its turn is over."
+WAKE = (
+    "[arm-lab: something happened in experiment {}: {}.] Read it with experiment_read and go on: "
+    "begin the next step, or end it."
+)
+HAPPENED = {
+    "started": "a person started it",
+    "went on": "a person lets it go on",
+    "idle": "you neither began a step nor ended it",
+    "ended": "its last test is over. Write what was learned with experiment_note and begin nothing",
+}
 NEWS = {
     "started": 'the person started "{}".',
     "declined": 'the person said "not now" to "{}".',
@@ -148,6 +160,8 @@ class Turn:
     stops: int = 0  # of a person, when it began
     sent: str | None = None  # how the panel that sent it calls it
     about: dict[str, Any] | None = None  # verified screen context when it was sent
+    experiment: str | None = None  # that woke the assistant; else a person wrote
+    news: list[str] = field(default_factory=list)  # what it was told then
 
     def shown(self) -> list[dict[str, Any]]:
         hidden = ("seq", "began", "turn")
@@ -167,13 +181,14 @@ class Room:
         stop_arm: Callable[[], Awaitable[None]],
         end_calls: Callable[[], None],
         resolve_about: Callable[[Any], dict[str, Any] | None] | None = None,
+        lab: Experiments | None = None,
     ) -> None:
         self.keys, self.registry = keys, registry
         self.chats, self.ledger = Chats(folder / "chats"), spending.Ledger(folder / "spent.jsonl")
         self._file = folder / "chat.json"
         self.settings = read_settings(self._file)
         self._stops, self._stop_arm, self._end_calls = stops, stop_arm, end_calls
-        self._resolve_about = resolve_about
+        self._resolve_about, self._lab = resolve_about, lab
         self.turn: Turn | None = None
         self.ended: dict[str, Any] | None = None  # the turn before
         self.changes: dict[str, int] = {}  # by chat: a card was decided, or a turn saved late
@@ -217,6 +232,7 @@ class Room:
                 "question": turn.question,
                 "sent": turn.sent,
                 "about": turn.about,
+                "experiment": turn.experiment,
             },
             "ended": self.ended,
             "changes": dict(self.changes),
@@ -269,6 +285,34 @@ class Room:
         finally:
             self._busy = False
         return {"stopped": False, "chat": turn.chat, "turn": turn.id}
+
+    @property
+    def free(self) -> bool:
+        return self.turn is None and not (self._busy or self._closed or self._saving.locked())
+
+    async def wake(self, name: str, agent_url: str) -> None:
+        """Tell the assistant what happened in an experiment, in a new chat: its memory is the
+        record. A person who writes comes first."""
+        if self._lab is None or not self.free:
+            return
+        self._busy, self._stop_soon = True, False
+        stops = self._stops()
+        try:
+            news = await asyncio.to_thread(self._lab.waking, name)
+            if not news:
+                return
+            told = ", ".join(HAPPENED.get(event, event) for event in news)
+            try:
+                turn, there = await self._begin(WAKE.format(name, told), None)
+            except Refused as exc:
+                why = "limit" if exc.code == "month" else "provider"
+                await asyncio.to_thread(self._lab.pause, name, why)
+                return
+            turn.experiment, turn.news = name, news
+            turn.stops, turn.stopping = stops, self._stop_soon
+            await self._send(turn, there, agent_url)
+        finally:
+            self._busy = False
 
     async def _begin(
         self, text: str, chat: Any, about: dict[str, Any] | None = None
@@ -552,24 +596,45 @@ class Room:
         self._put(turn, step)
         return step
 
-    async def show(self, step: dict[str, Any], tool: str, arguments: Any, card: Card) -> bool:
-        """Put a card into the chat. False: its turn is over, or it cannot be kept."""
+    async def show(self, step: dict[str, Any], tool: str, arguments: Any, card: Card) -> str | None:
+        """Put a card into the chat, or say why not."""
         turn = step["turn"]
         if not self.goes_on(turn):
-            return False
+            return NO_CARD
         made = {"id": secrets.token_hex(6), **asdict(card), "tool": tool, "arguments": arguments}
         try:
             await asyncio.to_thread(self.chats.asked, turn.chat, turn.id, made)
         except (OSError, KeyError) as exc:
             log.warning("a card of the chat could not be saved: %s", exc)
-            return False
-        if not self.goes_on(turn):  # it was stopped meanwhile
+            return NO_CARD
+        why = await self._noted(turn, made)
+        if why is not None or not self.goes_on(turn):  # it was stopped meanwhile
             with contextlib.suppress(OSError, KeyError):  # then it stays, and begins nothing
                 await asyncio.to_thread(self.chats.taken_back, turn.chat, made["id"])
-            return False
+            return why or NO_CARD
         turn.cards[made["id"]] = made | {"outcome": None, "job": None, "turn": turn.id}
         step["card"] = made["id"]
-        return True
+        return None
+
+    async def _noted(self, turn: Turn, card: dict[str, Any]) -> str | None:
+        """A card of an experiment is one of its steps. Why it cannot be one now."""
+        name = card["body"].get("experiment")
+        if name is None or self._lab is None:
+            return None
+
+        def note(lab: Experiments) -> None:
+            about = {"dataset": card["body"].get("dataset"), "why": card["body"].get("reason")}
+            place = {"card": card["id"], "chat": turn.chat}
+            lab.begin(name, card["kind"], now=lab.get(name).scene, **about, **place)
+
+        try:
+            await asyncio.to_thread(note, self._lab)
+        except NotNow as exc:
+            return str(exc)
+        except (KeyError, ValueError, OSError) as exc:
+            log.warning("a card did not become a step of its experiment: %s", exc)
+            return NO_CARD
+        return None
 
     async def may_move(self, turn: Turn, tool: str, waits: Callable[[], bool]) -> None:
         """Ask the person, and go on when it ``waits`` no more. ToolError: it must not move."""
@@ -681,6 +746,8 @@ class Room:
                         why = "month"
                     elif not self.goes_on(turn):
                         why = "stopped"
+                    elif not await asyncio.to_thread(self._experiment_pays, turn, name, usd):
+                        why = "experiment"
                     elif self.ledger.month() > self.settings.monthly_usd:
                         why = "month"
                     else:
@@ -696,6 +763,14 @@ class Room:
             self._process.send(type="allow", id=turn.id, n=n, ok=why is None, why=why)
         self._changed()
 
+    def _experiment_pays(self, turn: Turn, request: str, usd: float) -> bool:
+        if turn.experiment is None or self._lab is None:
+            return True
+        try:
+            return self._lab.allow(turn.experiment, request, usd)
+        except (NotNow, KeyError, ValueError):  # a person ended it meanwhile
+            return False
+
     async def _settle(self, turn: Turn, n: int, usd: float) -> None:
         async with self._paying:
             if n not in turn.spent:
@@ -703,6 +778,10 @@ class Room:
             turn.spent[n] = usd
             try:
                 await asyncio.to_thread(self.ledger.settle, f"{turn.id}-{n}", usd)
+                if turn.experiment is not None and self._lab is not None:
+                    with contextlib.suppress(KeyError, ValueError):
+                        about = (turn.experiment, f"{turn.id}-{n}", usd)
+                        await asyncio.to_thread(self._lab.settle, *about)
             except OSError as exc:  # then the larger one stays
                 log.warning("what the chat did cost could not be noted: %s", exc)
         self._changed()
@@ -788,9 +867,19 @@ class Room:
             self._late.add(turn.chat)  # what comes next must not come before it
             saving.add_done_callback(lambda done: self._saved_late(turn, done, *true_end))
         finally:
+            await self._woke(turn, true_end[0])
             self.turn = None
             self.ended = {"chat": turn.chat, "turn": turn.id, "how": how, "error": error}
             self._changed()
+
+    async def _woke(self, turn: Turn, how: How) -> None:
+        """An agent that closes says nothing: the same is told again after its next start."""
+        if turn.experiment is None or self._lab is None or self._closed:
+            return
+        try:
+            await asyncio.to_thread(self._lab.woke, turn.experiment, turn.news, how)
+        except (OSError, KeyError, ValueError) as exc:  # then the same is told again later
+            log.warning("the end of a wake was not noted: %s", exc)
 
     def _saved_late(self, turn: Turn, done: asyncio.Task[bool], how: How, error: Any) -> None:
         self._late.discard(turn.chat)

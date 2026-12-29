@@ -360,6 +360,13 @@ class Experiments:
                     one.paused = one.paused or "errors"
         return True
 
+    def to_wake(self) -> str | None:
+        """An experiment with something to tell. ``waking`` decides whether it is time."""
+        rows, _ = self.all()
+        return next(
+            (row.id for row in rows if row.events and row.state not in ("planned", "paused")), None
+        )
+
     def waking(self, name: str) -> list[str]:
         """What to tell the app now; nothing: let it sleep. When ``woke`` does not follow, the same
         is told again later: also after an agent that ended in between."""

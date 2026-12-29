@@ -21,7 +21,7 @@ from armlab.jobs import sim_exam, sim_generate
 from armlab.jobs.manager import JobManager, Refused, ReviewAgain
 from armlab.protocol import AssistantStatus, State, StatusSnapshot
 from armlab.sim import scenefile
-from armlab.sim.scenestore import SceneStore
+from armlab.sim.scenestore import SceneConflict, SceneStore
 from tests import test_web_chat
 from tests.test_assistant_exams import M1, install_model
 from tests.training_fixture import make_training
@@ -50,7 +50,8 @@ class Lab(test_web_chat.Lab):
             }
         ]
         self.store = SceneStore()
-        self.store.save("desk", OWN, None)
+        with contextlib.suppress(SceneConflict):  # an agent that starts again
+            self.store.save("desk", OWN, None)
 
     def no_folder(self, dataset_id):
         raise FileNotFoundError(dataset_id)

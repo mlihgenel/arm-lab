@@ -4,6 +4,7 @@ dependency. What it does depends on the text of the person. ``FAKE_LOG`` gets wh
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -42,7 +43,37 @@ def message(role, text):
     return {"role": role, "content": [{"text": text}]}
 
 
+def woken(start, asked):
+    """One line of ``todo.jsonl`` for each wake: what it costs, the tools it calls, how it ends."""
+    text, me = asked["text"], {"id": asked["id"]}
+    note(woken=text)
+    folder = os.path.dirname(sys.argv[1])
+    with open(os.path.join(folder, "todo.jsonl")) as file:
+        todo = [json.loads(line) for line in file]
+    with open(os.path.join(folder, "seen.jsonl")) as file:
+        before = sum('"woken"' in line for line in file)
+    mine = todo[before - 1] if before <= len(todo) else {}
+    if mine.get("how") == "die":
+        os._exit(3)
+    emit(type="reserve", n=1, usd=mine.get("usd", 0.1), **me)
+    answer = allowed.get(timeout=20)
+    note(allowed=answer)
+    if not answer["ok"]:
+        return emit(type="end", how="limit", error=answer["why"], messages=[], **me)
+    name = re.search(r"experiment ([0-9a-f]{12})", text).group(1)
+    for seq, (tool, arguments) in enumerate(mine.get("calls", []), 1):
+        note(reply=call(start, asked["id"], tool, {**arguments, "experiment": name}, seq))
+    if mine.get("how") == "wait":
+        cancelled.wait(20)
+        return emit(type="end", how="cancelled", messages=[], **me)
+    emit(type="usage", n=1, input=1000, cache_read=0, cache_write=0, output=1000, **me)
+    new = [message("user", text), message("assistant", "Done.")]
+    return emit(type="end", how=mine.get("how", "done"), messages=new, **me)
+
+
 def turn(start, asked):
+    if asked["text"].startswith("[arm-lab: something happened in experiment "):
+        return woken(start, asked)
     text, me = asked["text"], {"id": asked["id"]}
     words = text.split("\n")[-1].split(" ", 2)
     new = [message("user", text)]
