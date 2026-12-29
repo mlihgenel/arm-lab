@@ -21,6 +21,7 @@ from armlab.hw.base import JOINTS
 from armlab.jobs import now
 from armlab.policy import PolicyClient, RunnableModel, fake_command, model_command
 from armlab.policy_server import FAULTS
+from armlab.sim.scene import GRIPPER_TURNS
 from armlab.transfer_files import MIXED, SOURCES
 
 log = logging.getLogger(__name__)
@@ -85,7 +86,24 @@ def facts(config: dict[str, Any], data: Path) -> dict[str, Any]:
         "cameras": cameras,
         "start": _start(data),
         "calibration": _calibration(data),
+        "gripper_turn": recorded_turn(recording.read_sidecar(data)),
     }
+
+
+def recorded_turn(side: dict[str, Any]) -> int | None:
+    """How the simulated gripper sat on its wrist in the episodes, in degrees. Its camera turns
+    with it and the joint values do not say so. None: real ones, unknown, or not all the same."""
+    merged = side.get("merged")
+    parts = merged.get("sources") if isinstance(merged, dict) else [side]
+    turns = set()
+    for part in parts if isinstance(parts, list) else []:
+        sim = part.get("sim") if isinstance(part, dict) and part.get("source") == "sim" else None
+        turns.add(known_turn(sim.get("gripper_turn") if isinstance(sim, dict) else None))
+    return turns.pop() if len(turns) == 1 else None
+
+
+def known_turn(value: Any) -> int | None:
+    return value if type(value) is int and value in GRIPPER_TURNS else None
 
 
 def _start(data: Path) -> dict[str, float]:

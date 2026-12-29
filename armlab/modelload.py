@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from armlab import policymodels, recording, training
 from armlab.jobs.manager import Refused
@@ -14,6 +14,7 @@ from armlab.jobs.manager import Refused
 if TYPE_CHECKING:
     from armlab.agent.runtime import AgentRuntime
     from armlab.jobs.manager import JobManager
+    from armlab.sim.scenefile import SceneFile
 
 
 def trained() -> dict[str, dict]:
@@ -59,28 +60,55 @@ def load(
             raise
 
 
-def training_scene(
-    run: dict, rows: list[dict], scene_ids: dict[str, str | None] | None = None
-) -> tuple[str | None, bool | None]:
-    """The recorded scene, and whether its identity differs from the one available now."""
-    from armlab.sim import scene, scenebuild
-    from armlab.sim.scenestore import SceneNotFound, SceneStore
+class Learned(NamedTuple):
+    """Where a model learned in the simulation. None: that is not known."""
 
-    found = [row for row in rows if row["name"] == run["dataset"]]
+    scene: str | None = None
+    changed: bool | None = None  # what is there now under this name is not the same
+    what: str | None = None  # TABLE or PHYSICS
+
+
+TABLE = "the table or what is on it"
+PHYSICS = "only how arm-lab simulates it: the table is the same"
+
+
+def _recordings(run: dict, rows: list[dict]) -> tuple[dict, dict] | None:
+    """The row and the sidecar of the simulated dataset that the model learned from."""
+    found = [row for row in rows if row["name"] == run.get("dataset")]
     if len(found) != 1 or found[0].get("source") != "sim":
-        return None, None
+        return None
     row = found[0]
     try:
         created = datetime.fromisoformat(row.get("created_at")).timestamp()
         trained_at = datetime.fromisoformat(run.get("created_at")).timestamp()
         if created > trained_at:
-            return None, None
+            return None  # another one with the same name
     except (TypeError, ValueError, OSError, OverflowError):
         pass  # old datasets or imported runs may not have comparable dates
-    name = row.get("sim_scene")
-    if not name:
-        return None, None
-    side = recording.read_sidecar(Path(row["path"]))
+    return row, recording.read_sidecar(Path(row["path"]))
+
+
+def gripper_turn(run: dict, rows: list[dict]) -> int | None:
+    """How the simulated gripper was turned while the model's episodes were made."""
+    found = here(run)
+    if found is not None and "gripper_turn" in found:
+        return policymodels.known_turn(found["gripper_turn"])
+    data = _recordings(run, rows)  # a model that was downloaded before this was noted
+    return None if data is None else policymodels.recorded_turn(data[1])
+
+
+def training_scene(
+    run: dict, rows: list[dict], scene_ids: dict[str, str | None] | None = None
+) -> Learned:
+    """The recorded scene, and whether its identity differs from the one available now."""
+    from armlab.sim import scene, scenebuild
+    from armlab.sim.scenestore import SceneNotFound, SceneStore
+
+    data = _recordings(run, rows)
+    name = None if data is None else data[0].get("sim_scene")
+    if data is None or not name:
+        return Learned()
+    side = data[1]
     merged = side.get("merged")
     parts = merged.get("sources", []) if isinstance(merged, dict) else [side]
     if (
@@ -88,10 +116,9 @@ def training_scene(
         or not parts
         or any(not isinstance(part, dict) or part.get("source") != "sim" for part in parts)
     ):
-        return None, None
-    identities = [
-        part["sim"].get("scene_id") if isinstance(part.get("sim"), dict) else None for part in parts
-    ]
+        return Learned()
+    sims = [part["sim"] if isinstance(part.get("sim"), dict) else {} for part in parts]
+    identities = [sim.get("scene_id") for sim in sims]
     scene_ids = {} if scene_ids is None else scene_ids
     if name not in scene_ids:
         try:
@@ -105,10 +132,31 @@ def training_scene(
             scene_ids[name] = None
     current = scene_ids[name]
     if current is None:
-        return name, None
-    changed = (
-        True
-        if any(old and old != current for old in identities)
-        else (False if all(identities) else None)
-    )
-    return name, changed
+        return Learned(name)
+    if others := [sim for sim, old in zip(sims, identities, strict=True) if old and old != current]:
+        return Learned(name, True, _what_changed(name, others))
+    return Learned(name, False if all(identities) else None)
+
+
+def _what_changed(name: str, sims: list[dict]) -> str | None:
+    from armlab.sim import scene, scenefile
+    from armlab.sim.scenestore import SceneNotFound, SceneStore
+
+    if name in scene.SCENES:
+        return PHYSICS  # nobody can edit it
+    try:
+        now = _seen(SceneStore().get(name))
+        then = [_seen(scenefile.validate(sim.get("file"))) for sim in sims]
+    except (SceneNotFound, ValueError, TypeError, OSError):
+        return None
+    return PHYSICS if all(one == now for one in then) else TABLE
+
+
+def _seen(file: SceneFile) -> dict:
+    """What the arm and its cameras can notice of a scene: no titles."""
+    from armlab.sim import scenefile
+
+    content = scenefile.content(file)
+    content.pop("title", None)
+    content["task"] = {key: value for key, value in content["task"].items() if key != "text"}
+    return content

@@ -87,7 +87,7 @@ function Ended({ turn, last }: { turn: ShownTurn; last: boolean }) {
       {last && operator && (fresh ? <Button size="s" onClick={newChat}>{words.newChat}</Button>
         : error === "month" ? <a href="#/settings/assistant">{words.ended.limits}</a>
         : (how === "provider" || how === "failed") && error !== "unsaved" && error !== "money" && error !== "other" ? <Button size="s" onClick={() => void ask(turn.text)}>{words.ended.again}</Button> : null)}
-      {how === "key" && last && <code className={css.command}>{words.setup.command}</code>}
+      {how === "key" && last && <code className={css.command}>{words.setup.newKey}</code>}
     </div>
   );
 }

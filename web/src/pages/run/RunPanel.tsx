@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { go } from "../../routes";
+import { command, useRefusal } from "../../state/arm";
 import { useStatus } from "../../state/panel";
 import { loadModels, LOOKS, matches, modelName, modelRequest, policyOf, SECONDS, useChosen, useModels, type Model } from "../../state/models";
 import { useRoundId } from "../../state/rounds";
@@ -15,6 +16,17 @@ const MANY = 8; // from here on the list can be searched
 
 function Options({ rows }: { rows: Model[] }) {
   return rows.map((row) => <option key={row.id} value={row.id}>{modelName(row)}</option>);
+}
+
+/** Nothing else shows it: the joint values are the same however the gripper sits on its wrist. */
+function GripperTurn({ learned, locked }: { learned: number | null; locked: boolean }) {
+  const now = useStatus((status) => (status.sim ? status.sim_gripper_turn : null), null);
+  const refused = useRefusal("sim_gripper");
+  if (learned === null || now === null || learned === now) return null;
+  return <>
+    <p className={css.refused}>{words.turned(learned, now)}</p>
+    <div><Button size="s" disabled={locked} why={refused ?? undefined} onClick={() => void command("sim_gripper", { turn: learned })}>{words.turnIt(learned)}</Button></div>
+  </>;
 }
 
 function Choice({ rows, locked }: { rows: Model[]; locked: boolean }) {
@@ -41,6 +53,7 @@ function Choice({ rows, locked }: { rows: Model[]; locked: boolean }) {
         <NumberField label={words.seconds} unit="s" value={seconds} min={SECONDS[0]} max={SECONDS[1]} onChange={(value) => useModels.setState({ seconds: value })} />
       </fieldset>
       {scores.map(({ arm, worked, all }) => <p key={arm} className={css.fact}>{`${arm}: ${words.score(worked, all)}`}</p>)}
+      <GripperTurn learned={row?.gripper_turn ?? null} locked={locked} />
       {row && !row.calibration_known && <p className={css.refused}>{words.unchecked}</p>}
     </Panel>
   );
