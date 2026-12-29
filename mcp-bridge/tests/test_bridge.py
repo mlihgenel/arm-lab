@@ -51,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.watch:
             self.connection.settimeout(4)
             with suppress(TimeoutError):
-                with suppress(ConnectionResetError):  # how a killed process leaves on Windows
+                with suppress(ConnectionError):  # how a killed process leaves on Windows
                     self.connection.recv(1)  # nothing more comes: this waits for the end
                 self.server.left.set()
             return
