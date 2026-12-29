@@ -13,6 +13,7 @@ export function useLiveRenderer(bare = false): StageRenderer | null {
   const isLive = useStatus((status) => connected(status.state), false);
   const scene = useScene3d();
   const liveChange = useStatus((status) => Boolean(status.sim_scene_trying || status.sim_scene_undo || status.switch?.temporary), false);
+  const keepTable = useStatus((status) => Boolean(status.sim && (status.sim_scene_trying || status.sim_scene_undo || status.switch?.temporary || status.switch?.scene)), false);
   const table = bare ? null : scene;
   const hadTable = useRef(false);
   const turn = useStatus((status) => (status.sim ? status.sim_gripper_turn : 0), 0) ?? 0;
@@ -29,10 +30,10 @@ export function useLiveRenderer(bare = false): StageRenderer | null {
   useEffect(() => { renderer?.setLive(isLive); }, [renderer, isLive]);
   useEffect(() => {
     if (!renderer) return;
-    if (liveChange && !table && !bare && hadTable.current) return;
+    if (keepTable && !table && !bare && hadTable.current) return;
     if (liveChange && table) renderer.setTable(table, true); else renderer.setTable(table);
     hadTable.current = table !== null;
-  }, [renderer, table, liveChange, bare]);
+  }, [renderer, table, liveChange, keepTable, bare]);
   useEffect(() => { renderer?.turnGripper(turn); }, [renderer, turn]);
   return renderer;
 }

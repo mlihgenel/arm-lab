@@ -283,6 +283,7 @@ export interface ModelStatus {
   attempt_trial: string | null;
   attempt_seed: number | null;
   attempt_by: string | null;
+  attempt_trying: boolean;
 }
 /**
  * The recorded episode that can be played on the simulated arm.

@@ -1072,13 +1072,16 @@ def test_temporary_scene_requires_same_mcp_permission(lab):
             result = call(external, token, "sim_try_scene", {"scene": EXAMPLE}).json()
             assert result["ok"] and lab.runtime.snapshot().sim_scene_trying
             undo = lab.runtime.snapshot().sim_scene_undo
-            assert (
-                panel.post(
-                    "/api/target", json={"to": "sim", "leave": None, "undo": undo}
-                ).status_code
-                == 202
+            r_back = panel.post("/api/target", json={"to": "sim", "leave": None, "undo": undo})
+            assert r_back.status_code == 202
+            sw = r_back.json()["switch"]
+            lab.rig.until(
+                lambda s: (
+                    lab.runtime.snapshot().switch
+                    and lab.runtime.snapshot().switch.id == sw
+                    and lab.runtime.snapshot().switch.step == "done"
+                )
             )
-            lab.rig.until(lambda s: lab.runtime.snapshot().switch.step == "done")
             assert not lab.runtime.snapshot().sim_scene_trying
             assert (
                 panel.post(
@@ -1168,3 +1171,248 @@ def test_keep_card_can_replace_the_original_saved_scene(lab):
     assert approved.reply["ok"]
     assert store.get("desk").title == "Changed lighting"
     assert not lab.runtime.snapshot().sim_scene_trying
+
+
+def test_scene3d_without_revision_never_returns_temporary_table(lab):
+    from fastapi.testclient import TestClient
+
+    from armlab.assistant import scenes
+    from armlab.sim import scenefile
+    from armlab.sim.scenestore import SceneStore
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+    from tests.test_panel_sessions import ORIGIN, issue, tab
+
+    draft = {
+        **scenes.EXAMPLE,
+        "title": "Temp wall",
+        "objects": [
+            *scenes.EXAMPLE["objects"],
+            {
+                "id": "wall",
+                "shape": "box",
+                "size": [0.05, 0.05, 0.05],
+                "mass": 0.1,
+                "fixed": True,
+                "start": {"x": 0.25, "y": 0.0, "turn": 0},
+            },
+        ],
+    }
+    lab.result("sim_try_scene", scene=draft)
+    rev = scenefile.revision(scenefile.validate(draft))
+    sessions = PanelSessions()
+    app = create_app(lab.runtime, sessions=sessions, jobs=lab.jobs)
+    with TestClient(app, base_url=ORIGIN) as panel:
+        panel.headers.update(tab(panel, issue(panel, sessions)))
+        plain = panel.get("/api/scene3d/cube")
+        assert plain.status_code == 200
+        assert not any("wall" in s["id"] for s in plain.json()["statics"])
+        with_rev = panel.get(f"/api/scene3d/cube?revision={rev}")
+        assert with_rev.status_code == 200
+        assert any("wall" in s["id"] for s in with_rev.json()["statics"])
+
+        # A saved user scene running normally (not trying) still serves its running version
+        lab.result("sim_put_back")
+        store = SceneStore()
+        saved = scenefile.validate({**scenes.EXAMPLE, "title": "Desk v1"})
+        store.save("desk", saved, None)
+        lab.result("sim_use_scene", scene="desk")
+        rev_v1 = scenefile.revision(saved)
+        store.save("desk", scenefile.validate(draft), rev_v1)  # edited on disk while running
+        running_desk = panel.get("/api/scene3d/desk")
+        assert running_desk.status_code == 200
+        assert not any("wall" in s["id"] for s in running_desk.json()["statics"])
+
+
+def test_free_try_on_temporary_table_cannot_be_noted_even_after_put_back(lab, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from armlab import policymodels
+    from armlab.assistant import scenes
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+    from tests.test_panel_sessions import ORIGIN, issue, socket_for, tab, wait_role
+
+    lab.result("sim_try_scene", scene=scenes.EXAMPLE)
+    client = ScriptedModel()
+    lab.worker.set_model(RunnableModel(MODEL, "cube-act", 30.0, START, None, client))
+    lab.rig.until(lambda s: s.policy.state == "ready")
+    assert isinstance(lab.rig.cmd(C.POLICY_HOME, model=MODEL), Ack)
+    lab.rig.until(lambda s: s.state is State.IDLE and s.policy.at_start)
+    assert isinstance(lab.rig.cmd(C.POLICY_START, model=MODEL, seconds=1.0, look_every_s=1.0), Ack)
+    lab.rig.until(lambda s: s.state is State.IDLE and s.policy.attempt is not None)
+    attempt = lab.runtime.snapshot().policy.attempt
+    assert attempt is not None
+
+    sessions = PanelSessions()
+    app = create_app(lab.runtime, sessions=sessions, jobs=lab.jobs)
+    with TestClient(app, base_url=ORIGIN) as panel:
+        panel.headers.update(headers := tab(panel, issue(panel, sessions)))
+        with socket_for(panel, headers) as sock:
+            assert panel.post("/api/session/take").status_code == 200
+            wait_role(sock, True)
+            r1 = panel.post(f"/api/models/{MODEL}/try", json={"attempt": attempt, "worked": True})
+            assert r1.status_code == 409
+            assert "temporary" in r1.json()["error"].lower()
+            # Put the table back, then try noting that same run again -> still refused!
+            undo = lab.runtime.snapshot().sim_scene_undo
+            r_back = panel.post("/api/target", json={"to": "sim", "leave": None, "undo": undo})
+            assert r_back.status_code == 202
+            sw = r_back.json()["switch"]
+            lab.rig.until(
+                lambda s: (
+                    lab.runtime.snapshot().switch
+                    and lab.runtime.snapshot().switch.id == sw
+                    and lab.runtime.snapshot().switch.step == "done"
+                )
+            )
+            assert not lab.runtime.snapshot().sim_scene_trying
+            r2 = panel.post(f"/api/models/{MODEL}/try", json={"attempt": attempt, "worked": True})
+            assert r2.status_code == 409
+            assert policymodels.tries(MODEL) == []
+
+
+def test_person_put_back_works_in_teleop_and_error(lab):
+    from fastapi.testclient import TestClient
+
+    from armlab.assistant import scenes
+    from armlab.protocol import FailureHint
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+    from tests.test_panel_sessions import ORIGIN, issue, socket_for, tab, wait_role
+
+    sessions = PanelSessions()
+    app = create_app(lab.runtime, sessions=sessions, jobs=lab.jobs)
+    with TestClient(app, base_url=ORIGIN) as panel:
+        panel.headers.update(headers := tab(panel, issue(panel, sessions)))
+        with socket_for(panel, headers) as sock:
+            assert panel.post("/api/session/take").status_code == 200
+            wait_role(sock, True)
+
+            # 1. Works in ERROR (recovers from broken temporary scene)
+            lab.result("sim_try_scene", scene=scenes.EXAMPLE)
+            undo1 = lab.runtime.snapshot().sim_scene_undo
+            lab.worker._to_error(FailureHint.SIM_LOST, "sim crashed")
+            lab.rig.until(lambda s: s.state is State.ERROR)
+            r_err = panel.post("/api/target", json={"to": "sim", "leave": None, "undo": undo1})
+            assert r_err.status_code == 202, r_err.text
+            sw1 = r_err.json()["switch"]
+            lab.rig.until(
+                lambda s: (
+                    lab.runtime.snapshot().switch
+                    and lab.runtime.snapshot().switch.id == sw1
+                    and lab.runtime.snapshot().switch.step == "done"
+                )
+            )
+            assert not lab.runtime.snapshot().sim_scene_trying
+            assert lab.runtime.snapshot().state is State.IDLE
+
+            # 2. Works in TELEOP (stops teleop first, then restores)
+            lab.rig.cmd(C.ASSISTANT_ALLOW, on=True)
+            lab.result("sim_try_scene", scene=scenes.EXAMPLE)
+            undo2 = lab.runtime.snapshot().sim_scene_undo
+            lab.rig.cmd(C.TELEOP_START)
+            lab.rig.until(lambda s: s.state is State.TELEOP)
+            r_tel = panel.post("/api/target", json={"to": "sim", "leave": None, "undo": undo2})
+            assert r_tel.status_code == 202, r_tel.text
+            sw2 = r_tel.json()["switch"]
+            lab.rig.until(
+                lambda s: (
+                    lab.runtime.snapshot().switch
+                    and lab.runtime.snapshot().switch.id == sw2
+                    and lab.runtime.snapshot().switch.step == "done"
+                )
+            )
+            assert not lab.runtime.snapshot().sim_scene_trying
+            assert lab.runtime.snapshot().state is State.IDLE
+
+
+def test_assistant_scene_switch_rejects_failed_check_and_rolls_back_on_connect_error(
+    lab, monkeypatch
+):
+    from armlab.assistant import scenes
+    from armlab.sim import scenefile
+    from armlab.sim.scenestore import SceneStore
+
+    store = SceneStore()
+    bad_scene = scenefile.validate({**scenes.EXAMPLE, "title": "Failed check"})
+    bad_rev = store.save("bad-checked", bad_scene, None)
+    store.keep_check(
+        bad_rev,
+        {
+            "ok": False,
+            "problems": [{"code": "reach", "message": "Out of reach.", "blocking": True}],
+        },
+    )
+    # 1. Saved failed check is refused up front without disconnecting
+    err = lab.refused("sim_use_scene", scene="bad-checked")
+    assert "check" in err.lower()
+    assert lab.runtime.snapshot().state is State.IDLE
+    assert lab.runtime.snapshot().sim_scene == "cube"
+
+    # 2. If CONNECT fails on a new scene, previous scene + connection + settings are restored
+    good_scene = scenefile.validate({**scenes.EXAMPLE, "title": "Flaky connect"})
+    store.save("flaky", good_scene, None)
+    orig_connect = lab.worker.follower.connect
+    calls = []
+
+    def fail_on_flaky():
+        calls.append(lab.worker.follower.scene_name)
+        if lab.worker.follower.scene_name == "flaky":
+            raise RuntimeError("mujoco boom")
+        return orig_connect()
+
+    monkeypatch.setattr(lab.worker.follower, "connect", fail_on_flaky)
+    err2 = lab.refused("sim_use_scene", scene="flaky")
+    assert "cube" in err2.lower() and ("back" in err2.lower() or "restor" in err2.lower())
+    assert lab.runtime.snapshot().sim_scene == "cube"
+    assert lab.runtime.snapshot().state is State.IDLE
+    assert calls == ["flaky", "cube"]
+
+    # 3. If previous scene ALSO fails during rollback, it tries ONCE (no loop) and reports honestly
+    calls.clear()
+
+    def fail_both():
+        calls.append(lab.worker.follower.scene_name)
+        raise RuntimeError("still broken")
+
+    monkeypatch.setattr(lab.worker.follower, "connect", fail_both)
+    err3 = lab.refused("sim_use_scene", scene="flaky")
+    assert "still broken" in err3.lower() or "could not" in err3.lower()
+    assert calls == ["flaky", "cube"]  # tried rollback once, no infinite retry!
+
+    # 4. Stop/permission withdrawal during rollback stops before reconnecting previous scene
+    calls.clear()
+    monkeypatch.setattr(lab.worker.follower, "connect", orig_connect)
+    lab.rig.cmd(C.SIM_SCENE, scene="cube")
+    lab.rig.cmd(C.CONNECT)
+    lab.rig.until(lambda s: s.state is State.IDLE)
+    lab.rig.cmd(C.ASSISTANT_ALLOW, on=True)
+
+    def fail_then_withdraw():
+        calls.append(lab.worker.follower.scene_name)
+        if lab.worker.follower.scene_name == "flaky":
+            lab.worker._assisted.withdraw()
+            raise RuntimeError("mujoco boom")
+        return orig_connect()
+
+    monkeypatch.setattr(lab.worker.follower, "connect", fail_then_withdraw)
+    err4 = lab.refused("sim_use_scene", scene="flaky")
+    assert "disconnected" in err4.lower() or "stop" in err4.lower() or "permission" in err4.lower()
+    assert calls == ["flaky"]  # rollback did NOT reconnect after permission withdrawal!
+    assert lab.runtime.snapshot().state is not State.IDLE
+
+
+def test_sim_run_model_scene_now_does_not_ask_permission_when_disconnected(monkeypatch):
+    from armlab.protocol import StatusSnapshot
+    from armlab.web import assistant
+
+    rt = AgentRuntime(FakeWorker())
+    monkeypatch.setattr(
+        rt, "snapshot", lambda: StatusSnapshot(sim=True, mode="run", state=State.DISCONNECTED)
+    )
+    here = assistant.Assistant(rt, JobManager())
+    tool = here.registry.tools["sim_run_model"]
+    assert here._permission_is_missing(tool, {"model": MODEL}) is False
+    assert here._permission_is_missing(tool, {"model": MODEL, "scene": "now"}) is False
+    assert here._permission_is_missing(tool, {"model": MODEL, "scene": "own"}) is True

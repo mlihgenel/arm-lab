@@ -219,7 +219,7 @@ class Assistant:
                 return refused
             if deleted.is_set():
                 return _refuse(NO_KEY, 401) if turn is None else _refuse(NO_TURN, 409)
-            asks = () if turn is None else (partial(self._ask, turn),)
+            asks = () if turn is None else (partial(self._ask, turn, arguments=arguments),)
             work = self.registry.call(name, arguments, key, *asks)
             # In the chat Stop also ends what still waits for a thread. What a thread has begun
             # goes on to its end, and is waited for.
@@ -233,19 +233,23 @@ class Assistant:
             self.limits.leave(key.id)
         return self._answer(key, _named(tool), outcome)
 
-    async def _ask(self, turn: Turn, tool: Tool) -> None:
+    async def _ask(self, turn: Turn, tool: Tool, *, arguments: Any = None) -> None:
         """The last look before a tool of the chat does something."""
         if tool.moves:
-            await self.room.may_move(turn, tool.name, lambda: self._permission_is_missing(tool))
+            await self.room.may_move(
+                turn, tool.name, lambda: self._permission_is_missing(tool, arguments)
+            )
         if not self.room.goes_on(turn):
             raise ToolError(NO_TURN)
 
-    def _permission_is_missing(self, tool: Tool) -> bool:
+    def _permission_is_missing(self, tool: Tool, arguments: Any = None) -> bool:
         """And a person could give it: with a real arm or a locked one the tool says why not."""
         snap = self.runtime.snapshot()
-        still = snap.state is State.ESTOP or (
-            snap.state is State.DISCONNECTED and not tool.connects
+        connects = tool.connects and (
+            tool.name != "sim_run_model"
+            or (isinstance(arguments, dict) and arguments.get("scene") == "own")
         )
+        still = snap.state is State.ESTOP or (snap.state is State.DISCONNECTED and not connects)
         return snap.sim and snap.mode == "run" and not still and not snap.assistant.allowed
 
     def _end_panel(self) -> None:

@@ -298,11 +298,13 @@ class PolicyRun:
         now: float,
         trial: str | None = None,
         scene_seed: int | None = None,
+        scene_trying: bool = False,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.id = uuid.uuid4().hex[:12]
         self.trial = trial  # for which try of an evaluation round
         self.scene_seed = scene_seed  # where the simulated objects were
+        self.scene_trying = scene_trying  # started on a temporary table
         self.model = model
         self.seconds, self.look_every_s, self.max_speed = seconds, look_every_s, max_speed
         self.began: float | None = None  # when the first plan came

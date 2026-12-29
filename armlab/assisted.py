@@ -96,6 +96,8 @@ class Assisted:
         if cmd in (C.CONNECT, C.SIM_SCENE):
             if state is not State.DISCONNECTED:
                 return BUSY
+        elif cmd is C.DISCONNECT and args.get("restore") and state is State.ERROR:
+            pass
         elif state is not State.IDLE:
             return BUSY
         if cmd is C.DISCONNECT and args.get("park"):

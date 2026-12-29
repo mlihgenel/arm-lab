@@ -14,6 +14,7 @@ import logging
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from armlab import assisted, config
@@ -56,6 +57,17 @@ REFUSED = {
 
 class _Ended(Exception):
     """The switch does not go on; the message says why."""
+
+
+@dataclass(frozen=True)
+class _Restore:
+    scene: str
+    file: scenefile.SceneFile | None
+    trying: bool
+    connected: bool
+    saved: str | None
+    previous: str | None
+    undo: str | None
 
 
 class TargetSwitch:
@@ -186,9 +198,15 @@ class TargetSwitch:
         if self.active:
             raise busy
         revision = None
+        restore: _Restore | None = None
         snap = self._runtime.snapshot()
         if undo is not None:
-            if not snap.sim or undo != snap.sim_scene_undo or snap.sim_scene_previous is None:
+            if (
+                not snap.sim
+                or snap.mode != "run"
+                or undo != snap.sim_scene_undo
+                or snap.sim_scene_previous is None
+            ):
                 raise SwitchRefused("busy", assisted.CHANGED)
             scene = snap.sim_scene_previous
         if draft is not None:
@@ -211,13 +229,53 @@ class TargetSwitch:
             with self._runtime.operation() as worker:
                 if why := worker.assistant_environment_refusal():
                     raise SwitchRefused("unavailable", why)
+                arm = getattr(worker, "follower", None)
+                prev_scene = getattr(arm, "scene_name", None)
+                prev_file = getattr(arm, "scene_file", None)
+                prev_trying = bool(getattr(arm, "scene_trying", False))
             if scene is None or draft is not None:
                 state = snap.state
             else:
                 state, revision = self._check_scene(to, scene)
+                if undo is None:
+                    kept = SceneStore().kept_check(revision)
+                    if kept is not None and not kept["ok"]:
+                        why = next(
+                            (p.get("message", "") for p in kept["problems"] if p.get("blocking")),
+                            "",
+                        )
+                        raise SwitchRefused(
+                            "scene",
+                            f"This scene did not pass its check. {why} "
+                            "Fix it with scene_check first.".strip(),
+                        )
+            if scene is not None and isinstance(prev_scene, str):
+                prev_saved = (
+                    (
+                        snap.sim_scene_previous
+                        if prev_trying and snap.sim_scene_previous
+                        else prev_scene
+                    )
+                    if draft is None
+                    else None
+                )
+                restore = _Restore(
+                    prev_scene,
+                    prev_file,
+                    prev_trying,
+                    state is not State.DISCONNECTED,
+                    prev_saved,
+                    snap.sim_scene_previous,
+                    snap.sim_scene_undo,
+                )
         else:
             state = self._check(to, leave) if scene is None else self._check_scene(to, scene)[0]
-            if undo is not None and state not in (State.IDLE, State.DISCONNECTED):
+            if undo is not None and state not in (
+                State.IDLE,
+                State.DISCONNECTED,
+                State.TELEOP,
+                State.ERROR,
+            ):
                 raise SwitchRefused("busy", assisted.BUSY)
         if self._runtime.sim:
             leave = "release"  # a simulated arm cannot fall on anything
@@ -268,7 +326,7 @@ class TargetSwitch:
             self._given_up.clear()
             self._thread = threading.Thread(
                 target=self._run,
-                args=(to, leave, state, scene, revision, draft, undo),
+                args=(to, leave, state, scene, revision, draft, undo, restore),
                 name="armlab-switch",
                 daemon=True,
             )
@@ -337,6 +395,7 @@ class TargetSwitch:
         revision: str | None,
         draft: scenefile.SceneFile | None = None,
         undo: str | None = None,
+        restore: _Restore | None = None,
     ) -> None:
         try:
             selection = (
@@ -381,8 +440,13 @@ class TargetSwitch:
                     self._send(CommandType.SIM_SCENE, SETTLE_S, **params)
                 if to == "sim":
                     self._step("connecting")
-                    self._send(CommandType.CONNECT, CONNECT_S)
-                    self._wait(State.IDLE, set(), SETTLE_S)
+                    try:
+                        self._send(CommandType.CONNECT, CONNECT_S)
+                        self._wait(State.IDLE, set(), SETTLE_S)
+                    except _Ended as exc:
+                        if self._assistant is not None and self._chosen and restore is not None:
+                            self._rollback(restore, str(exc))
+                        raise
                 self._step("done")
         except (_Ended, SceneConflict, SceneNotFound, scenefile.SceneError) as exc:
             log.info("switch to %s ended: %s", to, exc)
@@ -390,6 +454,58 @@ class TargetSwitch:
         except Exception as exc:
             log.exception("switch to %s failed", to)
             self._step("failed", str(exc) or type(exc).__name__)
+
+    def _assistant_may_go_on(self) -> bool:
+        if self._assistant is None:
+            return True
+        snap = self._runtime.snapshot()
+        return (
+            snap.stops == self._assistant["stops"]
+            and self._runtime.person_stops == self._assistant["person_stops"]
+            and bool(snap.clients)
+            and snap.assistant.allowed
+            and snap.assistant.grant == self._assistant["grant"]
+        )
+
+    def _rollback(self, restore: _Restore, cause: str) -> None:
+        """Restore the previous scene and connection once after an assistant switch failed to
+        connect. Stops immediately on Stop, E-STOP, closed tab, or withdrawn permission."""
+        if self._given_up.is_set() or not self._assistant_may_go_on():
+            return
+        try:
+            self._go_on()
+            if self._runtime.snapshot().state is not State.DISCONNECTED:
+                self._step("releasing")
+                self._send(CommandType.DISCONNECT, 4 * SETTLE_S, restore=True)
+                self._wait(State.DISCONNECTED, set(), SETTLE_S)
+            self._step("starting")
+            self._send(
+                CommandType.SIM_SCENE,
+                SETTLE_S,
+                scene=restore.scene,
+                restore=True,
+                restore_file=restore.file,
+                restore_trying=restore.trying,
+                restore_saved=restore.saved,
+                restore_previous=restore.previous,
+                restore_undo=restore.undo,
+            )
+            if restore.connected:
+                self._step("connecting")
+                self._send(CommandType.CONNECT, CONNECT_S)
+                self._wait(State.IDLE, set(), SETTLE_S)
+        except _Ended as rb:
+            if self._given_up.is_set() or not self._assistant_may_go_on():
+                where = (
+                    "The arm is disconnected."
+                    if self._runtime.snapshot().state is State.DISCONNECTED
+                    else ""
+                )
+                raise _Ended(f"{cause} {rb} {where}".strip()) from None
+            raise _Ended(
+                f"{cause} Could not restore the previous table ({restore.scene}): {rb}"
+            ) from None
+        raise _Ended(f"{cause} The previous table ({restore.scene}) is back.")
 
     def _step(self, step: str, message: str | None = None) -> None:
         status = self._status

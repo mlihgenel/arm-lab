@@ -2614,6 +2614,7 @@ class Worker:
             now=time.perf_counter(),
             trial=trial,
             scene_seed=getattr(self.follower, "scene_seed", None),
+            scene_trying=bool(getattr(self.follower, "scene_trying", False)),
         )
         with self._lock:
             if self._model is not model:  # replaced this very moment
@@ -2665,6 +2666,7 @@ class Worker:
                 "attempt_trial": run.trial,
                 "attempt_seed": run.scene_seed,
                 "attempt_by": self._assisted.moving,
+                "attempt_trying": run.scene_trying,
             }
         log.info("model run %s ended after %.1f s: %s %s", run.id, seconds, how, run.problem or "")
 
@@ -2983,6 +2985,26 @@ class Worker:
         before = self.follower.scene_name
         draft = cmd.args.get("draft")
         undo = cmd.args.get("undo")
+        if cmd.args.get("restore") and "assistant" in cmd.args:
+            restore_file = cmd.args.get("restore_file")
+            restore_trying = bool(cmd.args.get("restore_trying"))
+            restore_saved = cmd.args.get("restore_saved")
+            try:
+                if restore_trying and isinstance(restore_file, scenefile.SceneFile):
+                    self.follower.set_scene(name, restore_file)
+                else:
+                    self.follower.set_scene(name)
+            except ValueError as exc:
+                return self._err(cmd, ErrorCode.RANGE, f"This scene cannot be used. {exc}")
+            if isinstance(restore_saved, str):
+                if failed := self._save_sim(cmd, scene=restore_saved):
+                    return failed
+            self._scene_previous = cmd.args.get("restore_previous")
+            self._scene_undo = cmd.args.get("restore_undo")
+            if self._warning == self._scene_warning:
+                self._warning = None
+            log.info("simulated scene restored: %s", name)
+            return self._ack(cmd)
         if draft is not None and (
             "assistant" not in cmd.args or not isinstance(draft, scenefile.SceneFile)
         ):

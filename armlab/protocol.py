@@ -217,6 +217,7 @@ class ModelStatus(BaseModel):
     attempt_trial: str | None = None
     attempt_seed: int | None = None  # where the simulated objects were
     attempt_by: str | None = None  # the AI app that asked for it; None: a person did
+    attempt_trying: bool = False  # true when the run started on a temporary simulated table
 
 
 class ReplayStatus(BaseModel):

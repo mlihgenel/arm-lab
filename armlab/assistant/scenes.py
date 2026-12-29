@@ -409,6 +409,16 @@ def tools(checker: Checker, made: MadeBy, runtime: AgentRuntime | None = None) -
 
     def card(args: Save) -> Card | None:
         draft = _valid(args.scene)
+        store = SceneStore()
+        try:
+            path = store.file(args.name)
+        except SceneError as exc:
+            raise ToolError(f"{exc}. Choose another name.") from None
+        if args.expected is None and (path.is_file() or path.is_symlink()):
+            raise ToolError(
+                f'There is already a scene "{args.name}". To change it, read it with scene_read, '
+                "ask the person, and give its revision as expected. Otherwise choose another name."
+            )
         snap = runtime.snapshot() if runtime is not None else None
         live = bool(
             snap and snap.sim_scene_trying and snap.sim_scene_revision == scenefile.revision(draft)
