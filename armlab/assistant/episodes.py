@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from armlab.agent.runtime import AgentRuntime, RuntimeConflict
+from armlab.assistant.experiments import Doing, Experiments, doing
 from armlab.assistant.registry import Answer, Card, Tool, ToolError, Unsure, is_agreed
 from armlab.jobs import ACTIVE, DatasetBusy, mask_job
 from armlab.jobs.manager import JobManager, Refused
@@ -64,6 +65,12 @@ class Make(_Args):
         description="Only for a scene of a person: the object begins in this part of its start "
         "area, for example where a model fails.",
     )
+    experiment: str | None = Field(
+        None, description="Its id, for a step of the experiment that a person started."
+    )
+    why: str | None = Field(
+        None, max_length=500, description="Only in an experiment: why this step, in a sentence."
+    )
 
 
 class Job(_Args):
@@ -82,14 +89,23 @@ def digest(params: dict[str, Any], but: tuple[str, ...]) -> str:
     return hashlib.sha256(json.dumps(kept, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
+def tools(
+    runtime: AgentRuntime, jobs: JobManager | None, lab: Experiments | None = None
+) -> list[Tool]:
     making = threading.Lock()
 
-    def start(args: Make, begin: bool) -> dict[str, Any]:
+    def start(args: Make, begin: bool, step: Doing | None = None) -> dict[str, Any]:
         """The record of the job, or what it would be given."""
         if jobs is None:
             raise ToolError(NO_JOBS)
         area = None if args.area is None else Area(args.area.x, args.area.y)
+
+        def look(params: dict[str, Any]) -> None:
+            if step is None:
+                is_agreed(card_of(args, params))
+            else:
+                step.look(params)
+
         with making:
             active = next(
                 (
@@ -115,7 +131,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                     variation=args.variation,
                     area=area,
                     begin=begin,
-                    look=lambda params: is_agreed(card_of(args, params)),
+                    look=look,
                 )
             except (
                 simepisodes.Missing, ValueError, Refused, DatasetBusy, RuntimeConflict
@@ -125,17 +141,28 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None) -> list[Tool]:
                 raise (Unsure if begin else ToolError)(str(exc)) from None
 
     def card_of(args: Make, params: dict[str, Any]) -> Card:
-        body = args.model_dump(mode="json") | {"scene_revision": scene_now(params)}
+        body = args.model_dump(mode="json", exclude={"experiment", "why"}) | {
+            "scene_revision": scene_now(params)
+        }
         body["job"] = digest(params, but=("seed", "port"))
         return Card("episodes", f'Make {args.episodes} episodes of "{args.scene}"', body)
 
-    def card(args: Make) -> Card:
+    def card(args: Make) -> Card | None:
+        if args.experiment is not None:
+            return None  # a person agreed to its plan, and the plan has limits
         return card_of(args, start(args, begin=False))
 
     def make(args: Make) -> Answer:
-        record = start(args, begin=True)
+        told: dict[str, Any] = {}
+        if args.experiment is None:
+            record = start(args, begin=True)
+        else:
+            about = {"episodes": args.episodes, "dataset": args.name, "why": args.why}
+            with doing(lab, args.experiment, "episodes", **about) as step:
+                record = start(args, True, step)
+                told = step.began(record["id"])
         return Answer(
-            {"job": record["id"], "episodes": args.episodes, "note": NOTE},
+            {"job": record["id"], "episodes": args.episodes, **told, "note": NOTE},
             link=f"/#/activity/{record['id']}",
             note=f'{args.episodes} episodes of "{args.scene}" as "{args.name}"',
         )

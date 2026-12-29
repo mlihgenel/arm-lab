@@ -108,7 +108,7 @@ class SuggestLabels(_Args):
     labels: list[Label] = Field(min_length=1, max_length=MOST_EPISODES)
 
 
-def _plain(text: str, empty: str = "Say why, in one or two sentences.") -> str:
+def plain(text: str, empty: str = "Say why, in one or two sentences.") -> str:
     """One line, without secrets and without signs that could turn or hide what stands there."""
     line = " ".join(text.split())
     line = " ".join("".join(c for c in line if c.isprintable()).split())
@@ -205,7 +205,7 @@ class Proposals:
             kind=kind,
             by=caller.get(),
             created_at=time.time(),
-            reason=_plain(reason),
+            reason=plain(reason),
             **fields,
         )
 
@@ -308,7 +308,7 @@ def tools(box: Proposals) -> list[Tool]:
         what = f'on "{args.dataset}"' if args.dataset else "for longer"
         if args.continue_from:
             what = f"{named_model(args.continue_from)} {what}"
-        return Card("training", f"Train {what}", {**fields, "reason": _plain(args.reason)})
+        return Card("training", f"Train {what}", {**fields, "reason": plain(args.reason)})
 
     def training_(args: SuggestTraining) -> Answer:
         fields = training_fields(args)
@@ -338,7 +338,7 @@ def tools(box: Proposals) -> list[Tool]:
             if label.episode in seen_episodes:
                 raise ToolError(f"Episode {label.episode} is listed twice. Give it one label.")
             seen_episodes.add(label.episode)
-            seen = _plain(label.seen, "Say what you saw in seen, in one sentence.")
+            seen = plain(label.seen, "Say what you saw in seen, in one sentence.")
             if len(seen) > 200:
                 raise ToolError("Keep seen to 200 characters.")
             wanted.append(label.model_copy(update={"seen": seen}))

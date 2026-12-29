@@ -71,9 +71,14 @@ class Card:
     """What the assistant of the panel wants to begin, for a person who decides. The same request
     makes an equal card as long as nothing that it rests on has changed."""
 
-    kind: Literal["training", "episodes", "exam", "scene_change"]
+    kind: Literal["training", "episodes", "exam", "scene_change", "experiment"]
     title: str
     body: dict[str, Any]
+
+
+def has_agreed() -> bool:
+    """Whether this is carried out because a person pressed its card."""
+    return _agreed.get() is not None
 
 
 def is_agreed(card: Card | None, *, required: bool = False) -> None:

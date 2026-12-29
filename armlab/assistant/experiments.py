@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from armlab import evaluation, oscompat
 from armlab.assistant.chats import How
+from armlab.assistant.registry import ToolError, Unsure
 from armlab.assistant.spending import is_sum
 from armlab.jobs import _file_lock
 
@@ -52,6 +53,7 @@ CARD = "A training of this experiment waits for the person already."
 LATE = "The time of this experiment is over. A person decides in the panel how it goes on."
 LAST = "The last exam of this experiment began: nothing else is tried in it."
 NO_MODEL = "This experiment has no model yet that an exam found to be the best one."
+NONE = "There is no such experiment. experiment_read names the one that goes on."
 OTHER_SCENE = (
     "The scene or the turn of the gripper changed. Results before and after cannot be compared, so "
     "the experiment is paused."
@@ -297,7 +299,7 @@ class Experiments:
             else:
                 self._has_room(one, kind, episodes)
                 step = Step(
-                    n=len(one.steps) + 1,
+                    n=max((row.n for row in one.steps), default=0) + 1,
                     kind=kind,
                     state="running" if card is None else "asked",
                     began_at=self._clock(),
@@ -324,6 +326,11 @@ class Experiments:
                 step.state = "running"
             for key, value in links.items():
                 setattr(step, key, value)
+
+    def drop(self, name: str, n: int) -> None:
+        """Its work could not even be asked for: as if it had not been tried."""
+        with self._change(name) as one:
+            one.steps.remove(self._step(one, n))
 
     def finish(
         self,
@@ -511,3 +518,65 @@ class Experiments:
         Experiment.model_validate(data)  # never a file that cannot be read back
         text = json.dumps(data, indent=1, ensure_ascii=False)
         oscompat.atomic_write_text(self._file(one.id), text)
+
+
+def scene_of(params: dict[str, Any]) -> Scene:
+    """The table that a job of the simulation is given."""
+    from armlab.sim import scenebuild, scenefile
+
+    file = None if params["file"] is None else scenefile.validate(params["file"])
+    return Scene(
+        name=params["scene"],
+        scene_id=scenebuild.setup(params["scene"], file).scene_id(),
+        gripper_turn=params["gripper_turn"],
+    )
+
+
+class Doing:
+    """The step of a tool that begins a job."""
+
+    def __init__(self, lab: Experiments, one: Experiment, kind: Kind, fields: dict[str, Any]):
+        self.one, self.n = one, None
+        self._lab, self._kind, self._fields = lab, kind, fields
+
+    def look(self, params: dict[str, Any]) -> None:
+        """Just before the job is queued. It says whose it is, so that it is found again when the
+        agent ends before ``began``."""
+        self.begin(scene_of(params), params)
+
+    def begin(self, now: Scene, params: dict[str, Any]) -> None:
+        self.n = self._lab.begin(self.one.id, self._kind, now=now, **self._fields).n
+        params["experiment"] = [self.one.id, self.n]
+
+    def began(self, job: str) -> dict[str, Any]:
+        """What the tool tells about the experiment."""
+        assert self.n is not None
+        try:
+            self._lab.began(self.one.id, self.n, job=job)
+            return {"experiment": self.one.id, "left": self._lab.get(self.one.id).left()}
+        except OSError as exc:  # the job says whose it is
+            log.warning("the job of an experiment was not noted: %s", exc)
+            return {"experiment": self.one.id}
+
+
+@contextmanager
+def doing(lab: Experiments | None, name: str, kind: Kind, **fields: Any) -> Iterator[Doing]:
+    """ToolError: why not. What was put aside for it is given back then."""
+    try:
+        if lab is None:
+            raise KeyError(name)
+        step = Doing(lab, lab.get(name), kind, fields)
+    except KeyError:
+        raise ToolError(NONE) from None
+    except ValueError:
+        raise ToolError("The record of this experiment is damaged. A person has to look.") from None
+    try:
+        yield step
+    except Unsure:
+        raise  # it may have begun: the watch finds out
+    except BaseException as exc:
+        if step.n is not None:
+            lab.drop(name, step.n)
+        if isinstance(exc, NotNow):
+            raise ToolError(str(exc)) from None
+        raise
