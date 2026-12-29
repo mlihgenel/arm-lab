@@ -21,6 +21,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from armlab import evaluation, oscompat
+from armlab.assistant.chats import How
 from armlab.assistant.spending import is_sum
 from armlab.jobs import _file_lock
 
@@ -30,8 +31,10 @@ DAY_S = 86_400
 ERRORS = 3  # in a row, and a person has to look
 FINAL_PLACES = 50
 MOST_NOTES = 200
+AGAIN_S = (60, 300, 900)  # after a wake that did not come to its end
 MOST_AT_ONCE = 100  # episodes of one step
 
+IDLE = "idle"  # the event that reminds an app which neither began anything nor ended it
 Kind = Literal["episodes", "merge", "training", "exam", "final_exam"]
 StepState = Literal["asked", "running", "done", "failed", "declined"]
 Over = Literal["done", "failed", "declined"]
@@ -96,6 +99,7 @@ class Step(_Strict):
     episodes: int | None = None  # put aside
     made: int | None = None
     card: str | None = None
+    chat: str | None = None  # where the card is
     job: str | None = None
     dataset: str | None = None
     training: str | None = None
@@ -133,6 +137,10 @@ class Experiment(_Strict):
     steps: list[Step] = Field(default_factory=list)
     notes: list[Note] = Field(default_factory=list)
     best: Best | None = None
+    events: list[str] = Field(default_factory=list)  # that the app has not heard of
+    wakes: int = 0  # that did not come to their end, in a row
+    wake_at: float | None = None  # not before
+    reminded: bool = False
     paid: float = 0  # dollars, of requests that were answered
     held: dict[str, float] = Field(default_factory=dict)  # the most that the others can cost
 
@@ -208,6 +216,7 @@ class Experiments:
             if one.started_at is not None:
                 raise NotNow("This experiment began already.")
             one.started_at = self._clock()
+            one.events = ["started"]
         return one
 
     def go_on(self, name: str) -> Experiment:
@@ -215,6 +224,8 @@ class Experiments:
             if one.state != "paused":
                 raise NotNow("This experiment is not paused.")
             one.paused, one.looked = None, len(one.steps)
+            one.events.append("went on")
+            one.wakes, one.wake_at, one.reminded = 0, None, False
         return one
 
     def stop(self, name: str) -> Experiment:
@@ -266,6 +277,7 @@ class Experiments:
         episodes: int | None = None,
         why: str | None = None,
         card: str | None = None,
+        chat: str | None = None,
         dataset: str | None = None,
     ) -> Step:
         """Before the work is given to anybody: what it may use is put aside here. ``now``: the
@@ -291,10 +303,13 @@ class Experiments:
                     began_at=self._clock(),
                     episodes=episodes if kind == "episodes" else None,
                     card=card,
+                    chat=chat,
                     dataset=dataset,
                     why=why,
                 )
                 one.steps.append(step)
+                one.reminded = False
+                one.events = [event for event in one.events if event != IDLE]
         if pause is not None:
             raise NotNow(pause[1])
         return step
@@ -328,11 +343,44 @@ class Experiments:
             step.made, step.result = made, result
             if one.end is None and how == "done":
                 self._decide(one, step)
+            if one.end != "stopped":
+                one.events.append(f"step {n} {step.state}")
+                if one.end is not None:
+                    one.events.append("ended")
             last = one.steps[max(one.looked, len(one.steps) - ERRORS) :]
             if len(last) == ERRORS and all(row.state == "failed" for row in last):
                 if one.end is None:
                     one.paused = one.paused or "errors"
         return True
+
+    def waking(self, name: str) -> list[str]:
+        """What to tell the app now; nothing: let it sleep. When ``woke`` does not follow, the same
+        is told again later: also after an agent that ended in between."""
+        with self._change(name) as one:
+            sleeps = one.state in ("planned", "paused") or (one.end and "ended" not in one.events)
+            if sleeps or not one.events or self._clock() < (one.wake_at or 0):
+                return []
+            one.wake_at = self._clock() + AGAIN_S[min(one.wakes, len(AGAIN_S) - 1)]
+            one.wakes += 1
+            return list(one.events)
+
+    def woke(self, name: str, told: list[str], how: How) -> None:
+        """How the turn of the app ended that was told this."""
+        with self._change(name) as one:
+            if how in ("done", "limit"):
+                one.events = one.events[len(told) :] if one.events[: len(told)] == told else []
+                one.wakes, one.wake_at = 0, None
+                if one.state == "working" and not one.events:
+                    if one.reminded:
+                        one.paused = "idle"
+                    else:
+                        one.events, one.reminded = [IDLE], True
+            elif one.end is not None:
+                one.events = []  # it only wanted to write about the end
+            elif how == "cancelled":
+                one.paused = one.paused or "stopped"
+            elif how in ("key", "refused") or one.wakes > len(AGAIN_S):
+                one.paused = one.paused or "provider"
 
     def say(self, name: str, text: str, by: str) -> Experiment:
         with self._change(name) as one:
@@ -345,11 +393,14 @@ class Experiments:
         if not is_sum(usd):
             raise ValueError("not a sum")
         with self._change(name) as one:
-            self._may_go_on(one)
-            if usd > one.left()["usd"]:
-                return False
-            one.held[request] = usd
-        return True
+            if one.end in (None, "stopped"):  # after its last exam it may still write about it
+                self._may_go_on(one)
+            enough = usd <= one.left()["usd"]
+            if enough:
+                one.held[request] = usd
+            elif one.end is None:
+                one.paused = "limit"
+        return enough
 
     def settle(self, name: str, request: str, usd: float) -> None:
         """What it did cost. Without an answer nobody calls this, and the most stays."""
@@ -425,7 +476,7 @@ class Experiments:
                 raise NotNow(OVER)
             if one.started_at is None and end != "stopped":
                 raise NotNow(NOT_STARTED)
-            one.end, one.ended_at = end, self._clock()
+            one.end, one.ended_at, one.events = end, self._clock(), []
         return one
 
     @staticmethod

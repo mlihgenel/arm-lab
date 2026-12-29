@@ -219,6 +219,7 @@ def test_the_model_is_paid_from_its_own_limit(lab):
     assert lab.allow(one, "b", 0.4) is False
     lab.settle(one, "a", 0.2)
     assert lab.get(one).left()["usd"] == pytest.approx(0.8)
+    lab.go_on(one)  # it was paused: a person looks at what it costs
     assert lab.allow(one, "b", 0.4) is True  # and no answer comes: the most stays
     assert lab.get(one).left()["usd"] == pytest.approx(0.4)
     lab.settle(one, "a", 5.0)  # twice
@@ -363,6 +364,150 @@ def test_a_last_exam_of_another_model_or_of_too_few_places_decides_nothing(lab):
 def test_no_way_left_ends_it_without_success(lab):
     one = going(lab)
     assert lab.give_up(one).end == "not_reached"
+
+
+# ------------------------------------------------------------------ waking the app
+
+
+def wake(lab, one, how="done"):
+    told = lab.waking(one)
+    if told:
+        lab.woke(one, told, how)
+    return told
+
+
+def test_each_event_wakes_once(lab):
+    one = going(lab)
+    assert wake(lab, one) == ["started"]
+    n = begin(lab, one)
+    assert lab.waking(one) == []  # it works: there is nothing to tell
+    lab.finish(one, n, "done", made=40)
+    lab.finish(one, n, "done", made=40)
+    assert wake(lab, one) == ["step 1 done"]
+    begin(lab, one)
+    assert lab.waking(one) == []
+
+
+def test_what_happens_during_a_wake_is_told_with_the_next(lab):
+    one = going(lab)
+    n = begin(lab, one)
+    told = lab.waking(one)
+    lab.finish(one, n, "failed", made=0)
+    lab.woke(one, told, "done")
+    assert wake(lab, one) == ["step 1 failed"]
+
+
+def test_nobody_is_woken_for_a_plan_or_a_pause(lab):
+    made = plan(lab)
+    assert lab.waking(made.id) == []
+    lab.start(made.id)
+    lab.pause(made.id, "stopped")
+    assert lab.waking(made.id) == []
+    lab.go_on(made.id)
+    assert lab.waking(made.id) == ["started", "went on"]
+
+
+def test_a_provider_that_does_not_answer_is_asked_again_and_then_it_pauses(lab, clock):
+    one = going(lab)
+    for wait in experiments.AGAIN_S:
+        assert wake(lab, one, "provider") == ["started"]
+        clock.now += wait - 1
+        assert lab.waking(one) == []
+        clock.now += 1
+    assert wake(lab, one, "provider") == ["started"]
+    assert (lab.get(one).state, lab.get(one).paused) == ("paused", "provider")
+    lab.go_on(one)
+    assert wake(lab, one) == ["started", "went on"]  # what it never heard is not lost
+
+
+def test_an_agent_that_ended_in_a_wake_tells_it_again_after_the_restart(tmp_path, clock):
+    folder = tmp_path / "experiments"
+    one = going(Experiments(folder, clock))
+    assert Experiments(folder, clock).waking(one) == ["started"]
+    again = Experiments(folder, clock)
+    assert again.waking(one) == []  # not at once: the other one may still be at it
+    clock.now += experiments.AGAIN_S[0]
+    assert again.waking(one) == ["started"]
+
+
+@pytest.mark.parametrize(("how", "why"), [("cancelled", "stopped"), ("key", "provider")])
+def test_a_wake_that_ends_the_work(lab, how, why):
+    one = going(lab)
+    wake(lab, one, how)
+    assert (lab.get(one).state, lab.get(one).paused) == ("paused", why)
+
+
+def test_an_app_that_does_nothing_is_reminded_once(lab):
+    one = going(lab)
+    assert wake(lab, one) == ["started"]
+    assert wake(lab, one) == ["idle"]
+    assert (lab.get(one).state, lab.get(one).paused) == ("paused", "idle")
+    lab.go_on(one)
+    assert wake(lab, one) == ["went on"]
+    assert wake(lab, one) == ["idle"]
+
+
+def test_a_step_makes_the_reminder_new(lab):
+    one = going(lab)
+    wake(lab, one)
+    told = lab.waking(one)
+    assert told == ["idle"]
+    n = begin(lab, one)
+    lab.woke(one, told, "done")
+    lab.finish(one, n, "done", made=1)
+    assert wake(lab, one) == ["step 1 done"] and wake(lab, one) == ["idle"]
+
+
+def test_the_end_is_told_once_so_that_the_app_can_write_about_it(lab):
+    one = going(lab)
+    wake(lab, one)
+    exam(lab, one, {OLD: [16, 20]})
+    exam(lab, one, {OLD: [45, 50]}, kind="final_exam")
+    told = lab.waking(one)
+    assert told[-1] == "ended"
+    assert lab.allow(one, "a", 0.1) is True
+    lab.say(one, "It reached the goal.", by="x")
+    lab.woke(one, told, "done")
+    assert lab.waking(one) == [] and lab.get(one).state == "ended"
+
+
+@pytest.mark.parametrize("how", ["provider", "failed", "cancelled"])
+def test_words_about_the_end_that_do_not_come_are_not_asked_for_again(lab, clock, how):
+    one = going(lab)
+    exam(lab, one, {OLD: [16, 20]})
+    exam(lab, one, {OLD: [45, 50]}, kind="final_exam")
+    assert wake(lab, one, how)
+    clock.now += DAY
+    now = lab.get(one)
+    assert lab.waking(one) == [] and (now.state, now.end, now.paused) == ("ended", "reached", None)
+
+
+def test_failed_wakes_are_counted_anew_after_one_that_worked(lab, clock):
+    one = going(lab)
+    for _ in range(3):
+        for wait in experiments.AGAIN_S:
+            assert wake(lab, one, "failed")
+            clock.now += wait
+        assert wake(lab, one)
+        lab.finish(one, begin(lab, one, episodes=1), "done", made=1)
+    assert lab.get(one).state == "working"
+
+
+def test_an_experiment_that_a_person_ended_wakes_nobody_and_costs_nothing(lab):
+    one = going(lab)
+    n = begin(lab, one)
+    lab.stop(one)
+    assert lab.waking(one) == [] and lab.get(one).events == []
+    lab.finish(one, n, "failed", made=3)
+    assert lab.waking(one) == [] and lab.get(one).events == []
+    with pytest.raises(NotNow):
+        lab.allow(one, "a", 0.1)
+
+
+def test_no_money_left_for_the_model_pauses_it(lab):
+    one = going(lab, limits=Limits(usd=0.5))
+    assert lab.allow(one, "a", 0.6) is False
+    assert (lab.get(one).state, lab.get(one).paused) == ("paused", "limit")
 
 
 # ------------------------------------------------------------------ what an app writes
