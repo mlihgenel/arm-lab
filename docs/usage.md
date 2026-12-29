@@ -248,8 +248,8 @@ says why the last one did.
   movements; in a scene of yours the path is planned anew within a time limit, so another computer
   may choose a different way.
 - An episode is kept only if the object ends in its container, the movement and the physics are
-  plausible, and the object is in the first picture. After three tries per wanted episode the job
-  stops as failed, and the dataset keeps what there is.
+  plausible, and the object is in the first picture. After three tries per wanted episode (at
+  least 20 in all) the job stops as failed, and the dataset keeps what there is.
 - The gripper is turned as saved with **Turn gripper 90°**; `--gripper-turn` changes it for this dataset.
   The cameras, their size and the dataset folder are the device's (`--device`).
 - **Cancel job**, Ctrl-C or a full disk keep the saved episodes as a valid dataset. If the computer stops
