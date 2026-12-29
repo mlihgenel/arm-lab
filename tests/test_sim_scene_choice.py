@@ -13,7 +13,6 @@ from armlab.hw.sim import SimArm
 from armlab.protocol import Ack, CommandType, ErrorCode, State
 from armlab.recording import append_problem
 from armlab.sim import scene
-from tests import panel_page
 from tests.test_sim_gripper_turn import _sim_worker
 from tests.test_sim_recording import (  # noqa: F401 - fixtures
     SIM,
@@ -24,8 +23,6 @@ from tests.test_sim_recording import (  # noqa: F401 - fixtures
 )
 from tests.test_sim_selection import fake_backends, source  # noqa: F401 - fixtures
 from tests.test_sim_server import _wait_until
-from tests.test_sim_success import NOT_KEPT
-from tests.test_web_static import _run_panel_script
 
 C = CommandType
 
@@ -374,92 +371,3 @@ def test_a_pencil_that_cannot_be_placed_is_called_a_pencil(sim, monkeypatch):
     rig.cmd(C.CONNECT)
     status = play_sim(rig, load_sim(rig))
     assert status.ended == "problem" and "pencil" in status.message
-
-
-# --- the panel ---------------------------------------------------------------------------------
-
-HTML = panel_page.html()
-
-
-def test_the_choice_is_beside_the_scene_and_closed_while_connected():
-    head = HTML[HTML.index('class="simback scene"') :]
-    part = head[: head.index("</div>\n      <div")]
-    assert 'x-show="isSimMode()"' in head.split(">")[0]
-    assert "chooseScene(name)" in part and "sceneWhy()" in part and "aria-pressed" in part
-    _run_panel_script("""
-      const sent = [];
-      view.cmd = (type, args) => sent.push([type, args.scene]);
-      view.operator = true; view.statusReady = true;
-      const at = (state, more = {}) => { view.status = { ...view.status, state, sim: true,
-        sim_scene: "cube", ...more }; };
-      at("DISCONNECTED");
-      assert.equal(view.sceneWhy(), "");
-      view.chooseScene("cube"); view.chooseScene("pencil");
-      for (const state of ["IDLE", "TELEOP", "RECORDING", "ERROR", "ESTOP", "CONNECTING"]) {
-        at(state); assert.equal(view.sceneWhy(), T.sim.sceneConnected);
-        view.chooseScene("pencil");
-      }
-      at("DISCONNECTED"); view.operator = false;
-      assert.equal(view.sceneWhy(), T.viewOnlyWhy); view.chooseScene("pencil");
-      assert.deepEqual(sent, [["sim_scene", "pencil"]]);
-      assert.deepEqual(Object.keys(T.sim.scenes), ["cube", "pencil"]);
-    """)
-
-
-def test_texts_name_the_objects_of_the_scene():
-    for name in ("sceneNote", "onlySuccessesHint"):
-        assert f"inScene(T.{'sim.' if name == 'sceneNote' else ''}{name})" in HTML
-    assert 'x-text="lastEpisodeText()"' in HTML
-    _run_panel_script("""
-      const at = (sim_scene, more = {}) => { view.statusReady = true;
-        view.status = { ...view.status, state: "RECORDING", sim: true, sim_scene, ...more }; };
-      const job = { phase: "recording", cube_in_bin: true, last_episode:
-        { index: 0, frames: 30, dup_frames: 0, timing_ok: true, success: false } };
-      at("pencil", { job });
-      assert.equal(view.cubeText(), "Pencil in the holder");
-      assert.ok(view.lastEpisodeText().endsWith("pencil not in the holder"));
-      assert.match(view.inScene(T.onlySuccessesHint), /without the pencil in the holder/);
-      assert.match(view.inScene(T.sim.sceneNote), /puts the pencil in a new place/);
-      for (const scene of ["cube", undefined, null]) { at(scene, { job });
-        assert.equal(view.cubeText(), "Cube in the bin"); }
-
-      const row = (more) => { view.datasets = [{ name: "d", dataset_id: "id", source: "sim",
-        episodes: 4, frames: 30, fps: 30, cameras: ["front"], recording_status: "complete",
-        successes: { known: 4, in_bin: 3 }, ...more }]; return view.datasetRows()[0]; };
-      const fact = (more, label) =>
-        view.datasetDetails(row(more)).find((f) => f.label === label)?.value;
-      assert.match(fact({ sim_scene: "pencil" }, T.simResult), /with the pencil in the holder$/);
-      assert.match(fact({ sim_scene: null }, T.simResult), /with the object in the container$/);
-      assert.match(fact({}, T.simResult), /with the cube in the bin$/);
-      assert.match(fact({ sim_scene: "pencil" }, T.recordedWith), /pencil/i);
-      assert.equal(fact({}, T.recordedWith), T.simArm);
-      assert.match(view.replayNote(row({ sim_scene: "pencil" })), /with the pencil where it was/);
-    """)
-
-
-def test_a_replay_in_another_scene_says_what_to_do():
-    _run_panel_script("""
-      const at = (replay, sim_scene = "cube") => { view.statusReady = true;
-        view.status = { ...view.status, state: "IDLE", sim: true, sim_scene,
-          replay: { id: "r", notes: ["scene"], ...replay } }; return view.replayNotes()[0]; };
-      const other = at({ scene: "pencil" });
-      assert.match(other, /pencil scene/i); assert.match(other, /disconnect/i);
-      assert.ok(other.includes(T.sim.scene) && other.includes(T.sim.scenes.pencil));
-      assert.equal(at({ scene: "cube" }), T.replay.notes.scene);
-      assert.equal(at({}), T.replay.notes.scene);
-      assert.match(at({ scene: "pencil" }, "pencil"), /so the pencil may move differently/);
-      view.status.state = "REPLAY"; view.status.sim_scene = "pencil";
-      view.status.job = { phase: "placing" };
-      assert.equal(view.replayStep().label, "Placing the pencil…");
-    """)
-
-
-def test_an_episode_without_the_pencil_in_the_holder_is_announced():
-    note = NOT_KEPT.replace("cube", "pencil").replace("bin", "holder")
-    _run_panel_script(f"""
-      const said = [];
-      view.addNote = () => {{}};
-      view.announce = (text) => said.push(text);
-      view.observeDiscardEvent({{ message: "{note}", job: {{ phase: "ready", dataset: "d" }} }});
-      assert.deepEqual(said, ["{note}"]);
-    """)

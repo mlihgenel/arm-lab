@@ -1,18 +1,12 @@
-"""Unit conversion tests: degrees / 0..100 <-> radians, matching mapping.mjs."""
+"""Unit conversion tests: degrees / 0..100 <-> radians, the same as in the panel."""
 
 from __future__ import annotations
 
-import json
 import math
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
 from armlab.sim import units
-
-MAPPING_MJS = Path(__file__).resolve().parents[1] / "armlab/web/static/js/arm3d/mapping.mjs"
 
 LIMITS = {
     "shoulder_pan": (-1.92, 1.92),
@@ -23,51 +17,14 @@ LIMITS = {
     "gripper": (-0.2, 1.8),
 }
 
-TABLE = [
-    ("shoulder_pan", 0.0),
-    ("shoulder_pan", 90.0),
-    ("shoulder_pan", -90.0),
-    ("shoulder_lift", 45.0),
-    ("elbow_flex", -120.0),
-    ("wrist_flex", 30.0),
-    ("wrist_roll", -180.0),
-    ("wrist_roll", 180.0),
-    ("gripper", 0.0),
-    ("gripper", 50.0),
-    ("gripper", 100.0),
-    ("gripper", 150.0),
-    ("gripper", -20.0),
-]
 
-
-def test_python_and_js_mapping_match_for_every_joint():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node is required for cross-checking mapping.mjs")
-
-    script = r"""
-const assert = require("node:assert/strict");
-const rows = JSON.parse(process.argv[2]);
-const limits = JSON.parse(process.argv[3]);
-import(require("node:url").pathToFileURL(process.argv[1])).then(({ toRadians }) => {
-  const out = rows.map(([name, val]) => {
-    const [lower, upper] = limits[name];
-    return toRadians(name, val, { lower, upper });
-  });
-  process.stdout.write(JSON.stringify(out));
-});
-"""
-    proc = subprocess.run(
-        [node, "-e", script, str(MAPPING_MJS), json.dumps(TABLE), json.dumps(LIMITS)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=True,
-    )
-    js_values = json.loads(proc.stdout)
-    for (joint, val), js_rad in zip(TABLE, js_values, strict=True):
-        py_rad = units.to_radians(joint, val, LIMITS[joint])
-        assert py_rad == pytest.approx(js_rad, abs=1e-12)
+def test_a_joint_turns_as_far_as_in_the_panel():
+    """The same values as in web/src/stage/three/mapping.test.ts, so that both draw one pose."""
+    jaw = (-0.17, 1.75)
+    assert units.to_radians("shoulder_pan", 90.0, jaw) == pytest.approx(math.pi / 2)
+    assert units.to_radians("wrist_roll", -180.0, jaw) == pytest.approx(-math.pi)
+    for value, angle in ((0.0, jaw[0]), (50.0, sum(jaw) / 2), (100.0, jaw[1]), (130.0, jaw[1])):
+        assert units.to_radians("gripper", value, jaw) == pytest.approx(angle)
 
 
 def test_round_trip_and_direction_for_all_joints():

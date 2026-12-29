@@ -7,8 +7,6 @@ license = "Apache-2.0"
 license-files = [
     "LICENSE",
     "NOTICE",
-    "armlab/web/static/alpine.min.js.LICENSE.md",
-    "armlab/web/static/vendor/three/LICENSE",
     "armlab/web/static/vendor/fonts/*-OFL.txt",
     "armlab/web/static/app/licenses/*.txt",
     "armlab/web/static/assets/so101/LICENSE",
@@ -78,7 +76,6 @@ include = ["armlab*"]
 armlab = [
     "web/static/*",
     "web/static/**/*",
-    "web/templates/**/*",
     "devices/*.yaml",
     "sim/assets/*.xml",
     "sim/assets/LICENSE",

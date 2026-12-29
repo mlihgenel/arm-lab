@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -20,7 +19,6 @@ from armlab.web.app import create_app
 from armlab.web.sessions import PanelSessions
 from armlab.worker import Worker
 from tests.test_panel_sessions import ORIGIN, issue, socket_for, tab, wait_role
-from tests.test_web_static import _run_panel_script
 
 LEADER_USB = serialports.SerialPort(device="COM2", description="", serial_number="fake-leader")
 
@@ -254,50 +252,6 @@ def test_record_unavailable_reason_is_shared_by_config_and_command(sim_worker):
     assert reason
     reply = cmd(worker, C.RECORD_START)
     assert isinstance(reply, ErrorMsg) and reply.message == reason
-
-
-def test_panel_view_switch_and_unavailable_record():
-    _run_panel_script("""
-    view.status = {...view.status, state: "IDLE", sim: true, camera: {preview_view: "table"}};
-    view.cfg = {sim: true, recording_unavailable: "Recording needs LeRobot."};
-    view.operator = true;
-    view.connected = true;
-    view.allowed = () => true;
-    view.formValid = () => true;
-    view.preflightReady = () => true;
-    assert.equal(view.previewView(), "table");
-    const calls = [];
-    view.cmd = (type, args) => calls.push([type, args.view]);
-    view.setPreviewView("recorded");
-    assert.equal(JSON.stringify(calls), JSON.stringify([["preview_set", "recorded"]]));
-    assert.equal(view.recordStartEnabled(), false);
-    assert.equal(view.recordNote(), view.cfg.recording_unavailable);
-    assert(!view.checksHeading().includes("Ready to record"));
-    """)
-
-
-def test_camera_template_has_two_sim_only_views():
-    path = Path(__file__).resolve().parents[1] / "armlab/web/templates/parts/camera.html"
-    html = path.read_text()
-    assert 'x-show="status.sim || cfg?.sim"' in html
-    assert "setPreviewView('table')" in html and "setPreviewView('recorded')" in html
-    assert 'x-text="T.previewNotRecorded"' in html
-
-
-def test_panel_virtual_ports_and_simulation_failure_have_no_cable_hint():
-    _run_panel_script("""
-    view.status = {...view.status, sim: true, state: "ERROR", ports: {follower: true, leader: true},
-      failure_hint: "sim_lost",
-      message: "The simulation stopped. Unlock if needed, then press Connect to start a new one. " +
-        "Details: process ended"};
-    view.cfg = {sim: true, robot: {port: "sim://follower"}, teleop: {port: "mock://leader"}};
-    assert(view.portRows().every(row => row.text.includes(T.virtualPort)));
-    assert(view.diagnosticPort("follower").includes(T.virtualPort));
-    assert.equal(view.errorText(), view.status.message);
-    view.cfg.teleop.port = "COM2";
-    assert(view.portRows().find(row => row.role === "leader").text.includes(T.portPresent));
-    assert(view.portRows().find(row => row.role === "follower").text.includes(T.virtualPort));
-    """)
 
 
 def test_the_panel_is_told_why_there_can_be_no_picture(sim_worker, monkeypatch):

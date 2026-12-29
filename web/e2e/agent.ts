@@ -72,7 +72,7 @@ export class Agent {
     process.kill("SIGKILL");
     await gone;
   }
-  /** A one-time address that pairs a browser, for the panel ("/"), the old one ("/old") or the former address ("/next"). */
+  /** A one-time address that pairs a browser, for the panel ("/") or a former address of it. */
   link(path: "/" | "/old" | "/next" = "/") {
     const url = execFileSync(bin, ["panel", "--port", `${this.port}`, "--url"], { env: this.env, encoding: "utf8" }).trim();
     return url.replace(/\/(#pair=)/, `${path}$1`);

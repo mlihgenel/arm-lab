@@ -1,4 +1,4 @@
-// How long from the key press until the agent has latched the stop, in both panels, with the arm
+// How long from the key press until the agent has latched the stop, with the arm
 // connected and the camera shown. Not part of CI: MEASURE=1 npx playwright test estop-latency --workers=1
 // Run it on another version with PYTHONPATH=<its folder> ("simulated arm" needs no assistant).
 import { spawn } from "node:child_process";
@@ -44,30 +44,28 @@ function load() {
   };
 }
 
-for (const panel of ["current", "new"] as const) {
-  for (const count of [1, 6]) {
-    test(`${panel} panel, ${count} tab(s)`, async ({ context, agent }) => {
-      const tabs = [];
-      for (let i = 0; i < count; i++) {
-        const page = await context.newPage();
-        await page.goto(agent.link(panel === "new" ? "/" : "/old"));
-        await page.waitForTimeout(500);
-        tabs.push(page);
-      }
-      const last = tabs.at(-1)!;
-      for (const page of tabs) await page.goto(`http://127.0.0.1:${agent.port}${panel === "new" ? "/#/operate" : "/old#/control"}`);
-      const first = tabs[0]!; // this one has control
-      await first.getByRole("button", { name: "Connect", exact: true }).click();
-      await last.waitForTimeout(2500); // connected, pictures and joints arrive
-      await watch(last);
-      for (let i = 1; i <= ROUNDS; i++) {
-        await press(last, i);
-        await first.getByRole("button", { name: "Unlock", exact: true }).click();
-        await expect(last.getByRole("button", { name: "Unlock", exact: true })).toBeHidden();
-      }
-      await say(`${panel}, ${count} tab(s)`, last);
-    });
-  }
+for (const count of [1, 6]) {
+  test(`${count} tab(s)`, async ({ context, agent }) => {
+    const tabs = [];
+    for (let i = 0; i < count; i++) {
+      const page = await context.newPage();
+      await page.goto(agent.link());
+      await page.waitForTimeout(500);
+      tabs.push(page);
+    }
+    const last = tabs.at(-1)!;
+    for (const page of tabs) await page.goto(`http://127.0.0.1:${agent.port}/#/operate`);
+    const first = tabs[0]!; // this one has control
+    await first.getByRole("button", { name: "Connect", exact: true }).click();
+    await last.waitForTimeout(2500); // connected, pictures and joints arrive
+    await watch(last);
+    for (let i = 1; i <= ROUNDS; i++) {
+      await press(last, i);
+      await first.getByRole("button", { name: "Unlock", exact: true }).click();
+      await expect(last.getByRole("button", { name: "Unlock", exact: true })).toBeHidden();
+    }
+    await say(`${count} tab(s)`, last);
+  });
 }
 
 test.describe("simulated arm", () => {

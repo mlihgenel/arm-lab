@@ -21,9 +21,7 @@ operator has taken it. Any paired tab can send **E-STOP**, even
 while its live status connection is reconnecting. A disconnected network can still prevent
 delivery, so check the confirmation.
 
-**The old panel** is still at `/old` in this version, for example `http://127.0.0.1:8000/old`, and
-will be removed in the next one. This guide describes the new panel. Bookmarks of the old pages open
-the matching new ones.
+Bookmarks of the panel of 0.1, which 0.2 still had at `/old`, open the matching new pages.
 
 ## Panel tour
 

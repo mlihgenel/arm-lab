@@ -21,7 +21,7 @@ def panel():
 
 def test_an_unpaired_client_cannot_read_or_operate_the_panel(panel):
     client, worker, _ = panel
-    for path in ("/", "/old", "/next"):
+    for path in ("/", "/next"):
         assert client.get(path).status_code == 200
     for path in ("/api/status", "/api/config", "/api/datasets", "/api/camera.mjpg"):
         assert client.get(path).status_code == 401
@@ -262,12 +262,12 @@ def test_refusals_carry_the_security_headers_too(panel):
     for response in (
         client.get("/api/status"),  # not paired: 401
         client.post("/api/estop", headers={"Origin": "http://evil.example"}),  # 403
-        client.get("/static/js/state.js"),
+        client.get("/static/js/launcher.js"),
     ):
         assert response.headers["x-content-type-options"] == "nosniff"
         assert response.headers["cross-origin-resource-policy"] == "same-origin"
     assert client.get("/api/status").headers["cache-control"] == "no-store"
-    assert client.get("/static/js/state.js").headers["cache-control"] == "no-cache"
+    assert client.get("/static/js/launcher.js").headers["cache-control"] == "no-cache"
 
 
 def test_an_oversized_body_and_a_server_error_carry_the_security_headers_too():

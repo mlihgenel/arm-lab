@@ -1,6 +1,6 @@
 """Pure unit conversions between arm units (degrees / 0..100) and radians.
 
-Matches ``armlab/web/static/js/arm3d/mapping.mjs``: body joints are degrees around the middle
+Matches ``web/src/stage/three/mapping.ts``: body joints are degrees around the middle
 of the range, the gripper is 0 (closed) .. 100 (open) across the model's joint limits, with no
 default offset or inversion.
 """

@@ -63,7 +63,7 @@ backend covers the worker, the state machine and the web layer.
 | `armlab/recording.py`, `datasets_tools.py` | Dataset writing, listing, validation and repair |
 | `armlab/jobs/` | Background jobs: the queue, the runner process and the job kinds |
 | `armlab/hub.py`, `targets.py`, `transfer_files.py` | Sending a dataset to the Hugging Face Hub or over SSH |
-| `armlab/web/` | FastAPI app, the compiled panel (`static/app/`) and the old one |
+| `armlab/web/` | FastAPI app, the compiled panel (`static/app/`) and the list of devices |
 | `armlab/paths.py`, `config.py` | Folders, device and safety configuration |
 | `web/` | Source of the panel (React, TypeScript), compiled to `armlab/web/static/app/` |
 | `tests/` | pytest tests |
@@ -99,41 +99,21 @@ shows every component.
 Commit the compiled files only in the last commit before a merge. In a conflict, build again. CI
 compares the digest in `build.json` with the source (`tests/test_web_build.py`).
 
-## The old panel has no build step
+## The arm in 3D and in the simulation
 
-This is about the old panel at `/old`. It gets only fixes and will be removed in the next version; the
-panel at `/` is described [above](#the-panel-web).
-
-It is plain files: the markup in `armlab/web/templates/`, and in `armlab/web/static/` the
-`style.css`, the scripts in `js/` and a vendored `alpine.min.js` (Alpine.js). There is no npm,
-bundler or transpiler. Edit a style or a script, reload the browser. Do not add a build step or a
-CDN link; the panel must work offline on an edge device.
-
-`templates/index.html` is the frame of the page. Each line `<!-- include: pages/control.html -->`
-is replaced by that file (`armlab/web/page.py`): `shell/` holds the sidebar, top bar and banners,
-`pages/` one file per page, `parts/` what several pages share. The agent does this once, when it
-starts, so restart it after a change to the markup. The camera image and the 3D view exist once in
-the page and are shown or hidden, never moved or built again: that would restart the stream.
-
-The scripts in `js/` are classic scripts that share one global scope, loaded in the order
-`templates/index.html` lists them: `strings.js` (all text), `state.js` (constants and the allowed-command
-mirror of `armlab/state.py`), `telemetry.js` (animation loop, clock, audio), then one script per
-topic that adds methods to the Alpine component (`router.js` chooses the page), and `panel.js`
-that assembles it. `theme.js` runs first, in the head, so the theme applies before the first
-paint.
-
-The 3D view (`js/arm3d/`) is the one ES module; the page maps `three` to the vendored copy in
-`vendor/three/` with an import map. Its model files in `assets/so101/` are built from the
-SO-ARM100 simulation files with `tools/build_arm_assets.py` (see its docstring). Joint values map
-to URDF angles in `js/arm3d/mapping.mjs`.
+The model files in `armlab/web/static/assets/so101/` are built from the SO-ARM100 simulation files with
+`tools/build_arm_assets.py` (see its docstring). Joint values map to URDF angles in
+`web/src/stage/three/mapping.ts`, and in the simulation in `armlab/sim/units.py`.
 
 The simulated arm is as late as a real one (`GOAL_DELAY_S` in `armlab/sim/scene.py`).
 `tools/measure_sim_response.py` compares it with a recording of a real arm. Code that puts the
 simulated arm in a pose must call `scene.hold`, or goals of zero are still on their way to its
 motors.
 
-User-visible text lives in the `T` object in `js/strings.js`. Add new strings there rather than in
-the markup or in the middle of the code, and keep them in English.
+## The list of devices
+
+The page that `armlab open` shows first is the one page without a build step: `launcher.html`,
+`launcher.css` and `js/launcher.js` in `armlab/web/static/`. It has the colours of the panel.
 
 ## Docs
 

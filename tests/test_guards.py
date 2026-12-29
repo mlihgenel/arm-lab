@@ -19,7 +19,6 @@ from armlab.protocol import Command, State, StatusSnapshot
 from armlab.protocol import CommandType as C
 from armlab.worker import Worker
 from tests.test_targets import Ctx, _fake_mv, _protected, dataset, remote  # noqa: F401
-from tests.test_web_static import _run_panel_script
 from tests.test_worker import strict_rig  # noqa: F401
 
 
@@ -187,55 +186,3 @@ def test_stale_approval_is_refused_without_removals():
     after = transfer_files.transfer_plan("stub:/demo", {"meta/info.json": 2}, {})
     with pytest.raises(RuntimeError, match="transfer changed"):
         transfer_files.require_approval(after, before["approval"])
-
-
-def test_estop_has_three_attempts_and_uses_estop_route():
-    _run_panel_script("""
-    const endpoints = [];
-    globalThis.fetch = async (url) => { endpoints.push(url); throw Error("offline"); };
-    await view.estop();
-    assert.deepEqual(endpoints, Array(3).fill("/api/estop"));
-    assert.equal(view.estopState, "failed");
-    """)
-
-
-def test_in_flight_estop_does_not_start_duplicate_posts():
-    _run_panel_script("""
-    const pending = [];
-    globalThis.fetch = (url) => new Promise(resolve => pending.push(resolve));
-    const one = view.estop();
-    const two = view.estop();
-    const posts = pending.length;
-    for (const resolve of pending) resolve({ok: true, json: async () => ({type: "ack"})});
-    await Promise.all([one, two]);
-    assert.equal(posts, 1);
-    """)
-
-
-@pytest.mark.parametrize(
-    ("source", "expected"), [("estop", ""), ("stop", ""), ("record_stop", "failed")]
-)
-def test_confirmed_estop_clears_estop_and_stop_but_keeps_record_stop(source, expected):
-    _run_panel_script(f"""
-    view.showToast("failed", {{sticky: true, source: "{source}"}});
-    replies.push("ack");
-    await view.estop();
-    assert.equal(view.estopState, "confirmed");
-    assert.equal(view.toast, {expected!r});
-    view.dismissToast();
-    assert.equal(view.toast, "");
-    """)
-
-
-def test_old_toast_timer_cannot_clear_critical_error():
-    _run_panel_script("""
-    const cleared = new Set();
-    globalThis.clearTimeout = id => cleared.add(id);
-    view.showToast("temporary");
-    replies.push("down");
-    await view.stop();
-    for (const [i, timer] of timers.entries()) {
-      if (!cleared.has(i + 1)) timer.fn();
-    }
-    assert.match(view.toast, /stop/);
-    """)

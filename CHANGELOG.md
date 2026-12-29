@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **The check of a scene looks through the gripper camera too.** Episodes that the simulated arm makes have no other picture, so where that camera does not see the object at the start, a model learns nothing. **Check** now says how much of the start area is missed as the gripper is turned, and from where the object is nearly always seen. See [docs/configuration.md](docs/configuration.md#scenes-of-your-own).
 - **The assistant warns before an experiment or a training that may well fail.** With few simulated episodes, its card says so with the results of your earlier models; with a start area that the gripper camera misses, it says from how much of it. It stops nothing. See [docs/usage.md](docs/usage.md#let-it-run-an-experiment).
 
+### Removed
+
+- **The old panel** at `/old`. The new one does everything it did; bookmarks of the old address and its pages open the matching new pages.
+
 ### Changed
 
 - **A calmer logo.** The panel shows the gripper alone, and the README and the list of devices show it beside the name.
