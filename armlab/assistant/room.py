@@ -73,6 +73,8 @@ WHY_NOT = {
 
 
 DECIDED = "This card was decided already."
+PAYING = "Another training is being started. Look at Training, and then press again."
+PAYING_TRIES = 10  # in a second
 NO_CARD = "The card could not be shown. Nothing has begun."
 UNSURE = "It may have begun all the same: look at Activity before you ask for it again."
 CHANGED = "It did not start: what it is about was changed meanwhile."
@@ -445,7 +447,7 @@ class Room:
         """Begin the training of a card, whose price a person has just approved. ``begin`` says
         what became of it: "started", with its id, None when surely nothing was paid, or
         "starting" when nobody can tell. Then it cannot be paid for again with this card."""
-        async with self._one_press(chat, card) as found:
+        async with self._alone_paying(), self._one_press(chat, card) as found:
             if found["kind"] != "training" or not _is_about(found["body"], *source):
                 raise ValueError("This card is about something else.")
             if not await self._is_as_shown(found):
@@ -464,6 +466,20 @@ class Room:
                 await self._became(chat, found, outcome, job)
             if outcome is None:
                 await self._not_paid(experiment, card)
+
+    @contextlib.asynccontextmanager
+    async def _alone_paying(self) -> AsyncIterator[None]:
+        """The watch of an experiment holds this for a moment, another payment for long."""
+        if self._lab is None:
+            yield
+            return
+        for _ in range(PAYING_TRIES):
+            with self._lab.paying() as free:
+                if free:
+                    yield
+                    return
+            await asyncio.sleep(0.1)
+        raise Refused("decided", PAYING)
 
     async def _paid(self, experiment: Any, card: str) -> None:
         """The training is a step that waits, and is within the plan now. Refused: it is not."""
@@ -485,10 +501,6 @@ class Room:
             await asyncio.to_thread(self._lab.unpaid, experiment, card)
         except (OSError, KeyError, ValueError) as exc:  # the watch reads the card
             log.warning("a step was not given back: %s", exc)
-
-    def pressing(self, chat: str, card: str) -> bool:
-        """Whether something is decided about this card just now. Any thread may ask."""
-        return (chat, card) in self._deciding
 
     @contextlib.asynccontextmanager
     async def _one_press(self, chat: str, card: str) -> AsyncIterator[dict[str, Any]]:

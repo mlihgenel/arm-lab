@@ -465,3 +465,39 @@ def test_money_for_a_request_that_never_went_is_given_back(lab, monkeypatch):
     lab.until_done()
     now = lab.lab.get(one)
     assert (now.held, now.paid, lab.now()["month"]["used"]) == ({}, 0, 0)
+
+
+def test_two_panels_on_one_computer_pay_for_a_card_once(lab, place, paid, monkeypatch):
+    """They share the files. Who comes second must not give back what the first one paid for."""
+    import threading
+
+    from armlab import trainruns
+
+    one, chat, card = asks_for_a_training(lab)
+    other = Lab(place)  # its answers are not needed: it only presses
+    try:
+        start, reached, goes = trainruns.start, threading.Event(), threading.Event()
+
+        def slow(*args):
+            reached.set()
+            assert goes.wait(10)
+            return start(*args)
+
+        monkeypatch.setattr(trainruns, "start", slow)
+        replies = []
+        first = threading.Thread(
+            target=lambda: replies.append(test_web_chat_cards.pay(lab, chat, card))
+        )
+        first.start()
+        assert reached.wait(5)
+        second = test_web_chat_cards.pay(other, chat, card)
+        assert second.status_code == 409
+        time.sleep(0.2)  # both of them look at the step meanwhile
+        assert lab.lab.get(one).steps[0].state == "running"
+        goes.set()
+        first.join()
+        assert replies[0].status_code == 202 and len(paid) == 1
+        lab.until(lambda: lab.lab.get(one).steps[0].training)
+        assert lab.lab.get(one).left()["trainings"] == 2
+    finally:
+        other.close()

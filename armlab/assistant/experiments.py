@@ -381,6 +381,13 @@ class Experiments:
             for key, value in links.items():
                 setattr(step, key, value)
 
+    @contextmanager
+    def paying(self) -> Iterator[bool]:
+        """Held from before a card is read until it says what came of its training. False: another
+        one is being paid for, maybe by another panel of this computer. It ends with its process."""
+        with _file_lock(self.folder / ".paying", blocking=False) as free:
+            yield free
+
     def pay(self, name: str, card: str) -> None:
         """Just before the training of this card is paid for. From here on it counts as begun,
         until ``unpaid``. NotNow: it must not begin. That nobody pays twice with one card is up

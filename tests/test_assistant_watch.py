@@ -30,7 +30,7 @@ class World:
         self.jobs, self.chats = Store(folder / "jobs"), Chats(folder / "chats")
         self.runs, self.asked, self.downloads = {}, [], []
         self.here, self.scores, self.tried = set(), {}, 3
-        self.pressing, self.records = set(), ([], [])
+        self.records = ([], [])
         self.restart()
 
     def restart(self):
@@ -44,7 +44,6 @@ class World:
             download=self.download,
             scores=lambda name: self.scores[name],
             tried=lambda job: self.tried,
-            pressing=lambda chat, card: (chat, card) in self.pressing,
             runs=lambda: self.records,
             clock=self.clock,
         )
@@ -221,13 +220,13 @@ def test_a_card_that_waits(world):
     chat = card(world, one)
     world.watch.jobs()
     assert world.lab.get(one).state == "waiting_person"
-    world.pressing.add((chat, "c1"))
-    world.chats.decided(chat, "c1", "starting")  # nobody can tell yet whether it was paid
-    world.watch.jobs()
-    assert world.lab.get(one).state == "waiting_job"
-    assert world.lab.get(one).left()["trainings"] == 2
-    world.chats.delete(chat)  # and nobody will know from its chat
-    world.watch.jobs()
+    with world.lab.paying():
+        world.chats.decided(chat, "c1", "starting")  # nobody can tell yet whether it was paid
+        world.watch.jobs()
+        assert world.lab.get(one).state == "waiting_job"
+        assert world.lab.get(one).left()["trainings"] == 2
+        world.chats.delete(chat)  # and nobody will know from its chat
+        world.watch.jobs()
     assert world.lab.get(one).left()["trainings"] == 2
     assert world.last(one).state == "running"
 
@@ -235,10 +234,10 @@ def test_a_card_that_waits(world):
 def test_what_became_of_a_card_is_known_later(world):
     one = world.going()
     chat = card(world, one)
-    world.pressing.add((chat, "c1"))
-    world.chats.decided(chat, "c1", "starting")
-    world.watch.jobs()
-    world.chats.decided(chat, "c1", "started", "run1", was="starting")
+    with world.lab.paying():
+        world.chats.decided(chat, "c1", "starting")
+        world.watch.jobs()
+        world.chats.decided(chat, "c1", "started", "run1", was="starting")
     world.watch.jobs()
     assert (world.last(one).state, world.last(one).training) == ("running", "run1")
 
@@ -247,13 +246,13 @@ def test_the_watch_never_gives_a_paid_training_back(world):
     """The card says nothing for a moment after the experiment put the training aside."""
     one = world.going()
     chat = card(world, one)
-    world.pressing.add((chat, "c1"))
-    world.lab.pay(one, "c1")
-    world.watch.jobs()
-    assert world.lab.get(one).left()["trainings"] == 2
-    world.chats.decided(chat, "c1", "starting")
-    world.chats.decided(chat, "c1", "started", "run1", was="starting")
-    world.pressing.clear()
+    with world.lab.paying() as free:
+        assert free
+        world.lab.pay(one, "c1")
+        world.watch.jobs()
+        assert world.lab.get(one).left()["trainings"] == 2
+        world.chats.decided(chat, "c1", "starting")
+        world.chats.decided(chat, "c1", "started", "run1", was="starting")
     world.chats.delete(chat)
     world.records = ([{"id": "run1", "card": "c1"}], [])
     world.watch.jobs()
@@ -265,11 +264,11 @@ def test_a_chat_that_is_deleted_after_the_payment_does_not_decline_it(world, mon
     one = world.going()
     chat = card(world, one)
     before = world.watch._open()  # how it was when the look began
-    world.pressing.add((chat, "c1"))
-    world.lab.pay(one, "c1")
-    world.chats.delete(chat)
     monkeypatch.setattr(world.watch, "_open", lambda: before)
-    world.watch.jobs()
+    with world.lab.paying():
+        world.lab.pay(one, "c1")
+        world.chats.delete(chat)
+        world.watch.jobs()
     assert world.last(one).state == "running"
     assert world.lab.get(one).left()["trainings"] == 2
 
@@ -293,10 +292,9 @@ def test_a_training_of_which_there_is_no_record_does_not_hold_the_experiment_up(
     chat = card(world, one)
     world.lab.pay(one, "c1")
     world.chats.decided(chat, "c1", "starting")
-    world.pressing.add((chat, "c1"))
-    world.watch.jobs()
-    assert world.last(one).state == "running"  # it is being started
-    world.pressing.clear()
+    with Experiments(world.folder / "experiments").paying():  # another agent of this computer
+        world.watch.jobs()
+        assert world.last(one).state == "running"  # it is being started
     world.records = ([], ["damaged"])
     world.watch.jobs()
     assert world.last(one).state == "running"  # that one may be it
