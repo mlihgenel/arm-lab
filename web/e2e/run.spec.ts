@@ -103,6 +103,7 @@ test("a round of tries is done, corrected, and reported", async ({ page, agent }
   await page.setViewportSize({ width: 1366, height: 768 });
   await press("It did not");
   await page.getByRole("dialog").getByRole("button", { name: "Lost the grip" }).click();
+  await expect(dock.getByText("Try 2 of 2")).toBeVisible(); // the answer is kept: a reload before that asks for it again
   // A reload keeps the round, and the next try waits for a person.
   await page.reload();
   await expect(page.getByText("You have control")).toBeVisible();
