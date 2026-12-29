@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import os
 import shutil
@@ -994,7 +995,7 @@ def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, caps
     import http.cookiejar
     import urllib.request
 
-    from websockets.sync.client import connect
+    from websockets.sync.client import ClientConnection, connect
 
     from armlab.cli import daemon, panel
     from armlab.web.sessions import SUBPROTOCOL, TAB_HEADER
@@ -1032,13 +1033,17 @@ def test_profileless_start_with_mock_sets_daemon_identity(cfg, monkeypatch, caps
 
         tab_token = post("/api/session", {"ticket": ticket})["tab"]
         cookie = "; ".join(f"{c.name}={c.value}" for c in cookies if c.path == "/ws")
+        # With a full queue it does not see the answer to its close for 10 s. websockets before 14
+        # does not take the argument.
+        takes = inspect.signature(ClientConnection.__init__).parameters
+        no_limit = {"max_queue": None} if "max_queue" in takes else {}
         with connect(
             f"ws://127.0.0.1:{port}/ws",
             origin=origin,
             subprotocols=[SUBPROTOCOL, tab_token],
             additional_headers={"Cookie": cookie},
             open_timeout=5,
-            max_queue=None,  # with a full queue it does not see the answer to its close for 10 s
+            **no_limit,
         ) as ws:
             assert json.loads(ws.recv(timeout=5))["mode"] == "run"
             assert post("/api/session/take", {}, tab_token)["ok"]

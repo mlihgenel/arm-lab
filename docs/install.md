@@ -244,6 +244,9 @@ Cameras are listed under `/dev/v4l/by-id/` (or `/dev/v4l/by-path/`). With pip, o
 with an NVIDIA card, Linux gets a CUDA 13 build of PyTorch; using the GPU needs NVIDIA driver 580 or newer,
 while the arms and recording run on the CPU either way.
 
+The simulated arm also runs on a computer without a screen, such as one reached over SSH. It needs
+something to draw with there: `sudo apt install libegl1 libgl1` on Ubuntu and Debian.
+
 ### macOS
 
 - Apple Silicon. LeRobot needs macOS 14 or newer.

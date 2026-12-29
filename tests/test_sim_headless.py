@@ -5,6 +5,8 @@ MuJoCo opens a window there to draw in, and without a screen that ends the whole
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from armlab import sim
@@ -29,9 +31,31 @@ def test_without_a_screen_and_without_egl_it_draws_in_memory(linux):
     assert sim.way_to_draw() == "osmesa"
 
 
-def test_without_any_way_to_draw_mujoco_says_so_instead_of_ending_the_process(linux):
+def test_without_any_way_to_draw_the_process_does_not_end(linux):
     linux.update(EGL=None)
     assert sim.way_to_draw() == "disable"
+
+
+def test_without_any_way_to_draw_it_says_what_to_install(monkeypatch):
+    monkeypatch.setenv("MUJOCO_GL", "disable")
+    with pytest.raises(RuntimeError, match="sudo apt install libegl1 libgl1"):
+        sim.renderer(None, 64, 48)
+
+
+def test_every_picture_is_drawn_through_the_one_that_says_so():
+    folder = Path(sim.__file__).parent
+    direct = [f.name for f in folder.rglob("*.py") if ".Renderer(" in f.read_text("utf-8")]
+    assert direct == ["__init__.py"]
+
+
+def test_it_draws_in_the_size_that_was_asked_for():
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string("<mujoco><worldbody><light/></worldbody></mujoco>")
+    drawn = sim.renderer(model, 64, 48)
+    try:
+        assert (drawn.width, drawn.height) == (64, 48)
+    finally:
+        drawn.close()
 
 
 @pytest.mark.parametrize("screen", ["DISPLAY", "WAYLAND_DISPLAY"])

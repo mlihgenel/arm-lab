@@ -40,7 +40,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sim = ["mujoco>=3.17,<4", "opencv-python-headless>=4.10"]
+sim = ["mujoco>=3.17,<4", "opencv-python-headless>=4.10.0.84"]  # the first for NumPy 2
 # Real arms: LeRobot with the Feetech servo driver (brings PyTorch and OpenCV). It does not run on
 # Python 3.14 yet (armlab/hw/lerobot_compat.py).
 lerobot = [
@@ -53,7 +53,7 @@ dev = [
     "ruff>=0.5",
     # JPEG preview in tests. Not a base dependency: LeRobot environments already ship an OpenCV
     # build, and a second one would make pip fight over numpy.
-    "opencv-python-headless>=4.10",
+    "opencv-python-headless>=4.10.0.84",
 ]
 
 [project.urls]

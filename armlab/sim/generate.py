@@ -23,6 +23,7 @@ from armlab import episodechecks
 from armlab.hw.base import JOINTS, Positions
 from armlab.motion import clip
 from armlab.sim import expert, pickplace, scenebuild, scenelook, units
+from armlab.sim import renderer as _renderer
 from armlab.sim import scene as _scene
 from armlab.sim.scenebuild import VARIATIONS, Area
 from armlab.sim.scenefile import SceneFile
@@ -602,7 +603,7 @@ class Generator:
     ) -> np.ndarray:
         size = size or self.size
         if size not in self._renderers:
-            self._renderers[size] = mujoco.Renderer(self.model, height=size[1], width=size[0])
+            self._renderers[size] = _renderer(self.model, *size)
         renderer = self._renderers[size]
         self._drawn.qpos[:] = pose
         mujoco.mj_forward(self.model, self._drawn)

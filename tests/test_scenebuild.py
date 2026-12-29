@@ -106,6 +106,8 @@ def test_a_heap_of_parts_does_not_end_the_simulation():
     for _ in range(20):
         mujoco.mj_step(model, data)
     assert data.ncon > 100 and not any(warning.number for warning in data.warning)
+    # Another computer finds some more of them in the same heap: that has to fit too.
+    assert data.maxuse_arena < 0.75 * data.narena
 
 
 def test_what_stays_in_its_place_is_not_moved_by_anything():

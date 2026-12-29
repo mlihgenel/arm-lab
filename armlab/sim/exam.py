@@ -24,6 +24,7 @@ from armlab.hw.base import JOINTS, Positions
 from armlab.jobs.sim_exam import LOAD_S
 from armlab.motion import clip
 from armlab.policy import Plan, PolicyClient, PolicyRun, PolicyStatus, RunnableModel
+from armlab.sim import renderer as _renderer
 from armlab.sim import scene as _scene
 from armlab.sim import scenebuild, units
 from armlab.sim.generate import MIN_TARGET_SHARE, bound_goal
@@ -275,7 +276,7 @@ class Exam:
 
     def draw(self, pose: np.ndarray, *, camera: str, size: tuple[int, int]) -> np.ndarray:
         if size not in self._renderers:
-            self._renderers[size] = mujoco.Renderer(self.model, height=size[1], width=size[0])
+            self._renderers[size] = _renderer(self.model, *size)
         renderer = self._renderers[size]
         self._drawn.qpos[:] = pose
         mujoco.mj_forward(self.model, self._drawn)

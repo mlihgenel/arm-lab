@@ -98,6 +98,8 @@ jobs:
       - run: uv venv --python ${{ matrix.python }}
       - run: uv pip install --resolution ${{ matrix.resolution }} -e ".[sim,dev]"
       - run: uv pip list
+      # What docs/install.md says for the simulated arm on a Linux computer without a screen.
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
       - run: .venv/bin/python -m pytest -q
 
   # What the README says to type, in a fresh clone and with nothing prepared but uv: the panel starts

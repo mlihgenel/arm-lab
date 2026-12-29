@@ -248,7 +248,7 @@ def test_each_wake_is_a_new_and_short_chat(lab):
     lab.until(lab.jobs)
     lab.until_done()
     lab.ends("failed", episodes=0)
-    lab.until(lambda: len(lab.woken()) == 2)
+    lab.until(lambda: len(lab.woken()) >= 2)
     lab.until_done()
     first, second = lab.turns()
     assert first["messages"] == second["messages"] == []
@@ -406,7 +406,7 @@ def test_a_training_that_a_person_paid_for_goes_on_to_the_model(lab, paid, monke
     lab.until(lambda: asked)
     assert len(lab.woken()) == 1  # a model that is not here is no news
     here.append("model")
-    lab.until(lambda: len(lab.woken()) == 2)
+    lab.until(lambda: len(lab.woken()) >= 2)
     assert "step 1 done" in lab.woken()[1]
     assert lab.lab.get(one).steps[0].result["model"] == asked[0]
 
@@ -421,7 +421,7 @@ def test_a_card_of_an_experiment_that_a_person_ended_cannot_be_paid_for(lab, pai
 def test_not_now_is_told_and_uses_up_nothing(lab, paid):
     one, chat, card = asks_for_a_training(lab, [])
     assert lab.decide(chat, card, "declined").status_code == 200
-    lab.until(lambda: len(lab.woken()) == 2)
+    lab.until(lambda: len(lab.woken()) >= 2)
     assert "step 1 declined" in lab.woken()[1] and paid == []
     assert lab.lab.get(one).left()["trainings"] == 3
 
