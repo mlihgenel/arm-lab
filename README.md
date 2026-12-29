@@ -85,16 +85,34 @@ is on every page, and the Space key presses it.
 
 ## Or just ask
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/ask-still.webp">
+    <img src="docs/media/ask.webp" alt="Someone writes “Put the cube in the bin” to the assistant and allows it to move the simulated arm, which then takes the cube and drops it in the bin" width="100%">
+  </picture>
+</p>
+
+<p align="center"><sub>Simulated arm, sped up. The answers are real ones of Claude Sonnet 5.6. Filmed twice, this cost 1 and 4 cents.</sub></p>
+
 Write what you want, in your own words and your own language. An assistant beside the 3D view does it with the
 simulated arm:
 
-- *"Put the cube in the tray."* The arm does it in front of you, and **Stop** ends it.
+- *"Put the cube in the bin."* The arm does it in front of you, and **Stop** ends it.
 - *"Build a table with a small hammer and a tray."* It checks that the arm can do the task, corrects what does not
   fit, and saves the scene.
 - *"Is this dataset ready to train? Why did my last test miss?"* It reads your datasets, trainings and results.
 - *"Teach the arm to put the red cube in the tray. It should work 16 times out of 20."* It plans an experiment, makes
   the episodes, tests the models and goes on by itself, for days if needed. You approve the plan, and the price of
   every training.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/asked-dark.webp">
+    <img src="docs/img/asked-light.webp" alt="The scene editor with a wooden table, a small hammer and a tray in reach of the simulated arm" width="80%">
+  </picture>
+</p>
+
+<p align="center"><sub>The table that the assistant built for the second sentence.</sub></p>
 
 There are two ways to have it:
 
