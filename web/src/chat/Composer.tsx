@@ -27,7 +27,11 @@ export function Composer({ onAsk, screen }: { onAsk?: () => void; screen?: Scree
     const host = area.closest<HTMLElement>("[data-chat-host]");
     const size = () => {
       const hostH = host?.clientHeight ?? 0;
-      const cap = hostH > 0 ? Math.max(40, Math.min(160, Math.floor(hostH * 0.32) - 24)) : 160;
+      const own = area.closest(`.${css.composer}`);
+      const fixed = host ? Array.from(host.children).reduce((sum, el) => (el === own || el.querySelector("[role='log']") ? sum : sum + el.getBoundingClientRect().height), 0) : 0;
+      const room = Math.max(0, hostH - fixed);
+      const min = hostH > 0 && hostH <= 180 ? 36 : 40;
+      const cap = hostH > 0 ? Math.max(min, Math.min(160, Math.floor(room * 0.32) - 24)) : 160;
       area.style.height = "auto";
       area.style.height = `${Math.min(area.scrollHeight, cap)}px`;
       area.style.overflowY = area.scrollHeight > cap ? "auto" : "hidden";
@@ -37,7 +41,7 @@ export function Composer({ onAsk, screen }: { onAsk?: () => void; screen?: Scree
     const observer = new ResizeObserver(size);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [draft]);
+  }, [draft, showAbout]);
   useEffect(() => { if (box.current && takesKeyboard()) box.current.focus(); });
   if (now?.setup !== "ready") return goes ? <div className={css.composer}><StopChat /></div> : null;
   const { turn, month } = now;

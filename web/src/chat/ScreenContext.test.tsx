@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App";
@@ -6,6 +6,7 @@ import { live as pictures } from "../api/live";
 import { useDraft } from "../pages/scenes/useDraft";
 import { resetChat } from "../state/chat";
 import { resetConfig } from "../state/config";
+import { resetHub, useHub } from "../state/hub";
 import { useModels } from "../state/models";
 import { usePanel } from "../state/panel";
 import { setPrefs } from "../state/prefs";
@@ -27,6 +28,7 @@ beforeEach(() => {
   setPrefs({ views: {}, side: {}, chat: null, assistant: true, assistantForm: "window", assistantWindow: null, assistantBubble: null });
   resetChat();
   resetConfig();
+  resetHub();
   resetScenes();
   resetSettings();
   useDraft.setState({ name: "", scene: null, stored: null, dirty: false });
@@ -57,6 +59,9 @@ beforeEach(() => {
     "/api/jobs": { jobs: [] },
     "/api/models": { models: useModels.getState().rows },
     "/api/assistant/keys": { keys: [] },
+    "/api/chat": now(),
+    "/api/hub": { state: "no_login", user: null, orgs: [], token_source: null, computer: "mac", checked_at: null, reason: null },
+    "/api/hub/login": { state: "idle", user_code: null, url: null, expires_in: null, user: null, error: null, sign_in_problem: null, sign_out_problem: null },
     "/api/evaluations": { rounds: [], broken: [] },
     "/api/training": { runs: useTraining.getState().runs, look: true, unknown: 0 },
   })[path];
@@ -214,4 +219,62 @@ test("panel_open navigates only in the tab that sent the turn, and never over un
   } finally {
     dlg.remove();
   }
+});
+
+test("panel_open stays put on Settings -> AI apps (typed name, pending create, one-time recipe), Panel assistant limit, and active Hub sign-in", async () => {
+  await mount("#/settings/assistant");
+  const askOpen = async (id: string, to: string) => {
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), `Open ${id}{Enter}`);
+    const sent = (agent.posts.at(-1)!.body as { sent: string }).sent;
+    act(() => tell(now({ turn: live({ id, sent, items: [step({ tool: "panel_open", ok: true, link: `/#/${to}` })] }) })));
+  };
+
+  // 1. Typing a key name blocks panel_open and keeps the Open it link
+  const keyInput = screen.getByLabelText("Key name");
+  await userEvent.type(keyInput, "unfinished app name");
+  await askOpen("t-ai-dirty", "home");
+  expect(location.hash).toBe("#/settings/assistant");
+  expect(screen.getAllByRole("link", { name: "Open it" }).at(-1)).toHaveAttribute("href", "#/home");
+
+  // 2. While key creation request is in flight (busy), panel_open is blocked; once created, one-time Connection recipe also blocks
+  let finishCreate: (value: Response) => void = () => {};
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/assistant/keys" && init?.method === "POST") {
+      return new Promise<Response>((resolve) => { finishCreate = resolve; });
+    }
+    return origFetch(input, init);
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Make a key" }));
+  await askOpen("t-ai-busy", "home");
+  expect(location.hash).toBe("#/settings/assistant");
+
+  await act(async () => {
+    finishCreate(new Response(JSON.stringify({ id: "k1", key: "armlab_secret_once" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  await waitFor(() => expect(screen.getByText(/armlab_secret_once/)).toBeTruthy());
+  await askOpen("t-ai-secret", "home");
+  expect(location.hash).toBe("#/settings/assistant");
+
+  // Dismissing the one-time recipe allows panel_open again
+  await userEvent.click(screen.getByRole("button", { name: "Hide key" }));
+  await askOpen("t-ai-clear", "datasets");
+  expect(location.hash).toBe("#/datasets");
+
+  // 3. Unsaved Panel assistant monthly limit blocks panel_open
+  await nav("#/settings/assistant");
+  const limitInput = screen.getByRole("textbox", { name: "Most it may cost a month" });
+  await userEvent.clear(limitInput);
+  await userEvent.type(limitInput, "25");
+  await askOpen("t-limit-dirty", "home");
+  expect(location.hash).toBe("#/settings/assistant");
+
+  // 4. Active Hub sign-in with device code on Settings -> Accounts blocks panel_open
+  await nav("#/settings/accounts");
+  act(() => useHub.setState({
+    login: { state: "waiting", user_code: "ABCD-1234", url: "https://huggingface.co/device", expires_in: 120, user: null, error: null, sign_in_problem: null, sign_out_problem: null },
+  }));
+  await waitFor(() => expect(screen.getByText("ABCD-1234")).toBeTruthy());
+  await askOpen("t-hub-code", "home");
+  expect(location.hash).toBe("#/settings/accounts");
 });

@@ -182,4 +182,98 @@ test.describe("temporary simulated table", () => {
     await expect(page.getByRole("radiogroup", { name: "Scene" }).getByRole("radio", { name: "Cube" })).toBeChecked();
     expect(problems).toEqual([]);
   });
+
+  test("short sheets at 390x450 and 320x360 collapse live preview and keep Send, Stop, log, arm Stop, and E-STOP usable", async ({ page, agent }) => {
+    test.skip(!agent.simulates(), "needs MuJoCo");
+    test.setTimeout(180_000);
+    const problems = problemsOf(page);
+    await open(page, agent);
+    const dock = page.getByRole("group", { name: "Controls" });
+    await dock.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(dock.getByRole("button", { name: "Start teleop" })).toBeEnabled({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Open in a window" }).click();
+    await page.goto(`http://127.0.0.1:${agent.port}/#/datasets`);
+    const draft = {
+      version: 1, title: "Tidy desk", look: "studio", table: { size: [0.9, 0.9], material: "oak" },
+      objects: [{ id: "block", shape: "box", size: [0.03, 0.03, 0.03], mass: 0.02, color: "#ff5f12", start: { x: [0.13, 0.26], y: [-0.13, 0.06], turn: [-180.0, 180.0] } }],
+      containers: [{ id: "tray", shape: "bin", inner: [0.1, 0.1], height: 0.045, at: [0.18, 0.17], turn: 0.0, color: "#7889a3" }],
+      task: { put: "block", in: "tray", text: "Put the block in the tray" },
+      cameras: { scene: { from: "behind" } },
+    };
+    await say(page, `TOOL sim_try_scene ${JSON.stringify({ scene: draft })}`);
+    await log(page).getByRole("group", { name: "Let it move the simulated arm?" }).getByRole("button", { name: "Allow" }).click({ timeout: 20_000 });
+    await expect(log(page).getByRole("button", { name: "Put it back" })).toBeVisible({ timeout: 150_000 });
+
+    const hitOk = async (loc: ReturnType<Page["getByRole"]>, label: string) => {
+      await loc.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+      const ok = await loc.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return Boolean(hit && (hit === el || el.contains(hit)));
+      });
+      expect(ok, label).toBe(true);
+    };
+
+    const longDraft = "draft ".repeat(120);
+    for (const [width, height] of [[390, 450], [320, 360]] as const) {
+      await page.setViewportSize({ width, height });
+      const sheet = page.getByRole("region", { name: "Assistant" });
+      await expect(sheet).toBeVisible();
+      // Live preview collapses to the single Watch on Operate link (no live picture box)
+      await expect(sheet.getByRole("link", { name: "Watch on Operate" })).toBeVisible();
+      await expect(sheet.getByRole("img", { name: /Live picture of/ })).toHaveCount(0);
+
+      // Long draft: Send, textarea, and chat log stay completely inside the sheet & viewport
+      const box = sheet.getByRole("textbox", { name: "Message" });
+      await box.fill(longDraft);
+      const sendBtn = sheet.getByRole("button", { name: "Send" });
+      const sRect = (await sheet.boundingBox())!;
+      const tRect = (await box.boundingBox())!;
+      const bRect = (await sendBtn.boundingBox())!;
+      const lRect = (await sheet.getByRole("log").boundingBox())!;
+      expect(lRect.y, `log top inside sheet ${width}x${height}`).toBeGreaterThanOrEqual(sRect.y - 1);
+      expect(lRect.height, `log height ${width}x${height}`).toBeGreaterThanOrEqual(40);
+      expect(tRect.y + tRect.height, `textarea inside sheet ${width}x${height}`).toBeLessThanOrEqual(sRect.y + sRect.height + 1);
+      expect(bRect.y, `Send top inside sheet ${width}x${height}`).toBeGreaterThanOrEqual(sRect.y);
+      expect(bRect.y + bRect.height, `Send inside sheet ${width}x${height}`).toBeLessThanOrEqual(sRect.y + sRect.height + 1);
+      expect(bRect.y + bRect.height, `Send inside viewport ${width}x${height}`).toBeLessThanOrEqual(height + 1);
+      await hitOk(sendBtn, `Send clickable ${width}x${height}`);
+      await hitOk(page.getByRole("button", { name: "E-STOP" }), `E-STOP clickable ${width}x${height}`);
+
+      // During a live turn, Stop replaces Send and stays completely inside sheet & clickable
+      await box.fill("LONG");
+      await page.keyboard.press("Enter");
+      await expect(sheet.getByRole("log").getByText(/^word word/).last()).toBeVisible({ timeout: 20_000 });
+      await box.fill(longDraft);
+      const chatStop = sheet.getByRole("button", { name: "Stop", exact: true });
+      await expect(chatStop).toBeVisible();
+      const sRect2 = (await sheet.boundingBox())!;
+      const stopRect = (await chatStop.boundingBox())!;
+      const lRect2 = (await sheet.getByRole("log").boundingBox())!;
+      expect(lRect2.y, `log top during turn ${width}x${height}`).toBeGreaterThanOrEqual(sRect2.y - 1);
+      expect(lRect2.height, `log height during turn ${width}x${height}`).toBeGreaterThanOrEqual(40);
+      expect(stopRect.y + stopRect.height, `Stop inside sheet ${width}x${height}`).toBeLessThanOrEqual(sRect2.y + sRect2.height + 1);
+      expect(stopRect.y + stopRect.height, `Stop inside viewport ${width}x${height}`).toBeLessThanOrEqual(height + 1);
+      await chatStop.click();
+      await expect(sheet.getByRole("log").getByText("You stopped it.").last()).toBeVisible({ timeout: 10_000 });
+    }
+
+    // On Operate with temporary table + active teleop, arm Stop and E-STOP remain clickable at 390x450 & 320x360
+    await page.getByRole("region", { name: "Assistant" }).getByRole("link", { name: "Watch on Operate" }).click();
+    await expect(page).toHaveURL(/#\/operate$/);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await dock.getByRole("button", { name: "Start teleop" }).click();
+    const armStop = dock.getByRole("button", { name: "Stop", exact: true });
+    await expect(armStop).toBeEnabled();
+    for (const [width, height] of [[390, 450], [320, 360]] as const) {
+      await page.setViewportSize({ width, height });
+      const sheet = page.getByRole("region", { name: "Assistant" });
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole("textbox", { name: "Message" }).fill(longDraft);
+      await hitOk(armStop, `arm Stop clickable ${width}x${height}`);
+      await hitOk(page.getByRole("button", { name: "E-STOP" }), `Operate E-STOP clickable ${width}x${height}`);
+    }
+    await armStop.click();
+    expect(problems).toEqual([]);
+  });
 });

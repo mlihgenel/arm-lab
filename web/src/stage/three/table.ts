@@ -61,31 +61,39 @@ export class Table {
 
   /** They help the person: a camera does not see them. */
   readonly marks = new Group();
-  private readonly outlines: BoxHelper[] = [];
-  private outlineTimer?: ReturnType<typeof setTimeout>;
+  private readonly outlines: { helper: BoxHelper; timer?: ReturnType<typeof setTimeout> }[] = [];
 
   highlight(ids: string[]) {
     this.clearHighlight();
     for (const id of ids) {
       const group = this.made.get(id)?.group;
       if (!group) continue;
-      const outline = new BoxHelper(group, MARK);
-      outline.visible = group.visible;
-      this.outlines.push(outline);
-      this.marks.add(outline);
+      const helper = new BoxHelper(group, MARK);
+      helper.visible = group.visible;
+      const entry: { helper: BoxHelper; timer?: ReturnType<typeof setTimeout> } = { helper };
+      this.outlines.push(entry);
+      this.marks.add(helper);
+      if (helper.visible) this.startOutlineTimer(entry);
     }
-    if (this.outlines.some((outline) => outline.visible)) this.startOutlineTimer();
   }
 
-  private startOutlineTimer() {
-    clearTimeout(this.outlineTimer);
-    this.outlineTimer = setTimeout(() => { this.clearHighlight(); this.changed(); }, 2000);
+  private startOutlineTimer(entry: { helper: BoxHelper; timer?: ReturnType<typeof setTimeout> }) {
+    if (entry.timer) return;
+    entry.timer = setTimeout(() => {
+      const at = this.outlines.indexOf(entry);
+      if (at >= 0) this.outlines.splice(at, 1);
+      entry.helper.removeFromParent();
+      entry.helper.dispose();
+      this.changed();
+    }, 2000);
   }
 
   private clearHighlight() {
-    clearTimeout(this.outlineTimer);
-    this.outlineTimer = undefined;
-    for (const outline of this.outlines.splice(0)) { outline.removeFromParent(); outline.dispose(); }
+    for (const entry of this.outlines.splice(0)) {
+      clearTimeout(entry.timer);
+      entry.helper.removeFromParent();
+      entry.helper.dispose();
+    }
   }
 
   constructor(public scene: Scene3d, private readonly changed: () => void = () => {}, before?: Scene3d) {
@@ -119,6 +127,13 @@ export class Table {
   }
   private remove(id: string) {
     const { group } = this.made.get(id)!;
+    for (let i = this.outlines.length - 1; i >= 0; i--) {
+      if (this.outlines[i]!.helper.object !== group) continue;
+      const [gone] = this.outlines.splice(i, 1);
+      clearTimeout(gone!.timer);
+      gone!.helper.removeFromParent();
+      gone!.helper.dispose();
+    }
     for (const table of this.surfaces.filter((one) => one.id === id)) { table.material.map?.dispose(); this.surfaces.splice(this.surfaces.indexOf(table), 1); }
     group.removeFromParent();
     dropped(group);
@@ -189,14 +204,12 @@ export class Table {
       moved = true;
     }
     if (moved) {
-      let revealed = false;
-      for (const outline of this.outlines) {
-        const was = outline.visible;
-        outline.visible = outline.object.visible;
-        if (!was && outline.visible) revealed = true;
-        outline.update();
+      for (const entry of this.outlines) {
+        const was = entry.helper.visible;
+        entry.helper.visible = entry.helper.object.visible;
+        if (!was && entry.helper.visible) this.startOutlineTimer(entry);
+        entry.helper.update();
       }
-      if (revealed) this.startOutlineTimer();
     }
     return moved;
   }
