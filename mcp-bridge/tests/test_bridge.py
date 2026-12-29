@@ -297,6 +297,30 @@ def test_the_agent_sees_that_nobody_waits(how):
                     process.kill()
 
 
+@pytest.mark.parametrize("how", ["cancelled", "closed"])
+def test_a_call_that_nobody_waits_for_ends_on_windows_too(monkeypatch, how):
+    """There a shutdown tells the agent, but does not wake the read that waits in this process."""
+    from arm_lab_mcp import client
+
+    monkeypatch.setattr(client.socket, "SHUT_RDWR", client.socket.SHUT_WR)
+    with agent() as server:
+        monkeypatch.setenv("ARMLAB_KEY", KEY)
+        monkeypatch.setenv("ARMLAB_URL", server.url)
+        server.delay = 4
+
+        async def leave():
+            waits = client.Agent()
+            call = asyncio.create_task(waits.call("sample", {}))
+            assert await asyncio.to_thread(server.started.wait, 3)
+            waits.close() if how == "closed" else call.cancel()
+            with pytest.raises((client.AgentError, asyncio.CancelledError)):
+                await call
+            return time.monotonic()
+
+        left = asyncio.run(leave())  # ends when the thread that waited has ended
+        assert time.monotonic() - left < 2
+
+
 def test_eof_during_call():
     with agent() as server:
         server.delay = 10

@@ -5,8 +5,10 @@ import http.client
 import ipaddress
 import json
 import os
+import select
 import socket
 import threading
+import time
 from contextlib import suppress
 from urllib.parse import urlsplit
 
@@ -77,6 +79,16 @@ class Agent:
                 with suppress(OSError):
                     sock.shutdown(socket.SHUT_RDWR)
 
+    def _wait(self, sock, waiting, limit):
+        """Until the answer begins. It looks by itself whether anybody still waits: on Windows a
+        shutdown of the socket does not wake a read of it."""
+        end = time.monotonic() + limit
+        while not select.select([sock], [], [], 0.2)[0]:
+            if self._closed or (waiting is not None and waiting.gone):
+                raise AgentError(INTERRUPTED)
+            if time.monotonic() > end:
+                raise TimeoutError
+
     def _request(self, body, waiting=None):
         """``waiting`` gets the socket, so that whoever gives up can close it."""
         conn = http.client.HTTPConnection(self.host, self.port, timeout=3)
@@ -93,7 +105,8 @@ class Agent:
                     if waiting.gone:
                         raise AgentError(INTERRUPTED)
                     waiting.sock = sock
-            sock.settimeout(CATALOG_TIMEOUT if body is None else ANSWER_TIMEOUT)
+            limit = CATALOG_TIMEOUT if body is None else ANSWER_TIMEOUT
+            sock.settimeout(limit)
             if body is None:
                 conn.request("GET", "/api/assistant/tools", headers=headers)
             else:
@@ -101,6 +114,7 @@ class Agent:
                 # What is too large is refused before all of it is sent: the answer is there.
                 with suppress(BrokenPipeError, ConnectionResetError):
                     conn.request("POST", "/api/assistant/call", json.dumps(body), headers)
+            self._wait(sock, waiting, limit)
             response = conn.getresponse()
             if response.status not in (200, 400, 401, 403, 413, 429):
                 raise AgentError(INVALID)
