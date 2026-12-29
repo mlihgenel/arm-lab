@@ -3,12 +3,13 @@ import { usePanel, useStatus } from "./panel";
 
 const TICK_MS = 100;
 /** Seconds spent in the running phase, counted on between two messages of the agent. */
-export function usePhaseClock(): number {
+export function usePhaseClock(active = true): number {
   const [shown, setShown] = useState(0);
   const open = usePanel(({ link }) => link === "open"); // without the agent nobody knows whether it goes on
-  const running = useStatus((status) => Boolean(status.job.timer_running), false) && open;
+  const running = useStatus((status) => Boolean(status.job.timer_running), false) && open && active;
   const until = useRef({ phase: "", last: 0 }); // kept when the link is lost: the time does not jump back
   useEffect(() => {
+    if (!active) return;
     let base = 0;
     let at = 0;
     const show = () => {
@@ -28,6 +29,6 @@ export function usePhaseClock(): number {
     const off = usePanel.subscribe((panel, before) => { if (panel.status !== before.status) take(); });
     const timer = running ? setInterval(show, TICK_MS) : undefined;
     return () => { off(); clearInterval(timer); };
-  }, [running]);
+  }, [active, running]);
   return shown;
 }

@@ -50,6 +50,8 @@ export interface BubbleInput {
   sending: boolean;
   justSent: boolean;
   movingArm: string | null;
+  /** True when the arm itself is active on the stage (teleop, recording, replay, policy). */
+  armActive?: boolean;
   cards: Card[];
   unread: string;
   stage: boolean;
@@ -57,9 +59,10 @@ export interface BubbleInput {
   durationS: number | null;
 }
 
-export function deriveBubbleState({ turn, sending, justSent, movingArm, cards, unread, stage, elapsedS, durationS }: BubbleInput): BubbleView {
+export function deriveBubbleState({ turn, sending, justSent, movingArm, armActive, cards, unread, stage, elapsedS, durationS }: BubbleInput): BubbleView {
   const chatBusy = Boolean(turn || sending);
   const canStopChat = !justSent && chatBusy;
+  const armBusy = armActive ?? Boolean(movingArm);
   const openCard = cards.find(({ outcome, changed }) => outcome === null && !changed);
 
   if (turn?.question) {
@@ -93,7 +96,7 @@ export function deriveBubbleState({ turn, sending, justSent, movingArm, cards, u
       ariaLabel: words.window.bubbleBusy,
       dot: false,
       busy: true,
-      showStop: !stage && canStopChat,
+      showStop: canStopChat && !(stage && armBusy),
       useArmStop: false,
     };
   }

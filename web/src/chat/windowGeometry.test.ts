@@ -51,3 +51,19 @@ test("bubble clamps inside safe bounds and mirrors on left half", () => {
   expect(far.y + BUBBLE_SIZE).toBeLessThanOrEqual(700 - 100);
   expect(isMirrored(far.x, 1000)).toBe(false);
 });
+
+test("tall dockHeight pushes default and clamped window and bubble above the dock", () => {
+  const dockHeight = 140;
+  const maxBottom = 700 - (dockHeight + 28);
+  const win = clampWindow({ x: 600, y: 600, w: 340, h: 520 }, { w: 900, h: 700 }, true, dockHeight);
+  expect(win.y + win.h).toBeLessThanOrEqual(maxBottom);
+
+  const defWin = defaultWindow({ w: 900, h: 700 }, true, dockHeight);
+  expect(defWin.y + defWin.h).toBeLessThanOrEqual(maxBottom);
+
+  const defBub = defaultBubble({ w: 1440, h: 700 }, true, false, dockHeight);
+  expect(defBub.y + BUBBLE_SIZE).toBeLessThanOrEqual(maxBottom);
+
+  const clampedBub = clampBubble({ x: 800, y: 650 }, { w: 900, h: 700 }, true, dockHeight);
+  expect(clampedBub.y + BUBBLE_SIZE).toBeLessThanOrEqual(maxBottom);
+});

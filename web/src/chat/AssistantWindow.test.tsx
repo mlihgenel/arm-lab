@@ -260,3 +260,62 @@ test.each([1366, 390])("a scene change outside Operate has a live camera and wat
   await go("#/operate");
   expect(screen.queryByRole("link", { name: "Watch on Operate" })).toBeNull();
 });
+
+test("live drag stays clamped when viewport shrinks and cancels across 900px, ignoring foreign pointerId", async () => {
+  setMedia(1366, false);
+  setPrefs({ assistantForm: "window" });
+  await mount("#/operate");
+  const win = screen.getByRole("region", { name: "Assistant window" });
+  const bar = win.querySelector<HTMLElement>("[data-drag-bar]")!;
+
+  // Start dragging far right with pointerId 1
+  fireEvent.pointerDown(bar, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(bar, { pointerId: 1, clientX: 1100, clientY: 100 });
+  expect(parseInt(win.style.left, 10)).toBeGreaterThan(800);
+
+  // Second pointer must not hijack the active drag
+  const leftBeforeForeign = parseInt(win.style.left, 10);
+  fireEvent.pointerMove(bar, { pointerId: 2, clientX: 10, clientY: 10 });
+  expect(parseInt(win.style.left, 10)).toBe(leftBeforeForeign);
+
+  // Shrink viewport while still dragging -> immediately clamped inside 900px
+  act(() => {
+    setMedia(900, false);
+    window.dispatchEvent(new Event("resize"));
+  });
+  const clampedLeft = parseInt(win.style.left, 10);
+  const clampedW = parseInt(win.style.width, 10);
+  expect(clampedLeft + clampedW).toBeLessThanOrEqual(900 - 12);
+
+  // Lost pointer capture cancels active drag
+  fireEvent(bar, new Event("lostpointercapture", { bubbles: true }));
+  fireEvent.pointerMove(bar, { pointerId: 1, clientX: 500, clientY: 500 });
+  expect(parseInt(win.style.left, 10)).toBeLessThan(200);
+});
+
+test("clicking a waiting bubble opens the other chat where the move permission question lives", async () => {
+  agent.chats.c2 = chat([kept({ id: "t-old", text: "Run it" })]);
+  setPrefs({ assistantForm: "bubble", chat: "c1" });
+  await mount("#/operate");
+
+  // Currently viewing c1, while move permission arrives for c2
+  act(() => tell(now({ turn: live({ chat: "c2", id: "t-ask", question: { kind: "move", tool: "sim_run_model" } }) })));
+  const bubble = screen.getByRole("button", { name: "Assistant waits for you. Open it" });
+  await userEvent.click(bubble);
+
+  expect(useChat.getState().chat).toBe("c2");
+  expect(screen.getByRole("group", { name: "Let it move the simulated arm?" })).toBeTruthy();
+});
+
+test("form transitions transfer focus between bubble and window title bar", async () => {
+  setPrefs({ assistantForm: "window" });
+  await mount("#/operate");
+
+  await userEvent.click(screen.getByRole("button", { name: "Make it small" }));
+  const bubble = screen.getByRole("button", { name: "Open the assistant" });
+  expect(document.activeElement).toBe(bubble);
+
+  await userEvent.click(bubble);
+  const bar = screen.getByRole("region", { name: "Assistant window" }).querySelector<HTMLElement>("[data-drag-bar]")!;
+  expect(document.activeElement).toBe(bar);
+});

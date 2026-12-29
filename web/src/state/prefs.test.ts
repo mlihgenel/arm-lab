@@ -60,3 +60,36 @@ test.each([
     expect(state.side).toEqual({});
   }
 });
+
+test("setPrefs merges only changed fields onto the latest stored prefs without clobbering another tab", async () => {
+  localStorage.clear();
+  vi.resetModules();
+  const { setPrefs, usePrefs } = await import("./prefs");
+  setPrefs({ assistantForm: "window", side: { operate: "assistant" }, views: { operate: { grid: false } } });
+
+  // Simulate another tab writing newer assistantForm, side.record, and views.run to localStorage
+  const otherTab = {
+    ...JSON.parse(localStorage.getItem("armlab.panel")!),
+    assistantForm: "bubble",
+    side: { operate: "assistant", record: "controls" },
+    views: { operate: { grid: false }, run: { grid: true } },
+  };
+  localStorage.setItem("armlab.panel", JSON.stringify(otherTab));
+
+  // Tab 1 changes an unrelated pref -> its own in-memory form stays "window", disk keeps Tab 2's "bubble"
+  setPrefs({ recorded: true });
+  expect(usePrefs.getState().assistantForm).toBe("window");
+  expect(JSON.parse(localStorage.getItem("armlab.panel")!)).toMatchObject({
+    recorded: true,
+    assistantForm: "bubble",
+    side: { operate: "assistant", record: "controls" },
+    views: { operate: { grid: false }, run: { grid: true } },
+  });
+
+  // Tab 1 changes only side.operate -> disk keeps Tab 2's side.record too
+  setPrefs({ side: { ...usePrefs.getState().side, operate: "controls" } });
+  expect(JSON.parse(localStorage.getItem("armlab.panel")!).side).toEqual({
+    operate: "controls",
+    record: "controls",
+  });
+});

@@ -23,20 +23,32 @@ export function LiveGripper({ size = 48, mode, reducedMotion }: Props) {
 
     let lastX = 0;
     let lastY = 0;
-    const move = (event: PointerEvent) => {
+    let raf = 0;
+    let px = 0;
+    let py = 0;
+    const apply = () => {
+      raf = 0;
       const box = svgRef.current?.getBoundingClientRect();
       if (!box) return;
       const clamp = (v: number) => Math.round(Math.max(-3, Math.min(3, v / 90)));
-      const ex = clamp(event.clientX - (box.left + box.width / 2));
-      const ey = clamp(event.clientY - (box.top + box.height / 2));
+      const ex = clamp(px - (box.left + box.width / 2));
+      const ey = clamp(py - (box.top + box.height / 2));
       if (ex !== lastX || ey !== lastY) {
         lastX = ex;
         lastY = ey;
         eye.style.transform = `translate(${ex}px, ${ey}px)`;
       }
     };
+    const move = (event: PointerEvent) => {
+      px = event.clientX;
+      py = event.clientY;
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
     window.addEventListener("pointermove", move, { passive: true });
-    return () => window.removeEventListener("pointermove", move);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, [mode, reducedMotion]);
 
   const jawClass = `${css.vb} ${css.jaw} ${mode === "busy" ? css.jawGo : mode === "waiting" ? css.jawOpen : ""}`.trim();

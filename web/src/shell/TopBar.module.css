@@ -32,3 +32,10 @@
   .group { gap: 0; }
   .group button, .connection { padding-inline: 8px; }
 }
+@media (max-width: 899px) and (max-height: 460px) {
+  .bar { min-height: 44px; padding: 4px 10px; gap: 2px 6px; }
+  .bar h1 { font-size: 16px; line-height: 24px; }
+  .group { min-height: 32px; padding: 2px; }
+  .group button, .connection, .other { min-height: 28px; height: 28px; padding-block: 0; }
+  .recording { padding: 4px 10px; }
+}

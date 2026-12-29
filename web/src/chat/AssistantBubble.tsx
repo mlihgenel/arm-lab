@@ -1,9 +1,9 @@
 import { Square } from "lucide-react";
-import { useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
 import { STAGE_PAGES, type Page } from "../routes";
 import { useViewport } from "../shell/useWidth";
 import { stop } from "../state/arm";
-import { cardsOf, useChat } from "../state/chat";
+import { cardsOf, openChat, useChat } from "../state/chat";
 import { usePhaseClock } from "../state/clock";
 import { useStatus } from "../state/panel";
 import { setPrefs, usePrefs, type BubblePos } from "../state/prefs";
@@ -17,6 +17,7 @@ import { BUBBLE_SIZE, clampBubble, defaultBubble, isMirrored } from "./windowGeo
 import css from "./Window.module.css";
 
 const BUBBLE_PATH = "M24 3h28a21 21 0 0 1 21 21v20a21 21 0 0 1-21 21h-1c2 4 6 7 10 8.5c-9 1-18-2-24-8.5H24A21 21 0 0 1 3 44V24A21 21 0 0 1 24 3Z";
+const ACTIVE_ARM_STATES = new Set(["TELEOP", "RECORDING", "POLICY", "REPLAY", "RESETTING"]);
 
 function useReducedMotion(): boolean {
   const query = "(prefers-reduced-motion: reduce)";
@@ -34,69 +35,117 @@ export function AssistantBubble({ page, narrow, unread }: { page: Page; narrow: 
   const saved = usePrefs((prefs) => prefs.assistantBubble);
   const tip = useAssistantUi((ui) => ui.tip);
   const spinning = useAssistantUi((ui) => ui.spinning) && !reducedMotion;
-  const chatState = useChat();
+  const dockHeight = useAssistantUi((ui) => ui.dockHeight);
+  const focusTarget = useAssistantUi((ui) => ui.focusTarget);
+
+  const turn = useChat((s) => s.now?.turn ?? null);
+  const sending = useChat((s) => Boolean(s.sending));
+  const justSent = useChat((s) => s.justSent);
+  const chatId = useChat((s) => s.chat);
+  const kept = useChat((s) => s.kept);
+  const live = useChat((s) => s.live);
+  const pressed = useChat((s) => s.pressed);
+
   const movingArm = useStatus((status) => status.assistant.moving, null);
+  const armActive = useStatus((status) => ACTIVE_ARM_STATES.has(status.state), false);
   const durationS = useStatus((status) => status.job.duration_s ?? null, null);
-  const elapsedS = usePhaseClock();
+  const needsClock = Boolean(movingArm && durationS !== null);
+  const elapsedS = usePhaseClock(needsClock);
 
   const [dragPos, setDragPos] = useState<BubblePos | null>(null);
   const [hover, setHover] = useState(false);
   const [focused, setFocused] = useState(false);
-  const drag = useRef<{ px: number; py: number; ox: number; oy: number; far: boolean } | null>(null);
+  const drag = useRef<{ pointerId: number; px: number; py: number; ox: number; oy: number; far: boolean } | null>(null);
   const ignoreClick = useRef(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const programmaticFocus = useRef(false);
+
+  useEffect(() => {
+    if (narrow && drag.current) {
+      drag.current = null;
+      setDragPos(null);
+    }
+  }, [narrow]);
+
+  useEffect(() => {
+    if (focusTarget !== "bubble") return;
+    useAssistantUi.setState({ focusTarget: null });
+    programmaticFocus.current = true;
+    btnRef.current?.focus();
+    programmaticFocus.current = false;
+  }, [focusTarget]);
+
+  const cards = useMemo(
+    () => Object.values(cardsOf({ kept, live, chat: chatId, pressed } as ReturnType<typeof useChat.getState>)),
+    [kept, live, chatId, pressed],
+  );
 
   const view = deriveBubbleState({
-    turn: chatState.now?.turn ?? null,
-    sending: Boolean(chatState.sending),
-    justSent: chatState.justSent,
+    turn,
+    sending,
+    justSent,
     movingArm,
-    cards: Object.values(cardsOf(chatState)),
+    armActive,
+    cards,
     unread,
     stage,
-    elapsedS: movingArm && durationS !== null ? elapsedS : null,
+    elapsedS: needsClock ? elapsedS : null,
     durationS,
   });
 
   const basePos = saved
-    ? clampBubble(saved, viewport, stage)
-    : defaultBubble(viewport, stage, viewport.w >= 1200);
-  const pos = dragPos ?? basePos;
+    ? clampBubble(saved, viewport, stage, dockHeight)
+    : defaultBubble(viewport, stage, viewport.w >= 1200, dockHeight);
+  const pos = clampBubble(dragPos ?? basePos, viewport, stage, dockHeight);
   const mirrored = !narrow && isMirrored(pos.x, viewport.w);
   const showLine = view.kind !== "idle" || tip || hover || focused;
   const gripperMode = view.busy ? "busy" : view.kind === "waiting" ? "waiting" : "idle";
 
   function onPointerDown(event: PointerEvent<HTMLButtonElement>) {
-    if (narrow || event.button !== 0) return;
-    drag.current = { px: event.clientX, py: event.clientY, ox: pos.x, oy: pos.y, far: false };
+    if (narrow || event.button !== 0 || drag.current) return;
+    drag.current = { pointerId: event.pointerId, px: event.clientX, py: event.clientY, ox: pos.x, oy: pos.y, far: false };
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* jsdom */ }
   }
   function onPointerMove(event: PointerEvent<HTMLButtonElement>) {
     const d = drag.current;
-    if (!d) return;
+    if (!d || d.pointerId !== event.pointerId) return;
     const dx = event.clientX - d.px;
     const dy = event.clientY - d.py;
     if (Math.abs(dx) + Math.abs(dy) > 4) d.far = true;
     if (!d.far) return;
-    setDragPos(clampBubble({ x: d.ox + dx, y: d.oy + dy }, viewport, stage));
+    setDragPos(clampBubble({ x: d.ox + dx, y: d.oy + dy }, viewport, stage, dockHeight));
+  }
+  function onPointerCancel(event?: PointerEvent<HTMLButtonElement>) {
+    const d = drag.current;
+    if (!d) return;
+    if (event && event.pointerId !== undefined && d.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setDragPos(null);
   }
   function onPointerUp(event: PointerEvent<HTMLButtonElement>) {
     const d = drag.current;
+    if (!d || d.pointerId !== event.pointerId) return;
     drag.current = null;
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* jsdom */ }
-    if (!d?.far) return;
+    if (!d.far) return;
     ignoreClick.current = true;
-    const next = clampBubble({ x: d.ox + (event.clientX - d.px), y: d.oy + (event.clientY - d.py) }, viewport, stage);
+    setTimeout(() => { ignoreClick.current = false; }, 0);
+    const next = clampBubble({ x: d.ox + (event.clientX - d.px), y: d.oy + (event.clientY - d.py) }, viewport, stage, dockHeight);
     setDragPos(null);
     setPrefs({ assistantBubble: next });
   }
   function open() {
     if (ignoreClick.current) { ignoreClick.current = false; return; }
+    const activeTurn = useChat.getState().now?.turn;
+    if (activeTurn?.question && activeTurn.chat && useChat.getState().chat !== activeTurn.chat) {
+      void openChat(activeTurn.chat);
+    }
     openAssistantWindow();
   }
 
   const style: CSSProperties | undefined = narrow ? undefined : mirrored
-    ? { left: pos.x, top: pos.y }
-    : { right: Math.max(12, viewport.w - pos.x - BUBBLE_SIZE), top: pos.y };
+    ? { left: pos.x, top: pos.y, maxWidth: Math.max(BUBBLE_SIZE, viewport.w - pos.x - 12) }
+    : { right: Math.max(12, viewport.w - pos.x - BUBBLE_SIZE), top: pos.y, maxWidth: Math.max(BUBBLE_SIZE, pos.x + BUBBLE_SIZE - 96) };
 
   return (
     <div
@@ -104,10 +153,11 @@ export function AssistantBubble({ page, narrow, unread }: { page: Page; narrow: 
       style={style}
       data-mirror={mirrored || undefined}
       data-narrow={narrow || undefined}
-      data-room={narrow || !stage || undefined}
+      data-stage={stage || undefined}
+      data-room={(!stage || undefined) && (narrow || !stage || undefined)}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      onFocus={() => setFocused(true)}
+      onFocus={() => { if (!programmaticFocus.current) setFocused(true); }}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}
     >
       {view.showStop && (view.useArmStop
@@ -120,6 +170,7 @@ export function AssistantBubble({ page, narrow, unread }: { page: Page; narrow: 
         </span>
       )}
       <button
+        ref={btnRef}
         type="button"
         className={css.ballBtn}
         data-draggable={!narrow || undefined}
@@ -127,7 +178,8 @@ export function AssistantBubble({ page, narrow, unread }: { page: Page; narrow: 
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={() => { drag.current = null; setDragPos(null); }}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
         onClick={open}
       >
         <span className={view.kind === "waiting" ? css.hop : css.steady}>
