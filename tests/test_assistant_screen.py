@@ -236,3 +236,16 @@ def test_chat_message_passes_verified_about_to_model_and_persists_it(place):  # 
         assert chat2["turns"][1]["about"] == {"page": "scenes"}
     finally:
         lab.close()
+
+
+def test_screen_context_drops_ids_that_look_like_keys():
+    fake_key = "hf_" + "x" * 20
+    runtime = AgentRuntime(
+        DatasetWorker([{"dataset_id": "a" * 64, "name": fake_key, "episodes": 2}])
+    )
+    assert screen.resolve_about({"page": "datasets", "id": "a" * 64}, runtime) == {
+        "page": "datasets"
+    }
+    assert (
+        screen.about_line({"page": "datasets", "id": fake_key}) == "[Open in the panel: datasets]"
+    )

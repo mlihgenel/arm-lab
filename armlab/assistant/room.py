@@ -247,11 +247,6 @@ class Room:
             self.stop()
             await self._stop_arm()
             return {"stopped": True, "chat": chat}
-        resolved_about = (
-            await asyncio.to_thread(self._resolve_about, about)
-            if self._resolve_about is not None
-            else None
-        )
         if self.turn is not None or self._busy or self._closed:
             raise Refused("busy", BUSY)
         if self._saving.locked():
@@ -261,6 +256,11 @@ class Room:
         self._busy, self._stop_soon = True, False
         stops = self._stops()
         try:
+            resolved_about = (
+                await asyncio.to_thread(self._resolve_about, about)
+                if self._resolve_about is not None
+                else None
+            )
             turn, there = await self._begin(text, chat, resolved_about)
             if self._closed:
                 raise Refused("busy", BUSY)
