@@ -1,0 +1,462 @@
+"""The record of an experiment: from a goal to a model that reaches it, or not.
+
+``<state>/assistant/experiments/<id>.json`` is the memory of it: an app that forgets everything
+between two steps goes on from here, also after a restart. The code counts and decides; an app only
+writes ``why`` and ``notes``. Every change is made under one lock from what is on the disk then, so
+two that come at once never pass a limit together."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+from armlab import evaluation, oscompat
+from armlab.assistant.spending import is_sum
+from armlab.jobs import _file_lock
+
+log = logging.getLogger(__name__)
+
+DAY_S = 86_400
+ERRORS = 3  # in a row, and a person has to look
+FINAL_PLACES = 50
+MOST_NOTES = 200
+MOST_AT_ONCE = 100  # episodes of one step
+
+Kind = Literal["episodes", "merge", "training", "exam", "final_exam"]
+StepState = Literal["asked", "running", "done", "failed", "declined"]
+Over = Literal["done", "failed", "declined"]
+State = Literal["planned", "working", "waiting_job", "waiting_person", "paused", "ended"]
+Pause = Literal["stopped", "limit", "errors", "scene", "provider", "idle"]
+End = Literal["reached", "not_reached", "stopped"]
+Words = Annotated[str, Field(max_length=500)]
+_SCORES = TypeAdapter(dict[str, tuple[int, int]])  # model: worked, of how many places
+
+NOT_STARTED = "A person has to start this experiment first."
+PAUSED = "This experiment is paused. A person lets it go on in the panel."
+OVER = "This experiment is over. Suggest a new one to go on."
+ONE = "There is an experiment already, and only one at a time. A person ends it in the panel."
+CARD = "A training of this experiment waits for the person already."
+LATE = "The time of this experiment is over. A person decides in the panel how it goes on."
+LAST = "The last exam of this experiment began: nothing else is tried in it."
+NO_MODEL = "This experiment has no model yet that an exam found to be the best one."
+OTHER_SCENE = (
+    "The scene or the turn of the gripper changed. Results before and after cannot be compared, so "
+    "the experiment is paused."
+)
+
+
+class NotNow(RuntimeError):
+    """The message says why, for an app and for a person."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Scene(evaluation.Scene):
+    """The table of all its steps, and how the gripper with its camera is turned."""
+
+
+class Measure(_Strict):
+    places: int = Field(20, ge=10, le=FINAL_PLACES)
+    wanted: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _can_be_reached(self) -> Measure:
+        if self.wanted > self.places:
+            raise ValueError("more successes than places")
+        return self
+
+
+class Limits(_Strict):
+    """The most that an app can plan. A person agrees to all of it with one press."""
+
+    episodes: int = Field(500, ge=0, le=500)
+    trainings: int = Field(3, ge=0, le=3)
+    usd: float = Field(2.0, ge=0, le=2)  # for the model of the app, not for trainings
+    days: float = Field(7, gt=0, le=7)
+
+
+class Step(_Strict):
+    n: int
+    kind: Kind
+    state: StepState
+    began_at: float
+    ended_at: float | None = None
+    episodes: int | None = None  # put aside
+    made: int | None = None
+    card: str | None = None
+    job: str | None = None
+    dataset: str | None = None
+    training: str | None = None
+    result: dict[str, Any] | None = None  # by the code
+    why: Words | None = None  # by the app
+
+
+class Note(_Strict):
+    at: float
+    by: str
+    text: Words
+
+
+class Best(_Strict):
+    model: str
+    worked: int
+    total: int
+    round: str | None = None
+
+
+class Experiment(_Strict):
+    v: Literal[1]
+    id: str = Field(pattern=evaluation.ID)
+    goal: Words
+    by: str
+    scene: Scene
+    measure: Measure
+    limits: Limits
+    created_at: float
+    started_at: float | None = None
+    ended_at: float | None = None
+    end: End | None = None
+    paused: Pause | None = None
+    looked: int = 0  # the last step that a person let it go on after
+    steps: list[Step] = Field(default_factory=list)
+    notes: list[Note] = Field(default_factory=list)
+    best: Best | None = None
+    paid: float = 0  # dollars, of requests that were answered
+    held: dict[str, float] = Field(default_factory=dict)  # the most that the others can cost
+
+    @property
+    def state(self) -> State:
+        if self.end is not None:
+            return "ended"
+        if self.started_at is None:
+            return "planned"
+        if self.paused is not None:
+            return "paused"
+        open_ = {step.state for step in self.steps}
+        if "running" in open_:
+            return "waiting_job"
+        return "waiting_person" if "asked" in open_ else "working"
+
+    def left(self) -> dict[str, float]:
+        made = sum(
+            step.episodes or 0 if step.made is None else step.made
+            for step in self.steps
+            if step.kind == "episodes"
+        )
+        began = sum(
+            step.kind == "training" and step.state not in ("asked", "declined")
+            for step in self.steps
+        )
+        return {
+            "episodes": max(0, self.limits.episodes - made),
+            "trainings": max(0, self.limits.trainings - began),
+            "usd": max(0.0, self.limits.usd - self.paid - sum(self.held.values())),
+        }
+
+
+class Experiments:
+    def __init__(self, folder: Path, clock: Callable[[], float] = time.time) -> None:
+        self.folder, self._clock = folder, clock
+        self._changing = threading.Lock()
+
+    # ------------------------------------------------------------------ to read
+
+    def get(self, name: str) -> Experiment:
+        """KeyError: there is none. ValueError: its file is damaged."""
+        try:
+            data = json.loads(self._file(name).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise KeyError(name) from None
+        return Experiment.model_validate(data)
+
+    def all(self) -> tuple[list[Experiment], list[str]]:
+        """Newest first, and the ids of those that cannot be read."""
+        rows, broken = [], []
+        for file in self.folder.glob("*.json"):
+            if not re.fullmatch(evaluation.ID, file.stem):
+                continue
+            try:
+                rows.append(self.get(file.stem))
+            except KeyError:
+                pass
+            except (OSError, ValueError, RecursionError) as exc:
+                log.warning("experiment %s cannot be read: %s", file.stem, type(exc).__name__)
+                broken.append(file.stem)
+        return sorted(rows, key=lambda row: row.created_at, reverse=True), sorted(broken)
+
+    def current(self) -> Experiment | None:
+        return next((row for row in self.all()[0] if row.end is None), None)
+
+    # ------------------------------------------------------------------ for a person
+
+    def start(self, name: str) -> Experiment:
+        with self._change(name) as one:
+            if one.end is not None:
+                raise NotNow(OVER)
+            if one.started_at is not None:
+                raise NotNow("This experiment began already.")
+            one.started_at = self._clock()
+        return one
+
+    def go_on(self, name: str) -> Experiment:
+        with self._change(name) as one:
+            if one.state != "paused":
+                raise NotNow("This experiment is not paused.")
+            one.paused, one.looked = None, len(one.steps)
+        return one
+
+    def stop(self, name: str) -> Experiment:
+        """For good; also a plan that is not wanted. What runs already is not touched here."""
+        return self._over(name, "stopped")
+
+    # ------------------------------------------------------------------ for the code around it
+
+    def plan(
+        self, *, goal: str, scene: Scene, measure: Measure, limits: Limits, by: str
+    ) -> Experiment:
+        with self._alone():
+            waiting = [row for row in self.all()[0] if row.end is None]
+            if any(row.started_at is not None for row in waiting):
+                raise NotNow(ONE)
+            made = Experiment(
+                v=1,
+                id=uuid.uuid4().hex[:12],
+                goal=goal,
+                by=by,
+                scene=scene,
+                measure=measure,
+                limits=limits,
+                created_at=self._clock(),
+            )
+            for row in waiting:
+                row.end, row.ended_at = "stopped", self._clock()
+                self._write(row)
+            self._write(made)
+        return made
+
+    def pause(self, name: str, why: Pause) -> Experiment:
+        with self._change(name) as one:
+            if one.started_at is None or one.end is not None:
+                raise NotNow(NOT_STARTED if one.end is None else OVER)
+            one.paused = one.paused or why
+        return one
+
+    def give_up(self, name: str) -> Experiment:
+        """The app sees no way on."""
+        return self._over(name, "not_reached")
+
+    def begin(
+        self,
+        name: str,
+        kind: Kind,
+        *,
+        now: Scene,
+        episodes: int | None = None,
+        why: str | None = None,
+        card: str | None = None,
+        dataset: str | None = None,
+    ) -> Step:
+        """Before the work is given to anybody: what it may use is put aside here. ``now``: the
+        scene as it is. With ``card`` it waits for a person, else it runs."""
+        if kind == "episodes" and (type(episodes) is not int or not 1 <= episodes <= MOST_AT_ONCE):
+            raise ValueError(f"1 to {MOST_AT_ONCE} episodes at a time")
+        pause: tuple[Pause, str] | None = None
+        with self._change(name) as one:
+            self._may_go_on(one)
+            assert one.started_at is not None
+            if self._clock() - one.started_at > one.limits.days * DAY_S:
+                pause = "limit", LATE
+            elif now != one.scene:
+                pause = "scene", OTHER_SCENE
+            if pause is not None:
+                one.paused = pause[0]
+            else:
+                self._has_room(one, kind, episodes)
+                step = Step(
+                    n=len(one.steps) + 1,
+                    kind=kind,
+                    state="running" if card is None else "asked",
+                    began_at=self._clock(),
+                    episodes=episodes if kind == "episodes" else None,
+                    card=card,
+                    dataset=dataset,
+                    why=why,
+                )
+                one.steps.append(step)
+        if pause is not None:
+            raise NotNow(pause[1])
+        return step
+
+    def began(self, name: str, n: int, **links: str) -> None:
+        """A person agreed, or it is known now which job, dataset or training it is."""
+        if not links.keys() <= {"job", "dataset", "training"}:
+            raise ValueError("not a link of a step")
+        with self._change(name) as one:
+            step = self._step(one, n)
+            if step.ended_at is None:
+                step.state = "running"
+            for key, value in links.items():
+                setattr(step, key, value)
+
+    def finish(
+        self,
+        name: str,
+        n: int,
+        how: Over,
+        *,
+        made: int | None = None,
+        result: dict[str, Any] | None = None,
+    ) -> bool:
+        """False: that was known already. An exam says ``result["scores"]``."""
+        with self._change(name) as one:
+            step = self._step(one, n)
+            if step.ended_at is not None:
+                return False
+            step.state, step.ended_at = how, self._clock()
+            step.made, step.result = made, result
+            if one.end is None and how == "done":
+                self._decide(one, step)
+            last = one.steps[max(one.looked, len(one.steps) - ERRORS) :]
+            if len(last) == ERRORS and all(row.state == "failed" for row in last):
+                if one.end is None:
+                    one.paused = one.paused or "errors"
+        return True
+
+    def say(self, name: str, text: str, by: str) -> Experiment:
+        with self._change(name) as one:
+            note = Note(at=self._clock(), by=by, text=text)
+            one.notes = [*one.notes, note][-MOST_NOTES:]
+        return one
+
+    def allow(self, name: str, request: str, usd: float) -> bool:
+        """Put the most that a request to the model can cost aside. False: it would be too much."""
+        if not is_sum(usd):
+            raise ValueError("not a sum")
+        with self._change(name) as one:
+            self._may_go_on(one)
+            if usd > one.left()["usd"]:
+                return False
+            one.held[request] = usd
+        return True
+
+    def settle(self, name: str, request: str, usd: float) -> None:
+        """What it did cost. Without an answer nobody calls this, and the most stays."""
+        if not is_sum(usd):
+            raise ValueError("not a sum")
+        with self._change(name) as one:
+            if one.held.pop(request, None) is not None:
+                one.paid += usd
+
+    # ------------------------------------------------------------------ inside
+
+    @staticmethod
+    def _may_go_on(one: Experiment) -> None:
+        if one.end is not None:
+            raise NotNow(OVER)
+        if one.started_at is None:
+            raise NotNow(NOT_STARTED)
+        if one.paused is not None:
+            raise NotNow(PAUSED)
+
+    @staticmethod
+    def _has_room(one: Experiment, kind: Kind, episodes: int | None) -> None:
+        if any(
+            row.kind == "final_exam" and row.state not in ("failed", "declined")
+            for row in one.steps
+        ):
+            raise NotNow(LAST)
+        if kind == "final_exam" and one.best is None:
+            raise NotNow(NO_MODEL)
+        left = one.left()
+        if kind == "episodes" and (episodes or 0) > left["episodes"]:
+            more = f"{left['episodes']} more episodes" if left["episodes"] else "no more episodes"
+            raise NotNow(f"This experiment may make {more}.")
+        if kind == "training":
+            if any(row.kind == "training" and row.state == "asked" for row in one.steps):
+                raise NotNow(CARD)
+            if not left["trainings"]:
+                raise NotNow("This experiment may begin no more trainings.")
+
+    @staticmethod
+    def _decide(one: Experiment, step: Step) -> None:
+        """Never by the words of an app."""
+        if step.kind not in ("exam", "final_exam"):
+            return
+        try:
+            scores = _SCORES.validate_python((step.result or {})["scores"])
+        except (KeyError, ValueError):
+            step.state = "failed"
+            return
+        round_ = (step.result or {}).get("round")
+        if step.kind == "final_exam":
+            worked, total = scores.get(one.best.model, (0, 0)) if one.best else (0, 0)
+            if total < FINAL_PLACES:
+                step.state = "failed"
+                return
+            reached = worked * one.measure.places >= one.measure.wanted * total
+            one.end, one.ended_at = ("reached" if reached else "not_reached"), step.ended_at
+            return
+        if any(total < one.measure.places for _, total in scores.values()):
+            return
+        if one.best is not None:
+            if one.best.model not in scores:
+                return
+            one.best.worked, one.best.total = scores[one.best.model]
+            one.best.round = round_
+        for model, (worked, total) in scores.items():
+            if one.best is None or worked * one.best.total > one.best.worked * total:
+                one.best = Best(model=model, worked=worked, total=total, round=round_)
+
+    def _over(self, name: str, end: End) -> Experiment:
+        with self._change(name) as one:
+            if one.end is not None:
+                raise NotNow(OVER)
+            if one.started_at is None and end != "stopped":
+                raise NotNow(NOT_STARTED)
+            one.end, one.ended_at = end, self._clock()
+        return one
+
+    @staticmethod
+    def _step(one: Experiment, n: int) -> Step:
+        for step in one.steps:
+            if step.n == n:
+                return step
+        raise KeyError(n)
+
+    def _file(self, name: str) -> Path:
+        if not re.fullmatch(evaluation.ID, name):
+            raise KeyError(name)
+        return self.folder / f"{name}.json"
+
+    @contextmanager
+    def _alone(self) -> Iterator[None]:
+        with self._changing, _file_lock(self.folder / ".lock"):
+            yield
+
+    @contextmanager
+    def _change(self, name: str) -> Iterator[Experiment]:
+        """Written only when nothing was raised, and only when something changed."""
+        with self._alone():
+            one = self.get(name)
+            before = one.model_dump(mode="json", warnings=False)
+            yield one
+            if one.model_dump(mode="json", warnings=False) != before:
+                self._write(one)
+
+    def _write(self, one: Experiment) -> None:
+        data = one.model_dump(mode="json", exclude_none=True, warnings=False)
+        Experiment.model_validate(data)  # never a file that cannot be read back
+        text = json.dumps(data, indent=1, ensure_ascii=False)
+        oscompat.atomic_write_text(self._file(one.id), text)
