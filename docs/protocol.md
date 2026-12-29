@@ -409,7 +409,8 @@ and the agent's refusal all follow it. `problem` means silent for seconds. A sil
 - `sim_scene` is what is on the simulated table: `cube`, `pencil` or the name of a scene of the user;
   null with a real arm. `sim_scene_revision` is the version of the user's scene that is used: the file is
   read when the scene is chosen and again when the arm connects, never in between. Null for the built-in
-  scenes.
+  scenes. `sim_scene_trying` is true for a temporary copy, `sim_scene_previous` names its predecessor,
+  and `sim_scene_undo` is the token for putting it back.
   `sim_success` says whether its object is in its place now, also outside a recording; null with a
   real arm or when it is not known.
 - `sim_scene_id` changes with everything that is in the simulated scene; null while disconnected and

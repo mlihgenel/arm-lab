@@ -342,12 +342,16 @@ class AgentRuntime:
         *,
         assistant: dict | None = None,
         gone: threading.Event | None = None,
+        draft=None,
+        undo: str | None = None,
     ) -> str:
         """Go to the simulated or the real arm: park, let go, change. With ``scene`` the simulated
         arm gets another scene. Progress is in the status."""
-        if scene is None and assistant is None:
+        if scene is None and assistant is None and undo is None:
             self._require_managed()
-        return self._switch.start(to, leave, scene, assistant=assistant, gone=gone)
+        return self._switch.start(
+            to, leave, scene, assistant=assistant, gone=gone, draft=draft, undo=undo
+        )
 
     def submit(self, cmd: Command) -> Future:
         if (future := self._switch.admit(cmd)) is not None:

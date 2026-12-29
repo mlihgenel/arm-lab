@@ -173,6 +173,8 @@ class TargetSwitch:
         *,
         assistant: dict | None = None,
         gone: threading.Event | None = None,
+        draft: scenefile.SceneFile | None = None,
+        undo: str | None = None,
     ) -> str:
         """Check everything that can be checked while the arm still holds, then begin."""
         # Not under the lock: an E-STOP takes it, and the check reads files. What changes after the
@@ -184,6 +186,15 @@ class TargetSwitch:
         if self.active:
             raise busy
         revision = None
+        snap = self._runtime.snapshot()
+        if undo is not None:
+            if not snap.sim or undo != snap.sim_scene_undo or snap.sim_scene_previous is None:
+                raise SwitchRefused("busy", assisted.CHANGED)
+            scene = snap.sim_scene_previous
+        if draft is not None:
+            if assistant is None or not snap.sim or snap.sim_scene is None:
+                raise SwitchRefused("unavailable", assisted.ONLY_SIM)
+            scene = snap.sim_scene
         if assistant is not None:
             snap = self._runtime.snapshot()
             if to != "sim" or not snap.sim or snap.mode != "run":
@@ -200,17 +211,21 @@ class TargetSwitch:
             with self._runtime.operation() as worker:
                 if why := worker.assistant_environment_refusal():
                     raise SwitchRefused("unavailable", why)
-            if scene is None:
+            if scene is None or draft is not None:
                 state = snap.state
             else:
                 state, revision = self._check_scene(to, scene)
         else:
             state = self._check(to, leave) if scene is None else self._check_scene(to, scene)[0]
+            if undo is not None and state not in (State.IDLE, State.DISCONNECTED):
+                raise SwitchRefused("busy", assisted.BUSY)
         if self._runtime.sim:
             leave = "release"  # a simulated arm cannot fall on anything
         with self._lock:
             if self.active:
                 raise busy
+            if undo is not None and self._runtime.snapshot().sim_scene_undo != undo:
+                raise SwitchRefused("busy", assisted.CHANGED)
             if gone is not None and gone.is_set():
                 raise SwitchRefused("busy", assisted.GONE)
             if assistant is not None and assistant.get("generation") != self._runtime.generation:
@@ -236,7 +251,13 @@ class TargetSwitch:
                     if assistant is not None
                     else "The arm just got another command. Try again.",
                 )
-            status = SwitchStatus(id=uuid.uuid4().hex[:12], to=to, step="releasing", scene=scene)
+            status = SwitchStatus(
+                id=uuid.uuid4().hex[:12],
+                to=to,
+                step="releasing",
+                scene=scene,
+                temporary=draft is not None,
+            )
             if state is State.TELEOP:
                 status.step = "stopping"
             elif state is not State.DISCONNECTED and leave == "rest":
@@ -247,7 +268,7 @@ class TargetSwitch:
             self._given_up.clear()
             self._thread = threading.Thread(
                 target=self._run,
-                args=(to, leave, state, scene, revision),
+                args=(to, leave, state, scene, revision, draft, undo),
                 name="armlab-switch",
                 daemon=True,
             )
@@ -308,7 +329,14 @@ class TargetSwitch:
     # ------------------------------------------------------------------ its own thread
 
     def _run(
-        self, to: Target, leave: Leave | None, state: State, scene: str | None, revision: str | None
+        self,
+        to: Target,
+        leave: Leave | None,
+        state: State,
+        scene: str | None,
+        revision: str | None,
+        draft: scenefile.SceneFile | None = None,
+        undo: str | None = None,
     ) -> None:
         try:
             selection = (
@@ -345,7 +373,12 @@ class TargetSwitch:
                     self._change(to)
                 else:
                     self._step("starting")
-                    self._send(CommandType.SIM_SCENE, SETTLE_S, scene=scene)
+                    params = {"scene": scene}
+                    if draft is not None:
+                        params["draft"] = draft
+                    if undo is not None:
+                        params["undo"] = undo
+                    self._send(CommandType.SIM_SCENE, SETTLE_S, **params)
                 if to == "sim":
                     self._step("connecting")
                     self._send(CommandType.CONNECT, CONNECT_S)

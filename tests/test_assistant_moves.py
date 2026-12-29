@@ -66,8 +66,11 @@ class Lab:
         self.worker._rest_path = tmp_path / "rest.yaml"
         self.runtime, self.planner = AgentRuntime(self.worker), Planner()
         self.jobs = JobManager()
+        self.checker = type(
+            "Checker", (), {"run": lambda self, params, gone: {"ok": True, "problems": []}}
+        )()
         tools = [
-            *moves.tools(self.runtime, self.jobs, self.planner),
+            *moves.tools(self.runtime, self.jobs, self.planner, self.checker),
             *status.tools(self.runtime, self.jobs),
         ]
         self.registry = Registry(tools)
@@ -685,10 +688,14 @@ def test_external_app_uses_same_permission_to_connect_and_switch(lab):
             wait_role(socket, True)
             token = key(panel, access="act")
             lab.rig.cmd(C.DISCONNECT)
-            assert app.state.assistant._permission_is_missing()
+            assert app.state.assistant._permission_is_missing(
+                app.state.assistant.registry.tools["sim_connect"]
+            )
             assert not call(external, token, "sim_connect").json()["ok"]
             lab.allow()
-            assert not app.state.assistant._permission_is_missing()
+            assert not app.state.assistant._permission_is_missing(
+                app.state.assistant.registry.tools["sim_connect"]
+            )
             assert call(external, token, "sim_connect").json()["ok"]
             result = call(external, token, "sim_use_scene", {"scene": "pencil"}).json()
             assert result["ok"] and result["result"]["scene"] == "pencil"
@@ -909,3 +916,255 @@ def test_practice_model_has_no_training_scene(lab):
     assert "training scene is unknown" in lab.refused(
         "sim_run_model", model=modelload.policymodels.PRACTICE, scene="own", seconds=1
     )
+
+
+def test_temporary_scene_does_not_change_saved_scene_and_can_be_put_back(lab):
+    from armlab.assistant.scenes import EXAMPLE
+    from armlab.sim.scenestore import SceneStore
+
+    before = SceneStore().list()
+    draft = {**EXAMPLE, "title": "Try a lamp"}
+    result = lab.result("sim_try_scene", scene=draft)
+    assert result["already"] is False
+    snap = lab.runtime.snapshot()
+    assert snap.sim_scene_trying and snap.sim_scene == "cube" and snap.state is State.IDLE
+    assert SceneStore().list() == before
+    assert lab.result("sim_try_scene", scene=draft)["already"] is True
+    assert lab.result("sim_put_back")["already"] is False
+    snap = lab.runtime.snapshot()
+    assert not snap.sim_scene_trying and snap.sim_scene == "cube" and snap.state is State.IDLE
+    lab.refused("sim_put_back")
+
+
+def test_person_scene_change_invalidates_put_back(lab):
+    lab.result("sim_use_scene", scene="pencil")
+    old = lab.runtime.snapshot().sim_scene_undo
+    assert old
+    lab.runtime.switch_target("sim", None, "cube")
+    lab.rig.until(lambda s: lab.runtime.snapshot().switch.step == "done")
+    assert lab.runtime.snapshot().sim_scene_undo is None
+    lab.refused("sim_put_back")
+
+
+def test_unchecked_temporary_scene_keeps_connection(lab, monkeypatch):
+    from armlab.assistant.scenes import EXAMPLE
+
+    monkeypatch.setattr(
+        lab.checker, "run", lambda *args: {"ok": False, "problems": [{"blocking": True}]}
+    )
+    assert "check" in lab.refused("sim_try_scene", scene=EXAMPLE)
+    assert lab.runtime.snapshot().state is State.IDLE
+    assert not lab.runtime.snapshot().sim_scene_trying
+
+
+def test_temporary_scene_requires_card_to_keep_and_saved_scene_is_active(lab):
+    from dataclasses import asdict
+
+    from armlab.assistant import scenes
+    from armlab.sim.scenestore import SceneStore
+
+    draft = scenes.EXAMPLE
+    lab.result("sim_try_scene", scene=draft)
+    registry = Registry(scenes.tools(lab.checker, scenes.MadeBy(), lab.runtime))
+    args = {"name": "kept", "scene": draft, "keep": True}
+    external = asyncio.run(registry.call("scene_save", args, KEY))
+    assert not external.reply["ok"]
+    panel = Key("panel", "Assistant", "act", 1.0, via="panel")
+    outcome = asyncio.run(registry.call("scene_save", args, panel))
+    assert outcome.card is not None and outcome.card.kind == "scene_change"
+    assert not SceneStore().file("kept").exists()
+    card = {**asdict(outcome.card), "tool": "scene_save", "arguments": args}
+    approved = asyncio.run(registry.approved(card, "Assistant"))
+    assert approved.reply["ok"]
+    snap = lab.runtime.snapshot()
+    assert snap.sim_scene == "kept" and not snap.sim_scene_trying and snap.state is State.IDLE
+    assert SceneStore().file("kept").exists()
+
+
+def test_temporary_scene_is_not_recorded(lab):
+    from armlab.assistant.scenes import EXAMPLE
+
+    lab.result("sim_try_scene", scene=EXAMPLE)
+    reply = lab.rig.cmd(
+        C.RECORD_START, dataset="trial", task="put", episodes=1, episode_s=1, countdown_s=0
+    )
+    assert "Keep the scene" in reply.message
+    assert not lab.runtime.datasets()
+
+
+def test_temporary_scene_keeps_restart_settings_and_refuses_exam(lab, tmp_path):
+    from armlab.assistant.scenes import EXAMPLE
+    from armlab.sim import settings
+    from armlab.web import simexam
+
+    path = tmp_path / "sim.json"
+    lab.worker._sim_settings_path = path
+    settings.save(path, scene="cube")
+    before = path.read_bytes()
+    lab.result("sim_try_scene", scene=EXAMPLE)
+    assert path.read_bytes() == before
+    with pytest.raises(Refused, match="Keep the scene"):
+        simexam.start(lab.runtime, lab.jobs, 0, models=[MODEL], scene="cube")
+    lab.worker.shutdown()
+    restarted = SimRig(tmp_path / "restarted")
+    try:
+        restarted.worker._use_saved_scene(settings.load(path)["scene"])
+        assert restarted.arm.scene_name == "cube" and not restarted.arm.scene_trying
+    finally:
+        restarted.worker.shutdown()
+
+
+@pytest.mark.parametrize("step", ["releasing", "starting", "connecting"])
+@pytest.mark.parametrize("why", ["stop", "estop", "withdraw", "panel", "gone"])
+def test_try_scene_interrupts_each_switch_step(lab, monkeypatch, step, why):
+    from armlab.assistant.scenes import EXAMPLE
+
+    switch = lab.runtime._switch
+    original = switch._step
+
+    def change(status, message=None):
+        original(status, message)
+        if status != step:
+            return
+        if why == "stop":
+            lab.runtime.request_stop("stop").result(5)
+        elif why == "estop":
+            lab.runtime.request_estop("estop").result(5)
+        elif why == "withdraw":
+            lab.runtime.submit(moves.Command(type=C.ASSISTANT_ALLOW, args={"on": False})).result(5)
+        elif why == "panel":
+            lab.runtime.set_clients(0)
+            lab.runtime.client_gone()
+        else:
+            lab.runtime.assistant_gone(switch._assistant["assistant"]["call"])
+
+    monkeypatch.setattr(switch, "_step", change)
+    lab.refused("sim_try_scene", scene=EXAMPLE)
+    snap = lab.runtime.snapshot()
+    assert snap.switch.step == "failed"
+    assert snap.sim_scene_trying == (step == "connecting")
+    assert snap.state is not State.IDLE or step == "releasing"
+
+
+def test_temporary_scene_requires_same_mcp_permission(lab):
+    from fastapi.testclient import TestClient
+
+    from armlab.assistant.scenes import EXAMPLE
+    from armlab.web.app import create_app
+    from armlab.web.sessions import PanelSessions
+    from tests.test_panel_sessions import ORIGIN, issue, socket_for, tab, wait_role
+    from tests.test_web_assistant import call, key
+
+    sessions = PanelSessions()
+    app = create_app(lab.runtime, sessions=sessions, jobs=lab.jobs)
+    # These tools share the checker used by scene_check. The physical check is exercised in Chrome.
+    tool = app.state.assistant.registry.tools["sim_try_scene"]
+    tool.run.__self__._checker = lab.checker
+    with TestClient(app, base_url=ORIGIN) as panel, TestClient(app, base_url=ORIGIN) as external:
+        panel.headers.update(headers := tab(panel, issue(panel, sessions)))
+        with socket_for(panel, headers) as socket:
+            assert panel.post("/api/session/take").status_code == 200
+            wait_role(socket, True)
+            token = key(panel, access="act")
+            lab.rig.cmd(C.ASSISTANT_ALLOW, on=False)
+            assert not call(external, token, "sim_try_scene", {"scene": EXAMPLE}).json()["ok"]
+            lab.allow()
+            result = call(external, token, "sim_try_scene", {"scene": EXAMPLE}).json()
+            assert result["ok"] and lab.runtime.snapshot().sim_scene_trying
+            undo = lab.runtime.snapshot().sim_scene_undo
+            assert (
+                panel.post(
+                    "/api/target", json={"to": "sim", "leave": None, "undo": undo}
+                ).status_code
+                == 202
+            )
+            lab.rig.until(lambda s: lab.runtime.snapshot().switch.step == "done")
+            assert not lab.runtime.snapshot().sim_scene_trying
+            assert (
+                panel.post(
+                    "/api/target", json={"to": "sim", "leave": None, "undo": undo}
+                ).status_code
+                == 409
+            )
+
+
+def test_stale_keep_card_does_not_save(lab):
+    from dataclasses import asdict
+
+    from armlab.assistant import scenes
+    from armlab.sim.scenestore import SceneStore
+
+    draft = scenes.EXAMPLE
+    lab.result("sim_try_scene", scene=draft)
+    registry = Registry(scenes.tools(lab.checker, scenes.MadeBy(), lab.runtime))
+    args = {"name": "old", "scene": draft, "keep": True}
+    panel = Key("panel", "Assistant", "act", 1.0, via="panel")
+    outcome = asyncio.run(registry.call("scene_save", args, panel))
+    assert outcome.card is not None
+    card = {**asdict(outcome.card), "tool": "scene_save", "arguments": args}
+    lab.result("sim_put_back")
+    assert not asyncio.run(registry.approved(card, "Assistant")).reply["ok"]
+    assert not SceneStore().file("old").exists()
+
+
+def test_temporary_scene_check_stops_when_the_person_stops(lab, monkeypatch):
+    from armlab.assistant.scenes import EXAMPLE
+
+    entered, closed = threading.Event(), threading.Event()
+
+    def check(*args):
+        entered.set()
+        assert closed.wait(5)
+        return {"ok": True, "problems": []}
+
+    monkeypatch.setattr(lab.checker, "run", check)
+    monkeypatch.setattr(lab.checker, "close", closed.set, raising=False)
+
+    async def both():
+        task = asyncio.create_task(lab.acall("sim_try_scene", scene=EXAMPLE))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        await asyncio.wrap_future(lab.runtime.request_stop("stop"))
+        return await asyncio.wait_for(task, 2)
+
+    assert asyncio.run(both())["error"] == assisted.STOPPED
+    assert closed.is_set()
+    assert lab.runtime.snapshot().state is State.IDLE
+    assert not lab.runtime.snapshot().sim_scene_trying
+
+
+def test_put_back_a_saved_scene_selection_restores_the_previous_scene(lab):
+    selected = lab.result("sim_use_scene", scene="pencil")
+    assert selected["undo"]
+    assert lab.result("sim_put_back")["scene"] == "cube"
+    assert lab.runtime.snapshot().sim_scene_undo is None
+    lab.refused("sim_put_back")
+
+
+def test_keep_card_can_replace_the_original_saved_scene(lab):
+    from dataclasses import asdict
+
+    from armlab.assistant import scenes
+    from armlab.sim import scenefile
+    from armlab.sim.scenestore import SceneStore
+
+    store = SceneStore()
+    original = scenefile.validate(scenes.EXAMPLE)
+    revision = store.save("desk", original, None)
+    lab.result("sim_use_scene", scene="desk")
+    draft = {**scenes.EXAMPLE, "title": "Changed lighting"}
+    lab.result("sim_try_scene", scene=draft)
+    registry = Registry(scenes.tools(lab.checker, scenes.MadeBy(), lab.runtime))
+    args = {"name": "desk", "scene": draft, "keep": True, "expected": revision}
+    panel = Key("panel", "Assistant", "act", 1.0, via="panel")
+    outcome = asyncio.run(registry.call("scene_save", args, panel))
+    assert outcome.card is not None and outcome.card.title.startswith("Replace")
+    assert scenefile.revision(store.get("desk")) == revision
+    approved = asyncio.run(
+        registry.approved(
+            {**asdict(outcome.card), "tool": "scene_save", "arguments": args}, "Assistant"
+        )
+    )
+    assert approved.reply["ok"]
+    assert store.get("desk").title == "Changed lighting"
+    assert not lab.runtime.snapshot().sim_scene_trying

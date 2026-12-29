@@ -28,10 +28,10 @@ const known = new Map<string, Scene3d>();
 const asked = new Map<string, Promise<Scene3d>>();
 
 /** Asked for once; again after a failure. The agent answers with the version that is simulated. */
-function loadScene(name: string, key: string): Promise<Scene3d> {
+function loadScene(name: string, key: string, revision: string | null): Promise<Scene3d> {
   const waiting = asked.get(key);
   if (waiting) return waiting;
-  const answer = api<Scene3d>(`/api/scene3d/${encodeURIComponent(name)}`).then(
+  const answer = api<Scene3d>(`/api/scene3d/${encodeURIComponent(name)}${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`).then(
     (scene) => { known.set(key, scene); return scene; },
     (error) => { asked.delete(key); throw error; });
   asked.set(key, answer);
@@ -48,12 +48,12 @@ export function useScene3d(): Scene3d | null {
     if (!name || known.has(key)) return;
     let wanted = true;
     let timer: ReturnType<typeof setTimeout>;
-    const load = () => loadScene(name, key).then(
+    const load = () => loadScene(name, key, revision).then(
       (scene) => { if (wanted) found(scene); },
       () => { if (wanted) timer = setTimeout(load, RETRY_MS); });
     void load();
     return () => { wanted = false; clearTimeout(timer); };
-  }, [name, key]);
+  }, [name, key, revision]);
   return name ? known.get(key) ?? null : null;
 }
 export const forgetScenes = () => { known.clear(); asked.clear(); };

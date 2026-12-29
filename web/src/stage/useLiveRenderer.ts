@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { live } from "../api/live";
 import { connected } from "../state/arm";
 import { useStatus } from "../state/panel";
@@ -12,7 +12,9 @@ export function useLiveRenderer(bare = false): StageRenderer | null {
   const [renderer, setRenderer] = useState<StageRenderer | null>(null);
   const isLive = useStatus((status) => connected(status.state), false);
   const scene = useScene3d();
+  const liveChange = useStatus((status) => Boolean(status.sim_scene_trying || status.sim_scene_undo || status.switch?.temporary), false);
   const table = bare ? null : scene;
+  const hadTable = useRef(false);
   const turn = useStatus((status) => (status.sim ? status.sim_gripper_turn : 0), 0) ?? 0;
   useEffect(() => {
     let wanted = true;
@@ -25,7 +27,12 @@ export function useLiveRenderer(bare = false): StageRenderer | null {
     return live.joints((joints) => renderer.setJoints({ ...joints, leader: {} }));
   }, [renderer]);
   useEffect(() => { renderer?.setLive(isLive); }, [renderer, isLive]);
-  useEffect(() => { renderer?.setTable(table); }, [renderer, table]);
+  useEffect(() => {
+    if (!renderer) return;
+    if (liveChange && !table && !bare && hadTable.current) return;
+    if (liveChange && table) renderer.setTable(table, true); else renderer.setTable(table);
+    hadTable.current = table !== null;
+  }, [renderer, table, liveChange, bare]);
   useEffect(() => { renderer?.turnGripper(turn); }, [renderer, turn]);
   return renderer;
 }

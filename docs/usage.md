@@ -952,6 +952,9 @@ Select the simulation and switch on **Operate → AI apps → Let AI apps move t
 switch is there once a key may **Look and act**. While an app moves the arm, every page says which one,
 with a **Stop** beside it.
 
+- Ask to change the light or add an obstacle to the live table. The assistant checks a temporary
+  copy before showing it. Use **Put it back**, or approve its card to keep the scene. Recording and
+  testing require a saved scene.
 - Putting something away is worked out for how the table is now, and tried in the simulation first. When
   no way works, the arm stays still and the app says why. It takes 10 to 40 seconds. Thin things, such as
   the pencil, now and then still fall beside the container; the app sees that and says so.

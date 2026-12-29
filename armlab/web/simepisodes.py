@@ -48,6 +48,8 @@ def start(
     """The record of the job; without ``begin`` only what it would be given. ``ValueError``: this
     cannot be made; ``Refused``: not now, or not under this name. ``port``: where this agent
     listens. ``look`` sees what the job is given just before it begins, and may raise."""
+    if runtime.snapshot().sim_scene_trying:
+        raise Refused("Keep the scene or put it back first.")
     if problem := sim_generate.unavailable():
         raise Missing(problem)
     file = None

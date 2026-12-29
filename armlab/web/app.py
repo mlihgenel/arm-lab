@@ -473,8 +473,10 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             body = None
         if (
             not isinstance(body, dict)
-            or body.keys() - {"scene"} != {"to", "leave"}
+            or body.keys() - {"scene", "undo"} != {"to", "leave"}
             or not isinstance(body.get("scene", ""), str)
+            or not isinstance(body.get("undo", ""), str)
+            or ("undo" in body and (body.get("to") != "sim" or "scene" in body))
             or body["to"] not in ("sim", "real")
             or body["leave"] not in ("rest", "release", None)
         ):
@@ -482,7 +484,11 @@ def _add_settings_routes(app: FastAPI, runtime: AgentRuntime) -> None:
             return _json({"ok": False, "error": error}, 400)
         try:
             found = await run_in_threadpool(
-                runtime.switch_target, body["to"], body["leave"], body.get("scene")
+                runtime.switch_target,
+                body["to"],
+                body["leave"],
+                body.get("scene"),
+                undo=body.get("undo"),
             )
         except RuntimeConflict as exc:
             code = getattr(exc, "code", "unavailable")
@@ -1315,6 +1321,8 @@ def _add_evaluation_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager
         if not worker.device.is_sim:
             return None
         snap = worker.snapshot()
+        if snap.sim_scene_trying:
+            raise Refused("Keep the scene or put it back before a round.")
         if snap.sim_scene_id is None:
             return None
         return {
@@ -1476,10 +1484,8 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
     """The simulated scenes: files of the user beside the built-in ones. They need no arm."""
 
     @app.get("/api/scene3d/{name}")
-    async def scene3d(name: str) -> JSONResponse:
+    async def scene3d(name: str, revision: str | None = None) -> JSONResponse:
         def drawn() -> dict[str, Any]:
-            if name in SCENES:
-                return describe(name)
             # What the simulation has, although the file may have been changed since. In setup
             # mode there is none.
             setup = runtime.mode_info()["setup"]
@@ -1487,12 +1493,21 @@ def _add_scene_routes(app: FastAPI, runtime: AgentRuntime) -> None:
                 arm = getattr(worker, "follower", None)
                 used = getattr(arm, "scene_file", None) if worker is not None else None
                 running = used if getattr(arm, "scene_name", None) == name else None
-            return describe(name, running or SceneStore().get(name))
+            file = (
+                running
+                if running is not None
+                else (None if name in SCENES else SceneStore().get(name))
+            )
+            if revision is not None and (file is None or scenefile.revision(file) != revision):
+                raise SceneConflict("The scene changed meanwhile.")
+            return describe(name, file)
 
         try:
             return _json(await run_in_threadpool(drawn))
         except SceneNotFound as exc:
             return _json({"ok": False, "error": str(exc)}, 404)
+        except SceneConflict as exc:
+            return _json({"ok": False, "error": str(exc)}, 409)
         except SceneError as exc:
             return _json({"ok": False, "error": str(exc)}, 422)
 

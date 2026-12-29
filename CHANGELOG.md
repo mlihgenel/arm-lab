@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Try changes to the simulated table.** Ask the assistant to change the lights or objects live, put them back, or keep the scene after you approve its card. See [docs/usage.md](docs/usage.md#let-it-move-the-simulated-arm).
 - **The assistant controls the simulated environment.** After you allow it, it can connect the simulated arm, switch scenes, and run downloaded models in their training scenes. See [docs/usage.md](docs/usage.md#let-it-move-the-simulated-arm).
 - **Connect your own AI app.** Claude Code, Claude Desktop or Codex can say how the arm is and what the lab has, and build simulated scenes from a description: it checks a scene, corrects what the arm cannot reach or lift, shows a picture and saves it. Make a key in **Settings → AI apps** and run the command shown there. An app cannot move or connect a real arm, delete, upload, change settings or spend money, and **Activity → AI calls** lists what it asked for. See [docs/usage.md](docs/usage.md#connect-an-ai-app).
 - **Your AI app can move the simulated arm.** After you switch it on under **Operate → AI apps**, it can put an object into a container, play an episode or run one of your models: "put the cube in the bin". The way is worked out and tried in the simulation first. Every page shows that it moves, with **Stop**; an E-STOP, closing the tab, closing the app or deleting its key ends it. Never a real arm. See [docs/usage.md](docs/usage.md#let-it-move-the-simulated-arm).

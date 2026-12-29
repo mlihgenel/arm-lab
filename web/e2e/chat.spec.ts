@@ -136,3 +136,50 @@ test.describe("the simulated environment", () => {
     expect(problems).toEqual([]);
   });
 });
+
+test.describe("temporary simulated table", () => {
+  test.use({ fresh: true });
+  test("the assistant tries a checked scene and puts it back", async ({ page, agent }) => {
+    test.skip(!agent.simulates(), "needs MuJoCo");
+    test.setTimeout(180_000);
+    const problems = problemsOf(page);
+    await open(page, agent);
+    const dock = page.getByRole("group", { name: "Controls" });
+    await dock.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(dock.getByRole("button", { name: "Start teleop" })).toBeEnabled({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Open in a window" }).click();
+    await page.goto(`http://127.0.0.1:${agent.port}/#/datasets`);
+    const draft = {
+      version: 1,
+      title: "Tidy desk",
+      look: "studio",
+      table: { size: [0.9, 0.9], material: "oak" },
+      objects: [{ id: "block", shape: "box", size: [0.03, 0.03, 0.03], mass: 0.02, color: "#ff5f12", start: { x: [0.13, 0.26], y: [-0.13, 0.06], turn: [-180.0, 180.0] } }, { id: "mug", shape: "cylinder", size: [0.07, 0.07, 0.09], mass: 0.2, color: "#3f9f8c", start: { x: 0.3, y: -0.12, turn: 0.0 } }],
+      containers: [{ id: "tray", shape: "bin", inner: [0.1, 0.1], height: 0.045, at: [0.18, 0.17], turn: 0.0, color: "#7889a3" }],
+      task: { put: "block", in: "tray", text: "Put the block in the tray" },
+      cameras: { scene: { from: "behind" } },
+    };
+    await say(page, `TOOL sim_try_scene ${JSON.stringify({ scene: draft })}`);
+    await log(page).getByRole("group", { name: "Let it move the simulated arm?" }).getByRole("button", { name: "Allow" }).click({ timeout: 20_000 });
+    await expect(log(page).getByRole("button", { name: "Put it back" })).toBeVisible({ timeout: 150_000 });
+    await expect(page).toHaveURL(/#\/datasets$/);
+    await expect(page.getByRole("link", { name: "Watch on Operate" })).toBeVisible();
+    await expect(page.getByRole("img", { name: /Live picture of/ })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: /^(Dark|Light) theme$/ }).click();
+    await expect(page.getByRole("link", { name: "Watch on Operate" })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(page.getByRole("link", { name: "Watch on Operate" })).toBeVisible();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.getByRole("button", { name: /^(Dark|Light) theme$/ }).click();
+    await page.getByRole("link", { name: "Watch on Operate" }).click();
+    await expect(page).toHaveURL(/#\/operate$/);
+    await expect(dock.getByRole("button", { name: "Start teleop" })).toBeEnabled();
+    await log(page).getByRole("button", { name: "Put it back" }).click();
+    await expect(log(page).getByRole("button", { name: "Put it back" })).toHaveCount(0, { timeout: 30_000 });
+    await expect(dock.getByRole("button", { name: "Start teleop" })).toBeEnabled({ timeout: 30_000 });
+    const controls = page.getByRole("tab", { name: "Controls" });
+    if (await controls.isVisible()) await controls.click();
+    await expect(page.getByRole("radiogroup", { name: "Scene" }).getByRole("radio", { name: "Cube" })).toBeChecked();
+    expect(problems).toEqual([]);
+  });
+});

@@ -1,6 +1,7 @@
 import { Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { answerMove, ask, cardsOf, newChat, useChat, type Card as CardShown, type ShownTurn, type Step } from "../state/chat";
+import { putSceneBack } from "../state/arm";
 import { useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button } from "../ui";
@@ -27,6 +28,13 @@ function StepRow({ step, over }: { step: Step; over: boolean }) {
   const [opened, setOpen] = useState<boolean>();
   const open = opened ?? (failed && step.tool === "arm_stop"); // the arm may still move: that must not wait for a click
   const waited = useSeconds(goes);
+  const undo = useStatus((status) => ["IDLE", "DISCONNECTED"].includes(status.state) && (!status.switch || ["done", "failed"].includes(status.switch.step)) ? status.sim_scene_undo : null, null);
+  const { operator } = useSession();
+  const [undoing, setUndoing] = useState(false);
+  let stepUndo: string | null = null;
+  if (step.ok && ["sim_try_scene", "sim_use_scene"].includes(step.tool)) {
+    try { stepUndo = JSON.parse(step.came).undo ?? null; } catch { /* a short result */ }
+  }
   const facts = useStepFacts(step), link = step.link?.startsWith("/#/") ? step.link.slice(1) : "";
   const more = facts.length > 0 || failed || link !== "";
   const Icon = goes ? LoaderCircle : failed || step.ok === null ? TriangleAlert : Check;
@@ -38,6 +46,7 @@ function StepRow({ step, over }: { step: Step; over: boolean }) {
         <span className={css.quiet}>{goes ? words.step.seconds(waited) : failed ? words.step.failed : words.step.seconds(step.s ?? 0)}</span>
         {more && <ChevronRight size={16} aria-hidden className={css.turns} />}
       </button>
+      {undo && undo === stepUndo && operator && <Button size="s" variant="quiet" busy={undoing} onClick={async () => { setUndoing(true); await putSceneBack(undo); setUndoing(false); }}>{text.sim.putBack}</Button>}
       {open && more && <div className={css.detail}>
         {facts.length > 0 && <Facts rows={facts} />}
         {failed && <span className={css.quiet}>{step.why || words.step.why}</span>}

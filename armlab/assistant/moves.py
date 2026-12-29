@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from armlab import assisted, modelload, oscompat, policymodels
 from armlab.assistant.registry import Answer, NoArgs, Tool, ToolError, caller
+from armlab.assistant.scenes import Draft, _valid
 from armlab.hw.base import JOINTS
 from armlab.jobs.manager import Refused
 from armlab.protocol import Ack, Command, State, StatusSnapshot
@@ -250,8 +251,11 @@ def name(now: dict[str, Any], part: str) -> str:
 
 
 class Moves:
-    def __init__(self, runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> None:
+    def __init__(
+        self, runtime: AgentRuntime, jobs: JobManager | None, planner: Any, checker: Any = None
+    ) -> None:
         self._runtime, self._jobs, self._planner = runtime, jobs, planner
+        self._checker = checker
         self._one = False  # used in the event loop only
         self._threads = anyio.CapacityLimiter(THREADS)
 
@@ -320,6 +324,11 @@ class Moves:
         snap = self._runtime.snapshot()
         found = {
             "scene": now["scene"],
+            "content": {
+                **scenefile.content(file),
+                **({"look": "studio"} if now["file"] is None else {}),
+            },
+            "trying": snap.sim_scene_trying,
             "state": snap.state.value,
             "ai_apps_may_move": snap.assistant.allowed,
             "objects": _things(now, file),
@@ -332,10 +341,28 @@ class Moves:
         }
         return Answer(found, LINK)
 
-    async def _switch(self, moving: Try, scene: str | None) -> dict[str, Any]:
+    async def _switch(
+        self,
+        moving: Try,
+        scene: str | None,
+        *,
+        draft: scenefile.SceneFile | None = None,
+        undo: str | None = None,
+    ) -> dict[str, Any]:
         moving.check()
         snap = self._runtime.snapshot()
-        if snap.state is State.IDLE and (scene is None or snap.sim_scene == scene):
+        if (
+            draft is not None
+            and snap.state is State.IDLE
+            and snap.sim_scene_revision == scenefile.revision(draft)
+        ):
+            return {"already": True, "scene": snap.sim_scene}
+        if (
+            draft is None
+            and undo is None
+            and snap.state is State.IDLE
+            and (scene is None or (snap.sim_scene == scene and not snap.sim_scene_trying))
+        ):
             if scene is None or scene in simscene.SCENES:
                 return {"already": True, "scene": snap.sim_scene}
 
@@ -360,6 +387,8 @@ class Moves:
                     scene,
                     assistant=moving.known(call),
                     gone=moving._gone,
+                    draft=draft,
+                    undo=undo,
                 )
             )
             snap = await moving.until(
@@ -375,7 +404,7 @@ class Moves:
             if snap.switch.step != "done":
                 raise ToolError(snap.switch.message or SLOW)
             moving.check()
-            return {"already": False, "scene": snap.sim_scene}
+            return {"already": False, "scene": snap.sim_scene, "undo": snap.sim_scene_undo}
         finally:
             if not ended:
                 moving._gone.set()
@@ -388,6 +417,54 @@ class Moves:
     async def use_scene(self, args: UseScene) -> Answer:
         async with self._begin(environment=True) as moving:
             return Answer(await self._switch(moving, args.scene), LINK)
+
+    async def try_scene(self, args: Draft) -> Answer:
+        async with self._begin(environment=True) as moving:
+            draft = _valid(args.scene)
+            snap = self._runtime.snapshot()
+            if snap.state is State.IDLE and snap.sim_scene_revision == scenefile.revision(draft):
+                return Answer({"already": True, "scene": snap.sim_scene}, LINK)
+            if self._checker is None:
+                raise ToolError("This arm-lab cannot check scenes.")
+            checking = asyncio.create_task(
+                self._off(
+                    self._checker.run, {"scene": scenefile.content(draft)}, moving._gone.is_set
+                )
+            )
+            try:
+                while not checking.done():
+                    await asyncio.wait({checking}, timeout=LOOK_S)
+                    moving.check()
+                report = await checking
+            finally:
+                if not checking.done():
+                    moving._gone.set()
+                    self._checker.close()
+                    checking.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await checking
+            moving.check()
+            if not report["ok"]:
+                problem = next(
+                    (p.get("message", "") for p in report["problems"] if p.get("blocking")), ""
+                )
+                raise ToolError(
+                    f"The scene did not pass its check. {problem} "
+                    "Correct it with scene_check first."
+                )
+            await self._off(SceneStore().keep_check, scenefile.revision(draft), report)
+            result = await self._switch(moving, snap.sim_scene, draft=draft)
+            warnings = [p.get("message", "")[:200] for p in report["problems"][:3]]
+            return Answer({**result, "trying": True, "warnings": warnings}, LINK)
+
+    async def put_back(self, args: NoArgs) -> Answer:
+        async with self._begin(environment=True) as moving:
+            snap = self._runtime.snapshot()
+            if snap.sim_scene_undo is None:
+                raise ToolError("There is no scene change to put back.")
+            return Answer(
+                await self._switch(moving, snap.sim_scene_previous, undo=snap.sim_scene_undo), LINK
+            )
 
     async def reset(self, args: NoArgs) -> Answer:
         async with self._begin() as moving:
@@ -564,9 +641,11 @@ class Moves:
             return Answer(result, "/#/run", note=f"model {args.model}: {end.how}")
 
 
-def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[Tool]:
+def tools(
+    runtime: AgentRuntime, jobs: JobManager | None, planner: Any, checker: Any = None
+) -> list[Tool]:
     """``planner``: a ``PlanCheck`` of its own, or what answers in its place."""
-    moves = Moves(runtime, jobs, planner)
+    moves = Moves(runtime, jobs, planner, checker)
 
     def moving(tool: str, about: str, args: type[BaseModel], run: Any, **effects: bool) -> Tool:
         return Tool(tool, about, args, "act", run, read_only=False, moves=True, **effects)
@@ -587,6 +666,7 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             NoArgs,
             moves.connect,
             idempotent=True,
+            connects=True,
         ),
         moving(
             "sim_use_scene",
@@ -594,6 +674,22 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             UseScene,
             moves.use_scene,
             idempotent=True,
+            connects=True,
+        ),
+        moving(
+            "sim_try_scene",
+            "Check a scene and put a temporary copy on the simulated table. Use sim_scene_now "
+            "for the current content. Keep it with scene_save and keep=true, or put it back.",
+            Draft,
+            moves.try_scene,
+            connects=True,
+        ),
+        moving(
+            "sim_put_back",
+            "Restore the scene before the assistant changed it.",
+            NoArgs,
+            moves.put_back,
+            connects=True,
         ),
         moving(
             "sim_reset",
@@ -636,5 +732,6 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, planner: Any) -> list[
             "could not be compared.",
             RunModel,
             moves.run_model,
+            connects=True,
         ),
     ]

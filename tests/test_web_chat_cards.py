@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import copy
+import dataclasses
 import json
 import threading
 import time
@@ -777,6 +778,25 @@ def test_nobody_is_asked_when_it_would_not_help(lab, arm, why):
     arm.allowed = why == "allowed"
     lab.ask("CALL wave {}")
     assert arm.moved == 1, "the tool itself says why it cannot"
+
+
+def test_what_can_connect_the_arm_is_asked_about_before_it_is_connected(lab, arm):
+    tools = lab.assistant.registry.tools
+    tools["wave"] = dataclasses.replace(tools["wave"], connects=True)
+    arm.state = State.DISCONNECTED
+    lab.say("CALL wave {}")
+    assert arm.until_asked() == {"kind": "move", "tool": "wave"}
+    arm.allowed = True
+    lab.until_done()
+    assert arm.moved == 1
+
+
+def test_temporary_scene_tools_can_begin_disconnected(lab, arm):
+    tools = lab.assistant.registry.tools
+    assert tools["sim_try_scene"].connects and tools["sim_put_back"].connects
+    arm.state = State.DISCONNECTED
+    for name in ("sim_try_scene", "sim_put_back"):
+        assert lab.assistant._permission_is_missing(tools[name])
 
 
 def test_an_ai_app_is_not_made_to_wait(lab, arm):

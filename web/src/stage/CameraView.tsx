@@ -23,7 +23,7 @@ function missing(status: PanelStatus, name: string, never: string | null): strin
   return status.worker_stale || (status.camera.preview_stale && !status.sim) ? text.camera.waiting : "";
 }
 
-function LivePicture({ name, large }: { name: string; large: boolean }) {
+export function LivePicture({ name, large }: { name: string; large: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
