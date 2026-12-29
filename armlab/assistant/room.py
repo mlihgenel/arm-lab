@@ -133,7 +133,7 @@ class Settings:
 
 def read_settings(file: Path) -> Settings:
     try:
-        return Settings().changed(json.loads(file.read_text(encoding="utf-8")))
+        return Settings().changed(json.loads(oscompat.read_text(file)))
     except FileNotFoundError:
         pass
     except (OSError, ValueError, TypeError, AttributeError) as exc:

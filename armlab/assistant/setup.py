@@ -70,7 +70,7 @@ def api_key() -> str | None:
     if key := os.environ.get(VARIABLE, "").strip():
         return key
     try:
-        return key_file().read_text(encoding="utf-8").strip() or None
+        return oscompat.read_text(key_file()).strip() or None
     except (OSError, UnicodeDecodeError):
         return None
 

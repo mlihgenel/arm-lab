@@ -213,7 +213,7 @@ class Experiments:
     def get(self, name: str) -> Experiment:
         """KeyError: there is none. ValueError: its file is damaged."""
         try:
-            data = json.loads(self._file(name).read_text(encoding="utf-8"))
+            data = json.loads(oscompat.read_text(self._file(name)))
         except FileNotFoundError:
             raise KeyError(name) from None
         one = Experiment.model_validate(data)

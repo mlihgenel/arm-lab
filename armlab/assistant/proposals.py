@@ -271,7 +271,7 @@ class Proposals:
     def _read(self) -> tuple[list[Proposal], bool]:
         """Oldest first, and whether the file is damaged. An OSError goes to the caller."""
         try:
-            text = self.file.read_bytes().decode("utf-8")
+            text = oscompat.read_text(self.file)
             rows = json.loads(text)["proposals"]
             return [Proposal.model_validate_json(json.dumps(row)) for row in rows], False
         except FileNotFoundError:

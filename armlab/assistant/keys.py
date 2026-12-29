@@ -145,7 +145,7 @@ class KeyStore:
         now may hold keys, and must not be replaced by one without them."""
         damaged = False
         try:
-            text = self.file.read_bytes().decode("utf-8")
+            text = oscompat.read_text(self.file)
             keys = dict(_key(row) for row in json.loads(text)["keys"])
         except FileNotFoundError:
             keys = {}

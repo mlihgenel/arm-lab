@@ -379,6 +379,22 @@ def raise_open_file_limit(target: int = 65536) -> int | None:
         return None
 
 
+def read_text(path: Path, attempts: int = 20, delay_s: float = 0.05) -> str:
+    """The whole file, also while another thread replaces it.
+
+    Windows refuses to open it at that moment with PermissionError; on POSIX that error is a
+    matter of rights, and a second try would not help.
+    """
+    for attempt in range(attempts):
+        try:
+            return path.read_bytes().decode("utf-8")
+        except PermissionError:
+            if not WINDOWS or attempt == attempts - 1:
+                raise
+            time.sleep(delay_s)
+    raise ValueError("attempts must be at least 1")
+
+
 def flush_to_disk(path: Path) -> None:
     """``fsync`` a file or (POSIX) a directory, so it survives a power cut."""
     is_dir = path.is_dir()

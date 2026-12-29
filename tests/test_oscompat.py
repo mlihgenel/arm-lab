@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -193,3 +194,70 @@ def test_the_open_file_limit_is_lifted_towards_the_hard_limit(monkeypatch):
     calls.clear()
     monkeypatch.setattr(resource, "getrlimit", lambda what: (70000, resource.RLIM_INFINITY))
     assert oscompat.raise_open_file_limit() == 70000 and calls == []
+
+
+def _refused_at_first(monkeypatch, times: int) -> list[object]:
+    """The next reads of a file are refused, as on Windows while another thread replaces it."""
+    read, refused = Path.read_bytes, []
+
+    def read_bytes(path):
+        if len(refused) < times:
+            refused.append(path)
+            raise PermissionError(13, "Permission denied")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(oscompat.time, "sleep", lambda seconds: None)
+    return refused
+
+
+def test_a_file_that_is_being_replaced_on_windows_is_read_a_moment_later(tmp_path, monkeypatch):
+    file = tmp_path / "a.json"
+    file.write_text("küp", encoding="utf-8")
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    refused = _refused_at_first(monkeypatch, 3)
+    assert oscompat.read_text(file) == "küp" and len(refused) == 3
+    refused = _refused_at_first(monkeypatch, 1000)
+    with pytest.raises(PermissionError):  # it does not wait for ever
+        oscompat.read_text(file)
+    monkeypatch.setattr(oscompat, "WINDOWS", False)
+    refused = _refused_at_first(monkeypatch, 1000)
+    with pytest.raises(PermissionError):  # elsewhere it is a matter of rights
+        oscompat.read_text(file)
+    assert len(refused) == 1
+
+
+def test_what_the_assistant_keeps_is_read_also_while_windows_replaces_it(tmp_path, monkeypatch):
+    from armlab.assistant import experiments, keys, proposals, room, scenes, setup
+
+    monkeypatch.setenv("ARMLAB_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ARMLAB_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.delenv(setup.VARIABLE, raising=False)
+    lab = experiments.Experiments(tmp_path / "experiments")
+    made = lab.plan(
+        goal="x",
+        scene=experiments.Scene(name="desk", scene_id="s1", gripper_turn=0),
+        measure=experiments.Measure(places=20, wanted=16),
+        limits=experiments.Limits(),
+        by="x",
+    )
+    _, secret = keys.KeyStore(tmp_path / "keys.json").make("Claude", "look")
+    setup.save_key("sk-ant-none")
+    settings = tmp_path / "chat.json"
+    settings.write_text('{"monthly_usd": 7}', encoding="utf-8")
+    (tmp_path / scenes.MADE).write_text('{"desk": {"by": "k", "revision": "r"}}', encoding="utf-8")
+    box = tmp_path / "proposals.json"
+    box.write_text('{"proposals": []}', encoding="utf-8")
+    monkeypatch.setattr(oscompat, "WINDOWS", True)
+    reads = {
+        "experiment": lambda: lab.current().id == made.id,
+        "keys": lambda: keys.KeyStore(tmp_path / "keys.json").find(secret) is not None,
+        "key of the provider": lambda: setup.api_key() == "sk-ant-none",
+        "settings": lambda: room.read_settings(settings).monthly_usd == 7,
+        "scenes": lambda: scenes.MadeBy(tmp_path)._read() != {},
+        "suggestions": lambda: proposals.Proposals(box, list)._read() == ([], False),
+    }
+    for name, kept in reads.items():
+        refused = _refused_at_first(monkeypatch, 2)
+        assert kept(), name
+        assert len(refused) == 2, name

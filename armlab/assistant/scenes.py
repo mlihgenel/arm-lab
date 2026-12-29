@@ -132,7 +132,7 @@ class MadeBy:
 
     def _read(self) -> dict[str, dict[str, str]]:
         try:
-            found = json.loads(self._file().read_text(encoding="utf-8"))
+            found = json.loads(oscompat.read_text(self._file()))
         except (OSError, ValueError, RecursionError):
             return {}
         rows = found.items() if isinstance(found, dict) else ()
