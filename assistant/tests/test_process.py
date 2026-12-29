@@ -25,7 +25,7 @@ TOOLS = [
             "type": "object",
         },
     }
-    for name in ("scene_list", "arm_status", "slow", "picture", "refused")
+    for name in ("scene_list", "arm_status", "slow", "picture", "photo", "refused")
 ]
 PRICES = {"input": 4.0, "cache_read": 0.2, "cache_write": 5.0, "output": 20.0}
 PIXEL = base64.b64encode(b"\xff\xd8 a picture").decode()
@@ -50,6 +50,9 @@ class Agent(BaseHTTPRequestHandler):
         reply = {"ok": True, "result": {"tool": name, "text": "ğ"}, "link": None, "images": []}
         if name == "picture":
             reply["images"] = [{"mime": "image/jpeg", "data": PIXEL, "label": "First"}]
+        if name == "photo":
+            data = base64.b64encode(self.server.photo).decode()
+            reply["images"] = [{"mime": "image/jpeg", "data": data, "label": "x"}] * 8
         if name == "refused":
             reply = {"ok": False, "error": "Ask the person first."}
         data = json.dumps(reply).encode()
@@ -443,3 +446,50 @@ def test_it_connects_only_to_the_provider_and_the_agent(provider, agent, tmp_pat
     places = set(seen.read_text().split("\n")) - {"", "name 127.0.0.1", "name b'127.0.0.1'"}
     ports = (provider.server_port, agent.server_port)
     assert places == {f"127.0.0.1:{port}" for port in ports}
+
+
+def jpeg(width, height, size=20_000):
+    """Its head, with a thumbnail of another size before it, and something to fill it up."""
+    frame = b"\x08" + height.to_bytes(2) + width.to_bytes(2) + bytes(10)
+    small = b"\xff\xd8\xff\xc0" + b"\x00\x11\x08\xff\xff\xff\xff" + bytes(10)
+    parts = [(0xE1, small), (0xDB, bytes(65)), (0xC4, bytes(65)), (0xC2, frame)]
+    head = b"".join(
+        b"\xff" + bytes([kind]) + (len(part) + 2).to_bytes(2) + part for kind, part in parts
+    )
+    return (b"\xff\xd8" + head).ljust(size, b"\0")
+
+
+def png(width, height, size=20_000):
+    head = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + width.to_bytes(4) + height.to_bytes(4)
+    return head.ljust(size, b"\0")
+
+
+@pytest.mark.parametrize(
+    ("photo", "tokens"),
+    [
+        (jpeg(512, 384), 19 * 14),
+        (jpeg(513, 28), 19 * 1),
+        (png(512, 384), 19 * 14),
+        (jpeg(8000, 8000), 4784),
+        (b"\xff\xd8 broken".ljust(20_000, b"x"), 4784),
+        (b"\xff\xd8\xff\xe1\x00\x00".ljust(20_000, b"\0"), 4784),
+        (b"GIF89a".ljust(20_000, b"x"), 4784),
+    ],
+)
+def test_pictures_are_paid_for_by_their_size_and_not_by_their_bytes(
+    assistant, agent, photo, tokens
+):
+    """Eight small ones cost half a cent: as text they would put more than 30 cents aside."""
+    agent.photo = photo
+    seen = [line for line in assistant.ask("TOOL photo") if line["type"] == "reserve"]
+    before, after = (line["usd"] for line in seen)
+    pictures = 8 * tokens * PRICES["cache_write"] / 1e6
+    assert pictures <= after - before < pictures + 0.01
+
+
+def test_what_only_looks_like_a_picture_is_paid_for_as_text(assistant, agent):
+    """The model writes the arguments of a tool: nothing that it writes makes a request cheaper."""
+    asked = {"source": {"type": "base64", "data": "A" * 20_000}, "type": "image"}
+    lines = assistant.ask(f"TOOL look {json.dumps({'x': asked, 'content': [asked]})}")
+    before, after = (line["usd"] for line in lines if line["type"] == "reserve")
+    assert after - before >= 40_000 / 2 * PRICES["cache_write"] / 1e6
