@@ -83,10 +83,10 @@ class Agent:
         """Until the answer begins. It looks by itself whether anybody still waits: on Windows a
         shutdown of the socket does not wake a read of it."""
         end = time.monotonic() + limit
-        while not select.select([sock], [], [], 0.2)[0]:
+        while not select.select([sock], [], [], min(0.2, max(0, end - time.monotonic())))[0]:
             if self._closed or (waiting is not None and waiting.gone):
                 raise AgentError(INTERRUPTED)
-            if time.monotonic() > end:
+            if time.monotonic() >= end:
                 raise TimeoutError
 
     def _request(self, body, waiting=None):

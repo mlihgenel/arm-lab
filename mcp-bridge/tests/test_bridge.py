@@ -233,7 +233,7 @@ async def test_answer_interrupted(monkeypatch, disconnect):
         monkeypatch.setenv("ARMLAB_KEY", KEY)
         monkeypatch.setattr(client, "ANSWER_TIMEOUT", 0.05, raising=False)
         server.disconnect = disconnect
-        server.delay = 0.2
+        server.delay = 0.15  # shorter than the client sleeps between two looks
         with pytest.raises(client.AgentError, match="look before you repeat it"):
             await client.Agent().call("sample", {})
 
