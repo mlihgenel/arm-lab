@@ -48,6 +48,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Simulated objects no longer sink into or pass under the table when pressed, flex in the gripper, or keep rolling from a light touch.
 - When an AI app moved the simulated arm, the camera on the gripper could rub against the shoulder on the way. Such ways are no longer taken.
 - On a Linux computer without a screen, such as a Raspberry Pi or a Jetson over SSH, the cameras of the simulation ended the simulated arm. They are drawn without a window there now, through EGL.
+- `armlab doctor --sim` and `armlab sim generate` work on a computer without arms too, as `armlab start --sim` does. They asked for a device file.
 - A setup page that was loaded again could go on saying "No port yet" until it was loaded once more.
 - Right after the setup of the arms, **Home** could say for up to 30 seconds that the models could not be read, or that nothing is recorded. **Home** and **Datasets** now ask once the change of the device is over.
 

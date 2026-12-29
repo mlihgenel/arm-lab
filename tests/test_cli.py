@@ -78,6 +78,13 @@ def test_doctor_mock_passes_and_missing_device_fails(cfg, capsys):
     assert "armlab setup" in capsys.readouterr().out
 
 
+def test_doctor_checks_the_simulated_arm_of_a_computer_without_arms(cfg, monkeypatch):
+    """`armlab start --sim` runs there too, without a device file."""
+    monkeypatch.setattr("armlab.config.sim_available", lambda: True)
+    checks = {c.id: c for c in doctor.collect(None, sim=True)}
+    assert checks["device_file"].status == "ok" and "sim" in checks["device_file"].detail
+
+
 def test_doctor_json_is_structured_and_matches_the_exit_code(cfg, capsys):
     assert doctor.run(argparse.Namespace(device="mock", json=True)) == 0
     data = json.loads(capsys.readouterr().out)  # nothing else is printed
