@@ -58,6 +58,11 @@ NO_REST = "This arm has no rest pose yet. A person saves one on the Operate page
 NOT_KNOWN = "Something else changed the arm or the table right after. Look at sim_scene_now."
 ONE = "Another movement was asked for and is not finished. Wait for its answer first."
 SLOW = "The arm did not finish in time, so it was stopped. Look at arm_status."
+IN_THE_WAY = (
+    "The arm did not get to where this model starts: something on the table may be in its way. "
+    "sim_reset puts the objects in new places. Then run the model again."
+)
+ARRIVED_S = 1.0  # until the status shows it
 SILENT = "The control loop does not answer. A person has to look at the arm."
 CHANGED = assisted.CHANGED
 ASK = "Tell the person how it ended, and ask before you move the arm again."
@@ -575,6 +580,22 @@ class Moves:
                 result.update(await self._in_place(moving))
             return Answer(result, LINK, note=f"{args.dataset}, {args.episode}: {end.how}")
 
+    async def _turn_for(self, moving: Try, model: str) -> dict[str, Any]:
+        """The camera sits on the gripper: turned otherwise than in the training, the model sees
+        everything turned and misses."""
+
+        def learned() -> int | None:
+            run = modelload.trained().get(model)
+            return None if run is None else modelload.gripper_turn(run, self._runtime.datasets())
+
+        wanted = await self._off(learned)
+        before = self._runtime.snapshot().sim_gripper_turn
+        if wanted is None or before is None or wanted == before:
+            return {}
+        await moving.ask(C.SIM_GRIPPER, uuid.uuid4().hex, turn=wanted)
+        await moving.until(lambda s: s.sim_gripper_turn == wanted, ACCEPT_S, SILENT)
+        return {"gripper_turned": {"from": before, "to": wanted}}
+
     async def run_model(self, args: RunModel) -> Answer:
         async with self._begin(environment=args.scene == "own") as moving:
             jobs = self._jobs
@@ -582,9 +603,9 @@ class Moves:
                 raise ToolError("This arm-lab cannot run models.")
             if args.scene == "own":
 
-                def own_scene() -> tuple[str | None, bool | None]:
+                def own_scene() -> modelload.Learned:
                     if args.model == policymodels.PRACTICE:
-                        return None, None
+                        return modelload.Learned()
                     run = modelload.trained()[args.model]
                     found = modelload.here(run)
                     if found is None:
@@ -594,12 +615,12 @@ class Moves:
                             raise ToolError(problems[0])
                     return modelload.training_scene(run, self._runtime.datasets())
 
-                name, changed = await self._off(own_scene)
-                if name is None:
+                learned = await self._off(own_scene)
+                if learned.scene is None:
                     raise ToolError(
                         "The model's training scene is unknown. Ask which scene to use."
                     )
-                await self._switch(moving, name)
+                await self._switch(moving, learned.scene)
             snap = self._runtime.snapshot()
             if snap.policy.model != args.model or snap.policy.state != "ready":
                 moving.check()
@@ -615,10 +636,12 @@ class Moves:
                 raise ToolError(CHANGED)
             if snap.policy.state != "ready":
                 raise ToolError(f"The model could not be loaded: {snap.policy.message}")
+            turned = await self._turn_for(moving, args.model)
             if not snap.policy.at_start:
                 end = await moving.move(C.POLICY_HOME, HOME_S, model=args.model)
                 if end.how != "done":
                     return Answer({"model": args.model, **_told(end)}, "/#/run", note=end.how)
+                await moving.until(lambda s: s.policy.at_start, ARRIVED_S, IN_THE_WAY)
             end = await moving.move(
                 C.POLICY_START,
                 args.seconds + MORE_S,
@@ -635,7 +658,10 @@ class Moves:
                 "object_in_place": None,
             }
             if args.scene == "own":
-                result.update(scene=name, scene_changed=changed)
+                result.update(
+                    scene=learned.scene, scene_changed=learned.changed, what_changed=learned.what
+                )
+            result.update(turned)
             if end.how == "done":
                 result.update(await self._in_place(moving))
             return Answer(result, "/#/run", note=f"model {args.model}: {end.how}")
@@ -729,7 +755,9 @@ def tools(
             "object is in its place at the end. The model has to be downloaded already. One run "
             "says little: this is no evaluation. Use scene=own to select its known training scene "
             "and connect before running. A null scene_changed means the scene identities "
-            "could not be compared.",
+            "could not be compared; what_changed says whether the table changed or only the "
+            "physics. The gripper is first turned as in the training when that is known; "
+            "gripper_turned says so: tell the person.",
             RunModel,
             moves.run_model,
             connects=True,

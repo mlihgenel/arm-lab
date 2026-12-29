@@ -855,7 +855,7 @@ episodes where it missed."*
 
 1. Run `armlab assistant setup` on the computer where arm-lab runs. It installs the assistant and asks for
    an API key of [Anthropic](https://platform.claude.com/), which costs money by use. The key stays on that
-   computer; the panel never shows it or asks for it.
+   computer; the panel never shows it or asks for it. `armlab assistant setup --new-key` replaces it.
 2. Open **Operate**. The box at the bottom stays under both tabs. With the panel hidden, one line at the
    bottom right opens it again.
 
@@ -967,6 +967,8 @@ with a **Stop** beside it.
   the scene where it was trained, when the training scene is known. For example, ask it to "pick my best
   downloaded model and run it in its own scene". It connects without a physical leader; a person can add the leader
   later. Only a person releases a connected physical leader.
+- Before a model runs, the gripper is turned as it was in the model's training, when that is known: its
+  camera turns with it. The app says when it turned it.
 - **You go first.** It begins only when the arm does nothing else. After you press
   **Stop** it has to wait 20 seconds and to ask you.
 - What it began before you switched it off does not go on when you switch it on again.

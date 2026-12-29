@@ -319,6 +319,27 @@ def test_post_evaluations_exam_queues_job_and_validates_inputs(lab, monkeypatch)
     assert 1.0 <= record["params"]["seconds"] <= 60.0
 
 
+def test_an_exam_turns_the_gripper_as_the_models_learned(lab, monkeypatch):  # noqa: F811
+    from armlab.jobs import sim_exam
+
+    monkeypatch.setattr(sim_exam, "unavailable", lambda: None)
+    monkeypatch.setattr(lab.jobs, "_spawn", lambda *_: None)
+    m1, m2, m3, m4 = "111111111111", "222222222222", "333333333333", "444444444444"
+    for run_id, turn in ((m1, 270), (m2, 270), (m3, 90), (m4, None)):
+        _install_trained(run_id)
+        policymodels.write(run_id, {**policymodels.read(run_id), "gripper_turn": turn})
+
+    def turn(*models):
+        answer = lab.client.post("/api/evaluations/exam", json={"models": models, "scene": "cube"})
+        assert answer.status_code == 202, answer.text
+        return lab.jobs.store.get(answer.json()["id"])["params"]["gripper_turn"]
+
+    assert turn(m1) == turn(m1, m2) == turn(m1, m4) == 270
+    assert turn(m4) == 0  # nobody knows: as it is on the Operate page
+    answer = lab.client.post("/api/evaluations/exam", json={"models": [m1, m3], "scene": "cube"})
+    assert answer.status_code == 409 and "one at a time" in answer.json()["error"]
+
+
 def test_exam_default_seconds_and_get_returns_areas(lab, tmp_path, monkeypatch):  # noqa: F811
     import json
 

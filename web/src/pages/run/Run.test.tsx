@@ -57,6 +57,27 @@ const button = (name: string) => dock().getByRole("button", { name }) as HTMLBut
 const ready = policy({ at_start: true });
 const ended = policy({ attempt: "t1", attempt_end: "time", attempt_s: 25 });
 
+test("a gripper that is turned otherwise than in the training is said and turned", async () => {
+  models = [{ ...a, gripper_turn: 270 }];
+  await show({ sim: true, sim_scene: "cube", sim_gripper_turn: 0, policy: ready });
+  expect(screen.getByText(/learned with the gripper turned 270°, and now it is turned 0°/)).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Turn it to 270°" }));
+  expect(sent).toContain("sim_gripper");
+  expect(args[sent.indexOf("sim_gripper")]).toEqual({ turn: 270 });
+  await become({ sim: true, sim_scene: "cube", sim_gripper_turn: 270, policy: ready });
+  expect(screen.queryByText(/learned with the gripper turned/)).toBeNull();
+});
+
+test.each([
+  ["nobody knows how it was turned", { gripper_turn: null }, { sim: true, sim_scene: "cube", sim_gripper_turn: 90 }],
+  ["an older agent does not say it", {}, { sim: true, sim_scene: "cube", sim_gripper_turn: 90 }],
+  ["it is a real arm", { gripper_turn: 270 }, { sim: false, sim_gripper_turn: null }],
+])("nothing is said about the gripper when %s", async (_, more, over) => {
+  models = [{ ...a, ...more }];
+  await show({ policy: ready, ...over });
+  expect(screen.queryByText(/learned with the gripper turned/)).toBeNull();
+});
+
 const away = { ...a, downloaded: false };
 test.each([
   ["Download", away, { state: "DISCONNECTED" }, "aaa/download", {}],

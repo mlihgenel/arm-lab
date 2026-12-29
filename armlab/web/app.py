@@ -1138,6 +1138,13 @@ def _arm_kind(device: DeviceConfig) -> str:
     return "sim" if device.is_sim else "mock" if device.is_mock else "real"
 
 
+def _datasets_or_none(runtime: AgentRuntime) -> list[dict]:
+    try:
+        return runtime.datasets()
+    except (RuntimeConflict, RuntimeError, OSError):
+        return []
+
+
 def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> None:
     """Trained models that this arm can run. Only the control thread moves the arm: these routes
     fetch a model, hand its process to the worker, and note how a try went."""
@@ -1169,6 +1176,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
         with runtime.operation() as worker:
             device = worker.device
         rows, pulled = [], downloads()
+        sets = _datasets_or_none(runtime) if device.is_sim else []
         for run_id, run in modelload.trained().items():
             found, job = modelload.here(run), pulled.get(run_id)
             problems = policymodels.device_problems(found, device) if found else []
@@ -1181,6 +1189,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "downloaded": found is not None,
                     "problem": problems[0] if problems else None,
                     "calibration_known": not found or found["calibration"] is not None,
+                    "gripper_turn": modelload.gripper_turn(run, sets) if found else None,
                     "job": job
                     and {
                         **{k: job.get(k) for k in ("id", "state", "progress")},
@@ -1199,6 +1208,7 @@ def _add_model_routes(app: FastAPI, runtime: AgentRuntime, jobs: JobManager) -> 
                     "downloaded": True,
                     "problem": None,
                     "calibration_known": True,
+                    "gripper_turn": None,
                     "job": None,
                     "tries": policymodels.tries(policymodels.PRACTICE),
                 }

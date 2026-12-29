@@ -153,6 +153,26 @@ def test_the_list_says_when_the_calibration_is_not_known(lab, monkeypatch):
     assert rows(lab)[DEMO]["calibration_known"] is True  # it has no recordings
 
 
+def test_the_list_says_how_the_gripper_was_turned(lab, monkeypatch):
+    trained(monkeypatch)
+    found = {"cameras": {}, "revision": "a" * 40, "calibration": None, "gripper_turn": 270}
+    monkeypatch.setattr(policymodels, "read", lambda run_id: found)
+    assert rows(lab)[RUN]["gripper_turn"] == 270
+    assert rows(lab)[DEMO]["gripper_turn"] is None
+    monkeypatch.setattr(policymodels, "read", lambda run_id: None)
+    assert rows(lab)[RUN]["gripper_turn"] is None  # nothing to run yet
+
+
+def test_without_lerobot_the_model_says_what_is_missing():
+    from armlab import policy_server
+    from armlab.hw.lerobot_compat import INSTALL_HINT
+
+    message = policy_server.why_not_loaded(ModuleNotFoundError("x", name="lerobot.policies"))
+    assert INSTALL_HINT in message and "ModuleNotFoundError" not in message
+    assert policy_server.why_not_loaded(ModuleNotFoundError("x", name="torch")) == message
+    assert policy_server.why_not_loaded(ValueError("bad")) == "ValueError: bad"
+
+
 def test_a_model_is_not_loaded_during_a_recording(lab, monkeypatch):
     monkeypatch.setattr(lab.jobs, "_recording", lambda: "demo")
     answer = lab.client.post(f"/api/models/{DEMO}/load")

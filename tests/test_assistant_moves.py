@@ -580,7 +580,11 @@ def own_model(lab, monkeypatch, scene="pencil", downloaded=True):
     client = scripted(lab, monkeypatch)
     monkeypatch.setattr(modelload, "trained", lambda: {MODEL: {"id": MODEL}})
     monkeypatch.setattr(modelload, "here", lambda run: {"cameras": {}} if downloaded else None)
-    monkeypatch.setattr(modelload, "training_scene", lambda run, rows: (scene, True))
+    monkeypatch.setattr(
+        modelload,
+        "training_scene",
+        lambda run, rows: modelload.Learned(scene, True, modelload.PHYSICS),
+    )
     return client
 
 
@@ -588,7 +592,59 @@ def test_run_model_in_own_scene(lab, monkeypatch):
     own_model(lab, monkeypatch)
     result = lab.result("sim_run_model", model=MODEL, scene="own", seconds=1)
     assert result["scene"] == "pencil" and result["scene_changed"] is True
-    assert result["ended"] == "done"
+    assert result["what_changed"] == modelload.PHYSICS
+    assert result["ended"] == "done" and "gripper_turned" not in result
+
+
+@pytest.mark.parametrize("scene", ["own", "now"])
+def test_a_model_runs_with_the_gripper_turned_as_it_learned(lab, monkeypatch, scene):
+    own_model(lab, monkeypatch)
+    monkeypatch.setattr(modelload, "gripper_turn", lambda run, rows: 270)
+    move, turns = moves.Try.move, []
+
+    async def before(self, kind, within, **args):
+        turns.append(
+            (kind, lab.runtime.snapshot().sim_gripper_turn, lab.worker.follower.gripper_turn)
+        )
+        return await move(self, kind, within, **args)
+
+    monkeypatch.setattr(moves.Try, "move", before)
+    result = lab.result("sim_run_model", model=MODEL, scene=scene, seconds=1)
+    assert result["gripper_turned"] == {"from": 0, "to": 270}
+    assert turns and {turn[1:] for turn in turns} == {(270, 270)}  # before the arm moves at all
+    again = lab.result("sim_run_model", model=MODEL, scene=scene, seconds=1)
+    assert "gripper_turned" not in again
+
+
+def test_something_in_the_way_of_the_start_pose_is_said(lab, monkeypatch):
+    client = own_model(lab, monkeypatch)
+    move = moves.Try.move
+
+    async def blocked(self, kind, within, **args):
+        if kind == C.POLICY_HOME:  # it ends, but the arm did not get there
+            return moves.End("done", None, lab.runtime.snapshot())
+        return await move(self, kind, within, **args)
+
+    monkeypatch.setattr(moves.Try, "move", blocked)
+    said = lab.refused("sim_run_model", model=MODEL, scene="own", seconds=1)
+    assert said == moves.IN_THE_WAY and "sim_reset" in said
+    assert not client.asked
+
+
+def test_the_gripper_is_not_turned_after_a_stop(lab, monkeypatch):
+    client = own_model(lab, monkeypatch)
+    monkeypatch.setattr(modelload, "gripper_turn", lambda run, rows: 270)
+    until = moves.Try.until
+
+    async def stopped(self, ready, seconds, late):
+        snap = await until(self, ready, seconds, late)
+        if late == "The model takes too long to load.":
+            await asyncio.wrap_future(lab.runtime.request_stop("stop"))
+        return snap
+
+    monkeypatch.setattr(moves.Try, "until", stopped)
+    lab.refused("sim_run_model", model=MODEL, scene="own", seconds=1)
+    assert lab.runtime.snapshot().sim_gripper_turn == 0 and not client.asked
 
 
 @pytest.mark.parametrize("scene,downloaded", [(None, True), ("pencil", False)])
@@ -833,7 +889,9 @@ def test_cancel_while_model_is_loading_closes_the_unpublished_model(lab, monkeyp
 
     monkeypatch.setattr(modelload, "trained", lambda: {MODEL: {"id": MODEL, "dataset": "pencil"}})
     monkeypatch.setattr(modelload, "here", lambda run: {"revision": "fixed"})
-    monkeypatch.setattr(modelload, "training_scene", lambda run, rows: ("pencil", False))
+    monkeypatch.setattr(
+        modelload, "training_scene", lambda run, rows: modelload.Learned("pencil", False)
+    )
     monkeypatch.setattr(modelload.policymodels, "device_problems", lambda *args: [])
     monkeypatch.setattr(modelload.policymodels, "runnable", loading)
 

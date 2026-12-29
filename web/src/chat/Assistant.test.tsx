@@ -168,6 +168,11 @@ test("a paid training leads to its price, and nothing starts here", async () => 
   expect(agent.posts).toEqual([]);
 });
 
+test("a refused key is replaced with a command that asks for one", async () => {
+  await open([kept({ how: "key", items: [] })]);
+  expect(screen.getByText("armlab assistant setup --new-key").tagName).toBe("CODE");
+});
+
 test.each([
   [{ how: "provider", error: "money" }, /no credit left/, null], [{ how: "provider", error: "busy" }, /Wait a minute/, "Try again"], [{ how: "provider", error: "down" }, /problem on its side/, "Try again"],
   [{ how: "provider", error: "silent" }, /in time/, "Try again"], [{ how: "provider", error: "unreachable" }, /on the internet/, "Try again"], [{ how: "provider", error: "other" }, /did not accept/, null],
