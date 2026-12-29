@@ -259,14 +259,26 @@ def test_every_page_has_the_icon_of_arm_lab_in_its_tab():
 
 
 def test_the_logo_is_the_same_drawing_everywhere():
-    """The panel draws it from Logo.tsx; the other pages, the README and the icon hold copies."""
+    """The gripper: alone in the panel, in the orange box of the icon, and there beside the name."""
     root = STATIC.parents[2]
     brand = STATIC / "assets/brand"
+    paths = re.compile(r'"(M[^"]+)"')
+
+    def points(drawing):
+        return [float(number) for number in re.findall(r"-?\d+\.?\d*", drawing)]
+
+    icon = (brand / "favicon.svg").read_text(encoding="utf-8")
     logo = (root / "web/src/shell/Logo.tsx").read_text(encoding="utf-8")
     ink, accent = re.findall(r'^const (?:INK|ACCENT) = "(M[^"]+)"', logo, re.M)
+    for panel, copy in zip((ink, accent), paths.findall(icon), strict=True):
+        assert re.sub(r"[^A-Z]", "", panel) == re.sub(r"[^A-Z]", "", copy)
+        # the panel has it where it stood in the older logo, 52.5 to the right and 109 down
+        moved = [n - (109 if i % 2 else 52.5) for i, n in enumerate(points(panel))]
+        assert moved == pytest.approx(points(copy), abs=0.11)
     for theme in ("light", "dark"):
         drawing = (brand / f"logo-{theme}.svg").read_text(encoding="utf-8")
-        assert ink in drawing and accent in drawing
+        assert all(path in drawing for path in paths.findall(icon))
+        assert "<text" not in drawing  # GitHub does not have the font
         assert (root / f"docs/img/logo-{theme}.svg").read_text(encoding="utf-8") == drawing
         assert f"docs/img/logo-{theme}.svg" in (root / "README.md").read_text(encoding="utf-8")
     for file in brand.glob("*.svg"):

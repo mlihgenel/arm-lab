@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **A calmer logo.** The panel shows the gripper alone, and the README and the list of devices show it beside the name.
 - **Built-in simulation scenes updated.** The built-in `cube` and `pencil` scenes now use firmer contact and updated weights, so their `scene_id` changed; new episodes cannot be added to older simulated datasets from those scenes—record a new dataset instead.
 - **arm-lab needs Python 3.12 or 3.13 and LeRobot 0.7.1 or a newer 0.7.** LeRobot 0.4, Python 3.10 and 3.11 are no longer supported; 0.2.0 is the last version for them. After an update in such an environment `armlab` says what to do. Datasets, models, settings and calibration made with 0.2 stay usable. A Jetson with JetPack 6 can use the new versions, with its GPU: see [docs/install.md](docs/install.md#jetson-orin-with-jetpack-6).
 - LeRobot is installed with PyTorch 2.10 or newer: with an older one it does not start.

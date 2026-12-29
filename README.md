@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-    <img src="docs/img/logo-light.svg" alt="arm-lab" width="170">
+    <img src="docs/img/logo-light.svg" alt="arm-lab" width="290">
   </picture>
 </h1>
 
