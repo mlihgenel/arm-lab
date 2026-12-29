@@ -61,20 +61,24 @@ def install_model(run_id: str, *, dataset: str = "cube", steps: int = 10000, dow
         output_revision="rev111111111",
     )
     if downloaded:
-        weights_dir = policymodels.weights(run_id)
-        weights_dir.mkdir(parents=True, exist_ok=True)
-        (weights_dir / "config.json").write_text("{}", encoding="utf-8")
-        policymodels.write(
-            run_id,
-            {
-                "fps": 30,
-                "cameras": {"front": [480, 640]},
-                "start": {j: 0.0 for j in JOINTS},
-                "calibration": None,
-                "revision": "rev111111111",
-                "files": ["config.json"],
-            },
-        )
+        bring_model(run_id)
+
+
+def bring_model(run_id: str):
+    weights_dir = policymodels.weights(run_id)
+    weights_dir.mkdir(parents=True, exist_ok=True)
+    (weights_dir / "config.json").write_text("{}", encoding="utf-8")
+    policymodels.write(
+        run_id,
+        {
+            "fps": 30,
+            "cameras": {"front": [480, 640]},
+            "start": {j: 0.0 for j in JOINTS},
+            "calibration": None,
+            "revision": "rev111111111",
+            "files": ["config.json"],
+        },
+    )
 
 
 @pytest.fixture
