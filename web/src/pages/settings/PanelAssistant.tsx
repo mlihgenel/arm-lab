@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useKeepPage } from "../../chat/panelOpen";
 import { changeChat, readChat, useChat } from "../../state/chat";
 import { usePanel, useSession } from "../../state/panel";
 import { text } from "../../text/en";
@@ -17,6 +18,7 @@ export function PanelAssistant() {
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
   useEffect(() => { if (link === "open") void readChat(); }, [link]);
+  useKeepPage(busy || (typed !== null && now?.setup === "ready" && typed !== String(now.month.limit)));
   if (!now) return null;
   if (now.setup !== "ready") {
     return <Panel title={words.title}><p>{text.chat.setup[now.setup].title}. {text.chat.setup[now.setup].text}</p><div className={css.note}><code>{text.chat.setup.command}</code></div></Panel>;

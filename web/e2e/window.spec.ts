@@ -257,6 +257,15 @@ test("panel_open opens Training only in the sending tab, and refuses while an un
   await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
   await expect(tab1).toHaveURL(/#\/settings\/training$/);
   await expect(win1.getByRole("log").getByRole("link", { name: "Open it" }).last()).toHaveAttribute("href", "#/training/run/bbbbbbbbbbbb");
+
+  await tab1.getByRole("button", { name: "Discard" }).click();
+  await nav(tab1, "settings/assistant");
+  await tab1.getByLabel("Key name").fill("unfinished app name");
+  await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "home"}');
+  await tab1.keyboard.press("Enter");
+  await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(3, { timeout: 20_000 });
+  await expect(tab1).toHaveURL(/#\/settings\/assistant$/);
+  await expect(tab1.getByLabel("Key name")).toHaveValue("unfinished app name");
   expect(problems1).toEqual([]);
   expect(problems2).toEqual([]);
 });

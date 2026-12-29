@@ -19,12 +19,12 @@ import css from "./Window.module.css";
 const words = text.chat;
 const STEP_PX = 24;
 
-function ScenePreview() {
+function ScenePreview({ compact = false }: { compact?: boolean }) {
   const showing = useStatus((status) => status.sim && status.state !== "DISCONNECTED" && Boolean(status.sim_scene_undo || status.assistant.moving), false);
   const camera = useStatus((status) => Object.keys(status.cameras).find((name) => status.cameras[name]?.primary) ?? Object.keys(status.cameras)[0], undefined);
   if (!showing || !camera) return null;
-  return <div className={css.scenePreview}>
-    <div className={css.scenePicture}><LivePicture name={camera} large={false} /></div>
+  return <div className={css.scenePreview} data-compact={compact || undefined}>
+    {!compact && <div className={css.scenePicture}><LivePicture name={camera} large={false} /></div>}
     <a href="#/operate">{text.sim.watchOnOperate}</a>
   </div>;
 }
@@ -68,7 +68,7 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
           <Button size="s" variant="quiet" icon={Minus} className={css.sheetBtn} aria-label={words.window.shrink} title={words.window.shrink} onClick={shrinkAssistant} />
         </header>
         <div className={css.body}><Assistant screen={screen} /></div>
-        {!stage && <ScenePreview />}
+        {!stage && <ScenePreview compact={viewport.h < 640} />}
         <Composer screen={screen} />
         {list && <ChatList onClose={() => setList(false)} />}
       </section>
@@ -159,7 +159,7 @@ export function AssistantWindow({ page, narrow }: { page: Page; narrow: boolean 
         <Button size="s" variant="quiet" icon={X} className={css.icon} aria-label={words.window.dock} title={words.window.dock} onClick={() => dockAssistant(page)} />
       </div>
       <div className={css.body}><Assistant screen={screen} /></div>
-      {!stage && <ScenePreview />}
+      {!stage && <ScenePreview compact={rect.h < 340} />}
       <Composer screen={screen} />
       <span
         className={css.resize}

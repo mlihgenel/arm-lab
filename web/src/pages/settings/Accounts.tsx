@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKeepPage } from "../../chat/panelOpen";
 import { cancelSignIn, loadAccount, signIn, signingIn, signOut, useHub, useReadHub } from "../../state/hub";
 import { text } from "../../text/en";
 import { Button, Dialog, Panel, StatusDot } from "../../ui";
@@ -25,6 +26,7 @@ export function Accounts({ operator }: { operator: boolean }) {
   const [asking, setAsking] = useState<"in" | "out" | null>(null);
   const host = account?.computer ?? words.thisComputer, who = account?.user ?? words.saved;
   const waits = signingIn(login), saved = account?.token_source === "saved";
+  useKeepPage(waits || sending !== null || Boolean(operator && login?.user_code && login.url));
   const free = operator && login !== null && !sending && !waits;
   const why = !login ? "" : !operator ? (waits ? words.elsewhere : text.why.control) : login.sign_in_problem || (account?.token_source && login.sign_out_problem) || "";
   const ended = login?.state === "done" ? (user && words.done(user)) : words.ends[login?.state ?? ""] ?? (login?.state === "failed" ? login.error : "");

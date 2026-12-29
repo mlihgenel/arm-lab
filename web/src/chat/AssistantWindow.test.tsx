@@ -261,6 +261,16 @@ test.each([1366, 390])("a scene change outside Operate has a live camera and wat
   expect(screen.queryByRole("link", { name: "Watch on Operate" })).toBeNull();
 });
 
+test("short mobile sheet collapses live scene preview to the single Watch on Operate link", async () => {
+  setMedia(390, true);
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 450 });
+  setPrefs({ assistantForm: "window" });
+  resetPanel({ sim: true, state: "IDLE", sim_scene: "cube", sim_scene_trying: true, sim_scene_undo: "one", cameras: front });
+  await mount("#/datasets");
+  expect(screen.getByRole("link", { name: "Watch on Operate" })).toHaveAttribute("href", "#/operate");
+  expect(pictures.camera).not.toHaveBeenCalled();
+});
+
 test("live drag stays clamped when viewport shrinks and cancels across 900px, ignoring foreign pointerId", async () => {
   setMedia(1366, false);
   setPrefs({ assistantForm: "window" });

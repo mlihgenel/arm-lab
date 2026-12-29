@@ -14,7 +14,7 @@ Object.assign(renderer, { setPlay: (...how: unknown[]) => { plays.push(how); } }
 let made: unknown = renderer;
 vi.mock("./loadRenderer", () => ({ loadRenderer: async () => made }));
 vi.mock("../api/live", () => ({ live: { joints: () => () => {} } }));
-vi.mock("../state/scene3d", () => ({ useScene3d: () => ({ scene: "cube" }) }));
+vi.mock("../state/scene3d", () => ({ useScene3d: () => ({ scene: "cube" }), useScene3dLoad: () => ({ scene: { scene: "cube" }, failed: false }) }));
 const covered = { left: 400, top: 64, right: 0, bottom: 200 };
 beforeEach(() => { calls.length = plays.length = 0; setPrefs({ sway: null, graphics: "auto" }); made = renderer; resetPanel({ state: "DISCONNECTED" as never }); });
 

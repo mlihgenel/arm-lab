@@ -189,3 +189,50 @@ test("movable body highlight starts its 2 s timer only once the body becomes vis
     expect(changed).toHaveBeenCalled();
   } finally { table.dispose(); vi.useRealTimers(); }
 });
+
+test("mixed static and movable highlights time out independently from when each becomes visible", () => {
+  vi.useFakeTimers();
+  const changed = vi.fn();
+  const table = new Table(scene, changed);
+  try {
+    table.highlight(["bin", "cube"]);
+    const helpers = () => table.marks.children.filter((one): one is BoxHelper => one instanceof BoxHelper);
+    expect(helpers()).toHaveLength(2);
+    expect(helpers().filter((one) => one.visible)).toHaveLength(1);
+
+    // At 2 s, bin clears while hidden cube keeps its helper
+    vi.advanceTimersByTime(2000);
+    expect(helpers()).toHaveLength(1);
+    expect(helpers()[0]!.visible).toBe(false);
+
+    // At 3 s, cube receives its first live pose -> its own 2 s countdown starts now
+    vi.advanceTimersByTime(1000);
+    table.move({ cube: [0.2, 0, 0.02, 1, 0, 0, 0] });
+    expect(helpers()).toHaveLength(1);
+    expect(helpers()[0]!.visible).toBe(true);
+
+    vi.advanceTimersByTime(1900);
+    expect(helpers()).toHaveLength(1);
+    vi.advanceTimersByTime(100);
+    expect(helpers()).toHaveLength(0);
+  } finally { table.dispose(); vi.useRealTimers(); }
+});
+
+test("a hidden highlight that never appears is disposed when the table updates or disposes", () => {
+  const table = new Table(scene);
+  table.highlight(["cube"]);
+  const helper = table.marks.children.find((one): one is BoxHelper => one instanceof BoxHelper)!;
+  const freed = vi.spyOn(helper, "dispose");
+  // Removing the body in update() disposes its hidden outline
+  table.update({ ...scene, bodies: [] });
+  expect(freed).toHaveBeenCalledOnce();
+  expect(table.marks.children.some((one) => one instanceof BoxHelper)).toBe(false);
+
+  // Dispose also cleans up a never-visible outline
+  const table2 = new Table(scene);
+  table2.highlight(["cube"]);
+  const helper2 = table2.marks.children.find((one): one is BoxHelper => one instanceof BoxHelper)!;
+  const freed2 = vi.spyOn(helper2, "dispose");
+  table2.dispose();
+  expect(freed2).toHaveBeenCalledOnce();
+});
