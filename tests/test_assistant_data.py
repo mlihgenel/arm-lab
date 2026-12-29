@@ -174,6 +174,18 @@ def test_episodes_that_do_not_say_where_are_counted_apart(lab):
     assert sum(found["areas"].values()) == 1 and found["not_known"] == 2
 
 
+def test_episodes_of_which_nothing_is_noted_are_not_known_either(lab):
+    root = make_dataset(lab.sets / "made")
+    simulated(root, STARTS)
+    rows = read_sidecar(root)["episodes"]
+    note_in(root, episodes=[rows[0]])
+    found = lab.ask("dataset_places", dataset="made")
+    assert (sum(found["areas"].values()), found["not_known"]) == (1, 2)
+    note_in(root, episodes=[rows[0], rows[0]])  # one episode is counted once
+    found = lab.ask("dataset_places", dataset="made")
+    assert (sum(found["areas"].values()), found["not_known"]) == (1, 2)
+
+
 def test_a_merged_dataset_of_one_scene_has_places_too(lab):
     root = make_dataset(lab.sets / "both")
     simulated(root, STARTS)

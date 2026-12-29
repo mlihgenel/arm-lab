@@ -91,6 +91,10 @@ def _start_area(sim: dict[str, Any]) -> tuple[evaluation.Span, evaluation.Span] 
     return evaluation.scene_start_area(str(sim.get("scene")), scene)
 
 
+def _rows(value: Any) -> list[dict[str, Any]]:
+    return [one for one in value if isinstance(one, dict)] if isinstance(value, list) else []
+
+
 def _point(value: Any) -> tuple[float, float] | None:
     if not isinstance(value, list | tuple) or len(value) != 2:
         return None
@@ -397,15 +401,18 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, merger: MergeCheck) ->
         area = bounds.pop()
         if area is None:
             raise ToolError(NO_PLACES)
-        found, not_known = dict.fromkeys(evaluation.areas(*area), 0), 0
-        rows = side.get("episodes")
-        for episode in rows if isinstance(rows, list) else []:
-            sim = episode.get("sim") if isinstance(episode, dict) else None
-            at = _point(sim.get("start_at") if isinstance(sim, dict) else None)
-            if at is None:
-                not_known += 1
-            elif found:
-                found[evaluation.area_of(at, *area)] += 1
+        found = dict.fromkeys(evaluation.areas(*area), 0)
+        rows = [one for one in _rows(side.get("episodes")) if type(one.get("index")) is int]
+        begins = {
+            one["index"]: _point(sim.get("start_at"))
+            for one in rows
+            for sim in _rows([one.get("sim")])
+        }
+        known = [at for at in begins.values() if at is not None]
+        for at in known if found else []:
+            found[evaluation.area_of(at, *area)] += 1
+        there = row.get("episodes")
+        not_known = max(0, (there if type(there) is int else len(rows)) - len(known))
         answer = {
             "dataset": args.dataset,
             "episodes": row.get("episodes"),

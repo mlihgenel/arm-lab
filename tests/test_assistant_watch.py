@@ -27,7 +27,7 @@ class World:
         self.folder, self.clock = folder, Clock()
         self.jobs, self.chats = Store(folder / "jobs"), Chats(folder / "chats")
         self.runs, self.asked, self.downloads = {}, [], []
-        self.here, self.scores = set(), {}
+        self.here, self.scores, self.tried = set(), {}, 3
         self.restart()
 
     def restart(self):
@@ -40,6 +40,7 @@ class World:
             model_here=lambda run: run["id"] in self.here,
             download=self.download,
             scores=lambda name: self.scores[name],
+            tried=lambda job: self.tried,
             clock=self.clock,
         )
 
@@ -135,7 +136,22 @@ def test_a_step_that_never_began_ends_after_a_while(world):
     assert world.last(one).state == "running"
     world.clock.now += watch.BEGINS_S + 1
     world.watch.jobs()
-    assert (world.last(one).state, world.last(one).made) == ("failed", 0)
+    assert (world.last(one).state, world.last(one).made) == ("failed", None)
+    assert world.lab.get(one).left()["episodes"] == 460  # it may come yet
+
+
+def test_a_job_that_comes_very_late_is_still_a_step(world):
+    one = world.going()
+    n = world.step(one)
+    world.clock.now += watch.BEGINS_S + 1
+    world.watch.jobs()
+    job = world.job(one, n)
+    world.watch.jobs()
+    assert (world.last(one).state, world.last(one).job) == ("running", job["id"])
+    world.ends(job, "done", {"episodes": 38, "tries": 50})
+    world.watch.jobs()
+    assert (world.last(one).state, world.last(one).made) == ("done", 38)
+    assert world.lab.get(one).left()["episodes"] == 462
 
 
 def test_a_job_whose_record_is_gone(world):
@@ -173,7 +189,7 @@ def test_an_exam_that_broke_off_decides_nothing(world, state):
     world.ends(world.job(one, n, "sim_exam"), state, {"round": "r1"})
     world.watch.jobs()
     assert world.last(one).state == "failed" and world.lab.get(one).best is None
-    assert world.last(one).result == {"job": state}
+    assert world.last(one).result == {"job": state, "tried": 3}
 
 
 def test_a_round_that_cannot_be_read(world):
@@ -202,7 +218,33 @@ def test_a_card_that_waits(world):
     assert world.lab.get(one).state == "waiting_person"
     world.chats.decided(chat, "c1", "starting")  # nobody can tell yet whether it was paid
     world.watch.jobs()
+    assert world.lab.get(one).state == "waiting_job"
+    assert world.lab.get(one).left()["trainings"] == 2
+    world.chats.delete(chat)  # and nobody will know from its chat
+    world.watch.jobs()
+    assert world.lab.get(one).left()["trainings"] == 2
+    assert world.last(one).state == "running"
+
+
+def test_what_became_of_a_card_is_known_later(world):
+    one = world.going()
+    chat = card(world, one)
+    world.chats.decided(chat, "c1", "starting")
+    world.watch.jobs()
+    world.chats.decided(chat, "c1", "started", "run1", was="starting")
+    world.watch.jobs()
+    assert (world.last(one).state, world.last(one).training) == ("running", "run1")
+
+
+def test_a_card_that_began_nothing_after_all_waits_again(world):
+    one = world.going()
+    chat = card(world, one)
+    world.chats.decided(chat, "c1", "starting")
+    world.watch.jobs()
+    world.chats.decided(chat, "c1", None, was="starting")
+    world.watch.jobs()
     assert world.lab.get(one).state == "waiting_person"
+    assert world.lab.get(one).left()["trainings"] == 3
 
 
 @pytest.mark.parametrize("outcome", ["declined", "changed"])
@@ -326,3 +368,20 @@ def test_an_experiment_that_is_paused_or_over_still_learns_what_became_of_its_st
     world.watch.jobs()
     assert (world.last(one).state, world.last(one).made) == ("failed", 4)
     assert world.lab.get(one).end == "stopped"
+
+
+def test_after_the_agent_closed_nothing_is_begun_or_noted(world):
+    one = training(world)
+    world.runs["t9"] = {"id": "t9", "state": "done", "output_state": "verified"}
+    refresh = world.watch._refresh
+
+    def closes(run_id):  # Hugging Face answers while the agent ends
+        world.watch.close()
+        return refresh(run_id)
+
+    world.watch._refresh = closes
+    world.watch.trainings()
+    assert world.downloads == [] and world.last(one).state == "running"
+    world.watch.trainings()
+    world.watch.jobs()
+    assert world.asked == ["t9"]

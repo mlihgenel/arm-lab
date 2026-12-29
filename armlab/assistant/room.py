@@ -23,7 +23,7 @@ from typing import Any
 from armlab import oscompat
 from armlab.assistant import instructions, screen, setup, spending
 from armlab.assistant.chats import Chat, Chats, How
-from armlab.assistant.experiments import Experiments, NotNow
+from armlab.assistant.experiments import NONE, Experiments, NotNow
 from armlab.assistant.keys import PANEL_NAME, KeyStore
 from armlab.assistant.process import Process
 from armlab.assistant.registry import FAILED, Card, Changed, Outcome, Registry, ToolError, Unsure
@@ -182,13 +182,15 @@ class Room:
         end_calls: Callable[[], None],
         resolve_about: Callable[[Any], dict[str, Any] | None] | None = None,
         lab: Experiments | None = None,
+        estops: Callable[[], int] = lambda: 0,
     ) -> None:
         self.keys, self.registry = keys, registry
         self.chats, self.ledger = Chats(folder / "chats"), spending.Ledger(folder / "spent.jsonl")
         self._file = folder / "chat.json"
         self.settings = read_settings(self._file)
         self._stops, self._stop_arm, self._end_calls = stops, stop_arm, end_calls
-        self._resolve_about, self._lab = resolve_about, lab
+        self._resolve_about, self._lab, self._estops = resolve_about, lab, estops
+        self._idle_stops = 0  # Stop, while nothing was at work here
         self.turn: Turn | None = None
         self.ended: dict[str, Any] | None = None  # the turn before
         self.changes: dict[str, int] = {}  # by chat: a card was decided, or a turn saved late
@@ -286,6 +288,11 @@ class Room:
             self._busy = False
         return {"stopped": False, "chat": turn.chat, "turn": turn.id}
 
+    def halts(self) -> tuple[int, int]:
+        """How often a person pressed E-STOP, and Stop while no turn went on. The Stop of the arm
+        is not one of them: it also ends Teleop, and an experiment goes on beside that."""
+        return self._estops(), self._idle_stops
+
     @property
     def free(self) -> bool:
         return self.turn is None and not (self._busy or self._closed or self._saving.locked())
@@ -375,6 +382,8 @@ class Room:
     def stop(self) -> None:
         """Only this turn and what it moves. The arm has a Stop of its own."""
         turn, self._stop_soon = self.turn, True
+        if turn is None and not self._busy:
+            self._idle_stops += 1
         if turn is None or turn.stopping:
             return
         turn.stopping = True
@@ -442,11 +451,40 @@ class Room:
             if not await self._is_as_shown(found):
                 await self._decided(chat, found, "changed")
                 raise Refused("changed", CHANGED)
-            await self._press(chat, found)
+            experiment = found["body"].get("experiment")
+            await self._paid(experiment, card)
+            try:
+                await self._press(chat, found)
+            except (Refused, OSError, KeyError):
+                await self._not_paid(experiment, card)
+                raise
             self._tell(chat, card, "starting", None)
             outcome, job = await begin()
             if outcome != "starting":
                 await self._became(chat, found, outcome, job)
+            if outcome is None:
+                await self._not_paid(experiment, card)
+
+    async def _paid(self, experiment: Any, card: str) -> None:
+        """The training is a step that waits, and is within the plan now. Refused: it is not."""
+        if experiment is None:
+            return
+        if self._lab is None:
+            raise Refused("refused", NONE)
+        try:
+            await asyncio.to_thread(self._lab.pay, experiment, card)
+        except NotNow as exc:
+            raise Refused("refused", str(exc)) from None
+        except (KeyError, ValueError):
+            raise Refused("refused", NONE) from None
+
+    async def _not_paid(self, experiment: Any, card: str) -> None:
+        if experiment is None or self._lab is None:
+            return
+        try:
+            await asyncio.to_thread(self._lab.unpaid, experiment, card)
+        except (OSError, KeyError, ValueError) as exc:  # the watch reads the card
+            log.warning("a step was not given back: %s", exc)
 
     @contextlib.asynccontextmanager
     async def _one_press(self, chat: str, card: str) -> AsyncIterator[dict[str, Any]]:
@@ -736,7 +774,7 @@ class Room:
     async def _allow(self, turn: Turn, n: int, usd: float) -> None:
         """Answer whether a request may go, when its cost is on the disk. What a person did
         meanwhile counts: Stop, or a lower limit."""
-        why = "turn" if sum(turn.spent.values()) >= TURN_USD else None
+        why, put_aside = "turn" if sum(turn.spent.values()) >= TURN_USD else None, False
         async with self._paying:
             if why is None:
                 try:
@@ -748,12 +786,18 @@ class Room:
                         why = "stopped"
                     elif not await asyncio.to_thread(self._experiment_pays, turn, name, usd):
                         why = "experiment"
-                    elif self.ledger.month() > self.settings.monthly_usd:
-                        why = "month"
                     else:
-                        turn.spent[n] = usd
-                    if why is not None:
+                        put_aside = True
+                        if self.ledger.month() > self.settings.monthly_usd:
+                            why = "month"
+                        elif not self.goes_on(turn) or self._process is None:
+                            why = "stopped"
+                        else:
+                            turn.spent[n] = usd
+                    if why is not None:  # it surely does not go
                         await asyncio.to_thread(self.ledger.take_back, name)
+                        if put_aside:
+                            await asyncio.to_thread(self._experiment_paid, turn, name, 0)
                 except OSError as exc:  # what is not counted must not go
                     log.warning("what the chat costs could not be noted: %s", exc)
                     why = "disk"
@@ -771,6 +815,11 @@ class Room:
         except (NotNow, KeyError, ValueError):  # a person ended it meanwhile
             return False
 
+    def _experiment_paid(self, turn: Turn, request: str, usd: float) -> None:
+        if turn.experiment is not None and self._lab is not None:
+            with contextlib.suppress(KeyError, ValueError):
+                self._lab.settle(turn.experiment, request, usd)
+
     async def _settle(self, turn: Turn, n: int, usd: float) -> None:
         async with self._paying:
             if n not in turn.spent:
@@ -778,10 +827,7 @@ class Room:
             turn.spent[n] = usd
             try:
                 await asyncio.to_thread(self.ledger.settle, f"{turn.id}-{n}", usd)
-                if turn.experiment is not None and self._lab is not None:
-                    with contextlib.suppress(KeyError, ValueError):
-                        about = (turn.experiment, f"{turn.id}-{n}", usd)
-                        await asyncio.to_thread(self._lab.settle, *about)
+                await asyncio.to_thread(self._experiment_paid, turn, f"{turn.id}-{n}", usd)
             except OSError as exc:  # then the larger one stays
                 log.warning("what the chat did cost could not be noted: %s", exc)
         self._changed()

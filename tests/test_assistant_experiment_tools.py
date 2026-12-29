@@ -365,6 +365,10 @@ def test_only_datasets_of_the_experiment_are_merged_and_under_a_new_name(env, mo
         env.lab.began(one, n, dataset=name)
         env.lab.finish(one, n, "done", made=5)
         env.ends(reply["result"]["job"])
+    n = env.lab.begin(  # what a training was asked for with is not made here
+        one, "training", now=env.lab.get(one).scene, card="c", chat="c", dataset="foreign"
+    ).n
+    env.lab.finish(one, n, "declined")
     refused = env.call("datasets_merge", experiment=one, datasets=["a", "foreign"], name="both")
     assert not refused["ok"] and "foreign" in refused["error"]
     reply = env.call("datasets_merge", experiment=one, datasets=["a", "b"], name="both")

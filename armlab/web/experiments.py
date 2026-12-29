@@ -64,6 +64,14 @@ def add_routes(
     async def experiment(name: str) -> JSONResponse:
         return await answer(lambda: {"experiment": shown(lab.get(name))})
 
+    @app.post("/api/experiments/{name}/put_aside")
+    async def put_aside(name: str) -> JSONResponse:
+        def work() -> dict[str, Any]:
+            lab.put_aside(name)
+            return {}
+
+        return await answer(work)
+
     @app.post("/api/experiments/{name}/{what}")
     async def change_experiment(name: str, what: str) -> JSONResponse:
         does: dict[str, Callable[[str], Experiment]] = {

@@ -3,6 +3,7 @@ where the same form, price and approval as always wait."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -16,12 +17,12 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from armlab import evaluation, oscompat, training
+from armlab import evaluation, modelload, oscompat, training
 from armlab.assistant.data import NO_DATASET, NO_TRAINING, SAME_NAME, UNREADABLE, listed
-from armlab.assistant.experiments import OVER, Experiments, doing
+from armlab.assistant.experiments import OVER, Experiments, Scene, doing
 from armlab.assistant.registry import Answer, Card, Tool, ToolError, caller
 from armlab.jobs import _file_lock, mask_paths
-from armlab.policymodels import recorded_turn
+from armlab.policymodels import known_turn, recorded_sims
 from armlab.recording import read_sidecar
 
 if TYPE_CHECKING:
@@ -40,6 +41,10 @@ NEXT = "Nothing has begun. A person finds it on Home and under Training, and dec
 LABELS_NEXT = (
     "A person finds the suggestions on Home, under Training and on the episodes themselves, "
     "and decides."
+)
+OTHER_TABLE = (
+    "These episodes are of another scene than this experiment, or the scene was changed since. "
+    "Its tests would not be about what a model of them learned."
 )
 OTHER_TURN = (
     "The gripper was turned otherwise in these episodes than in this experiment. A model of them "
@@ -294,14 +299,22 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
     def told(row: Proposal, about: str) -> Answer:
         return Answer({"suggested": True, "next": NEXT}, link(row), note=about)
 
-    def turn_of(dataset_id: str | None) -> int | None:
-        """How the gripper was turned in these episodes, when that is known."""
-        if dataset_id is None:
-            return None
-        try:
-            return recorded_turn(read_sidecar(box.runtime.dataset_path(dataset_id)))
-        except (OSError, ValueError, RuntimeError):
-            return None
+    def fits(fields: dict[str, Any], scene: Scene) -> None:
+        """What the model learns from is of the table that its tests are on, as far as anybody
+        noted that. ToolError: it is not."""
+        sims, turns = [], []
+        with contextlib.suppress(OSError, ValueError, RuntimeError):
+            if fields["dataset_id"] is not None:
+                sims = recorded_sims(read_sidecar(box.runtime.dataset_path(fields["dataset_id"])))
+        turns += [known_turn(sim.get("gripper_turn")) for sim in sims]
+        if fields["continue_from"] is not None:
+            with contextlib.suppress(OSError, ValueError, RuntimeError):
+                run = _model_run(fields["continue_from"])
+                turns.append(run and modelload.gripper_turn(run, box.runtime.datasets()))
+        if any(sim.get("scene_id") not in (None, scene.scene_id) for sim in sims):
+            raise ToolError(OTHER_TABLE)
+        if any(turn not in (None, scene.gripper_turn) for turn in turns):
+            raise ToolError(OTHER_TURN)
 
     def training_fields(args: SuggestTraining) -> dict[str, Any]:
         if args.dataset is None and args.continue_from is None:
@@ -332,9 +345,7 @@ def tools(box: Proposals, lab: Experiments | None = None) -> list[Tool]:
             with doing(lab, args.experiment, "training") as step:  # is it there?
                 if step.one.end is not None:
                     raise ToolError(OVER)
-                turn = turn_of(fields["dataset_id"])
-                if turn not in (None, step.one.scene.gripper_turn):
-                    raise ToolError(OTHER_TURN)
+                fits(fields, step.one.scene)
         return Card("training", f"Train {what}", body)
 
     def training_(args: SuggestTraining) -> Answer:

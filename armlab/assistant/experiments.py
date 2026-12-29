@@ -7,6 +7,7 @@ two that come at once never pass a limit together."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -40,7 +41,7 @@ Kind = Literal["episodes", "merge", "training", "exam", "final_exam"]
 StepState = Literal["asked", "running", "done", "failed", "declined"]
 Over = Literal["done", "failed", "declined"]
 State = Literal["planned", "working", "waiting_job", "waiting_person", "paused", "ended"]
-Pause = Literal["stopped", "limit", "errors", "scene", "provider", "idle"]
+Pause = Literal["stopped", "estop", "limit", "errors", "scene", "provider", "idle"]
 End = Literal["reached", "not_reached", "stopped"]
 Words = Annotated[str, Field(max_length=500)]
 _SCORES = TypeAdapter(dict[str, tuple[int, int]])  # model: worked, of how many places
@@ -51,6 +52,8 @@ OVER = "This experiment is over. Suggest a new one to go on."
 ONE = "There is an experiment already, and only one at a time. A person ends it in the panel."
 CARD = "A training of this experiment waits for the person already."
 LATE = "The time of this experiment is over. A person decides in the panel how it goes on."
+DAMAGED = "The record of an experiment is damaged. A person puts it aside in the panel first."
+NO_STEP = "This card is no step of its experiment that waits. Ask the assistant for it again."
 LAST = "The last exam of this experiment began: nothing else is tried in it."
 NO_MODEL = "This experiment has no model yet that an exam found to be the best one."
 NONE = "There is no such experiment. experiment_read names the one that goes on."
@@ -93,13 +96,13 @@ class Limits(_Strict):
 
 
 class Step(_Strict):
-    n: int
+    n: int = Field(ge=1)
     kind: Kind
     state: StepState
     began_at: float
     ended_at: float | None = None
-    episodes: int | None = None  # put aside
-    made: int | None = None
+    episodes: int | None = Field(None, ge=0)  # put aside
+    made: int | None = Field(None, ge=0)
     card: str | None = None
     chat: str | None = None  # where the card is
     job: str | None = None
@@ -135,16 +138,22 @@ class Experiment(_Strict):
     ended_at: float | None = None
     end: End | None = None
     paused: Pause | None = None
-    looked: int = 0  # the last step that a person let it go on after
+    looked: int = Field(0, ge=0)  # the last step that a person let it go on after
     steps: list[Step] = Field(default_factory=list)
     notes: list[Note] = Field(default_factory=list)
     best: Best | None = None
     events: list[str] = Field(default_factory=list)  # that the app has not heard of
-    wakes: int = 0  # that did not come to their end, in a row
+    wakes: int = Field(0, ge=0)  # that did not come to their end, in a row
     wake_at: float | None = None  # not before
     reminded: bool = False
-    paid: float = 0  # dollars, of requests that were answered
-    held: dict[str, float] = Field(default_factory=dict)  # the most that the others can cost
+    paid: float = Field(0, ge=0)  # dollars, of requests that were answered
+    held: dict[str, Annotated[float, Field(ge=0)]] = Field(default_factory=dict)  # of the others
+
+    @model_validator(mode="after")
+    def _each_step_once(self) -> Experiment:
+        if len({step.n for step in self.steps}) < len(self.steps):
+            raise ValueError("two steps of one number")
+        return self
 
     @property
     def state(self) -> State:
@@ -176,6 +185,13 @@ class Experiment(_Strict):
         }
 
 
+def _was_tried(last: Step) -> bool:
+    """Whether anybody may have seen a part of this last exam: then there is no other one."""
+    if last.state == "failed":
+        return (last.result or {}).get("tried") != 0
+    return last.state != "declined"
+
+
 class Experiments:
     def __init__(self, folder: Path, clock: Callable[[], float] = time.time) -> None:
         self.folder, self._clock = folder, clock
@@ -189,7 +205,10 @@ class Experiments:
             data = json.loads(self._file(name).read_text(encoding="utf-8"))
         except FileNotFoundError:
             raise KeyError(name) from None
-        return Experiment.model_validate(data)
+        one = Experiment.model_validate(data)
+        if one.id != name:
+            raise ValueError("the record of another experiment")
+        return one
 
     def all(self) -> tuple[list[Experiment], list[str]]:
         """Newest first, and the ids of those that cannot be read."""
@@ -234,13 +253,27 @@ class Experiments:
         """For good; also a plan that is not wanted. What runs already is not touched here."""
         return self._over(name, "stopped")
 
+    def put_aside(self, name: str) -> None:
+        """A record that cannot be read, so that a new experiment can begin. The file stays."""
+        with self._alone():
+            try:
+                self.get(name)
+            except (ValueError, RecursionError):
+                file = self._file(name)
+                file.replace(file.with_suffix(f".{int(self._clock())}.damaged"))
+                return
+        raise NotNow("This record can be read. End the experiment instead.")
+
     # ------------------------------------------------------------------ for the code around it
 
     def plan(
         self, *, goal: str, scene: Scene, measure: Measure, limits: Limits, by: str
     ) -> Experiment:
         with self._alone():
-            waiting = [row for row in self.all()[0] if row.end is None]
+            rows, broken = self.all()
+            if broken:  # nobody can tell whether it goes on
+                raise NotNow(DAMAGED)
+            waiting = [row for row in rows if row.end is None]
             if any(row.started_at is not None for row in waiting):
                 raise NotNow(ONE)
             made = Experiment(
@@ -266,6 +299,13 @@ class Experiments:
             one.paused = one.paused or why
         return one
 
+    def halt(self, why: Pause) -> None:
+        """A person stopped everything while no app was at work."""
+        one = self.current()
+        if one is not None and one.started_at is not None:
+            with contextlib.suppress(NotNow):  # it ended just now
+                self.pause(one.id, why)
+
     def give_up(self, name: str) -> Experiment:
         """The app sees no way on."""
         return self._over(name, "not_reached")
@@ -289,8 +329,7 @@ class Experiments:
         pause: tuple[Pause, str] | None = None
         with self._change(name) as one:
             self._may_go_on(one)
-            assert one.started_at is not None
-            if self._clock() - one.started_at > one.limits.days * DAY_S:
+            if self._is_late(one):
                 pause = "limit", LATE
             elif now != one.scene:
                 pause = "scene", OTHER_SCENE
@@ -327,6 +366,35 @@ class Experiments:
             for key, value in links.items():
                 setattr(step, key, value)
 
+    def pay(self, name: str, card: str) -> None:
+        """Just before the training of this card is paid for. From here on it counts as begun,
+        until ``unpaid`` says that it surely was not. NotNow: it must not begin."""
+        late = False
+        with self._change(name) as one:
+            self._may_go_on(one)
+            step = next((s for s in one.steps if s.card == card and s.state == "asked"), None)
+            if step is None or step.kind != "training":
+                raise NotNow(NO_STEP)
+            if late := self._is_late(one):
+                one.paused = "limit"
+            else:
+                step.state = "running"
+        if late:
+            raise NotNow(LATE)
+
+    def unpaid(self, name: str, card: str) -> None:
+        with self._change(name) as one:
+            for step in one.steps:
+                if step.card == card and step.state == "running" and step.training is None:
+                    step.state = "asked"
+
+    def revive(self, name: str, n: int, job: str) -> None:
+        """The job of a step that was given up is there after all."""
+        with self._change(name) as one:
+            step = self._step(one, n)
+            if step.state == "failed" and step.job is None:
+                step.state, step.job, step.ended_at, step.result = "running", job, None, None
+
     def drop(self, name: str, n: int) -> None:
         """Its work could not even be asked for: as if it had not been tried."""
         with self._change(name) as one:
@@ -362,10 +430,9 @@ class Experiments:
 
     def to_wake(self) -> str | None:
         """An experiment with something to tell. ``waking`` decides whether it is time."""
-        rows, _ = self.all()
-        return next(
-            (row.id for row in rows if row.events and row.state not in ("planned", "paused")), None
-        )
+        rows, now = self.all()[0], self._clock()
+        ready = (row for row in rows if row.events and row.state not in ("planned", "paused"))
+        return next((row.id for row in ready if now >= (row.wake_at or 0)), None)
 
     def waking(self, name: str) -> list[str]:
         """What to tell the app now; nothing: let it sleep. When ``woke`` does not follow, the same
@@ -373,6 +440,15 @@ class Experiments:
         with self._change(name) as one:
             sleeps = one.state in ("planned", "paused") or (one.end and "ended" not in one.events)
             if sleeps or not one.events or self._clock() < (one.wake_at or 0):
+                return []
+            if one.end is None and self._is_late(one):
+                one.paused = "limit"
+                return []
+            if one.wakes > len(AGAIN_S):  # none of them came to an end, nor did the agent
+                if one.end is None:
+                    one.paused = "provider"
+                else:
+                    one.events = []
                 return []
             one.wake_at = self._clock() + AGAIN_S[min(one.wakes, len(AGAIN_S) - 1)]
             one.wakes += 1
@@ -382,7 +458,9 @@ class Experiments:
         """How the turn of the app ended that was told this."""
         with self._change(name) as one:
             if how in ("done", "limit"):
-                one.events = one.events[len(told) :] if one.events[: len(told)] == told else []
+                for event in told:  # and never what happened meanwhile
+                    if event in one.events:
+                        one.events.remove(event)
                 one.wakes, one.wake_at = 0, None
                 if one.state == "working" and not one.events:
                     if one.reminded:
@@ -409,7 +487,7 @@ class Experiments:
         with self._change(name) as one:
             if one.end in (None, "stopped"):  # after its last exam it may still write about it
                 self._may_go_on(one)
-            enough = usd <= one.left()["usd"]
+            enough = usd <= one.left()["usd"] and (one.end is not None or not self._is_late(one))
             if enough:
                 one.held[request] = usd
             elif one.end is None:
@@ -435,13 +513,17 @@ class Experiments:
         if one.paused is not None:
             raise NotNow(PAUSED)
 
+    def _is_late(self, one: Experiment) -> bool:
+        assert one.started_at is not None
+        return self._clock() - one.started_at > one.limits.days * DAY_S
+
     @staticmethod
     def _has_room(one: Experiment, kind: Kind, episodes: int | None) -> None:
-        if any(
-            row.kind == "final_exam" and row.state not in ("failed", "declined")
-            for row in one.steps
-        ):
+        if any(row.kind == "final_exam" and _was_tried(row) for row in one.steps):
             raise NotNow(LAST)
+        open_ = next((row.n for row in one.steps if row.ended_at is None), None)
+        if kind == "final_exam" and open_ is not None:
+            raise NotNow(f"The last exam comes after all else: wait for step {open_} first.")
         if kind == "final_exam" and one.best is None:
             raise NotNow(NO_MODEL)
         left = one.left()
@@ -475,6 +557,8 @@ class Experiments:
             return
         if any(total < one.measure.places for _, total in scores.values()):
             return
+        if any(row.kind == "final_exam" and _was_tried(row) for row in one.steps):
+            return  # it came late: the last exam is about the best one of before
         if one.best is not None:
             if one.best.model not in scores:
                 return

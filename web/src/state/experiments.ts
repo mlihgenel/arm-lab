@@ -103,6 +103,14 @@ export async function changeExperiment(id: string, what: "start" | "pause" | "go
   }
   set({ doing: "" });
 }
+/** Of a damaged record: its file stays, under another name. */
+export async function putAside(id: string): Promise<void> {
+  if (get().doing) return;
+  set({ doing: "put_aside", why: { ...get().why, [id]: "" } });
+  try { await api(`${of(id)}/put_aside`, { method: "POST", body: {}, timeout: READ_MS }); } catch (error) { set({ why: { ...get().why, [id]: (error as Error).message } }); }
+  await loadExperiments();
+  set({ doing: "" });
+}
 /** "Not now" to a training that is a step. */
 export async function declineStep(id: string, { chat, card }: ExperimentStep): Promise<void> {
   if (get().doing) return;

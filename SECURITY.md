@@ -38,7 +38,10 @@ Examples of issues that belong in private security reports:
 - An AI app writing into a dataset that is there already (it can only make new simulated ones, at most
   100 episodes with one call), or reading folders, destinations or approvals of a job
 - An AI app starting more than one simulated test at a time, choosing test seeds, running a final
-  test, or reading raw test seeds or file paths from job or round results
+  test (except the one that ends an experiment a person started), or reading raw test seeds or file paths from job or round results
+- An experiment beginning without a person, going past what its plan allows (episodes, trainings, dollars,
+  days), being paid for a training that no person approved in its form, going on after E-STOP or **Pause**,
+  or merging datasets that its own steps did not make
 - An AI app moving, connecting or releasing a real arm in any way (also a real leader of the simulated
   arm), or doing so with the simulated one while no person allows it in the panel
 - The key of the model provider for the assistant in the panel being told by a route, a log or a chat, or

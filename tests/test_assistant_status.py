@@ -157,10 +157,13 @@ def test_the_tools_are_exactly_these():
     """A new tool is a decision: what it opens is written in SECURITY.md."""
     runtime = AgentRuntime(FakeWorker())
     box = Proposals(paths.state_dir() / "proposals.json", runtime)
+    from armlab.assistant.experiments import Experiments
     from armlab.stills import Stills
 
     tools = assistant.make_tools(
-        runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box, Stills(lambda: False)
+        *(runtime, None, SceneCheck(), PlanCheck(), MergeCheck(), box, Stills(lambda: False)),
+        SceneCheck(),
+        Experiments(paths.state_dir() / "experiments"),
     )
     assert {(tool.name, tool.access) for tool in tools} == {
         ("arm_status", "look"),
@@ -183,6 +186,7 @@ def test_the_tools_are_exactly_these():
         ("sim_run_model", "act"),
         ("dataset_list", "look"),
         ("dataset_episodes", "look"),
+        ("dataset_places", "look"),
         ("episode_look", "look"),
         ("dataset_compare", "look"),
         ("episodes_generate", "act"),
@@ -195,6 +199,11 @@ def test_the_tools_are_exactly_these():
         ("propose_training", "act"),
         ("propose_episode_review", "act"),
         ("propose_labels", "act"),
+        ("experiment_propose", "act"),
+        ("experiment_read", "look"),
+        ("experiment_note", "act"),
+        ("experiment_finish", "act"),
+        ("datasets_merge", "act"),
         ("panel_open", "look"),
     }
     assert [tool.name for tool in tools if tool.panel_only] == ["panel_open"]
@@ -216,6 +225,10 @@ def test_the_tools_are_exactly_these():
         "propose_training",
         "propose_episode_review",
         "propose_labels",
+        "experiment_propose",
+        "experiment_note",
+        "experiment_finish",
+        "datasets_merge",
     ]
     assert [tool.name for tool in tools if tool.pictures] == ["episode_look", "propose_labels"]
     # What may ask the person first. Stop is not among them although it ends a take, as the button

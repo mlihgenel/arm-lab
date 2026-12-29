@@ -249,7 +249,11 @@ def tools(runtime: AgentRuntime, jobs: JobManager | None, lab: Experiments) -> l
         if jobs is None:
             raise ToolError(episodes.NO_JOBS)
         one = of(args.experiment)
-        own = {step.dataset for step in one.steps if step.ended_at is not None and step.dataset}
+        own = {
+            step.dataset
+            for step in one.steps
+            if step.kind in ("episodes", "merge") and step.state == "done" and step.dataset
+        }
         if foreign := [name for name in args.datasets if name not in own]:
             raise ToolError(f'"{foreign[0]}" was not made by a step of this experiment.')
         rows = data.listed(runtime)

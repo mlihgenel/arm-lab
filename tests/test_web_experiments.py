@@ -322,7 +322,7 @@ def test_no_training_on_episodes_with_the_gripper_turned_otherwise(lab, place, t
     """Its model would see everything turned, and fail every test of the experiment."""
     folder = place / "pens"
     folder.mkdir()
-    sim = {"scene": "desk", "scene_id": "s", "gripper_turn": turn}
+    sim = {"scene": "desk", "scene_id": lab.scene().scene_id, "gripper_turn": turn}
     write_sidecar(folder, {"source": "sim", "sim": sim})
     lab.worker.dataset_path = lambda dataset_id: folder
     lab.todo([TRAIN])
@@ -343,3 +343,125 @@ def test_an_ai_app_cannot_ask_for_a_training_of_an_experiment(lab):
     reply = httpx.post(lab.url + "/api/assistant/call", headers=headers, json=body, trust_env=False)
     assert not reply.json()["ok"] and "panel" in reply.json()["error"]
     assert lab.assistant.proposals.open() == []
+
+
+@pytest.mark.parametrize(("table", "asked"), [("another", 0), (None, 1)])
+def test_no_training_on_episodes_of_another_table(lab, place, table, asked):
+    folder = place / "pens"
+    folder.mkdir()
+    sim = {"scene": "desk", "scene_id": table, "gripper_turn": 0}
+    write_sidecar(folder, {"source": "sim", "sim": sim})
+    lab.worker.dataset_path = lambda dataset_id: folder
+    lab.todo([TRAIN])
+    one = lab.going()
+    lab.until(lambda: lab.seen("reply") if lab.woken() else None)
+    [reply] = lab.seen("reply")
+    assert len(lab.lab.get(one).steps) == asked
+    assert reply["ok"] or "scene" in reply["error"]
+
+
+# ------------------------------------------------------------------ what a review found
+
+
+def test_a_card_cannot_be_paid_for_before_it_is_a_step(lab, paid, monkeypatch):
+    """It is on the disk for a moment before the experiment has put a training aside for it."""
+    import threading
+
+    begin, reached, goes = lab.lab.begin, threading.Event(), threading.Event()
+
+    def slow(*args, **fields):
+        reached.set()
+        assert goes.wait(5)
+        return begin(*args, **fields)
+
+    monkeypatch.setattr(lab.lab, "begin", slow)
+    lab.todo([TRAIN])
+    one = lab.going(trainings=0)
+    assert reached.wait(5)
+    [row] = lab.get("/api/chat/list").json()["chats"]
+    chat = lab.get(f"/api/chat/{row['id']}").json()
+    [card] = chat["cards"].values()
+    reply = test_web_chat_cards.pay(lab, chat, card)
+    goes.set()
+    assert reply.status_code == 409 and paid == []
+    lab.until_done()
+    assert lab.lab.get(one).steps == []
+
+
+def test_a_card_of_a_paused_experiment_can_be_paid_for_after_it_goes_on(lab, paid):
+    one, chat, card = asks_for_a_training(lab)
+    lab.lab.pause(one, "stopped")
+    reply = test_web_chat_cards.pay(lab, chat, card)
+    assert reply.status_code == 409 and "paused" in reply.json()["error"] and paid == []
+    lab.lab.go_on(one)
+    assert test_web_chat_cards.pay(lab, chat, card).status_code == 202 and len(paid) == 1
+
+
+def test_a_training_that_surely_did_not_begin_can_be_tried_again(lab, paid, monkeypatch):
+    one, chat, card = asks_for_a_training(lab)
+    from armlab import trainruns
+
+    start = trainruns.start
+
+    def refuse(*args):
+        raise ValueError("The price changed.")
+
+    monkeypatch.setattr(trainruns, "start", refuse)
+    assert test_web_chat_cards.pay(lab, chat, card).status_code == 400
+    assert lab.lab.get(one).steps[0].state == "asked"
+    monkeypatch.setattr(trainruns, "start", start)
+    assert test_web_chat_cards.pay(lab, chat, card).status_code == 202
+
+
+@pytest.mark.parametrize(
+    ("path", "why"), [("/api/chat/stop", "stopped"), ("/api/estop", "estop"), ("/api/stop", None)]
+)
+def test_a_stop_while_the_experiment_sleeps(lab, path, why):
+    """The Stop of the arm also ends Teleop: a job in the background has nothing to do with it."""
+    lab.todo([MAKE], [["episodes_generate", {**MAKE[1], "name": "made-2"}]])
+    one = lab.going()
+    lab.until(lab.jobs)
+    lab.until_done()
+    assert lab.post(path).status_code == 200
+    if why:
+        lab.until(lambda: lab.lab.get(one).paused)
+    time.sleep(0.1)
+    lab.ends(episodes=40)
+    if why is None:
+        lab.until(lambda: len(lab.jobs()) == 2)
+        return
+    time.sleep(0.2)
+    assert (lab.lab.get(one).paused, len(lab.jobs()), len(lab.woken())) == (why, 1, 1)
+
+
+def test_the_stop_of_a_chat_of_a_person_does_not_pause_the_experiment(lab):
+    lab.todo([MAKE])
+    one = lab.going()
+    lab.until(lab.jobs)
+    lab.until_done()
+    lab.say("WAIT")
+    lab.post("/api/chat/stop")
+    lab.until_done()
+    assert lab.lab.get(one).paused is None
+
+
+def test_money_for_a_request_that_never_went_is_given_back(lab, monkeypatch):
+    import threading
+
+    allow, reached, goes = lab.lab.allow, threading.Event(), threading.Event()
+
+    def slow(*args):
+        found = allow(*args)
+        reached.set()
+        assert goes.wait(5)
+        return found
+
+    monkeypatch.setattr(lab.lab, "allow", slow)
+    lab.todo([MAKE])
+    one = lab.going()
+    assert reached.wait(5)
+    lab.post("/api/chat/stop")
+    goes.set()
+    lab.until_done()
+    now = lab.lab.get(one)
+    assert (now.held, now.paid, lab.now()["month"]["used"]) == ({}, 0, 0)

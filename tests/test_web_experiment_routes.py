@@ -96,3 +96,14 @@ def test_only_the_tab_in_control_changes_an_experiment(quiet):
     assert quiet.get(f"/api/experiments/{one}").status_code == 200
     assert quiet.post(f"/api/experiments/{one}/end", tab=other).status_code == 403
     assert quiet.lab.get(one).end is None
+
+
+def test_a_person_puts_a_damaged_record_aside(quiet, place):
+    broken = place / "state/assistant/experiments" / f"{'a' * 12}.json"
+    quiet.lab.folder.mkdir(parents=True, exist_ok=True)
+    broken.write_text("{")
+    assert act(quiet, "a" * 12, "put_aside").json() == {"ok": True}
+    assert quiet.get("/api/experiments").json() == {"experiments": [], "unreadable": []}
+    assert act(quiet, "a" * 12, "put_aside").status_code == 404
+    one = quiet.going()
+    assert act(quiet, one, "put_aside").status_code == 409 and quiet.lab.get(one)

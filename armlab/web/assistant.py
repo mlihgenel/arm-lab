@@ -37,7 +37,7 @@ from armlab.assistant.experiments import Experiments
 from armlab.assistant.keys import Key, KeyStore
 from armlab.assistant.registry import Outcome, Registry, Tool, ToolError
 from armlab.assistant.room import Room, Turn
-from armlab.assistant.watch import go_on, watching
+from armlab.assistant.watch import Watch, go_on, watching
 from armlab.jobs.manager import JobManager
 from armlab.protocol import Command, CommandType, State
 from armlab.stills import Stills
@@ -133,6 +133,7 @@ class Assistant:
         live_checker = SceneCheck()
         self.experiments = Experiments(folder / "experiments")
         self.port: int | None = None  # where this agent listens, when it does
+        self._watch: Watch | None = None
         self._watching: asyncio.Task[None] | None = None
         stills = Stills(lambda: runtime.recording_dataset() is not None)
         self._checks = (scene_check, planner, merger, stills, live_checker)
@@ -166,6 +167,7 @@ class Assistant:
             self._end_panel,
             resolve_about,
             self.experiments,
+            lambda: runtime.person_estops,
         )
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
@@ -175,7 +177,7 @@ class Assistant:
         """In the event loop, once: from now on experiments go on by themselves."""
         if self._jobs is None:
             return
-        watch = watching(self.experiments, self._jobs, self.room.chats)
+        watch = self._watch = watching(self.experiments, self._jobs, self.room.chats)
 
         def url() -> str | None:
             return None if self.port is None else f"http://127.0.0.1:{self.port}"
@@ -183,7 +185,8 @@ class Assistant:
         self._watching = asyncio.create_task(go_on(watch, self.experiments, self.room, url))
 
     async def close(self) -> None:
-        if self._watching is not None:
+        if self._watch is not None and self._watching is not None:
+            self._watch.close()
             self._watching.cancel()
         await self.room.close()
         for check in self._checks:

@@ -326,7 +326,7 @@ def test_nothing_new_is_tried_once_the_last_exam_began(lab):
     for kind in ("episodes", "training", "exam", "final_exam", "merge"):
         with pytest.raises(NotNow, match="last exam"):
             begin(lab, one, kind)
-    lab.finish(one, n, "failed")  # it broke, nobody saw a result: it may be made again
+    lab.finish(one, n, "failed", result={"tried": 0})  # it broke before its first try
     assert begin(lab, one, "final_exam") == n + 1
 
 
@@ -353,12 +353,12 @@ def test_an_exam_without_readable_scores_has_failed(lab, kind, result):
     assert (now.steps[-1].state, now.state, now.best.worked) == ("failed", "working", 16)
 
 
-def test_a_last_exam_of_another_model_or_of_too_few_places_decides_nothing(lab):
+@pytest.mark.parametrize("scores", [{NEW: [50, 50]}, {OLD: [10, 10]}])
+def test_a_last_exam_of_another_model_or_of_too_few_places_decides_nothing(lab, scores):
     one = going(lab)
     exam(lab, one, {OLD: [16, 20]})
-    for scores in ({NEW: [50, 50]}, {OLD: [10, 10]}):
-        now = exam(lab, one, scores, kind="final_exam")
-        assert now.state == "working" and now.steps[-1].state == "failed"
+    now = exam(lab, one, scores, kind="final_exam")
+    assert now.state == "working" and now.steps[-1].state == "failed"
 
 
 def test_no_way_left_ends_it_without_success(lab):
@@ -560,8 +560,9 @@ def test_a_damaged_file_hides_no_other_and_is_never_overwritten(tmp_path, lab, t
     assert [row.id for row in rows] == [one] and unread == ["a" * 12]
     with pytest.raises(ValueError):
         lab.start("a" * 12)
+    with pytest.raises(NotNow, match="damaged"):
+        plan(lab)
     assert broken.read_text() == text
-    assert plan(lab).state == "planned"
 
 
 def test_a_full_disk_changes_nothing(lab, monkeypatch):
@@ -590,3 +591,187 @@ def test_the_file_can_be_read_by_a_person(tmp_path, lab):
     found = json.loads((tmp_path / "experiments" / f"{one}.json").read_text())
     assert found["goal"].startswith("Teach") and found["scene"]["gripper_turn"] == 270
     assert "state" not in found  # it follows from the steps, and could only disagree with them
+
+
+# ------------------------------------------------------------------ what a review found
+
+
+def test_the_last_exam_is_made_once_also_when_it_broke_off(lab):
+    """Whoever saw a part of it could try again until the places are good."""
+    for result in (None, {"job": "failed"}, {"job": "failed", "tried": None}, {"tried": 12}):
+        one = going(lab)
+        exam(lab, one, {OLD: [16, 20]})
+        lab.finish(one, begin(lab, one, "final_exam"), "failed", result=result)
+        for kind in ("final_exam", "episodes"):
+            with pytest.raises(NotNow, match="last exam"):
+                begin(lab, one, kind)
+        assert lab.give_up(one).end == "not_reached"
+
+
+def test_the_last_exam_waits_until_nothing_else_goes_on(lab):
+    one = going(lab)
+    exam(lab, one, {OLD: [16, 20]})
+    n = begin(lab, one, "exam")
+    with pytest.raises(NotNow, match="step 2"):
+        begin(lab, one, "final_exam")
+    lab.finish(one, n, "failed")
+    begin(lab, one, "training", card="c1", chat="c")
+    with pytest.raises(NotNow, match="step 3"):
+        begin(lab, one, "final_exam")
+
+
+def test_an_exam_that_comes_late_does_not_change_the_model_of_the_last_one(lab):
+    one = going(lab)
+    exam(lab, one, {OLD: [15, 20]})
+    late = begin(lab, one, "exam")
+    lab.finish(one, late, "failed", result={"job": None})
+    n = begin(lab, one, "final_exam")
+    lab.revive(one, late, "j9")
+    lab.finish(one, late, "done", result={"round": "r2", "scores": {OLD: [15, 20], NEW: [20, 20]}})
+    lab.finish(one, n, "done", result={"round": "r3", "scores": {OLD: [45, 50]}})
+    assert (lab.get(one).end, lab.get(one).best.model) == ("reached", OLD)
+
+
+def asked(lab, one, card="c1"):
+    return begin(lab, one, "training", card=card, chat="c")
+
+
+def test_a_training_is_paid_for_only_as_a_step_that_waits(lab):
+    one = going(lab)
+    with pytest.raises(NotNow):
+        lab.pay(one, "c1")  # the card can be read before its step is there
+    n = asked(lab, one)
+    lab.pay(one, "c1")
+    now = lab.get(one)
+    assert (now.steps[0].state, now.state, now.left()["trainings"]) == ("running", "waiting_job", 2)
+    with pytest.raises(NotNow):
+        lab.pay(one, "c1")
+    lab.unpaid(one, "c1")  # surely nothing began
+    assert (lab.get(one).steps[0].state, lab.get(one).left()["trainings"]) == ("asked", 3)
+    lab.pay(one, "c1")
+    lab.began(one, n, training="r1")
+    lab.unpaid(one, "c1")
+    assert lab.get(one).steps[0].state == "running"
+
+
+def test_no_training_is_paid_for_after_a_pause_the_last_day_or_the_end(lab, clock):
+    one = going(lab, limits=Limits(days=1))
+    asked(lab, one)
+    lab.pause(one, "stopped")
+    with pytest.raises(NotNow, match="paused"):
+        lab.pay(one, "c1")
+    lab.go_on(one)
+    clock.now += DAY + 1
+    with pytest.raises(NotNow, match="time"):
+        lab.pay(one, "c1")
+    assert lab.get(one).paused == "limit"
+    lab.stop(one)
+    with pytest.raises(NotNow, match="over"):
+        lab.pay(one, "c1")
+    assert lab.get(one).left()["trainings"] == 3
+
+
+def test_a_job_that_was_given_up_and_comes_after_all_counts(lab):
+    one = going(lab, limits=Limits(episodes=40))
+    n = begin(lab, one)
+    lab.finish(one, n, "failed", result={"job": None})
+    assert lab.get(one).left()["episodes"] == 0  # nobody knows that it will never begin
+    lab.revive(one, n, "j1")
+    step = lab.get(one).steps[0]
+    assert (step.state, step.job, step.ended_at, step.result) == ("running", "j1", None, None)
+    assert lab.finish(one, n, "done", made=40)
+    lab.revive(one, n, "j1")
+    assert lab.get(one).steps[0].state == "done"
+
+
+def test_after_its_last_day_no_app_is_woken_or_paid_for(lab, clock):
+    one = going(lab, limits=Limits(days=1))
+    assert lab.allow(one, "a", 0.1)
+    clock.now += DAY + 1
+    assert not lab.allow(one, "b", 0.1)
+    assert (lab.get(one).paused, lab.get(one).held) == ("limit", {"a": 0.1})
+    other = going(Experiments(lab.folder.parent / "two", clock), limits=Limits(days=1))
+    two = Experiments(lab.folder.parent / "two", clock)
+    clock.now += DAY + 1
+    assert two.waking(other) == [] and two.get(other).paused == "limit"
+
+
+def test_what_it_says_about_the_end_may_come_after_the_last_day(lab, clock):
+    one = going(lab, limits=Limits(days=1))
+    exam(lab, one, {OLD: [16, 20]})
+    exam(lab, one, {OLD: [45, 50]}, kind="final_exam")
+    clock.now += DAY + 1
+    assert "ended" in lab.waking(one) and lab.allow(one, "a", 0.1)
+
+
+def test_a_step_that_ends_while_the_app_is_reminded_is_not_lost(lab):
+    one = going(lab)
+    wake(lab, one)
+    told = lab.waking(one)
+    assert told == [experiments.IDLE]
+    lab.finish(one, begin(lab, one), "done", made=40)
+    lab.woke(one, told, "done")
+    assert lab.get(one).events == ["step 1 done"]
+
+
+def test_wakes_that_never_came_to_an_end_are_not_tried_for_ever(tmp_path, clock, lab):
+    one = going(lab)
+    for _ in range(len(experiments.AGAIN_S) + 1):
+        assert Experiments(tmp_path / "experiments", clock).waking(one)
+        clock.now += 1000
+    again = Experiments(tmp_path / "experiments", clock)
+    assert again.waking(one) == [] and again.get(one).paused == "provider"
+    assert again.go_on(one).state == "working" and again.waking(one)
+
+
+def test_words_about_the_end_are_not_asked_for_for_ever(lab, clock):
+    one = going(lab)
+    exam(lab, one, {OLD: [16, 20]})
+    exam(lab, one, {OLD: [45, 50]}, kind="final_exam")
+    for _ in range(len(experiments.AGAIN_S) + 1):
+        assert lab.waking(one)
+        clock.now += 1000
+    assert lab.waking(one) == [] and lab.to_wake() is None
+
+
+def test_one_that_has_to_wait_does_not_keep_another_from_being_woken(lab, clock):
+    old = going(lab)
+    exam(lab, old, {OLD: [16, 20]})
+    exam(lab, old, {OLD: [45, 50]}, kind="final_exam")
+    clock.now += 1
+    new = going(lab)
+    assert lab.to_wake() == new and lab.waking(new)  # and nothing came of it yet
+    assert lab.to_wake() == old
+
+
+def test_a_damaged_record_stands_in_the_way_until_a_person_puts_it_aside(lab):
+    one = going(lab)
+    file = lab.folder / f"{one}.json"
+    file.write_text("{")
+    with pytest.raises(NotNow, match="damaged"):
+        plan(lab)
+    lab.put_aside(one)
+    assert lab.all() == ([], []) and [f.read_text() for f in lab.folder.glob("*.damaged")] == ["{"]
+    going(lab)
+    with pytest.raises(NotNow):
+        lab.put_aside(lab.current().id)  # one that can be read is ended, not hidden
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"paid": -1},
+        {"held": {"a": -1}},
+        {"wakes": -1},
+        {"steps": [{"n": 1, "kind": "episodes", "state": "done", "began_at": 1, "made": -5}]},
+        {"steps": [{"n": 1, "kind": "episodes", "state": "done", "began_at": 1, "episodes": -5}]},
+        {"steps": [{"n": 1, "kind": "merge", "state": "done", "began_at": 1}] * 2},
+        {"id": "a" * 12},
+    ],
+)
+def test_numbers_that_cannot_be_are_damage(lab, change):
+    one = going(lab)
+    file = lab.folder / f"{one}.json"
+    file.write_text(json.dumps(json.loads(file.read_text()) | change))
+    with pytest.raises(ValueError):
+        lab.get(one)

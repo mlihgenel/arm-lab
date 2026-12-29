@@ -3,7 +3,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { AskAbout } from "../../chat/AskAbout";
 import { trainingLink } from "../../chat/Card";
 import { EndExperiment } from "../../chat/Experiment";
-import { cardName, changeExperiment, declineStep, lastTest, loadExperiments, telling, useExperiments, useWatchExperiment, type Experiment, type ExperimentRow, type ExperimentStep } from "../../state/experiments";
+import { cardName, changeExperiment, declineStep, lastTest, loadExperiments, putAside, telling, useExperiments, useWatchExperiment, type Experiment, type ExperimentRow, type ExperimentStep } from "../../state/experiments";
 import { usePanel, useSession } from "../../state/panel";
 import { useTraining, type Run } from "../../state/training";
 import { progressOf, recentTime, roughTime } from "../../state/trainingRules";
@@ -46,7 +46,7 @@ function resultOf(one: Experiment, step: ExperimentStep, run: Run | undefined): 
   const { kind, state, made, result, dataset } = step, say = words.step;
   if (state === "declined") return say.declined;
   if (state === "failed") return say.failed;
-  if (state === "running") return kind === "training" && run ? progressOf(run).text : say.running;
+  if (state === "running") return kind !== "training" ? say.running : run ? progressOf(run).text : step.training ? say.running : say.unsure;
   if (kind === "episodes") return say.kept(made ?? 0, result?.tries ?? null);
   if (kind === "merge") return dataset ? say.joined(dataset) : "";
   if (kind === "training") return run ? say.trained(run.steps, run.cost) : "";
@@ -56,7 +56,7 @@ function resultOf(one: Experiment, step: ExperimentStep, run: Run | undefined): 
   return `${say.worked(worked)} ${say.wanted(wantedOf(one, total), last ? total : null)}`;
 }
 function linkOf({ kind, training, job, dataset, state, result }: ExperimentStep): string {
-  if (kind === "training") return training ? `#/training/run/${encodeURIComponent(training)}` : "";
+  if (kind === "training") return training ? `#/training/run/${encodeURIComponent(training)}` : state === "running" ? "#/training" : "";
   if (result?.round) return `#/run/round/${encodeURIComponent(result.round)}`;
   if (state === "done" && dataset) return `#/datasets/${encodeURIComponent(dataset)}`;
   return job ? `#/activity/${encodeURIComponent(job)}` : "";
@@ -225,6 +225,17 @@ function Page({ one }: { one: Experiment }) {
   );
 }
 
+function Damaged({ id }: { id: string }) {
+  const { operator } = useSession(), { doing, why } = useExperiments();
+  return (
+    <section className={css.panel}>
+      <p>{words.unreadable}</p>
+      <div className={css.actions}><Button size="s" busy={doing === "put_aside"} disabled={Boolean(doing)} why={operator ? undefined : text.why.control} tucked onClick={() => void putAside(id)}>{words.putAside}</Button></div>
+      {why[id] && <p role="alert" className={css.bad}>{why[id]}</p>}
+    </section>
+  );
+}
+
 /** `#/training/experiments`: the one that goes on, else the newest. `…/<id>`: this one. */
 export function Experiments({ id }: { id?: string }) {
   const { rows, unreadable, failed, known, problem } = useExperiments();
@@ -240,6 +251,6 @@ export function Experiments({ id }: { id?: string }) {
     {one && wrong !== "gone" ? <Page key={one.id} one={one} /> : !wrong && (shown || !rows) && <p className={css.quiet} role="status">{words.loading}</p>}
     {others.length > 0 && <Section title={words.others}><ul className={css.plain}>{others.map((row) => (
       <li key={row.id} className={css.row}><a href={`#/training/experiments/${encodeURIComponent(row.id)}`}>{row.goal}</a><span className={css.actions}><StatusDot {...stateOf(row)} /><span className={css.quiet}>{at(row.created_at)}</span></span></li>))}</ul></Section>}
-    {unreadable.length > 0 && <p className={css.quiet}>{words.unreadable(unreadable.length)}</p>}
+    {unreadable.map((name) => <Damaged key={name} id={name} />)}
   </>;
 }

@@ -293,3 +293,33 @@ test("a cost that nobody knows is not counted as nothing", async () => {
   const took = await region("What it took");
   await waitFor(() => expect(took.textContent).toContain("Trainings2, at least $0.92"));
 });
+
+test("an E-STOP says why the experiment does not go on", async () => {
+  all = [experiment({ state: "paused", paused: "estop" })];
+  await open();
+  expect((await page()).textContent).toContain("You pressed E-STOP.");
+});
+test("a training that was approved but of which nothing is known leads to the trainings", async () => {
+  all = [experiment({ state: "waiting_job", steps: [step(1, "training", { state: "running", ended_at: null, card: "c1", chat: "h1" })] })];
+  await open();
+  const [row] = await steps();
+  expect(row!.textContent).toContain("You approved it. Whether it began is not known yet.");
+  expect(within(row!).getByRole("link", { name: "Open it" })).toHaveAttribute("href", "#/training");
+});
+test("a damaged record is put aside with one press, and only by who controls the panel", async () => {
+  let broken = ["bad1"];
+  others["/api/experiments"] = () => json({ experiments: [], unreadable: broken });
+  others["/api/experiments/bad1/put_aside"] = () => { broken = []; return json({ ok: true }); };
+  await open("#/training/experiments");
+  expect(await screen.findByText(/No new experiment can begin before it is put aside\. Its file stays/)).toBeTruthy();
+  await press("Put it aside");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Put it aside" })).toBeNull());
+  expect(sent.map(({ path }) => path)).toEqual(["/api/experiments/bad1/put_aside"]);
+});
+test("a record that cannot be put aside says why", async () => {
+  others["/api/experiments"] = () => json({ experiments: [], unreadable: ["bad1"] });
+  others["/api/experiments/bad1/put_aside"] = () => json({ ok: false, error: "It could not be saved: disk error." }, 500);
+  await open("#/training/experiments");
+  await press("Put it aside");
+  expect(await screen.findByRole("alert")).toHaveTextContent("It could not be saved: disk error.");
+});
