@@ -179,3 +179,97 @@ test("the last button of a long page can be scrolled out from under the bubble",
   const last = await page.evaluate(() => Math.max(...[...document.querySelectorAll("main button, main a, main input")].map((one) => one.getBoundingClientRect().bottom)));
   expect(last).toBeLessThanOrEqual((await bubble.boundingBox())!.y);
 });
+
+test("About chip shows on Datasets, sends with the message, and X omits it for one message", async ({ page, agent }) => {
+  const problems = problemsOf(page);
+  await open(page, agent, "record");
+
+  // Record a 1-episode mock dataset so Datasets has a real entry without extra packages
+  const dock = page.getByRole("group", { name: "Controls" });
+  await dock.getByRole("button", { name: "Connect" }).click();
+  await page.getByLabel("Name").fill("red-cube-tray");
+  await page.getByLabel("Task").fill("Put the cube in the tray");
+  await page.getByLabel("Episodes").fill("1");
+  await page.getByLabel("Length").fill("1");
+  await page.getByLabel("Countdown", { exact: true }).fill("0");
+  await dock.getByRole("button", { name: "Start recording" }).click();
+  await expect(dock.getByRole("button", { name: "Start episode 1" })).toBeEnabled({ timeout: 20_000 });
+  await dock.getByRole("button", { name: "Start episode 1" }).click();
+  await expect(dock.getByRole("button", { name: "Keep" })).toBeEnabled({ timeout: 15_000 });
+  await dock.getByRole("button", { name: "Keep" }).click();
+  await expect(page.getByRole("region", { name: "Recorded" })).toContainText("1 episode in this dataset", { timeout: 20_000 });
+
+  // Open Datasets and select the recorded dataset
+  await nav(page, "datasets");
+  await page.getByRole("link", { name: "red-cube-tray" }).click();
+  await expect(page).toHaveURL(/#\/datasets\/[^/]+$/);
+
+  // Open floating assistant window from TopBar
+  await page.getByRole("button", { name: "Open the assistant" }).click();
+  const win = page.getByRole("region", { name: "Assistant window" });
+  await expect(win).toBeVisible();
+
+  // About chip and page-aware suggestion appear for the open dataset
+  await expect(win.getByText("About: red-cube-tray")).toBeVisible();
+  await expect(win.getByRole("button", { name: "Is this ready to train?" })).toBeVisible();
+
+  // Send first message -> turn carries the About badge
+  const box = win.getByRole("textbox", { name: "Message" });
+  await box.fill("First question");
+  await page.keyboard.press("Enter");
+  await expect(win.getByRole("log").getByText(/^Done:/)).toHaveCount(1, { timeout: 20_000 });
+  await expect(win.getByRole("log").getByText("About: red-cube-tray")).toHaveCount(1);
+
+  // Dismiss chip with X -> second message sends without About, then chip returns
+  await win.getByRole("button", { name: "Do not send what is on the screen" }).click();
+  await expect(win.getByRole("button", { name: "Do not send what is on the screen" })).toBeHidden();
+  await box.fill("Second question");
+  await page.keyboard.press("Enter");
+  await expect(win.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
+  await expect(win.getByRole("log").getByText("About: red-cube-tray")).toHaveCount(1);
+  await expect(win.getByRole("button", { name: "Do not send what is on the screen" })).toBeVisible();
+
+  expect(problems).toEqual([]);
+});
+
+test("panel_open opens Training only in the sending tab, and refuses while an unsaved draft is open", async ({ context, agent }) => {
+  agent.trainings();
+  const tab1 = await context.newPage();
+  const tab2 = await context.newPage();
+  const problems1 = problemsOf(tab1);
+  const problems2 = problemsOf(tab2);
+
+  await open(tab1, agent, "operate");
+  await tab2.goto(agent.link());
+  await expect(tab2.getByText("Another tab has control")).toBeVisible();
+  await tab2.goto(`http://127.0.0.1:${agent.port}/#/datasets`);
+
+  // Tab 1 opens assistant window and triggers panel_open for a seeded training
+  await tab1.getByRole("button", { name: "Open in a window" }).click();
+  const win1 = tab1.getByRole("region", { name: "Assistant window" });
+  await expect(win1).toBeVisible();
+  await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "training", "id": "aaaaaaaaaaaa"}');
+  await tab1.keyboard.press("Enter");
+
+  // Tab 1 navigates to Training; Tab 2 stays on Datasets
+  await expect(tab1).toHaveURL(/#\/training\/run\/aaaaaaaaaaaa/, { timeout: 20_000 });
+  await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(1, { timeout: 20_000 });
+  await expect(tab2).toHaveURL(/#\/datasets$/);
+  await expect(win1.getByText("About: pencil · 20,000 steps")).toBeVisible();
+
+  // Create an unsaved Settings draft in Tab 1 -> panel_open must NOT navigate away, leaving link visible
+  await nav(tab1, "settings/training");
+  const limitInput = tab1.locator("main input[type='text']");
+  await expect(limitInput).toBeVisible({ timeout: 10_000 });
+  await limitInput.fill("42");
+  await expect(tab1.locator("main").getByText("not saved")).toBeVisible();
+
+  await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "training", "id": "bbbbbbbbbbbb"}');
+  await tab1.keyboard.press("Enter");
+  await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
+
+  await expect(tab1).toHaveURL(/#\/settings\/training$/);
+  await expect(win1.getByRole("log").getByRole("link", { name: "Open it" }).last()).toHaveAttribute("href", "#/training/run/bbbbbbbbbbbb");
+  expect(problems1).toEqual([]);
+  expect(problems2).toEqual([]);
+});

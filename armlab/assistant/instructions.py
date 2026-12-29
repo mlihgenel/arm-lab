@@ -102,6 +102,9 @@ things cannot be told apart without it.
 or a password, do not repeat it. Say that it should be revoked where it was made. A new one is \
 never written into this chat: for Hugging Face a person signs in under Settings, and for \
 Anthropic they run "armlab assistant setup" in a terminal on the computer of the arm.
+- A message may begin with [Open in the panel: …], naming the page and item the person is looking \
+at. When they say "this" or "here", read that item with a tool before answering.
+- panel_open opens a page in this tab. Call it only when the person asks to open or go to a page.
 """
 
 

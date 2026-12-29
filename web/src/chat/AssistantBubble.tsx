@@ -1,6 +1,7 @@
 import { Square } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
 import { STAGE_PAGES, type Page } from "../routes";
+import { useViewport } from "../shell/useWidth";
 import { stop } from "../state/arm";
 import { cardsOf, useChat } from "../state/chat";
 import { usePhaseClock } from "../state/clock";
@@ -12,7 +13,7 @@ import { openAssistantWindow, useAssistantUi } from "./assistantUi";
 import { deriveBubbleState } from "./bubbleState";
 import { LiveGripper } from "./LiveGripper";
 import { StopChat } from "./StopChat";
-import { BUBBLE_SIZE, clampBubble, defaultBubble, isMirrored, type Viewport } from "./windowGeometry";
+import { BUBBLE_SIZE, clampBubble, defaultBubble, isMirrored } from "./windowGeometry";
 import css from "./Window.module.css";
 
 const BUBBLE_PATH = "M24 3h28a21 21 0 0 1 21 21v20a21 21 0 0 1-21 21h-1c2 4 6 7 10 8.5c-9 1-18-2-24-8.5H24A21 21 0 0 1 3 44V24A21 21 0 0 1 24 3Z";
@@ -24,16 +25,6 @@ function useReducedMotion(): boolean {
     media.addEventListener("change", tell);
     return () => media.removeEventListener("change", tell);
   }, () => matchMedia(query).matches);
-}
-
-function useViewport(): Viewport {
-  const [size, setSize] = useState<Viewport>(() => ({ w: window.innerWidth, h: window.innerHeight }));
-  useEffect(() => {
-    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return size;
 }
 
 export function AssistantBubble({ page, narrow, unread }: { page: Page; narrow: boolean; unread: string }) {
@@ -122,8 +113,9 @@ export function AssistantBubble({ page, narrow, unread }: { page: Page; narrow: 
       {view.showStop && (view.useArmStop
         ? <Button variant="primary" icon={Square} className={css.come} onClick={() => void stop()}>{text.stop.label}</Button>
         : <span className={css.come}><StopChat variant="primary" /></span>)}
+      <span className="visually-hidden" role="status">{view.kind !== "idle" ? view.statusText : ""}</span>
       {showLine && (
-        <span className={`${css.say} ${css.come}`} role="status" onClick={open}>
+        <span className={`${css.say} ${css.come}`} aria-hidden={view.kind !== "idle" || undefined} onClick={open}>
           <span className={css.sayText}>{view.line}</span>
         </span>
       )}

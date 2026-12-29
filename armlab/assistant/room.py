@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from armlab import oscompat
-from armlab.assistant import instructions, setup, spending
+from armlab.assistant import instructions, screen, setup, spending
 from armlab.assistant.chats import Chat, Chats, How
 from armlab.assistant.keys import PANEL_NAME, KeyStore
 from armlab.assistant.process import Process
@@ -84,9 +84,11 @@ NEWS = {
 }
 
 
-def _told(cards: list[dict[str, Any]], text: str) -> str:
+def _told(cards: list[dict[str, Any]], text: str, about: dict[str, Any] | None = None) -> str:
     """The message of the person for the model, with what they decided on cards before it."""
     lines = []
+    if (context := screen.about_line(about)) is not None:
+        lines.append(context)
     for card in cards:
         job = f" Its id: {card['job']}." if card["job"] else ""
         lines.append(f"[arm-lab: {NEWS[card['outcome']].format(card['title'])}{job}]")
@@ -145,6 +147,7 @@ class Turn:
     over: bool = False  # its end is being written
     stops: int = 0  # of a person, when it began
     sent: str | None = None  # how the panel that sent it calls it
+    about: dict[str, Any] | None = None  # verified screen context when it was sent
 
     def shown(self) -> list[dict[str, Any]]:
         hidden = ("seq", "began", "turn")
@@ -163,12 +166,14 @@ class Room:
         stops: Callable[[], int],
         stop_arm: Callable[[], Awaitable[None]],
         end_calls: Callable[[], None],
+        resolve_about: Callable[[Any], dict[str, Any] | None] | None = None,
     ) -> None:
         self.keys, self.registry = keys, registry
         self.chats, self.ledger = Chats(folder / "chats"), spending.Ledger(folder / "spent.jsonl")
         self._file = folder / "chat.json"
         self.settings = read_settings(self._file)
         self._stops, self._stop_arm, self._end_calls = stops, stop_arm, end_calls
+        self._resolve_about = resolve_about
         self.turn: Turn | None = None
         self.ended: dict[str, Any] | None = None  # the turn before
         self.changes: dict[str, int] = {}  # by chat: a card was decided, or a turn saved late
@@ -211,6 +216,7 @@ class Room:
                 "cards": turn.cards,
                 "question": turn.question,
                 "sent": turn.sent,
+                "about": turn.about,
             },
             "ended": self.ended,
             "changes": dict(self.changes),
@@ -230,7 +236,9 @@ class Room:
 
     # ------------------------------------------------------------------ what a person does
 
-    async def say(self, text: Any, chat: Any, agent_url: str, sent: Any = None) -> dict[str, Any]:
+    async def say(
+        self, text: Any, chat: Any, agent_url: str, sent: Any = None, about: Any = None
+    ) -> dict[str, Any]:
         """ValueError: this text cannot be sent. KeyError: no such chat. ``Refused``: not now."""
         text = mask_keys(_checked(text))  # a key that somebody pastes goes nowhere
         if sent is not None and not (isinstance(sent, str) and len(sent) <= 40):
@@ -239,6 +247,11 @@ class Room:
             self.stop()
             await self._stop_arm()
             return {"stopped": True, "chat": chat}
+        resolved_about = (
+            await asyncio.to_thread(self._resolve_about, about)
+            if self._resolve_about is not None
+            else None
+        )
         if self.turn is not None or self._busy or self._closed:
             raise Refused("busy", BUSY)
         if self._saving.locked():
@@ -248,7 +261,7 @@ class Room:
         self._busy, self._stop_soon = True, False
         stops = self._stops()
         try:
-            turn, there = await self._begin(text, chat)
+            turn, there = await self._begin(text, chat, resolved_about)
             if self._closed:
                 raise Refused("busy", BUSY)
             turn.stops, turn.stopping, turn.sent = stops, self._stop_soon, sent
@@ -257,7 +270,9 @@ class Room:
             self._busy = False
         return {"stopped": False, "chat": turn.chat, "turn": turn.id}
 
-    async def _begin(self, text: str, chat: Any) -> tuple[Turn, Chat]:
+    async def _begin(
+        self, text: str, chat: Any, about: dict[str, Any] | None = None
+    ) -> tuple[Turn, Chat]:
         if (missing := await asyncio.to_thread(setup.state)) != "ready":
             raise Refused(missing, WHY_NOT[missing])
         rules = {"system": instructions.text("act", panel=True), "tools": self._tools()}
@@ -279,9 +294,9 @@ class Room:
             model = self.settings.model
             made = await asyncio.to_thread(self.chats.create, model=model, **rules)
             there = await asyncio.to_thread(self.chats.read, made)
-        turn = Turn(there.id, there.model, text)
+        turn = Turn(there.id, there.model, text, about=about)
         told = [card["id"] for card in there.news]
-        await asyncio.to_thread(self.chats.said, there.id, turn.id, text, told)
+        await asyncio.to_thread(self.chats.said, there.id, turn.id, text, told, about)
         return turn, there
 
     async def _send(self, turn: Turn, there: Chat, agent_url: str) -> None:
@@ -307,7 +322,7 @@ class Room:
             system=there.system,
             tools=there.tools,
             messages=there.messages,
-            text=_told(there.news, turn.text),
+            text=_told(there.news, turn.text, turn.about),
             limits={"steps": STEPS},
             prices=vars(spending.price(turn.model)),
         )
@@ -696,7 +711,10 @@ class Room:
 
     def _tools(self) -> list[dict[str, Any]]:
         wanted = ("name", "description", "input_schema")
-        return [{name: tool[name] for name in wanted} for tool in self.registry.listed("act")]
+        return [
+            {name: tool[name] for name in wanted}
+            for tool in self.registry.listed("act", panel=True)
+        ]
 
     async def _running(self, agent_url: str, model: str) -> Process:
         key = await asyncio.to_thread(setup.api_key)

@@ -1,10 +1,11 @@
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { ask, newChat, takesKeyboard, useChat } from "../state/chat";
 import { useSession, useStatus } from "../state/panel";
 import { text } from "../text/en";
 import { Button } from "../ui";
 import css from "./Chat.module.css";
+import { toAboutPayload, type ScreenAbout } from "./screenAbout";
 import { StopChat, useGoes } from "./StopChat";
 
 const words = text.chat;
@@ -12,12 +13,14 @@ const FRESH = ["updated", "long"]; // this chat takes no more messages
 
 /** Where the person writes, under both tabs. Enter sends; Escape leaves the box, so that Space is the
  * emergency stop again. While the assistant moves the arm, Space in an empty box already is. */
-export function Composer({ onAsk }: { onAsk?: () => void }) {
+export function Composer({ onAsk, screen }: { onAsk?: () => void; screen?: ScreenAbout }) {
   const { operator } = useSession();
-  const { now, draft, sending, refused } = useChat();
+  const { now, draft, sending, refused, aboutDismissed } = useChat();
   const moving = useStatus((status) => Boolean(status.assistant.moving), false);
   const goes = useGoes();
   const box = useRef<HTMLTextAreaElement>(null);
+  const dismissed = Boolean(screen && aboutDismissed === screen.key);
+  const showAbout = Boolean(screen?.label && !dismissed);
   useLayoutEffect(() => {
     const area = box.current;
     if (!area) return;
@@ -31,7 +34,7 @@ export function Composer({ onAsk }: { onAsk?: () => void }) {
     const message = draft.trim();
     if (!message || sending || !operator) return;
     onAsk?.();
-    void ask(message);
+    void ask(message, screen && !dismissed ? toAboutPayload(screen) : undefined);
   }
   function key(event: KeyboardEvent) {
     if (event.key === "Escape") box.current?.blur();
@@ -43,6 +46,14 @@ export function Composer({ onAsk }: { onAsk?: () => void }) {
     <div className={css.composer}>
       {refused && <div className={css.refused} role="alert"><span>{refused.why}</span>
         {refused.code === "month" ? <a href="#/settings/assistant">{words.ended.limits}</a> : FRESH.includes(refused.code) && <Button size="s" onClick={() => { const kept = draft; useChat.setState({ draft: "" }); newChat(); useChat.setState({ draft: kept }); }}>{words.newChat}</Button>}</div>}
+      {showAbout && screen && (
+        <div className={css.about}>
+          <span><span className={css.aboutLabel}>{words.aboutChip.prefix}</span> {screen.label}</span>
+          <button type="button" aria-label={words.aboutChip.remove} onClick={() => useChat.setState({ aboutDismissed: screen.key })}>
+            <X size={12} strokeWidth={1.8} aria-hidden />
+          </button>
+        </div>
+      )}
       <div className={css.box}>
         <textarea ref={box} aria-label={words.message} rows={1} value={draft} disabled={!operator} data-space-stops={moving || undefined}
           placeholder={turn ? words.next : words.placeholder} onChange={({ target }) => useChat.setState({ draft: target.value })} onKeyDown={key} />

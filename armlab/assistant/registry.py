@@ -113,6 +113,7 @@ class Tool:
     idempotent: bool = False  # the same again changes nothing more
     open_world: bool = False  # it also asks a service on the internet
     pictures: bool = False  # sends pictures of recordings
+    panel_only: bool = False  # only in the panel chat, never listed or callable over MCP
     # With the key of the panel, ``run`` waits for a person when this gives a card. It checks what
     # ``run`` would check, and begins nothing.
     card: Callable[[Any], Card | None] | None = None
@@ -172,7 +173,7 @@ class Registry:
             self.tools[tool.name] = tool
         self._threads = anyio.CapacityLimiter(THREADS)
 
-    def listed(self, access: Access) -> list[dict[str, Any]]:
+    def listed(self, access: Access, *, panel: bool = False) -> list[dict[str, Any]]:
         return [
             {
                 "name": tool.name,
@@ -185,7 +186,7 @@ class Registry:
                 "open_world": tool.open_world,
             }
             for tool in self.tools.values()
-            if access == "act" or tool.access == "look"
+            if (access == "act" or tool.access == "look") and (panel or not tool.panel_only)
         ]
 
     async def call(
@@ -242,7 +243,7 @@ class Registry:
         self, name: str, arguments: Any, key: Key, first: Callable[[Tool], Awaitable[None]]
     ) -> Answer | Card:
         tool = self.tools.get(name)
-        if tool is None:
+        if tool is None or (tool.panel_only and key.via != "panel"):
             raise UnknownTool(f'There is no tool "{name[:80]}". Ask for the list of tools again.')
         if tool.access == "act" and key.access != "act":
             raise ToolError(ONLY_LOOK)

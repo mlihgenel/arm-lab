@@ -24,6 +24,6 @@ def test_every_tool_has_words_and_no_word_is_left_over(tmp_path, monkeypatch):
     registry = create_app(
         Worker(), sessions=PanelSessions(), jobs=JobManager()
     ).state.assistant.registry
-    tools = {row["name"] for row in registry.listed("act")}
+    tools = {row["name"] for row in registry.listed("act", panel=True)}
     named = re.findall(r'^  (\w+): \["', WORDS.read_text(encoding="utf-8"), re.M)
     assert set(named) == tools

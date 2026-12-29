@@ -873,6 +873,11 @@ episodes where it missed."*
   title, change its size at the corner; a double click on the title puts it back in its first place. **Make it
   small** leaves a bubble that shows what the assistant does or asks. **Put it back in the panel** ends the window.
   On a phone the bubble opens the chat from below.
+- **About: …** over the message box names what is open on the page: a dataset, an episode, a training, a scene or a
+  test. It goes along with your message, so "is this ready to train?" is enough; only its page and name are sent,
+  never what stands on the screen. **×** leaves it out of the next message.
+- Ask it to open a page, such as "open my last training". It opens in your tab only, and never while something there
+  is not saved or a recording goes on: then the link stays in the chat.
 - Chats are kept on the computer of the agent. **Earlier chats** opens and deletes them.
 
 **Settings → AI apps → Assistant in the panel** has the model, the most it may cost a month ($10 at first)

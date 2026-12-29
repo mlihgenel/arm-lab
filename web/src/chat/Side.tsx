@@ -9,6 +9,7 @@ import { openAssistantWindow } from "./assistantUi";
 import css from "./Chat.module.css";
 import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
+import { useScreenAbout } from "./screenAbout";
 import { StopChat, useGoes } from "./StopChat";
 import { useWaits } from "./Turn";
 
@@ -27,6 +28,7 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
   const docked = floats && form === "dock";
   const ready = setup ? setup === "ready" : known;
   const waits = useWaits(), goes = useGoes();
+  const screen = useScreenAbout();
   const [seen, setSeen] = useState(""); // the question for which another tab was chosen
   const [list, setList] = useState(false);
   const own = useRef<HTMLDivElement>(null), write = useRef(false);
@@ -82,9 +84,9 @@ export function Side({ box, open, floats, show, hide, page, asks, controls }: Pr
           {floats && <Button size="s" variant="quiet" icon={PanelRight} className={css.hide} aria-expanded aria-label={text.stage.hide} onClick={hide}>{words.hide}</Button>}
         </header>
         <div role="tabpanel" id={`side-${tab}`} aria-label={words.tabs[tab]} className={tab === "controls" ? css.controls : css.chat}>
-          {tab === "controls" ? controls : <Assistant />}
+          {tab === "controls" ? controls : <Assistant screen={screen} />}
         </div>
-        <Composer onAsk={() => { if (tab !== "assistant") choose("assistant"); }} />
+        <Composer screen={screen} onAsk={() => { if (tab !== "assistant") choose("assistant"); }} />
       </div>
       {list && <ChatList onClose={() => setList(false)} />}
     </div>

@@ -167,7 +167,7 @@ test("five bubble states, idle 5s tip, plain text reply, and Stop on non-stage p
 
   // Shrink -> idle tip shows for 5s then hides
   fireEvent.click(screen.getByRole("button", { name: "Make it small" }));
-  expect(screen.getByRole("status").textContent).toBe("Ask the assistant");
+  expect(screen.getByText("Ask the assistant")).toBeTruthy();
   act(() => { vi.advanceTimersByTime(5100); });
   expect(screen.queryByText("Ask the assistant")).toBeNull();
 
@@ -178,22 +178,22 @@ test("five bubble states, idle 5s tip, plain text reply, and Stop on non-stage p
   fireEvent.mouseLeave(wrap);
   expect(screen.queryByText("Ask the assistant")).toBeNull();
 
-  // Working state: tool label + Stop button on Datasets
+  // Working state: tool label + Stop button on Datasets (role="status" announces once)
   act(() => tell(now({ turn: live({ items: [step({ tool: "sim_scene_now", ok: null, s: null })] }) })));
   expect(screen.getByRole("button", { name: "Assistant is working. Open it" })).toBeTruthy();
-  expect(screen.getByText("Looking at the table")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Looking at the table");
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(agent.posts.at(-1)).toEqual({ path: "/api/chat/stop", body: {} });
 
   // Waiting for move permission: question + dot
   act(() => tell(now({ turn: live({ question: { kind: "move", tool: "sim_run_model" } }) })));
   expect(screen.getByRole("button", { name: "Assistant waits for you. Open it" })).toBeTruthy();
-  expect(screen.getByText("Let it move the simulated arm?")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Let it move the simulated arm?");
 
   // New reply arrives while minimized -> plain text first sentence, clears on open
   agent.chats.c1 = chat([kept({ items: [{ kind: "text", text: "**Cube is in the tray.** Second sentence." }] })]);
   await act(async () => tell(now({ turn: null, ended: { chat: "c1", turn: "t1", how: "done", error: null }, changes: { c1: 2 } })));
-  expect(screen.getByText("Cube is in the tray.")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Cube is in the tray.");
   expect(screen.getByRole("button", { name: "Assistant answered. Open it" })).toBeTruthy();
 
   // Opening clears unread state

@@ -28,6 +28,7 @@ from armlab.assistant import (
     moves,
     proposals,
     scenes,
+    screen,
     status,
 )
 from armlab.assistant.calls import CallLog, Limits
@@ -90,6 +91,7 @@ def make_tools(
         *episodes.tools(runtime, jobs),
         *exams.tools(runtime, jobs),
         *proposals.tools(box),
+        *screen.tools(runtime, jobs),
     ]
 
 
@@ -139,7 +141,10 @@ class Assistant:
             )
 
         stops = lambda: runtime.person_stops  # noqa: E731
-        self.room = Room(folder, self.keys, self.registry, stops, stop_arm, self._end_panel)
+        resolve_about = partial(screen.resolve_about, runtime=runtime, jobs=jobs)
+        self.room = Room(
+            folder, self.keys, self.registry, stops, stop_arm, self._end_panel, resolve_about
+        )
         self._reader = anyio.CapacityLimiter(2)  # threads that no tool can take
         self._running: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # calls by key
         self._told: set[str] = set()  # keys whose too many calls are noted already

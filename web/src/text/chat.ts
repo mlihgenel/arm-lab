@@ -33,6 +33,7 @@ const tools: Record<string, [string, string]> = {
   training_list: ["Reading the trainings", "Read the trainings"],
   training_log: ["Reading the log of a training", "Read the log of a training"],
   training_progress: ["Reading how a training goes", "Read how a training goes"],
+  panel_open: ["Opening a page", "Opened a page"],
 };
 const usd = (value: number) => `$${value.toFixed(2)}`;
 
@@ -45,7 +46,12 @@ export const chatText = {
   hidden: "A key stood in this message. It was taken out: the assistant did not get it, and it was not saved. Make a new one where it came from, and delete this one there.",
   you: "You", log: "Chat with the assistant", thinking: "Thinking…", newChat: "New chat", earlier: "Earlier chats", reading: "Reading the chat…",
   hello: "What should the arm do?",
-  examples: { cube: "Put the cube in the tray", scene: "Do the task of this scene", test: "Test my newest model at 20 places", missed: "Why did my last test miss?", training: "How did my last training go?", next: "What should I record next?" },
+  examples: {
+    cube: "Put the cube in the tray", scene: "Do the task of this scene", test: "Test my newest model at 20 places",
+    missed: "Why did my last test miss?", training: "How did my last training go?", next: "What should I record next?",
+    readyToTrain: "Is this ready to train?", changeScene: "Change this scene",
+    pickModel: "Pick a model and run it in its scene", thisTraining: "How did this training go?",
+  },
   notRead: (why: string) => `The chat could not be read: ${why}`, notStopped: (why: string) => `The assistant could not be stopped: ${why}`,
   notSent: (why: string) => `Your message to the other chat was not sent: ${why} It is in the box of that chat.`,
   noAnswer: "The agent did not answer. Look whether your message is in the chat before you send it again.",
@@ -104,6 +110,7 @@ export const chatText = {
     note: "What you write and what it reads go to Anthropic: names and tasks of datasets, results, training logs and pictures of simulated scenes.",
   },
   about: { ask: "Ask the assistant", training: (name: string) => `How did the training ${name} go?`, dataset: (name: string) => `What do you think of the dataset ${name}?`, round: (title: string) => `Why did the test “${title}” end like this?` },
+  aboutChip: { prefix: "About:", remove: "Do not send what is on the screen" },
   window: {
     open: "Open in a window",
     openTop: "Open the assistant",
