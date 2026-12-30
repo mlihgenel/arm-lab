@@ -78,9 +78,16 @@ def wait_phase(rig, want, timeout=4.0):
 def record_one(rig, timeout=4.0):
     """From "ready": press next, wait until the episode is saved (then ready again or idle)."""
     assert wait_phase(rig, "ready", timeout)
+    before = rig.worker.snapshot().job.episodes_saved or 0
     assert isinstance(rig.cmd(C.RECORD_NEXT), Ack)
-    assert wait_phase(rig, "saving", timeout)
-    assert rig.wait_for(lambda s: s.job.phase != "saving", timeout=timeout)
+
+    # Saving can be over before a slow computer looks, so it is not waited for by itself.
+    def over(s):
+        if s.job.phase in ("ready", "countdown", "recording", "saving"):
+            return s.job.phase != "saving" and (s.job.episodes_saved or 0) > before
+        return s.job.phase != "review"
+
+    assert rig.wait_for(over, timeout=2 * timeout), rig.worker.snapshot().job
 
 
 def info(path):
