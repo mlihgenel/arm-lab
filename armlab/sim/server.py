@@ -24,7 +24,7 @@ import numpy as np
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
 from armlab.installation import how_to_add
-from armlab.sim import protocol, scene, scenebuild, scenefile, units
+from armlab.sim import protocol, renderer, scene, scenebuild, scenefile, units
 from armlab.sim.scenestore import read_scene
 
 log = logging.getLogger("armlab.sim.server")
@@ -358,7 +358,7 @@ def run_server(
         try:
             for _, _, w, h, _, _ in render_targets:
                 if (h, w) not in renderers:
-                    renderers[(h, w)] = mujoco.Renderer(model, height=h, width=w)
+                    renderers[(h, w)] = renderer(model, w, h)
         except Exception as exc:  # noqa: BLE001
             for r in renderers.values():
                 r.close()

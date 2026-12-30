@@ -70,9 +70,8 @@ the person to dismiss, and stale labels remain in the API with `problem` set so 
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/` | The panel; 503 with a link to `/old` when it is not compiled |
-| GET | `/old` | The old panel, until the next version |
-| GET | `/next` | Leads to `/` (307), where the panel was while it was being built |
+| GET | `/` | The panel; 503 when it is not compiled |
+| GET | `/old`, `/next` | Lead to `/` (307): former addresses, kept for bookmarks |
 | GET | `/api/robot` | The robot: `{kind, title, joints: [{name, title, group, unit}], model3d, can}` |
 | GET | `/api/settings` | Device values, per-field `fields` (`needs`, `locked`) and revision, storage, training limit and revision, read-only targets and safety |
 | POST | `/api/settings/device` | Apply `{changes, revision}` and return `{backup, changed, applied}` (`"live"` or `"restart"`) |

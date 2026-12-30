@@ -128,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(400, "invalid_request_error", why)
         try:
             self.answer(body, said)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:  # Windows has another name for it than the others
             self.server.left.set()
 
     def send(self, kind, **more):

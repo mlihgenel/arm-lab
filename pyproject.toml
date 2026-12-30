@@ -1,14 +1,12 @@
 [project]
 name = "arm-lab"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "Web panel and agent for LeRobot SO-101 arms: teleoperation, recording, live camera"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = [
     "LICENSE",
     "NOTICE",
-    "armlab/web/static/alpine.min.js.LICENSE.md",
-    "armlab/web/static/vendor/three/LICENSE",
     "armlab/web/static/vendor/fonts/*-OFL.txt",
     "armlab/web/static/app/licenses/*.txt",
     "armlab/web/static/assets/so101/LICENSE",
@@ -42,7 +40,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sim = ["mujoco>=3.17,<4", "opencv-python-headless>=4.10"]
+sim = ["mujoco>=3.17,<4", "opencv-python-headless>=4.10.0.84"]  # the first for NumPy 2
 # Real arms: LeRobot with the Feetech servo driver (brings PyTorch and OpenCV). It does not run on
 # Python 3.14 yet (armlab/hw/lerobot_compat.py).
 lerobot = [
@@ -55,7 +53,7 @@ dev = [
     "ruff>=0.5",
     # JPEG preview in tests. Not a base dependency: LeRobot environments already ship an OpenCV
     # build, and a second one would make pip fight over numpy.
-    "opencv-python-headless>=4.10",
+    "opencv-python-headless>=4.10.0.84",
 ]
 
 [project.urls]
@@ -78,7 +76,6 @@ include = ["armlab*"]
 armlab = [
     "web/static/*",
     "web/static/**/*",
-    "web/templates/**/*",
     "devices/*.yaml",
     "sim/assets/*.xml",
     "sim/assets/LICENSE",

@@ -318,7 +318,7 @@ def _take(rig, how="time"):
 @pytest.mark.parametrize("how", ["time", "next", "stop"])
 def test_the_end_of_an_episode_decides(make_rig, cube, how, there, only):
     rig = make_rig()
-    assert isinstance(_start(rig, only, episode_s=0.3 if how == "time" else 1.5), Ack)
+    assert isinstance(_start(rig, only, episode_s=0.3 if how == "time" else 30), Ack)
     cube.seen(rig, True)
     _take(rig, "time" if how == "time" else "next")
     rig.phase("ready")
@@ -358,7 +358,7 @@ def test_a_failed_take_is_repeated_in_a_new_place_until_the_number_is_reached(ma
 
 def test_the_note_goes_when_the_next_take_begins(make_rig, cube):
     rig = make_rig()
-    _start(rig, True, episodes=1)
+    _start(rig, True, episodes=1, episode_s=1.5)
     cube.seen(rig, False)
     _take(rig)
     rig.phase("ready")
@@ -419,7 +419,7 @@ def test_an_answer_that_is_not_yes_or_no_is_a_broken_process():
 
 def test_stopping_with_only_failed_takes_leaves_no_dataset(make_rig, cube):
     rig = make_rig()
-    _start(rig, True, episode_s=1.5)
+    _start(rig, True, episode_s=30)
     cube.seen(rig, False)
     _take(rig, "stop")
     rig.closed()
@@ -434,7 +434,7 @@ def test_failed_takes_leave_the_continued_dataset_as_it_was(make_rig, cube):
     _start(rig, episodes=1)
     _take(rig)
     rig.closed()
-    _start(rig, True, episode_s=1.5, append=True)
+    _start(rig, True, episode_s=30, append=True)
     cube.seen(rig, False)
     _take(rig, "stop")
     rig.closed()
@@ -607,134 +607,6 @@ def test_a_failed_take_leaves_nothing_in_the_files(make_rig, cube):
 
 
 # --- the panel --------------------------------------------------------------------------------
-
-PANEL = """
-  view.connected = view.statusReady = view.operator = true;
-  view.page = "record";
-  const mode = (sim, job = {}, state = "RECORDING") => {
-    view.status = { state, sim, camera: {}, job: { phase: "recording", dataset: "demo", ...job } };
-    view.cfg = { sim, recording_unavailable: null };
-  };
-"""
-
-
-def _panel(script):
-    from tests.test_web_static import _run_panel_script
-
-    _run_panel_script(PANEL + script)
-
-
-def test_the_record_page_tells_where_the_cube_is():
-    from tests import panel_page
-
-    _panel("""
-      const text = (sim, job) => { mode(sim, job); return view.cubeText(); };
-      assert.equal(text(true, { cube_in_bin: true }), "Cube in the bin");
-      assert.equal(text(true, { cube_in_bin: false }), "Cube not in the bin");
-      assert.equal(text(true, { cube_in_bin: null }), "");
-      assert.equal(text(false, {}), "");
-      assert.equal(text(true, { cube_in_bin: true, phase: "ready" }), "");
-
-      const last = { index: 1, frames: 30, dup_frames: 0, timing_ok: true };
-      const done = (success) => {
-        mode(true, { last_episode: { ...last, success } });
-        return view.lastEpisodeText();
-      };
-      assert(done(true).endsWith("reused camera frames · cube in the bin"));
-      assert(done(false).endsWith("reused camera frames · cube not in the bin"));
-      assert(done(null).endsWith("reused camera frames"));
-      assert(done(undefined).endsWith("reused camera frames"));
-
-      const failed = (n) => { mode(true, { failed_takes: n }); return view.failedTakesText(); };
-      assert.deepEqual([failed(null), failed(0)], ["", ""]);
-      assert.equal(failed(1), "1 episode not kept");
-      assert.equal(failed(3), "3 episodes not kept");
-    """)
-    html = panel_page.html()
-    assert 'x-show="cubeText()"' in html and 'x-show="failedTakesText()"' in html
-
-
-def test_the_finish_button_says_when_the_episode_would_not_be_kept():
-    _panel("""
-      const label = (job) => {
-        mode(true, { frame: 40, min_frames_to_save: 30, ...job });
-        return view.recordStopLabel();
-      };
-      const dropped = "Finish recording (this episode is not kept)";
-      assert.equal(label({ failed_takes: 0, cube_in_bin: false }), dropped);
-      assert.equal(label({ failed_takes: 0, cube_in_bin: true }), T.recordStopSave);
-      assert.equal(label({ failed_takes: 0, cube_in_bin: null }), T.recordStopSave);
-      assert.equal(label({ failed_takes: null, cube_in_bin: false }), T.recordStopSave);
-      assert.equal(label({ failed_takes: 0, cube_in_bin: false, frame: 3 }), T.recordStopShort);
-    """)
-
-
-def test_only_a_simulated_recording_offers_and_sends_the_option():
-    from tests import panel_page
-
-    _panel("""
-      assert.equal(loadForm().only_successes, false);
-      const sent = [];
-      view.cmd = async (type, args) => { sent.push(args); return null; };
-      view.recordStartEnabled = () => true;
-      view.form = { ...view.form, dataset: "x", task: "t", only_successes: true };
-      mode(true, {}, "IDLE"); await view.recordStart();
-      mode(false, {}, "IDLE"); await view.recordStart();
-      view.form.only_successes = false;
-      mode(true, {}, "IDLE"); await view.recordStart();
-      assert.deepEqual(sent.map((a) => a.only_successes), [true, undefined, false]);
-      assert.equal(view.recordErrorField("record_start",
-        { type: "error", code: "range", message: "only_successes must be true or false" }), "form");
-    """)
-    label = panel_page.html().split('x-model="form.only_successes"')[0].rsplit("<label", 1)[1]
-    assert 'x-show="isSimMode()"' in label
-
-
-def test_the_form_remembers_the_option():
-    from tests.test_web_static import _run_panel_script
-
-    _run_panel_script("""
-      const kept = {};
-      globalThis.localStorage = { getItem: (k) => kept[k] ?? null,
-        setItem: (k, v) => { kept[k] = v; } };
-      view.form = { ...view.form, only_successes: true };
-      view.saveForm();
-      assert.equal(loadForm().only_successes, true);
-    """)
-
-
-def test_an_episode_that_was_not_kept_is_announced_once_per_take():
-    _panel(f"""
-      const note = "{NOT_KEPT}";
-      const said = [];
-      view.addNote = () => {{}};
-      view.announce = (text) => said.push(text);
-      const see = (phase, message) =>
-        view.observeDiscardEvent({{ message, job: {{ phase, dataset: "demo" }} }});
-      see("ready", note); see("ready", "Follower is warm; " + note); see("countdown", note);
-      see("recording", null); see("ready", note);
-      assert.deepEqual(said, [note, note]);
-    """)
-
-
-def test_the_page_of_a_dataset_says_how_many_succeeded():
-    _panel("""
-      const row = (successes) => ({ name: "d", dataset_id: "id", source: "sim", episodes: 20,
-        frames: 30, fps: 30, cameras: ["front"], recording_status: "complete", successes });
-      const fact = (successes) => {
-        view.datasets = [row(successes)];
-        const facts = view.datasetDetails(view.datasetRows()[0]);
-        return facts.find((f) => f.label === T.simResult)?.value;
-      };
-      assert.equal(fact({ known: 20, in_bin: 12 }),
-        "12 of 20 episodes ended with the cube in the bin");
-      assert.equal(fact({ known: 15, in_bin: 12 }),
-        "12 of 15 episodes ended with the cube in the bin (5 without a result)");
-      assert.equal(fact({ known: 1, in_bin: 1 }).split(" (")[0],
-        "1 of 1 episode ended with the cube in the bin");
-      assert.equal(fact(null), undefined);
-      assert.equal(fact(undefined), undefined);
-    """)
 
 
 def test_success_is_told_outside_a_recording(make_rig, cube, tmp_path):

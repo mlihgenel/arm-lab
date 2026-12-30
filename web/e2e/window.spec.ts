@@ -97,6 +97,7 @@ test("conversation and draft survive all ten pages, transitions, and reload", as
   const win = page.getByRole("region", { name: "Assistant window" });
   await expect(win).toBeVisible();
   const bar = win.locator("[data-drag-bar]");
+  await win.evaluate((element) => Promise.all(element.getAnimations({ subtree: false }).map((one) => one.finished))); // it grows a little as it comes
   const beforeBox = (await win.boundingBox())!;
   await bar.focus();
   await page.keyboard.press("ArrowRight");
@@ -116,8 +117,7 @@ test("conversation and draft survive all ten pages, transitions, and reload", as
   // Reload remembers floating window, moved position, and open conversation
   await page.reload();
   await expect(page.getByRole("region", { name: "Assistant window" })).toBeVisible();
-  const afterReload = (await page.getByRole("region", { name: "Assistant window" }).boundingBox())!;
-  expect(Math.abs(afterReload.x - movedBox.x)).toBeLessThanOrEqual(2);
+  await expect.poll(async () => Math.abs((await win.boundingBox())!.x - movedBox.x)).toBeLessThanOrEqual(2);
   await expect(page.getByRole("log").getByRole("button", { name: "Looked at the arm" })).toBeVisible();
 
   // Dock back on Datasets -> TopBar A button appears and reopens window
@@ -219,6 +219,7 @@ test("About chip shows on Datasets, sends with the message, and X omits it for o
   await win.getByRole("button", { name: "Do not send what is on the screen" }).click();
   await expect(win.getByRole("button", { name: "Do not send what is on the screen" })).toBeHidden();
   await box.fill("Second question");
+  await expect(win.getByRole("button", { name: "Send" })).toBeEnabled(); // the first answer is over
   await page.keyboard.press("Enter");
   await expect(win.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
   await expect(win.getByRole("log").getByText("About: red-cube-tray")).toHaveCount(1);
@@ -253,6 +254,7 @@ test("panel_open opens Training only in the sending tab, and refuses while an un
   await expect(tab1.locator("main").getByText("not saved")).toBeVisible();
 
   await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "training", "id": "bbbbbbbbbbbb"}');
+  await expect(win1.getByRole("button", { name: "Send" })).toBeEnabled(); // the answer before is over
   await tab1.keyboard.press("Enter");
   await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(2, { timeout: 20_000 });
   await expect(tab1).toHaveURL(/#\/settings\/training$/);
@@ -262,6 +264,7 @@ test("panel_open opens Training only in the sending tab, and refuses while an un
   await nav(tab1, "settings/assistant");
   await tab1.getByLabel("Key name").fill("unfinished app name");
   await win1.getByRole("textbox", { name: "Message" }).fill('TOOL panel_open {"page": "home"}');
+  await expect(win1.getByRole("button", { name: "Send" })).toBeEnabled();
   await tab1.keyboard.press("Enter");
   await expect(win1.getByRole("log").getByText(/^Done:/)).toHaveCount(3, { timeout: 20_000 });
   await expect(tab1).toHaveURL(/#\/settings\/assistant$/);

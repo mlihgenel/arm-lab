@@ -244,6 +244,7 @@ def test_preview_mode_validation(rig):
     assert isinstance(bad, ErrorMsg) and bad.code == ErrorCode.RANGE
 
 
+@pytest.mark.timing
 def test_preview_rate_and_width_change_while_running(rig):
     rig.cmd(C.CONNECT)
     rig.worker.preview_subscribe(lambda: None)  # frames are made only for a viewer
@@ -720,7 +721,8 @@ def test_one_bad_temperature_read_does_not_stop_teleop(caplog):
         r.cmd(C.TELEOP_START)
         normal = dict(r.follower.temp_c)
         r.follower.temp_c = {**normal, "wrist_flex": 83.0}
-        time.sleep(0.6)  # about one health reading
+        # Just one reading, however long this computer takes to come to it.
+        assert r.wait_for(lambda s: s.metrics.get("suspicious_readings"), timeout=10)
         r.follower.temp_c = normal
         time.sleep(1.5)
         assert r.state == State.TELEOP

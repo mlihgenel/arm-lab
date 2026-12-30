@@ -87,7 +87,7 @@ def run(args: argparse.Namespace) -> int:
     from armlab.sim.scenestore import SceneStore
 
     try:
-        entry = paths.resolve_device(args.device)
+        entry = paths.resolve_start_device(args.device)
         device = config.selected_device(entry.path, sim=True)
         info = daemon._read_pid()
         port = int(info["port"]) if info else device.server.port

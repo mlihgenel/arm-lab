@@ -90,6 +90,7 @@ def test_every_end_of_an_episode_stops_collecting(setup, how):  # noqa: F811
     assert rig.worker._take_preview is None
 
 
+@pytest.mark.timing
 def test_the_control_thread_never_collects(setup, monkeypatch):  # noqa: F811
     rig, _, _ = setup
     names = set()

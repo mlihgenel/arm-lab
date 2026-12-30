@@ -51,7 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.watch:
             self.connection.settimeout(4)
             with suppress(TimeoutError):
-                self.connection.recv(1)  # nothing more comes: this waits for the end
+                with suppress(ConnectionError):  # how a killed process leaves on Windows
+                    self.connection.recv(1)  # nothing more comes: this waits for the end
                 self.server.left.set()
             return
         time.sleep(self.server.delay)
@@ -232,7 +233,7 @@ async def test_answer_interrupted(monkeypatch, disconnect):
         monkeypatch.setenv("ARMLAB_KEY", KEY)
         monkeypatch.setattr(client, "ANSWER_TIMEOUT", 0.05, raising=False)
         server.disconnect = disconnect
-        server.delay = 0.2
+        server.delay = 0.15  # shorter than the client sleeps between two looks
         with pytest.raises(client.AgentError, match="look before you repeat it"):
             await client.Agent().call("sample", {})
 
@@ -296,6 +297,30 @@ def test_the_agent_sees_that_nobody_waits(how):
                     process.kill()
 
 
+@pytest.mark.parametrize("how", ["cancelled", "closed"])
+def test_a_call_that_nobody_waits_for_ends_on_windows_too(monkeypatch, how):
+    """There a shutdown tells the agent, but does not wake the read that waits in this process."""
+    from arm_lab_mcp import client
+
+    monkeypatch.setattr(client.socket, "SHUT_RDWR", client.socket.SHUT_WR)
+    with agent() as server:
+        monkeypatch.setenv("ARMLAB_KEY", KEY)
+        monkeypatch.setenv("ARMLAB_URL", server.url)
+        server.delay = 4
+
+        async def leave():
+            waits = client.Agent()
+            call = asyncio.create_task(waits.call("sample", {}))
+            assert await asyncio.to_thread(server.started.wait, 3)
+            waits.close() if how == "closed" else call.cancel()
+            with pytest.raises((client.AgentError, asyncio.CancelledError)):
+                await call
+            return time.monotonic()
+
+        left = asyncio.run(leave())  # ends when the thread that waited has ended
+        assert time.monotonic() - left < 2
+
+
 def test_eof_during_call():
     with agent() as server:
         server.delay = 10
@@ -329,7 +354,7 @@ def test_eof_during_call():
                 send("tools/call", {"name": "sample", "arguments": {}}, id=2)
                 assert server.started.wait(3)
                 process.stdin.close()
-                assert process.wait(timeout=3) == 0
+                assert process.wait(timeout=8) == 0  # before the answer, which takes 10 s
             finally:
                 if process.poll() is None:
                     process.kill()

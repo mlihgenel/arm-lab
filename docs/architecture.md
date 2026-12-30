@@ -92,9 +92,8 @@ ever holds the newest snapshot. The schema is in [protocol.md](protocol.md).
 
 ## What the page may load
 
-Both panels are served with a Content-Security-Policy that allows only the agent's own files and forbids
+The panel is served with a Content-Security-Policy that allows only the agent's own files and forbids
 other pages from framing them, so the controls and the emergency stop cannot be overlaid by another site.
-The old panel also needs `unsafe-eval` for Alpine.js, and its one inline script is allowed by its hash.
 
 ## Browser disconnects
 
@@ -132,9 +131,6 @@ through a tunnel. Two update paths keep it smooth:
   and the joint table, without passing through React.
 - **Slow path** (`/ws`): the state of the arm, which buttons may be pressed, messages, forms and lists
   follow the status message.
-
-The old panel at `/old` (`armlab/web/templates/`, `armlab/web/static/js/`, Alpine.js) uses the same agent
-and stays for one version.
 
 Colour carries meaning only (green ok, amber warning, red danger); the emergency stop is always
 visible and bound to the Space key.

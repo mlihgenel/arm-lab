@@ -714,6 +714,13 @@ def test_the_command_says_which_gripper_turn_it_uses(home, monkeypatch, capsys):
     assert "no saved gripper turn: using 0 degrees" in capsys.readouterr().out
 
 
+def test_the_command_needs_no_device_file(home, capsys):
+    """A computer without arms has none, and the simulated one is there."""
+    home.now = {"type": "status", "state": "IDLE"}
+    assert main(["sim", "generate", "--name", "made", "--episodes", "2"]) == 2
+    assert "disconnect the arm first" in capsys.readouterr().err
+
+
 def test_seed_help_distinguishes_built_in_scenes(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["sim", "generate", "--help"])

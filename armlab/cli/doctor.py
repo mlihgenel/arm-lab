@@ -111,7 +111,7 @@ def collect(
         out.append(_folder_check(name, folder))
 
     try:
-        entry = paths.resolve_device(device_spec)
+        entry = (paths.resolve_start_device if sim else paths.resolve_device)(device_spec)
     except paths.DeviceNotFound as exc:
         out.append(
             Check(

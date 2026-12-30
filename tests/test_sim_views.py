@@ -9,8 +9,6 @@ from armlab.hw.mock import MockArm, MockCamera
 from armlab.hw.sim import SimArm
 from armlab.protocol import Ack, Command, CommandType, ErrorCode
 from armlab.worker import Worker
-from tests import panel_page
-from tests.test_web_static import _run_panel_script
 
 
 def _sim_device() -> DeviceConfig:
@@ -121,29 +119,6 @@ def test_the_recorded_camera_of_a_simulation_has_pictures_of_its_own(tmp_path: P
         leave()
     finally:
         worker.shutdown()
-
-
-def test_panel_angle_buttons_when_sim_and_table_view():
-    html = panel_page.html()
-    cam = html[html.index('class="panel camera"') :]
-    assert "setPreviewAngle('behind')" in cam
-    assert "setPreviewAngle('side')" in cam
-    assert "setPreviewAngle('top')" in cam
-
-    _run_panel_script(
-        """
-      view.connected = view.statusReady = view.operator = true;
-      view.status = {
-        mode: "run", generation: 1, state: "IDLE", sim: true,
-        camera: { preview: "normal", preview_view: "table", preview_angle: "behind" },
-      };
-      assert.equal(view.previewAngle(), "behind");
-      const sent = [];
-      view.cmd = (type, args) => sent.push([type, args]);
-      view.setPreviewAngle("side");
-      assert.deepEqual(sent, [["preview_set", { angle: "side" }]]);
-    """
-    )
 
 
 def test_the_status_says_what_a_simulated_camera_looks_at():

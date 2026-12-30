@@ -1,16 +1,14 @@
-"""The addresses of both panels, and that the compiled one belongs to its source."""
+"""The addresses of the panel, and that the compiled one belongs to its source."""
 
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from armlab.web import app as webapp
-from tests.panel_page import html
 from tests.test_web_app import FakeWorker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +30,7 @@ def client(static):
         yield made
 
 
-def test_the_new_panel_is_the_start_page(client, static):
+def test_the_panel_is_the_start_page(client, static):
     (static / "app" / "index.html").write_text("<html>new panel é</html>", encoding="utf-8")
     page = client.get("/")
     assert page.status_code == 200 and page.text == "<html>new panel é</html>"
@@ -40,45 +38,34 @@ def test_the_new_panel_is_the_start_page(client, static):
     assert page.headers["cache-control"] == "no-cache"
 
 
-def test_the_old_panel_is_still_there(client):
-    page = client.get("/old")
-    assert page.status_code == 200 and page.text == html()
-    assert page.headers["cache-control"] == "no-store"
-    # its own links stay in it: only the one to the new panel leaves
-    leaving = re.findall(r'href="(/(?!static/)[^"]*)"', page.text)
-    assert leaving == ["/"]
-
-
-@pytest.mark.parametrize("path", ["/next", "/next/", "/next?from=bookmark"])
-def test_bookmarks_still_open(client, static, path):
-    """A browser keeps the fragment (page, pairing ticket) only when the target names none."""
+@pytest.mark.parametrize("old", ["/old", "/next"])
+@pytest.mark.parametrize("rest", ["", "/", "?from=bookmark"])
+def test_bookmarks_still_open(client, static, old, rest):
+    """Of the panel before this one, and of this one while it was being built. A browser keeps the
+    fragment (page, pairing ticket) only when the target names none."""
     (static / "app" / "index.html").write_text("<html>new</html>", encoding="utf-8")
-    moved = client.get("/next", follow_redirects=False)
+    moved = client.get(old, follow_redirects=False)
     assert moved.status_code == 307 and moved.headers["location"] == "/"
     assert moved.headers["cache-control"] == "no-store"  # the next version may use the address
-    page = client.get(path)
+    page = client.get(old + rest)
     assert page.text == "<html>new</html>" and page.url.path == "/"
 
 
-def test_the_new_panel_needs_no_eval(client, static):
+def test_the_panel_needs_no_eval(client, static):
     (static / "app" / "index.html").write_text("<html></html>", encoding="utf-8")
     new = client.get("/").headers["content-security-policy"]
     assert "unsafe-eval" not in new
     assert "script-src 'self';" in new
     assert "frame-ancestors 'none'" in new
-    assert "'unsafe-eval'" in client.get("/old").headers["content-security-policy"]
 
 
-def test_without_a_build_the_start_page_leads_to_the_old_panel(client):
+def test_without_a_build_the_start_page_says_how_to_make_one(client):
     page = client.get("/")
     assert page.status_code == 503
-    assert "npm run build" in page.text and 'href="/old"' in page.text
+    assert "npm run build" in page.text and "<a " not in page.text
     policy = page.headers["content-security-policy"]
     assert "script-src 'self';" in policy
-    assert "<script>" not in page.text  # the policy would block it
-    # A one-time ticket is in the fragment, which a plain link would drop.
-    assert '<script src="/static/js/nobuild.js"></script>' in page.text
-    assert client.get("/old").status_code == 200
+    assert "<script" not in page.text
 
 
 @pytest.mark.parametrize("path", ["/", "/old", "/next"])

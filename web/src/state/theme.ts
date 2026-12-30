@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export type Theme = "auto" | "light" | "dark";
-const KEY = "armlab.theme"; // also read by public/theme.js and the old panel
+const KEY = "armlab.theme"; // also read by public/theme.js and the list of devices (js/theme.js)
 const listeners = new Set<() => void>();
 
 const current = (): Theme => (document.documentElement.dataset.theme as Theme | undefined) ?? "auto";

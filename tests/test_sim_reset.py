@@ -26,8 +26,6 @@ from armlab.web import app as webapp
 from armlab.worker import Worker
 from tests.test_sim_server import _sim_arm_with_cameras, _wait_until
 from tests.test_sim_views import _mock_device, _sim_device
-from tests.test_web_look import page
-from tests.test_web_static import _run_panel_script
 from tests.test_worker_policy import ScriptedModel
 
 LAST_SEED = 2**31 - 1
@@ -432,28 +430,6 @@ def test_the_real_process_resets_while_frames_and_arm_go_on():
 
 
 # --- panel ----------------------------------------------------------------------------------
-
-
-def test_the_button_is_only_on_the_simulation_page_and_sends_the_command():
-    control = (page.TEMPLATES / "pages/control.html").read_text(encoding="utf-8")
-    head, tail = control.split("""@click="cmd('sim_reset')\"""")
-    assert ":disabled=\"!allowed('sim_reset')\"" in tail.split(">")[0]
-    assert 'x-show="isSimMode()"' in head.rsplit("<div", 1)[1]
-    assert "turnGripper()" in tail, "above the gripper row"
-    _run_panel_script(
-        """
-  view.statusReady = true;
-  const usable = (state, operator = true) => {
-    view.operator = operator;
-    view.status = { ...view.status, state, sim: true };
-    return Boolean(view.allowed("sim_reset"));
-  };
-  assert.deepEqual(["IDLE", "TELEOP"].map(s => usable(s)), [true, true]);
-  for (const state of ["DISCONNECTED", "CONNECTING", "PARKING", "ERROR", "ESTOP"])
-    assert.equal(usable(state), false, state);
-  assert.equal(usable("IDLE", false), false, "a viewer");
-"""
-    )
 
 
 # --- a round of tries in the simulation ----------------------------------------------------------

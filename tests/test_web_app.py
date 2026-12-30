@@ -97,13 +97,6 @@ def client(worker: FakeWorker):
         yield c
 
 
-def test_index_served(client):
-    r = client.get("/old")
-    assert r.status_code == 200
-    assert "<html" in r.text.lower()
-    assert client.get("/static/style.css").status_code == 200
-
-
 def test_status_shape(client):
     r = client.get("/api/status")
     assert r.status_code == 200
@@ -446,7 +439,7 @@ def test_the_panel_and_command_line_tools_are_allowed(client, worker):
     r = client.get("/api/camera/snapshot.jpg")
     assert r.headers["cross-origin-resource-policy"] == "same-origin"  # no <img> elsewhere
     assert r.headers["x-content-type-options"] == "nosniff"
-    js = client.get("/static/js/panel.js")  # with nosniff a wrong type would stop the panel
+    js = client.get("/static/js/launcher.js")  # with nosniff a wrong type would stop the page
     assert js.headers["content-type"].startswith("text/javascript")
 
 
@@ -475,23 +468,6 @@ def test_origin_problem():
     assert ok("localhost:8000", "https://evil.example", False) is None  # GET: only Host counts
     assert ok("evil.example:8000", None, False)
     assert ok(None, None, False)
-
-
-def test_the_panel_page_carries_a_content_security_policy(client):
-    import base64
-    import hashlib
-    import re
-
-    r = client.get("/old")
-    policy = r.headers["content-security-policy"]
-    assert "default-src 'self'" in policy and "frame-ancestors 'none'" in policy
-    assert "unsafe-inline" not in policy.split("script-src")[1].split(";")[0]
-    # every inline script of the page is allowed by its hash, and there are no others
-    inline = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", r.text, re.S)
-    assert len(inline) == 1
-    digest = base64.b64encode(hashlib.sha256(inline[0].encode()).digest()).decode()
-    assert f"'sha256-{digest}'" in policy
-    assert not re.search(r"\son[a-z]+\s*=", r.text), "inline event handlers would be blocked"
 
 
 @pytest.mark.parametrize(

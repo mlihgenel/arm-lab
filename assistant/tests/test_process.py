@@ -425,8 +425,15 @@ def test_it_connects_only_to_the_provider_and_the_agent(provider, agent, tmp_pat
         "def look(event, args):\n"
         "    if event == 'socket.getaddrinfo': out.write(f'name {args[0]}\\n')\n"
         "    if event == 'socket.connect' and isinstance(args[1], tuple):\n"
-        "        out.write(f'{args[1][0]}:{args[1][1]}\\n')\n"
+        # Windows makes a pair of sockets out of a connection to itself
+        "        if 'socketpair' not in sys._getframe(1).f_code.co_name: place(args[1])\n"
+        "def place(address): out.write(f'{address[0]}:{address[1]}\\n')\n"
         "sys.addaudithook(look)\n"
+        "if sys.platform == 'win32':\n"  # there asyncio connects without that event
+        "    from asyncio.windows_events import IocpProactor\n"
+        "    connect = IocpProactor.connect\n"
+        "    def noted(self, conn, address): place(address); return connect(self, conn, address)\n"
+        "    IocpProactor.connect = noted\n"
     )
     (tmp_path / "sitecustomize.py").write_text(code)
     old = os.environ.get("PYTHONPATH")

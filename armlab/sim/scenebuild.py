@@ -34,7 +34,7 @@ LIFT = 0.0005  # an object begins this far above the table
 APART = 0.005  # between any two things when an episode begins
 FINGERS = 0.025  # room for the gripper between the object to move and a container
 TRIES, STARTS = 100, 5  # the arm is not simulated while a place is looked for
-MANY_CONTACTS = "128M"  # MuJoCo ends the process when it runs out of memory for them
+MANY_CONTACTS = "256M"  # MuJoCo ends the process when it runs out of memory for them
 VARIATIONS = ("place", "look", "all")  # of generated episodes; each adds to the one before
 FULL = 3  # seeds in a row without a place: there is hardly any room
 

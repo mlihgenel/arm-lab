@@ -14,8 +14,6 @@ from armlab.hw.sim import SimArm
 from armlab.protocol import Ack, Command, CommandType, ErrorCode
 from armlab.worker import Worker
 from tests.test_sim_views import _mock_device, _sim_device
-from tests.test_web_look import page
-from tests.test_web_static import _run_panel_script
 
 
 def _sim_worker(path: Path | None) -> Worker:
@@ -141,23 +139,3 @@ def test_turning_the_body_equals_turning_the_wrist():
 
     for turn, degrees in ((0, 0), (90, 90), (180, 180), (270, -90)):
         assert np.allclose(seen(turn, 0), seen(0, degrees), atol=1e-6)
-
-
-def test_the_button_turns_by_a_quarter_and_only_on_the_simulation_page():
-    control = (page.TEMPLATES / "pages/control.html").read_text(encoding="utf-8")
-    button = control.split('@click="turnGripper()"')[1].split(">")[0]
-    assert ":disabled=\"!allowed('sim_gripper')\"" in button
-    row = control.split('@click="turnGripper()"')[0].rsplit("<div", 1)[1]
-    assert 'x-show="isSimMode()"' in row
-    _run_panel_script(
-        """
-  const sent = [];
-  view.cmd = (type, args) => sent.push([type, args.turn]);
-  view.operator = true; view.statusReady = true;
-  for (const [state, turn] of [["IDLE", 0], ["TELEOP", 270], ["DISCONNECTED", 0]]) {
-    view.status = { ...view.status, state, sim: true, sim_gripper_turn: turn };
-    if (view.allowed("sim_gripper")) view.turnGripper();
-  }
-  assert.deepEqual(sent, [["sim_gripper", 270], ["sim_gripper", 180]]);
-"""
-    )

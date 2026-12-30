@@ -397,6 +397,7 @@ def test_two_different_health_problems_are_not_one_confirmation():
         r.close()
 
 
+@pytest.mark.timing
 def test_the_first_move_after_a_slow_idle_is_not_a_control_gap():
     r = Rig(safety=SafetyConfig(worker_tick_timeout_ms=150))
     try:

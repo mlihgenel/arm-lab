@@ -17,6 +17,7 @@ import time
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
+from armlab import sim
 from armlab.hw.base import JOINTS
 from armlab.hw.mock import REST_POSE
 from armlab.sim import gripperview, scene, scenebuild, scenefile, solids, units
@@ -411,7 +412,7 @@ class Room:
         mj, m = self.mj, self.model
         camera = self.table.cameras["sim://scene"]
         things = {self.target.id: [], self.into.id: []}
-        renderer = mj.Renderer(m, height=SIZE[1], width=SIZE[0])
+        renderer = sim.renderer(m, *SIZE)
         try:
             for places in begins[:5]:
                 self.lay(places)
@@ -452,7 +453,7 @@ class Room:
         start, _ = clip(generate.START, units.limits_to_arm_units(radians, MARGIN_DEG))
         body, target = m.body("gripper"), m.body(scenebuild.item(self.target.id)).id
         straight, found = body.quat.copy(), []
-        renderer = mj.Renderer(m, height=VIEW_SIZE[1], width=VIEW_SIZE[0])
+        renderer = sim.renderer(m, *VIEW_SIZE)
         try:
             scene.turn_gripper(m, straight, turn)
             mj.mj_resetData(m, d)

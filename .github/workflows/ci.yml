@@ -98,7 +98,11 @@ jobs:
       - run: uv venv --python ${{ matrix.python }}
       - run: uv pip install --resolution ${{ matrix.resolution }} -e ".[sim,dev]"
       - run: uv pip list
-      - run: .venv/bin/python -m pytest -q
+      # What docs/install.md says for the simulated arm on a Linux computer without a screen.
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
+      # Without a graphics card it draws too slowly to say anything about rates. The loop rates of
+      # the agent are measured in the job "test".
+      - run: .venv/bin/python -m pytest -q -m "not timing"
 
   # What the README says to type, in a fresh clone and with nothing prepared but uv: the panel starts
   # with the simulated arm. (LeRobot is left to .github/workflows/lerobot.yml; it is large.)
@@ -218,11 +222,10 @@ jobs:
           armlab doctor --device mock --json | python -c "import json, sys; assert json.load(sys.stdin)['ok']"
           armlab start --device mock --port 8123
           armlab panel --port 8123 --url > /dev/null
-          for f in js/panel.js js/arm3d/viewer.mjs vendor/three/build/three.core.min.js assets/so101/follower.glb; do
+          for f in launcher.html launcher.css js/launcher.js assets/so101/follower.glb; do
             curl -fsS -o /dev/null "http://127.0.0.1:8123/static/$f"
           done
           curl -fsS -o /dev/null http://127.0.0.1:8123/
-          curl -fsS -o /dev/null http://127.0.0.1:8123/old
           armlab status
           armlab stop
           armlab logs -n 200 | grep -q 'shutdown requested by `armlab stop`'
@@ -257,8 +260,7 @@ jobs:
           armlab start --device mock --port 8123
           armlab panel --port 8123 --url | Out-Null
           Invoke-WebRequest "http://127.0.0.1:8123/" -UseBasicParsing | Out-Null
-          Invoke-WebRequest "http://127.0.0.1:8123/old" -UseBasicParsing | Out-Null
-          foreach ($f in "js/panel.js", "js/arm3d/viewer.mjs", "vendor/three/build/three.core.min.js", "assets/so101/follower.glb") {
+          foreach ($f in "launcher.html", "launcher.css", "js/launcher.js", "assets/so101/follower.glb") {
             Invoke-WebRequest "http://127.0.0.1:8123/static/$f" -UseBasicParsing | Out-Null
           }
           armlab status

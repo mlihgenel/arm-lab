@@ -613,8 +613,8 @@ def _record_one_episode(agent, dataset_name, episode_s=1.0):
     assert isinstance(reply, Ack), reply
     _wait_state(agent, lambda s: s.job.phase == "ready", timeout=5.0)
     assert isinstance(command(agent, CommandType.RECORD_NEXT), Ack)
-    _wait_state(agent, lambda s: s.job.phase == "saving", timeout=5.0)
-    _wait_state(agent, lambda s: s.state == State.IDLE and s.job.phase is None, timeout=10.0)
+    # Saving is too short to be seen on every computer; the file shows that it happened.
+    _wait_state(agent, lambda s: s.state == State.IDLE and s.job.phase is None, timeout=15.0)
 
 
 def test_the_folder_changes_while_teleop_runs(agent, path, tmp_path, monkeypatch):
@@ -681,6 +681,7 @@ def test_the_preview_changes_without_a_restart(agent, path):
     assert snap.camera.preview_fps == 12.0 and snap.camera.preview_width == 640
 
 
+@pytest.mark.timing
 def test_a_new_record_rate_is_used_by_the_next_recording(agent, path):
     assert isinstance(command(agent, CommandType.CONNECT), Ack)
     worker_before = agent._worker
